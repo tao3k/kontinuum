@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Zero-Trust Capability-Confined Cross-Repo Proof-Carrying Skill Cartridges
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Zero-Trust Capability-Confined Cross-Repo Proof-Carrying Skill Cartridges :design:sdd:
+:PROPERTIES:
+:ID: kont-design-cross-repo-proof-carrying-cartridge
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumCrossRepoProofCarryingCartridge
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/CrossRepoProofCarryingCartridgeSafety.lean
+:QUINT_SPEC: dev/proofs/quint/cross_repo_proof_carrying_cartridge_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum breaks single-repo cold-start amnesia by separating *Portable Structural Identity* `(schemaEpoch, ifaceDigest, grammarDigest, signatureOk)` from *Local Execution Binding* `(hostCapCeiling, localProofPasses, foreignRevocationEpoch)`. Portable proof-carrying skill cartridges live in =Std.algorithms= `+content-packstore`, are attested by =Runtime.evidence=, and mount inside =Runtime.emmu= under strict zero-trust capability confinement and namespace-isolated O(1) revocation.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= `+content-packstore` & =Runtime.evidence= | Content-addressed portable cartridge persistence and cryptographic structural provenance sealing | Exact `(schemaEpoch, ifaceDigest, grammarDigest)` match + `signatureOk = true`; decoupled from `repoRootHash` | [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]], [[file:../../runtime/evidence/store.ss][store.ss]] |
+| =Runtime.emmu= & =Reasoning.ascent-think= | Capability subset admission, zero-trust `ImportedProbation -> L0Active` gate, and O(1) foreign namespace revocation | `reqCap subset hostCapCeiling`; `localProofPasses >= 1` required for `L0Active`; `0` native collateral evictions on revoke | [[file:../../runtime/emmu/objects.ss][objects.ss]], [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Strict Capability Confinement Without Cross-Repo Escalation
+:PROPERTIES:
+:ID: kont-design-crpc-req-1
+:SYSML_REQ: REQ-CRPC-1
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu= MUST reject any imported cartridge whose requested capability set `reqCap` is not a subset of `host.capCeiling`, guaranteeing zero cross-repo privilege escalation (`capSubset reqCap host.capCeiling = true` on every admitted entry).
+
+**** Scenario: Foreign Cartridge Requesting Network Access in Offline Host
+- WHEN a foreign cartridge requests `capNet = true` against a host with `capNet = false`
+- THEN `portableSealValid` rejects admission (`foreignStage == "REVOKED"`, `foreignCapEscalations == 0`).
+
+*** Requirement: Portable Structural Provenance Seal Decoupled From Repo Root
+:PROPERTIES:
+:ID: kont-design-crpc-req-2
+:SYSML_REQ: REQ-CRPC-2
+:REQ_MODALITY: MUST
+:END:
+
+=Std.algorithms= `+content-packstore` and =Runtime.evidence= MUST validate portable cartridges against `(schemaEpoch, ifaceDigest, grammarDigest, signatureOk)` so verified structural skills transfer cleanly to brand-new repositories (`coldWakeups = totalTasks - verifiedImports`) while rejecting unsigned or ABI-mismatched packs.
+
+**** Scenario: Unsigned or ABI-Mismatched Cartridge Rejected
+- WHEN a cartridge arrives with `signatureOk = false` or mismatched `ifaceDigest`
+- THEN admission rejects the cartridge before probation mounting.
+
+*** Requirement: Zero-Trust Local Probation Gate Before L0 Dispatch
+:PROPERTIES:
+:ID: kont-design-crpc-req-3
+:SYSML_REQ: REQ-CRPC-3
+:REQ_MODALITY: MUST
+:END:
+
+Imported cartridges MUST mount in `ImportedProbation` and pass at least one deterministic local verification (`localProofPasses >= 1`) under the target host's contract DFA before promotion to `L0Active`, regardless of remote `originHits`.
+
+**** Scenario: Unverified Imported Cartridge Blocked From L0 Short-Circuit
+- WHEN a newly imported cartridge is in `ImportedProbation` (`localProofPasses == 0`)
+- THEN L0 short-circuit dispatch does not invoke it until local verification succeeds (`localProofPasses >= 1`).
+
+*** Requirement: O(1) Namespace-Isolated Foreign Revocation
+:PROPERTIES:
+:ID: kont-design-crpc-req-4
+:SYSML_REQ: REQ-CRPC-4
+:REQ_MODALITY: MUST
+:END:
+
+Bumping `host.foreignRevocationEpoch` MUST revoke all older foreign cartridges (`namespaceId != 0`) in O(1) while preserving 100% of host-native morphisms (`namespaceId == 0`, `nativeCollateralEvictions == 0`).
+
+**** Scenario: Foreign Namespace Revocation Leaves Host-Native L0 Intact
+- WHEN `revokeForeignNamespace` increments `foreignRevocationEpoch`
+- THEN active foreign cartridges immediately transition to `REVOKED` while `nativeStage` remains `L0_ACTIVE`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/CrossRepoProofCarryingCartridgeSafety.lean][CrossRepoProofCarryingCartridgeSafety.lean]] (8/8 theorems including Red-Team C1/C2 counterexamples, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/cross_repo_proof_carrying_cartridge_spec.qnt][cross_repo_proof_carrying_cartridge_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/cross-repo-proof-carrying-cartridge.sysml][cross-repo-proof-carrying-cartridge.sysml]] (`REQ-CRPC-1..4`, `Audit() = true`).

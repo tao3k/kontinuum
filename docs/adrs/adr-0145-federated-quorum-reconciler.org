@@ -1,0 +1,53 @@
+#+TITLE: ADR 0145 — EMMU Distributed json-proto Multi-Session Batch Quorum Evacuation, Post-Partition Split-Brain Reconciliation & Live SSE Stream Transparent Re-Attach (Runtime.emmu +federated-quorum-reconciler)
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STARTUP: overview
+
+* ADR 0145 — EMMU Distributed json-proto Multi-Session Batch Quorum Evacuation, Post-Partition Split-Brain Reconciliation & Live SSE Stream Transparent Re-Attach (Runtime.emmu +federated-quorum-reconciler) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0145
+:SCHEMA: kontinuum.adr.v1
+:STATUS: Accepted
+:SDD_PARENT: kont-adr-0143
+:FEATURE: Runtime.emmu +federated-quorum-reconciler
+:PROTOCOL_ID: kontinuum-emmu-federated-reconciler-v1
+:END:
+
+** Context
+[[file:adr-0143-cluster-quorum-failover.org][ADR-0143]] closed single-session three-node automatic quorum failover, per-node circuit breaking, and idempotent two-phase handoff (~10.08 ms~ live loopback TCP). In production multi-tenant inference clusters, however, two systemic failure modes remain at node-maintenance and partition-heal boundaries:
+1. A draining inference node simultaneously hosts *multiple* live multi-tenant EMMU sessions; evacuating them ad-hoc risks exceeding peer capacity ceilings, routing onto draining/open-circuit nodes, or silently dropping deferred sessions.
+2. When a network partition heals, two nodes may present conflicting state claims ~(quorum_term, fencing_epoch, tx_phase, digest_hex)~ for the same session, and clients connected to interrupted SSE token streams need a cryptographically authenticated, zero-duplicate, zero-drop resume path on the surviving failover winner.
+
+** Decision
+Extend the three-plane architecture with a dedicated ~Runtime.emmu +federated-quorum-reconciler~ feature and 6-level ~json-proto~ serving profile (~kontinuum-emmu-federated-reconciler-v1~ extending ~kontinuum-emmu-quorum-failover-v1~):
+
+1. *Plane-1 Pure C11 Single-Source Contract* (=kont_emmu_federated_quorum_reconciler.h= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]), =substrate_federated_quorum_reconciler.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]])):
+   - Strictly ~policy_bits == 0~, ~KONT_FQR_CAPS_ALL == 31~, zero OpenSSL linkage (reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]]), zero runtime environment-variable queries, dual-compiler clean (~clang~ + ~gcc-16 -std=c11 -Wall -Wextra -Werror -pedantic~).
+   - ~kont_fqr_plan_batch_evacuation~: enforces batch bounds ~[1..64]~, peer accounting ~healthy + draining + open_circuit <= total <= 16~, zero-tenant ~403~, zero-healthy ~503~, capacity clamping ~assigned <= healthy * max_per_peer~, and exact conservation ~assigned + deferred == requested~ (zero dropped sessions).
+   - ~kont_fqr_reconcile_split_brain~: deterministic total precedence (~quorum_term > fencing_epoch > phase~), clean convergence (~200~) for identical digests, and mandatory fail-closed quarantine (~409~) on dual-commit digest conflict, commit-vs-abort split, or dual-prepared digest conflict at identical ~(term, epoch)~.
+   - ~kont_fqr_validate_stream_reattach~ + FIPS 180-4 SHA-256 ~kont_fqr_compute_reattach_seal~ / constant-time ~kont_fqr_verify_reattach_seal~: binds ~(tenant_domain, session_id, target_node_id, quorum_term, fencing_epoch, last_acked_seq)~, enforces tenant isolation (~403~), tampered-seal rejection (~422~), quarantine/stale-fence/sequence-conflict rejection (~409~), and exact zero-duplicate/zero-drop resume (~next_chunk_seq == last_acked_seq + 1~, ~last_acked_seq + replay_count == server_head_seq~).
+
+2. *Plane-2 Lever-E FFI & Explicit Organizational Yuanxu DI* (=ffi-federated-quorum-reconciler.ss= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]), [[file:../../runtime/emmu/federated-quorum-reconciler.ss][federated-quorum-reconciler.ss]]):
+   - Mounted as explicit sealed POO feature ~Runtime.emmu +federated-quorum-reconciler~ via [[file:../../runtime/emmu/features/federated-quorum-reconciler/types.ss][types.ss]], [[file:../../runtime/emmu/features/federated-quorum-reconciler/objects.ss][objects.ss]], [[file:../../runtime/emmu/features/federated-quorum-reconciler/interface.ss][interface.ss]], [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]], [[file:../../init.ss][init.ss]], and [[file:../../t/yanxu/Runtime/emmu/emmu-test.ss][emmu-test.ss]] (zero ~Any~ wildcards, zero digits in feature/type names, zero ~:std/*~ or external sibling imports).
+
+3. *Plane-3 6-Level Declarative ~json-proto~ Profile & Live Multi-Node TCP/SSE Serving*:
+   - [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-federated-reconciler.json][kontinuum-emmu-federated-reconciler.json]] registered in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] as ~KontinuumFederatedReconcilerProfile.~ (6-level POO prototype inheritance, 9 built-in profiles).
+   - [[file:../../server/http-plane/emmu-federated-reconciler-serving.ss][emmu-federated-reconciler-serving.ss]] registered in [[file:../../server/http-plane/build.ss][server/http-plane/build.ss]] and wired into [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]], and [[file:../../server/delta-strata/unified-http-listener.ss][unified-http-listener.ss]]:
+     - ~GET  /v1/protocols/reconcile/telemetry~
+     - ~POST /v1/protocols/reconcile/evacuate-batch~ (with optional live multi-node TCP orchestration across healthy peers)
+     - ~POST /v1/protocols/reconcile/split-brain~
+     - ~POST /v1/protocols/reconcile/stream-reattach~ (JSON or live ~text/event-stream~ SSE replay with ~data: [DONE]~ termination)
+
+** Formal Verification (Gate 1)
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuFederatedQuorumReconcilerSafety.lean][EmmuFederatedQuorumReconcilerSafety.lean]] — 24 standalone zero-import theorems (~-DwarningAsError=true~, ~0 sorry~, zero digits in identifiers/theorem names).
+- *CBMC 6.11.0 (Native C11 ~proc_pidinfo~ × FunFlow OOM Guard)*: =harness.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) — ~BASE + 18/18~ red-team mutants KILLED.
+- *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-federated-quorum-reconciler-protocols.sysml][emmu-federated-quorum-reconciler-protocols.sysml]] — ~KontinuumEmmuFederatedQuorumReconcilerProtocols::Audit() = true~ (~REQ-FQR-01..06~, 12 witnesses).
+
+** Real Apple M2 Pro Silicon Proof (Gate 2)
+- Build: [[file:../../dev/build-fanout-serve.ss][dev/build-fanout-serve.ss]] via ~just build-serve~ (~rc=0~, zero OpenSSL/libcrypto linkage).
+- Live 3-Node Loopback TCP & SSE Re-Attach Test Suite: [[file:../../t/integration/server/emmu-federated-quorum-reconciler-test.ss][emmu-federated-quorum-reconciler-test.ss]].
+- Live M2 Pro Benchmark: [[file:../../benchmarks/emmu-federated-quorum-reconciler-bench.ss][emmu-federated-quorum-reconciler-bench.ss]].
+
+** Consequences
+- *Positive*: Cloud gateways and multi-node clusters gain a single unified ~json-proto~ surface covering bounded zero-drop multi-session evacuation, fail-closed post-partition split-brain reconciliation with quarantine fencing, and cryptographically authenticated zero-duplicate/zero-drop live SSE stream re-attach across nodes.
+- *Honest Boundary*: Cross-region WAN consensus (e.g., Paxos/Raft log replication over high-latency geo-distributed links) remains outside the single-cluster low-latency LAN scope of ADR-0145.

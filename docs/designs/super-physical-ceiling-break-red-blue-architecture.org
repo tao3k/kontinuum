@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Design & Aggressive Red-Blue Formal Audit: Super-Physical Ceiling Break (Campaigns 5-8)
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Design & Aggressive Red-Blue Formal Audit: Super-Physical Ceiling Break (Campaigns 5-8) :design:architecture:redblue:sdd:
+:PROPERTIES:
+:ID: kont-design-super-physical-ceiling-break-red-blue
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_STATUS: proposed
+:PARENT_ADR: [[id:kont-adr-0244-super-physical-ceiling-break][ADR-0244]]
+:LEAN_PROOF: dev/proofs/lean/SuperPhysicalCeilingBreakRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/super_physical_ceiling_break_red_blue_spec.qnt
+:SYSML_MODEL: dev/sysml/compiler/structural-context/super-physical-ceiling-break-red-blue.sysml
+:END:
+
+** 1. The Super-Physical Conservation Law (Stacking Multiplicatively Over ADR-0243)
+
+=ADR-0243= broke the single-token bandwidth axiom via =LM_HEAD= pruning,
+softcap-raw CEGAR, router-mass certified MoE, and =gerbil-parser= + =ASP x
+Marlin= zero-DRAM spans. =ADR-0244= breaks the remaining *four deeper physical
+walls* that cap real-world Useful-Answer TQS below =400--1,000+ tok/s=:
+
+#+BEGIN_SRC text
+TQS_useful =
+  (1 / (1 - TRR))                         [C8: <think> Redundancy Reduction]
+  * H_cone                                [C6: Structural-DAG Parallel M-Cone]
+  * k_wave(MTP/EAGLE + LR-Soft)           [C7: Sub-ms ANE/MTP Prose Drafting]
+  / ( (1 - NSR) * (d_eff / L)
+      * t_wave(LM_pruned, FFN_dead_gate, MoE_cert, B)   [C5: -58% FFN DRAM!]
+      + t_scheme )
+#+END_SRC
+
+** 2. Aggressive Red-Team vs. Blue-Team Adversarial Matrix (8 Vectors: =RB-7A..RB-10B=)
+
+| ID | Campaign | Red-Team Attack Vector | Formal Vulnerability Proven (Lean 4) | Blue-Team Verified Defense | Concurrent Race & Mutation Gate (Quint) |
+|---|---|---|---|---|---|
+| *RB-7A* | C5 (FFN Pruner) | *=W_down= Row-Major Column-Scatter Tax & SRAM Spill* | =rb7a_row_major_wdown_scatter_blocks_skip=: skipping isolated neurons inside packed 32-element row-major =Q4_0= =W_down= blocks still loads 100% of =W_down= | Cold-arena Neuron-Striped =W_down^T= (=0= extra RAM, contiguous skip of =W_gate_lsb + W_up + W_down^T=) + fixed-order FP32 accumulation inside =<= 14 KiB= Metal TG SRAM (=bt7a_neuron_striped_wdown_sram_and_dram_reduction=) | =redInjectWdownLayoutAndSramOverflow=, =invWdownNeuronStripedAndSramBounded=, =ffnDeadNeuronPrunerAndFallbackTest= |
+| *RB-7B* | C5 (FFN Pruner) | *SiLU/GeGLU Non-Zero Negative Lobe & =W_up= Outlier Explosion* | =rb7b_naive_negative_gate_prune_with_up_outlier_corrupts=: pruning at =g < 0= ignores SiLU dip (=silu(-1.28) = -0.278=) and unbounded =|W_up . x|= outliers | Strict decay-zone threshold (=g_ub <= -tau_safe=, =tau >= 2= SiLU / =>= 1= GeGLU) + precomputed scalar row norms (=||W_up[j]||_2=, =||W_down[:,j]||_2=) bounding =|Delta h_j|= without reading =W_up/W_down= + cumulative Lipschitz margin certificate (=bt7b_norm_bounded_dead_neuron_prune_preserves_0ulp=) + surgical full-FFN re-verify | =redInjectFfnOutlierUncertifiedRow=, =invNoUncertifiedFfnPruneInStrict0Ulp=, =ffnDeadNeuronPrunerAndFallbackTest= |
+| *RB-8A* | C6 (=M-Cone= DAG) | *Cross-Hole Semantic Dependency Contradiction* | =rb8a_dependent_parallel_holes_break_causality=: decoding dependent holes concurrently causes mismatched definitions/callers | Structural DAG Independence Certificate (=not Reach(h_i, h_j) && not Reach(h_j, h_i)=) + Topological Stratum Scheduling (=bt8a_independent_stratum_dag_preserves_topological_soundness=) | =redInjectDependentHoleParallelLaunch=, =invParallelHolesStrictlyIndependent=, =mconeDagIndependenceAndReconcileTest= |
+| *RB-8B* | C6 (=M-Cone= GDN) | *GDN Recurrent-State Fork Drift & Sequential 0-ULP Violation* | =rb8b_gdn_unreconciled_stratum_corrupts_downstream=: launching Stratum =k+1= after parallel GDN holes without canonical state merge corrupts =S_t= | Explicit =SpecParallelizable= policy gate (never silently replacing strict sequential 0-ULP) + mandatory batched canonical-order GDN/KV Reconcile Prefill between non-terminal strata + =H <= 8= GDN Zero-Blit cap (=bt8b_stratum_reconcile_and_parallel_speedup=) | =redInjectUnreconciledGdnStratumAndSeqModeBypass=, =invGdnStratumReconciledAndPolicyGated=, =mconeDagIndependenceAndReconcileTest= |
+| *RB-9A* | C7 (ANE/EAGLE) | *Concurrent Online Update Torn Weights, NaN Drafts & UMA Bandwidth Theft* | =rb9a_concurrent_draft_write_or_uma_theft_degrades=: mutating live draft weights tears floats/NaNs; unbounded background training steals GPU DRAM bandwidth | Wait-free double-buffered =atomic-box= shadow publication gated by NaN-free + holdout acceptance improvement, =bgBandwidthPct <= 5%= idle/thermal gate, and unconditional =0-ULP= isolation (=bt9a_shadow_draft_head_unconditional_0ulp_and_double_buffer=) | =redInjectTornNanShadowDraftAndUmaTheft=, =invShadowDraftZeroTornZeroUmaTheft=, =shadowDraftDoubleBufferAndMoeSpineTest= |
+| *RB-9B* | C7 (MTP/MoE) | *Wide Sub-ms MTP/EAGLE Tree Re-Triggering MoE Coupon-Collector Explosion* | =bt9b_spine_first_mtp_respects_moe_union_and_beats_b1=: wide fanout MTP trees inflate MoE distinct expert union =U= past break-even | Spine-First narrow-fork tree shaping for MoE models strictly enforcing =U <= U_BUDGET= + online ROI depth shrink | =redInjectWideMtpMoeUnionExplosion=, =invMtpRespectsMoeUnionBudget=, =shadowDraftDoubleBufferAndMoeSpineTest= |
+| *RB-10A* | C8 (=Think=-Trap) | *Premature =</think>= Short-Circuit Destroying Hard Reasoning Accuracy* | =rb10a_premature_think_cut_breaks_lossless_and_hard_reasoning=: cutting during oscillation or under lossless 0-ULP mode corrupts answers | Explicit =thinking-mode= firewall (=exact-lossless= default = 0 cuts) + *Triple-Barrier Convergence Gate* (=minThinkBudgetReached && stableCount >= K_CONVERGE && openFactTraps == 0=, =bt10a_triple_barrier_think_shortcircuit_and_useful_tqs_law=) | =redInjectPrematureOrLosslessThinkCut=, =invThinkShortcircuitPolicyAndTripleBarrier=, =thinkTrapTripleBarrierAndFactReceiptTest= |
+| *RB-10B* | C8 (=Think=-Trap) | *Tainted/Stale Fact Injection Poisoning Mid-=<think>= KV Context* | =bt10b_fact_trap_requires_six_guard_marlin_receipt=: injecting unverified or stale =ASP/Marlin= facts mid-thought poisons downstream reasoning | Mandatory *6-Guard =MarlinCausalBypass= Receipt* (=taintClean && aspGenClean && bitemporalClean && authorized=) on every SRFI-226 fact syscall; fail-closed decline resumes normal reasoning | =redInjectTaintedMidThinkFactTrap=, =invMidThinkFactSyscallSixGuardClean=, =thinkTrapTripleBarrierAndFactReceiptTest= |
+
+** 3. Eight Non-Obvious Architectural Gaps Uncovered by Formalization (=G13..G20=)
+
+1. *Gap G13 — Neuron-Striped =W_down^T= + =<= 14 KiB= Metal TG SRAM Eliminates =W_down= Scatter*:
+   Standard row-major =Q4_0= =W_down= packs 32 neurons per block, making
+   scattered neuron skipping impossible. Cold-arena transposing =W_down= to
+   neuron-striped =[N_ff, D_model]= costs *=0 B= extra RAM*, fits the FP32
+   accumulator comfortably inside Apple Silicon's 32 KiB threadgroup SRAM
+   (=8--11 KiB= across =Qwen4=, =OpenJEV-4B=, =Gemma-4=), preserves fixed-order
+   0-ULP reduction, and unlocks full =58%--68%= FFN DRAM elimination.
+2. *Gap G14 — Norm-Bounded Decay-Zone Gate Certificate (Plus GeGLU =e^{-z^2/2}= Advantage)*:
+   Naive =g < 0= pruning fails on SiLU's =-0.278= dip and =W_up= activation
+   outliers. Restricting pruning to the monotone decay zone (=g_ub <= -tau_safe=,
+   =tau >= 2= SiLU / =>= 1= GeGLU) and precomputing scalar =||W_up[j]||_2= and
+   =||W_down[:,j]||_2= (=~18 KiB/layer=) bounds worst-case neuron perturbation
+   *without reading =W_up= or =W_down=* — and reveals that =Gemma-4='s GeGLU
+   decays super-exponentially (=~|z|e^{-z^2/2}=), certifying dead neurons far
+   earlier than SiLU!
+3. *Gap G15 — Topological Stratum Scheduling Eliminates Cross-Hole Contradictions*:
+   Parallel =M-Cone= hole decoding is sound ONLY across mutually unreachable
+   nodes of the =gerbil-parser/ASP= dependency DAG (=Indep(h_i, h_j)=).
+   Separating shared definitions into Stratum 0 and independent sibling bodies
+   into Stratum 1 preserves causal coherence while achieving =H=x wave
+   amplification.
+4. *Gap G16 — Canonical-Order GDN/KV Reconcile Prefill Between Non-Terminal Strata*:
+   Pure-attention models need only RoPE alignment across parallel holes, but
+   hybrid GDN models (=OpenJEV-4B=, =Qwen4=) have strictly sequential recurrent
+   state =S_t=. Terminal strata require zero rejoin; non-terminal strata MUST
+   run one fast batched canonical-order reconcile prefill before Stratum =k+1=.
+5. *Gap G17 — Double-Buffered Shadow Publication + Holdout Gate Eliminates Online Draft Poisoning*:
+   Updating a =<= 32 MiB= online EAGLE-style draft head in-place tears UMA
+   weights and risks NaN collapse. Updating an isolated shadow buffer on idle
+   E-cores/ANE (=bgBandwidthPct <= 5%=), checking finite weights + holdout
+   acceptance gain, and publishing via wait-free =atomic-box= swap guarantees
+   zero torn reads and unconditional 0-ULP preservation.
+6. *Gap G18 — Spine-First MTP/EAGLE Shaping Prevents MoE Coupon-Collector Regression*:
+   Coupling a sub-ms MTP/EAGLE head naively to a wide bush tree on MoE models
+   re-triggers =ADR-0243= Coupon-Collector explosion. Spine-first shaping
+   (deep chain + narrow top-2 forks strictly capped by =U <= U_BUDGET=)
+   preserves MoE bandwidth dominance on pure novel prose.
+7. *Gap G19 — Triple-Barrier =<think>= Convergence & Lossless Mode Firewall*:
+   Never silently alter =<think>= under strict =0-ULP= lossless mode. Under
+   explicit =certified-shortcircuit=, require all three barriers
+   (=minThinkBudgetReached && stableCount >= K_CONVERGE && openFactTraps == 0=)
+   so hard multi-step reasoning is never prematurely truncated.
+8. *Gap G20 — 6-Guard =MarlinCausalBypass= Receipts on Mid-=<think>= Fact Syscalls*:
+   SRFI-226 continuation traps injecting =ASP x Marlin= facts mid-thought MUST
+   verify the exact same 6-Guard receipt as =R0= (=taintClean && aspGenClean &&
+   bitemporalClean && authorized=), failing closed on any late =knowledgeTime=
+   retraction or taint.
+
+** 4. Implementation Wave Map (Post-ADR-0243 Waves C5--C8)
+
+1. *Wave C5*: Add cold-arena neuron-striped =W_down^T= packing + scalar row-norm
+   table (=||W_up||_2=, =||W_down||_2=) + centered MSB-2 =W_gate= dead-neuron
+   pruner kernel with TG SRAM FP32 accumulator and cumulative Lipschitz 0-ULP
+   re-verify gate.
+2. *Wave C6*: Wire =gerbil-parser= / =ASP= dependency DAG stratum compiler into
+   =metal-mcone-wave-driver.ss= (=is_tree = 2=, =SpecParallelizable= gate,
+   GDN canonical-order inter-stratum reconcile prefill).
+3. *Wave C7*: Wire native =blk.40= MTP spine-first MoE tree driver + idle
+   E-core/ANE double-buffered =<= 32 MiB= shadow EAGLE head extending
+   =std/algorithms/latent-micro-propagator.ss=.
+4. *Wave C8*: Wire SRFI-226 =<think>= fact-trap syscall (6-Guard =Marlin/ASP=
+   receipt) and triple-barrier =certified-shortcircuit= =R1-Hard= =</think>=
+   policy into =Dynamic Config= (=serving:= domain).

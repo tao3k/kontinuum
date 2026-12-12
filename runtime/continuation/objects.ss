@@ -5,12 +5,12 @@
 ;;; Clean object-layer facade for `Runtime.continuation`:
 ;;; Multi-prompt delimited continuation control objects, algebraic inference
 ;;; effects, and composable inference runners delegating low-level SRFI-226/230
-;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
+;;; mechanics to `Runtime.fanout-primitives` and pure brackets to `funcs.ss`.
 
-(import "./types.ss"
+(import
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena "./types.ss"
         "./funcs.ss"
-        "../concurrency/objects.ss"
-        :tao3k/kontinuum/csrc/ffi)
+        "../concurrency/objects.ss")
 (export continuation-backend-symbol
         reset reset-thunk
         shift shift-proc
@@ -140,7 +140,7 @@
                                                      (with-cow-fork seq 1
                                                        (lambda (child)
                                                          (set! expanded (+ expanded 1))
-                                                         (set! peak-phys (max peak-phys (c-kont-arena-live-blocks arena)))
+                                                         (set! peak-phys (max peak-phys (emmu-arena-live-blocks arena)))
                                                          (k child)))))
                                                  branches))))
                                   (+ d 1)))

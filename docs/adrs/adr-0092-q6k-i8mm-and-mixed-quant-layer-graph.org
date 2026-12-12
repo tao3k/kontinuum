@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0092 — Stateless ARM64 I8MM Q6_K Super-Block & Fused Residual Microkernels with Gerbil-Scheme Unified Mixed-Quant Layer Graph Compiler
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0092 — Stateless ARM64 I8MM Q6_K Super-Block & Fused Residual Microkernels with Gerbil-Scheme Unified Mixed-Quant Layer Graph Compiler :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0092
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0091][ADR-0091 Stateless ARM64 I8MM Q4_K_M Super-Block & Zero-Intermediate Fused SwiGLU/GeGLU Microkernels with Gerbil-Scheme Heterogeneous Wave-Graph Compiler]]
+:SYSML_PACKAGE: KontinuumQ6kMixedQuantLayerProtocols
+:END:
+
+** 1. Context & Full Production GGUF Quant Closure (`Qwen4-35B-A3B` & `Gemma-4-26B/31B`)
+
+Production GGUF checkpoints of `Qwen4-35B-A3B` and `Gemma-4-26B/31B` use 210-byte
+`Q6_K` super-blocks (16 x 16 signed 6-bit weights) for high-sensitivity tensors
+such as `LM-Head`, attention `V`/`O`, and FFN/MoE `Down` projections. Completing
+ARM64 `I8MM (SMMLA)` / `SDOT` coverage for `Q6_K` closes all four production
+GGUF quantized formats (`Q4_0`, `Q8_0`, `Q4_K_M`, `Q6_K`), while fusing
+`+ residual` into `Q6_K Down` eliminates an extra `2 * B * H` float DRAM pass.
+
+** 2. Decision: Strict Gerbil-Scheme and C Frameworks Separation
+
+*** 2.1 C Mechanism Framework (Zero Policy, =policy_bits == 0=)
+- [[file:../../csrc/include/kont_substrate_framework.h][kont_substrate_framework.h]] &
+  [[file:../../csrc/core/substrate_framework.c][substrate_framework.c]]:
+  Advertise `KONT_SUBSTRATE_CAP_Q6K_I8MM` (`1 << 14`) and
+  `KONT_SUBSTRATE_CAP_MIXED_LAYER_GRAPH` (`1 << 15`).
+- [[file:../../csrc/include/kont_simd_i8mm_q6k.h][kont_simd_i8mm_q6k.h]] &
+  [[file:../../csrc/core/substrate_q6k_ops.c][substrate_q6k_ops.c]]:
+  - Reuse `kont_q8_act_block_t` and `kont_q8_act_pair_t` from `ADR-0090`.
+  - Compute two 16-element `Q6_K` sub-block dots per 32-element activation block
+    via `SMMLA` (`vmmlaq_s32`) / `SDOT` and combine `sc_even * dot_lo + sc_odd * dot_hi`
+    in exact `int32` (`|S32| <= 16,646,144 < 2^24`), fitting strictly inside IEEE-754
+    `binary32` mantissa with zero rounding loss (`SCALAR == SDOT == SMMLA`, `0-ULP`).
+  - Support optional in-register `+ residual` fusion with literal `0-ULP` parity
+    against unfused `(Q6_K + residual)`.
+
+*** 2.2 Gerbil-Scheme Dynamic Concurrency Framework (Unified Layer Wave Graph)
+- [[file:../../runtime/framework/mixed-quant-layer-graph.ss][mixed-quant-layer-graph.ss]]:
+  - `compile-q6k-gemm-plan` & `execute-q6k-gemm-plan-fanout!` /
+    `execute-q6k-gemm-plan-with-residual-fanout!`: Dispatches 8-row-aligned `Q6_K`
+    tiles over Actor-Fanout Chase-Lev `dynamic-wave-execute-fanout!`.
+  - `compile-mixed-quant-ffn-block-plan` & `execute-mixed-quant-ffn-block-fanout!`:
+    Chains Stage 1 (`ADR-0091` Fused `Q4_K_M` `Gate+Up+SwiGLU/GeGLU`) directly
+    into Stage 2 (`ADR-0092` Fused `Q6_K` `Down + Residual Add`), saving
+    `4 * B * M_ffn + 2 * B * H` DRAM floats per layer wave.
+- [[file:../../server/spec-batch.ss][spec-batch.ss]]:
+  Exposes `spec-batch-compile-mixed-quant-ffn-block-plan` on the live wave boundary.
+
+** 3. Formal Verification & Contracts
+- Lean 4: [[file:../../dev/proofs/lean/Q6kMixedQuantLayerGraphSafety.lean][Q6kMixedQuantLayerGraphSafety.lean]]
+  (10/10 theorems, `-DwarningAsError=true`, `0 sorryAx`).
+- CBMC 6.11.0: [[file:../../dev/proofs/cbmc/q6k-mixed-layer-c11/harness.c][harness.c]]
+  (`BASE 0 failed`, `8/8` red-team negative mutants caught `rc=10`).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/q6k-mixed-quant-layer-protocols.sysml][q6k-mixed-quant-layer-protocols.sysml]]
+  (`KontinuumQ6kMixedQuantLayerProtocols::Audit() = true`, `REQ-Q6KLAYER-1..3`).
+- Integration & Benchmarks:
+  [[file:../../t/integration/server/q6k-mixed-quant-layer-test.ss][q6k-mixed-quant-layer-test.ss]] and
+  [[file:../../benchmarks/q6k-mixed-quant-layer-bench.ss][q6k-mixed-quant-layer-bench.ss]].

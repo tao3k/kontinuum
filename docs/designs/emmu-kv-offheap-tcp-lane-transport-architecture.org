@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: EMMU KV Off-Heap Striped TCP AEAD Data Plane Transport Architecture
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:2
+
+* EMMU KV Off-Heap Striped TCP AEAD Data Plane Transport Architecture :design:runtime:emmu_kv:sdd:
+:PROPERTIES:
+:ID: kont-design-emmu-kv-offheap-tcp-lane-transport
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime-transport
+:SDD_PARENT: [[id:kont-arch-red-blue-ceiling-break-audit][Kontinuum Red-Blue Audit]]
+:SYSML_PACKAGE: KontinuumEmmuKvOffheapTcpLaneTransport
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuKvOffheapTcpLaneTransportSafety.lean
+:QUINT_SPEC: dev/proofs/quint/emmu_kv_offheap_tcp_lane_transport_spec.qnt
+:END:
+
+** 1. Namespace & Feature Scope
+
+- *Runtime Namespace*: =:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane=
+- *Source File*: =runtime/emmu-kv/offheap-tcp-lane.ss=
+- *Structural Context*: =dev/sysml/compiler/structural-context/emmu-kv-offheap-tcp-lane-transport.sysml=
+- *Formal Proofs*:
+  - Lean 4: =dev/proofs/lean/EmmuKvOffheapTcpLaneTransportSafety.lean=
+  - Quint: =dev/proofs/quint/emmu_kv_offheap_tcp_lane_transport_spec.qnt=
+- *Declarative Test Suite*: =t/yanxu/Runtime/emmu-kv-offheap-tcp-lane-transport-pbt-test.ss=
+
+This module implements the zero-FFI Pure-Scheme striped POSIX TCP + OpenSSL 3 Encrypt-then-MAC AEAD (=AES-256-CTR= + =HMAC-SHA256=) bulk KV-slab transport plane layered directly over =:tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine=.
+
+** 2. Adversarial Red-Team Findings Closed
+
+1. *Deterministic AES-CTR IV Collision & Counter Wrap*: The previous =%make-frame-iv= packed =(lane-id, seq, hash(lane-id, seq))= with no per-session random salt and a non-zero 32-bit tail colliding with OpenSSL's AES-CTR block counter. Hardened sessions bind a cryptographic random 32-bit =session-salt= (=iv[0..3]=), 16-bit =lane-id= (=iv[4..5]=), 48-bit monotonic =seq= (=iv[6..11]=), and clean zero initial counter =0x00000000= (=iv[12..15]=), with strict =seq < 2^48= enforcement.
+2. *Zero Anti-Replay & Header Reserved/Flags Bypass*: The server previously ignored =hdr[32..39]= (=seq=), =hdr[20..23]= (=reserved=), and unknown flag bits, while the client assigned =seq= outside =lane-mu= (allowing out-of-order wire frames). Hardened TX serializes monotonic =seq= assignment, IV derivation, encryption, MAC, and socket write per lane under =lane-mu=, while RX enforces =magic == #x4B4F4831=, =reserved == 0=, =flags & ~3 == 0=, =0 <= plen <= slot-cap=, =expected-min-seq <= seq < 2^48=, =iv[12..15] == 0=, =iv[6..11] == seq=, constant-time =HMAC-SHA256= verification before decryption, and fail-closed termination on replay/auth/digest faults.
+3. *Accept-vs-Close Socket Leak & Partial Open/Connect Leaks*: Server accept threads now synchronize =active-socks= registration with =close-tcp-data-server!= under =sock-mu= (closing sockets immediately if =closed-b == 1=), check =closed-b == 0= before sealing into =dst-ring=, and roll back already-opened sockets on partial bind or connect failure.
+4. *Client Post-Close UAF, Fake Flush & Negative RR Lane Index*: =tcp-client-send-batch!= now acquires an atomic =(closed-b, in-flight)= admission lease under =fl-mu= with =unwind-protect= drain notification, =tcp-client-flush!= genuinely waits for =in-flight == 0=, =close-tcp-data-client!= closes sockets to unblock stalled writes and drains =in-flight == 0= before returning, lane selection masks the round-robin cursor non-negatively, and =unwind-protect= guarantees exact SHM pin/unpin conservation.
+5. *Exception-Safe Condition Variables & Tracked CLOS-MOP Engine*: =tcp-server-wait-recv!=, =tcp-client-flush!=, and =close-tcp-data-client!= guard mutex ownership via explicit =locked?= state inside =unwind-protect=, and =OffheapTcpLaneEngine.= exposes tracked =AlgorithmEngineBase.= methods (=plan=, =verify-invariants=, =execute=, =telemetry-snapshot=).

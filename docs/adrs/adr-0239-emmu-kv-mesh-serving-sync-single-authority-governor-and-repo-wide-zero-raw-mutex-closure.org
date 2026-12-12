@@ -1,0 +1,103 @@
+#+TITLE: ADR-0239: Single-Authority EMMU-KV Mesh Serving Sync Governor & Total Repo-Wide Zero-Raw-Mutex Closure
+#+DATE: 2026-12-10
+#+STATUS: Accepted & Formally Verified
+
+* Context
+
+After converging all seven non-server trees (=std/=, =profiles/=, =runtime/=,
+=reasoning/=, =compiler/=, =models/=, =kernel/=) and ten of eleven serving
+planes onto single-authority runtime governors built directly on native Gerbil
+Actor and =:std/sync=, =server/idwr-mesh/= remained the sole plane in the
+entire Kontinuum repository containing raw =mutex-lock!= / =mutex-unlock!=
+calls (129 raw operations across 21 modules).
+
+A line-by-line concurrency and security audit of all 21 modules uncovered
+seven concrete production hazards:
+
+1. *Live Double-Unlock & SRFI-226 Escape Deadlocks* (=plas-serving-router.ss=,
+   =plas-policy-evolution.ss=, =cross-model-emmu-transfer.ss=,
+   =spectral-cluster-router.ss=, =universal-spectral-basis.ss=,
+   =mesh-predictive-stress.ss=, =mesh-wormhole-attractor.ss=):
+   =plas-serving-router.ss= unlocked =state-mtx= before =(validate ...)= inside
+   =with-exception-catcher= whose handler unconditionally unlocked =state-mtx=
+   a second time on validation error; all 15 =with-exception-catcher= sites
+   also leaked =gpu-mutex= / =state-mtx= permanently under delimited
+   continuation escapes (=call/cc= / =abort-to-prompt=).
+2. *Unprotected Tokenizer Cache Lock Leak & Double-Close Refcount Underflow*
+   (=gguf-tokenizer.ss=): all four raw lock sections lacked unwind protection,
+   and =gguf-tok-close!= performed a non-atomic check-and-clear on =tok-box=,
+   allowing concurrent double-close to decrement the shared cache refcount
+   twice and prematurely evict another actor's live BPE table.
+3. *Unordered Double-Checked Locking & Mutex-Serialized Temp Counter*
+   (=ascent-cluster-governance.ss=, =ascent-tenant-health-governance.ss=,
+   =ascent-traffic-governance.ss=): all six compiled Ascent Datalog program
+   singletons performed unordered box reads without acquire/release fences,
+   and =%next-atomic-tmp-path= acquired a mutex just to increment a fixnum.
+4. *Per-Request Contended Protocol Registry Reads* (=protocol-registry.ss=):
+   every hot HTTP request looking up active protocol profiles acquired
+   =reg.mtx= via re-entrant =dynamic-wind=.
+5. *Security Policy Version-Rollback TOCTOU*
+   (=packstore-tenant-auth-policy.ss=): =tenant-auth-policy-load-file!= read
+   =auth-policy-version-box= outside =lc.mtx= and overwrote the active policy
+   without re-checking monotonicity inside the critical section, allowing a
+   stale concurrent reload to roll back an active security policy.
+6. *Periodic Checkpoint Double-Spawn, Flock Double-Close & Re-Entrant Drain*
+   (=packstore-daemon-lifecycle.ss=): =start-periodic-checkpoint-scheduler!=
+   checked/set =periodic-running-box= outside =lc.mtx= (risking orphaned
+   threads), =packstore-writer-lock-release!= released the OS descriptor before
+   clearing =lock-fd-box= to =-1=, and drain operations used raw =dynamic-wind=.
+7. *Continuation-Reentry =dynamic-wind= Raw Locks* across
+   =controlplane-protocol-base.ss=, =distributed-cache-affinity.ss=,
+   =packstore-ratelimit-audit.ss=, =packstore-cloud-daemon.ss=,
+   =packstore-restart-recovery.ss=, =paged-multiturn-bank.ss=, and
+   =idwr-mesh-serve.ss=.
+
+* Decision
+
+Converge all 21 remaining raw-mutex modules in =server/idwr-mesh/= onto a
+single authoritative pure-Scheme runtime governor
+=runtime/emmu-kv/mesh-serving-sync-governor.ss= mounted under existing Yuanxu
+DI module =Runtime.emmu-kv= as explicit feature
+=(emmu-kv +mesh-serving-sync-governor)= (=MeshServingSyncGovernorCoordinator.=,
+=MeshServingSyncContract=, optional =mesh-serving-sync-governor= slot on
+sealed =EmmuKvScopeType=), reusing =runtime/emmu/serving-lifecycle-governor.ss=
+with strict =RUNTIME_IMPORTS_SERVER = 0=:
+
+1. =mesh-with-owned-lock=: one-shot escape-safe =with-owned-mutex-wait= across
+   all router, control-plane, audit, affinity, and packstore critical sections,
+   hoisting response schema validation strictly outside the lock.
+2. =mesh-refcount-cache= + =mesh-oneshot-gate=: escape-safe refcounted cache
+   with off-lock load/GC reclamation, wait-free atomic stats, and atomic
+   =atomic-fxbox-swap!= (=0 -> 1=) one-shot close gate on =GgufBpeTokenizer.=.
+3. =mesh-program-singleton-get-or-compile!= + =mesh-atomic-seq=: wait-free
+   acquire/release Ascent program singletons and wait-free monotonic temp
+   file sequences.
+4. =mesh-cow-snapshot-cell=: immutable copy-on-write snapshot published via
+   acquire/release =atomic-box= making =protocol-registry-get=,
+   =protocol-registry-ids=, =protocol-registry-version=, and
+   =protocol-registry-discovery-json= 100% wait-free.
+5. =mesh-monotonic-policy-commit!=: in-lock strict version monotonicity
+   (=cand > cur-ver=) rejecting stale concurrent reloads with HTTP 409.
+6. =mesh-daemon-fd-release-once!=, =mesh-daemon-scheduler-try-start!=,
+   =mesh-daemon-scheduler-stop-and-join!=, and =mesh-drain-{enter!,leave!,begin!,snapshot}=:
+   atomic clear-before-unlock fd release, serialized single-thread scheduler
+   lifecycle with off-lock join, and escape-safe graceful request drain.
+
+* Formal Verification & Evidence
+
+- *Modular SysML v2*:
+  =dev/sysml/compiler/structural-context/delc-backbone/idwr-mesh-serving-sync.sysml=
+  (=KontinuumDelcIdwrMeshServingSync::Audit() = true=, =REQ-DELC-44=),
+  umbrella =KontinuumDelcGraphKvEpistemicBackbone::Audit() = true=, and
+  positive =REQ-IDWR-MESH-SERVING-SYNC-SINGLE-AUTHORITY= in =project.sysml=
+  and =dev/sysml/system-requirements.sysml=.
+- *Lean 4*: =dev/proofs/lean/IdwrMeshServingSyncSafety.lean= (100/100
+  standalone zero-import theorems under =-DwarningAsError=true=, 783 LOC,
+  0 =sorry=/=axiom=/=admit=/=private=, 0 digits in public identifiers).
+- *Quint*: =dev/proofs/quint/idwr_mesh_serving_sync_spec.qnt= (753 LOC, 3/3
+  deterministic adversarial tests + 100,000 x 60 Rust =invAll=, 0 violations).
+- *Repo-Wide Zero-Raw-Mutex Closure*: =RAW_MUTEX_{std,profiles,runtime,reasoning,compiler,models,kernel,server} = 0= (11/11 server planes + 7/7 non-server trees = 0 raw mutex operations across the entire Kontinuum repository).
+- *Testing & Live Metal E2E*: =Std.Testing= PBT/=O-const=/microbenchmark + 5x
+  consecutive uncached 6-actor stress runs + isolated CAS regression across
+  all affected IDWR mesh & EMMU suites + triple live Apple Silicon Metal
+  (=OpenJEV-4B Q4_0=) E2E suites.

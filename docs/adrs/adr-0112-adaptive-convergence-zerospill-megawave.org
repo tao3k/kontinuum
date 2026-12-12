@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0112 — Adaptive Merkle-Pyramid Crossover, Online Residual-Convergence Depth-Skip, Zero-Spill Paired-AMX & Autonomous Single-CB VPT Mega-Wave Engine
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0112 — Adaptive Convergence-Skip & Zero-Spill Paired-AMX Mega-Wave Engine (Runtime.emmu +convergence-zerospill-wave) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0112
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0111][ADR 0111 — Tiered Q4_K/Q2_EMMU Pyramidal Mega-Wave Ring Bridge (Runtime.emmu +tiered-pyramid-ring)]]
+:SYSML_PACKAGE: KontinuumEmmuConvergenceZeroSpillProtocols
+:END:
+
+** Context
+
+Empirical silicon profiling in =ADR-0111= on Apple M2 Pro Metal 3 revealed two whole-layer
+multiplicative levers: (1) when =0-ULP= Radix Merkle compaction already shrinks =B_logical = 4,096=
+below =768= unique tokens (e.g. =Mk87 -> b_unique = 568=), forcing pyramidal shrink down to
+=deep = 142= under-fills GPU compute tiles and incurs radix-compactor overhead (=-18%= throughput
+vs =Mk75=); and (2) rebasing onto =origin/feat/inward-convergence-v2= landed =REQ-EMMU-72..77=:
+autonomous single-CB cold-tail =Q4_K -> Q2_EMMU= VPT migration, decoupled multi-tile shared DAG,
+all-core multi-TG parallel coalescing + zero-spill paired-block AMX, heterogeneous Stage-0 context
+ceiling control, online self-measured residual-convergence depth-skip, and compact FP16 activation
+pipelining.
+
+** Decision
+
+1. *Adaptive Merkle-Pyramid Crossover & 11-Lever Audit-Exact Closure Contract*:
+   - [[file:../../csrc/include/kont_emmu_convergence_zerospill_bridge.h][kont_emmu_convergence_zerospill_bridge.h]]
+     (=policy_bits == 0=) adds =kont_czw_build_adaptive_schedule= (staying strictly flat when
+     =audit_exact != 0= OR =b_unique < min_pyramid_b_uniq=, eliminating small-batch tile under-fill)
+     and =kont_czw_plan_execution= (jointly verifying Audit-Exact closure, compact-FP16 zero-spill
+     soundness, spine-immune convergence skip, and Stage-0 context-ceiling offload).
+2. *Pure-C11 Live Metal 3 Whole-Layer 11-Lever Engine (Zero Handwritten Shaders)*:
+   - [[file:../../csrc/core/substrate_convergence_zerospill_wave.c][substrate_convergence_zerospill_wave.c]]
+     drives =kont_metal_vpt_migrate_cold_tail_online= (single concurrent GPU CB + atomic shadow-bank
+     hot-swap) and =kont_metal_vpt_execute_megawave_ring= with all =REQ-EMMU-72..77= flags active.
+3. *Isolated Lever-E Domain FFI & Explicit Yuanxu DI (=Runtime.emmu +convergence-zerospill-wave=)*:
+   - Adds [[file:../../csrc/ffi-convergence-zerospill-wave.ss][ffi-convergence-zerospill-wave.ss]]
+     and mounts =(emmu ... +convergence-zerospill-wave)= in [[file:../../init.ss][init.ss]] via
+     [[file:../../runtime/emmu/convergence-zerospill-wave.ss][convergence-zerospill-wave.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Adaptive Crossover, Convergence-Skip & Zero-Spill Paired-AMX Whole-Layer Safety
+:PROPERTIES:
+:ID: kont-adr-0112-req-1
+:REQ_ID: REQ-EMMUCZW-1
+:SYSML_REQ: REQ-EMMUCZW-1
+:END:
+
+The 11-lever Mega-Wave engine SHALL keep layer token counts strictly flat when =audit_exact != 0=
+or =b_unique < min_pyramid_b_uniq=, SHALL lock =eff_conv_tau_bps == 0= and full =Q4_K= precision in
+Audit-Exact mode, SHALL keep protected AST Spine tokens and warmup layer 0 immune to convergence
+depth-skip, SHALL require zero-spill paired AMX before eliminating wide activation writes, and SHALL
+route Stage-0 to GPU offload under elevated OS memory pressure (=plvl >= 2=) with =policy_bits == 0=.
+
+**** Scenario: Adaptive Crossover Elimination of Mk87 Cliff & Full 11-Lever Ring Execution
+- WHEN a 16-layer, 128-expert =Q4_K= VPT engine executes =migrate-cold-tail-online!= in ONE GPU CB
+  followed by =execute-convergence-zerospill-wave-ring!= on both =Mk75= (=b_unique = 1,072 >= 768=)
+  and =Mk87= (=b_unique = 568 < 768=) across 4 waves on 2 disjoint banks.
+- THEN =Mk87= automatically activates adaptive flat execution (=pyramid_active == #f=), eliminating
+  tile under-fill while activating zero-spill paired AMX, compact FP16 activation pipe, and online
+  convergence depth-skip with =prot_bypasses == 0=, =nan_count == 0=, and exact Audit-Exact parity.
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuConvergenceZeroSpillSafety.lean][EmmuConvergenceZeroSpillSafety.lean]] (=12= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-convergence-zerospill-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-convergence-zerospill-protocols.sysml][emmu-convergence-zerospill-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/convergence-zerospill-wave.ss][convergence-zerospill-wave.ss]], [[file:../../t/integration/server/emmu-convergence-zerospill-redteam-test.ss][emmu-convergence-zerospill-redteam-test.ss]], [[file:../../benchmarks/emmu-convergence-zerospill-bench.ss][emmu-convergence-zerospill-bench.ss]].

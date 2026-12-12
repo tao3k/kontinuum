@@ -1,0 +1,213 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 57-58 (`REQ-IDWR-54..55`): Crash-Resilient Proof-Gated Autonomous
+;;; Epistemic Workflow Engine (`server/delimited-control/workflow-engine.ss`).
+;;;   Composes 4 nested `:std/control` + `:std/algorithm/{graph,scc,witness}` layers:
+;;;     1. Outer `with-resilient-continuation-supervisor`: captures a native one-shot
+;;;        delimited continuation on live Worker OS `SIGKILL`, reaps the dead PID,
+;;;        cold-boots a fresh Worker OS PID from `KIDX0002`, and resumes seamlessly!
+;;;     2. `:std/algorithm/scc` cycle-breaking (`scc-break-cycle-edges`) + critical-path
+;;;        LPT + model-affinity scheduler (`scc-critical-path-weights`, `active_big <= 1`).
+;;;     3. Zero-RAM-park dual formal oracle (`sysml -strict` + `cbmc --z3` +
+;;;        `ProofOracleCache.`) proof-carrying multi-shot epistemic merge.
+;;;     4. Fail-closed `compact-graph-dirty-cone` automatic self-healing rollback +
+;;;        final `WitnessTree` Merkle DAG certification (`timeline-merkle-audit`).
+
+(import :std/control
+        (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-timeout!)
+        :tao3k/kontinuum/server/delimited-control/resilient-search
+        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/proof-ledger
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
+
+(export
+  execute-verified-epistemic-workflow!)
+
+(def (%wf-str-contains? hay needle)
+  (and (string? hay) (string? needle) (rc-string-contains? hay needle)))
+
+(def (%send-posix-sigkill! pid)
+  ;; Deterministic POSIX `SIGKILL` via strict `/bin/kill` allowlist (zero shell).
+  (when (and (integer? pid) (> pid 1))
+    (let ((p (open-process (list path: "/bin/kill"
+                                 arguments: (list "-9" (number->string pid))
+                                 stdin-redirection: #f
+                                 stdout-redirection: #f
+                                 stderr-redirection: #f))))
+      (with-catch void (lambda () (process-status p)))
+      (with-catch void (lambda () (close-port p)))
+      (event-latch-wait-timeout! (create-event-latch 'workflow-sigkill-settle) 0.08))))
+
+(def (%resilient-workflow-call! eng thunk)
+  ;; Runs `thunk` under the active `with-resilient-continuation-supervisor`.
+  ;; If the Worker OS process died (`SIGKILL` / broken socket), shifts via native
+  ;; `:std/control` one-shot delimited continuation to `recovery-tag` so the
+  ;; supervisor transparently respawns a fresh Worker OS PID and resumes `(raw-k val)`.
+  (let ((res (with-catch (lambda (_e) 'worker-dead) thunk)))
+    (if (eq? res 'worker-dead)
+      (call-with-one-shot-composable-continuation
+        (lambda (raw-k)
+          (abort-current-continuation (.@ eng recovery-tag)
+                                      (list raw-k thunk)))
+        (.@ eng recovery-tag))
+      res)))
+
+(def (execute-verified-epistemic-workflow! store plane eng pcache session-id task-specs
+                                           max-toks require-verified-tail?
+                                           (on-event! #f) (inject-sigkill-step 0))
+  (let ((plan (schedule-epistemic-subgraph task-specs)))
+    (if (not plan)
+      #f
+      (let* ((order        (cdr (assq 'execution-order plan)))
+             (was-cyc      (cdr (assq 'was-cyclic plan)))
+             (post-acyc    (cdr (assq 'post-break-acyclic plan)))
+             (brk-cnt      (cdr (assq 'broken-cycle-count plan)))
+             (brk-edges    (cdr (assq 'broken-cycle-edges plan)))
+             (switches     (cdr (assq 'model-switches plan)))
+             (sess         (.@ plane session))
+             (pid-before   (session-worker-pid sess))
+             (crash0       (unbox (.@ eng crashes-recovered-box)))
+             (last-crash-b (box crash0))
+             (v-steps      (box 0))
+             (t-steps      (box 0))
+             (sy-tot       (box 0))
+             (cb-tot       (box 0))
+             (ch-tot       (box 0))
+             (recl-max     (box 0))
+             (step-idx     (box 0))
+             (step-logs    (box '())))
+        (when on-event!
+          (on-event! 'plan-ready
+                     `((was-cyclic . ,was-cyc)
+                       (broken-cycle-count . ,brk-cnt)
+                       (post-break-acyclic . ,post-acyc)
+                       (model-switches . ,switches)
+                       (task-count . ,(length order)))))
+        ;; Layer 1: Outer SIGKILL-resilient delimited continuation supervisor
+        (with-resilient-continuation-supervisor eng
+          (lambda ()
+            (for-each
+              (lambda (t)
+                (let* ((idx   (+ (unbox step-idx) 1))
+                       (_     (set-box! step-idx idx))
+                       (tid   (cdr (assq 'id t)))
+                       (mid   (cdr (assq 'model t)))
+                       (pr    (cdr (assq 'prompt t)))
+                       (cpw   (cdr (assq 'cp-weight t)))
+                       (vm?   (let ((p (assq 'verified-merge t))) (and p (not (not (cdr p))))))
+                       (slot  (if (%wf-str-contains? (string-downcase mid) "qwen") 2 1))
+                       (cur-a (timeline-merkle-audit store session-id))
+                       (cur-t (if cur-a (cdr (assq 'active-turns cur-a)) 0))
+                       (pre-pid (session-worker-pid sess)))
+                  ;; Optional deterministic SIGKILL fault injection for chaos testing
+                  (when (and (integer? inject-sigkill-step)
+                             (> inject-sigkill-step 0)
+                             (= idx inject-sigkill-step))
+                    (%send-posix-sigkill! pre-pid))
+                  (if (and vm? (> cur-t 0))
+                    (let* ((vfn (wrap-verifier-with-proof-cache
+                                  pcache "formal_dual_oracle" max-toks
+                                  (make-formal-dual-oracle-verifier max-toks)))
+                           (pfx (string-append "wf" (number->string idx) "-" tid))
+                           (res (%resilient-workflow-call!
+                                  eng
+                                  (lambda ()
+                                    (timeline-verified-multishot-merge!
+                                      store plane eng session-id "main" cur-t pfx pr max-toks vfn)))))
+                      (when (> (unbox (.@ eng crashes-recovered-box)) (unbox last-crash-b))
+                        (set-box! last-crash-b (unbox (.@ eng crashes-recovered-box)))
+                        (when on-event!
+                          (on-event! 'worker-recovered
+                                     `((step-id . ,tid)
+                                       (old-pid . ,pre-pid)
+                                       (new-pid . ,(session-worker-pid sess))
+                                       (sigkill-recovered . ,(- (unbox last-crash-b) crash0))))))
+                      (when res
+                        (set-box! v-steps (+ (unbox v-steps) 1))
+                        (set-box! t-steps (+ (unbox t-steps) 1))
+                        (set-box! sy-tot (+ (unbox sy-tot) (cdr (assq 'sysml-subprocs-run res))))
+                        (set-box! cb-tot (+ (unbox cb-tot) (cdr (assq 'cbmc-subprocs-run res))))
+                        (set-box! ch-tot (+ (unbox ch-tot) (cdr (assq 'proof-cache-hits res))))
+                        (set-box! recl-max (max (unbox recl-max) (cdr (assq 'parked-reclaimed-mb res))))
+                        (let ((rec `((id . ,tid) (kind . "verified_merge")
+                                     (model . ,(cdr (assq 'winner-model res)))
+                                     (cp-weight . ,cpw)
+                                     (turn-idx . ,(cdr (assq 'merge-turn res)))
+                                     (proof-cert . ,(cdr (assq 'proof-cert res)))
+                                     (cache-hits . ,(cdr (assq 'proof-cache-hits res)))
+                                     (reclaimed-mb . ,(cdr (assq 'parked-reclaimed-mb res))))))
+                          (set-box! step-logs (cons rec (unbox step-logs)))
+                          (when on-event! (on-event! 'task-verified rec)))))
+                    (let ((r (%resilient-workflow-call!
+                               eng
+                               (lambda ()
+                                 (timeline-step! store plane session-id slot mid pr max-toks)))))
+                      (when (> (unbox (.@ eng crashes-recovered-box)) (unbox last-crash-b))
+                        (set-box! last-crash-b (unbox (.@ eng crashes-recovered-box)))
+                        (when on-event!
+                          (on-event! 'worker-recovered
+                                     `((step-id . ,tid)
+                                       (old-pid . ,pre-pid)
+                                       (new-pid . ,(session-worker-pid sess))
+                                       (sigkill-recovered . ,(- (unbox last-crash-b) crash0))))))
+                      (set-box! t-steps (+ (unbox t-steps) 1))
+                      (let ((rec `((id . ,tid) (kind . "turn")
+                                   (model . ,mid)
+                                   (cp-weight . ,cpw)
+                                   (turn-idx . ,(cdr (assq 'turn-idx r)))
+                                   (tokens . ,(cdr (assq 'tokens r)))
+                                   (proof-cert . ""))))
+                        (set-box! step-logs (cons rec (unbox step-logs)))
+                        (when on-event! (on-event! 'task-complete rec)))))))
+              order)))
+        ;; Layer 4: Automatic Fail-Closed Dirty-Cone Self-Healing Rollback if speculative tail is unverified
+        (let* ((pre-aud  (timeline-merkle-audit store session-id))
+               (pre-cert (if pre-aud (cdr (assq 'latest-proof-cert pre-aud)) ""))
+               (pre-vc   (if pre-aud (cdr (assq 'verified-cuts pre-aud)) 0))
+               (rb-res   (if (and require-verified-tail?
+                                  (> pre-vc 0)
+                                  (string=? pre-cert ""))
+                           (timeline-rollback-to-verified! store session-id)
+                           #f))
+               (auto-rb? (not (not rb-res)))
+               (dirty-n  (if rb-res (cdr (assq 'dirty-cone-dropped rb-res)) 0))
+               (sk-rec   (- (unbox (.@ eng crashes-recovered-box)) crash0))
+               (pid-after (session-worker-pid sess)))
+          (when (and auto-rb? on-event!)
+            (on-event! 'auto-rollback
+                       `((restored-turn . ,(cdr (assq 'restored-turn rb-res)))
+                         (dirty-cone-dropped . ,dirty-n)
+                         (restored-proof-cert . ,(cdr (assq 'restored-proof-cert rb-res)))
+                         (dag-merkle-root . ,(cdr (assq 'dag-merkle-root rb-res))))))
+          (let ((fin-aud (timeline-merkle-audit store session-id)))
+            `((session-id           . ,session-id)
+              (was-cyclic           . ,was-cyc)
+              (post-break-acyclic   . ,post-acyc)
+              (broken-cycle-count   . ,brk-cnt)
+              (broken-cycle-edges   . ,brk-edges)
+              (model-switches       . ,switches)
+              (tasks-executed       . ,(unbox t-steps))
+              (verified-steps       . ,(unbox v-steps))
+              (sysml-subprocs-run   . ,(unbox sy-tot))
+              (cbmc-subprocs-run    . ,(unbox cb-tot))
+              (proof-cache-hits     . ,(unbox ch-tot))
+              (parked-reclaimed-mb  . ,(unbox recl-max))
+              (sigkill-recovered    . ,sk-rec)
+              (worker-pid-before    . ,pid-before)
+              (worker-pid-after     . ,pid-after)
+              (auto-rollback        . ,auto-rb?)
+              (dirty-cone-healed    . ,dirty-n)
+              (final-active-turns   . ,(if fin-aud (cdr (assq 'active-turns fin-aud)) 0))
+              (final-verified-cuts  . ,(if fin-aud (cdr (assq 'verified-cuts fin-aud)) 0))
+              (final-proof-cert     . ,(if fin-aud (cdr (assq 'latest-proof-cert fin-aud)) ""))
+              (final-scc-acyclic    . ,(and fin-aud (cdr (assq 'scc-acyclic fin-aud))))
+              (final-chain-valid    . ,(and fin-aud (cdr (assq 'chain-valid fin-aud))))
+              (final-merkle-root    . ,(if fin-aud (cdr (assq 'dag-merkle-root fin-aud)) 0))
+              (max-active-big       . ,(unbox (.@ plane max-active-big-box)))
+              (steps                . ,(reverse (unbox step-logs))))))))))

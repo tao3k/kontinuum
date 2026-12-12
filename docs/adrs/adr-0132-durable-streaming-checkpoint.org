@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0132 — Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Silicon Checkpoints (Runtime.emmu +durable-streaming-checkpoint)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0132 — Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Silicon Checkpoints (Runtime.emmu +durable-streaming-checkpoint) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0132
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0119][ADR 0119 — Live Streaming Pressure-Resumable Byte-Governed Dual-Substrate Silicon Fabric (Runtime.emmu +streaming-silicon-fabric)]]
+:SYSML_PACKAGE: KontinuumEmmuDurableStreamingCheckpointProtocols
+:END:
+
+** Context
+
+With =ADR-0119= (=cacd534e=), =Runtime.emmu +streaming-silicon-fabric= delivered =14.33x=
+warm resident live loopback TCP/HTTP1.1 Strict SSE streaming (=2.26 ms/chunk=) over pooled
+Metal 3 (=Q4_K= MoE) and ARM64 =I8MM= (=Q6_K= Head) silicon handles with live Mach VM UMA
+byte-budget auto-park and mid-park Causal Firewall quarantine downgrade. Concurrently,
+=REQ-IDWR-85..87= (=409ce709=, =fd070ff1=) introduced Dual-Slot A/B atomic manifest rotation
+and cryptographic tamper guards for Island-3 PackStore state. However, three whole-layer
+survivability gaps remained on the Island-2 streaming silicon plane:
+
+1. *Volatile Streaming Cursors*: =StreamingSiliconFabricRegistry= kept session state,
+   committed SSE cursors, and Causal Firewall quarantine latches exclusively in RAM; a hard
+   server crash or host restart lost all mid-stream continuation points.
+2. *No Pure-C11 Cryptographic Dual-Slot Contract for EMMU Streaming*: No Plane-1 pure-C11
+   FIPS 180-4 SHA-256 contract existed to seal streaming checkpoints with zero OpenSSL linkage,
+   arbitrate Slot A (=primary=) vs Slot B (=previous=), prevent poisoned primaries from
+   corrupting Slot B during rotation, or enforce cross-restart geometry and tenant isolation.
+3. *Quarantine Latch Durability*: Resetting in-memory per-tenant Causal Firewall state across
+   process restarts could inadvertently allow an already-quarantined stream to resume in
+   accelerated escape mode.
+
+** Decision
+
+We introduce =Runtime.emmu +durable-streaming-checkpoint= spanning all three planes with
+strict separation of Gerbil-Scheme and C Frameworks (=policy_bits == 0= in C11, zero OpenSSL
+linkage, zero new Metal/CUDA shaders, zero =getenv()=, zero digits in non-ADR filenames and
+formal identifiers, zero =Any= in POO types):
+
+1. *Plane-1 Pure-C11 Single-Source Contract & FIPS 180-4 SHA-256 Seal*
+   (=kont_emmu_durable_streaming_checkpoint.h= & =substrate_durable_streaming_checkpoint.c=
+   — migrated to 100% pure Gerbil-Scheme + =:std/crypto/digest= & deleted in
+   [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]]):
+   - Deterministic 88-byte little-endian canonical serialization (=kont_dsc_canonical_serialize=)
+     sealed with pure-C11 FIPS 180-4 SHA-256 ([[file:../../csrc/core/kont_sha256.h][kont_sha256.h]])
+     and constant-time 32-byte digest comparison (=kont_dsc_ct_eq_seal=).
+   - Dual-Slot A/B arbitration (=kont_dsc_plan_ab_recovery=) selecting strictly newer valid
+     =epoch_gen=, falling back to Slot B (=.prev=) and scheduling atomic Slot A self-heal when
+     Slot A is truncated, corrupted, or bit-flipped, and composing directly with =ADR-0119='s
+     =kont_ssf_validate_cursor= for exact non-overlapping =[emit_start, emit_end)= continuation.
+   - Poison-proof rotation guard (=kont_dsc_allow_rotate_primary_to_prev=) forbidding rotation
+     of any unverified/tampered primary into Slot B and rejecting epoch, cursor, tenant,
+     geometry, or quarantine regression fail-closed =409=.
+   - Monotonic cross-restart Causal Firewall latch: =effective_quarantine = (latched || live_fw)=
+     forces =effective_audit_exact = 1=, =force_full_restore = 1=, =allow_escape_compaction = 0=.
+
+2. *Plane-2 Hexagonal Yuanxu DI & Durable Dual-Slot Store*
+   (=ffi-durable-streaming-checkpoint.ss= migrated to pure Gerbil-Scheme & deleted in
+   [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]],
+   [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]],
+   [[file:../../runtime/emmu/durable-streaming-checkpoint.ss][durable-streaming-checkpoint.ss]],
+   [[file:../../runtime/emmu/features/durable-streaming-checkpoint/interface.ss][interface.ss]]):
+   - Atomic =.tmp -> rename= Dual-Slot A/B persistence (=.ckpt= + =.ckpt.prev=) backed by
+     strict =:std/encoding/json= parsing and C11 FIPS 180-4 SHA-256 verification.
+   - Explicit sealed POO types (=DurableCheckpointRecordType=, =DurableCheckpointStoreType=,
+     =CheckpointSlotOriginType=, =CheckpointRecoveryStatusType=, =CheckpointRotationActionType=)
+     mounted under =Runtime.emmu= in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]]
+     and [[file:../../init.ss][init.ss]].
+
+3. *Plane-3 Live Loopback TCP/HTTP1.1 Strict SSE Modular IoC Adapter*
+   ([[file:../../server/http-plane/emmu-durable-checkpoint-serving.ss][emmu-durable-checkpoint-serving.ss]],
+   [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]],
+   [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]]):
+   - Exposes =POST /v1/emmu/sessions/durable-stream/start=,
+     =POST /v1/emmu/sessions/durable-stream/resume=,
+     =POST /v1/emmu/sessions/durable-stream/rehydrate=, and
+     =GET /v1/emmu/sessions/durable-stream/telemetry= behind Island-2's strict =F12= =u32=
+     tenant seal (=403=) and =F16= SSE sanitizer.
+
+** Verification (Gate 1 Formal Trinity & Gate 2 Apple Silicon Proof)
+
+- *Lean 4* ([[file:../../dev/proofs/lean/EmmuDurableStreamingCheckpointSafety.lean][EmmuDurableStreamingCheckpointSafety.lean]]):
+  =18/18= standalone zero-import theorems (=-DwarningAsError=true=, =0 sorry=).
+- *CBMC 6.11.0* (=harness.c= superseded by pure-Scheme Lean 4 + SysML v2 & deleted in [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]]):
+  =BASE + 10/10= Red-Team mutants killed under Native C11 =proc_pidinfo= FunFlow OOM Guard
+  (=cbmc_cap=2=, =rss_cap=1536MB=).
+- *SysML v2 Strict #40* ([[file:../../dev/sysml/compiler/structural-context/emmu-durable-streaming-checkpoint-protocols.sysml][emmu-durable-streaming-checkpoint-protocols.sysml]]):
+  =KontinuumEmmuDurableStreamingCheckpointProtocols::Audit() = true= (=REQ-DSC-01..06=, =12= witnesses).
+- *Gate 2 Live Apple M2 Pro Proof*:
+  [[file:../../t/integration/server/emmu-durable-streaming-checkpoint-test.ss][emmu-durable-streaming-checkpoint-test.ss]]
+  and [[file:../../benchmarks/emmu-durable-streaming-checkpoint-bench.ss][emmu-durable-streaming-checkpoint-bench.ss]]
+  verify live Metal 3 + ARM64 =I8MM= handles, real loopback TCP/HTTP1.1 =strict-sse?: #t=,
+  hard crash/restart rehydration, bit-flip tamper Slot B fallback + Slot A self-heal,
+  cross-restart quarantine latch preservation, and 8-thread Actor-Fanout stress with zero handle leaks.

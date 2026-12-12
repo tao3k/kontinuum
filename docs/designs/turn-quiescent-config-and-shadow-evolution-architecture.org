@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXX — Turn-Quiescent Live Config Governance, Shadow-Isolated Pareto Evolution, Watermark-Guarded GDN Pool Shrink & Zero-GC Pillar-1 Serving Telemetry (Defect M22)
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXX: Cross-Plane Turn-Quiescent Live Config Governance & Shadow-Isolated Pareto Evolution :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-turn-quiescent-config-and-shadow-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-metal-decision-head-closed-loop-evolution][Ceiling XXIX: Model-Profile-Driven Metal UMA Decision-Head, Post-Close De-Echo & Compositional Multi-Turn Collapse + Pareto Evolution]]
+:SYSML_PACKAGE: TurnQuiescentConfigAndShadowEvolution
+:END:
+
+** 1. Formal-Verification-Exposed Cross-Plane Defect M22 (`M12 x M15 x M16 x M18 x M19 x M20 x M21`)
+
+Auditing the live cross-plane seams across Ceilings XXV–XXIX (`ServingConfigDomain.`,
+`runtime/config/{dynamic-config,config-evolution}.ss`, `runtime/decode/gdn-lineage-pool.ss`,
+`runtime/emmu-kv/gambit-emmu-slab.ss`, `server/epistemic-plane/short-circuit-serving.ss`,
+and `server/scheduler-plane/post-bandwidth-live-bridge.ss`) exposed four concrete
+cross-plane hazards (**Defects M22a–M22d**):
+
+1. *Defect M22a (Live `gdn-snapshot-slots` Shrink vs Pinned Metal GDN Slots — `M12 x M15`)*:
+   `ServingConfigDomain.` marks only `policy-bits` as cold, leaving `gdn-snapshot-slots`
+   (`[1, 32]`) hot-swappable. Shrinking `gdn-snapshot-slots` below currently refcounted
+   active slots in `runtime/decode/gdn-lineage-pool.ss` orphans or clobbers live Metal
+   GDN recurrent state (`orphanedPinnedSlots > 0`).
+   *Fix*: Watermark-guarded `soft-slot-limit` (`gdn-pool-apply-config-limit!`) restricts
+   new allocations strictly to `[0, soft-slot-limit)` while preserving all existing
+   pinned slots `[soft-slot-limit, phys-cap)` intact and restorable until their
+   refcounts drain to `0`.
+2. *Defect M22b (Evolution Trial Live-Traffic Leakage & Rollback Race — `M12 x M21`)*:
+   `config-evo-trial-candidate!` previously applied unverified/stuttering trial patches
+   directly to the live authoritative config generation before running `trial-fn`,
+   rolling back only after failure. Concurrent serving waves could observe an unverified
+   stuttering candidate (`unverifiedTrialTrafficLeaks > 0`), and a concurrent operator
+   reload could be silently popped by the trial's rollback (`rollbackCorruptions > 0`).
+   *Fix*: Isolated shadow-candidate evaluation (`dynamic-config-eval-shadow-candidate`)
+   plus atomic base-generation CAS promotion (`dynamic-config-promote-if-gen!`) so live
+   traffic NEVER sees unverified trials and concurrent operator edits fail-closed with
+   `'stale-base-gen-conflict`.
+3. *Defect M22c (Mid-Turn Policy Tear Across Unclosed `<think>`, Staged Tools & Decision-Head Authority — `M12 x M10 x M16 x M18 x M19 x M20`)*:
+   Hot-reloading `enable-thinking`, `fact-projection-mode`, or `thinking-max-tokens`
+   while a turn has an open `<think>` block (`M16`) or uncommitted speculative external
+   tools (`M10`/`M18`) tears turn semantics and violates M19 de-echo and M20 policy
+   gating (`midTurnPolicyTears > 0`).
+   *Fix*: Pillar-1 128B immortal `still` `u64vector` `TurnQuiescentConfigFence`
+   (`+turn-quiescent-config-governor`, `Std.Algorithms` Engine #28) pins turn policy at
+   turn open, stages mid-turn reloads into `pending-gen`, and commits cleanly ONLY at
+   quiescent turn boundaries (`!think-open && staged-tools-mask == 0`).
+4. *Defect M22d (Graduated L0 Mutex Allocation Tax & Serving Telemetry Slab — Pillar 1)*:
+   `gambit-emmu-slab-record-clean-hit!` unconditionally took a mutex + seqlock write
+   closure even after slot graduation (`word[10] == 1`), and `short-circuit-serving.ss`
+   maintained 10 individual `atomic-fxbox` telemetry counters (`3,626 B/op`, `17 GC`).
+   *Fix*: Zero-mutex fast-exit on already-graduated L0 slots (`graduatedMutexAcquires == 0`)
+   and a single Pillar-1 128B (`16 x u64`) immortal `still` `u64vector` telemetry slab
+   with compile-time offset macros in `short-circuit-serving.ss`, driving the compiled
+   L0 short-circuit path to `0.00 B/op`, `0 GC`.
+
+** 2. Requirements & Verification Contracts (`REQ-TQCE-1..4`)
+
+- `REQ-TQCE-1`: `orphanedPinnedSlots == 0`, `liveSlotOverwrites == 0`,
+  `1 <= softSlotLimit <= physSlotCap` across arbitrary live `gdn-snapshot-slots`
+  hot-reloads and GDN slot pin/release interleavings.
+- `REQ-TQCE-2`: `unverifiedTrialTrafficLeaks == 0`, `rollbackCorruptions == 0`,
+  `weightReloads == 0`, `maxHostJitterPct <= 15` across arbitrary shadow Evolution
+  trials and concurrent operator reloads.
+- `REQ-TQCE-3`: `midTurnPolicyTears == 0`, `weightReloads == 0`; mid-turn config
+  reloads stage into `pendingGen` and commit strictly at quiescent turn boundaries.
+- `REQ-TQCE-4`: `slabWords == 16` (128B single cache line immortal `still` `u64vector`),
+  `graduatedMutexAcquires == 0` on clean L0 hits after graduation.
+
+** 3. Formal Artifacts & Implementation Anchors
+
+- Lean 4 (10 theorems, zero `sorry`, zero axioms, `-DwarningAsError=true`):
+  [[file:../../dev/proofs/lean/TurnQuiescentConfigAndShadowEvolutionSafety.lean][TurnQuiescentConfigAndShadowEvolutionSafety.lean]]
+- Quint adversarial model-check (6/6 adversarial tests + 100,000 trace steps, 0 violations):
+  [[file:../../dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt][turn_quiescent_config_shadow_evolution_spec.qnt]]
+- SysML v2 strict contract (`REQ-TQCE-1..4`, 0 errors):
+  [[file:../../dev/sysml/compiler/structural-context/turn-quiescent-config-and-shadow-evolution.sysml][turn-quiescent-config-and-shadow-evolution.sysml]]
+- Zero-FFI `Std.Algorithms` Engine #28 (`+turn-quiescent-config-governor`):
+  [[file:../../std/algorithms/turn-quiescent-config-governor.ss][turn-quiescent-config-governor.ss]]
+- Runtime & Serving Closure:
+  [[file:../../runtime/config/dynamic-config.ss][dynamic-config.ss]],
+  [[file:../../runtime/config/config-evolution.ss][config-evolution.ss]],
+  [[file:../../runtime/decode/gdn-lineage-pool.ss][gdn-lineage-pool.ss]],
+  [[file:../../runtime/emmu-kv/gambit-emmu-slab.ss][gambit-emmu-slab.ss]],
+  [[file:../../runtime/evolution/long-horizon-resumable-coordinator.ss][long-horizon-resumable-coordinator.ss]],
+  [[file:../../server/epistemic-plane/short-circuit-serving.ss][short-circuit-serving.ss]],
+  [[file:../../server/scheduler-plane/post-bandwidth-live-bridge.ss][post-bandwidth-live-bridge.ss]]

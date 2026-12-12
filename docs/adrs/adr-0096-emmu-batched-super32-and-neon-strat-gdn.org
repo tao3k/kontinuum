@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0096 — Red-Team Hardened Batched Shared-Prefix EMMU Super32 Sparse Attention & Zero-Stack-Probe NEON/FP16 5-Tier EMMU Stratified GDN
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0096 — Red-Team Hardened Batched Shared-Prefix EMMU Super32 Sparse Attention & Zero-Stack-Probe NEON/FP16 5-Tier EMMU Stratified GDN :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0096
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0095][ADR-0095 100% EMMU-Native Super32-Pruned Sparse Block Attention & 5-Tier Stratified Chunked-WY GDN Execution under Gerbil-Scheme and C Frameworks]]
+:SYSML_PACKAGE: KontinuumEmmuBatchedSuper32RedTeamProtocols
+:END:
+
+** 1. Context: Breaking the 2,000+ TKS Ceiling & Red-Team / Blue-Team Hardening
+
+Empirical profiling of =ADR-0095= and adversarial Red-Team auditing exposed two architectural ceilings blocking sustained =2,000+ tok/s= effective throughput on =Qwen4-35B-A3B= and =Gemma-4-26B-A4B-it / 31B-it=:
+1. *Stack-Probe & Scalar Codec Cliff in 5-Tier EMMU Stratified GDN*: Placing =float s_work[128*128]= (=64 KiB=) directly inside =kont_substrate_emmu_strat_gdn_wy_range='s outer frame forced Darwin =___chkstk= 16-page stack probes even on =COW_PARENT= and =FAST_ELIDED= hot paths, while scalar =emmu_strat.c= unpack/pack serialized compressed tiers.
+2. *Single-Query KV Bandwidth & Qwen4 2-KV-Head Sharding Ceiling*: Single-query =ADR-0095= Super32 sharded by =kv_head=, leaving =6/8= P-cores idle on =Qwen4-35B-A3B= (=n_q=16, n_kv=2=), and re-read kept KV blocks for every request in a shared-prefix wave.
+3. *Red-Team Threat Surface*: Multi-query batching over shared EMMU KV slabs introduces cross-tenant coalescing attacks, cross-branch KV visibility leaks, and truncated compressed-slot buffer overreads unless formally gated in both frameworks.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_BATCHED_SUPER32= (=1u << 22=) and =KONT_SUBSTRATE_CAP_EMMU_NEON_STRAT_CODEC= (=1u << 23=).
+- =csrc/include/kont_simd_emmu_batched.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - *Pure-C11 Red/Blue Guards*: =kont_emmu_wave_tenants_valid= (fail-closed Weaver tenant equality =req_domains[b] == wave_domain > 0=), =kont_emmu_block_visible= (per-(query, block) visibility bitmask with zero KV reads on masked blocks), and =kont_emmu_strat_cap_valid= (fail-closed compressed slot capacity check).
+  - *Batched Shared-Prefix EMMU Super32 (=kont_substrate_emmu_super32_batched_attn_range=)*: Shards by query head =[qh_lo, qh_hi)= so both =Qwen4= (=16Q/2KV=) and =Gemma-4= (=16Q/8KV=) scale across all 8 P-cores; uses block-level online softmax (=1= rescale per 32-token Super32 block instead of 32) and 4-query shared NEON K/V loads with literal =0-ULP= batch invariance (=B=1 == B=16 slot 0=) and =1W == 8W= =0-ULP= parity.
+  - *Zero-Stack-Probe + ARM64 NEON/FP16 Stratified GDN Codec*: Isolates =float s_work[128*128]= inside =KONT_EMMU_NOINLINE kont_emmu_strat_gdn_wy_compressed_head= and vectorizes =SLOW_FP16= (=vcvt_f16_f32= / =vcvt_f32_f16=, =17.3x=), =MID_Q8= (=vcvtnq_s32_f32=, =8.0x=), and =FAST_Q4= (=vcvtnq_s32_f32= + =vuzp1q_u8/vuzp2q_u8=, =4.0x=) with bit-exact =pack_memcmp == 0= parity against =csrc/core/emmu_strat.c=.
+- =csrc/ffi-platform.ss=: Thin zero-copy FFI shim =c-kont-substrate-emmu-super32-batched-attn-range=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework (Layer Ranks 1 & 2)
+- =runtime/framework/substrate-bridge.ss=: Export =+cap-emmu-batched-super32+=, =+cap-emmu-neon-strat-codec+=, and capability predicates.
+- =runtime/framework/emmu-wave-executor.ss=: Add =emmu-batched-super32-plan=, =compile-emmu-batched-super32-plan= (Scheme-side fail-closed Weaver tenant check + compound KV load savings accounting), and =execute-emmu-super32-batched-attn-fanout!=.
+- =server/spec-batch.ss=: Export =spec-batch-compile-emmu-batched-super32-plan=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuBatchedSuper32AndNeonStratRedTeamSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =312/312= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-batched-redteam-c11/harness.c= — =0 of 85= failed + =8/8= Red-Team adversarial mutants killed (=237/237= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-batched-super32-redteam-protocols.sysml= — 19th strict executable package =KontinuumEmmuBatchedSuper32RedTeamProtocols::Audit() = true= (=REQ-EMMUBATCH-1..3=, =12= witnesses, =334= total witnesses).
+- *Adversarial Tests & AOT Bench*: =t/integration/server/emmu-batched-super32-redteam-test.ss= & =benchmarks/emmu-2000tks-wave-bench.ss=.

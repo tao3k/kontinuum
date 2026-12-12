@@ -1,0 +1,139 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Theoretical Specification: Post-OOPP Ceilings, Executable C4 Profile Algebra & Unified Quantized Delta-Strata
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Theoretical Specification: Post-OOPP Ceilings, Executable Profile Algebra & Quantized Delta-Strata :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-post-oopp-profile-delta-strata
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-adr-0099][ADR-0099 Breaking Post-OOPP Ceilings, Executable Profile Algebra & Quantized Delta-Strata]]
+:SYSML_PACKAGE: KontinuumExecutableProfileAndDeltaStrata
+:END:
+
+** 1. Architecture, Second-Order Ceiling Analysis & Interface Algebra
+
+While =ADR-0097= and =ADR-0098= dismantle static-tensor engines, pushing one
+level deeper exposes the hidden ceiling inside each mechanism and defines the
+exact algebraic upgrade required to break it:
+
+| First-Order Mechanism (=ADR-0097=) | Residual Hidden Ceiling | Second-Order Ceiling-Breaker (=ADR-0099=) | Asymptotic Shift |
+| :--- | :--- | :--- | :--- |
+| OOPP Prefill (pyramidal + =ExFold=) | Still consumes raw 1D tokens per fresh corpus | Compiled EMMU Cartridges + incremental fixpoint diff-prefill | $O(N) \to O(\text{blast\_radius})$ |
+| Epistemic Attention (1-bit FWHT scan) | Linear sketch scan over 1M–10M frames | Hierarchical Hadamard cone-tree join + 0-FLOP symbolic bypass | $O(N) \to O(\log N)$ or $O(1)$ |
+| Persistent GPU Megakernel VM | Host CPU master + single-GPU fixed layer schedule | Symmetric multi-silicon work-stealing fabric (I8MM + AMX + GDS + RDMA) | Master/slave $\to$ peer dataflow |
+| Auxiliary LoRA sidecar (=S-LoRA=) | Extra loader, separate pool, extra launch tax | Unified Quantized =Delta-Stratum= morphism in EMMU VPT | 4 silos $\to$ 1 C4 low-rank algebra |
+
+** 2. The Four Metamorphoses of Hot-Loaded LoRA Inside Quantized EMMU
+
+Why hot-loading is structurally indispensable in an Epistemic Inference OS:
+1. *Amortizing Immutable Base Weights*: keeping 30 GiB =W_base= 100% read-only
+   COW while swapping ~0.3% rank-$r$ morphisms turns one resident weight image
+   into dozens of domain specialists in microseconds.
+2. *Context-to-Weight Distillation*: compiling repeated 50K-token manuals or
+   repo invariants into compact low-rank fast-weights eliminates recurring
+   $O(N)$ attention reads across every future agent turn.
+3. *Zero-Downtime Online Self-Evolution / RLVR*: live policy updates
+   $\pi_t \to \pi_{t+1}$ commit across an atomic VPT bank flip without
+   restarting or duplicating =W_base=.
+
+Inside a quantized EMMU (=Q4_0 / Q4_K / Q6_K / Q2_0_EMMU / ptq1=), LoRA
+transforms into a *Unified Quantized Residual-Stratum Morphism*
+(=DeltaStratumProto.=):
+
+$$W_{\text{eff}}(x) = \mathcal{Q}(W_{\text{base}}) x + \sum_{k \in \text{C4}(\text{Profile})} \gamma_k \, B_k (A_k x)$$
+
+1. *Unification of Quantization-Error Recovery & Skill Adaptation*:
+   Both quantization truncation error $W_{\text{fp16}} - \mathcal{Q}(W) \approx B_q A_q$
+   and domain/RLVR/episodic adapters share the identical Hadamard-domain
+   outer-product form $B A$ with parameter ratio
+   $\frac{r(d_{\text{in}} + d_{\text{out}})}{d_{\text{in}} d_{\text{out}}} \ll 1$.
+   *(In dual-factor packed layout with explicit scaling, even conservative
+   $2 r (d_{\text{in}} + d_{\text{out}}) < d_{\text{in}} d_{\text{out}}$ holds
+   whenever $r$ is small relative to $d_{\text{in}}, d_{\text{out}}$.)*
+2. *C4 Diamond Superposition + Norm Cap*:
+   Multiple orthogonal deltas inherit via native =:clan/poo/object= C4
+   linearization (deduplicating shared diamond parent deltas exactly once) and
+   obey $\sum_k \gamma_k \cdot \text{norm}_k \le \text{norm\_cap}$ to guard
+   FP16 AMX accumulators against stacked amplitude overflow.
+3. *Tenant-Isolated VPT Bank Flip & GPU QSBR Reclaim*:
+   Each =Delta-Stratum= carries a mandatory non-zero =emmu_domain_tag= and
+   retires strictly after =gpu_fence > retire_epoch= (zero use-after-free,
+   zero cross-tenant adapter leakage, zero mutation of =W_base=).
+4. *Quant-Native Execution Dual Mode*:
+   - *Shared-Delta Batch*: prepack =Q8_K= input $x$ once, compute $A x$
+     in-register, accumulate $B(Ax)$ straight into the FP32 AMX/I8MM
+     accumulator before epilogue (0 extra activation HBM round-trip).
+   - *Multi-Tenant Heterogeneous Batch*: execute *one* coalesced =W_base= GEMM
+     across all requests, while dispatching tiny per-token =delta_slot_id=
+     low-rank terms via indirect VPT (or overlapped ARM64 I8MM CPU!).
+
+** 3. Unbounded Inductive GDN Spectral Contraction & Scoped Profile Functor
+
+- *Inductive Spectral Contraction*: For any decay factor $\alpha_{\text{bps}} \le 10000$
+  (integer fixed-point in basis points) and initial residual $e_0$, define
+  $e_{n+1} = (e_n \cdot \alpha_{\text{bps}}) / 10000$. By induction on arbitrary
+  $n \in \mathbb{N}$, $e_n$ is monotonically non-increasing ($e_{n+1} \le e_n \le e_0$)
+  and strictly shrinks whenever $\alpha_{\text{bps}} < 10000 \land e_n > 0$.
+- *Executable Profile Functor & Scoped Feedback*:
+  $\text{Profile}(\text{model}, \text{hw\_caps}, \text{phase}, \text{slot\_id}) \to \text{LayerWaveIR}$
+  replaces process-global spillover atomics with per-domain scoped atomic
+  boxes (=slot_a != slot_b -> updating slot_a preserves slot_b identically=).
+
+** 4. Failure Modes, Adversarial Red-Team Mutants & Bound Requirements
+
+Every core safety invariant below is attacked by a dedicated executable Quint
+negative mutant (=executable_profile_delta_strata_adversarial.qnt=) verifying
+that =invAll= catches and kills *6/6* injected bugs:
+
+| Mutant ID | Injected Red-Team Bug | Targeted Safety Invariant | Expected Verdict |
+| :--- | :--- | :--- | :--- |
+| =M1= | Halts/drops a Protected Spine =N= token during diff-prefill | =invDiffPrefillSpineSafe= | *KILLED* (=invAll= false) |
+| =M2= | Admits stacked =Delta-Stratum= exceeding FP16 AMX norm cap | =invDeltaNormBounded= | *KILLED* (=invAll= false) |
+| =M3= | Serves Tenant A's =Delta-Stratum= to Tenant B request | =invDeltaTenantIsolated= | *KILLED* (=invAll= false) |
+| =M4= | Reclaims retired =Delta-Stratum= while =gpu_fence <= retire_epoch= | =invDeltaQsbrSafe= | *KILLED* (=invAll= false) |
+| =M5= | Leaks pressured =moe-35b= spillover into co-resident =router-4b= | =invScopedFeedbackIsolated= | *KILLED* (=invAll= false) |
+| =M6= | Optimistic cone-tree prune drops a child exceeding upper bound | =invConeTreeZeroFn= | *KILLED* (=invAll= false) |
+
+*** Requirement: Hierarchical Cone-Tree Zero-False-Negative Pruning
+:PROPERTIES:
+:ID: kont-design-p95-req-cone
+:SYSML_REQ: REQ-CEIL-2
+:REQ_MODALITY: MUST
+:END:
+
+Hierarchical Hadamard cone-tree pruning SHALL only skip a cluster when its
+conservative upper bound satisfies =s_cone_upper + theta < m_running=.
+
+**** Scenario: Optimistic Cone Prune Is Caught by Formal Invariant
+- WHEN a mutant skips a cluster whose true child score violates =s_child + theta < m_running=
+- THEN =invConeTreeZeroFn= immediately fires (Mutant =M6= killed).
+
+*** Requirement: Unified Quantized Delta-Stratum Composition & Isolation
+:PROPERTIES:
+:ID: kont-design-p95-req-delta
+:SYSML_REQ: REQ-DELTA-2
+:REQ_MODALITY: SHALL
+:END:
+
+Composed =Delta-Strata= SHALL enforce cumulative norm cap, tenant tag equality,
+and strict GPU QSBR fence ordering prior to physical reclamation.
+
+**** Scenario: Stacked Norm Overflow or Cross-Tenant Read Fails Closed
+- WHEN cumulative scaled delta norm exceeds =norm_cap= or tenant tags differ
+- THEN admission fails closed without corrupting FP16 AMX accumulators or leaking adapter state.
+
+** 5. Verification & Traceability Evidence Links
+
+- ADR: [[file:../adrs/adr-0099-post-oopp-ceilings-executable-profile-algebra-and-quantized-delta-strata.org][ADR-0099]]
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/executable-profile-and-delta-strata.sysml][executable-profile-and-delta-strata.sysml]]
+- Lean 4: [[file:../../dev/proofs/lean/ExecutableProfileAndDeltaStrataSafety.lean][ExecutableProfileAndDeltaStrataSafety.lean]]
+- Quint Model: [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata.qnt][executable_profile_delta_strata.qnt]]
+- Quint Adversarial Mutants (6/6): [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata_adversarial.qnt][executable_profile_delta_strata_adversarial.qnt]]

@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management
+#+STATUS: Accepted & Implemented (Cut 1 C11 + Scheme + 4-Layer Formal Proof Closure)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0081
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0073][ADR-0073 Neuro-Symbolic Escape-Velocity]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:END:
+
+** 1. Context & Mental-Model Contamination Audit
+
+Mainstream inference engines (vLLM, SGLang, llama.cpp) organize runtime memory
+around the *"KV Cache"* ontology — a 1D passive buffer of Attention Key-Value
+tensors indexed by strict token-prefix equality. In Kontinuum's target
+hybrid architecture ([[file:../../profiles/inference/qwen4-moe.ss::Qwen4MoeModelProfile.][Qwen4-35B-A3B]]:
+=40L = 10 x (3 GDN + 1 QSA)=), continuing to name the unified state plane
+"GraphKV" caused concrete architectural defects:
+
+1. *25% Subsystem Masquerading as 100% Architecture*: Attention (=QSA/GQA=) is
+   only 25% of layers; 75% are =Gated DeltaNet= recurrent states ($S_t$ +
+   causal =conv1d (k=4)=), Phase 4 Symbolic Escape is 0% tensor (0-FLOP Ascent
+   facts), and suspended SRFI-226 continuations hold virtual capabilities.
+2. *Naming Induced Technical Bugs*: Calling the system "GraphKV" tempted draft
+   designs to apply Attention-only tricks (2-bit token masks, 64 KB VMM frame
+   stitching, naive dense WY $M_C$ matrices) onto non-maskable 75% GDN states.
+
+** 2. Architectural Decision
+
+Kontinuum formally adopts *EMMU (Epistemic Memory Management Unit)*
+(=epistemic-mmu= / =kont_emmu_*=) as the canonical namespace and ontology for
+hybrid neuro-symbolic inference memory, strictly demoting =kv= to its true 25%
+Attention payload subtype (=attn_kv= alongside =gdn_state= and
+=symbolic_fact=):
+
+- *Single-Source C11 Substrate*: [[file:../../csrc/include/kont_emmu.h::kont_emmu_read_slot_t][kont_emmu.h]]
+  + [[file:../../csrc/core/emmu.c::kont_emmu_pcore_read_slot][emmu.c]] implement
+  128 B-disjoint 64 B Dual-Plane SoA (Plane A P-core read-only Seqlock with
+  inline 2-bit DRed filter so P-core never touches Plane B; Plane B E-core
+  mutable Verification-Work Shadow Pricing & phase transitions), pure C11
+  FIPS 180-4 Split-Merkle (=H_spine= / =H_dirty=), SRFI-226 ABA-free virtual
+  capabilities, and the runtime Anti-Trap circuit breaker.
+- *Typed Scheme Runtime*: [[file:../../server/actor-protocol/epistemic-mmu.ss::emmu-split-merkle][epistemic-mmu.ss]]
+  maps Weaver's external HTTP wire key (=kv_scope=, preserved strictly at the
+  external ADR-0015 seam) to internal =emmu_domain_tag= at ingress.
+- *Five Executable Anti-Trap Firewalls*: [[file:../designs/epistemic-mmu-anti-trap-firewalls.org][epistemic-mmu-anti-trap-firewalls.org]]
+  enforces unilateral degradability across all $2^3=8$ lever subsets,
+  monotonic rollback quarantine (=<= 2=), single-source CBMC verification,
+  E2E ablation veto with fail-closed regression auto-demotion, and Amdahl
+  =>= 15%= hotspot admission.
+
+** 3. Formal Verification Matrix
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu.sysml::package KontinuumEpistemicMmu][KontinuumEpistemicMmu]]
+  (=REQ-EMMU-1..5=, 5 admitted + 13 mutants, =Audit() = true=) &
+  [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-anti-trap-firewalls.sysml::package KontinuumEmmuAntiTrapFirewalls][KontinuumEmmuAntiTrapFirewalls]]
+  (=REQ-TRAP-1..5=, 5 admitted + 10 mutants, =Audit() = true=).
+- *Lean 4 (Unbounded)*: [[file:../../dev/proofs/lean/EmmuTheory.lean::theorem gdn_contraction_product_bound][EmmuTheory.lean]] (12 theorems),
+  [[file:../../dev/proofs/lean/EmmuConcurrentInductiveSafety.lean::theorem unbounded_concurrent_dual_plane_safety][EmmuConcurrentInductiveSafety.lean]]
+  (unbounded inductive safety over arbitrary slots/readers/tenants/steps), &
+  [[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean::theorem amdahl_sub15_cannot_reach_15pct_e2e][EmmuAntiTrapFirewalls.lean]] (7 theorems) — 0 =sorry=, 0 custom axioms.
+- *Quint (20.2M Transitions)*: [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-fanout/epistemic_mmu_dual_plane_fanout.qnt::module epistemic_mmu_dual_plane_fanout][4-reader Dual-Plane fan-out]]
+  (100,000 traces x 101 steps = 0 violations, 7/7 tests) &
+  [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap.qnt::module epistemic_mmu_anti_trap][Anti-Trap Circuit Breaker]]
+  (100,000 traces x 101 steps = 0 violations, 7/7 tests; caught & sealed sticky
+  regression bug =0x7cb35d073abc71cc=).
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-c11/harness.c][epistemic-mmu-c11]]
+  (12/12 mutants killed) & [[file:../../dev/proofs/cbmc/epistemic-mmu-anti-trap-c11/harness.c][epistemic-mmu-anti-trap-c11]]
+  (10/10 mutants killed) directly against production =kont_emmu.h= (=22/22=).
+
+** 4. Empirical Verification (=Apple M2 Pro, Native O3 / AOT, bit_exact=1, gc=0=)
+
+- *Real 2,304-Head GDN Spectral Probe* (cached =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=,
+  48 GDN layers x 48 heads): =59.2%-65.8%= heads self-heal ($\rho \le 0.05$) at
+  =L=256..512= (deep =blk.60= reaches =89.6%=), while =18.4%-25.7%= slow heads
+  concentrate in shallow/mid layers (=blk.0=, =blk.32=), validating per-head
+  sparse spectral gating over dense $M_C$ matrices.
+- *Live 4-Reader + 1-Writer Dual-Plane Silicon Stress*: 4 concurrent P-core
+  Seqlock readers against 20.2M concurrent E-core Plane-B pricing sweeps
+  sustained =672.13 M reads/s= (full 64 B snapshot, 0 torn reads, 0 stale hits).
+- *Actor-Fanout 20-Turn Multi-File Ablation (=epistemic-mmu-test.ss=, 16 modules x 4 functions, 33,024 tokens)*: EMMU recomputed =8,960= tokens vs =355,776= for 1D prefix cache (=97.48%= Prefill eliminated, =39.71x= reduction, =60= ancestor spine hits, =360= pruned subtrees) in =0.982 ms= total control-plane time (=49.1 us/turn=), with =0%= extra recompute on 16,384-token unstructured plain-text logs (passing =REQ-TRAP-3= & =REQ-TRAP-5=).
+- *Actor-Fanout Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss][epistemic-mmu-test.ss]] and [[file:../../server/actor-protocol/epistemic-mmu-cst.ss][epistemic-mmu-cst.ss]] pass all Split-Merkle, tenant isolation, virtual capability, verified escape, shadow pricing, closed-loop IDWR governor, and circuit-breaker assertions.
+
+** Requirements & Scenarios
+
+*** Requirement: Canonical EMMU Ontology & Multi-Payload Neutrality
+:PROPERTIES:
+:ID: kont-adr-0081-req-1
+:SYSML_REQ: REQ-EMMU-2
+:REQ_MODALITY: MUST
+:END:
+
+All new hybrid state-management APIs and formal specs MUST use the
+=epistemic-mmu= (=kont_emmu_*=) namespace, treating =attn_kv= strictly as one
+payload alongside =gdn_state= and =symbolic_fact=.
+
+**** Scenario: External =kv_scope= Mapped to Internal =emmu_domain_tag= at Ingress
+- WHEN an external Weaver request supplies =kv_scope = "tenant:alpha"=
+- THEN =emmu-domain-from-kv-scope= projects it into a non-zero internal
+  =emmu_domain_tag= and isolates Plane A Seqlock reads fail-closed.

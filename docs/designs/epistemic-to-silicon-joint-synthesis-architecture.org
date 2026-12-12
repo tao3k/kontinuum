@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Proof-Carrying Epistemic-to-Silicon Joint Synthesis
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Proof-Carrying Epistemic-to-Silicon Joint Synthesis :design:sdd:
+:PROPERTIES:
+:ID: kont-design-epistemic-to-silicon-joint-synthesis
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: EpistemicToSiliconJointSynthesis
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicToSiliconJointSynthesisSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum dismantles the fixed kernel library and compiler-backend split by synthesizing fused tiled pipelines directly from verified symbolic equivalence classes. Every synthesized kernel admitted by =Kernel.tile-pipeline=, =Kernel.tile-schedule=, and =Compiler.live-evolution= carries four machine-checked certificates: (1) compositional algebraic fusion equivalence (`evalOp (fusePipeline ops) x = evalPipeline ops x`), (2) tile bounds and disjoint read/write alias safety (`0` OOB, `0` aliasing hazards), (3) hard 120Hz VSync (`<= 1500 us`) and SLC residency (`<= 24 MiB`, `No-Allocate` streaming bypass) bounds, and (4) reversible continuation effect-fence safety (`mutatesPastFence = false`, closing Cross-Plane Defect M2).
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Kernel.tile-pipeline= & =Compiler.live-evolution= | Compositional pipeline fusion and algebraic equivalence witness generation across arbitrary stage lists | `evalOp k.fused x = evalPipeline k.pipeline x`; `stages >= 2` eliminates `2 * (stages - 1) * tileBytes` DRAM round-trips and `stages - 1` launches | [[file:../../kernel/tile-pipeline/kernel-synthesis.ss][kernel-synthesis.ss]], [[file:../../kernel/tile-pipeline/kernel-pipeline.ss][kernel-pipeline.ss]], [[file:../../compiler/live-evolution/objects.ss][objects.ss]] |
+| =Kernel.tile-schedule= & =Std.algorithms= | Tile extent bounds verification, disjoint read/write alias proof, VSync/SLC budget gate, and reversible effect-fence check | `execUs <= 1500`, `slcMiB <= 24`, `streamsExceedSlc -> noAllocateBypass`, `mutatesPastFence = false` (`0` rewind leaks) | [[file:../../kernel/tile-schedule/tile-dispatch-solver.ss][tile-dispatch-solver.ss]], [[file:../../kernel/tile-lang/contract.ss][kernel/tile-lang/contract.ss]], [[file:../../std/algorithms/lossless-gemv-cegar-planner.ss][lossless-gemv-cegar-planner.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Algebraic Fusion Semantic Equivalence
+:PROPERTIES:
+:ID: kont-design-esjs-req-1
+:SYSML_REQ: REQ-ESJS-1
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-pipeline= and =Compiler.live-evolution= MUST attach a machine-checked compositional fusion witness (`fused = fusePipeline pipeline`) to every synthesized fused kernel before admission, enforcing `semanticDrifts == 0`.
+
+**** Scenario: Certified Multi-Stage Fused Pipeline Eliminates Intermediate DRAM Traffic
+- WHEN a 4-stage operator pipeline with valid algebraic witness, bounds proof, disjoint read/write regions, and `execUs == 900` is submitted
+- THEN `admittedKernels` increments by `1`, `dramRoundtripsSaved` increases by `6`, `launchesSaved` increases by `3`, and `semanticDrifts == 0`.
+
+*** Requirement: Zero Out-of-Bounds and Disjoint-Alias Tile Safety
+:PROPERTIES:
+:ID: kont-design-esjs-req-2
+:SYSML_REQ: REQ-ESJS-2
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-schedule= MUST verify `readStart + readLen <= bufCap`, `writeStart + writeLen <= bufCap`, and disjoint read/write ranges before admitting any synthesized schedule (`oobAccesses == 0`, `aliasHazards == 0`).
+
+**** Scenario: Out-of-Bounds or Overlapping Alias Tile Rejected Before Dispatch
+- WHEN a candidate tile schedule requests `readStart = 220, readLen = 64` inside `bufCap = 256` or overlapping `read = [16, 64)` and `write = [48, 80)`
+- THEN admission rejects the kernel (`rejectedUnsafeKernels` increments, `admittedKernels == 0`, `oobAccesses == 0`, `aliasHazards == 0`).
+
+*** Requirement: Hard Silicon 120Hz VSync and SLC Residency Budgets
+:PROPERTIES:
+:ID: kont-design-esjs-req-3
+:SYSML_REQ: REQ-ESJS-3
+:REQ_MODALITY: MUST
+:END:
+
+Every admitted synthesized kernel MUST obey `execUs <= 1500` (120Hz VSync micro-quantum), `slcMiB <= 24`, and mandatory `noAllocateBypass = true` whenever streaming exceeds SLC residency (`vsyncViolations == 0`, `slcOverflows == 0`).
+
+**** Scenario: VSync Overrun or Missing No-Allocate Bypass Rejected
+- WHEN a synthesized kernel estimates `execUs = 1600` or sets `streamsExceedSlc = true` with `noAllocateBypass = false`
+- THEN admission rejects the kernel atomically; resubmitting with `execUs = 900` and `noAllocateBypass = true` admits cleanly.
+
+*** Requirement: Effect-Fenced Reversible Continuation Safety (Defect M2 Defense)
+:PROPERTIES:
+:ID: kont-design-esjs-req-4
+:SYSML_REQ: REQ-ESJS-4
+:REQ_MODALITY: MUST
+:END:
+
+Synthesized silicon kernels MUST enforce `mutatesPastFence = false` across any active reversible continuation fence so that rewinding a continuation leaks strictly `0` host side effects (`leakedEffectsOnRewind == 0`).
+
+**** Scenario: Mutating Kernel Crossing Reversible Fence Rejected
+- WHEN an adversarial fusion pass attempts to hoist a host memory write across a reversible continuation fence (`mutatesPastFence = true`)
+- THEN admission rejects the kernel and subsequent `rewindContinuation` observes `leakedEffectsOnRewind == 0`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/EpistemicToSiliconJointSynthesisSafety.lean][EpistemicToSiliconJointSynthesisSafety.lean]] (9/9 universal no-go, Defect M2, compositional pipeline induction, silicon budget, and DRAM collapse theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt][epistemic_to_silicon_joint_synthesis_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-to-silicon-joint-synthesis.sysml][epistemic-to-silicon-joint-synthesis.sysml]] (`REQ-ESJS-1..4`, `Audit() = true`).

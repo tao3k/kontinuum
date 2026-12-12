@@ -1,0 +1,136 @@
+#+TITLE: ADR-0138: Plane-1 Canonical json-proto Codec Promotion, Cross-Island Reserved-Namespace Isolation, REQ-IDWR-95 Cluster Router CLI Convergence & Platform/Inference Profile L1 JSON Migration
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+SCHEMA: kontinuum.sdd.adr.v1
+#+PHASE: 87
+#+REQUIREMENTS: REQ-JPROTO-6, REQ-JPROTO-7, REQ-JPROTO-8, REQ-JPROTO-9, REQ-JPROTO-10
+
+* Context
+
+After pushing =ADR-0137= (=0c37be38=, 29th rebase onto =77495f56=), four concrete
+gaps remained in the repository's =json-proto= architecture and single-binary
+serving plane:
+
+1. *Mount-layer mismatch preventing Plane-1 =profiles/= reuse of the lightweight codec*:
+   =runtime/residency/stratum-lazy-loader.ss= imports =profiles/inference/headroom-overclock=,
+   placing =mount: Profiles= strictly below =runtime/=. Keeping the canonical
+   lightweight codec under =runtime/residency/json-proto-codec.ss= prevented
+   =profiles/platforms/*.ss= and =profiles/inference/*.ss= from sharing it without
+   creating an upward mount dependency or duplicating the codec. It also lacked
+   =ProtoSymbol= and =ProtoSymbolEnum= leaf contracts needed by declarative
+   symbol-keyed kernel and model profile records.
+2. *Cross-island unused-subpath hijacking gap (=reserved-namespaces=)*:
+   In =ADR-0137=, =verify-manifest-disjoint-and-ordered= checked pairwise overlap
+   only among concrete manifest entries. Because Island 2 (=emmu=) registers
+   exact routes rather than a blanket =/v1/emmu/= prefix, a runtime extension to
+   Island 3 injecting an unused subpath such as =/v1/emmu/unused= passed
+   validation undetected.
+3. *Upstream =REQ-IDWR-95= (=2ac9c7aa=) cluster router unexposed in sole binary =kontinuum=*:
+   =2ac9c7aa= added =server/idwr-mesh/idwr-cluster-router.ss= (=export main=)
+   with 5 CLI flags (=--host=, =--port=, =--backends=, =--router-policy-file=,
+   =--admin-token=) and an 11-entry / 12-live-route K8s GIE/EPP coordinator
+   HTTP surface (=cluster-router-epp.ss=), reachable only via raw =gxi= rather
+   than our sole binary =kontinuum= (=EXE_BUILD_SLOTS=1=).
+   Static audit of =server/idwr-mesh/cluster-router-epp.ss= (kept read-only,
+   =IDWR_MESH_TOUCHED=0=) also identified two new findings:
+   - *Audit F24 (Read-only)*: =cluster-router-epp.ss:517-523= matches
+     =GET/DELETE /v1/responses/= and =GET /v1/protocols/= via prefix substring
+     without rejecting embedded =/=, permitting multi-segment paths such as
+     =/v1/protocols/../../admin/cluster/nodes= or =/v1/responses/a/b= to be
+     forwarded verbatim via =router-backend-http-request=.
+   - *Audit F25 (Read-only)*: =cluster-router-epp.ss:366-370= fails OPEN when
+     =--admin-token= is omitted or empty, permitting unauthenticated calls to
+     =GET /admin/cluster/nodes= and =POST /admin/cluster/reload-policy= (which
+     accepts arbitrary local filesystem =path:= loads at lines 426-429).
+4. *Hardcoded Scheme tables in Plane-1 platform and inference profiles*:
+   =profiles/platforms/cuda-nvidia.ss= (SM89 Ada / SM90 Hopper dispatch rules,
+   hardware profiles, staged kernel specs) and
+   =profiles/inference/openjev-compact.ss= (single-host/ensemble router policy
+   and OpenJev-4B quantization POO hierarchy) duplicated declarative metadata in
+   raw Scheme code rather than zero-digit L1 JSON prototypes with real POO
+   inheritance.
+
+* Decision
+
+Adopt =ADR-0138= with strictly zero C/Metal/CUDA edits (=C=0=), zero edits to
+=server/idwr-mesh/*= or =docs/README.org=, zero upward mount imports
+(=PROFILES_IMPORTS_RUNTIME=0=, =RUNTIME_IMPORTS_SERVER=0=), and strictly zero
+ASCII digits =[0-9]= in all new non-ADR filenames (including all 9 new =.json=
+files), namespaces, and Lean 4 theorem names:
+
+- *REQ-JPROTO-6 (Plane-1 Canonical Codec Promotion)*:
+  Promote the canonical lightweight codec (importing ONLY =:std/encoding/json=
+  and =:clan/poo/object=) to =profiles/inference/json-proto-codec.ss=, adding
+  =ProtoSymbol= and =ProtoSymbolEnum= (with non-shadowing parameter names to
+  avoid =:clan/poo/object= =#<CyclicSlot>=). Replace
+  =runtime/residency/json-proto-codec.ss= with a transparent Plane-2 re-export
+  (=(export (import: :tao3k/kontinuum/profiles/inference/json-proto-codec))=).
+- *REQ-JPROTO-7 (Cross-Island Reserved-Namespace Isolation)*:
+  Extend =ServingIslandContract= with =reserved-namespaces= and
+  =extra-reserved-namespaces=, declare 14 pairwise-disjoint namespaces across
+  the 3 islands (=6 microkernel + 1 emmu + (3+4) idwr = 14=, 55 cross-island
+  pairs), add =verify-reserved-namespace-isolation=, and enforce fail-closed
+  rejection (="reserved-namespace-violation"=) in
+  =verify-manifest-disjoint-and-ordered= and
+  =validate-island-manifest-extension= (precedence right after concrete
+  ="cross-island-prefix-collision"= so existing collision codes stay exact).
+- *REQ-JPROTO-8 (=REQ-IDWR-95= Single-Binary & Surface Convergence)*:
+  Add zero-digit =runtime/residency/manifests/cli-router-flags.json= (5
+  canonical flags) and =runtime/residency/manifests/cluster-router-surface.json=
+  (11 route entries, 12 live =(method, path)= routes = =2 POST + 9 GET + 1 DELETE=,
+  2 strict order constraints, O(1) =proto-cluster-router-route-lookup= enforcing
+  strict single-segment =prefix-item= matching against =F24=). Wire
+  =kontinuum router= (alias =cluster-router=) into =server/http-plane/kontinuum.ss=,
+  unifying all 5 runtime modes (=serve | gateway | mesh | router | desktop=)
+  under the sole =exe:= slot (=EXE_BUILD_SLOTS=1=), and project
+  =reserved_namespaces=, =cluster_router=, and =cli.router= via
+  =GET /v1/serving/protos=.
+- *REQ-JPROTO-9 (Plane-1 Platform & Inference Profile L1 JSON Migration)*:
+  Migrate =profiles/platforms/cuda-nvidia.ss= to
+  =profiles/platforms/specs/cuda-ada.json= -> =cuda-hopper.json= (real POO
+  inheritance including nested partial =hardware= record inheritance and shared
+  11-entry =staged-specs=), and migrate =profiles/inference/openjev-compact.ss=
+  to 5 zero-digit L1 JSON files under =profiles/inference/specs/=
+  (=decision-router-single-host.json= -> =decision-router-ensemble.json=;
+  =openjev-decision-mxfp.json= -> =openjev-decision-qfour.json= &
+  =openjev-decision-qtwo.json=). All exported Scheme records, POO slots, and
+  =kernel-profile-digest-fnv64= values remain bit-for-bit identical.
+- *REQ-JPROTO-10 (Formal Trinity, Dirty-Closure & Zero-Digit Gates)*:
+  Verify all 17 canonical L1 JSON prototypes (=10= under
+  =runtime/residency/manifests/=, =2= under =profiles/platforms/specs/=, =5=
+  under =profiles/inference/specs/=) are auto-tracked by
+  =dev/build-fanout-serve.ss= =scan-json-proto!=, plus SysML v2, pure-integer
+  Quint (=50k x 60=, Rust backend), Lean 4 (=30= public / =0= private / =0=
+  digits in theorem names -> =693= cumulative), and live Actor-Fanout E2E test.
+
+* Exact Cardinalities
+
+| Surface | Formula | Count |
+|---|---|---|
+| Active 3-island manifest | =7 (microkernel) + 32 (emmu) + 25 (idwr)= | =64= |
+| Reserved namespaces | =6 (microkernel) + 1 (emmu) + 7 (idwr: 3 core + 4 std)= | =14= |
+| Cross-island namespace pairs | =6*1 + 6*7 + 1*7= | =55= |
+| Standalone cluster-router entries | =3 (cluster control) + 8 (proxy/probes)= | =11= |
+| Standalone cluster-router live routes | =2 POST + 9 GET + 1 DELETE = 11 + 1= | =12= |
+| Unified =kontinuum= runtime subcommands | =serve, gateway, mesh, router, desktop= | =5= |
+| JSON-proto CLI flags total | =9 (serve) + 17 (mesh) + 5 (router)= | =31= |
+| CUDA SM89 / SM90 dispatch rules | =11 (JSON) + 1 (genesis 0-ULP)= each | =12= |
+| CUDA shared staged kernel specs | inherited via POO from =cuda-ada.json= | =11= |
+| OpenJev transport / model base slots | =15 (router) / 24 (model)= | =39= |
+| Total canonical L1 JSON prototypes | =10 (manifests) + 2 (cuda) + 5 (openjev)= | =17= |
+
+* Audit Ledger Status
+
+- =F12=, =F13..F13-ext4=, =F16=, =F20=, =F22=: CLOSED LIVE on unified gateway.
+- Unused cross-island subpath hijack (e.g. =/v1/emmu/unused=): *CLOSED* fail-closed by =reserved-namespaces= (=REQ-JPROTO-7=).
+- =F19= (=emmu-streaming-silicon-serving.ss:151-153=), =F21= (=mesh-gateway.ss:451-457=), =F23= (=packstore-tenant-auth-policy.ss:286=, =packstore-ratelimit-audit.ss:366,382=): read-only sibling findings (=F21=, =F23= neutralized on unified gateway).
+- =F24= (=cluster-router-epp.ss:517-523=, multi-segment =/v1/responses/= & =/v1/protocols/= prefix forwarding without slash rejection): read-only; =proto-cluster-router-route-lookup= models strict single-segment rejection.
+- =F25= (=cluster-router-epp.ss:366-370, 426-429=, fail-open admin auth when =--admin-token= is unset/empty + filesystem =path:= policy reload): read-only.
+
+* Verification Artifacts
+
+- SysML v2: =dev/sysml/compiler/structural-context/json-proto-profiles-and-namespace-isolation.sysml=
+- Quint: =dev/proofs/quint/json-proto-profiles-and-namespace-isolation/json_proto_profiles_and_namespace_isolation.qnt=
+- Lean 4: =dev/proofs/lean/JsonProtoProfilesAndNamespaceIsolationSafety.lean=
+- E2E Test: =t/integration/server/json-proto-profiles-and-namespace-isolation-test.ss=

@@ -9,22 +9,23 @@
 
 (import :std/test
         :std/encoding/json
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         "./http-e2e-helpers.ss")
 
 (export sealed-openai-e2e-test)
 
 (def sealed-openai-e2e-test
   (test-suite "Sealed 5-Route OpenAI Live E2E & Isolated Metal 0-ULP Subprocess (Pure Scheme)"
-    (test-case "Part 1: Isolated OS-Subprocess Metal GPU 0-ULP Qualification (all 3 Transformer ops)"
-      (let ((worker-bin ".gerbil/runtime/kontinuum-metal-eval-worker"))
-        (check (file-exists? worker-bin) => #t)
+    (test-case "Part 1: Pure-Scheme Metal GPU 0-ULP Qualification via Blind Actuator (all 3 Transformer ops)"
+      (let ((worker-bin #f))
+        (c-kont-metal-eval-reset-worker)
+        (check (c-kont-metal-eval-is-healthy) => 1)
         ;; 1. rmsnorm_f32 valid -> qualified-0ulp
         (let ((mq (%run-metal-eval-worker worker-bin "rmsnorm_f32" +valid-msl+ "kont_http_cand_ok" 512 8)))
           (check (%hget mq "status") => "qualified-0ulp")
           (check (%hget mq "exact_0ulp") => #t)
           (check (%hget mq "weight_intact") => #t)
-          (check (%hget mq "isolated_subprocess") => #t)
-          (displayln "[SCHEME METAL SUBPROCESS rmsnorm_f32]  compile=" (%hget mq "compile_us")
+          (displayln "[SCHEME METAL EVALUATOR rmsnorm_f32]  compile=" (%hget mq "compile_us")
                      " us, base=" (%hget mq "baseline_us") " us, cand=" (%hget mq "candidate_us") " us"))
         ;; 2. rmsnorm_f32 drift -> diff-mismatch
         (let ((mq (%run-metal-eval-worker worker-bin "rmsnorm_f32" +drift-msl+ "kont_http_cand_drift" 512 8)))
@@ -57,9 +58,9 @@
           (check (%hget mq "weight_intact") => #f)
           (check (%hget mq "worker_healthy") => #f))))
 
-    (test-case "Part 2: Live SMP kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
+    (test-case "Part 2: Live fan-out kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
-             (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+             (model-dir (%resolve-cache-model "Qwen2.5-3B-Instruct" "KONTINUUM_MODEL_DIR"))
              (port (%pick-free-port)))
         (check (file-exists? serve-bin) => #t)
         (check (file-exists? model-dir) => #t)
@@ -277,18 +278,22 @@
                                          (hash ("query_digest" "bad-type")
                                                ("query_cut" (hash ("valid_time" 1) ("knowledge_time" 1)))))))))
                     (check st-b1 => 400)
-                    (check (%hget b1 "error") => "canonical_entrypoint_contract_violation"))
+                    (check (%hpath b1 "error" "type") => "invalid_request_error")
+                    (check (%hpath b1 "error" "code") => "canonical_entrypoint_contract_violation")
+                    (check (string? (%hpath b1 "error" "message")) => #t))
                   (let-values (((st-b2 b2)
                                 (%http-json port "POST" "/v1/chat/completions"
                                   (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
                                         ("context_graph" (hash ("root_id" "")))))))
                     (check st-b2 => 400)
-                    (check (%hget b2 "error") => "canonical_entrypoint_contract_violation"))
+                    (check (%hpath b2 "error" "type") => "invalid_request_error")
+                    (check (%hpath b2 "error" "code") => "canonical_entrypoint_contract_violation")
+                    (check (string? (%hpath b2 "error" "message")) => #t))
 
                   ;; 19. Exact marlin-agent-core OpenAiCompatibleHttpClient wire-format loop
                   (let-values (((st-m rm)
                                 (%http-json port "POST" "/v1/chat/completions"
-                                  (hash ("model" (or (%hget h0 "model") "Qwen2.5-0.5B-Instruct"))
+                                  (hash ("model" (or (%hget h0 "model") "Qwen2.5-3B-Instruct"))
                                         ("messages"
                                          (list (hash ("role" "system") ("content" "You are a concise verification assistant."))
                                                (hash ("role" "user") ("content" "Reply with one short line confirming status."))))
@@ -494,7 +499,9 @@
                                           ("tool_choice" (hash ("type" "function")
                                                                ("function" (hash ("name" "undeclared")))))))))
                       (check st-bad => 400)
-                      (check (%hget b-bad "error") => "invalid_tools_spec"))
+                      (check (%hpath b-bad "error" "type") => "invalid_request_error")
+                      (check (%hpath b-bad "error" "code") => "invalid_tools_spec")
+                      (check (string? (%hpath b-bad "error" "message")) => #t))
                     ;; 21b. `response_format: {"type": "json_schema"}` & `{"type": "json_lines"}`
                     (let-values (((st-js r-js)
                                   (%http-json port "POST" "/v1/chat/completions"
@@ -660,10 +667,18 @@
                       (check (hash-table? kt) => #t)
                       (check (%hget kt "enabled") => #t)
                       (check (%hget kt "dram_pool_enabled") => #t)
+                      (check (%hget kt "dram_cow_dedup_enabled") => #t)
+                      (check (>= (%hget kt "dram_dedup_offload_hits") 0) => #t)
+                      (check (>= (%hget kt "dram_reconverge_restore_hits") 0) => #t)
                       (check (%hget kt "async_prefetch_enabled") => #t)
                       (check (%hget kt "prefetch_gate_mode") => "cost")
                       (check (> (%hget kt "copy_ms_per_slab_ewma") 0.0) => #t)
                       (check (>= (%hget kt "dram_max_blocks") 4096) => #t)
+                      (check (> (%hget kt "sliced_slab_budget") 0) => #t)
+                      (check (>= (%hget kt "sliced_restore_slices") 0) => #t)
+                      (check (>= (%hget kt "sliced_offload_slices") 0) => #t)
+                      (check (>= (%hget kt "sliced_offload_commits") 0) => #t)
+                      (check (>= (%hget kt "sliced_aborts") 0) => #t)
                       (check (%hget cfg "closed_loop_ewma") => #t)
                       (check (%hget cfg "itl_self_heal_enabled") => #t)
                       (check (> (%hget cfg "t1_min_env_ms") 0.0) => #t)

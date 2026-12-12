@@ -1,0 +1,52 @@
+#+TITLE: ADR-0199: Post-Bandwidth Live Serving Closure — End-to-End L2->L0 Self-Distillation, Byte-DFA Forced-First Orchestrator Bridge, Disjoint Decision Panel Folding, Pre-Wave 120Hz VSync Guard, and Ceiling IX Stratum Exit
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4 25/25, Quint 2,000x25 + 2 run tests, Positive-Allowlist Boundary, AOT gxc -O across all modified server planes, gxtest 4/4)
+
+* Post-Bandwidth Live Serving Closure & Control-Plane Bridges :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0199
+:FEATURE_NAME: byte-dfa-forced-first-epistemic-adapter, disjoint-structural-decision-panel, vsync-pre-wave-micro-quantum-guard, margin-certified-stratum-depth-exit, live-http-sse-probationary-distillation-feedback, closed-set-l2-draft-provider-ranking
+:IMPLEMENTATION_NAME: zero-copy-csr-forced-span-and-closed-set-hook-adapter, bitmask-disjoint-footprint-b4-coalesced-panel-folder, frame-quantum-bank-zero-spin-pre-wave-admission-guard, lipschitz-margin-recurrent-barrier-stratum-exit-gate, spec-complete-clean-stop-response-distillation-hook, break-even-closed-set-l2-ranker-and-cold-novelty-bypass
+:YUANXU_MODULE: (Server (epistemic-plane) (http-plane) (scheduler-plane) (speculative-plane) (continuation-plane) (idwr-mesh)) (Runtime (decode)) (Reasoning (evolution))
+:POO_CONTRACTS: ByteDfaEpistemicHookAdapter, DisjointDecisionPanelFolder, VsyncPreWaveAdmissionGuard, CeilingNineStratumExitBridge, PostBandwidthDecodeOrchestrator, VsyncParetoMicroQuantumScheduler, LatentMicroPropagator, ShortCircuitEmmu
+:FORMAL_SCOPE: hybrid-disjoint
+:FORMAL_PROOFS: dev/proofs/lean/PostBandwidthServingClosureSafety.lean, dev/proofs/quint/post_bandwidth_serving_closure_spec.qnt
+:END:
+
+** Context
+Following the upstream Post-Bandwidth Epistemic Convergence foundation (ADR-0190..0196: sub-200 FFI `183`, 28 zero-FFI `Std.Algorithms` engines, Ceilings I–XXXI, lock-free graduated L0 `still` slabs, `k >= 3` Probationary Distiller, `Reasoning` DI domain convergence) and ADR-0197 (`PostBandwidthDecodeOrchestrator.`, `latent-propagator-rank-closed-set`, `VsyncParetoMicroQuantumScheduler.`, `gpu-prog-sync-forced-span!`), a post-rebase architectural audit identified six remaining live serving seams where real chat & RPC paths were still disconnected from the post-bandwidth substrate:
+
+1. **Open-Loop L2 -> L0 Distillation**: `observe-epistemic-l2-completion!` had zero live callers inside `kontinuum-serve.ss` / `dfa-tools.ss` (`serve-sync-req!` and `serve-sse-req!`), leaving the `k >= 3` Probationary Distiller starved of real chat completions.
+2. **Disconnected Byte-DFA <-> Forced-First Orchestrator Seam**: Compiled `byte-dfa` grammars had no adapter feeding `|O(C)| = 1` forced spans and `2 <= |C| <= 16` closed candidate sets into `PostBandwidthDecodeOrchestrator.`, and `server/idwr-mesh/full-rt-rpc.ss` unconditionally executed legacy `decode-engine-run!`.
+3. **Unwired Tier-2 Closed-Set L2 Ranker & R1 Fast-Bypass in `draft-provider.ss`**: Closed DFA sets (`2 <= deg <= 16`) were fanned out blindly without P-Core L2 ranking (`latent-propagator-rank-closed-set`) or Blue-Team R1 cold-novelty bypass (`cold-novelty-fast-bypass?`).
+4. **Missing Ceiling IV Disjoint-Footprint Structural Decision Panel Folder**: `disjoint-panel-foldable?` had no live greedy panel folder compressing `2..4` (recurrent) / `2..16` (attention) mutually disjoint bifurcations into one coalesced wave.
+5. **Post-Hoc-Only 120Hz VSync Accounting & Unwired Ceiling IX Stratum Exit**: `scheduler-core.ss` ticked `FrameQuantumBank` only *after* GPU waves retired, without pre-wave `VsyncPreWaveAdmissionGuard.` gating; `layer-slice-continuation.ss` had no live `margin-certified-depth-exit-admissible?` hook.
+6. **Stale Pre-Convergence Evolution Import**: `t/yanxu/Runtime/decode/post-bandwidth-refactor-pbt-test.ss` still referenced moved `runtime/evolution/self-evolution-loop` instead of `reasoning/evolution/self-evolution-loop`.
+
+** Formal Architecture & Implementation Contract (100% Pure Scheme, Zero C/FFI Additions)
+1. **Unified Control-Plane Bridges (`server/epistemic-plane/post-bandwidth-decode-bridge.ss`, `442L <= 800L`; registered in `server/epistemic-plane/{build,objects}.ss`)**:
+   - `ByteDfaEpistemicHookAdapter.` (`feature: 'byte-dfa-forced-first-epistemic-adapter`, `impl: 'zero-copy-csr-forced-span-and-closed-set-hook-adapter`): connects live `byte-dfa` (`byte-dfa-jump-forward-s32!` + `byte-dfa-state-allowed-tokens-s32!`) directly into `PostBandwidthDecodeOrchestrator.` with synchronized causal DFA state advancement, plus `byte-dfa-rank-closed-set-candidates!` for `2 <= |C| <= 16` zero-DRAM L2 candidate ranking.
+   - `DisjointDecisionPanelFolder.` (`feature: 'disjoint-structural-decision-panel`, `impl: 'bitmask-disjoint-footprint-b4-coalesced-panel-folder`): greedily packs mutually disjoint `structural-bifurcation-slot`s (`write-a & read-b == 0`, `write-b & read-a == 0`, `write-a & write-b == 0`, `dep-depth <= 1`) under strict `B <= 4` recurrent GDN/HC and `B <= 16` attention caps with exhaustive `panel-pairwise-disjoint?` verification.
+   - `VsyncPreWaveAdmissionGuard.` (`feature: 'vsync-pre-wave-micro-quantum-guard`, `impl: 'frame-quantum-bank-zero-spin-pre-wave-admission-guard`): thread-safe pre-wave `FrameQuantumBank` admission + zero-spin cooperative `(thread-yield!)` guard (`[800, 1500] us`, `ui-headroom >= 5333 us`, `spin-wait-cores == 0`, `No-Allocate` SLC bypass).
+   - `CeilingNineStratumExitBridge.` (`feature: 'margin-certified-stratum-depth-exit`, `impl: 'lipschitz-margin-recurrent-barrier-stratum-exit-gate`): fail-closed stratum early-exit gate computing `tail-recurrent-delta = max(0, recurrent-sync-layer - layer)` so recurrent models NEVER exit before their sync barrier (`margin > 2 * remBound`, `check-us <= 40`, `slice-us <= 1500`).
+2. **Closed-Loop Live HTTP/SSE L2 -> L0 Self-Distillation (`server/epistemic-plane/dfa-tools.ss`, `561L`; `server/http-plane/kontinuum-serve.ss`, `787L`)**:
+   - Added optional `on-complete-fn` to `serve-sse-req!`, `serve-sync-req!`, and `submit-and-serve!`, invoking `observe-epistemic-l2-completion!` strictly when `reason == 'stop`, zero emitted tool calls, non-empty answer, `SpecComplete` (`temperature <= 0.0`, `n == 1`), and uncontaminated.
+3. **Live Speculative Plane Tier-2 Closed-Set L2 Ranking & R1 Fast-Bypass (`server/speculative-plane/draft-provider.ss`, `639L`)**:
+   - Wired `latent-propagator-rank-closed-set` behind `closed-set-ranker-admitted?` (`0.0 GB/s` DRAM) into `propose-symbolic-dfa-tree-frontier!` for `2 <= deg <= 16` closed DFA sets; added `draft-provider-observe-verified-token!` and Blue-Team R1 `draft-provider-cold-novelty-bypass?` + telemetry (`closed_set_l2_hits`, `cold_novelty_bypasses`).
+4. **Live Pre-Wave VSync Guard, Ceiling IX Stratum Exit & Full-RT Post-Bandwidth Streaming (`server/scheduler-plane/scheduler-core.ss`, `787L`; `server/continuation-plane/layer-slice-continuation.ss`, `686L`; `server/idwr-mesh/full-rt-rpc.ss`, `519L`)**:
+   - Wired `vsync-pre-wave-admit!` BEFORE L3 decode wave staging and `vsync-pre-wave-begin-frame!` per frame in `scheduler-core.ss`.
+   - Exported `layer-slice-certify-early-exit?` and early-exit metrics in `layer-slice-continuation.ss`.
+   - Wired `"post-bandwidth"` / `"forced-first"` strategy dispatch into `full-rt-worker-handle-stream!` via `PostBandwidthDecodeOrchestrator.` + `gpu-prog-sync-forced-span!` + `default-vsync-pre-wave-guard`.
+   - Updated `t/yanxu/Runtime/decode/post-bandwidth-refactor-pbt-test.ss` to import `:tao3k/kontinuum/reasoning/evolution/self-evolution-loop`.
+
+** 4-Gate Verification Evidence
+- **Gate 1 — Lean 4 (`-DwarningAsError=true`, `0 sorry`, `0 axiom`, `0` digit idents)**: `dev/proofs/lean/PostBandwidthServingClosureSafety.lean` (`264L`, `25` public theorems) PASS.
+- **Gate 2 — Quint Model Checking & Run Tests**: `dev/proofs/quint/post_bandwidth_serving_closure_spec.qnt` (`329L`): `2/2` `run` tests PASS (`autoDistillAndSurgicalPurgeTest`, `vsyncAndStratumBarrierTest`) + `2,000` samples x `25` steps `invMaster` (`0` violations at `19,802 traces/s`).
+- **Gate 3 — Positive-Allowlist Boundary, Zero-FFI & Hygiene**: `(assert-pure-scheme-control-plane-boundary! ".")` -> `BOUNDARY_PASS` (`<= 183` FFI, `<= 48` Metal files, `0` new C/FFI, `0` `*graph*` in `csrc/`); `0` ADR numbers in new code/tests; all modified/new files strictly `<= 787L` (`<= 800L` hard cap).
+- **Gate 4 — Full AOT `gxc -O` Compilation & Hygienic `gxtest --no-cache` (`4/4` suites PASS)**:
+  - All 8 modified/new runtime & server modules compiled cleanly with `gxc -O` (including `kontinuum-serve.ss`, `scheduler-core.ss`, `full-rt-rpc.ss`, `draft-provider.ss`, `dfa-tools.ss`, `layer-slice-continuation.ss`, `post-bandwidth-decode-bridge.ss`).
+  - `t/integration/server/post-bandwidth-live-serving-closure-test.ss` (`326L`: POO contracts, 64-trial Disjoint Panel PBT, `O(1)` `< 15 us/op` VSync micro-bench, live `k=3` self-distillation + zero-DRAM HTTP hit + surgical cone revocation, end-to-end Byte-DFA -> `PostBandwidthDecodeOrchestrator.` `0-ULP` parity & closed-set L2 ranking, Ceiling IV panel folding, Ceiling IX recurrent barrier, R1 bypass) -> **OK**.
+  - `t/yanxu/Runtime/decode/post-bandwidth-refactor-pbt-test.ss` -> **OK**.
+  - `t/integration/server/wave13-lockfree-l0-distiller-and-config-test.ss` -> **OK**.
+  - `t/integration/server/unified-post-bandwidth-http-serving-test.ss` -> **OK**.

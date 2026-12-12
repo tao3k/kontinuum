@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0241: Single-Authority Unified Wave Compiler, Parametric Dyadic Tape Engine & Fused Recurrent Backbone
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0241: Single-Authority Unified Wave Compiler, Parametric Dyadic Tape Engine & Fused Recurrent Backbone :adr:architecture:decode:
+:PROPERTIES:
+:ID: kont-adr-0241-unified-wave-compiler
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: accepted
+:SYSML_PACKAGE: KontinuumDelcUnifiedWaveCompiler
+:LEAN_PROOF: dev/proofs/lean/UnifiedWaveCompilerSafety.lean
+:QUINT_SPEC: dev/proofs/quint/unified_wave_compiler_spec.qnt
+:END:
+
+** 1. Context & Empirical Hardware Diagnosis
+
+Fine-grained profiling of the Apple Silicon Metal 483-operation hybrid GDN+GQA
+backbone (=OpenJEV-4B Q4_0=, 24 GDN + 8 GQA layers, tied =248,320 x 2,560= LM
+head) revealed five structural bottlenecks across tile selection, dispatch-tape
+compilation, encoder lifecycle ownership, prefill chunking, and speculative
+recurrent snapshotting:
+
+1. *Per-Exact-Batch Tape Re-Compilation & Per-Op POO Lookup Tax*:
+   =graph-dispatch-encoder.ss= keyed compiled dispatch tapes by exact integer
+   =B= and performed 6 POO slot lookups per operation across 483 ops, forcing
+   77--82 ms cold compiles on every newly encountered prefill remainder
+   (=23, 15, 56, 44, 7=) and 10.6 ms warm re-encodes.
+2. *Triple Unshared Tape-Encoder Duplication*: =models/mtl-graph/dsl.ss=,
+   =server/http-plane/metal-graph-span-bridge.ss=, and
+   =runtime/decode/device-wave-actuator.ss= each constructed an independent
+   =graph-tape-encoder= over the same =gpu-program=, tripling cold PSO and
+   tape-cache misses across prefill, continuation append, and decode.
+3. *Half-Capacity Prefill Chunk Clamp*: =model-session-forward-hidden!=,
+   =model-session-begin-chat-with-encoded-tokens!=, and
+   =metal-graph-span-continue-user-turn!= clamped prefill chunks to =32= tokens
+   (17 waves across 5 turns) despite hardware =+max-batch+ = 64= (10 waves,
+   higher matrix-engine compute utilization).
+4. *Standalone Synchronous Recurrent Snapshot CB on Speculative Waves*:
+   =runtime/emmu-kv/tree.ss= dispatched a separate synchronous
+   =recur-snapshot!= command buffer before every speculative =save-rec = 1=
+   wave, adding an unnecessary GPU drain per wave even though the forward tape
+   can fuse snapshot blits inline at =op-start = 0=.
+5. *Non-Monotonic Quantized Linear Tile Selection & Repeated Profile Lookups*:
+   =tile-dispatch-solver.ss= queried POO accelerator profile slots repeatedly
+   inside the =select-pareto= inner loop over all 80+ descriptors and allowed a
+   half-staged SIMD kernel to beat hardware coalesced matrix-engine AMX at
+   =B = 5= (=46.86 ms > B = 8 43.12 ms=), breaking uniform kernel dominance
+   across the =[5..8]= dyadic class.
+
+** 2. Decision
+
+Establish =runtime/decode/unified-wave-compiler.ss= mounted under Yuanxu
+Feature =(decode +unified-wave-compiler)= (=DecodeUnifiedWaveCompilerContract=,
+=UnifiedWaveCompilerCoordinator.=) on native Gerbil Actor and =:std/sync= with
+strict =RUNTIME_IMPORTS_SERVER = 0=, repository-wide zero raw mutexes, zero
+C/FFI, zero =Any=, and zero legacy shims:
+
+1. *Dyadic Batch-Equivalence Lattice & Bit-Exact Parametric Tape Patching*:
+   Partition =B in [1..64]= into seven dyadic classes ={1, 2, 4, 8, 16, 32, 64}=.
+   During template compilation, record exact byte-offset patch sites
+   (=setPos=, =setPosPlusOne=, =setBatchMul=, =setBatchCeilDiv=,
+   =setBatchAlign=) into flat packed =u32vector= descriptors, zeroing all 256
+   record bytes deterministically. Subsequent waves in the same dyadic class
+   patch =(pos0, B)= in-place in =66--80 us= (=3.9 us= when =B= repeats),
+   producing bit-for-bit identical 256-byte POD records across all 23 opcodes.
+2. *Single-Authority Wait-Free Shared Encoder Cell*: Embed one
+   =shared-encoder-cell= inside =gpu-program= (=device-program.ss=) with
+   acquire/release wait-free read after first bind, monotonic policy/library
+   revision invalidation, and exact-once atomic close latch. Canonical
+   =make-metal-tape-encoder= callers bind to the single program-wide encoder,
+   eliminating cross-plane cache duplication.
+3. *Hoisted Physics & Policy Snapshots + Indexed Dyadic Tile Solving*: Extract
+   immutable =profile-physics-snapshot= and =dispatch-policy-snapshot= records
+   once per cache miss (zero POO lookups inside inner loops), index descriptors
+   by =(op-kind . weight-dtype)=, solve Pareto winners per dyadic class with
+   exact caller =grid-y=, and dispatch narrow-M =q4_0= verify batches onto
+   hardware zero-spill matrix-engine AMX (superseded to Single-Source POO
+   =PairedKVerifyMatrixOp.= =mg_qmm_pk_v{8,16}_f16_*= in [[file:adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]).
+4. *Fused Single-CB Inline Recurrent Snapshot*: Emit =%emit-snap-rec!= inline
+   at =op-start = 0= for both =save-rec = 1= and =save-rec = 2=, persist
+   =recur-snap-pos0= and host PLE state in =gpu-prog-begin-wave!= whenever
+   =save?= holds, declare =inline-recur-snap?: #t= on Metal actuators, and skip
+   the redundant standalone snapshot CB in =emmu-kv-verify-tree-on-actuator!=
+   while preserving zero-replay single-CB full accepts and exact 2-CB partial
+   accepts.
+5. *Full-Capacity 64-Token Prefill Chunking*: Lift prefill chunk planning and
+   wave estimators in =models/mtl-graph/dsl.ss= and
+   =server/http-plane/metal-graph-span-bridge.ss= to full hardware capacity
+   =64=, reducing 5-turn delta prefill from 17 waves to 10 waves.
+
+** 3. Formal Verification & Empirical Proof
+
+- *SysML v2*: =KontinuumDelcUnifiedWaveCompiler::Audit() = true= and
+  =KontinuumDelcGraphKvEpistemicBackbone::Audit() = true= (=REQ-DELC-51=,
+  =REQ-DECODE-UNIFIED-WAVE-COMPILER-SINGLE-AUTHORITY=).
+- *Lean 4*: =dev/proofs/lean/UnifiedWaveCompilerSafety.lean= (100 theorems,
+  zero warnings under =-DwarningAsError=true=, zero unproved assumptions).
+- *Quint*: =dev/proofs/quint/unified_wave_compiler_spec.qnt= (3/3 unit tests,
+  100,000 x 60 Rust =invAll= traces, zero violations).
+- *Real Apple Silicon Metal (=OpenJEV-4B Q4_0=)*:
+  - 483-op exhaustive =B = 1..64= parity: =0= byte differences across all 64
+    batch sizes using exactly =7= cached templates (=SHARED_ENC_EQ = #t=).
+  - Non-power-of-two batch tape patch latency: =77.08 ms -> 0.066--0.080 ms=
+    (=~1,100x= speedup); repeated-batch patch latency: =3.9 us=.
+  - Live 5-turn multi-turn conversation E2E: =begin_ms 2616 -> 2144 ms=
+    (=-18.0%=; T2/T3/T4 =-31.8% / -40.3% / -24.1%=), =wall_ms 6258 -> 5859 ms=
+    (sub-6.0s), =e2e_multiturn_tok_s 41 -> 44 tok/s= (=2.44x= single-token
+    baseline, T2 peak decode =99 tok/s=), =turn5_0ulp_exact = true=.

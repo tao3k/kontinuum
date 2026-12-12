@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Live Evolution — Marlin-Class Specialization & Kernel Moat Co-Design
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Live Evolution — Marlin-Class Specialization & Kernel Moat Co-Design :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-live-evolution-marlin-kernel-moat
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Strategic Differentiation: Marlin-Class Agents vs. Generic Web Agents
+
+Mainstream inference engines (vLLM, SGLang) optimize for *generic unstructured
+chat/transcript agents* (e.g., Codex, Pi), where every turn is an opaque text
+resubmission and the serving engine can at best accelerate prefill via raw
+token-string Radix caching. It can never eliminate redundant LLM Thinking
+itself.
+
+Kontinuum explicitly specializes for *Marlin-class (=marlin-agent-core=)
+agents*, whose upstream runtime already maintains:
+
+- *Linear & DAG Lineage Tracking*: structured session/task/worktree ancestry
+  rather than chaotic prompt mutation;
+- *Linear Structured QueryLang* (Org-elements GQL / typed projections):
+  declarative queries with explicit read-sets over Org work records and facts;
+- *Bi-Temporal Causality & Truth Maintenance* (=validTime × knowledgeTime=,
+  =MGF1= fact graph + reverse-dependency retraction blast radius);
+- *Tamper-Evident Causal Evidence Chains* (5 canonical SHA-256 digests + taint
+  provenance).
+
+When these upstream semantics flow *unbroken* into Kontinuum's Compiler,
+Graph-KV, and Kernel Substrate, optimization shifts from "generating tokens
+slightly faster" to *eliminating unnecessary Thinking tokens altogether* and
+*minimizing causal repair deltas*.
+
+** Three-Tier Causal Thinking Ladder (Token & Compute Leverage)
+
+#+begin_src text
+  Marlin-Class Request (QueryLang + Linear Lineage + Bi-Temporal Cut (vt, kt))
+       |
+       v
+  POO KeyIndex + ASCENT Truth Maintenance + ASCENT Dusa Choice Gate
+       |
+       +--> [Tier 0: Zero-Thinking Evidence Bypass]   (0 decode tokens, 0 GPU FLOPs)
+       |      Requires: !coneDirty(vt, kt) && from0Ulp && taintClean &&
+       |                queryDigest match && producerDigest match
+       |      Action:   Return certified causal evidence directly in-VM
+       |
+       +--> [Tier 1: Linear-Lineage Delta Thinking]   (Minimal causal delta tokens)
+       |      Requires: prefix before earliest dirty cut t_k has clean Graph-KV
+       |      Action:   Pin shared Graph-KV prefix -> Kernel Moat Track B/C/A
+       |                decode only dirty causal cone -> rejoin unaffected suffix
+       |
+       +--> [Tier 2: Full Cold Thinking Fallback]     (Baseline decode + sealing)
+              Action:   Execute under Track C (0-ULP) -> seal with Bi-Temporal
+                        cut & Causal Evidence digest so next turn hits Tier 1/0
+#+end_src
+
+** How Marlin-Class Causality Amplifies Kontinuum's Three Kernel Moat Tracks
+
+Connecting [[file:../../rfcs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]] directly to Marlin-class workloads
+turns each kernel track from a generic micro-optimization into an asymmetric
+end-to-end moat:
+
+1. *Track C — 0-ULP Batch-Invariant Kernels (The Prerequisite for Causal Evidence Promotion)*:
+   In generic serving, 0-ULP is mostly framed around RLVR/GRPO training parity.
+   For Marlin-class agents, *0-ULP is the mathematical prerequisite for caching
+   and bypassing Thinking*: if batch=1 and batch=16 produce drifting logits, an
+   output produced under high concurrency cannot safely serve as an authoritative
+   Causal Evidence Node. =MarlinCausalBypass.lean= seals this link formally:
+   =dusa_forbids_bypass_without_0ulp= and =promotion_requires_0ulp_and_clean=.
+2. *Track B — Lineage-Aware & DAG/Tree Attention over Graph-KV*:
+   Because Marlin QueryLang lineages are predominantly *linear with explicit
+   causal branch points*, Graph-KV ancestor spans are structurally known before
+   kernel launch (no fuzzy text prefix hashing). Split-8 COW-Coalesced FlashGQA
+   and DAG-Aware Tree Attention load shared causal ancestors once in HBM while
+   serving sibling verification/repair branches, and unaffected downstream
+   clauses splice back via =ClauseSuffixRejoin= without re-thinking.
+3. *Track A — Data-Driven Persistent Megakernel + Gambit-Multicore RingBuffer*:
+   Once Tier-0 bypass removes long redundant Thinking runs, remaining GPU work
+   shifts toward *short, frequent, causality-bounded micro-thinking deltas*
+   interleaved with fast in-VM QueryLang lookups and tool receipts. Static CUDA
+   Graphs (which cost SGLang PR #53817 7–10 s per recapture) and per-layer host
+   launch overhead penalize short bursts heavily. Lowering =kont_exec_plan_t=
+   into a GPU-resident Persistent Megakernel pulling =TileTaskDescriptor= entries
+   from Gambit-Multicore's lock-free ring buffer eliminates host launch tax and allows
+   sub-millisecond policy/region evolution without graph recapture.
+
+** Adversarial Boundaries of Thinking Bypass
+
+- *Late Knowledge-Time Retraction*: Even if =validTime= is unchanged, a newer
+  =knowledgeTime= retraction on any premise in the causal =KeyIndex= sets
+  =coneDirty = true= and blocks Tier-0 bypass (=dusa_forbids_bypass_when_cone_dirty=).
+- *Taint & Authority Failure*: Any tainted external scope lacking declassification
+  or revoked policy collapses Dusa selection to =tierDecline=
+  (=dusa_tainted_or_unauthorized_fail_closed=).
+- *Non-0-ULP Fast Path*: Running an optional non-deterministic fast path (e.g.,
+  FP16 MPS =deterministic_gemm = 0=) can still serve streaming output, but its
+  outputs are barred from promotion to Tier-0 Causal Evidence Nodes until
+  qualified under Track C (=from0Ulp = true=).
+
+** Machine-Checked Artifacts
+
+- Lean 4: [[file:../../../dev/proofs/lean/MarlinCausalBypass.lean][MarlinCausalBypass.lean]] (imports =LeanPoo.Functional.KeyIndex=, =Ascent.DependencyInvalidation=, =Ascent.FiniteChoice=)
+- SysML v2: [[file:../../../dev/sysml/clause/marlin-causal-bypass.sysml][marlin-causal-bypass.sysml]] (=MarlinCausalBypass::MarlinCausalBypassBoundary() = true=)

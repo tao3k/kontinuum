@@ -1,0 +1,88 @@
+#+TITLE: Server.delimited-control Dynamic Configuration & Native-Sync Convergence Architecture
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:2 num:nil
+
+- Namespace: server/delimited-control
+- Feature: delimited-control-dynamic-config-sync
+- Requirements: =REQ-DCDC-1=, =REQ-DCDC-2=, =REQ-DCDC-3=, =REQ-DCDC-4=, =REQ-DCDC-5=, =REQ-DCDC-6=
+- Lean 4 Unbounded Proof (=tao3k/lean-poo= =v4.34.0=): [[file:../../dev/proofs/lean/DelimitedControlDynamicConfigSafety.lean][DelimitedControlDynamicConfigSafety.lean]]
+- Quint Bounded Concurrency Spec: [[file:../../dev/proofs/quint/delimited_control_dynamic_config_spec.qnt][delimited_control_dynamic_config_spec.qnt]]
+- SysML v2 Specification: [[file:../../dev/sysml/compiler/structural-context/delimited-control-dynamic-config-sync.sysml][delimited-control-dynamic-config-sync.sysml]]
+- Primary Pure-Scheme Implementation:
+  - [[file:../../server/delimited-control/gateway-dynamic-config.ss][gateway-dynamic-config.ss]]
+  - [[file:../../server/delimited-control/http-sse.ss][http-sse.ss]]
+  - [[file:../../server/delimited-control/http-agent-routes.ss][http-agent-routes.ss]]
+  - [[file:../../server/delimited-control/http-session-routes.ss][http-session-routes.ss]]
+  - [[file:../../server/delimited-control/http-proof-routes.ss][http-proof-routes.ss]]
+- Verification Suite: [[file:../../t/yanxu/Server/delimited-control-dynamic-config-sync-pbt-test.ss][delimited-control-dynamic-config-sync-pbt-test.ss]]
+
+* 1. Problem Statement & Motivation
+
+While =server/http-plane/= and =server/idwr-mesh/mesh-gateway-routes.ss= already project served
+models and live operator controls through Kontinuum's POO =DynamicConfiguration= plane
+(=Profiles.Config= + =Runtime.config=), the =Server.delimited-control= OpenAI HTTP/SSE
+gateway (=http-sse.ss=, =http-agent-routes.ss=, =http-session-routes.ss=, =http-proof-routes.ss=)
+remained disconnected from =DynamicConfiguration=:
+
+1. =GET /v1/models= in =http-sse.ss= returned a hardcoded two-model JSON literal
+   (=gemma-4-26b-a4b=, =qwen4-35b-a3b=), ignoring the user's active =ModelCatalog= profiles.
+2. =/v1/chat/completions=, =/v1/agent/tool-loop=, =/v1/sessions/*=, and =/v1/sessions/schedule-plan=
+   resolved models and slot assignments via hardcoded substring branches instead of the active
+   =DynamicConfiguration= catalog.
+3. =http-sse.ss= exposed neither =GET/POST /v1/admin/config/*= (live schema, presets, doctor,
+   explain, plan, history, hot-reload, rollback) nor wait-free =dynamic_config= summaries in
+   =GET /health= and =GET /v1/telemetry=.
+4. Concurrent gateway telemetry counters (=in-flight=, =max-in-flight=, =serialized-count=,
+   =disconnect-aborts=, =tokens-saved=, =last-disconn-sent=, =barrier-armed=) and lifecycle flags
+   (=run=, =hibernated=) were read/mutated across HTTP worker Actors via plain non-atomic Gambit
+   boxes instead of native =:std/sync/atomic=, and admission cleanup relied on =unwind-protect=
+   rather than SRFI-226 escape-safe =dynamic-wind= inside =with-owned-mutex-wait=.
+
+* 2. Architectural Design
+
+** 2.1 Four-Tier Native Sync Precedence & Zero Custom fan-out Wrappers
+
+All synchronization converges directly onto native Gerbil-Actor =:std/sync/atomic= and
+=:std/sync/mutex-guard= in strict precedence order:
+
+1. =wait-free-atomic-catalog-snapshot= (=atomic-box= with =acquire=/=release= fences for immutable
+   projected =ModelCatalog= + =serving= snapshots).
+2. =wait-free-atomic-telemetry-counter= (=atomic-fxbox= with =acquire=/=release=/=acquire-release=
+   fences and CAS watermark updates for admission, disconnect, and lifecycle counters).
+3. =owned-mutex-guard-admission= (=with-owned-mutex-wait= + escape-safe =dynamic-wind= for
+   single-active-big-MoE admission exclusion =max_in_flight_big <= 1=).
+4. =base-delimited-control-gateway= (fallback protocol contract).
+
+** 2.2 Modular =gateway-dynamic-config.ss= Bridge
+
+A dedicated modular sibling (=server/delimited-control/gateway-dynamic-config.ss=) encapsulates:
+
+- Immutable =delimited-gateway-config-snapshot= records carrying =(gen, default-model-id,
+  active-model-ids, active-profile-entries, doctor-ok, bundle-digest, serving-max-tokens)=.
+- Wait-free =delimited-gateway-config-snapshot= (=atomic-box-ref= =acquire=) and atomic
+  =delimited-gateway-sync-config-snapshot!= (=atomic-box-set!= =release=).
+- =delimited-gateway-models-payload=: deduplicated OpenAI =GET /v1/models= list derived strictly
+  from the active atomic snapshot (default model placed first, enriched with =profile_id=,
+  =family=, =slot=, =active_gen=, =default=, and =profile= metadata).
+- =delimited-gateway-resolve-model-slot=: matches caller-requested =model= against active catalog
+  IDs, profile IDs, or family aliases, falling back to the catalog's configured =default-model-id=
+  — guaranteeing every resolved model belongs to the active catalog with zero hardcoded literals.
+- =delimited-gateway-handle-config-route!=: bridges =GET/POST /v1/admin/config/*= directly into
+  =make-dynamic-config-http-dispatch= via a supervised =:std/actor= =LocalActor= speaking typed
+  protocol =proto:/tao3k/kontinuum/delimited-gateway-config/v1= (=start-delimited-gateway-config-actor!=,
+  =delimited-gateway-config-actor-call=, =stop-delimited-gateway-config-actor!=), enforcing
+  fail-closed =403 Forbidden= Bearer authentication whenever =admin-token= is configured, owning
+  mutations serially inside the Actor mailbox, and immediately publishing a refreshed immutable
+  atomic catalog snapshot on every =200 OK= mutation or rollback so arbitrary numbers of
+  lightweight reader Actors stay 100% wait-free.
+- =start-openai-sse-gateway!= / =stop-openai-sse-gateway!= start and stop the supervised config
+  =LocalActor= and spawn lightweight =spawn/name= client Actors (eliminating raw =make-thread=).
+- Wait-free =delimited-gateway-health-config-summary= wired into both =GET /health= and
+  =GET /v1/telemetry=.
+
+* 3. Strict Formal Verification Division of Labor
+
+| Verification Tool | Strictly Owned Obligation |
+|-------------------+---------------------------|
+| Lean 4 (=tao3k/lean-poo= =v4.34.0=) | Unbounded universal theorems: four-tier C3 precedence & =SlotSpec= composition, =RecordDescription= cold-slot framing, arbitrary-length hot-slot =Patch.frame= & =Obligation.stable=, =SharedCellRefinement= single-build refinement, =ComponentPublication.installChecked= permanence, unbounded =Nodup= catalog projection & dynamic resolution closure, unbounded monotone watermark/generation progression, and plane-wide closure. |
+| Quint (bounded multi-Actor model) | Bounded fine-grained concurrent interleavings: admin hot-reload/rollback + fail-closed Bearer auth interleaved with concurrent HTTP snapshot readers (zero torn snapshots), plus serialized admission mutex + SRFI-226 escape unwind + atomic disconnect telemetry + =hibernate=/=run= flag toggles. |

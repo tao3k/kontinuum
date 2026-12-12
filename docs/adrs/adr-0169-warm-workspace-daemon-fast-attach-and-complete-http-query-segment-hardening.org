@@ -1,0 +1,48 @@
+#+TITLE: ADR-0169: Fail-Closed Warm Actor-Fanout WorkspaceDaemon Fast-Attach & Complete HTTP-Plane Exact-Int / Anchored-Query / Single-Segment Hardening (REQ-JPROTO-66..70)
+#+STATUS: Accepted
+#+DATE: 2026-12-08
+
+* Context
+
+Following ADR-0168 (deterministic `.toolchain.stamp` in `dev/just/build.just`, multi-core `-O1 optimize: #t` Actor-Fanout upstream builds, and fail-closed `rc-opt-exact-int` hardening across the first 6 `server/http-plane/emmu-*-serving.ss` routers), profiling `(.get Server __std-make-spec)` with `GERBIL_BUILD_VERBOSE=2` revealed the exact root cause of cold server CAS build latency, while a full-plane security audit exposed the remaining 7 silent-fallback JSON integer parsers and 2 unanchored path handlers:
+
+1. *`218s` Cold Server Spec Projection Bottleneck (`97.2%` of Build Time)*:
+   - `GERBIL_BUILD_VERBOSE=2` proved that `(.get Server __std-make-spec)` spends `218.0s` inside read-only upstream `gebril-yuanxu`'s `build-selected-graph`, invoking single-threaded `library-spec` source-expansion `222` times to project the `533`-module server graph (`307` server + `226` transitive modules) BEFORE Actor-Fanout `:std/build-script` (`CompilerGraph` + `CasStore`) even begins.
+   - Actor-Fanout `:std/make/daemon` (`WorkspaceDaemon`) already provides resident `CompilerGraph` + `CasStore` + Darwin `kqueue` watch + speculative 8-core background pre-warm + `< 1ms` RPC fast-hit (`wd-try-fast-hit`). However, root `build.ss` eagerly evaluated `(.get Server __std-make-spec)` BEFORE `defbuild-script` could check `daemon.endpoint` — forcing even `cas stats`, `daemon status`, `daemon stop`, and warm `compile --cas` to pay `218s` every time.
+   - Furthermore, `build.ss` previously only attached `(json-proto ...)` `extra-inputs` when `"--cas"` was in `rest` (missing `daemon start` / `watch`), all build profiles shared a single default daemon directory, and there was no fail-closed manifest-freshness guard if `build.ss`, `init.ss`, `csrc/build.ss`, or `server/*/build.ss` changed while a daemon was running.
+2. *Remaining 7 `server/http-plane/emmu-*.ss` Silent Fallback Parsers & Unanchored Routes*:
+   - Six routers (`emmu-observability-quota-serving.ss`, `emmu-graceful-drain-serving.ss`, `emmu-audit-policy-serving.ss`, `emmu-durable-checkpoint-serving.ss`, `emmu-distributed-protocol-serving.ss`, `emmu-federated-bloom-serving.ss`) still carried copy-pasted `%json-int` / `%fbi-int` helpers that silently fell back to defaults on malformed types (`"bad"`, `1.5`, `false`, negative or out-of-range values) — and `%fbi-int` even lacked `(exact? v)`, admitting inexact flonums.
+   - `emmu-unified-serving-plane.ss` used `%parse-positive-int` / `%parse-nonneg-int` which treated JSON `false` as a missing key (`(not v)`), matched `GET /v1/emmu/sessions/telemetry` via unanchored prefix (`%has-prefix?`, matching `/v1/emmu/sessions/telemetry-evil`), and parsed `tenant_domain=` from anywhere in the path rather than anchored `?` / `&` query parameters.
+   - `emmu-distributed-protocol-serving.ss` matched `GET /v1/protocols/{id}` via raw `%has-prefix?`, allowing multi-segment or `..` traversal tails on direct calls.
+   - `server/delimited-control/http-agent-routes.ss` accepted inexact flonums in `http-json-int` and called `string-contains` (mis-typed as `:boolean` in Gerbil `builtin.ssxi.ss:1465`) in `http-str-contains?`.
+
+* Decision
+
+1. *Fail-Closed Warm `WorkspaceDaemon` Fast-Attach in Root `build.ss` (`<= 60 LOC`) & `dev/just/serve.just` (`REQ-JPROTO-66` / `REQ-JPROTO-67`)*:
+   - Keep root `build.ss` strictly `<= 60 LOC` (`56 LOC`), importing `:std/cli/getopt`, official `defbuild-script`, and `(.get Server __std-make-spec)`, with zero hardcoded `.gerbil/` paths.
+   - Assign isolated `(gerbil-path)`-rooted daemon state directories (`daemon/ffi`, `daemon/server-libs`, `daemon/server`, `daemon/core`) with `max-heap-mb: 4096`.
+   - Bypass `(.get Server __std-make-spec)` immediately (`218s -> ~2s`) for `meta`, `cas ...`, and non-start `daemon status|stop|reclaim|build|test|build-and-test`, AND for `compile --cas` ONLY when:
+     1. `daemon.endpoint` exists;
+     2. `daemon-manifest-fresh?` proves `mtime(daemon.endpoint) >= max mtime` of `{build.ss, init.ss, csrc/build.ss, server, server/*/build.ss}`;
+     3. Lazy `workspace-daemon-try-port` confirms the resident daemon is live; AND
+     4. `assert-pure-scheme-control-plane-boundary!` still executes before returning.
+   - If `daemon.endpoint` exists but `daemon-manifest-fresh?` is `#f`, fail closed by appending `--no-daemon` and re-projecting `(.get Server __std-make-spec)` freshly.
+   - Attach `(json-proto ...)` `extra-inputs` on `daemon start` and `watch` as well as `--cas` / `--cas-dir`.
+   - Expose ergonomic Just recipes in `dev/just/serve.just`: `serve-libs-daemon-start/status/stop`, `serve-daemon-start/status/stop`, and `serve-cas-stats`.
+2. *Canonical Anchored Query & Single-Segment Helpers in `server/http-plane/route-contract.ss` (`REQ-JPROTO-68`)*:
+   - Export `+rc-max-u64+`, `rc-query-exact-int` (strict `?key=` / `&key=` ASCII decimal exact-integer parser), and `rc-single-segment-tail` (strict single-segment extractor rejecting `/`, `?`, `#`, `..`, and empty tails).
+3. *100% HTTP-Plane Exact-Int, Anchored-Query & Single-Segment Closure (`REQ-JPROTO-69` / `REQ-JPROTO-70`)*:
+   - Eliminate all `6` remaining `%json-int` / `%fbi-int` definitions across `server/http-plane/emmu-*.ss` (`0` silent fallback integer parsers across all `13` EMMU serving routers!), unifying all optional/required integers onto `rc-opt-exact-int` + `rc-any-invalid?` (fail-closed `400` / `403`).
+   - Anchor `GET /v1/emmu/sessions/telemetry` strictly to exact `/v1/emmu/sessions/telemetry` or `/v1/emmu/sessions/telemetry?` using `rc-query-exact-int`, and harden `%parse-positive-int` / `%parse-nonneg-int` via `rc-opt-exact-int` so JSON `false` fails closed.
+   - Anchor `GET /v1/protocols/{id}` in `emmu-distributed-protocol-serving.ss` via `rc-single-segment-tail` and reject malformed `tenant_domain` on `/v1/routing/cache-affinity` with `403`.
+   - Require `(exact? v)` in `server/delimited-control/http-agent-routes.ss` (`http-json-int`) and replace `string-contains` with a zero-allocation `char=?` scanner.
+
+* Verification
+
+- Formal Trinity (zero digits in all non-ADR filenames, namespaces, and theorem names):
+  - SysML v2: `dev/sysml/compiler/structural-context/warm-workspace-daemon-fast-attach-and-complete-http-query-segment-hardening.sysml` (`Audit() = true`).
+  - Quint (`50,000 × 60`, Rust backend): `dev/proofs/quint/warm-workspace-daemon-fast-attach-and-complete-http-query-segment-hardening/warm_workspace_daemon_fast_attach_and_complete_http_query_segment_hardening.qnt`.
+  - Lean 4 (`-DwarningAsError=true`, `30` public theorems / `0` private / `0` sorry-axiom-admit -> `1,053` cumulative public Lean 4 theorems): `dev/proofs/lean/WarmWorkspaceDaemonFastAttachAndCompleteHttpQuerySegmentHardeningSafety.lean`.
+- Live benchmarks & `--no-cache` integration tests (`CACHED=0`):
+  - `just serve-cas-stats` (`2s` vs `218s` cold projection); live `--ffi` `WorkspaceDaemon` auto-attach roundtrip (`daemon start` -> warm `just build-fanout-ffi` `[daemon] built 24 module(s)` -> `daemon status` -> `daemon stop`).
+  - `t/integration/server/warm-workspace-daemon-fast-attach-and-complete-http-query-segment-hardening-test.ss` plus all affected EMMU serving & ADR gate suites.

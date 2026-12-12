@@ -1,0 +1,428 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Pure Machine Profile Functions, Dual-Contract Validation, Adaptation Engine
+;;; & SpinLock Registry (`profiles/platforms/funcs.ss`).
+;;;
+;;; Owns strictly pure functions and registry/resolution logic — ZERO concrete
+;;; machine definitions (those live in declarative POO extension modules such as
+;;; `universal.ss`, `apple-silicon-pro.ss`, and `cuda-tensor.ss` backed by
+;;; `./specs/*-machine.json`). ZERO wrapper macros, ZERO C/FFI, ZERO raw mutex.
+
+(import (only-in :clan/poo/object .o .@ .call .mix object? object-revision)
+        (only-in :clan/poo/type validate)
+        :std/encoding/json
+        (only-in :std/encoding/json/util json->alist)
+        :std/list/walist
+        :std/sync/spinlock
+        (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec json-proto-datum)
+        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        :tao3k/kontinuum/runtime/decode/platform-profile
+        "./types.ss")
+
+(export
+  ;; Pure Machine / Models / Ops helpers delegated from POO prototypes
+  filter-hw-admissible-ops
+  upsert-model-catalog-entry
+  resolve-models-catalog
+  validate-platform-models!
+  platform-ops-descriptors
+  platform-ops-calibration
+  validate-platform-ops!
+  validate-machine-profile!
+  solve-machine-tile
+  synthesize-machine-op
+  explain-machine-profile
+  ;; SpinLock Registry & 3-Tier Profile Resolution / DynamicConfig + AI Adaptation
+  register-universal-machine-base!
+  register-machine-profile!
+  resolve-machine-profile
+  registered-machine-profiles
+  try-load-machine-profile
+  load-machine-profile
+  active-machine-profile
+  set-active-machine-profile!
+  with-machine-profile)
+
+;; ---------------------------------------------------------------------------
+;; 1. Pure Helpers Backing `UniversalModels.` / `UniversalOps.` / `UniversalMachine.`
+;; ---------------------------------------------------------------------------
+
+(def (filter-hw-admissible-ops op-list hw)
+  (let ((max-sram (.@ hw core-sram-bytes))
+        (max-mma  (.@ hw max-live-mma-tiles)))
+    (filter (lambda (op)
+              (and (fx<= (.@ op sram-bytes) max-sram)
+                   (fx<= (.@ op live-mmas) max-mma)))
+            op-list)))
+
+(def (upsert-model-catalog-entry cat (arch : :symbol) proto)
+  (let lp ((r cat) (seen? #f) (acc '()))
+    (cond
+      ((null? r)
+       (if seen? (reverse acc) (cons (cons arch proto) (reverse acc))))
+      ((eq? (caar r) arch)
+       (lp (cdr r) #t (cons (cons arch proto) acc)))
+      (else
+       (lp (cdr r) seen? (cons (car r) acc))))))
+
+(def (resolve-models-catalog models-ext arch)
+  (let* ((sym (if (symbol? arch) arch (string->symbol arch)))
+         (hit (assq sym (.@ models-ext catalog))))
+    (and hit (cdr hit))))
+
+(def (validate-platform-models! models-ext)
+  (validate PlatformModelsContract models-ext)
+  models-ext)
+
+(def (platform-ops-descriptors ops-ext)
+  (append (tile-op-catalog-descriptors (.@ ops-ext ops))
+          +baseline-fallback-tile-descriptors+))
+
+(def (platform-ops-calibration ops-ext)
+  (make-tile-solver-calibration
+    (exact->inexact (.@ ops-ext coalesced-narrow-factor))
+    (exact->inexact (.@ ops-ext zero-shift-factor))
+    (exact->inexact (.@ ops-ext fp32-epilogue-factor))))
+
+(def (validate-platform-ops! ops-ext hw)
+  (validate PlatformOpsContract ops-ext)
+  (let ((max-sram (.@ hw core-sram-bytes))
+        (max-mma  (.@ hw max-live-mma-tiles)))
+    (for-each
+      (lambda (op)
+        (when (fx> (.@ op sram-bytes) max-sram)
+          (error "PlatformOpsContract hardware SRAM ceiling exceeded"
+                 (.@ op pso-name) (.@ op sram-bytes) max-sram))
+        (when (fx> (.@ op live-mmas) max-mma)
+          (error "PlatformOpsContract hardware live-MMA ceiling exceeded"
+                 (.@ op pso-name) (.@ op live-mmas) max-mma)))
+      (.@ ops-ext ops)))
+  ops-ext)
+
+(def (validate-machine-profile! mach)
+  (let ((hw (.@ mach hardware)))
+    (validate AcceleratorProfileContract hw)
+    (validate-platform-models! (.@ mach models))
+    (validate-platform-ops! (.@ mach ops) hw)
+    (validate MachineProfileContract mach)
+    mach))
+
+(def (solve-machine-tile mach op-kind dtype B N K (sxhalf? #t) (require-0ulp-body? #t))
+  (let ((ops-ext (.@ mach ops)))
+    (solve-tile-dispatch-plan-for-catalog
+      (.@ mach hardware)
+      (list (.@ mach platform-id) (object-revision mach))
+      (.@ ops-ext descriptors)
+      (.@ ops-ext calibration)
+      op-kind dtype B N K sxhalf? require-0ulp-body?)))
+
+(def (synthesize-machine-op mach spec-or-json)
+  (let ((lims (.@ mach op-limits)))
+    (if (string? spec-or-json)
+      (synthesize-tile-op-from-json spec-or-json lims)
+      (synthesize-tile-op-from-spec spec-or-json lims))))
+
+(def (explain-machine-profile mach)
+  (let ((hw (.@ mach hardware)))
+    `((platform-id     . ,(.@ mach platform-id))
+      (adaptation-tier . ,(.@ mach adaptation-tier))
+      (backend-id      . ,(.@ hw backend-id))
+      (core-sram-bytes . ,(.@ hw core-sram-bytes))
+      (max-live-mma    . ,(.@ hw max-live-mma-tiles))
+      (models-ext      . ,(.@ (.@ mach models) extension-id))
+      (model-count     . ,(length (.@ (.@ mach models) catalog)))
+      (ops-ext         . ,(.@ (.@ mach ops) extension-id))
+      (op-count        . ,(length (.@ (.@ mach ops) ops))))))
+
+;; ---------------------------------------------------------------------------
+;; 2. SpinLock-Protected Platform Registry
+;; ---------------------------------------------------------------------------
+
+(def +machine-registry-lock+ (SpinLock))
+(def +machine-registry+      (make-hash-table))
+(def +universal-base-box+    #f)
+
+(def (%as-sym v)
+  (cond
+    ((symbol? v) v)
+    ((and (string? v) (fx> (string-length v) 0)) (string->symbol v))
+    (else #f)))
+
+(def (register-universal-machine-base! base)
+  (validate-machine-profile! base)
+  (with-spin-lock +machine-registry-lock+
+    (lambda () (set! +universal-base-box+ base)))
+  base)
+
+(def (%universal-base)
+  (let ((b (with-spin-lock +machine-registry-lock+ (lambda () +universal-base-box+))))
+    (unless b (error "UniversalMachine. base prototype not initialized"))
+    b))
+
+(def *active-machine-profile* (make-parameter #f))
+(def +default-active-machine+ #f)
+
+(def (register-machine-profile! mach)
+  (validate-machine-profile! mach)
+  (let ((pid (.@ mach platform-id)))
+    (with-spin-lock +machine-registry-lock+
+      (lambda ()
+        (hash-put! +machine-registry+ pid mach)
+        (when (eq? pid 'macos-apple-pro)
+          (set! +default-active-machine+ mach))))
+    mach))
+
+(def (resolve-machine-profile name-or-sym)
+  (let ((pid (%as-sym name-or-sym)))
+    (and pid
+         (with-spin-lock +machine-registry-lock+
+           (lambda () (hash-get +machine-registry+ pid))))))
+
+(def (registered-machine-profiles) => :list
+  (:- (with-spin-lock +machine-registry-lock+
+        (lambda () (hash-keys +machine-registry+)))
+      :list))
+
+;; ---------------------------------------------------------------------------
+;; 3. DynamicConfig Overlay & 4-Gate AI Synthesis (Pure Native `.mix` + `=>`)
+;; ---------------------------------------------------------------------------
+
+(def (%obj-entries raw)
+  (cond
+    ((WAList? raw)     (json->alist raw))
+    ((hash-table? raw) (hash->list raw))
+    ((list? raw)       raw)
+    (else              #f)))
+
+(def (%obj-get raw (kstr : :string) (ksym : :symbol) (default #f))
+  (let ((ents (%obj-entries raw)))
+    (if (not ents)
+      default
+      (let ((p1 (assoc kstr ents)))
+        (if p1 (cdr p1)
+            (let ((p2 (assq ksym ents)))
+              (if p2 (cdr p2) default)))))))
+
+(def (%key->string k)
+  (cond ((string? k) k) ((symbol? k) (symbol->string k)) (else #f)))
+
+(def (%datum->json-hash raw)
+  (let ((ents (%obj-entries raw)))
+    (if (not ents)
+      #f
+      (let ((ht (make-hash-table)))
+        (let lp ((r ents))
+          (cond
+            ((null? r) ht)
+            ((pair? (car r))
+             (let ((ks (%key->string (caar r))))
+               (if (not ks)
+                 #f
+                 (begin (hash-put! ht ks (cdar r)) (lp (cdr r))))))
+            (else #f)))))))
+
+(def (%compose-mixins mixins base)
+  (let lp ((ms mixins))
+    (if (null? ms) base (.mix (car ms) (lp (cdr ms))))))
+
+(def (%apply-hw-overlay base hw-raw)
+  (if (not hw-raw)
+    (values #t base)
+    (let ((ht (%datum->json-hash hw-raw)))
+      (if (not ht)
+        (values #f 'invalid-dynamic-hardware-overlay)
+        (let ((res (with-catch (lambda (e) (cons 'err e))
+                               (lambda ()
+                                 (let* ((patch (json-proto-datum AcceleratorProfileContract ht))
+                                        (next  (.mix (.o hardware: => (lambda (h) (.mix patch h))) base)))
+                                   (validate AcceleratorProfileContract (.@ next hardware))
+                                   (cons 'ok next))))))
+          (if (eq? (car res) 'ok) (values #t (cdr res)) (values #f 'hardware-contract-violation)))))))
+
+(def (%apply-models-overlay base models-raw)
+  (if (not models-raw)
+    (values #t base)
+    (let ((ents (%obj-entries models-raw)))
+      (if (not ents)
+        (values #f 'invalid-dynamic-models-overlay)
+        (let lp ((r ents) (cur base))
+          (if (null? r)
+            (values #t cur)
+            (let* ((entry (car r))
+                   (asym  (and (pair? entry) (%as-sym (car entry))))
+                   (ht    (and (pair? entry) (%datum->json-hash (cdr entry)))))
+              (if (not (and asym ht))
+                (values #f 'invalid-dynamic-model-entry)
+                (let ((res (with-catch
+                             (lambda (e) (cons 'err e))
+                             (lambda ()
+                               (let* ((patch (json-proto-datum ModelGraphContract ht))
+                                      (next  (.mix
+                                               (.o models: =>
+                                                 (lambda (m)
+                                                   (let* ((prev  (resolve-models-catalog m asym))
+                                                          (grown (.mix patch (or prev ModelGraphBase.))))
+                                                     (validate ModelGraphContract grown)
+                                                     (.mix (.o extension-id: 'dynamic-models
+                                                               catalog: => (lambda (cat)
+                                                                             (upsert-model-catalog-entry cat asym grown)))
+                                                           m))))
+                                               cur)))
+                                 (validate-platform-models! (.@ next models))
+                                 (cons 'ok next))))))
+                  (if (eq? (car res) 'ok)
+                    (lp (cdr r) (cdr res))
+                    (values #f (list 'model-contract-violation asym))))))))))))
+
+(def (%apply-ops-overlay-and-ai base ops-raw ai-specs)
+  (let* ((cal-cn (and ops-raw (%obj-get ops-raw "coalesced-narrow-factor" 'coalesced-narrow-factor #f)))
+         (cal-zs (and ops-raw (%obj-get ops-raw "zero-shift-factor" 'zero-shift-factor #f)))
+         (cal-fp (and ops-raw (%obj-get ops-raw "fp32-epilogue-factor" 'fp32-epilogue-factor #f)))
+         (o-spcs (let ((s (and ops-raw (%obj-get ops-raw "specs" 'specs #f))))
+                   (if (list? s) s '())))
+         (all-sp (append o-spcs (if (list? ai-specs) ai-specs '()))))
+    (cond
+      ((and cal-cn (not (and (real? cal-cn) (finite? cal-cn) (> cal-cn 0))))
+       (values #f 'invalid-coalesced-narrow-factor))
+      ((and cal-zs (not (and (real? cal-zs) (finite? cal-zs) (> cal-zs 0))))
+       (values #f 'invalid-zero-shift-factor))
+      ((and cal-fp (not (and (real? cal-fp) (finite? cal-fp) (> cal-fp 0))))
+       (values #f 'invalid-fp32-epilogue-factor))
+      (else
+       (let ((hw (.@ base hardware)))
+         (let lp ((rem all-sp) (acc '()))
+           (if (null? rem)
+             (let* ((synth-ops (reverse acc))
+                    (cur1 (if (or cal-cn cal-zs cal-fp)
+                            (.mix (.o ops: =>
+                                    (lambda (o)
+                                      (let ((o1 o))
+                                        (when cal-cn (set! o1 (.mix (.o coalesced-narrow-factor: cal-cn) o1)))
+                                        (when cal-zs (set! o1 (.mix (.o zero-shift-factor: cal-zs) o1)))
+                                        (when cal-fp (set! o1 (.mix (.o fp32-epilogue-factor: cal-fp) o1)))
+                                        o1)))
+                                  base)
+                            base))
+                    (cur2 (if (pair? synth-ops)
+                            (.mix (.o ops: =>
+                                    (lambda (o)
+                                      (.mix (.o extension-id: 'dynamic-ai-ops
+                                                ops: => (lambda (xs) (append synth-ops xs)))
+                                            o)))
+                                  cur1)
+                            cur1)))
+               (values #t cur2))
+             (let* ((sp  (car rem))
+                    (res (if (string? sp)
+                           (synthesize-tile-op-from-json sp hw)
+                           (synthesize-tile-op-from-spec sp hw))))
+               (if (.@ res admitted?)
+                 (lp (cdr rem) (cons (.@ res op-proto) acc))
+                 (values #f (list 'ai-op-rejected (.@ res reason))))))))))))
+
+(def (%parse-dynamic-overlay raw)
+  (cond
+    ((not raw) (values #t #f))
+    ((string? raw)
+     (let ((p (with-catch (lambda (_e) #f)
+                          (lambda () (read-json (open-input-string raw))))))
+       (if p (values #t p) (values #f 'malformed-dynamic-overlay-json))))
+    ((%obj-entries raw) (values #t raw))
+    (else (values #f 'invalid-dynamic-overlay))))
+
+;; ---------------------------------------------------------------------------
+;; 4. 3-Tier Deterministic Machine Profile Loader & Active Parameter
+;; ---------------------------------------------------------------------------
+
+(def (try-load-machine-profile (platform-spec #f)
+                               hardware:        (hw-opt #f)
+                               mixins:          (extra-mixins '())
+                               dynamic-overlay: (dyn-raw #f)
+                               ai-op-specs:     (ai-specs '()))
+  (let-values (((dyn-ok? dyn) (%parse-dynamic-overlay dyn-raw)))
+    (if (not dyn-ok?)
+      (values #f dyn)
+      (let* ((env-id (getenv "KONT_MACHINE_PLATFORM" #f))
+             (spec   (or platform-spec
+                         (and env-id (fx> (string-length env-id) 0) env-id)
+                         'macos-apple-pro))
+             (hit?   (and (not (object? spec)) (resolve-machine-profile spec)))
+             (base0  (cond
+                       ((object? spec) spec)
+                       (hit?           hit?)
+                       (else
+                        (let ((pid (or (%as-sym spec) 'universal)))
+                          (.mix (.o platform-id:     pid
+                                    adaptation-tier: 'universal-fallback)
+                                (%universal-base))))))
+             (base1  (if hw-opt (.mix (.o hardware: hw-opt) base0) base0))
+             (base2  (if (pair? extra-mixins) (%compose-mixins extra-mixins base1) base1)))
+        (let-values (((hw-ok? w1) (%apply-hw-overlay base2 (and dyn (%obj-get dyn "hardware" 'hardware #f)))))
+          (if (not hw-ok?)
+            (values #f w1)
+            (let-values (((m-ok? w2) (%apply-models-overlay w1 (and dyn (%obj-get dyn "models" 'models #f)))))
+              (if (not m-ok?)
+                (values #f w2)
+                (let-values (((o-ok? w3) (%apply-ops-overlay-and-ai w2 (and dyn (%obj-get dyn "ops" 'ops #f)) ai-specs)))
+                  (if (not o-ok?)
+                    (values #f w3)
+                    (let* ((adapted? (or (pair? extra-mixins) (not (not dyn)) (pair? ai-specs)))
+                           (tier     (cond
+                                       ((eq? (.@ w3 adaptation-tier) 'profile-verified)
+                                        (if adapted? 'dynamic-ai-adapted 'profile-verified))
+                                       (adapted? 'dynamic-ai-adapted)
+                                       (else     'universal-fallback)))
+                           (final    (if (eq? tier (.@ w3 adaptation-tier))
+                                       w3
+                                       (.mix (.o adaptation-tier: tier) w3)))
+                           (v-res    (with-catch (lambda (e) (cons 'err e))
+                                                 (lambda () (validate-machine-profile! final) (cons 'ok final)))))
+                      (if (eq? (car v-res) 'ok)
+                        (values #t (cdr v-res))
+                        (values #f (list 'machine-profile-contract-violation (cdr v-res)))))))))))))))
+
+(def (load-machine-profile (platform-spec #f)
+                           hardware:        (hw-opt #f)
+                           mixins:          (extra-mixins '())
+                           dynamic-overlay: (dyn-raw #f)
+                           ai-op-specs:     (ai-specs '()))
+  (let-values (((ok? res)
+                (try-load-machine-profile
+                  platform-spec
+                  hardware: hw-opt
+                  mixins: extra-mixins
+                  dynamic-overlay: dyn-raw
+                  ai-op-specs: ai-specs)))
+    (unless ok?
+      (error "load-machine-profile: contract admission failed" res))
+    res))
+
+(def (active-machine-profile)
+  (or (*active-machine-profile*)
+      (let ((env-p (getenv "KONT_MACHINE_PLATFORM" #f))
+            (env-a (getenv "KONT_ACCEL_PROFILE" #f)))
+        (cond
+          ((and env-p (fx> (string-length env-p) 0))
+           (load-machine-profile env-p))
+          ((and env-a (fx> (string-length env-a) 0)
+                (not (string=? env-a "unified-amx")))
+           (load-machine-profile env-a hardware: (resolve-accelerator-profile env-a)))
+          (else
+           (or +default-active-machine+
+               (resolve-machine-profile 'macos-apple-pro)
+               (%universal-base)))))))
+
+(def (set-active-machine-profile! mach)
+  (validate-machine-profile! mach)
+  (*active-machine-profile* mach)
+  mach)
+
+(def (with-machine-profile mach thunk)
+  (validate-machine-profile! mach)
+  (parameterize ((*active-machine-profile* mach))
+    (thunk)))

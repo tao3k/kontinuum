@@ -1,0 +1,270 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: Runtime.Config
+;;; Feature:   DynamicConfigCoupled
+;;;
+;;; Cross-domain coupled obligations (`models x serving x headroom x concurrency`),
+;;; deterministic canonical SHA-256 content-addressed bundle digests, reproducible
+;;; multi-domain snapshot export, live `doctor` diagnostics, and POO workload
+;;; preset catalog projection.
+;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
+
+(import :std/encoding/json
+        :std/sync/atomic
+        (only-in :clan/poo/object .@ .ref .slot? .has? object?)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops sha256)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile)
+        :tao3k/kontinuum/profiles/config/presets
+        "dynamic-config-codec.ss"
+        "dynamic-config-state.ss")
+
+(export
+  dc-canonical-json-string
+  dc-compute-bundle-digest-from-protos
+  dynamic-config-bundle-digest
+  dc-evaluate-cross-domain-obligations
+  dynamic-config-doctor-hash
+  dynamic-config-bundle-export-hash
+  dynamic-config-presets-catalog-hash)
+
+(def (%dcc-sort xs less?)
+  (let insert-all ((rest xs) (sorted '()))
+    (if (null? rest)
+      sorted
+      (let ((x (car rest)))
+        (insert-all
+          (cdr rest)
+          (let ins ((ys sorted))
+            (cond
+             ((null? ys) (list x))
+             ((less? x (car ys)) (cons x ys))
+             (else (cons (car ys) (ins (cdr ys)))))))))))
+
+;; Deterministic key-sorted JSON serializer so SHA-256 `bundle_digest` is
+;; strictly invariant under hash-table bucket ordering.
+(def (dc-canonical-json-string val)
+  (call-with-output-string
+    (lambda (p)
+      (let emit ((v val))
+        (cond
+         ((hash-table? v)
+          (let ((ks (%dcc-sort (hash-keys v) string<?)))
+            (display "{" p)
+            (let lp ((xs ks) (first? #t))
+              (when (pair? xs)
+                (unless first? (display "," p))
+                (display (json->string (car xs)) p)
+                (display ":" p)
+                (emit (hash-ref v (car xs)))
+                (lp (cdr xs) #f)))
+            (display "}" p)))
+         ((list? v)
+          (display "[" p)
+          (let lp ((xs v) (first? #t))
+            (when (pair? xs)
+              (unless first? (display "," p))
+              (emit (car xs))
+              (lp (cdr xs) #f)))
+          (display "]" p))
+         ((symbol? v)
+          (display (json->string (symbol->string v)) p))
+         (else
+          (display (json->string v) p)))))))
+
+(def (%dcc-domain-proto rt domain-id proto-overrides)
+  (let ((ov (assq domain-id proto-overrides)))
+    (if ov
+      (cdr ov)
+      (and (memq domain-id (dynamic-config-domain-ids rt))
+           (dynamic-config-active-proto rt domain-id)))))
+
+(def (dc-compute-bundle-digest-from-protos rt (proto-overrides '()))
+  (let* ((dids (%dcc-sort (map symbol->string (dynamic-config-domain-ids rt)) string<?))
+         (snap (make-hash-table)))
+    (for-each
+      (lambda (dname)
+        (let ((did (string->symbol dname)))
+          (let-values (((_c ent _n) (dc-resolve-rt-domain rt did)))
+            (let* ((dom   (dc-domain-entry-domain-obj ent))
+                   (proto (%dcc-domain-proto rt did proto-overrides)))
+              (hash-put! snap dname (proto->json-hash (.@ dom contract) proto))))))
+      dids)
+    (hex-encode (sha256 (string->bytes (dc-canonical-json-string snap))))))
+
+(def (dynamic-config-bundle-digest rt)
+  (dc-compute-bundle-digest-from-protos rt '()))
+
+(def (%dcc-profile-layers prof)
+  (cond
+   ((and (object? prof) (.has? prof n-layers)) (.@ prof n-layers))
+   ((and (object? prof) (.has? prof num-layers)) (.@ prof num-layers))
+   (else 32)))
+
+(def (%dcc-profile-dense? prof)
+  (and (object? prof)
+       (.has? prof ffn-kind)
+       (let* ((fk (.@ prof ffn-kind))
+              (s  (cond ((symbol? fk) (symbol->string fk))
+                        ((string? fk) fk)
+                        (else ""))))
+         (and (fx>= (string-length s) 5)
+              (string=? (substring s 0 5) "dense")))))
+
+(def (%dcc-make-obligation-row id ok? deps msg remediation)
+  (hash ("id" id)
+        ("ok" ok?)
+        ("dependencies" deps)
+        ("message" msg)
+        ("remediation" remediation)))
+
+;; Evaluate all four formal cross-domain obligations (`models x serving x headroom x concurrency`)
+;; over live domains merged with optional staged `proto-overrides`.
+(def (dc-evaluate-cross-domain-obligations rt (proto-overrides '()))
+  (let* ((m-proto (%dcc-domain-proto rt 'models proto-overrides))
+         (s-proto (%dcc-domain-proto rt 'serving proto-overrides))
+         (h-proto (%dcc-domain-proto rt 'headroom proto-overrides))
+         (c-proto (%dcc-domain-proto rt 'concurrency proto-overrides))
+         (act-ids (if (and (object? m-proto) (.slot? m-proto 'active-profile-ids))
+                    (.@ m-proto active-profile-ids)
+                    '()))
+         (profs   (filter object? (map resolve-model-profile act-ids)))
+         (min-layers (if (pair? profs)
+                       (let lp ((xs (cdr profs)) (mn (%dcc-profile-layers (car profs))))
+                         (if (null? xs)
+                           mn
+                           (let ((l (%dcc-profile-layers (car xs))))
+                             (lp (cdr xs) (if (fx< l mn) l mn)))))
+                       32))
+         (has-dense? (let lp ((xs profs))
+                       (cond
+                        ((null? xs) #f)
+                        ((%dcc-profile-dense? (car xs)) #t)
+                        (else (lp (cdr xs))))))
+         (active-count (length act-ids))
+         (rows '()))
+    ;; Obligation A: headroom.rolling-cold-layers < min active model n-layers
+    (when (and (object? m-proto) (object? h-proto))
+      (let* ((roll (if (.slot? h-proto 'rolling-cold-layers) (.@ h-proto rolling-cold-layers) 0))
+             (ok?  (and (fixnum? roll) (fx< roll min-layers))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "headroom-within-model-layers"
+                  ok?
+                  '("models.active-profile-ids" "headroom.rolling-cold-layers")
+                  (if ok?
+                    (string-append "rolling-cold-layers (" (number->string roll)
+                                   ") < min active model n-layers (" (number->string min-layers) ")")
+                    (string-append "rolling-cold-layers (" (number->string roll)
+                                   ") must be strictly less than min active model n-layers ("
+                                   (number->string min-layers) ")"))
+                  "Reduce headroom.rolling-cold-layers below active model n-layers or select a deeper ModelProfile.")
+                rows))))
+
+    ;; Obligation B: dense active model -> serving.slice-us * serving.max-tree-width <= 12000
+    (when (and (object? m-proto) (object? s-proto))
+      (let* ((sl   (.@ s-proto slice-us))
+             (tw   (.@ s-proto max-tree-width))
+             (prod (fx* sl tw))
+             (ok?  (or (not has-dense?) (fx<= prod 12000))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "dense-model-vsync-budget"
+                  ok?
+                  '("models.active-profile-ids" "serving.slice-us" "serving.max-tree-width")
+                  (if ok?
+                    (if has-dense?
+                      (string-append "dense VSync compute envelope " (number->string prod) " <= 12000")
+                      "sparse-moe active models within VSync envelope")
+                    (string-append "dense model active with slice-us * max-tree-width = "
+                                   (number->string prod) " > 12000 VSync compute envelope"))
+                  "Lower serving.slice-us or serving.max-tree-width so slice-us * max-tree-width <= 12000 for dense models.")
+                rows))))
+
+    ;; Obligation C: serving.enable-thinking -> thinking-max-tokens >= answer-max-tokens
+    (when (object? s-proto)
+      (let* ((en   (.@ s-proto enable-thinking))
+             (tm   (.@ s-proto thinking-max-tokens))
+             (am   (.@ s-proto answer-max-tokens))
+             (ok?  (or (not en) (fx>= tm am))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "thinking-budget-envelope"
+                  ok?
+                  '("serving.enable-thinking" "serving.thinking-max-tokens" "serving.answer-max-tokens")
+                  (if ok?
+                    (if en
+                      (string-append "thinking-max-tokens (" (number->string tm)
+                                     ") >= answer-max-tokens (" (number->string am) ")")
+                      "thinking disabled")
+                    (string-append "thinking enabled but thinking-max-tokens (" (number->string tm)
+                                   ") < answer-max-tokens (" (number->string am) ")"))
+                  "Set serving.thinking-max-tokens >= serving.answer-max-tokens or disable enable-thinking.")
+                rows))))
+
+    ;; Obligation D: concurrency.pool-workers >= 1 and multi-model kv-slice-slabs >= active-count * 32
+    (when (and (object? m-proto) (object? c-proto))
+      (let* ((pw   (.@ c-proto pool-workers))
+             (kv   (.@ c-proto kv-slice-slabs))
+             (req  (fx* active-count 32))
+             (ok?  (and (fx>= pw 1) (or (fx<= active-count 1) (fx>= kv req)))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "concurrency-matches-catalog"
+                  ok?
+                  '("models.active-profile-ids" "concurrency.pool-workers" "concurrency.kv-slice-slabs")
+                  (if ok?
+                    (string-append "pool-workers=" (number->string pw)
+                                   " kv-slice-slabs=" (number->string kv)
+                                   " satisfies " (number->string active-count) " active model(s)")
+                    (string-append "multi-model catalog (" (number->string active-count)
+                                   " models) requires concurrency.kv-slice-slabs >= "
+                                   (number->string req) " (got " (number->string kv) ")"))
+                  "Increase concurrency.kv-slice-slabs to at least 32 * active model count or reduce active-profile-ids.")
+                rows))))
+
+    (let* ((ordered (reverse rows))
+           (failed  (filter (lambda (r) (not (hash-get r "ok"))) ordered)))
+      (values (null? failed) ordered failed))))
+
+(def (dynamic-config-doctor-hash rt)
+  (let-values (((ok? rows failed) (dc-evaluate-cross-domain-obligations rt '())))
+    (hash ("ok" ok?)
+          ("bundle_digest" (dynamic-config-bundle-digest rt))
+          ("checked_count" (length rows))
+          ("failed_count" (length failed))
+          ("obligations" rows))))
+
+(def (dynamic-config-bundle-export-hash rt)
+  (let* ((dids   (%dcc-sort (map symbol->string (dynamic-config-domain-ids rt)) string<?))
+         (doms   (make-hash-table))
+         (gens   (make-hash-table))
+         (digest (dynamic-config-bundle-digest rt)))
+    (for-each
+      (lambda (dname)
+        (let ((did (string->symbol dname)))
+          (let-values (((_c ent _n) (dc-resolve-rt-domain rt did)))
+            (let* ((dom  (dc-domain-entry-domain-obj ent))
+                   (snap (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire))))
+              (hash-put! gens dname (vector-ref snap 0))
+              (hash-put! doms dname (proto->json-hash (.@ dom contract) (vector-ref snap 1)))))))
+      dids)
+    (let-values (((doc-ok? _rows failed) (dc-evaluate-cross-domain-obligations rt '())))
+      (hash ("ok" #t)
+            ("bundle_digest" digest)
+            ("doctor_ok" doc-ok?)
+            ("doctor_failed_count" (length failed))
+            ("active_gens" gens)
+            ("domains" doms)))))
+
+(def (dynamic-config-presets-catalog-hash (catalog DefaultWorkloadPresetCatalog.))
+  (let* ((names (%dcc-sort (map symbol->string (list-workload-presets catalog)) string<?))
+         (rows  (map (lambda (n)
+                       (workload-preset->summary-hash (resolve-workload-preset n catalog)))
+                     names)))
+    (hash ("ok" #t)
+          ("preset_count" (length rows))
+          ("presets" rows))))

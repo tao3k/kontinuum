@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Post-Bandwidth Epistemic Convergence & Compilation Architecture
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Post-Bandwidth Epistemic Convergence & Compilation Architecture :design:sdd:
+:PROPERTIES:
+:ID: kont-design-post-bandwidth-epistemic-convergence
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumPostBandwidthEpistemicConvergence
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/PostBandwidthEpistemicConvergenceSafety.lean
+:QUINT_SPEC: dev/proofs/quint/post_bandwidth_epistemic_convergence_spec.qnt
+:END:
+
+** 1. Performance Coordinate System: Epistemic Convergence & Compilation
+
+Kontinuum treats multi-GB DRAM weight streaming as an expensive *L3 Epistemic Cache Miss (`L3-ECM`)* and optimizes workstation execution directly around *Epistemic Convergence & Compilation* under 120Hz Unified Memory Architecture (UMA) host co-existence (`8.33 ms` =WindowServer= deadline, `16-48 MiB` shared SLC):
+
+| Performance Axis | Kontinuum Authoritative Target |
+|---|---|
+| *Primary Metric* | *Verified Convergence Velocity (`VCV`)* ($\Delta H / \Delta t$, `Verified Commits / Joule`); non-converging token exhaust scores `VCV = 0` |
+| *DRAM Weight Read Role* | *L3 Epistemic Cache Miss (`L3-ECM`)* — fallback path minimized toward `0` |
+| *Silence Target* | *DRAM Neural Silence Ratio (`NSR`)* `>= 85%-95%` resolved at `0 B` DRAM weight traffic |
+| *Amortization Curve* | *Epistemic Amortization Slope (`EAS`)* collapsing repeated isomorphic tasks to `O(1) ns` (`0 B` DRAM) via compilation |
+| *Host UI Co-Existence* | Active cognitive engine locked inside `<= 24 MiB` SLC; rare L3 faults obey `[800, 1500] us` micro-quanta and `No-Allocate` SLC bypass |
+
+** 2. Four Post-Bandwidth Execution Paradigms & Yuanxu Architecture Decomposition
+
+| Paradigm & Owning Yuanxu Namespace | Execution Role (Zero-DRAM Primary Path) | Fail-Closed Guard / Escalation Boundary | Concrete Substrate |
+|---|---|---|---|
+| *P1: LLM-as-Guarded-JIT* (=Compiler.live-evolution=) | Invoke `L3-ECM` *once* to compile a typed AST/GQL/Ascent/Scheme rewrite operator; sweep $k$ files at `0 B` DRAM (`ns/file`) | SRFI-226 *Deopt Trap*: guard failure commits `0 B` partial state, slices 1 exception file to `L3-ECM`, refines rule | [[file:../../compiler/live-evolution/objects.ss][objects.ss]], [[file:../../compiler/contract-decoder/plan-validator.ss][plan-validator.ss]] |
+| *P2: Symbolic-First & Decision Panel* (=Reasoning.ascent-think= + =Compiler.contract-decoder=) | Backbone defaults to `0 W` dormant; DFA + AST + Ascent resolve every singleton (`|O(C)| <= 1`) at `0 B` DRAM | SRFI-226 shadow continuations fold $M$ irreducible bifurcations (`|O(C)| > 1`) into 1 batched *Structural Decision Panel* | [[file:../architecture/structural-decision-panel.org][structural-decision-panel.org]], [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]] |
+| *P3: SLC-Resident Intelligence* (=Kernel.tile-pipeline= + =Runtime.residency=) | Keep active brain `<= 21 MiB` (`<= 24 MiB` cap): `6 MiB` Ascent/Dusa lattice + `3 MiB` trie/DFA + `12 MiB` `ptq1` `looped-depth` micro-core | Hard *Side-Effect Barrier*: SLC micro-core NEVER commits external effects without zero-DRAM deterministic verifier + entropy bound | [[file:../../kernel/tile-pipeline/looped-depth-ast.ss][looped-depth-ast.ss]], [[file:../../runtime/decode/l2-latent-propagator.ss][l2-latent-propagator.ss]] |
+| *P4: Proof-Carrying Morphisms* (=Runtime.evidence= + =Std.Algorithms=) | Crystallize verified solutions as signed `(Precondition, CutDigest, StructuralDelta, ProofWitness)` — `0 B` tensor reads, `0` tokens | Bi-temporal *Clean-Cone Guard*: any source/schema mutation sets `causalConeDirty = true`, blocking stale replay fail-closed | [[file:../../compiler/live-evolution/objects.ss][objects.ss]], [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]] |
+| *Host Co-Existence Governor* (=Runtime.continuation=) | Enforce polite `L3-ECM` behavior on the rare `< 5%-15%` genuine neural misses | `sliceUs <= 1500 us`, `inFlight <= 2` (`<< 8333 us` 120Hz VSync), streaming `No-Allocate` SLC bypass, `> 15%` jitter auto-yield | [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]] |
+
+#+begin_example
+Task / Edit / Query Arrival
+  |
+  +--> [P4: Proof-Carrying Morphism]   precond & seal & !causalConeDirty?  -> 0 B DRAM, 0 tokens, instant commit!
+  |
+  +--> [P1/P2: Symbolic-First & Guarded-JIT]  |O(C)| <= 1 or Guard holds?  -> 0 B DRAM, ns in L1/L2!
+  |       (Guard violated -> SRFI-226 Deopt Trap, 0 B partial commit)
+  |
+  +--> [P3: <= 21 MiB SLC Looped Micro-Core]  passes zero-DRAM Verifier & entropy <= H_max? -> 0 B DRAM!
+  |
+  +--> [Rare L3 Epistemic Cache Miss (< 5%-15%)]
+          Batch M irreducible bifurcations into 1 Structural Decision Panel
+          Execute polite GPU micro-quanta (<= 1.5 ms, inFlight <= 2, No-Allocate SLC bypass, >15% jitter yield)
+          Compile result back into Guarded-JIT Rule / Proof-Carrying Morphism / Synaptic Adapter!
+#+end_example
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Metric Inversion — VCV, NSR & EAS Over Raw Bandwidth
+:PROPERTIES:
+:ID: kont-design-pbec-req-1
+:SYSML_REQ: REQ-PBEC-1
+:REQ_MODALITY: MUST
+:END:
+
+Kontinuum governors and benchmarks MUST treat multi-GB DRAM weight streaming as an `L3 Epistemic Cache Miss` penalty and optimize `VCV` ($\Delta H / \Delta t$), `NSR` (`>= 85%` zero-DRAM steps), and `EAS` (strictly sub-linear amortization across isomorphic tasks), assigning `VCV = 0` to non-converging token exhaust regardless of `tok/s`.
+
+**** Scenario: Non-Converging Token Exhaust vs. Silent Symbolic Convergence
+- WHEN an autoregressive loop emits `10000` unverified tokens at `156 GB/s` with `deltaEntropyBits = 0` versus a symbolic closure resolving `4` steps with `0` DRAM wakeups
+- THEN the exhaust loop SHALL score `VCV = 0` while the silent closure scores `NSR = 100%` and `0 B` DRAM weight reads.
+
+*** Requirement: Guarded-JIT Compilation With Fail-Closed SRFI-226 Deopt Trap
+:PROPERTIES:
+:ID: kont-design-pbec-req-2
+:SYSML_REQ: REQ-PBEC-2
+:REQ_MODALITY: MUST
+:END:
+
+=Compiler.live-evolution= Guarded-JIT operators MUST sweep recurring structural patterns at `0 B` DRAM weight traffic (`k >= 2` strictly dominating `k` neural passes) and MUST fire a fail-closed SRFI-226 `DeoptTrap` committing `0 B` partial state on any guard violation, escalating only the single exception slice to `L3-ECM` and refining the rule set.
+
+**** Scenario: Edge-Case Guard Violation on File 27 of 30
+- WHEN a Guarded-JIT rewrite sweeps files `1..26` cleanly at `0 B` DRAM and trips an AST type guard on file `27`
+- THEN `DeoptTrap` SHALL abort with `partialDeoptCommitCount == 0`, escalate only file `27` to `1` `L3-ECM`, and refine the guard rules for subsequent files.
+
+*** Requirement: Symbolic-First Singleton Elimination & Batched Decision Panel
+:PROPERTIES:
+:ID: kont-design-pbec-req-3
+:SYSML_REQ: REQ-PBEC-3
+:REQ_MODALITY: MUST
+:END:
+
+=Reasoning.ascent-think= and =Compiler.contract-decoder= MUST execute all singleton transitions (`|O(C)| <= 1`) with the multi-GB neural backbone dormant (`0` wakeups) and fold `M` independent irreducible bifurcations (`|O(C)| > 1`) into a single batched `Structural Decision Panel` wave saving `(M - 1) * W_base` DRAM bytes.
+
+**** Scenario: Three Independent Irreducible Bifurcations Folded Into One Wave
+- WHEN symbolic exploration discovers `3` independent irreducible design bifurcations across a task subgraph
+- THEN shadow continuations SHALL pack all `3` into one `Structural Decision Panel`, triggering `l3EcmWakeups == 1` instead of `3`.
+
+*** Requirement: <= 24 MiB SLC-Resident Hierarchy & Deterministic Verifier Barrier
+:PROPERTIES:
+:ID: kont-design-pbec-req-4
+:SYSML_REQ: REQ-PBEC-4
+:REQ_MODALITY: MUST
+:END:
+
+The on-chip intelligence hierarchy (`6 MiB` lattice + `3 MiB` trie/DFA + `12 MiB` `ptq1` `looped-depth` micro-core = `21 MiB <= 24 MiB`) MUST preserve `>= 11 MiB` SLC headroom on `32 MiB` hosts, incur `0 B` extra DRAM during SRAM recurrent loops, and forbid the SLC micro-core from committing any external side effect without passing a zero-DRAM deterministic verifier (`unverifiedCommitCount == 0`).
+
+**** Scenario: High-Entropy SLC Micro-Core Proposal Blocked by Verifier
+- WHEN the SLC micro-core proposes a candidate edit with high entropy or failing AST/policy verification
+- THEN the verifier barrier SHALL commit `0` side effects and escalate the case to `L3-ECM`.
+
+*** Requirement: Clean-Cone Proof-Carrying Morphisms & 120Hz VSync Miss Etiquette
+:PROPERTIES:
+:ID: kont-design-pbec-req-5
+:SYSML_REQ: REQ-PBEC-5
+:REQ_MODALITY: MUST
+:END:
+
+Proof-Carrying Morphisms MUST apply structural deltas at `0 B` tensor reads strictly when precondition, seal, and `!causalConeDirty` hold (blocking stale replay after edits). Whenever a genuine `L3-ECM` occurs, GPU work MUST slice to `<= 1500 us` with `inFlight <= 2` (`<= 3000 us` drain `<< 8333 us` 120Hz VSync), enforce streaming `No-Allocate` SLC bypass (`slcThrashCount == 0`), and yield automatically on `> 15%` slice jitter (`spinWaitCores == 0`).
+
+**** Scenario: Source Mutation Invalidates Morphism & Host Contention Triggers Jitter Yield
+- WHEN an external edit sets `causalConeDirty = true` and subsequent `L3-ECM` experiences `> 15%` slice jitter (`1280 us` vs `1000 us` baseline)
+- THEN stale morphism replay SHALL be rejected (`staleMorphismApplyCount == 0`) and the scheduler SHALL enter a breath yield window with `vsyncMissedCount == 0`.
+
+** 4. Failure Modes & Adversarial Mitigations (`H-PB1..H-PB4`)
+
+| # | Adversarial Failure Mode | Fail-Closed Mechanism | Machine-Checked Proof |
+|---|---|---|---|
+| *H-PB1* | Guarded-JIT script silently corrupts edge-case file `#27` | SRFI-226 `DeoptTrap` aborts at `0 B` partial commit -> escalates 1 slice -> refines guard | Quint `guardedJitDeoptTrapZeroPartialCommitTest` |
+| *H-PB2* | Stop-and-go single-bifurcation wakeups thrash cold DRAM loads | SRFI-226 shadow continuations fold `M` bifurcations into 1 batched `Structural Decision Panel` | Lean Thm 5 + Quint `batchedDecisionPanelResolvesMultipleBifurcationsInOneMissTest` |
+| *H-PB3* | Small SLC micro-core commits overconfident hallucinated bug fix | Hard zero-DRAM Verifier Barrier + entropy cap -> unconditional `L3-ECM` escalation | Quint `slcMicroCoreCannotCommitUnverifiedSideEffectTest` |
+| *H-PB4* | Stale Proof-Carrying Morphism replays after codebase/schema edit | Bi-temporal `causalConeDirty` guard + whole-document seal check | Lean Thm 8 + Quint `staleMorphismBlockedAfterCausalConeMutationTest` |
+| *H-PB5* | Rare `L3-ECM` miss stalls 120Hz `WindowServer` or flushes OS SLC | `<= 1500 us` slices, `inFlight <= 2`, `No-Allocate` bypass, `> 15%` jitter breath yield | Lean Thm 6 & Thm 7 + Quint `vsyncJitterTriggersImplicitBreathYieldZeroMissTest` |
+
+** 5. Verification & Disjoint Formal Division of Labor
+
+| Artifact | Exclusive Formal Responsibility | Machine-Checked Gate |
+|---|---|---|
+| [[file:../../dev/proofs/lean/PostBandwidthEpistemicConvergenceSafety.lean::namespace Kontinuum.PostBandwidthEpistemicConvergenceSafety][PostBandwidthEpistemicConvergenceSafety.lean]] | *Unbounded Information-Theoretic, Amortization, SLC Budget & VSync Laws (8 theorems)*: `VCV = 0` on zero-progress exhaust, `NSR` monotonicity, `k >= 2` Guarded-JIT amortization dominance, singleton zero-wakeup, `M`-bifurcation panel savings, `<= 21 MiB` SLC headroom & `0 B` loop DRAM, `8333 us` 120Hz VSync margin, clean-cone zero-tensor morphism soundness | `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`) |
+| [[file:../../dev/proofs/quint/post_bandwidth_epistemic_convergence_spec.qnt::module post_bandwidth_epistemic_convergence_spec][post_bandwidth_epistemic_convergence_spec.qnt]] | *Concurrent Stateful Paradigm Protocols*: Guarded-JIT SRFI-226 `DeoptTrap` zero-partial-commit, SLC micro-core verifier barrier, causal-cone invalidation blocking stale morphisms, batched decision panel folding, `> 15%` jitter breath yield & zero VSync misses, high-NSR silent convergence | `quint run --max-samples=5000 --max-steps=35 --invariant=invAllSafety` + `quint test` (`6/6` PASS) |
+| [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-epistemic-convergence.sysml::package KontinuumPostBandwidthEpistemicConvergence][post-bandwidth-epistemic-convergence.sysml]] | *Structural Paradigm Inversion Contract*: `VCV/NSR/EAS` metric inversion, 5-component decomposition, `REQ-PBEC-1..5`, unified `Audit()` | `sysml -validate -strict` (`no errors`) + `Audit() = true` |
+| [[file:synaptic-condensation-live-evolution-architecture.org][synaptic-condensation-live-evolution-architecture.org]] | Companion online parameter-condensation spec serving rare `L3-ECM` misses & SLC micro-core alignment | Aligned under `VCV / NSR / EAS` |
+| [[file:../architecture/epistemic-gain-calibration-and-alternatives.org][epistemic-gain-calibration-and-alternatives.org]] | Formal ROI break-even calibration, negative-ROI counterexamples & evidence-ranked superior alternatives | Lean 4 (8 theorems) + Quint (6 tests) + SysML `Audit() = true` |

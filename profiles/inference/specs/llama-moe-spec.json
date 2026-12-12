@@ -1,0 +1,13 @@
+{
+  "profile-id": "llama4-scout-spec",
+  "max-w": 6,
+  "default-window": 6,
+  "max-window": 6,
+  "w-candidates": [
+    2,
+    4,
+    6
+  ],
+  "max-verify-rows": 128,
+  "moe-unique-expert-cap": 16
+}

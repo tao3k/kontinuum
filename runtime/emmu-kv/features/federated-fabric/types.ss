@@ -1,0 +1,17 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Feature scope contract for `(emmu +federated-fabric)`.
+
+(import (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
+
+(export EmmuFederatedFabricFeatureContract)
+
+(def EmmuFederatedFabricFeatureContract
+  (make-feature-scope-contract
+    'emmu/federated-fabric-feature
+    'federated-fabric
+    'emmu-single-authority-federated-fabric
+    'emmu-native-sync-federated-fabric
+    required-export-slot: 'coordinator))

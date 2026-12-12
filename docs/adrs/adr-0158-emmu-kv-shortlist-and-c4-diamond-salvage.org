@@ -1,0 +1,60 @@
+#+TITLE: ADR-0158: EMMU-KV Lineage Shortlist & Prompt KV, Language-Blind POO C4 Diamond Reconvergence, Blind 256B Dispatch Tape (-641L ObjC), POO Quant-Tile IR, and Anti-C-Escape Boundaries
+#+AUTHOR: tao3k team
+#+DATE: 2026-12-07
+
+* ADR-0158 — EMMU-KV Lineage Shortlist, POO C4 Diamond Reconvergence, Blind 256B Dispatch Tape, Portable Quant-Tile IR & Anti-C-Escape :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0158
+:SDD_TYPE: architecture-decision-record
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0154
+:END:
+
+** Context
+Live silicon per-op profiling on Apple M2 Pro (160 GB/s sustained UMA ceiling, extending cleanly to NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, and CPU SIMD via =AcceleratorProfileContract= and =WaveActuator.=) identified three dominant ceilings blocking cold single-turn CJK/code inference from reaching 200–300+ tok/s:
+
+1. *Uncoupled Drafter KV & Full-Vocab LM-Head Tax*:
+   - On Qwen4-35B-A3B (=V=248,320=), =LM_HEAD= consumes =3.39 ms= — *59.4%* of the entire =5.71 ms= 1-layer native =blk.40= MTP drafter — and =blk.40= starts cold without prompt KV prefill.
+   - On Gemma-4-26B-A4B (=V=262,144=, =605 MB= Q6_K =output.weight=, =majflt=0= on 32 GiB host), =LM_HEAD= consumes =6.33 ms= (*22.4%* of =B=1=), =9.84 ms= (*20.7%* of =B=4 topk=4=), and =12.75–19.05 ms= at =B=8..16=.
+2. *Single-Chain Exponential Decay ($\prod \alpha_j$) on Surface Synonym Divergence*:
+   - In CJK and structured code, a surface synonym replacement ($d_k = \text{"因为"} \to t^*_k = \text{"由于"}$) truncates the entire downstream correct suffix $[d_{k+1} \dots d_W]$, wasting prior drafting effort and capping $\mathbb{E}[\Delta T]$ near =2.2–2.8=.
+   - Writing bespoke bracket counters or custom C4 resolvers would violate Kontinuum's strict zero-reinvented-wheel discipline because =gerbil-poo= already provides native =c4-linearize*= (=:gerbil/runtime/c3=) and =gerbil-parser= already provides precompiled incremental typed structural CST/LR checkpoints (=:gerbil-parser/src/runtime/{lexer,token,lr-parser,incremental,lr-completion}=).
+3. *Register-Tile Cutoff Cliff at =B=8=*:
+   - On Gemma-4-26B (=885 MB= dense weights, =5.5 ms= physical bandwidth floor at 160 GB/s), =LINEAR + GLU_LINEAR= jumped *3.0×* from =B=4= (=13.4 ms=) to =B=8= (=39.0 ms=, *7.1×* slower than bandwidth floor!) because 1-pass =qmm_sb= / =glu_sb= / =lmhead_sb= stopped at =B <= 4=, dumping =B=8= into under-occupied (=N/64 = 16..44= TGs) dual-barrier matrix tiles.
+
+** Decision
+Unify all three breakthroughs across all 6 backends (=metal=, =cuda=, =rocm=, =ascend=, =vulkan=, =cpu=) with *zero* vendor branches in Scheme, *zero* thick-C policy (=policy_bits == 0=), and strict formal separation between lossless (=0-ULP= / =0-KL=) and approximate modes:
+
+1. *=REQ-EMMU-SL-1..4= — EMMU-KV Lineage-Coupled Prompt KV & Dynamic 8K Vocab Shortlist* ([[file:../../runtime/emmu-kv/shortlist.ss][runtime/emmu-kv/shortlist.ss]]):
+   - *MTP/Drafter Prompt KV Lineage Binding*: bind drafter KV position and snapshot/rollback epoch directly to =emmu-kv-tree-state='s spine length and 1120-byte =compact_kv_plan= so multi-turn prompt prefills are computed once and never stale across rollback/compaction.
+   - *Hierarchical Lineage Shortlist (=|S| <= 8192=, ~3.1% of 262K vocab)*: composed along the EMMU-KV prefix DAG from (a) static model core frequent tokens, (b) prefix-lineage hot tokens + typed AST identifiers extracted by =gerbil-parser=, (c) Engram prior continuations, and (d) active wave draft proposals (mandatory 100% coverage invariant: $\forall d \in \text{wave},\; d \in S$).
+   - *Draft-Side Masking (Always Exact)*: masking drafter LM-Head (e.g. =blk.40= MTP) to =S= needs zero certificate to remain *100% exact =0-ULP= / =0-KL=*, cutting Qwen4 MTP LM-Head bytes by *30.3×* (=417 MB -> 13.7 MB=).
+   - *Target-Side Exact Certificates (Fail-Closed)*:
+     - *Greedy (=temp = 0=, =0-ULP=)*: skip $\bar{S}$ iff $\max_{i \in S} \ell_i \ge \text{UB}_{\bar{S}}(h)$ (e.g., exact row-norm Cauchy-Schwarz or centroid/SVD residual upper bound); otherwise evaluate full =V=.
+     - *Stochastic (=temp > 0=, =0-KL= Leviathan-Chen interval certificate)*: with exact $Z_S = \sum_{i \in S} e^{\ell_i/T}$ and tail bound $0 \le Z_{\bar{S}} \le U_{\bar{S}}$, accept directly iff $u \cdot q(x) \le e^{\ell_x/T}/(Z_S + U_{\bar{S}})$, reject iff $u \cdot q(x) > e^{\ell_x/T}/Z_S$, and fail-closed to full =V= inside the ambiguous gap (or on the single rejected bonus/residual token).
+2. *=REQ-C4-DM-1..5= — POO C4 Diamond Reconvergence, Hot Suffix Salvage & =gerbil-parser= AST Skeletons* ([[file:../../runtime/decode/c4-diamond-salvage.ss][runtime/decode/c4-diamond-salvage.ss]]):
+   - Reuse =clan/poo/object= multiple-inheritance diamond prototypes powered by Gerbil's native =:gerbil/runtime/c3= =c4-linearize*= to merge orthogonal proposal/shortlist mixins (=HotSuffixSalvageMixin.=, =GerbilParserAstSkeletonMixin.=, =MtpNeuralBranchMixin.=, =EngramPriorMixin.=, =BpeDualHypMixin.=) over a single shared ancestor =DiamondProposalBase.= visited *exactly once*, with deterministic cross-backend precedence order.
+   - *Hot Suffix Salvage & RoPE Offset Shift (Strict vs. Approx Separation)*:
+     - Under =strict-zero-ulp?= = =#t= (=0-ULP= / =0-KL=): retain rejected wave suffix $[d_{k+1} \dots d_W]$, validate UTF-8 byte boundary via =utf8-bpe-normalizer.ss=, compute exact relative position delta $\Delta p = \text{len}(t^*_k) - \text{len}(d_k)$, and graft as *zero-draft-cost candidate tokens* behind $t^*_k$ for exact target verification in Wave $t+1$.
+     - Direct un-verified KV tensor reuse after synonym substitution ($d_k \ne t^*_k$) is *strictly forbidden* when =strict-zero-ulp?= is true (explicit opt-in approximate mode gated by hidden-state cosine $\ge \tau$ only).
+   - *Language-Blind External Token-ID Hook (`ExternalSkeletonMixin.`)*: the inference engine (=runtime/decode/=) contains *zero* inline grammars, *zero* lexers, and *zero* hardcoded bracket/keyword rules. Per-language grammars live strictly in external language packs (such as =gerbil-parser/languages/<lang>/= or =compiler/abi/c/grammar.ss=); callers optionally supply opaque integer vocabulary IDs (=forced-skeleton-tokens=, =hot-vocab-tokens=) that merge into the C4 diamond wave and =EmmuVocabShortlist.= (defaulting cleanly to ='()=).
+3. *=REQ-MV8-1..2= — Deletion of `metal_graph_op_encode.m` (-641L ObjC), 6-Backend Blind Dispatch Tape & Single-Pass `mv8` / Shortlist Kernels*:
+   - Physically deleted =csrc/backends/metal/metal_graph_op_encode.m= (641 lines of thick ObjC opcode dispatch policy) and forbade it + =kont_mg_encode_batch_op= + =kont_mtl_graph_submit_op_range= in =runtime/emmu-kv/actuator-boundary.json= (=metal-dir-max-files: 68 -> 67=).
+   - Introduced the 6-backend-agnostic 256-byte POD descriptor [[file:../../csrc/include/kont_gpu_dispatch.h][kont_gpu_dispatch.h]] (=policy_bits == 0=, zero opcodes, zero kernel names) and 100% pure-Scheme [[file:../../runtime/decode/graph-dispatch-encoder.ss][graph-dispatch-encoder.ss]] owning all 23 opcodes and tile selection across Metal/CUDA/ROCm/Ascend/Vulkan/CPU.
+   - *Native POO Transitive Cache Invalidation*: =graph-dispatch-encoder.ss= guards its compiled dispatch-tape & PSO caches using native =gerbil-poo= =object-revision= + =clan/poo/object/state= (=depend-on-state!= / =invalidate-state!=, =lib-state -> tape-state=). Mutating a =DispatchPolicy.= slot via =.putslot!= or reloading a shader library automatically invalidates stale entries while keeping the steady-state hit path at a single fixnum comparison + in-place =pos0=/=pos0+1= patch (~1–2 µs, zero allocation).
+   - *Hardware-Agnostic POO Quant-Tile Algebra & 5-Backend Lowering*: refactored [[file:../../kernel/tile-pipeline/graph-ast/batch-mv-wide.ss][batch-mv-wide.ss]] to zero raw vendor GPU tokens (=QuantFormatBase.=, =QuantQ4Zero.=, =QuantQ8Zero.=, =QuantQ6K.=) lowering through [[file:../../kernel/tile-lang/lowering.ss][kernel/tile-lang/lowering.ss]] across 5 GPU backends (=metal=, =cuda=, =rocm= 64-lane wavefront child of CUDA, =ascend=, =vulkan=). Zero-spill 16-acc =mv4-2d= won =B=8= backbone (=97.89 -> 86.71 ms=, =-11.18 ms=), while =AMX= won full-vocab =LM_HEAD= (mixed default: =wide-batch-mode: 'mv4-2d=, =lm-wide-mode: 'amx=), alongside indirect dynamic shortlist =mg_lmhead_shortlist= (=30.3x–32x= fewer LM-Head DRAM bytes).
+4. *=REQ-ANTI-ESC-1..3= — Three Mechanical Anti-C-Escape Hard Boundaries* ([[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]] v3, [[file:../../runtime/emmu-kv/contract.ss][contract.ss]], [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]]):
+   - =CPU_CAST_ESCAPE=: zero =compiler/abi/c-ast= or =compiler/abi/gpu-dsl= imports anywhere (recursively) under =runtime/decode/=, =runtime/emmu-kv/=, or =server/idwr-mesh/=.
+   - =GPU_CONTROL_PLANE_ESCAPE=: zero speculative/control-plane policy tokens inside =kernel/tile-pipeline/graph-ast/=.
+   - =VENDOR_SYNTAX_IN_PORTABLE_IR=: zero raw vendor GPU tokens (=device const=, =simd_sum=, =tg-array=, =__shared__=, =subgroupAdd=, etc.) inside governed portable Tile IR files (=batch-mv-wide.ss=).
+
+** Adversarial Self-Audit (Caught Before Coding)
+1. *Raw Cauchy-Schwarz tightness warning*: for high hidden dimension $H \ge 2560$, naive $\|W_j\|_2 \|h\|_2$ alone can exceed $\max \ell_i$; hence the certificate interface is parameterized over arbitrary sound upper-bound oracles (centroid / top-$r$ SVD orthogonal residual $\|R_j\|_2 \|h_\perp\|_2 + u_j \cdot h_\parallel$) AND always fails closed to full =V= when uncertified. Draft-side shortlist (=blk.40= MTP) realizes the full 30× LM-Head reduction unconditionally with *zero* tightness dependence!
+2. *Strict KV-graft drift hazard*: shifting target KV of $d_{k+1}$ after replacing $d_k \to t^*_k$ skips cross-attention update to $t^*_k$. Formalized via negative counter-example theorem =approx_kv_graft_cannot_preserve_strict_exactness=; strict mode grafts *tokens* (re-verified in 1 parallel wave at zero draft cost), keeping =0-ULP= / =0-KL= airtight.
+3. *Multi-platform neutrality*: indirect shortlist =uint32[V_short]=, lineage epoch sync, C4 diamond composition, and =mv8= wave-width tile cutoffs contain zero Apple/Metal assumptions and map directly to CUDA warps, ROCm wavefronts, Ascend Cube/Vector UB, Vulkan subgroups, and CPU NEON/AVX-512.
+
+** Verification
+- Lean 4: [[file:../../dev/proofs/lean/EmmuShortlistC4DiamondSafety.lean][EmmuShortlistC4DiamondSafety.lean]] (=lean -DwarningAsError=true=, 0 =sorry=/=admit=/=axiom=).
+- Quint: [[file:../../dev/proofs/quint/emmu-shortlist-c4-diamond/emmu_shortlist_c4_diamond.qnt][emmu_shortlist_c4_diamond.qnt]] & adversarial mutant suite [[file:../../dev/proofs/quint/emmu-shortlist-c4-diamond/emmu_shortlist_c4_diamond_adversarial.qnt][emmu_shortlist_c4_diamond_adversarial.qnt]] across all 6 backends.
+- Actor-Fanout unit & adversarial suite: =t/yanxu/Runtime/decode/emmu-shortlist-c4-test.ss=.
+- Live M2 Pro silicon measurement: Gemma-4-26B (=B=1..16=, =majflt=0=, =0-ULP= exactness) & Qwen4-35B =blk.40= MTP shortlist + prompt KV latency & acceptance length.

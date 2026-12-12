@@ -1,0 +1,99 @@
+#+TITLE: ADR-0151: Continuation-Driven Scheme Batch Folding, Live GPU Early-Exit Resumption, Unbiased Stochastic Speculation & Zero-Page-Fault Tier-2 Memory Budgeting
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STATUS: Accepted (Formally Verified — Lean 4 + Quint Adversarial Suite)
+#+REQUIREMENTS: REQ-CBF-1, REQ-CBF-2, REQ-CBF-3, REQ-CBF-4, REQ-CBF-5, REQ-CBF-6
+
+* Context
+
+On unified-memory Apple Silicon systems (e.g., Apple M2 Pro: 200 GB/s theoretical LPDDR5 peak, ~160 GB/s sustained bandwidth, 32 GiB RAM), pure single-token autoregressive decoding (=B = 1=) is governed by active-weight DRAM transfer:
+
+#+begin_src text
+TPS_E2E = (1000 * alpha_bar) / (T_draft + T_verify(B) + T_overhead)
+#+end_src
+
+With 1.8–2.4 GiB of active weights per step (dense trunk + routed/shared MoE experts + 248K/262K vocab LM-Head), =B = 1= cannot exceed ~64–89 tok/s even at 100% sustained hardware bandwidth. Furthermore, auditing our current live =metal_graph= hot path revealed four concrete architectural deficits holding cold single-turn CJK/English HTTP/SSE chat at 19–32 tok/s:
+
+1. *Unexploited =B = 1= / small-batch bandwidth efficiency*: Live =metal_graph= currently reaches 32.2 tok/s (~44% sustained BW) on =Gemma-4-26B-A4B= and 18.6–21.6 tok/s (~32% sustained BW) on =Qwen4-35B-A3B=. Small-batch (=B <= 4=) pure-=c-ast= kernels currently re-read weight blocks =B= times per step instead of 1-pass multi-vector register reuse.
+2. *Monolithic blocking C batch executor (=csrc/backends/metal/metal_graph_batch.m=)*: =kont_mg_forward_batch_ex= owns the entire =for (i = 0; i < g->n_ops; ++i)= layer loop, forces synchronous =[cb waitUntilCompleted]= on the caller OS thread, and embeds hardcoded recurrent input snapshot blits inside C. This prevents:
+   - slicing execution at stratum boundaries (e.g., =8L/CB=),
+   - yielding the Gambit Actor-Fanout fiber while the GPU executes so sibling fibers can run Suffix, async =F_NOCACHE= N-gram lookup, MTP prep, or SSE streaming flushes concurrently,
+   - capturing/resuming live GPU delimited continuations (=:std/control= SRFI-226) at layer exit boundaries without recomputing earlier layers,
+   - aborting tail layers immediately via =abort-current-continuation= on NaN, client disconnect, or pruned tree branches.
+3. *Missing GPU =ADR-0094= zero-rollback =commit=k=*: While CPU NEON implements stateless Chunked-WY read-only eval + rank-=k= prefix commit (=ADR-0094=), the live GPU path (=runtime/emmu-kv/tree.ss=, =metal_graph_batch.m=) still blits full =60 MiB= GDN recurrent snapshots before verification and restores/replays on partial rejection.
+4. *Silent speculative disablement under non-zero temperature (=runtime/decode/engine.ss:380,413=)*: =(stoch? (> temp 1e-4))= forces =cap-g = 0=, completely disabling ALL speculative decoding whenever an OpenAI client or coding agent sends =temp = 1.0, top_p = 0.95= (or any =temp > 1e-4=).
+
+* Adversarial Theoretical Audit (Counter-Examples & Hard Bounds)
+
+Before implementing the three-layer orthogonal folding architecture (Numerator Multiplication x Denominator Reduction x Anti-Rebuttal Verification), four common over-claims were attacked adversarially and formalized in =dev/proofs/lean/ContinuationBatchFoldingSafety.lean= and =dev/proofs/quint/continuation-batch-folding/=:
+
+** Correction 1: MoE Expert Union Explosion at =B = 8..16=
+Unlike dense transformers (where 1 weight read serves all =B= tokens for <2x latency at =B = 8..16=), fine-grained MoE models (=Qwen4: E=256, K=8=; =Gemma4: E=128, K=8=) expand the unique expert set =U(B) <= min(E, B*K)= with expected union =E * (1 - (1 - K/E)^B)= under uniform routing.
+- Dense layers (Attention QKV/O, GDN, Shared Expert, LM-Head) amortize freely.
+- Routed MoE layers require high *inter-token expert overlap*. Sibling-branch Top-K trees (alternative candidates at the same prefix) exhibit strictly smaller =U_tree < U_chain= than long random chains (Lean Theorem =moe_expert_union_bounds_and_tree_overlap_dominance=).
+
+** Correction 2: Serial LayerSkip Self-Draft Speedup Ceiling (=1 / f=)
+Running exact full top-=k= layers =0 .. L_exit - 1= (=f = L_exit / L=) serially to draft =gamma= tokens—even with *100% acceptance* and *zero tail verify time*—is asymptotically capped at =Speedup <= L / L_exit = 1 / f= over =B = 1=.
+- For =L_exit = 24, L = 40= (=f = 0.60=), pure lossless serial self-drafting CANNOT exceed =1.67x= over =B = 1= (Lean Theorem =early_exit_draft_speedup_ceiling=).
+- Crossing =300+ tok/s= (=~4.7x= over =64 tok/s= =B = 1=) requires effective draft byte ratio =f_eff <= 0.15= via multiplicative composition: 0-ms Suffix/hot N-gram branches + Vocab-Shortlist 1L MTP (=f_eff ~ 0.03=) + shallow/reduced-K or 1-bit drafter (=f_eff ~ 0.08..0.15=), combined with batched wave verification.
+
+** Correction 3: Early-Exit GDN/KV State Completeness & Multi-Stream Boundary (=Sigma_exit=)
+- Directly terminating a token at =L_exit < L= without updating layers =[L_exit, L)= drops KV entries and GDN recurrent updates =(alpha_t, beta_t k_t (v_t - S k_t)^T)=, corrupting subsequent full-depth tokens (Lean Theorem =gdn_direct_exit_missing_step_drift_witness=).
+- On Hyper-Connection models (=Qwen4-35B=, =ns = 4=), capturing only 1 residual stream instead of all 4 streams (=h4=) + per-token PLE corrupts tail resumption (Lean Theorem =hc_single_stream_truncation_unsound_witness=).
+- If draft layers =[0, L_exit)= ran with reduced top-=k= (=k_draft < k_target=), resuming directly at =L_exit= is *unsound* for lossless verification; the verifier MUST restart from layer =0= (Lean Theorem =reduced_k_prefix_unsound_witness=).
+
+** Correction 4: 32 GiB Unified Memory Page-Fault Accounting (=ru_majflt == 0=)
+- =Gemma-4-26B-A4B= occupies ~14 GiB on 32 GiB UMA (ample >11 GiB headroom for compact drafters and hot indices).
+- =Qwen4-35B-A3B-UD-IQ4_XS= occupies ~31 GiB (20 GiB + 11 GiB shards) on 32 GiB UMA. Naive synchronous =mmap= of a multi-GB 20B-corpus N-gram hash table violates =model + runtime + ngram <= 32 GiB= (Lean Theorem =uma_32gb_zero_pagefault_admission_bound=) and evicts live model weight pages from macOS Unified Memory cache, causing severe page-cache thrashing.
+
+* Decision
+
+We adopt six binding architectural requirements (=REQ-CBF-1..6=), preserving strict Scheme-first control plane ownership (C actuator =policy_bits == 0=), real POO prototype method + incremental =.+= inheritance, and 3-in-1 =json-proto= policy decoding:
+
+** REQ-CBF-1: Pure Stateless C Slice Actuator ABI (No Monolithic Batch Loop in C)
+Decompose monolithic =kont_mg_forward_batch_ex= into minimal stateless C/ObjC primitives exposing *zero* control-plane policy, *zero* early-exit logic, and *zero* draft loops:
+- =kont_mtl_graph_begin_wave(g, tokens, n_tokens, active_topk_and_budget, plan)=: stages wave input buffers (=toks_buf=, =emmu_kv_plan_buf=, host PLE rows) and resets per-wave encoder cursor state.
+- =kont_mtl_graph_submit_op_range(g, op_start, op_end, n_tokens, pos, flags, active_topk_and_budget)=: encodes =ops[op_start .. op_end)= into a single =MTLCommandBuffer=, registers a lightweight completion signal, calls =[cb commit]= *non-blocking*, and returns an integer ticket (=ticket >= 0=).
+- =kont_mtl_graph_poll_ticket(g, ticket)=: non-blocking query (=0 = pending, 1 = completed, <0 = error=) enabling Scheme Actor-Fanout fibers to yield cleanly without parking an OS worker thread inside =[cb waitUntilCompleted]=.
+- =kont_mtl_graph_wait_ticket(g, ticket, out_nan_u32)=: bounded wait + status validation once a fiber is ready to consume the completed stratum.
+- =kont_mtl_graph_end_wave(g, n_tokens, run_lmhead, out_next_tokens, out_u32_4)=: extracts committed token/value outputs and advances =g->pos= only when instructed by Scheme.
+- =kont_mtl_graph_n_ops(g)= / =kont_mtl_graph_op_kind(g, idx)=: read-only op-table inspection so Scheme computes stratum cut ranges (=8L/CB=, =L_exit=, =LM-Head=) declaratively from the compiled graph without hardcoded layer counts or device names.
+- Zero-legacy removal: =metal_graph_tree.m=, =metal_graph_batch.m=, =kont_mtl_graph_forward_batch=, =kont_mtl_graph_forward_plan=, and =kont_mg_forward_batch_ex= are *completely deleted* and hard-forbidden in =runtime/emmu-kv/actuator-boundary.json= and =dev/check-actuator-boundary.ss=. The remaining C files are strictly named =metal_graph_op_encode.m= (single-op Metal argument binding) and =metal_graph_actuator.m= (PSO loader + stateless async CB ticket ring).
+
+** REQ-CBF-2: Scheme Actor-Fanout Fiber & SRFI-226 Delimited Continuation Batch Runtime
+Implement =runtime/decode/continuation-batch.ss= using native =:std/control= SRFI-226 delimited continuations (=make-continuation-prompt-tag=, =call-with-continuation-prompt=, =abort-current-continuation=, =call-with-composable-continuation=) and Gambit Actor-Fanout fibers:
+- *Prompt tags*: =wave-prompt-tag=, =stratum-prompt-tag=, =prune-prompt-tag=.
+- *Algebraic effects*:
+  1. =eff-yield-gpu-ticket!=: polls submitted ticket non-blockingly and calls =(thread-yield!)= (bounded adaptive spin/yield from JSON policy) while Metal executes the stratum CB; sibling fibers run Suffix tree construction, async =F_NOCACHE= N-gram lookups, MTP setup, or SSE chunk flushes concurrently (Lean Theorem =fiber_gpu_overlap_latency_dominance=).
+  2. =eff-capture-layer-continuation!=: at any stratum boundary =L_exit=, captures the remaining tail =[op_exit .. n_ops)= via =call-with-composable-continuation= bound to a one-shot, epoch-fenced POO continuation record containing =Sigma_exit= (=cont-buf-id=, =n-streams=, =has-ple?=, =prefix-exact?=, =wave-epoch=, =consumed?=).
+  3. =eff-resume-batched-tail!=: enforces one-shot linearity (=not consumed?=), epoch match (=cont-epoch == current-epoch=), stream completeness (=n-streams == required-streams=), and lossless exactness (=lossless? => prefix-exact?=) before invoking the tail continuation once over batched =B = gamma + 1=.
+  4. =eff-abort-wave!=: calls =abort-current-continuation= to unwind the remaining stratum pipeline with zero additional Metal CB submissions on NaN/Inf, SSE disconnect, or low-confidence pruning, automatically invalidating any captured slab.
+- Declarative JSON policy (=runtime/decode/batch-continuation-policy.json=) loaded via 3-in-1 =json-proto= specifying =ops-per-stratum= / =layers-per-cb=, =poll-spin-iters=, =yield-backoff-us=, =max-inflight-tickets=, =uma-budget-mb=, =resident-ngram-cap-mb=, and =ngram-deadline-us=. Zero hardcoded chip names or numeric filenames.
+
+** REQ-CBF-3: GPU ADR-0094 Zero-Rollback Chunked-WY GDN =commit=k=
+Extend =hc-ssm-gdn-wy.ss= (pure =c-ast=) so speculative batch verification evaluates GDN linear recurrence read-only against =S_0= without mutating live state or blitting =60 MiB= snapshot copies, then commits *only* the accepted tree path =path[0 .. k-1]= in a single rank-=k= sweep (=k = 0= performs zero writes).
+
+** REQ-CBF-4: Exact Unbiased Stochastic Speculative Sampling (=temp > 0, top_p=)
+Remove the =(stoch? (> temp 1e-4)) -> cap-g = 0= bypass in =runtime/decode/engine.ss=. Implement exact Leviathan-Chen rejection sampling (=accept prob = min(1, p(x)/q(x))=, residual =norm(max(0, p - q))=) for probabilistic drafters (=blk.40= MTP, 1-bit =openjev-4b=, early-exit heads) and SpecInfer sibling-branch residual recursion for deterministic drafters (Suffix / N-gram), strictly preserving =KL(P_spec || P_target) = 0= at =temp = 1.0, top_p = 0.95=.
+
+** REQ-CBF-5: Strict Dual-Tier Lossless vs. Turbo Contract Separation
+- *Default tier (=lossless? = #t=, =tree-spec=)*: 0-ULP bit-exact at =temp = 0.0=, 0-KL distribution-exact at =temp > 0.0=. Early-exit, DynK, and Vocab Shortlist are permitted *only* in the Draft phase; Verify always executes full depth, full top-=k=, and full vocabulary. =chat_bench.py --preset <preset>= and IDWR HTTP/SSE default directly to =tree-spec=.
+- *Opt-in tier (=lossless? = #f=, =turbo-adaptive=)*: Explicitly selected by caller; enables probability-mass-gated DynK + block-granular Sparse DN + confidence-gated early-exit with live 8L/CB continuation repair for hard tokens and mandatory recurrent state completeness.
+
+** REQ-CBF-6: 32 GiB UMA Zero-Page-Fault Tier-2 N-gram & Draft Admission
+- Resident hot N-gram index is hard-capped at =<= 128–256 MiB= (32-bit fingerprint + packed continuation).
+- Cold 20B disk N-gram lookup is *forbidden* from synchronous =mmap= fault loops; it must pass through a resident =<= 8 MiB= Bloom/Xor filter and an asynchronous fiber issuing =F_NOCACHE= =pread= overlapped with GPU verification, dropping any lookup exceeding =0.5 ms=.
+- Runtime admission enforces =model_mb + runtime_mb + draft_mb + resident_ngram_mb <= uma_budget_mb= and exports =rusage.ru_majflt= telemetry.
+
+* Formal Verification & Adversarial Witness Summary
+
+| Artifact | Scope | Theorems / Invariants / Mutants |
+|---|---|---|
+| =dev/proofs/lean/ContinuationBatchFoldingSafety.lean= | Zero-import Lean 4 (=warningAsError=true=, 0 =sorry=) | 14 theorems (incl. =1/f= LayerSkip ceiling, Leviathan-Chen exact marginal conservation, SpecInfer deterministic unbiasedness, MoE tree overlap dominance, 3 adversarial counter-example witnesses, GDN =commit=k=, 32 GiB UMA bound, fiber-GPU overlap) |
+| =dev/proofs/quint/continuation-batch-folding/continuation_batch_folding.qnt= | Quint state-machine model | 14 invariants composed in =invAll= covering SRFI-226 one-shot linearity, epoch fencing, =Sigma_exit= stream completeness, =temp>0= speculation, GPU =commit=k=, UMA =majflt=0=, mode separation, Scheme/C boundary |
+| =dev/proofs/quint/continuation-batch-folding/continuation_batch_folding_adversarial.qnt= | Red-team negative-control mutant suite | 14 targeted mutants (each proven to trip its specific invariant and =invAll=) + 2 clean end-to-end traces |
+
+* Consequences
+
+- *Positive*: Moves ALL batch slicing, fiber concurrency, async GPU ticket overlap, early-exit continuation capture/resume, and draft/verify orchestration out of monolithic C into pure homoiconic Gerbil Scheme while retaining 100% of Metal 3 AMX throughput. Closes both anti-rebuttal gaps (=temp = 1.0, top_p = 0.95= unbiasedness and =32 GiB= =ru_majflt == 0= discipline).
+- *Risk / Trade-off*: Multi-CB slicing (=8L/CB=) introduces ~30–80 us command-buffer commit overhead per slice (~0.15–0.4 ms across 5 slices on 40L Qwen4). To avoid regressions on tight =B = 1= decode when no early-exit/overlap is active, the Scheme scheduler reads =layers-per-cb= from its declarative =json-proto= policy (collapsing to 1 CB when no mid-stack probe or continuation capture is requested, and splitting at =L_exit= / =8L/CB= when active).

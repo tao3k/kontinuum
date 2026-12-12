@@ -3,10 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Shared formatting, timing, wave execution, OS-thread histogram, and host
-;;; hardware topology helpers used across Kontinuum's SMP & Metal benchmarks.
+;;; hardware topology helpers used across Kontinuum's fan-out & Metal benchmarks.
 
-(import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi)
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :std/sync/atomic)
 
 (export now-s
         fmt-fixed
@@ -33,7 +35,7 @@
     (string-append (number->string whole) "." pad frac-str)))
 
 (def (backend-name code)
-  (c-kont-backend-name-of code))
+  (backend-name-of code))
 
 ;;; Suspension-transparent cleanup helper (does not fire on Fiber yield/perform).
 (def (with-finally cleanup thunk)
@@ -86,7 +88,7 @@
     v))
 
 (def (current-proc-slot max-p)
-  (fxmodulo (c-kont-os-thread-bucket) max-p))
+  (fxmodulo (eq?-hash (current-thread)) max-p))
 
 (def (proc-hist-count-active hist-vec)
   (let ((n (vector-length hist-vec)))
@@ -100,14 +102,14 @@
 
 ;;; Probe live host hardware topology via native C11 sysctl/sysconf + Metal queries.
 (def (probe-host-hardware)
-  (let* ((p-cores (max 1 (c-kont-hw-pcore-count)))
-         (e-cores (max 0 (c-kont-hw-ecore-count)))
-         (total-cores (max p-cores (c-kont-hw-total-cores)))
-         (ram-mb (max 512 (c-kont-hw-ram-mb)))
-         (cacheline (max 32 (c-kont-hw-cacheline-bytes)))
-         (l2-kb (max 256 (c-kont-hw-l2-cache-kb)))
+  (let* ((p-cores (max 1 (host-hw-pcore-count)))
+         (e-cores (max 0 (host-hw-ecore-count)))
+         (total-cores (max p-cores (host-hw-total-cores)))
+         (ram-mb (max 512 (host-hw-ram-mb)))
+         (cacheline (max 32 (host-hw-cacheline-bytes)))
+         (l2-kb (max 256 (host-hw-l2-cache-kb)))
          (vm-procs (##current-vm-processor-count))
-         (gpu-mb (c-kont-backend-working-set-mb "auto")))
+         (gpu-mb (if (= (host-backend-kind) 1) (quotient (* ram-mb 3) 4) ram-mb)))
     `((p-cores . ,p-cores)
       (e-cores . ,e-cores)
       (total-cores . ,total-cores)

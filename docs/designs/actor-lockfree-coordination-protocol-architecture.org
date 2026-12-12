@@ -1,0 +1,40 @@
+#+TITLE: Native Actor Lock-Free Coordination & Universal DirectReplyPeer Serving Protocol Architecture
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:2 num:nil
+
+- Namespace: Docs.Designs.ActorLockFreeCoordinationProtocol
+- Feature:   ActorLockFreeCoordinationProtocol
+
+* 1. Architectural Motivation
+
+With all 76 modules in =server/actor-protocol/= modularized at or below 650 lines and zero raw =spawn=, zero legacy =(thread-receive)=, and zero production condition variables across the server stack, profiling exposed two remaining contention sources in native Gerbil-Actor =:std/actor= coordination:
+
+1. *Residual Coordination Raw Mutexes (9 Locks Across 6 Hot Modules)*:
+   - =server/actor-protocol/offheap-data-lane.ss= serialized page-buffer address tracking behind =%m5b-mu= + hash table.
+   - =server/actor-protocol/idwr-ascent-mesh.ss= retained 4 raw mutexes (3 double-checked Datalog program singletons plus =kont-cdcl-store= for deduplicating conflict-clause lists).
+   - =server/actor-protocol/branch-steal-mesh.ss= held =kont-bs-victim= solely for monotonic =max(cur, cand)= race-epoch updates alongside boxed atomic counters.
+   - =server/actor-protocol/bitplane-fastweight-actor.ss= & =bitplane-fastweight-turn-exec.ss= held =bitplane-active-coalescers= and =bitplane-obs= raw mutexes for short immutable lists.
+   - =server/actor-protocol/mcone-hole-turn-exec.ss= allocated a fresh =make-mutex 'mcone-turn-stats= on every single M-Cone turn across 12 critical sections.
+2. *Local Serving Facades Bypassing =DirectReplyPeer= and Eager =actor-local-state=*:
+   - Local serving RPC facades (=span-serving-actor=, =mcone-hole-actor=, =bitplane-fastweight-actor=, =idwr-mesh-actor=, =live-serving-convergence-actor=, =live-serving-convergence-turn=, =adaptive-actor-supervisor=, =adaptive-actor-types=) still invoked generic =actor-call= / =actor-call-async= instead of static zero-closure =native-actor-direct-call= / =native-actor-direct-call-async= (=DirectReplyPeer= + =Completion= + =thread-send-fast!=), while =idwr-mesh-actor.ss= still spawned its coalescing worker via =make-thread= without eager =(actor-local-state)=.
+
+* 2. Six Protocol Requirements (=REQ-ALFCP-1..6=)
+
+| Requirement | Module(s) | Native Gerbil-Actor Mechanism | Hard Invariant |
+|-------------+-----------+-----------------------------+----------------|
+| =REQ-ALFCP-1= | =offheap-data-lane.ss= | 16-shard inline =struct-atomic-cas!= immutable alist directory (=%m5b-page-dir=) | Strictly at-most-once linearizable CAS pop; zero double =still-arena-close=, zero raw mutexes |
+| =REQ-ALFCP-2= | =idwr-ascent-mesh.ss= | 3-slot inline =struct-atomic-cas!= =%ascent-prog-cache= + sealed =cdcl-clause-store= CAS deduplicating union | Wait-free steady-state reads, zero duplicate clauses, zero lost writes, zero raw mutexes |
+| =REQ-ALFCP-3= | =branch-steal-mesh.ss= | Inline =struct-atomic-cas!= monotonic =race-epoch-slot= + inline =closed-slot= + inline =%bs-telemetry= | Monotonic =next >= cur= across arbitrary fixnum/bignum epochs, wait-free reads, zero raw mutexes |
+| =REQ-ALFCP-4= | =bitplane-fastweight-{actor,turn-exec}.ss= | Inline =struct-atomic-cas!= =active-coalescers-slot= + bounded 16-entry =obs-slot= + inline counters | Wait-free DRed abort snapshot, bounded =length <= 16= observation window, zero raw mutexes |
+| =REQ-ALFCP-5= | =mcone-hole-turn-exec.ss= | Sealed =mcone-turn-acc= with inline =struct-atomic-cas!= counters, =done-slot=, and first-writer-wins =abort-reason-slot= | Zero per-turn mutex allocation, exact once-only done emission, irreversible first abort reason |
+| =REQ-ALFCP-6= | =span-serving-actor=, =mcone-hole-actor=, =bitplane-fastweight-actor=, =idwr-mesh-actor=, =live-serving-convergence-{actor,turn}=, =adaptive-actor-{supervisor,types}= | Static =native-actor-direct-call= / =native-actor-direct-call-async= (=DirectReplyPeer= + =Completion=) + =spawn-actor= / eager =(actor-local-state)= in =idwr-mesh-actor= | Zero caller-mailbox scan on local calls, transparent remote =Handle= fallback, every =server/actor-protocol/= file <= 650 lines |
+
+* 3. Strictly Partitioned Formal Verification (Zero Duplicated Obligations)
+
+- *Lean 4 Unbounded Universal Proofs (=tao3k/lean-poo= =v4.34.0=)*: [[file:../../dev/proofs/lean/ActorLockFreeCoordinationProtocolSafety.lean][ActorLockFreeCoordinationProtocolSafety.lean]]
+  - 4-tier C3 precedence (=direct-reply-universal-serving < lockfree-turn-accumulator-and-coalescer-registry < lockfree-page-directory-and-once-cdcl-store < base-actor-lockfree-coordination=).
+  - Typed =RecordDescription= cold-slot framing, arbitrary hot-slot =Patch=/=Obligation= framing, =SharedCellRefinement=, and =ComponentPublication=.
+  - Unbounded monotonic race-epoch lattice laws, unbounded deduplicating CDCL =learnMany= soundness & length conservation, unbounded bounded-window observation ring capacity & freshness, unbounded at-most-once page-directory pop (zero double unmap), and irreversible first-writer-wins abort-reason latching.
+- *Quint Bounded Multi-Actor Concurrent Interleaving Model*: [[file:../../dev/proofs/quint/actor_lockfree_coordination_spec.qnt][actor_lockfree_coordination_spec.qnt]]
+  - 3-Actor fine-grained CAS interleavings for concurrent page alloc/double-free pop, CAS once-program installation + concurrent CDCL clause learning, monotonic epoch CAS retries, active-coalescer register/unregister vs. DRed abort snapshot, turn abort-reason latch, and =DirectReplyPeer= reply vs. timeout-abandon.
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/actor-lockfree-coordination-protocol.sysml][actor-lockfree-coordination-protocol.sysml]] (=REQ-ALFCP-1..6=).

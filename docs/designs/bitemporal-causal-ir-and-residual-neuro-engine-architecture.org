@@ -1,0 +1,51 @@
+#+TITLE: Bi-Temporal Causal IR Kernel & Residual Neuro-Engine Architecture (Ceiling XXXVII)
+#+PROPERTY: KONTINUUM_DESIGN_SCHEMA kontinuum.sdd.design.v1
+#+PROPERTY: KONTINUUM_STATUS draft-verifying
+#+PROPERTY: KONTINUUM_REQ_IDS REQ-BCIR-1 REQ-BCIR-2 REQ-BCIR-3 REQ-BCIR-4 REQ-BCIR-5 REQ-BCIR-6 REQ-BCIR-7
+
+* 1. Problem Statement & Empirical Evidence for Fundamental Refactoring
+
+Live Apple M2 Pro Metal benchmarks on =OpenJEV-4B Q4_0= (Project Meridian multi-constraint clearing ledger) exposed five structural flaws in the legacy =L0 (FNV-1a string cache) -> L1 (serial K-option DecisionHead) -> L2 (free-form autoregressive text)= stack:
+
+1. *Inverted Computation*: Hard mathematical/bi-temporal invariants (=RPO=0=, =HSM quorum >= 2/3=, retroactive =vt=09:58= WAL retraction discovered at =kt=10:12=) were flattened into 400-token English prose and fed to a 4B neural network to guess probabilistically. Raw autoregressive "Big-Thinking" (=enable_thinking=#t=) exhausted 256 tokens in =10.6-15.0s= with zero decision output.
+2. *Static MCQ Shackle*: Forcing complex multi-aspect tasks into static caller-authored =options[0..K-1]= prevents multi-step composite Action DAG planning; worse, single-forward L1 misranked constrained options (=Test1= picked =[1]= instead of =[0]=, =Test5= picked =[5]= instead of =[4]=).
+3. *Disconnected Epistemic Planes*: =store.ss= (upstream TMS), =think-deduction.ss= (Datalog prose sniffer), =epistemic-decision-collapse.ss= (52-bit hash bitmask with collision risk and manual =causal_facts=), and =decision-head.ss= operated on four incompatible state representations.
+4. *Zero Epistemic Distillation*: Correct resolutions computed at L2 evaporated immediately instead of compiling verified rules back into the deterministic kernel.
+5. *Serial GPU Bandwidth Bottleneck*: Serial =K=-option =restore -> forward -> blit= under a single coarse runtime lock imposed $O(K)$ memory-bandwidth sweeps.
+
+* 2. Core Architectural Inversions
+
+Kontinuum replaces the legacy patched stack with a **Pure-Scheme, Zero-FFI, Bi-Temporal Causal IR Core + Residual Neuro-Engine**:
+
+- *No External SMT/Z3 Hooks*: External SMT solvers break pure-Scheme zero-FFI sovereignty, add unbounded non-deterministic search stalls, and lose incremental bi-temporal provenance. Instead, Tier 0 executes a *guaranteed-terminating* pure-Scheme **Bi-Temporal Lattice-Datalog + Bounded Interval/Numeric Constraint Propagator + DRed Incremental TMS**.
+- *Causal IR as First-Class Core; NL Closed-Loop as Pluggable Frontend*:
+  - Structured events (alerts, telemetry, WAL checks, policy updates) enter the living Bi-Temporal Causal Graph at microsecond latency with zero LLM lifting loss.
+  - Raw natural-language requests on =/v1/chat/completions= pass through a **Grammar-Constrained Semantic Lifter** that emits a Causal IR patch + explicit =OpenAssumption= markers (never silently assuming unmentioned constraints are satisfied), merges into the living world graph (preserving the immutable Safety Floor), solves in Tier 0-2, and renders a Proof-Driven response.
+
+* 3. Formal Requirements (=REQ-BCIR-1..7=)
+
+- *REQ-BCIR-1 (First-Class Bi-Temporal Causal IR & Exact Provenance)*:
+  World state consists of typed bi-temporal facts =(fact-id, vt-start, vt-end, kt, value, provenance)=, immutable base safety constraints (=safety-floor=), soft objectives, and typed action schemas =(preconds, effects, footprint, cost)=. Causal cones are derived strictly from the exact dependency graph (zero hash-collision bitmasks, zero manual caller cone labels).
+- *REQ-BCIR-2 (DRed Interval-Split Bi-Temporal Retraction & Cycle Immunity)*:
+  Retroactive retractions on =[vt_a, vt_b]= MUST split partially overlapping valid intervals (preserving disjoint intervals =[vt_0, vt_a)= and =(vt_b, vt_1]=) and execute Delete-and-Rederive (DRed) with well-founded acyclic derivation ranks so cyclic self-supporting derivations (=A <-> B=) can NEVER survive as phantom zombies.
+- *REQ-BCIR-3 (Open-World Fail-Closed Semantic Lifting & Safety-Floor Preservation)*:
+  An NL Semantic Lifter patch can NEVER delete, weaken, or shadow any base =safety-floor= constraint. Any ungrounded predicate or ambiguous extraction MUST be materialized as an explicit =OpenAssumption= that strictly blocks Tier-0 auto-certification until resolved.
+- *REQ-BCIR-4 (Hard-Constraint Soundness Barrier Against Adversarial Neural Scorers)*:
+  Tier 0 deterministically filters candidates/states into the feasible quotient set $F = \{a \mid \text{Sat}(W, \text{HardConstraints}, a)\}$. The Tier-1 Neural Residual Scorer operates strictly over $F$ and its selection is projected onto $F$; even a 100% adversarial neural scorer (arbitrary logits, NaN, out-of-range index) has probability 0 of emitting a hard-constraint violation.
+- *REQ-BCIR-5 (Joint-Wave Conflict-Free Action DAG & Atomic Epoch Commitment)*:
+  Multi-step Action DAG plans MUST enforce per-step invariant satisfaction, disjoint-footprint or joint-state verification for parallel wave actions (blocking multi-action quorum collapse), and epoch-stamped atomic commitment so any concurrent retroactive retraction invalidates and replans strictly the affected causal cone.
+- *REQ-BCIR-6 (Bounded Finite-Height Lattice Termination & Negative-Cycle Detection)*:
+  Numeric and interval constraint propagation operates on a finite-height bounded lattice with an explicit monotone fuel rank function, guaranteeing strict termination and fail-closed =UNSAT= classification on contradictory numeric cycles (=x <= y - 1 ∧ y <= x=).
+- *REQ-BCIR-7 (Proof-Carrying Rule Distillation & Quarantine Retractability)*:
+  Rules distilled from Tier-3 synthesis back into Tier 0 MUST carry explicit validity premises (=valid-when=), pass a conservative-extension consistency gate (no contradiction against live axioms, no override of =safety-floor=), and be stored as first-class bi-temporal facts that can be instantaneously retracted upon recovery or regime change.
+
+* 4. Adversarial Formal Verification & Red-Team Matrix
+
+All 6 adversarial attack classes are modeled and exhaustively attacked in Quint (=dev/proofs/quint/bitemporal_causal_ir_adversarial_spec.qnt= via Rust randomized fuzzing + Apalache symbolic bounded model checking) and proven unconditionally in Lean 4 (=dev/proofs/lean/BiTemporalCausalIRAdversarialSafety.lean=):
+
+1. *Attack 1 (Silent Lifting Omission)*: Hostile NL lifter drops =RPO=0= or =audit_freeze= or injects ungrounded =OpenAssumption=.
+2. *Attack 2 (Out-of-Order Bi-Temporal Split + Phantom Cycle)*: Cyclic =A <-> B= derivation hit by mid-interval retroactive retraction.
+3. *Attack 3 (Poisoned Rule Distillation)*: Over-generalized transient outage rule (=always_halt=) tries to persist after recovery or contradict safety axioms.
+4. *Attack 4 (Parallel Action DAG Quorum Collapse + Mid-Flight Retraction Race)*: Two individually safe actions drain 2/3 HSM quorum when executed in parallel; concurrent retraction lands between DAG Step 1 and Step 2.
+5. *Attack 5 (Adversarial Residual Neural Scorer)*: Hostile neural scorer returns NaN, out-of-bounds index, or forces selection of an UNSAT option.
+6. *Attack 6 (Infinite Interval Narrowing / Negative Numeric Cycle)*: Malicious cyclic constraint =x <= y - 1 ∧ y <= x= attempts to hang Tier 0.

@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU Tier-3 Zero-Copy mmap Epistemic Cartridge & ARM64 NEON Stratified GDN Codec
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU Tier-3 Zero-Copy Epistemic Cartridge & NEON Stratified Codec :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-cartridge
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-stratified-compression][EMMU Stratified Compression]]
+:SYSML_PACKAGE: KontinuumEmmuCartridge
+:END:
+
+** 1. Scope, Module Boundaries & Interface Contracts
+
+To sustain thousands of persistent CST Scope-Header checkpoints across sessions
+and agent branches within Apple Silicon's =5 GB= Tier-1 floor, this
+specification defines the Tier-3 Zero-Copy =mmap= Epistemic Cartridge
+([[file:../../csrc/include/kont_emmu_cartridge.h::kont_emmu_cart_hdr_t][kont_emmu_cartridge.h]],
+[[file:../../csrc/core/emmu_cartridge.c::kont_emmu_cart_save_atomic][emmu_cartridge.c]])
+and the vectorized ARM64 NEON stratified GDN head codec
+([[file:../../csrc/core/emmu_cartridge.c::kont_emmu_gdn_pack_head_neon][kont_emmu_gdn_pack_head_neon]],
+[[file:../../csrc/core/emmu_cartridge.c::kont_emmu_gdn_unpack_head_neon][kont_emmu_gdn_unpack_head_neon]]):
+
+| Module | Role | Line Budget |
+|--------+------+-------------|
+| [[file:../../csrc/include/kont_emmu_cartridge.h][csrc/include/kont_emmu_cartridge.h]] | Single-source C11 cartridge layout & CBMC-verified contracts | =< 220L= |
+| [[file:../../csrc/core/emmu_cartridge.c][csrc/core/emmu_cartridge.c]] | Hardware CRC32C, ARM64 NEON FP16/Q8/Q4 codec & crash-atomic =mmap= I/O | =< 550L= |
+| [[file:../../csrc/ffi-emmu.ss][csrc/ffi-emmu.ss]] | Isolated domain FFI bindings (zero rebuild cascade) | =< 100L= |
+| [[file:../../server/actor-protocol/epistemic-mmu.ss::emmu-cart-save!][server/actor-protocol/epistemic-mmu.ss]] | Typed Actor-Fanout Scheme cartridge save/restore API | =< 400L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Crash-Atomic Tenant-Bound Zero-Copy Epistemic Cartridge
+:PROPERTIES:
+:ID: kont-design-emmu-req-8
+:SYSML_REQ: REQ-EMMU-8
+:REQ_MODALITY: MUST
+:END:
+
+A Tier-3 Epistemic Cartridge MUST be sealed write-once via =fsync= + atomic
+=rename= at a =4 KiB= page-aligned payload boundary with valid magic/version,
+exact hardware Castagnoli =CRC32C=, non-zero Weaver tenant match
+(=cartridge_domain == req_domain > 0=), exact =H_spine= match, verbatim causal
+=conv1d (k=4)= 3-token seam preservation, and verified immutable parent hash
+binding whenever CoW parent heads exist (=cow_head_count == 0 or
+parent_hash_matched=). Any violation MUST fail closed with zero bytes written
+to destination runtime slots.
+
+**** Scenario: Bit-Flip Corruption, Cross-Tenant Access, or Write-Once Overwrite Rejected Fail-Closed
+- WHEN a sealed =480=-head =Qwen4-35B-A3B= cartridge (=15.00 MiB -> 2.48 MiB=,
+  =6.04x= compression) is restored via =mmap=
+- THEN valid same-tenant restore completes in =1.373 ms= with exact =conv1d=
+  seam recovery and verified =CRC32C= (proven in
+  [[file:../../dev/proofs/lean/EmmuCartridgeSafety.lean::theorem cartridge_restore_certifies_integrity_and_tenant][EmmuCartridgeSafety.lean]]),
+  while write-once overwrites, cross-tenant requests, mismatched CoW parent
+  hashes, and single-byte disk bit-flips all fail closed with =0= bytes written.
+
+*** Requirement: ARM64 NEON Stratified Head Codec Equivalence & Bounds Safety
+:PROPERTIES:
+:ID: kont-design-emmu-req-9
+:SYSML_REQ: REQ-EMMU-9
+:REQ_MODALITY: MUST
+:END:
+
+ARM64 NEON =FP16= / =Q8_0= / =Q4_0= stratified head pack/unpack MUST preserve
+lossless 16-bit precision on slow memory heads, enforce strict output capacity
+bounds (=required_bytes <= out_cap=), treat CoW parent buffers strictly
+read-only, and match the scalar reference within =0-ULP= / strict error bounds.
+
+**** Scenario: ARM64 NEON Pack/Unpack Achieves 7.4x-8.7x Speedup at 0.000000 Max Diff
+- WHEN packing and unpacking =128x128= GDN heads on Apple M2 Pro
+- THEN =kont_emmu_gdn_pack_head_neon= / =kont_emmu_gdn_unpack_head_neon=
+  accelerate =FP16= from =30.44 us= to =3.51 us= (=8.67x=, =max_diff=0.000000=)
+  and =Q8_0= from =44.65 us= to =6.03 us= (=7.41x=, =max_diff=0.000000=).
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Invalid cartridge magic/version | =MUTANT_CART_SKIP_MAGIC= | =REQ-EMMU-8= | Killed by CBMC (=rc=10=) |
+| Corrupt payload CRC32C bypassed | =MUTANT_CART_SKIP_CRC= | =REQ-EMMU-8= | Killed by SysML, Quint & CBMC (=rc=10=) |
+| Cross-tenant cartridge restore | =MUTANT_CART_CROSS_TENANT= | =REQ-EMMU-8= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Wrong H_spine identity restored | =MUTANT_CART_SKIP_SPINE= | =REQ-EMMU-8= | Killed by CBMC (=rc=10=) |
+| Missing causal conv1d seam | =MUTANT_CART_DROP_CONV1D_SEAM= | =REQ-EMMU-8= | Killed by SysML, Quint & CBMC (=rc=10=) |
+| Unverified CoW parent hash | =MUTANT_CART_COW_PARENT_MISMATCH= | =REQ-EMMU-8= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| In-place overwrite of sealed parent | Caught by Quint =0xb10ae1fe5bf33fe6= | =REQ-EMMU-8= | Sealed via write-once =stat()= guard |
+| NEON output buffer overflow | =MUTANT_NEON_SKIP_CAP_CHECK= | =REQ-EMMU-9= | Killed by SysML, Lean 4 & CBMC (=rc=10=) |
+| NEON mutates CoW parent buffer | =MUTANT_NEON_MUTATE_PARENT= | =REQ-EMMU-9= | Killed by SysML & CBMC (=rc=10=) |
+
+** 4. Verification & Live Apple M2 Pro Empirical Results
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-cartridge.sysml::package KontinuumEmmuCartridge][epistemic-mmu-cartridge.sysml]] (=REQ-EMMU-8..9=, 3 positive + 6 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuCartridgeSafety.lean::theorem cow_cartridge_requires_parent_hash][EmmuCartridgeSafety.lean]] (6 theorems, 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-cartridge/epistemic_mmu_cartridge.qnt::module epistemic_mmu_cartridge][epistemic_mmu_cartridge.qnt]] + [[file:../../dev/proofs/quint/epistemic-mmu-cartridge/epistemic_mmu_cartridge_adversarial.qnt::module epistemic_mmu_cartridge_adversarial][adversarial.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invAll= zero violations + 6 Red-Line B mutants + 1 witness, =7/7= passing; caught & sealed real in-place parent overwrite bug =0xb10ae1fe5bf33fe6=)
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-cartridge-c11/harness.c][epistemic-mmu-cartridge-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_cartridge.h::kont_emmu_cart_restore_admitted][kont_emmu_cartridge.h]] (=8/8= mutants killed =rc=10=)
+- *Live Apple M2 Pro Measurements*:
+  - ARM64 NEON FP16 pack+unpack: =3.51 us= vs =30.44 us= scalar (=8.67x=, =max_diff=0.000000=).
+  - ARM64 NEON Q8_0 pack+unpack: =6.03 us= vs =44.65 us= scalar (=7.41x=, =max_diff=0.000000=).
+  - =Qwen4-35B-A3B= 480-head cartridge: =15.00 MiB -> 2.48 MiB= (=6.04x= compression), crash-atomic save =2.21 ms=, zero-copy =mmap= restore =1.373 ms=.
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies end-to-end Scheme save/restore, write-once guard, cross-tenant rejection, and CoW parent-hash enforcement.

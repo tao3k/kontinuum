@@ -1,0 +1,14 @@
+{
+  "id": "default-fanout-4",
+  "pool-workers": 4,
+  "pool-scratch-cap": 64,
+  "min-batch-tokenize": 4,
+  "min-batch-c4-compile": 4,
+  "min-batch-cold-dfa": 4,
+  "min-batch-warm-dfa": 64,
+  "min-batch-sample": 2,
+  "min-batch-spec-verify": 2,
+  "kv-slice-slabs": 192,
+  "io-prefetch-lanes": 1,
+  "cont-vm-quanta-per-tick": 1
+}

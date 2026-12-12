@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Wave-17 (Ceiling XXXV) — Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free Actor-Fanout Seqlock Serving & SRFI-230 Still Wire-Ring
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Wave-17 (Ceiling XXXV): Bi-Temporal Zombie-Free Collapse Slab, Lock-Free Seqlock & Still Wire-Ring :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-bitemporal-zombie-free-collapse-and-seqlock
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-decision-collapse-and-yuanxu-bench][Ceiling XXXIV: 3-Tier Epistemic Decision-Collapse & Yuanxu Benchmark Governance]]
+:SYSML_PACKAGE: KontinuumBiTemporalZombieFreeCollapseSeqlock
+:END:
+
+** 1. Defects Exposed by Formal Verification & Architecture Audit (M34a–M34e)
+
+Auditing Ceiling XXXIV (`std/algorithms/epistemic-decision-collapse.ss`,
+`server/http-plane/decision-head-adapter.ss`, `epistemic_decision_collapse_spec.qnt`,
+and `EpistemicDecisionCollapseAndYuanxuBenchSafety.lean`) against ADR-0201,
+ADR-0202, ADR-0203, and the 4-pillar Post-Bandwidth pure-Scheme paradigm exposed
+five concrete safety, concurrency, and allocation gaps:
+
+1. *Defect M34a (Bi-Temporal Zombie Resurrection After Causal Fact Mutation)*:
+   The Ceiling XXXIV Lean 4 model omitted `reverify` and the Quint spec cleared
+   `dirtyFacts` without checking `slotWorldEpoch` against per-fact causal
+   modification epochs. When a fact is retracted and mutated/repaired, clearing
+   its dirty bit allows pre-mutation L0 slots to resurrect with stale verdicts.
+   *Closure*: Maintain a 52-word `still` `u64vector` `bit-epochs[0..51]` inside
+   the monolithic `still` slab. `commit-fact-change!` (and `reverify-facts!` with
+   `mutated?: #t`) atomically advances `cur-world-epoch` and stamps
+   `bit-epochs[b] := new-world-epoch` for every bit `b` in the mutated mask.
+   `lookup!` enforces `slot-wep >= bit-epochs[b]` for every set bit in `cone`
+   (with an `O(1)` `slot-wep == cur-wep` fast path), eliminating 100% of zombie
+   resurrections while preserving 100% of disjoint-cone slots at `0` GPU cost.
+2. *Defect M34b (Request-Cone / Slot-Cone Asymmetry)*:
+   `decision-head-adapter.ss` computed `cone-msk` from request `fact_ids` without
+   passing it to `epistemic-decision-collapse-lookup!`, allowing a request with a
+   dirty or wider causal cone to match a clean narrower slot.
+   *Closure*: Optional 5th parameter `req-cone-mask` on `lookup!` (wired from
+   `decision-head-adapter.ss`) enforcing `(req-cone & dirty) == 0`, exact cone
+   equality `slot-cone == req-cone`, and per-bit epoch freshness across the cone.
+3. *Defect M34c (Actor-Fanout Coarse Global `rt.mu` Head-of-Line Blocking & Movable Heap Slab)*:
+   `epistemic-decision-collapse` allocated 6 movable `s64vector`s without SRFI-230
+   seqlocks, and `decision-head-adapter.ss` held `rt.mu` across the entire
+   `~486 ms` Metal GPU miss, stalling all concurrent Actor-Fanout Tier-0 L0 hits.
+   *Closure*: Consolidate all numeric slot metadata and `bit-epochs[0..51]` into a
+   single monolithic Gambit 8B header-padded `still` `u64vector` (`pad=15`,
+   `stride=16` words = 128B per slot, `StillSlabIface` + `:std/iter`), protected
+   by per-slot SRFI-230 atomic seqlocks (`slot-seqs`) and writer-only `SpinLock`.
+   Execute Tier-0 `lookup!` 100% lock-free BEFORE acquiring `rt.mu`.
+4. *Defect M34d (Tier-0 Per-Hit Hash-Table Churn & Missing `Std.Codec` / `Std.Protocols` Integration)*:
+   Tier-0 HTTP decision hits allocated 6 nested hash tables per request (`gc > 0`)
+   and `EpistemicDecisionCollapseEngine.` lacked `StillSlabIface`, `Lowerable`,
+   `TelemetryObservable`, and `defmethod/tracked` CLOS specialization.
+   *Closure*: Add lock-free SRFI-230 atomic `still-wire-ring` in `Std.Codec`
+   (`std/codec/staged-json.ss`), declare `decision-hit-chat-json` and
+   `decision-hit-text-json` via `defstaged-json-codec` in
+   `server/http-plane/epistemic-wire-codec.ss` (`0` raw JSON strings, `0 B/op`
+   into preallocated `still` `u8vector` slots), and wire lock-free Tier-0 HTTP
+   fast serving + `StillSlabIface` / `Lowerable` / `TelemetryObservable` / CLOS
+   `defmethod/tracked` on `EpistemicDecisionCollapseEngine.`.
+5. *Defect M34e (Non-Tautological Formal Proof Closure)*:
+   Machine-checked Red-Team counterexample + Blue-Team closure across Lean 4,
+   Quint (ground-truth `trueFactVersion` vs `sealedFactVersion`), and SysML v2.
+
+** 2. Formal Verification Anchors
+
+- *Lean 4* (`12/12` theorems, standalone zero-import, `-DwarningAsError=true`, `0` sorry, `0` axioms):
+  [[file:../../dev/proofs/lean/BiTemporalZombieFreeCollapseAndLockFreeSeqlockSafety.lean]]
+- *Quint* (5 adversarial tests + `100,000` trace steps, `invAll`, `0` violations):
+  [[file:../../dev/proofs/quint/bitemporal_zombie_free_collapse_seqlock_spec.qnt]]
+- *SysML v2* (`sysml -strict -no-record-cache -validate`, `REQ-BZCS-1..5`):
+  [[file:../../dev/sysml/compiler/structural-context/bitemporal-zombie-free-collapse-and-seqlock.sysml]]
+- *`Std.Testing` PBT + Complexity + Actor-Fanout Concurrency + Wire-Ring Suite*:
+  [[file:../../t/yanxu/Std/std-wave-seventeen-zombie-free-seqlock-collapse-pbt-test.ss]]
+
+** 3. Requirements & Acceptance Budget
+
+| Requirement | Target | Verification |
+|-------------+--------+--------------|
+| `REQ-BZCS-1` Zero zombie resurrections after causal fact mutation | `0` zombies, `100%` disjoint preservation | Lean 4 + Quint + PBT |
+| `REQ-BZCS-2` Request-cone / slot-cone symmetry | `0` cone-mismatch or dirty-request hits | Lean 4 + Quint + PBT |
+| `REQ-BZCS-3` Monolithic 128B `still` slab + SRFI-230 seqlock | `0` torn reads, `0.00 B/op` AOT | Lean 4 + Quint + Actor-Fanout `-:p4` + AOT bench |
+| `REQ-BZCS-4` Lock-free Tier-0 outside Metal mutex | `0 ms` L0 stall behind Metal miss | Lean 4 + Quint + Concurrent adapter test |
+| `REQ-BZCS-5` `Std.Codec` `still-wire-ring` Tier-0 HTTP encoder | `0` raw JSON strings, `0.00 B/op` ring encode | `Std.Codec` + PBT + AOT bench |

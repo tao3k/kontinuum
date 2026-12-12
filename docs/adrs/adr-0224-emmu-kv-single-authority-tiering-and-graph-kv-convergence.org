@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0224: Single-Authority EMMU-KV Convergence & Server KV Adapter Hardening
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0224: Single-Authority EMMU-KV Convergence & Server KV Adapter Hardening :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0224-emmu-kv-single-authority-convergence
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-design-delc-graph-kv-epistemic-backbone][DELC-GraphKV Epistemic Backbone]]
+:SYSML_PACKAGE: KontinuumDelcGraphKvEpistemicBackbone
+:LEAN_PROOF: dev/proofs/lean/KvTieringCoherencySafety.lean
+:QUINT_SPEC: dev/proofs/quint/kv_tiering_coherency_spec.qnt
+:END:
+
+** Status
+Accepted.
+
+** Context
+Authoritative KV storage, Tier-2 Host-DRAM sliced transfer (=runtime/emmu-kv/tier-dram-bank.ss=), Sink-Tail paging (=runtime/emmu-kv/delc-zero-trust-ensemble.ss=), and AST Def-Use selective refresh (=runtime/emmu-kv/delc-right-affine-algebra.ss=) already reside inside =runtime/emmu-kv/=. However, serving adapters in =server/emmu-kv-tiering-plane/= (=kv-slice-worker.ss=, =kv-offload.ss=, =kv-tiering.ss=, =graph-kv-serve.ss=) were not bound to the DELC Sink-Tail and Def-Use contracts and retained raw =mutex-lock!= calls, bare mutable flonum latency accumulators, unsynchronized configuration globals, unchecked offload/restore slice overlap, and no exact-once close fences.
+
+** Decision
+1. Encode the binding single-authority constraint directly in SysML v2 (=project.sysml=, =dev/sysml/system-requirements.sysml= =REQ-EMMU-KV-SINGLE-AUTHORITY=, and =dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml= =REQ-DELC-13= + executable =Audit()=): existing =runtime/emmu-kv/= contracts (=EmmuKvTierDramBankEngine.=, =DelcZeroTrustEnsembleEngine.=, =DelcRightAffineEngine.=) constrain every KV tiering and Graph-KV serving design so serving adapters compose existing EMMU-KV authorities rather than introducing parallel KV planners.
+2. Mount the unified KV Planner formally as Yuanxu Feature =(emmu-kv +kv-planner)= under =runtime/emmu-kv/features/kv-planner/{types,objects,interface}.ss= (registered in =runtime/emmu-kv/interface.ss= and =init.ss=), and harden the authoritative =runtime/emmu-kv/= single sources directly:
+   - =tier-dram-bank.ss=: switch =with-dram-bank-lock= to =:std/sync/mutex-guard=, expose authoritative sliced offload/restore ownership exclusion and monotonic bounded cursor progression, and invoke =delc-record-sink-tail-transfer!= directly inside =emmu-seq-offload-begin= and =emmu-seq-reserve-for-restore=.
+   - =delc-zero-trust-ensemble.ss=: upgrade =delc-plan-sink-tail-paging= to exact integer =total * 100 >= retained * 395= with lossless fallback on short spans, bound =epistemic-fabric-governor= forwarding, wait-free atomic microsecond offload/restore timing, exact-once transfer close fence, and conserved atomic transfer telemetry.
+   - =delc-right-affine-algebra.ss=: add exact integer =delc-plan-defuse-cone-refresh= (=< 8%= ceiling via =+delc-ast-bridge-max-bps+=) and conserved atomic Def-Use refresh telemetry on =DelcRightAffineEngine.=.
+3. Shrink =server/emmu-kv-tiering-plane/{kv-slice-worker,kv-offload,kv-tiering,graph-kv-serve}.ss= into thin leaf callers of =runtime/emmu-kv/= with zero new server KV modules or state boxes, unwind-safe =:std/sync/mutex-guard= locking, and 100% preserved module-local binary AOT ABI.
+
+** Consequences
+- Zero parallel KV planners or engines exist outside =runtime/emmu-kv/=.
+- Live serving offload/restore and Graph-KV compilation invoke the authoritative =runtime/emmu-kv/= Sink-Tail, Def-Use, and DRAM slice ownership contracts directly.
+- All formal invariants pass across Lean 4 (21 standalone theorems), Quint (100,000 x 60 traces), strict SysML v2 (=Audit() = true=), Actor-Fanout =-p4= PBT/benchmarks, and live Apple Silicon Metal E2E verification.

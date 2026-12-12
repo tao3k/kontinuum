@@ -1,0 +1,273 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; 3-Axis Orthogonal Profile Namespace for Kontinuum (Yuanxu Design 165):
+;;;   1. exec.*      — Execution backend tier (baseline-sim / graph-capture / persistent-megakernel)
+;;;   2. tiering.*   — KV & recurrent-state memory hierarchy policy (hbm-only / eta-predictive / disaggregated-rdma)
+;;;   3. assurance.* — Monotonic verification & determinism floor (contract-verified / batch-invariant / formal-bounded)
+(import :clan/poo/object
+        (only-in :tao3k/yuanxu/module-system/convergence/types
+                 make-slot-spec make-global-profile by-tag)
+        "configs.ss"
+        "qwen-moe.ss"
+        "deepseek-mla.ss"
+        "llama-moe.ss"
+        "gemma-family.ss"
+        "headroom-overclock.ss"
+        "kernel-capability-matrix.ss")
+(export KontinuumSlotSpecs
+        KontinuumDefaultSlots
+        KontinuumGovernanceFloor
+        KontinuumExecProfiles
+        KontinuumTieringProfiles
+        KontinuumAssuranceProfiles
+        KontinuumProfileRegistry
+        ProfileBase.
+        ModelProfile.
+        HardwareProfile.
+        KernelDispatchProfile.
+        KernelProfile.
+        SpeculationProfile.
+        GqaCodeEditSpecProfile.
+        HybridSsmSpecProfile.
+        TightMem4GBSpecProfile.
+        Qwen4MoeModelProfile.
+        Qwen4MoeMxfp4ModelProfile.
+        Qwen4MoePtq1ModelProfile.
+        Qwen4MoeSpecProfile.
+        Qwen4MoeOverclockPolicy.
+        DeepSeekV3ModelProfile.
+        DeepSeekV3Q4ModelProfile.
+        DeepSeekV3Mxfp4ModelProfile.
+        DeepSeekV3SpecProfile.
+        Llama4MoeModelProfile.
+        Llama4MoeF16ModelProfile.
+        Llama4MoeMxfp4ModelProfile.
+        Llama4MoeSpecProfile.
+        Gemma4Moe26BModelProfile.
+        Gemma4Moe26BMxfp4ModelProfile.
+        Gemma4Moe26BPtq1ModelProfile.
+        Gemma4Dense31BModelProfile.
+        Gemma4Dense31BMxfp4ModelProfile.
+        Gemma4SpecProfile.
+        Gemma4MoeOverclockPolicy.
+        Gemma4DenseOverclockPolicy.
+        headroom-overclock-desc
+        make-headroom-overclock-desc
+        headroom-overclock-desc?
+        headroom-overclock-desc-usable-mib
+        headroom-overclock-desc-floor-mib
+        headroom-overclock-desc-headroom-mib
+        headroom-overclock-desc-amx-pretrans-mib
+        headroom-overclock-desc-spec-tree-mib
+        headroom-overclock-desc-cow-prefix-mib
+        headroom-overclock-desc-lookahead-ring-mib
+        overclock-actuator-plan
+        overclock-actuator-plan?
+        overclock-actuator-plan-amx-hot-expert-slots
+        overclock-actuator-plan-spec-frontier-max-w
+        overclock-actuator-plan-cow-prefix-slab-budget
+        overclock-actuator-plan-lookahead-prefetch-depth
+        overclock-actuator-plan-hot-expert-slots
+        derive-overclock-actuator-plan
+        dtype-bytes-per-1000-params
+        estimate-model-emergent-floor-mib
+        ResidencyStratum.
+        stratum-append-floor
+        stratum-prepend-dynamic
+        HeadroomOverclockEngine.
+        MoeHeadroomOverclockPolicy.
+        DenseRollingFloorPolicy.
+        derive-headroom-overclock-desc
+        ModelProfileCatalog
+        list-model-profiles
+        resolve-model-profile
+        ServingProfile.
+        ConcurrencyProfile.
+        MemoryEnvelopeProfile.
+        ProfileBundle.
+        ModelProfileClass
+        HardwareProfileClass
+        KernelDispatchProfileClass
+        KernelProfileClass
+        SpeculationProfileClass
+        HybridSsmSpecProfileClass
+        ServingProfileClass
+        ConcurrencyProfileClass
+        MemoryEnvelopeProfileClass
+        ProfileBundleClass
+        DtypeCapability.
+        DtypeCapabilityClass
+        TargetKernelMatrix.
+        TargetKernelMatrixClass
+        AppleM2ProCapabilityMatrix.
+        AppleM4MaxCapabilityMatrix.
+        CudaSm90CapabilityMatrix.
+        PortableCpuCapabilityMatrix.
+        profile-validated
+        profile-lowered
+        profile-derive
+        profile-admit
+        spec-profile-lowered
+        spec-profile-admit
+        select-spec-profile-for-arch
+        admit-spec-profile-for-regime
+        matrix-row-for-dtype
+        matrix-supports?
+        resolve-kernel-capability
+        ModelConfig.
+        HardwareConfig.
+        KernelDispatchConfig.
+        SpeculationConfig.
+        GqaCodeEditSpecConfig.
+        HybridSsmSpecConfig.
+        TightMem4GBSpecConfig.
+        ServingConfig.
+        ConcurrencyConfig.
+        MemoryEnvelopeConfig.
+        slot-schema
+        derive-config
+        compose-bundle
+        validate-bundle
+        explain-bundle
+        lower-kernel-profile
+        lower-spec-profile
+        lower-bundle
+        patch-bundle)
+
+(def (monotonic-require-meet (a : :boolean) (b : :boolean))
+  => :boolean
+  (or a b))
+
+(def KontinuumSlotSpecs
+  (list
+    (make-slot-spec 'backend-tier
+      stage: 'assembly
+      combiner: 'exclusive
+      default: 'baseline-sim
+      allowed: '(baseline-sim graph-capture persistent-megakernel))
+    (make-slot-spec 'kv-tiering-mode
+      stage: 'runtime
+      combiner: 'exclusive
+      default: 'eta-predictive
+      allowed: '(hbm-only eta-predictive disaggregated-rdma))
+    (make-slot-spec 'require-poo-contract?
+      stage: 'assembly
+      combiner: 'meet
+      default: #t
+      meet: monotonic-require-meet)
+    (make-slot-spec 'require-batch-invariance?
+      stage: 'assembly
+      combiner: 'meet
+      default: #f
+      meet: monotonic-require-meet)
+    (make-slot-spec 'require-formal-proof?
+      stage: 'assembly
+      combiner: 'meet
+      default: #f
+      meet: monotonic-require-meet)))
+
+(def KontinuumDefaultSlots
+  (.o backend-tier: 'baseline-sim
+      kv-tiering-mode: 'eta-predictive
+      require-poo-contract?: #t
+      require-batch-invariance?: #f
+      require-formal-proof?: #f))
+
+;;; Band-5 Monotonic Assurance Floor: POO contract validation can never be weakened.
+(def KontinuumGovernanceFloor
+  (.o require-poo-contract?: #t))
+
+(def KontinuumExecProfiles
+  (.o
+    baseline-sim:
+    (make-global-profile 'exec.baseline-sim
+      (list (by-tag 'kontinuum))
+      (.o backend-tier: 'baseline-sim))
+    graph-capture:
+    (make-global-profile 'exec.graph-capture
+      (list (by-tag 'kontinuum))
+      (.o backend-tier: 'graph-capture))
+    persistent-megakernel:
+    (make-global-profile 'exec.persistent-megakernel
+      (list (by-tag 'kontinuum.layer.kernel))
+      (.o backend-tier: 'persistent-megakernel))))
+
+(def KontinuumTieringProfiles
+  (.o
+    hbm-only:
+    (make-global-profile 'tiering.hbm-only
+      (list (by-tag 'kontinuum.layer.runtime))
+      (.o kv-tiering-mode: 'hbm-only))
+    eta-predictive:
+    (make-global-profile 'tiering.eta-predictive
+      (list (by-tag 'kontinuum.layer.runtime))
+      (.o kv-tiering-mode: 'eta-predictive))
+    disaggregated-rdma:
+    (make-global-profile 'tiering.disaggregated-rdma
+      (list (by-tag 'kontinuum.layer.runtime))
+      (.o kv-tiering-mode: 'disaggregated-rdma))))
+
+(def KontinuumAssuranceProfiles
+  (.o
+    contract-verified:
+    (make-global-profile 'assurance.contract-verified
+      (list (by-tag 'kontinuum))
+      (.o require-poo-contract?: #t))
+    batch-invariant:
+    (make-global-profile 'assurance.batch-invariant
+      (list (by-tag 'kontinuum.layer.kernel))
+      (.o require-batch-invariance?: #t))
+    formal-bounded:
+    (make-global-profile 'assurance.formal-bounded
+      (list (by-tag 'kontinuum.layer.proof))
+      (.o require-formal-proof?: #t))))
+
+(def KontinuumProfileRegistry
+  (object<-alist
+    (list
+      (cons 'exec.baseline-sim (.get KontinuumExecProfiles baseline-sim))
+      (cons 'exec.graph-capture (.get KontinuumExecProfiles graph-capture))
+      (cons 'exec.persistent-megakernel (.get KontinuumExecProfiles persistent-megakernel))
+      (cons 'tiering.hbm-only (.get KontinuumTieringProfiles hbm-only))
+      (cons 'tiering.eta-predictive (.get KontinuumTieringProfiles eta-predictive))
+      (cons 'tiering.disaggregated-rdma (.get KontinuumTieringProfiles disaggregated-rdma))
+      (cons 'assurance.contract-verified (.get KontinuumAssuranceProfiles contract-verified))
+      (cons 'assurance.batch-invariant (.get KontinuumAssuranceProfiles batch-invariant))
+      (cons 'assurance.formal-bounded (.get KontinuumAssuranceProfiles formal-bounded)))))
+
+(def +model-profile-entries+
+  (list
+    (cons 'qwen4-35b-a3b-moe             Qwen4MoeModelProfile.)
+    (cons 'qwen4-35b-a3b-moe-mxfp4       Qwen4MoeMxfp4ModelProfile.)
+    (cons 'qwen4-35b-a3b-moe-ptq1        Qwen4MoePtq1ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe      DeepSeekV3ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe-q4   DeepSeekV3Q4ModelProfile.)
+    (cons 'deepseek-v3-671b-mla-moe-mxfp4 DeepSeekV3Mxfp4ModelProfile.)
+    (cons 'llama4-scout-17b-16e          Llama4MoeModelProfile.)
+    (cons 'llama4-scout-17b-16e-f16      Llama4MoeF16ModelProfile.)
+    (cons 'llama4-scout-17b-16e-mxfp4    Llama4MoeMxfp4ModelProfile.)
+    (cons 'gemma4-26b-a4b-moe            Gemma4Moe26BModelProfile.)
+    (cons 'gemma4-26b-a4b-moe-mxfp4      Gemma4Moe26BMxfp4ModelProfile.)
+    (cons 'gemma4-26b-a4b-moe-ptq1       Gemma4Moe26BPtq1ModelProfile.)
+    (cons 'gemma4-31b-dense              Gemma4Dense31BModelProfile.)
+    (cons 'gemma4-31b-dense-mxfp4        Gemma4Dense31BMxfp4ModelProfile.)))
+
+(def ModelProfileCatalog
+  (object<-alist +model-profile-entries+))
+
+(def (list-model-profiles) => :list
+  (map car +model-profile-entries+))
+
+(def (resolve-model-profile (key : :symbol))
+  (let ((hit (assq key +model-profile-entries+)))
+    (if hit
+      (cdr hit)
+      (case key
+        ((qwen4-moe)          Qwen4MoeModelProfile.)
+        ((deepseek-v3)        DeepSeekV3ModelProfile.)
+        ((llama4-moe)         Llama4MoeModelProfile.)
+        ((gemma4 gemma4-moe)  Gemma4Moe26BModelProfile.)
+        ((gemma4-dense)       Gemma4Dense31BModelProfile.)
+        (else                 #f)))))

@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0124 — Unified Stateful Epistemic Microkernel Grand-Loop, Upstream Co-Governance (ADR-0111 / REQ-IDWR-67..68) & Post-Rebase Audit Remediation
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0124 — Unified Stateful Epistemic Microkernel Grand-Loop :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0124
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0123][ADR-0123 Cross-Layer Residual Speculative Lookahead MoE Routing]]
+:SYSML_PACKAGE: KontinuumEpistemicMicrokernelGrandLoop
+:END:
+
+** 1. Context: Post-Rebase Architectural Audit (=23c12b24=)
+
+With =ADR-0120= (Direction #3: Algebraic GDN State Cartridges), =ADR-0121= (Directions #1+#5:
+Active-Subspace Sparse =LM-Head= & Multi-Shot Continuation Wavefront), =ADR-0122= (Direction #4:
+Zero-Stoppage Continuation Trap Syscalls & =KLTC= Latent Grafting), and =ADR-0123= (Direction #2:
+Cross-Layer Residual Lookahead MoE Routing) all landed, a post-rebase audit against sibling
+commits =6cf05ac6= (=ADR-0111= tiered =Q4_K/Q2_EMMU= pyramidal mega-wave ring), =7d34ff5b=
+(=REQ-IDWR-67= CEGAR micro-slice + Lyapunov contraction + CBF =42.66 GiB= dual-model co-residency),
+and =d88709a9= (=REQ-IDWR-68= 5D 16 KiB OS page split =.kbp= zero-recompute bilinear residual)
+identified five actionable structural findings:
+
+- *=F1= HTTP Router Return-Contract Split*: =dispatch-gdn-cartridge-route=,
+  =dispatch-subspace-wavefront-route=, and =dispatch-trap-syscall-route= return
+  =(values status content-type json-body)= with ="ok"= injected, whereas
+  =dispatch-lookahead-route= returns =(list ok? status json-body)= without injecting ="ok"= into
+  the JSON payload.
+- *=F2= Missing Single-Wave Grand-Loop Orchestrator*: The 7 disjoint SRFI-226 algebraic effects
+  across =ADR-0120..0123= were never mounted into one unified =with-oopp-effect-policy= table with
+  cross-stage atomic commit/rollback (=0-ULP= untouched =S_0= on any failure).
+- *=F3= Unbridged Upstream Hardware Co-Governance*: Speculative lookahead warmup and multi-branch
+  wavefront expansion MUST respect =ADR-0111='s =audit_exact= precision lock and =plvl >= 2=
+  concurrency degradation, =REQ-IDWR-67='s CBF dual-model headroom barrier and Lyapunov contraction
+  gate, and =REQ-IDWR-68='s 16 KiB OS page-aligned =.kbp= zero-recompute =Plane0 -> Plane1= upgrade.
+- *=F4= Module LOC Near 800L Hygiene Ceiling*: =lookahead-moe-routing-probe.ss= (=781L=) and
+  =delta-strata-lookahead-plane.ss= (=787L=) sat within 19 lines of the =800L= limit. Extracting
+  the =Cold-Q2_0_EMMU= codec into =runtime/residency/q2-emmu-slab-codec.ss= with transparent
+  re-export restores generous headroom with zero API breakage.
+- *=F5= E2E Coverage Gaps*: ='emmu/graft-latent-capsule= lacked direct =perform!= E2E coverage,
+  and =ADR-0123='s late-arrival =inflight -> cancelled= worker race lacked an explicit blocking
+  barrier test.
+- *=F7= Upstream Return-Type Defect in =6cf05ac6=*: =runtime/emmu/tiered-pyramid-ring.ss:64-65=
+  annotates =(def (tiered-pyramid-ring-caps) => :fixnum (c-kont-tpr-caps))= without coercing
+  the foreign FFI call via =(:- ... :fixnum)=, triggering a Gerbil v0.19 strict return-type error
+  during =build-serve-libs=. Preserving the zero-conflict sibling boundary (=runtime/emmu/*=
+  untouched), =epistemic-microkernel-policy.ss= queries =c-kont-tpr-caps= directly from
+  =csrc/ffi-tiered-pyramid-ring=.
+
+** 2. Decision: Pure Zero-C Unified Microkernel Plane (=REQ-MICRO-1..5=)
+
+Zero edits to =csrc/=, =runtime/emmu/=, =server/delimited-control/=, =server/idwr-mesh/=,
+=runtime/oopp-prefill/=, or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-MICRO-1= Disjoint 7-Effect SRFI-226 Microkernel Table & Codec Modularity*:
+   - Mounts all 7 pairwise-distinct effects (='emmu/mount-cartridge=,
+     ='emmu/lookahead-predict-experts=, ='emmu/lookahead-prefetch-dispatch=,
+     ='emmu/trap-syscall-suspend=, ='emmu/graft-latent-capsule=,
+     ='emmu/narrow-vocab-subspace=, ='emmu/fork-wavefront-branches=) into one policy table.
+   - Extracts =runtime/residency/q2-emmu-slab-codec.ss= (=10 B/32= =Q2_0_EMMU= codec) and
+     transparently re-exports it from =lookahead-moe-routing-probe.ss= (keeping every file well
+     below =800L=).
+2. *=REQ-MICRO-2= Cross-Stage Atomic Grand-Loop Commit (=0-ULP= Rollback on Any Failure)*:
+   - Executes =Cartridge Mount -> Lookahead Predict/Warmup/Reconcile -> KLTC Latent Graft ->
+     Subspace Narrow & Multi-Shot Wavefront Fork/Oracle Prune -> Atomic GDN Publish= against a
+     staged copy of =S_0=.
+   - Any stage failure (=400=, =403= incl. =u32= collision =42= vs =2^32 + 42=, =409=, =422= tamper
+     or total oracle prune) or =commit?: #f= leaves =S_0= literally bit-for-bit untouched (=0-ULP=),
+     with joint conservation across all 4 ledgers (=leaked_slots == 0=, =leaked_k == 0=,
+     =disposed_k == forked_k=).
+3. *=REQ-MICRO-3= Normalized IoC HTTP Gateway Contract*:
+   - =dispatch-epistemic-microkernel-route= adapts both legacy =(values status ct body)= and
+     =(list ok? status body)= dispatchers into one canonical 3-value contract:
+     =(values status "application/json" json-body)= with guaranteed boolean ="ok"= key in JSON
+     (returning =#f= on unmatched path/method).
+   - Exposes =GET /v1/microkernel/telemetry=, =POST /v1/microkernel/governance-plan=, and
+     =POST /v1/microkernel/roi=, while forwarding =/v1/{cartridges,wavefront,traps,lookahead}/*=.
+4. *=REQ-MICRO-4= Upstream Hardware Co-Governance (=ADR-0111= x =REQ-IDWR-67..68=)*:
+   - Reads live =ADR-0111= hardware capability bitmask (=tiered-pyramid-ring-caps=).
+   - =audit_exact = true= locks ='full-q4k-flat= precision (zero lossy =Q2_EMMU= requantization).
+   - =plvl >= 2= degrades open =N=-bank ring concurrency strictly to =1= and disables speculative
+     lookahead warmup (=spec_admitted = false=).
+   - CBF headroom below safety floor (=cbf_headroom_mb < cbf_floor_mb=) enters ='cbf-breathe=,
+     halting local slab warmup and preferring =.kbp= =Plane0= 16 KiB OS page streaming.
+   - Non-contracting Lyapunov probe (=lyapunov_contracting = false=) clamps speculative wavefront
+     branch width strictly to =1= (=no_branch_amplification=).
+   - When =.kbp= is present, computes exact 16 KiB (=16384 B=) aligned page counts for zero-recompute
+     bilinear =Plane0 -> Plane1= residual upgrade.
+5. *=REQ-MICRO-5= Late-Arrival Prefetch Race Conservation & Direct 7-Effect Coverage*:
+   - Proves formally (Lean 4 + Quint) and on Actor-Fanout hardware with an explicit blocking barrier
+     that an early layer arrival cancelling an ='inflight= ticket rejects the subsequent late worker
+     completion without corrupting =ready=, =active_keys=, or =issued == inflight + ready + hit + cancelled=.
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/epistemic-microkernel-grand-loop-protocols.sysml][epistemic-microkernel-grand-loop-protocols.sysml]] (=Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/epistemic-microkernel-grand-loop/epistemic_microkernel_grand_loop.qnt][epistemic_microkernel_grand_loop.qnt]] (=50,000 x 60=, =0= violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/EpistemicMicrokernelGrandLoopSafety.lean][EpistemicMicrokernelGrandLoopSafety.lean]] (=30= public theorems; =393= cumulative public theorems).
+- Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/q2-emmu-slab-codec.ss][q2-emmu-slab-codec.ss]] (Plane-2 extracted =Q2_0_EMMU= codec, audit F4)
+  - [[file:../../runtime/residency/lookahead-moe-routing-probe.ss][lookahead-moe-routing-probe.ss]] (slimmed Plane-2 probe with transparent re-export)
+  - [[file:../../runtime/residency/epistemic-microkernel-policy.ss][epistemic-microkernel-policy.ss]] (Plane-2 pure co-governance, identity, conservation & ROI)
+  - [[file:../../server/delta-strata-epistemic-microkernel.ss][delta-strata-epistemic-microkernel.ss]] (Plane-3 unified 7-effect grand-loop & normalized HTTP gateway)
+- Real-Hardware E2E Suite: [[file:../../t/integration/server/epistemic-microkernel-grand-loop-e2e-test.ss][epistemic-microkernel-grand-loop-e2e-test.ss]].

@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0120 — Position-Independent Algebraic GDN State Cartridges (Associative Affine Monoid, Dual-Regime Low-Rank WY, and 3:1 Hybrid Spine Bundles)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0120 — Position-Independent Algebraic GDN State Cartridges :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0120
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0099][ADR-0099 Post-OOPP Ceilings, Executable Profile Algebra & Quantized Delta-Strata]]
+:SYSML_PACKAGE: KontinuumGdnAlgebraicCartridge
+:END:
+
+** 1. Context: Breaking the Prefix-Tree Cache Lock (Direction #3)
+
+Mainstream inference engines (=vLLM=, =SGLang= =RadixAttention=) treat context memory as a
+position- and order-locked prefix tree: reordering reference documents from =Sys + A + B= to
+=Sys + B + A= or editing a single line of a shared preamble invalidates every downstream KV cache
+entry. Kontinuum's earlier =emmu_cartridge.c= (=REQ-EMMU-8..9=) persists crash-atomic Gated
+DeltaNet (GDN) checkpoints =S_t=, but binds every checkpoint to an immutable prefix =parent_h_spine=.
+
+In hybrid =3:1= architectures (=30= GDN layers + =10= sparse global attention layers in
+=Qwen4-35B-A3B=), the =ADR-0094= Chunked-WY GDN recurrence for head state =S in R^{d_k x d_v}= is
+a *position-independent left-affine transition*:
+
+#+begin_src text
+S_t = alpha_t * (I_{d_k} - beta_t * k_t * k_t^T) * S_{t-1} + beta_t * k_t * v_t^T
+    = A_t * S_{t-1} + B_t
+#+end_src
+
+Over any independent document, code module, or rule set =D = [t_0, ..., t_{L-1}]=, the cumulative
+effect forms an element =M_D = (A_D, B_D)= of the *non-commutative associative affine monoid*,
+establishing a third memory medium between frozen weights and fragile prefix KV caches.
+
+** 2. Decision: Pure Zero-C Algebraic State Cartridge Plane (=REQ-CART-1..6=)
+
+Numbering note: =ADR-0120= and =REQ-CART-1..6= occupy a dedicated namespace to prevent numbering
+collisions with concurrent =ADR-0100..011x= (=REQ-EMMU-*=) and =REQ-IDWR-*= tracks. All
+implementation modules remain strictly Zero-C (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-CART-1= Exact Left-Affine Monoid & Zero-C NEON Extraction*:
+   - Sequential composition =(A_1, B_1) |> (A_2, B_2) = (A_2 * A_1, A_2 * B_1 + B_2)= with identity
+     =e = (I_{d_k}, 0)= and division-free hard-reset absorption at =alpha = 0= (=A = 0=).
+   - Arbitrary-length documents (=L >= 0=, chunked =<= 32=) extract =B_D = Phi_D(0; K, V)= and
+     =A_D = Phi_D(I_{d_k}; K, 0)= directly through existing ARM64 NEON =ADR-0094=
+     =execute-gdn-wy-fused-fanout!= (=ceil(d_k / d_v)= column slabs; =1= slab when =d_k = d_v=).
+   - Supports =O(log N)= balanced binary-tree Actor-Fanout reduction (=1W == NW= bit-exact =0-ULP=).
+2. *=REQ-CART-2= Dual-Regime Representation (Low-Rank Chunked-WY vs. Dense Fixed-Size)*:
+   - For short snippets where =1 + L * (2 * d_k + d_v) < d_k * (d_k + d_v)= (=L <= 85= at
+     =d_k = d_v = 128=), stores the exact division-free triangular factorization
+     =(g_final, U_T[L, d_k], W_A[L, d_k], W_B[L, d_v])= yielding
+     =S_out = g_final * S_0 + U * (W_A * S_0 + W_B)= (=5.33x= smaller and =4.0x= fewer mount FLOPs
+     at =L = 16=).
+   - For long modules (=L >= 86= at =d_k = d_v = 128=), switches to constant-size dense =(A_D, B_D)=
+     (=O(n_h * (d_k^2 + d_k * d_v))= independent of =L=).
+3. *=REQ-CART-3= Cryptographic Integrity, Anti-Forgery & 64-Bit Tenant Isolation*:
+   - Exact 64-bit =(domain_tag, policy_seal)= gating eliminates silent =uint32_t= modular aliasing
+     (=d= vs. =d + k * 2^32=, HTTP =403= before touching any state buffer).
+   - IEEE-754 bit-level FNV-64 =content_seal= rejects any 1-bit float flip (=422=).
+   - Identity composition fast-path verifies exact =(A = I, B = 0)= rather than trusting
+     =token_count = 0= metadata, blocking forged zero-token identity bypasses.
+   - Readonly mount mode (=commit?: #f=) guarantees literal =0-ULP= state preservation.
+4. *=REQ-CART-4= Row-Symmetric =Q8_0= Codec & Atomic Double-Sealed Cross-PID Persistence*:
+   - Modularized =gdn-cartridge-q8-codec.ss= achieves => 3.5x= DRAM reduction at =d_k = d_v >= 32=
+     with independent FNV-64 =q8_seal=.
+   - Disk format =kontinuum.gdn-algebraic-cartridge.v1= uses atomic =.tmp.<pid>= rename, exact
+     IEEE-754 hex (=0-ULP= round-trip), inner =content_seal=, and outer =outer_fnv64_seal=.
+5. *=REQ-CART-5= Content-Addressed Bank, SRFI-226 Effect & IoC HTTP Control Plane*:
+   - Mutex-guarded =gdn-cartridge-bank= caches atomic operators and FIFO-bounds composed permutation
+     keys =(domain_tag | policy_seal | id_1,id_2,...)= (distinguishing non-commutative reorderings!).
+   - Exposes SRFI-226 ='emmu/mount-cartridge= and =GET /v1/cartridges/telemetry=,
+     =POST /v1/cartridges/compose=.
+6. *=REQ-CART-6= Honest Multi-Layer =3:1= Hybrid Coupling Envelope & AST Spine Anchors*:
+   - Single-layer composition given fixed =(K, V, alpha, beta)= is mathematically exact (=< 1e-5=
+     FP32 rounding). Across deep multi-layer nonlinear stacks (=30= GDN + =10= GQA), reordering
+     offline modules introduces inter-layer residual-input coupling; =gdn-cartridge-hybrid-bundle.ss=
+     explicitly binds all =N_gdn= layer cartridges, =N_gqa= AST Spine anchor digests, and a
+     fail-closed Lipschitz drift policy (=exact-single-layer=, =weak-coupling-direct=,
+     =reanchor-required= when =drift_bps > tau_drift_bps=).
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- Design Specification: [[file:../designs/algebraic-gdn-state-cartridges.org][algebraic-gdn-state-cartridges.org]].
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/gdn-algebraic-cartridge-protocols.sysml][gdn-algebraic-cartridge-protocols.sysml]] (=KontinuumGdnAlgebraicCartridge::Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/gdn-algebraic-cartridge/gdn_algebraic_cartridge.qnt][gdn_algebraic_cartridge.qnt]] (adversarial temporal state machine, =0= invariant violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes):
+  - [[file:../../dev/proofs/lean/GdnAlgebraicCartridgeMonoidSafety.lean][GdnAlgebraicCartridgeMonoidSafety.lean]] (=24= public + =8= private theorems over arbitrary =Fin m -> Fin n -> Int= matrices).
+  - [[file:../../dev/proofs/lean/GdnCartridgeLowRankAndCouplingSafety.lean][GdnCartridgeLowRankAndCouplingSafety.lean]] (low-rank Chunked-WY equivalence, storage/FLOP crossover, forged-identity guard, multi-layer Lipschitz drift & bundle soundness).
+- Pure Scheme Modules (Zero-C, registered declaratively via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/gdn-algebraic-cartridge.ss][gdn-algebraic-cartridge.ss]]
+  - [[file:../../runtime/residency/gdn-cartridge-q8-codec.ss][gdn-cartridge-q8-codec.ss]]
+  - [[file:../../runtime/residency/gdn-cartridge-hybrid-bundle.ss][gdn-cartridge-hybrid-bundle.ss]]
+  - [[file:../../server/delta-strata-cartridge-plane.ss][delta-strata-cartridge-plane.ss]]
+- Real-Hardware E2E Suites:
+  - [[file:../../t/integration/server/gdn-algebraic-cartridge-e2e-test.ss][gdn-algebraic-cartridge-e2e-test.ss]]
+  - [[file:../../t/integration/server/gdn-cartridge-lowrank-and-hybrid-bundle-e2e-test.ss][gdn-cartridge-lowrank-and-hybrid-bundle-e2e-test.ss]]
+
+** 4. Consequences & Next Stage
+
+- Solidifies Direction #3 as a formally verified third storage tier before advancing to Phase 74
+  (Direction #1 + #5: active-subspace sparse =LM-Head=, in-loop relational/oracle pruning, and
+  SRFI-226 multi-shot continuation wavefronts).
+- Does not modify =csrc/=, =runtime/emmu/=, =server/delimited-control/=, or =docs/README.org=.

@@ -1,0 +1,200 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Lock-Free CAS Byte-DFA, Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Lock-Free CAS Byte-DFA, Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-dfa-lockfree-cas-lineage-mla-and-format-bounds
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Accepted, implemented, and verified under feature namespace
+=Kontinuum.Runtime.DfaLockFreeCasLineageMlaAndFormatBounds= /
+=dfa_lockfree_cas_lineage_mla_and_format_bounds=.
+
+** Motivation & Real Defects Closed
+1. *Five Real C11 Concurrency & Security Defects in Byte-DFA (=csrc/core/dfa.c=)*:
+   - *Unbounded State Count Allocation Overflow*: =kont_dfa_create= previously
+     allocated =num_states * 256= transition entries without an upper cap.
+     Hardened with =KONT_DFA_MAX_STATES = 65536u= in
+     [[file:../../../csrc/include/kont_dfa.h][kont_dfa.h]] and fail-closed
+     validation in [[file:../../../csrc/core/dfa.c][dfa.c]].
+   - *Coarse-Mutex Serialization & Silent Non-EOS Special-Token OOM Bypass*:
+     =kont_dfa_get_state_mask= previously held a single coarse =dfa->mu= mutex
+     across the entire 151,665- to 248,320-token vocabulary scan, blocking
+     concurrent fan-out workers compiling distinct states on one shared Byte-DFA,
+     and continued with a =NULL= specials bitmap on OOM (silently permitting
+     non-EOS special tokens). Fixed by one-time immutable pinning of
+     =is_special= + =vocab_size= under =dfa->mu= with fail-closed =return NULL=
+     on OOM, followed by a lock-free thread-local =kont_bitset_t= scan and
+     C11 Release-Acquire =atomic_compare_exchange_strong_explicit= publication
+     into =state_masks[state]= (losing racers deterministically destroy their
+     thread-local candidate with zero leak/UAF and increment =cas_race_losses=).
+   - *Stale Fast-Path Vocab-Size Mismatch*: fast-path cache hits previously
+     skipped verifying =tok->vocab_size= against the DFA's pinned vocabulary
+     size. Now enforced fail-closed on BOTH fast-path cache hits and cold paths.
+   - *=step_token= vs =get_state_mask= Special-Token Divergence*:
+     =kont_dfa_step_token= previously allowed non-EOS special tokens whose text
+     matched valid UTF-8 byte transitions even though =kont_dfa_get_state_mask=
+     excluded them. =kont_dfa_step_token= now explicitly rejects non-EOS
+     special tokens (=tok->specials=), establishing a strict 1-to-1 bijection
+     with =kont_dfa_get_state_mask=.
+2. *Remaining Frontier Safetensors Loader Bounds*:
+   - [[file:../../../csrc/formats/safetensors_mla_moe.c][safetensors_mla_moe.c]]:
+     checked =kv_a_proj_with_mqa= and =kv_b_proj= spans and row-stride
+     multiplications against underlying =mmap= bounds via
+     [[file:../../../csrc/include/kont_container_bounds.h][kont_container_bounds.h]].
+   - [[file:../../../csrc/formats/safetensors_hybrid_ssm.c][safetensors_hybrid_ssm.c]]:
+     checked fused =in_proj_qkv= and split Q/K/V spans and allocation products
+     with checked arithmetic.
+   - [[file:../../../csrc/formats/safetensors_hybrid_fp8.c][safetensors_hybrid_fp8.c]]:
+     removed wrapping =hfp8_ceil_div= and switched to shared
+     =kont_st_validate_fp8_scale_dims= + =kont_mul_u64_checked=.
+3. *NVIDIA CUDA Shared-Prefix Latent KV Bandwidth Gap for Multi-Branch MLA*:
+   - Multi-tenant or multi-branch (=n > 1= / C4 Global Spine) dense MLA waves
+     previously re-read identical shared COW latent KV prefix slabs once per
+     query row. Added bounded-SMEM pure-lineage =cow4=/=cow8= CUDA Flash-MLA
+     sharing each COW latent prefix block ONCE per CTA across sibling queries.
+4. *Structural =< 1,000=-Line Source Modularization*:
+   - Extracted [[file:../../../csrc/core/arena_bitset.c][arena_bitset.c]]
+     (=154L=) from [[file:../../../csrc/core/arena.c][arena.c]] (=990L -> 845L=).
+   - Extracted [[file:../../../csrc/backends/cuda/cuda_mla_dispatch.cuh][cuda_mla_dispatch.cuh]]
+     (=105L=) from [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]]
+     (=979L -> 919L=).
+
+** Architecture & Implementation
+
+*** 1. Lock-Free CAS Byte-DFA & Frontier Safetensors Bounds
+- [[file:../../../csrc/include/kont_dfa.h][kont_dfa.h]] &
+  [[file:../../../csrc/core/dfa.c][dfa.c]]:
+  define =KONT_DFA_MAX_STATES = 65536u=, atomic =_Atomic(kont_bitset_t *) *state_masks=
+  and =_Atomic uint64_t cas_race_losses=, one-time immutable specials pinning,
+  fail-closed OOM and =vocab_size= mismatch guards on fast & cold paths,
+  Release-Acquire CAS mask publication with deterministic loser cleanup,
+  =step_token= non-EOS special exclusion, and exported telemetry helpers
+  =kont_dfa_vocab_size= and =kont_dfa_cas_race_losses=.
+- [[file:../../../csrc/tools/verify_portable_cpu.c][verify_portable_cpu.c]]:
+  verifies 4-thread =pthread= CAS races on one shared Byte-DFA, state-cap &
+  vocab-mismatch rejection, non-EOS special-token bijection, and zero-leak
+  teardown on both ARM64 NEON and forced C11 scalar portable CI runs
+  (=dfa_cas_frontier=ok=).
+- [[file:../../../csrc/formats/safetensors_mla_moe.c][safetensors_mla_moe.c]],
+  [[file:../../../csrc/formats/safetensors_hybrid_ssm.c][safetensors_hybrid_ssm.c]],
+  & [[file:../../../csrc/formats/safetensors_hybrid_fp8.c][safetensors_hybrid_fp8.c]]:
+  converge all remaining frontier Safetensors loaders onto
+  [[file:../../../csrc/include/kont_container_bounds.h][kont_container_bounds.h]]
+  overflow-proof span and 2D-FP8 scale checks.
+
+*** 2. NVIDIA CUDA Bounded-SMEM Lineage-Batched Flash-MLA (Bit 27)
+- [[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]],
+  [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]], and
+  [[file:../../../server/dag-compiler.ss][server/dag-compiler.ss]]:
+  add declarative Compute DAG bit 27 =KONT_DAG_CUDA_LINEAGE_MLA (1u << 27)=
+  (=+dag-cuda-lineage-mla+ = 134217728=, =Audit0ULP=-safe, included in
+  =KONT_DAG_DEFAULT_FLAGS= and =KONT_DAG_KNOWN_FLAGS_MASK=, gated on
+  =sparse_topk_blocks < 2 && 2 <= B <= 256=), advancing unknown-bit rejection
+  to bit 28 while preserving =sizeof(kont_dag_desc_t) == 64= bytes, supporting
+  =KONTINUUM_CUDA_LINEAGE_MLA= / =cuda-lineage-mla?= override, and exposing
+  ="cuda_lineage_mla"= on =/health=.
+- [[file:../../../csrc/backends/cuda/cuda_lineage_mla.cuh][cuda_lineage_mla.cuh]],
+  [[file:../../../csrc/backends/cuda/cuda_mla_dispatch.cuh][cuda_mla_dispatch.cuh]],
+  [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]], and
+  [[file:../../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]]:
+  implement constant-SMEM pure-lineage Flash-MLA
+  (=kont_cu_flash_mla_lineage_cow4_0ulp= =3,136 B= SMEM,
+  =kont_cu_flash_mla_lineage_cow8_0ulp= =4,224 B <= 48 KiB= SMEM via a single
+  =sLat[16][32]= tile), loading each shared COW latent KV prefix block ONCE per
+  CTA across =R in {4, 8}= sibling queries before private-suffix online softmax,
+  allocating lineage scratch for both GQA & MLA, disabling CUDA Graph capture
+  whenever =use_lineage_gqa || use_lineage_mla=, prioritizing
+  Lineage-MLA -> Split-8 MLA -> Dense/DSA Flash-MLA, and expanding the
+  certified CUDA 6-tuple registry to *93 kernels*.
+- [[file:../../../csrc/tools/verify_cuda_vmm_lineage_mla.hpp][verify_cuda_vmm_lineage_mla.hpp]]
+  & [[file:../../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]]:
+  verify literal =Audit0ULP memcmp == 0= against =kont_cu_flash_mla_dsa_0ulp=
+  across ={F32, F16, Q8_0}= latent KV and wide =r_kv=640, d_rope=64=, exact
+  avoided latent slab counts (=B=6 cow4 saved=18=, =B=10 cow8 saved=37=), and
+  DAG Bit 27 sparse-DSA/toggle gating (=kernels=93=, =cuda_lineage_mla=ok=).
+
+*** 3. Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, Oracles & Official PBT
+- [[file:../../../csrc/ffi-arena.ss][ffi-arena.ss]] &
+  [[file:../../../server/dfa-tools.ss][dfa-tools.ss]]:
+  export =c-kont-dfa-vocab-size= and =c-kont-dfa-cas-race-losses=, add
+  persistent-pool Actor-Fanout =fanout-precompile-dfa-states!=,
+  =fanout-precompile-dfa-all-states!=, and
+  =fanout-dfa-precompile-waves-count= over
+  [[file:../../../server/fanout-pool.ss][fanout-pool.ss]], and expose
+  ="fanout_dfa_precompile_waves"= in =dfa-cache-metrics=.
+- [[file:../../../models/oracles/dfa-and-lineage-mla-oracles.ss][dfa-and-lineage-mla-oracles.ss]]:
+  provides zero-=:clan/poo= pure-Scheme reference oracles (strictly zero
+  =Any=/=:t=) covering Byte-DFA state cap, special-token bijection, CAS winner
+  conservation, CUDA Lineage-MLA SMEM/Bit 27/saved-slab conservation, and
+  checked Safetensors MLA/SSM spans.
+- [[file:../../../t/yanxu/Compiler/graph-ir/dfa-and-lineage-mla-oracle-test.ss][dfa-and-lineage-mla-oracle-test.ss]]
+  & [[file:../../../t/integration/server/fanout-dfa-cas-and-lineage-mla-test.ss][fanout-dfa-cas-and-lineage-mla-test.ss]]:
+  add *200 official =:clan/poo/testing/property= PBT cases* and the Actor-Fanout
+  server unit test suite (=18/18= server unit suites passing).
+
+** Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
+Same-VM P-core-warmed 7-trial interleaved ABBA measurements compiled with
+=gxc -O= inside =-:p4= alternating =W=1= serial vs =W=4= persistent fan-out pool
+compiling =S in {16, 32, 64}= cold states of ONE shared Byte-DFA over full
+151,665-token (=Qwen-152k=) and 248,320-token (=Frontier-248k=) BPE
+vocabularies (100% bit-exact popcount checksum parity, =cas_losses=0= across
+disjoint state partitions):
+
+| Tokenizer Vocabulary | Cold States (=S=) | =W=1= Serial Median | =W=4= Persistent Pool Median | ABBA Speedup | Throughput (=W=1 -> W=4=) | Exact / CAS Losses / Checksum |
+|----------------------+-------------------+---------------------+------------------------------+--------------+---------------------------+-------------------------------|
+| =Qwen-152k= (=V=151,665=) | =S=16= | *3.98 ms* | *1.60 ms* | *2.48x* | =4,017.16 -> 9,981.11 states/s= | =#t / 0 / 799169274= |
+| =Qwen-152k= (=V=151,665=) | =S=32= | *8.10 ms* | *2.37 ms* | *3.42x* | =3,951.52 -> 13,501.44 states/s= | =#t / 0 / 155546362= |
+| =Qwen-152k= (=V=151,665=) | =S=64= | *16.19 ms* | *4.61 ms* | *3.51x* | =3,952.77 -> 13,879.60 states/s= | =#t / 0 / 574694138= |
+| =Frontier-248k= (=V=248,320=) | =S=16= | *6.49 ms* | *2.08 ms* | *3.12x* | =2,466.54 -> 7,699.25 states/s= | =#t / 0 / 169811506= |
+| =Frontier-248k= (=V=248,320=) | =S=32= | *13.05 ms* | *4.05 ms* | *3.22x* | =2,452.28 -> 7,903.52 states/s= | =#t / 0 / 756803882= |
+| =Frontier-248k= (=V=248,320=) | =S=64= | *26.41 ms* | *6.85 ms* | *3.85x* | =2,423.71 -> 9,342.93 states/s= | =#t / 0 / 139036378= |
+
+At =V=248,320, S=64=, lock-free CAS shared-DFA compilation achieves *3.85x* on
+4 P-cores (*96.3%* parallel scaling efficiency), eliminating the legacy
+coarse-mutex bottleneck completely.
+
+** Four-Pillar Formal Assurance
+- *CBMC C11 & Weak-Memory PSO Harnesses (37 harnesses / 138 negative mutants total across repository)*:
+  - [[file:../../../dev/proofs/cbmc/dfa-state-mask-cas-pso/harness.c][dfa-state-mask-cas-pso]]
+    (=--mm pso=, 4 mutants: =MUTANT_DROP_CAS_LOSER_FREE=,
+    =MUTANT_SKIP_VOCAB_MISMATCH_CHECK=, =MUTANT_ALLOW_SPECIAL_ON_OOM=,
+    =MUTANT_UNBOUNDED_DFA_STATES=): proves Release-Acquire CAS single-winner
+    publication, cross-thread payload visibility under PSO, zero loser bitset
+    leaks, state cap, fast-path vocab mismatch, and specials OOM fail-closed
+    guards.
+  - [[file:../../../dev/proofs/cbmc/cuda-lineage-mla-c11/harness.c][cuda-lineage-mla-c11]]
+    (4 mutants: =MUTANT_MLA_UNBOUNDED_SMEM=, =MUTANT_MLA_MIX_LINEAGE=,
+    =MUTANT_MLA_ALLOW_SPARSE_TOPK=, =MUTANT_MLA_UNDERCOUNT_SAVED_SLABS=):
+    proves constant bounded SMEM (=3,136 B= / =4,224 B <= 48 KiB=), pure-lineage
+    non-mixing, sparse-DSA exclusion, exact avoided latent KV slab conservation,
+    and checked Safetensors MLA/SSM spans.
+  - [[file:../../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]]
+    (4 mutants): extended with symbolic =kont_dag_cuda_lineage_mla= (bit 27)
+    and unknown-bit rejection advanced to bit 28.
+- *Lean 4 Unbounded Proofs (=0 imports=, =0 sorry=, =-DwarningAsError=true=)*:
+  - [[file:../../../dev/proofs/lean/DfaLockFreeCasLineageMlaAndFormatBounds.lean][DfaLockFreeCasLineageMlaAndFormatBounds.lean]]
+    (6 unbounded theorems): =dfa_create_bounded_no_overflow=,
+    =dfa_step_mask_special_bijection=, =dfa_cas_single_winner_zero_leak=,
+    =cuda_lineage_mla_smem_bounded_and_bit27_gate=,
+    =cuda_lineage_mla_saved_slabs_bound=, and =frontier_st_mla_ssm_span_sound=.
+- *Quint + Interface-Mounted =PureCAS.= FunFlow*:
+  - [[file:../../../dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa_lockfree_cas_lineage_mla_and_format_bounds.qnt][dfa_lockfree_cas_lineage_mla_and_format_bounds.qnt]]
+    & [[file:../../../dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial.qnt][dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial.qnt]]
+    (=2,000 x 25= simulation + 7/7 negative-control mutants caught) mounted on
+    [[file:../../../dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/interface.ss][interface.ss]]
+    with =just verify-formal-unit dfa-lockfree-cas-lineage-mla-and-format-bounds=
+    passing *18/18 FunFlow nodes* and verified by
+    [[file:../../../t/yanxu/Proofs.Quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/dfa-lockfree-cas-lineage-mla-and-format-bounds-test.ss][dfa-lockfree-cas-lineage-mla-and-format-bounds-test.ss]].

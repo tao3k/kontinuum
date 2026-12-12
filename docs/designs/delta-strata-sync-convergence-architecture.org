@@ -1,0 +1,83 @@
+#+TITLE: Server.delta-strata Plane-Wide Zero-Raw-Mutex & Native Sync Convergence
+#+AUTHOR: Kontinuum Architecture Team
+#+OPTIONS: toc:t num:t
+
+* Metadata
+- Namespace: server/delta-strata
+- Feature: delta-strata-sync-convergence
+- Requirements: =REQ-DSSC-1..6= ([[file:../../dev/sysml/compiler/structural-context/delta-strata-sync-convergence.sysml][delta-strata-sync-convergence.sysml]])
+- Lean 4 Unbounded Proof (=tao3k/lean-poo=): [[file:../../dev/proofs/lean/DeltaStrataSyncSafety.lean][DeltaStrataSyncSafety.lean]]
+- Quint Bounded Concurrency Model: [[file:../../dev/proofs/quint/delta_strata_sync_spec.qnt][delta_strata_sync_spec.qnt]]
+- Verification Test Suite: [[file:../../t/yanxu/Server/delta-strata-sync-convergence-pbt-test.ss][delta-strata-sync-convergence-pbt-test.ss]]
+
+* 1. Problem Statement & Concrete Concurrency Defects Exposed
+
+Prior to this convergence, =server/delta-strata/= retained =70= executable raw
+=mutex-lock!= / =mutex-unlock!= operations across =15= modules, leaving five
+concrete concurrency, memory-ordering, and continuation-escape hazards under
+Actor-Fanout execution:
+
+1. *Unsynchronized Bare-=set!= DCL Data Race (=ascent-policy-cone.ss=)*:
+   =%policy-cone-prog= was read outside =%policy-cone-mu= and populated via
+   plain =set!= without acquire/release fences, allowing ARM64 Actor-Fanout readers
+   to observe a partially published Datalog program object.
+2. *SRFI-226 Delimited-Continuation Escape Deadlock Across Eight Core Guards*:
+   =epistemic-microkernel.ss= (7-effect SRFI-226 policy table), =trap-syscall.ss=
+   (=parked-continuation-registry=), =async-microkernel-wave.ss=,
+   =subspace-head-bank.ss=, =subspace-head-bank-governor.ss=,
+   =lookahead-plane.ss=, =unified-http-listener.ss=, =subspace-head-scorer.ss=,
+   and =microkernel-serving.ss= used hand-rolled =(mutex-lock! mu) (with-catch ...)=.
+   Because =with-catch= ignores delimited continuation escapes (=shift= / =abort= /
+   =call/cc=), any escape inside a critical section permanently deadlocked the
+   associated plane mutex.
+3. *Per-Token Mutex Contention & Unsynchronized Error Reads (=subspace-head-scorer.ss=, =microkernel-serving.ss=)*:
+   Both write-once wavefront scorers acquired =mu= on every scored token just to
+   increment =tok-cnt= and re-read =cached=, lacked unwind protection in
+   =score-fn= and =stats-fn=, and read =last-err= outside =mu= on failure.
+4. *Loopback HTTP Framing Non-Atomic Shutdown Latch & Spawn-Failure Leak (=http-framing.ss=)*:
+   =stopb= was a plain box shared across the accept Actor and shutdown caller
+   without release/acquire fences; =503=/=408=/=400= counters contended on raw
+   unlocked-on-throw =st-mtx=; and if worker thread creation threw after
+   incrementing =active-b=, the connection slot leaked permanently.
+5. *Mutex-Serialized Temp-File Nonces & Raw Guards (=cartridge-plane.ss=, =timeline-binding.ss=, =rest.ss=, =incremental-witness.ss=)*:
+   Atomic disk writers held a global mutex solely to increment a fixnum temp
+   nonce, while timeline, REST control-plane, cartridge-bank, and witness-cache
+   locks still invoked raw =mutex-lock!= / =mutex-unlock!=.
+
+* 2. Native =:std/sync/{atomic,mutex-guard}= Architecture
+
+All =15= modules converge directly onto Gerbil-Actor native primitives with zero
+custom fan-out abstraction layers:
+
+- *Owned-Mutex Escape-Safe Guards (=:std/sync/mutex-guard=)*:
+  Every critical section uses =with-owned-mutex-wait= (=dynamic-wind= unwind on
+  both exceptions and SRFI-226 delimited continuation escapes).
+- *Wait-Free Atomic-Box DCL & Per-Token Accounting (=:std/sync/atomic=)*:
+  =%policy-cone-prog= and the write-once =cached= / =last-err= scorer boxes use
+  =atomic-box= (=acquire= fast-path read, =release= publication inside
+  =with-owned-mutex-wait=); =c11-cnt= and =tok-cnt= use wait-free
+  =atomic-fxbox-fetch-add!= (=relaxed= / =acquire=), eliminating lock acquisition
+  on every warm token score.
+- *Loopback Admission Rollback & Atomic Latch (=http-framing.ss=)*:
+  =stopb= becomes =atomic-fxbox= (=release= stop write, =acquire= accept poll);
+  =rej503-b=, =to408-b=, and =trunc-b= become wait-free =atomic-fxbox= counters;
+  =active-b= / =peak-b= admission and release run inside =with-owned-mutex-wait=
+  with immediate rollback if worker thread spawn throws.
+- *Wait-Free Temp-File Nonces (=cartridge-plane.ss=, =timeline-binding.ss=)*:
+  Replaced =%cart-atomic-seq-mu= and =%tl-atomic-seq-mu= with wait-free
+  =(fx+ 1 (atomic-fxbox-fetch-add! ... 1 (memory-order acquire-release)))=.
+
+* 3. Strictly Separated Formal Verification
+
+- *Lean 4 (=tao3k/lean-poo= `v4.34.0`, unbounded universal proofs)*:
+  Four-tier C3 sync precedence & =SlotSpec= composition, typed
+  =RecordDescription= frames, arbitrary-depth =Patch.frame= / =Obligation.stable=,
+  =SharedCellRefinement= single-build DCL refinement, =ComponentPublication=
+  permanence, unbounded head-bank slot conservation (=opened = active + idle + closed=),
+  unbounded loopback admission-cap & spawn-failure rollback conservation, global
+  =Nat= nonce injectivity, and plane-wide fifteen-module zero-raw-mutex closure.
+- *Quint (bounded multi-actor concurrent interleavings)*:
+  Deliberately avoids duplicating Lean's unbounded algebraic theorems; models
+  2-Actor SRFI-226 continuation-escape unwind progress, racing DCL initializers
+  interleaved with wait-free per-token reads, and concurrent loopback accept /
+  spawn-failure rollback / worker close / atomic shutdown latch traces.

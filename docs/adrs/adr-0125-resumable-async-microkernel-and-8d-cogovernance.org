@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0125 — Resumable Two-Phase Async Epistemic Microkernel Wave, 8D Endogenous Spectral-Paged Co-Governance & Live ADR-0113 I8MM Q6_K Sparse LM-Head Bridge
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0125 — Resumable Two-Phase Async Microkernel & 8D Co-Governance :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0125
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0124][ADR-0124 Unified Stateful Epistemic Microkernel Grand-Loop]]
+:SYSML_PACKAGE: KontinuumResumableAsyncMicrokernel
+:END:
+
+** 1. Context: Post-Rebase Architectural Audit (=863948b6=)
+
+Rebasing Phase 77 onto =origin/feat/inward-convergence-v2= landed six major sibling advances:
+=75db294b= (=REQ-IDWR-69= 7D =mincore= predictive pager), =23bae464= (=ADR-0112= adaptive
+convergence-skip + zero-spill paired-AMX), =5e93e82f= (=REQ-IDWR-70= 8D online session-context
+spectral basis + zero-recompute orthogonal escape), =55801604= (=ADR-0113= Metal 3 MoE ring x
+ARM64 =I8MM= active-subspace =Q6_K= sparse =LM-Head= & CEGAR gate — directly citing our
+=ADR-0121=!), =ed212923= (=REQ-IDWR-71= unified 8D endogenous self-gated runtime), and
+=7dcebc02= (=REQ-EMMU-78..79= graded-=K= routing & spine-first block-sparse DN).
+
+The post-rebase audit uncovered four new findings (=F8..F11=) and broadened =F7=:
+
+- *=F7*= Systemic Upstream Return-Type Defect (3 legacy =runtime/emmu/*.ss= files)*:
+  =superwave-unify.ss:71=, =vpt-megawave-live.ss:66=, and =tiered-pyramid-ring.ss:64= annotate
+  ==> :fixnum= on uncoerced foreign =c-kont-*-caps= calls, failing =build-serve-libs= strict
+  return-type checking if statically imported. Newer =ADR-0112= and =ADR-0113= already dropped the
+  uncoerced annotation. We keep =runtime/emmu/*= untouched and probe =c-kont-tpr-caps=,
+  =c-kont-czw-caps=, and =c-kont-e2e-caps= directly via Lever-E =csrc/ffi-*=.
+- *=F8= ADR Numbering Headroom*: Upstream =emmu= reached =ADR-0113=, leaving only =0114..0119=
+  (6 slots) before our =ADR-0120..0125= namespace. Coordinate skipping past =0125= when =emmu=
+  advances beyond =0119=.
+- *=F9= Synchronous-Only Grand-Loop & Unwired Live =ADR-0113= =Q6_K= Head*: =ADR-0124='s
+  =execute-epistemic-microkernel-wave!= grafted =KLTC= synchronously without mid-wave suspension
+  and used an injected scalar =score-fn= rather than live C11 =ADR-0113= =I8MM= =Q6_K= sparse head.
+- *=F10= Uncoupled 7D/8D Control Knobs*: =ADR-0112= convergence-skip, =REQ-EMMU-78..79= graded-=K=,
+  =REQ-IDWR-69= =mincore= residency, and =REQ-IDWR-70..71= 8D orthogonal escape / endogenous early
+  exit were not unified with microkernel policy.
+- *=F11= Remaining =F4= Hotspot*: =server/delta-strata-lookahead-plane.ss= sat at =787L= (13 lines
+  under =800L=).
+
+** 2. Decision: Pure Zero-C Two-Phase Async Wave & 8D Co-Governance (=REQ-SUSP-1..5=)
+
+Zero edits to =csrc/=, =runtime/emmu/=, =server/delimited-control/=, =server/idwr-mesh/=,
+=runtime/oopp-prefill/=, or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-SUSP-1= Resumable Two-Phase Mid-Wave Continuation Suspension & Cross-Thread Resume*:
+   - Phase A (=start-resumable-microkernel-wave!=) executes Stage 0 (64-bit identity =403= + 8D
+     co-governance), Stage 1 (=perform! 'emmu/mount-cartridge= onto private staged =S_0=), and
+     Stage 2 (lookahead predict + dispatch), then suspends mid-wave via real
+     =perform! 'emmu/trap-syscall-suspend= on a clean Gambit worker thread (auto-detaching its
+     44-bit QSBR epoch pin to =WATCH-ONLY= when =expected_wait_ms > 10 ms=). Caller's =S_0=
+     remains bit-for-bit =0-ULP= untouched across the entire suspension window.
+   - Linear one-shot wave FSM (=suspended -> resuming -> committed | aborted | expired=): double
+     resume, aborted, or expired wave fails closed with HTTP =409=; conservation
+     =suspended + committed + aborted + expired == issued= and =leaked_k == 0=.
+2. *=REQ-SUSP-2= Anti-DoS Non-Owner Isolation & Atomic Phase-B Publish*:
+   - Non-owner cross-tenant / cross-policy / =uint32_t= modular collision (=42= vs =2^32 + 42=)
+     fails closed with HTTP =403= *without* cancelling or disturbing the live suspended wave.
+   - Phase B (=resume-microkernel-wave!=) migrates and resumes the parked SRFI-226 continuation on
+     a clean Gambit worker thread with a double-sealed binary =KLTC= v1 capsule; 1-bit tamper
+     fails closed with =422= (leaving wave live unless =abort-on-error?: #t=), total oracle prune
+     fails closed with =422=, and =S_0= is published strictly iff all stages succeed AND
+     =commit?: #t=.
+3. *=REQ-SUSP-3= 8D Endogenous Spectral-Paged Co-Governance (=ADR-0112..0113= x =IDWR-69..71= x =EMMU-78..79=)*:
+   - Reads live 3-engine C11 capability masks (=c-kont-tpr-caps=, =c-kont-czw-caps=,
+     =c-kont-e2e-caps=).
+   - =audit_exact = true= locks =conv_skip_tau_bps = 0=, =graded_k = k_max=, =early_exit = false=,
+     and =cegar_dirty = true= (100% surgical verification).
+   - 8D spectral escape (=escape_milli >= escape_thresh_milli=) triggers orthogonal escape upgrade,
+     raises =graded_k = k_max=, and suppresses endogenous early exit.
+   - Any =nan_inf > 0= fails closed (=early_exit = false=, =cegar_dirty = true=, =spec = false=).
+   - 7D =mincore= residency below floor (=mincore_bps < mincore_floor_bps=) triggers predictive
+     16 KiB =.kbp= page prefetch.
+4. *=REQ-SUSP-4= Live =ADR-0113= ARM64 =I8MM= =Q6_K= Sparse =LM-Head= & CEGAR Clean-Slot Freeze*:
+   - =run-adr0113-sparse-q6k-cegar-step!= drives real =c-kont-e2e-head-open= /
+     =c-kont-e2e-proj-sparse= / =c-kont-e2e-merge-cegar= / =c-kont-e2e-head-close= on
+     =ADR-0121= active-subspace =u32vector= candidates, verifying causal leaf-tail extraction
+     (=tail(r) = (r+1)*seq_len - 1=) and clean-slot =0-ULP= freeze.
+5. *=REQ-SUSP-5= Completion of Audit =F4/F11= Split & Normalized Async HTTP Routes*:
+   - Extracts =server/delta-strata-lookahead-http.ss= from =server/delta-strata-lookahead-plane.ss=
+     (=787L -> 730L < 800L=, transparent API, zero circular imports).
+   - Exposes canonical 3-value IoC HTTP routes =GET /v1/microkernel/async/telemetry=,
+     =GET /v1/microkernel/async/caps=, =POST /v1/microkernel/async/plan-8d=, and
+     =POST /v1/microkernel/async/reap=.
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/resumable-async-microkernel-protocols.sysml][resumable-async-microkernel-protocols.sysml]] (=Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/resumable-async-microkernel/resumable_async_microkernel.qnt][resumable_async_microkernel.qnt]] (=50,000 x 60=, =0= violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/ResumableAsyncMicrokernelSafety.lean][ResumableAsyncMicrokernelSafety.lean]] (=30= public theorems; =423= cumulative public theorems).
+- Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/microkernel-8d-async-policy.ss][microkernel-8d-async-policy.ss]] (Plane-2 pure 8D co-governance & 3-engine live caps)
+  - [[file:../../server/delta-strata-lookahead-http.ss][delta-strata-lookahead-http.ss]] (Plane-3 extracted lookahead HTTP/effect builders, Audit F11)
+  - [[file:../../server/delta-strata-lookahead-plane.ss][delta-strata-lookahead-plane.ss]] (slimmed Plane-3 coordinator, =730L < 800L=)
+  - [[file:../../server/delta-strata-async-microkernel-wave.ss][delta-strata-async-microkernel-wave.ss]] (Plane-3 two-phase async wave & live =ADR-0113= bridge)
+- Real-Hardware E2E Suite: [[file:../../t/integration/server/resumable-async-microkernel-e2e-test.ss][resumable-async-microkernel-e2e-test.ss]].

@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Online Self-Measured Residual-Convergence Epistemic Depth-Skip & Unified Compact-Activation Zero-Dead-Write FFN Pipeline (1.40x-1.48x GPU / 212.2K tok/s / 5.23x vs 4x1024 / 0.000000 2L Parity)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Online Residual-Convergence Depth-Skip & Unified Compact-Activation Pipeline :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-convergence-skip-compact-act
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-parallel-coalesce-zerospill][All-Core Multi-TG Parallel Epistemic Coalescing, Zero-Spill Full-Occupancy Paired-Block Compute Tiles & Heterogeneous Zero-Penalty Context Ceiling Governor]]
+:SYSML_PACKAGE: KontinuumEmmuConvergenceSkipCompactAct
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-parallel-coalesce-zerospill][REQ-EMMU-74..75]], once Apple8 Metal 3 AMX kernels reached =91.3%= of the physical FP16 AMX compute ceiling (=4.07 / 4.46 TFLOPS=), breaking through the hardware roofline requires reducing redundant Sparse MoE FLOPs via closed-loop on-GPU representation dynamics while eliminating residual wide-activation DRAM write waste:
+
+1. *=REQ-EMMU-76= (Online Self-Measured Residual-Convergence Epistemic Depth-Skip with Bounded Anti-Drift Streak)*:
+   - *Neutral C11 Contract* ([[file:../../csrc/include/kont_emmu_convergence_skip_compact_act.h][kont_emmu_convergence_skip_compact_act.h]]) & *Metal 3 Closed-Loop GPU Kernels* ([[file:../../csrc/backends/metal/metal_vpt_msl_conv_compact_act.h][metal_vpt_msl_conv_compact_act.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_conv_dispatch.h][metal_vpt_moe_conv_dispatch.h]]):
+     Inside the zero-barrier fused Stage-5 Reduce + Next-Layer RMSNorm kernel (=kont_msl_vpt_fused_reduce_compact_conv_norm=), every token computes its exact online relative residual update norm =rho_l(t) = clamp(sqrt(||delta_l(t)||^2 / (||y_l(t)||^2 + eps)), 0, 1)= directly in registers (zero extra DRAM reads, zero host score arrays, zero CPU round-trips), indexed by original token identity =orig_tok_idx[b]= so telemetry survives OOPP-1 pyramidal compaction seamlessly.
+     In layer =l + 1=, =kont_msl_vpt_par_coalesce_conv_topk_hist= reads =conv_scores[orig_t]= and =conv_streak[orig_t]= to self-bypass Sparse MoE (=K_eff = 0=, full Shared Expert + Residual pass) for converged non-Spine tokens while strictly enforcing:
+     - Warmup immunity (=layer_local_idx < min_warmup_layers= NEVER skips);
+     - Protected AST Spine immunity (=is_prot= NEVER skips);
+     - Audit-Exact immunity (=conv_tau_bps == 0= disables skipping universally);
+     - Bounded anti-drift consecutive skip streak (=cur_streak < max_skip_streak <= 3=; any Sparse execution resets streak to =0=).
+
+2. *=REQ-EMMU-77= (Unified Compact-Activation Zero-Dead-Write FFN Pipeline)*:
+   - *Compact FP16-Direct Cold-Tail Kernels & Zero-Dead-Write Fused Reduce* ([[file:../../csrc/backends/metal/metal_vpt_msl_conv_compact_act.h][metal_vpt_msl_conv_compact_act.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]]):
+     Upgrades the last two wide-activation cold-tail Sparse buckets (=b0= via =kont_msl_vpt_gemv_compact_gu_small= and =b1= via =kont_msl_vpt_amx_compact_gu_medium=) to read compact =x_norm_h= directly (halving X-bandwidth), making 100% of downstream FFN stages compact-activation consumers and eliminating the dead =32 MiB/layer= wide =next_x_norm= DRAM write (=1.25x= faster isolated Fused Reduce, =-40%= total Reduce write traffic).
+   - *Plane-2 Dedicated POO Submodule & Apple8 Semantic Profile* ([[file:../../runtime/oopp-prefill/convergence-skip-compact-act.ss][convergence-skip-compact-act.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     =ConvergenceDepthSkipPolicy.=, =CompactActivationPipePolicy.=, and =plan-convergence-skip-compact-act= govern closed-loop skip admission, streak bounds, and compact-pipe soundness, registered as =vpt-convergence-skip-compact-act= (=16= semantic families, =60= Apple8 specs).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 15.54 GiB=, =plvl = 0=, =bypass_desc = NULL= — 100% GPU self-driven):
+
+| Benchmark / Configuration | REQ-EMMU-74..75 Baseline | REQ-EMMU-76..77 Conv-Skip + Compact-Pipe | Speedup / Metric | Verified Invariants |
+|---|---|---|---|---|
+| Isolated Fused Reduce + Next RMSNorm (=8L x 4096, H=2048=) | `7.795 ms` (writes wide `x_norm`) | *`6.255 ms`* (`-256 MiB` writes + `rho_l`) | *`1.25x` faster Reduce* | `maxT = 1024`, `256 B` SRAM |
+| 2-Layer Audit-Exact Compact-Pipe Parity (=H=512 K=2= & =H=2048 K=8=) | Wide `x_norm` baseline | Compact-only `x_norm_h` (`tau=0`) | *`0.000000` bit-exact* | `cos = 1.0000000`, `max_abs = 0.000000`, `0` NaNs |
+| Single-Wave 16L =H=512, K=2= Online Self-Skip (=tau=25%, streak<=2=) | `29.302 ms` | *`20.577 ms`* (`57.4%` self-skipped) | *`1.42x`* vs REQ-74..75 | `l0_skip=0`, `spine_skip=0`, `max_streak=2`, `0` NaNs |
+| 6-Wave =N=2= Ring 16L (=24,576= tok, Live-Migrated =Q4_K+Q2=) | `27.034 ms` (`151,514 tok/s`) | *`19.306 ms` (`212,162 tok/s`)* | *`1.40x` vs REQ-74..75 (`5.23x` vs 4x1024)* | `0` NaNs, all new PSOs `maxT=1024` |
+| Single-Wave 8L =Qwen3.5-35B-A3B= (=H=2048, F=512, K=8=) Self-Skip | `106.351 ms` | *`71.933 ms`* (`66.1%` self-skipped) | *`1.48x`* vs REQ-74..75 | `l0_skip=0`, `spine_skip=0`, `max_streak=2`, `0` NaNs |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Online Self-Measured Residual-Convergence Epistemic Depth-Skip
+:PROPERTIES:
+:ID: kont-req-emmu-76
+:SYSML_REQ: REQ-EMMU-76
+:REQ_MODALITY: MUST
+:END:
+
+Closed-loop on-GPU residual-convergence depth-skip MUST measure per-token
+relative residual update ratios in registers with zero extra DRAM passes, MUST
+reject policies with =conv_tau_bps > 5000= or =max_skip_streak > 3= or nonzero
+skip under Audit-Exact mode, MUST strictly preserve Layer-0 warmup immunity and
+AST Spine immunity, and MUST enforce the anti-drift consecutive skip streak
+ceiling (=cur_streak < max_skip_streak=) with immediate reset to =0= upon any
+Sparse MoE execution.
+
+**** Scenario: 212.2K tok/s 6-Wave Ring & 1.48x Qwen3.5-Scale GPU Self-Driven Speedup
+- *Given* live-migrated 16L =H=512= and 8L =Qwen3.5-35B-A3B= =H=2048, K=8= Mega-Waves with =bypass_desc = NULL= (zero static host scores), =conv_skip_tau_bps = 2500=, and =conv_max_skip_streak = 2=.
+- *When* the GPU executes closed-loop convergence telemetry and all-core parallel coalescing across 6 overlapped ring waves.
+- *Then* throughput reaches =212,162 tok/s= (=19.306 ms/wave=, =1.40x= over =REQ-EMMU-74..75=, =5.23x= over =4x1024=), =Qwen3.5-35B-A3B= scale accelerates =1.48x= (=106.35 -> 71.93 ms=), with =l0_skip = 0=, =spine_skip = 0=, =max_streak <= 2=, =0= NaNs, and invalid =tau = 6000= rejected (=-1=).
+
+*** Requirement: Unified Compact-Activation Zero-Dead-Write FFN Pipeline
+:PROPERTIES:
+:ID: kont-req-emmu-77
+:SYSML_REQ: REQ-EMMU-77
+:REQ_MODALITY: MUST
+:END:
+
+Eliminating wide =next_x_norm= DRAM writes MUST only be admitted when 100% of
+downstream FFN consumers (Router, Shared Expert, and all Sparse buckets =b0..b4=)
+read compact =x_norm_h= directly, MUST keep fused Reduce + Next RMSNorm +
+Convergence Telemetry strictly within half-core SRAM (=256 B <= 16,384 B=,
+=maxT = 1024=), and MUST match the wide-activation baseline bit-for-bit on
+2-layer audit parity (=cos = 1.0000000=, =max_abs = 0.000000=, =0= NaNs).
+
+**** Scenario: Bit-Exact 2L Parity, 1.25x Faster Reduce & 4-Layer Gate-1 Proof Closure
+- *Given* compact-only FFN execution on Apple M2 Pro plus SysML v2, Lean 4, Quint, and CBMC models.
+- *When* =enable_compact_act_pipe = 1= (=tau = 0=) and all 4 Gate-1 verifiers execute.
+- *Then* 2-layer parity achieves =cos = 1.0000000= and =max_abs = 0.000000= with =0= NaNs, isolated Reduce accelerates =1.25x= (=7.795 -> 6.255 ms=), SysML returns =Audit() = true=, Lean 4 proves =14/14= theorems, Quint verifies =100,000 x 103= traces with =0= violations, and CBMC kills =14/14= red-team mutants (=rc = 10=).
+
+** 3. Failure Modes, Adversarial Red-Team Boundary & Mitigation
+
+- *Long-Depth Representation Drift from Unbounded Skipping*: Prevented by =kont_conv_depth_skip_admit= and =kont_conv_depth_skip_next_streak=, enforcing =cur_streak < max_skip_streak <= 3= and resetting streak to =0= upon Sparse execution (proved in Lean & CBMC =MUTANT_EXCEED_STREAK_CEILING=, =MUTANT_ALLOW_UNBOUNDED_STREAK_POLICY=, =MUTANT_STREAK_NO_RESET_ON_EXEC=).
+- *Warmup or AST Spine Corruption / Audit-Exact Violation*: Unconditionally blocked at Layer 0, for all protected AST Spine tokens, and whenever =audit_exact != 0= (Lean & CBMC =MUTANT_SKIP_AT_WARMUP_LAYER0=, =MUTANT_SKIP_PROTECTED_SPINE=, =MUTANT_ALLOW_AUDIT_EXACT_SKIP=).
+- *OOPP-1 Compaction Index Misalignment*: Both =conv_scores= and =conv_streak= are indexed by =orig_tok_idx[b]= across all layers so token telemetry and streaks remain invariant across =4096 -> 2048 -> 1024= compaction boundaries.
+- *Dangling Wide-Activation Consumer*: =kont_compact_act_pipe_plan_ok= strictly rejects =emit_wide_xnorm == 0= unless =all_consumers_compact != 0= (Lean & CBMC =MUTANT_DROP_WIDE_WITH_WIDE_CONSUMER=).
+
+** 4. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-convergence-skip-compact-act.sysml][epistemic-mmu-convergence-skip-compact-act.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuConvergenceSkipCompactActSafety.lean][EmmuConvergenceSkipCompactActSafety.lean]] (=14/14= theorems, =-DwarningAsError=true=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-convergence-skip-compact-act/epistemic_mmu_convergence_skip_compact_act.qnt][epistemic_mmu_convergence_skip_compact_act.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-convergence-skip-compact-act-c11/harness.c][harness.c]] (Baseline PASS + =14/14= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-convergence-skip-compact-act=, =16= semantic families, =60= Apple8 specs)

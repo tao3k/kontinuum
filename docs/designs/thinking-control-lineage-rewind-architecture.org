@@ -1,0 +1,189 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXVIII — Role-Clean Thinking Control, Certified Fact Projection, Multi-Slot Hybrid GDN Lineage Rewind & Closed-Think Milestone Seal Safety
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXVIII: Role-Clean Thinking Control, Certified Fact Projection, Multi-Slot GDN Lineage Rewind & Closed-Think Milestone Closure :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-thinking-control-lineage-rewind
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-live-poo-json-profile-evolution][Ceiling XXVII: Live POO/JSON Profile Evolution]]
+:SYSML_PACKAGE: ThinkingControlLineageRewind
+:END:
+
+** 1. Scope, Adversarial Failure Modes & Empirical Root-Cause Analysis
+
+Real live `<think>...</think>` diagnostics on Apple M2 Pro Metal (`OpenJEV-4B Q4_0`,
+[[file:../../benchmarks/openjev-real-thinking-ascent-lineage-diagnostic.ss][openjev-real-thinking-ascent-lineage-diagnostic.ss]])
+proved strong hardware acceleration for bi-temporal GDN surgical rewind (`3.77x--4.02x`
+end-to-end speedup with role-clean framing) and multi-turn Lineage Excision (`3.15x`
+prompt reduction, `3.27x` prefill speedup), while exposing five concrete cross-plane
+architectural defects (**M13--M17**) in the current serving and reasoning stack:
+
+1. *Defect M13 (Extraction Blindness & Prose-First Latency Trap)*:
+   [[file:../../reasoning/temporal-causality/think-stream.ss][think-stream.ss]] previously matched only literal
+   `fact(s,p,o)` / `assert(s,p,o)` substrings, yielding `0` extracted facts on
+   natural `<think>` prose. Prompting 4B models to emit Datalog inside `<think>`
+   triggers 139--220 tokens of preamble/meta-reflection before emission, causing a
+   net wall-clock regression (`0.54x--0.85x`).
+2. *Defect M14 (Role-Confusion Hallucination on Raw In-`<think>` Injection)*:
+   Injecting external bi-temporal world updates raw inside the assistant `<think>`
+   role (Arm 2B) caused `OpenJEV-4B` to hallucinate fabricated subsequent updates
+   (`[BI-TEMPORAL UPDATE vt=21]: DB_PRIMARY RECOVERED ... ROUTE_PRIMARY`).
+   Framing the identical update across an explicit ChatML role boundary (Arm 2C)
+   completely eliminated the hallucination and achieved `3.77x--4.02x` end-to-end speedup.
+3. *Defect M15 (Single-Slot GDN Recurrent Snapshot Collision)*:
+   `gpu-prog-recur-snapshot!` (`device-program.ss`) allocates only a single `snap`
+   buffer per GDN layer (`2.14--5.73 ms` snapshot latency), which collides under
+   multi-depth rewind or speculative parallel branches.
+4. *Defect M16 (Unclosed-`<think>` Truncation & Milestone Contamination)*:
+   Hardcoded empty `<think>\n\n</think>\n\n` in `compiler.ss` suppressed thinking
+   mode, while a single flat `max-gen-tokens = 20` truncated mid-`<think>` and
+   leaked partial thought fragments into subsequent turns' sealed milestones.
+5. *Defect M17 (Opaque Contract-Rejection Swallowing & Disconnected Server Rewind)*:
+   `config-evolution.ss` masked runtime exceptions under opaque `'contract-rejected`
+   tags, and `kontinuum-serve.ss` / `spec-batch.ss` neither attached per-request
+   `ascent-think-stream` nor consumed `rewind-requested?` on live decode waves.
+
+** 2. Interface, Module Architecture & Requirements (REQ-TCLR-1..5)
+
+This design binds three top-level domain modules under strict Yuanxu separation
+(`Profiles.Config` -> `Runtime.config` -> `Reasoning.temporal-causality` ->
+`Runtime.decode`):
+
+- `Profiles.Config` ([[file:../../profiles/config/objects.ss][profiles/config/objects.ss]]):
+  extends `HostSymbioticServingContract` (`schema-version: 3`) with decoupled
+  `enable-thinking` (default `#t`), `thinking-max-tokens`, `answer-max-tokens`,
+  `fact-projection-mode`, `rewind-role-boundary`, `gdn-snapshot-slots`, and the
+  retired tombstone `raw-in-think-inject`.
+- `Runtime.config` ([[file:../../runtime/config/config-evolution.ss][config-evolution.ss]],
+  [[file:../../runtime/config/cli-bridge.ss][cli-bridge.ss]]): enforces M17
+  transparent diagnostics on rejected candidates and zero-alloc (`0.0 B/op`)
+  hot-path accessors.
+- `Reasoning.temporal-causality` ([[file:../../reasoning/temporal-causality/think-deduction.ss][think-deduction.ss]],
+  [[file:../../reasoning/temporal-causality/think-stream.ss][think-stream.ss]]):
+  consolidates `<think>` Ascent deduction & streaming directly with bi-temporal
+  truth maintenance (`temporal-causality-retract-and-rewind-think!`), upgrading
+  to certified fact-projection modes (Byte-DFA / `OpenJEV` `decision_head` sidecar
+  / tool boundary) and clean token boundaries (no separate `Reasoning` shim).
+- `Runtime.decode` & `server/speculative-plane`: upgrades single-slot
+  `gpu-prog-recur-snapshot!` to a multi-slot refcounted GDN lineage pool and
+  consumes `rewind-requested?` within `<= 1` wave.
+
+*** Requirement: Certified Fact Projection & Net-Gain Short-Circuit Gate (M13)
+:PROPERTIES:
+:ID: kont-design-tclr-req-1
+:SYSML_REQ: REQ-TCLR-1
+:REQ_MODALITY: MUST
+:END:
+
+Live `<think>` short-circuiting MUST operate via a certified fact-projection mode
+(`dfa-constrained`, `decision-head`, or `tool-boundary`) rather than
+unconstrained free-prose regex, and MUST fire ONLY when estimated remaining think
+tokens strictly exceed injection plus answer overhead (`uncertifiedShortCircs == 0`,
+`netNegativeShortCircs == 0`).
+
+**** Scenario: Unconstrained Free-Prose Regex Cannot Trigger Short-Circuit
+- WHEN `fact-projection-mode` is `'unconstrained-prose-regex` or `estRemaining <= injectCost + answerOverhead`
+- THEN `attemptShortCircuit` fails closed and emits zero forced injections.
+
+*** Requirement: ChatML Role-Boundary Isolation for Bi-Temporal Rewind Injection (M14)
+:PROPERTIES:
+:ID: kont-design-tclr-req-2
+:SYSML_REQ: REQ-TCLR-2
+:REQ_MODALITY: MUST
+:END:
+
+Every external bi-temporal world update or surgical rewind delta MUST traverse an
+explicit ChatML role boundary (`</think><|im_end|><|im_start|>user ... <|im_end|><|im_start|>assistant`)
+and MUST NEVER inject raw update text while `activeRole == assistantThink`
+(`roleConfusionEvents == 0`).
+
+**** Scenario: Mid-Think Bi-Temporal Retraction Restores Clean Answer Without Hallucination
+- WHEN `DB_PRIMARY` is retracted at `vt=20` and Metal GDN restores to `snap-pos`
+- THEN the delta is injected across a ChatML role boundary, producing exact `FAILOVER_REPLICA` with zero fabricated follow-up updates.
+
+*** Requirement: Multi-Slot Refcounted Hybrid GDN+GQA Lineage Pool (M15)
+:PROPERTIES:
+:ID: kont-design-tclr-req-3
+:SYSML_REQ: REQ-TCLR-3
+:REQ_MODALITY: MUST
+:END:
+
+Hybrid GDN+GQA recurrent checkpointing MUST use a multi-slot generation-tagged
+refcounted pool (`slotCap >= 4`) where slots with `refcount > 0` are immune from
+overwrite or eviction, and every restore enforces `slot.pos >= max(sseFlushed, committedToolPos)`
+with atomic GDN epoch and GQA attention-state position alignment (`liveSlotOverwrites == 0`,
+`floorRewindViolations == 0`, `gdnKvEpochMismatches == 0`).
+
+**** Scenario: Concurrent Speculative Branch Cannot Overwrite Pinned Parent GDN Slot
+- WHEN Branch B requests a snapshot targeting a slot with `refcount > 0`
+- THEN allocation fails closed or selects a free slot, preserving Branch A's checkpoint intact.
+
+*** Requirement: Decoupled Thinking/Answer Budgets & Closed-Think Milestone Seal Gate (M16)
+:PROPERTIES:
+:ID: kont-design-tclr-req-4
+:SYSML_REQ: REQ-TCLR-4
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../profiles/config/objects.ss][Profiles.Config]] MUST decouple
+`enable-thinking?`, `thinking-max-tokens` (`[64, 8192]`), and `answer-max-tokens`
+(`[1, 2048]`) while retaining backward-compatible `max-gen-tokens` aliases; and
+Lineage Excision MUST refuse to seal any episode whose `</think>` never closed
+(`contaminatedMilestones == 0`).
+
+**** Scenario: Mid-`<think>` Truncation Blocked From Sealing Into Lineage Milestones
+- WHEN `enable-thinking? == #t` and a turn hits budget before emitting `</think>`
+- THEN `attemptSealMilestone` rejects sealing (`contaminatedMilestones == 0`).
+
+*** Requirement: Transparent Contract Diagnostics & Bounded-Wave Rewind Consumption (M17)
+:PROPERTIES:
+:ID: kont-design-tclr-req-5
+:SYSML_REQ: REQ-TCLR-5
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../runtime/config/config-evolution.ss][config-evolution.ss]] MUST preserve
+explicit non-empty diagnostic reasons on every rejected candidate (`opaqueRejections == 0`),
+and decode scheduling MUST consume every pending `ascent-think` rewind signal within
+1 wave while preserving pinned GPU weight handles (`droppedRewindSignals == 0`,
+`weightReloads == 0` via `LeanPoo.Proof.Patch.frame`).
+
+**** Scenario: Evolution Rejects Invalid Thinking Budget With Explicit Reason
+- WHEN an Evolution trial proposes `thinking-max-tokens: 20` while `enable-thinking? == #t`
+- THEN validation returns `'contract-rejected` with explicit reason `"thinking-max-tokens violates [64, 8192]"` and rolls back in `O(1)` with `weightReloads == 0`.
+
+** 3. Budget, Latency & Invariant Guarantees
+
+| Metric / Invariant | Defect Guard | Target Budget / Bound | Formal & Empirical Evidence |
+|--------------------+--------------+-----------------------+-----------------------------|
+| Metal GDN Snapshot | M15 | `<= 6 ms` (`slotCap >= 4`) | `2.14--5.73 ms` live M2 Pro Metal |
+| Role-Clean Surgical Rewind | M14 + M15 | `>= 3.5x` vs cold prefill, `0` hallucinations | `3.77x--4.02x` live Arm 2C vs Arm 2A |
+| Uncertified / Net-Negative Short-Circuit | M13 | `0` events (`estRem > inj + ansOver`) | Lean Thm 1--3, Quint `invM13` |
+| Role-Confusion Hallucination | M14 | `0` events (`rewind-role-boundary = #t`) | Lean Thm 4--5, Quint `invM14` |
+| Live GDN Slot Overwrite / Floor Breach | M15 | `0` overwrites, `pos >= unifiedFloor` | Lean Thm 6--8, Quint `invM15` |
+| Unclosed-`<think>` Milestone Contamination | M16 | `0` contaminated milestones | Lean Thm 9--10, Quint `invM16` |
+| Opaque Rejection / Dropped Rewind | M17 | `0` opaque rejections, `<= 1` wave lag | Lean Thm 11--14, Quint `invM17` |
+| Weight Reloads on Config Hot-Reload | M12 + M17 | `0` reloads (`LeanPoo.Proof.Patch.frame`) | Lean Thm 13 |
+
+** 4. Formal Artifacts & Verification Evidence
+
+- Lean 4 (`tao3k/lean-poo`, 14 theorems, 0 `sorry`, `-DwarningAsError=true`):
+  [[file:../../dev/proofs/lean/ThinkingControlLineageRewindSafety.lean][ThinkingControlLineageRewindSafety.lean]]
+- Quint adversarial model-check (`6/6` invariants + `500,000` random trace steps):
+  [[file:../../dev/proofs/quint/thinking_control_lineage_rewind_spec.qnt][thinking_control_lineage_rewind_spec.qnt]]
+- SysML v2 strict requirements model (`REQ-TCLR-1..5`):
+  [[file:../../dev/sysml/compiler/structural-context/thinking-control-lineage-rewind.sysml][thinking-control-lineage-rewind.sysml]]
+- Profiles.Config contract & Runtime.config implementation:
+  [[file:../../profiles/config/objects.ss][profiles/config/objects.ss]],
+  [[file:../../profiles/inference/specs/host-symbiotic-serving-default.json][host-symbiotic-serving-default.json]],
+  [[file:../../runtime/config/config-evolution.ss][runtime/config/config-evolution.ss]]

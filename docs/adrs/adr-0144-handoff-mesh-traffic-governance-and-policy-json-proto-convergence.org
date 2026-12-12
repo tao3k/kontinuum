@@ -1,0 +1,51 @@
+#+TITLE: ADR-0144: Table-Driven ADR-0141 Handoff Mesh, REQ-IDWR-98..99 Route Manifests & Plane-1 Headroom / Concurrency json-proto Convergence
+#+STATUS: Proposed
+#+DATE: 2026-12-07
+#+AUTHOR: kontinuum contributors
+#+REQUIREMENTS: REQ-JPROTO-21, REQ-JPROTO-22, REQ-JPROTO-23, REQ-JPROTO-24, REQ-JPROTO-25
+
+* Context
+Following ~ADR-0142~ (~fbd704a3~, 32nd rebase onto ~ccac217b~, 42 canonical zero-digit L1 ~json-proto~ files, unified ~agentic-ai-lab@0ce15a63~ / ~gerbil-poo@bec01433~ cohort), three upstream commits introduced new HTTP routes while two foundational Plane-1 policy modules still embedded hardcoded preset tables in Scheme:
+1. *Hardcoded ~ADR-0141~ multi-node handoff mesh routes (~06c01a63~)*: 4 new primary routes (~GET /v1/protocols/handoff/telemetry~, ~POST /v1/protocols/handoff/{export,accept,select-peer}~) were duplicated across ~server/delta-strata/microkernel-serving.ss~, ~server/delta-strata/unified-http-listener.ss~, and ~server/http-plane/emmu-unified-serving-plane.ss~ (which also retained a raw ~substring 0 14~ check for ~/v1/protocols/~ allowing embedded multi-segment paths directly on Island 2).
+2. *Unsynchronized ~REQ-IDWR-98~ (~6f8b01c6~) & ~REQ-IDWR-99~ (~ccac217b~) HTTP surfaces*:
+   - 6 new ~admin-bearer~ ~POST~ routes in ~server/idwr-mesh/{cluster-health-rebalance,cluster-traffic-governance}.ss~ (~/admin/cluster/health/sweep~, ~/admin/cluster/rebalance~, ~/admin/cluster/health-rebalance/load~, ~/admin/cluster/traffic/canary~, ~/admin/cluster/traffic/fairness~, ~/admin/cluster/traffic/load~);
+   - 1 new ~admin-bearer~ ~POST~ route in ~server/idwr-mesh/state-handoff-protocol.ss~ (~/v1/cluster/state/evict~, guarded in ~packstore-tenant-auth-policy.ss:228~).
+3. *Remaining Plane-1 hardcoded policy preset tables*: ~profiles/inference/headroom-overclock.ss~ hardcoded the 13-entry quantization byte-rate table and 3 overclock allocation ratio policies, while ~profiles/inference/concurrency-core.ss~ hardcoded the baseline fan-out concurrency descriptor and 3 memory-envelope watermark presets.
+
+* Decision
+1. *~REQ-JPROTO-21~ (Table-Driven ~ADR-0139~ + ~ADR-0141~ Distributed Bridge & Handoff Mesh)*:
+   - Extend ~runtime/residency/manifests/distributed-protocol-bridge.json~ from ~6 -> 10~ routes (~primary_count: 3 -> 7~, ~handoff_count: 4~, ~fallback_count: 3~, ~post_count: 3 -> 6~, ~get_count: 3 -> 4~, ~order_constraint_count: 2 -> 6~ ensuring all 4 ~/v1/protocols/handoff/*~ and ~/v1/protocols/telemetry~ precede ~/v1/protocols/~ which precedes ~/v1/protocols~).
+   - Export O(1) path predicates ~proto-protocol-bridge-handoff-path?~ and ~proto-protocol-bridge-protocol-path?~ (with strict single-segment ~proto-prefix-item-match?~ on ~/v1/protocols/{id}~) from ~runtime/residency/serving-manifest-proto.ss~, and report ~handoff_count~ in ~proto-protocol-bridge-surface-summary~.
+   - Lift shared behavior methods onto POO base prototypes in ~runtime/residency/serving-manifest-proto.ss~:
+     - ~ServingIslandBase.~ owns lazy ~compiled-surface~ plus inheritable ~.routes~, ~.lookup~ (strict single-segment ~prefix-item~), ~.order-constraints-ok?~, ~.summary~, ~.to-json~, and ~.extend~ (so ~ClusterRouterSurfaceProfile.~, ~ClusterStateHandoffSurfaceProfile.~, and any runtime ~.extend~ overlay inherit full O(1) dispatch with zero duplicated table builders; ~DistributedProtocolBridgeProfile.~ overrides only ~compiled-bridge~, ~.primary-route?~, ~.handoff-path?~, ~.protocol-path?~, ~.lookup~, and ~.summary~).
+     - ~CliSubcommandBase.~ owns inheritable ~.canonical-flags~, ~.all-flags~, ~.flag-env-alist~, ~.format-usage~, and ~.to-json~.
+     - Existing ~proto-*~ functions reduce to 1-line prototype delegations (~-51L~ from the POO method lift; ~-22L~ net vs ~fbd704a3~ including the new ~ADR-0141~ predicates).
+   - Eliminate all hardcoded ~ADR-0139~ and ~ADR-0141~ route strings from ~server/delta-strata/microkernel-serving.ss~ (~-8L~), ~server/delta-strata/unified-http-listener.ss~ (~-7L~), and ~server/http-plane/emmu-unified-serving-plane.ss~ (~-5L~), preserving strict 3-island core disjointness (~7 + 32 + 25 = 64~) and closing direct Island-2 multi-segment traversal on ~/v1/protocols/a/b~.
+2. *~REQ-JPROTO-22~ (~REQ-IDWR-98..99~ Cluster Router & State-Handoff Manifest Parity)*:
+   - Extend ~runtime/residency/manifests/cluster-router-surface.json~ (~16 -> 22~ entries, ~6 -> 12~ ~POST~, ~10~ ~GET~, ~1~ ~DELETE~, ~17 -> 23~ live routes, ~2~ order constraints ~#t~) with the 6 ~admin-bearer~ ~POST~ endpoints.
+   - Extend ~runtime/residency/manifests/cluster-state-handoff-surface.json~ (~5 -> 6~ entries, ~3 -> 4~ ~POST~, ~2~ ~GET~, ~5 -> 6~ live routes) with ~POST /v1/cluster/state/evict~ (~admin-bearer~).
+   - Verify live read-only 1:1 cross-parity against ~server/idwr-mesh/protocols/{kontinuum-emmu-handoff-mesh,cluster-health-rebalance,cluster-traffic-governance}.json~.
+   - *Three-in-One ~json-proto~ Codec Unification (Explicitly Authorized)*: collapse both duplicate decoders — ~models/mtl-graph/json-proto.ss~ (dropping its legacy ~:clan/poo/mop~ import, ~-100L~) and ~server/idwr-mesh/protocol-json-proto.ss~ (~-142L~) — into pure transparent re-exports of the single canonical Plane-1 codec ~profiles/inference/json-proto-codec.ss~ (matching ~runtime/residency/json-proto-codec.ss~) across all 4 mounts (~Profiles < Runtime < Models < Server~).
+3. *~REQ-JPROTO-23~ (Plane-1 Headroom-Overclock L1 ~json-proto~ Migration — 4 Zero-Digit Files)*:
+   - Back ~profiles/inference/headroom-overclock.ss~ on unified ~:clan/poo/type~ contracts (~DtypeByteRateEntryContract~, ~DtypeByteRateTableContract~, ~HeadroomOverclockPresetContract~) embedded at compile time from:
+     - ~profiles/inference/specs/headroom-dtype-rates.json~ (13 positive quantization rates + positive fallback ~1000~);
+     - ~profiles/inference/specs/headroom-overclock-base.json~ (~25+25+18+18+14 = 100~);
+     - ~profiles/inference/specs/headroom-overclock-moe.json~ (~26+26+18+17+13 = 100~, POO-composed over ~HeadroomOverclockEngine.~);
+     - ~profiles/inference/specs/headroom-overclock-dense.json~ (~0+35+18+25+22 = 100~, ~rolling-cold-layers: 6~, POO-composed over ~HeadroomOverclockEngine.~).
+   - Enforce fail-closed load-time ratio conservation via ~validate-headroom-overclock-preset!~ with zero ~:clan/poo/mop~ and ~PROFILES_IMPORTS_RUNTIME=0~.
+4. *~REQ-JPROTO-24~ (Plane-1 Concurrency & Memory-Envelope L1 ~json-proto~ Migration — 4 Zero-Digit Files)*:
+   - Back ~profiles/inference/concurrency-core.ss~ reference descriptors (~+ref-concurrency-default+~, ~+ref-mem-envelope-unbounded+~, ~+ref-mem-envelope-27b-4g+~, ~+ref-mem-envelope-27b-5g+~) on ~ConcurrencyPresetContract~ / ~MemoryEnvelopePresetContract~ embedded from:
+     - ~profiles/inference/specs/concurrency-default.json~;
+     - ~profiles/inference/specs/memory-envelope-unbounded.json~ (~80 < 92 < 98~);
+     - ~profiles/inference/specs/memory-envelope-tight-low.json~ (pure 4-field POO delta overlay over ~MemoryEnvelopeUnboundedProfile.~: ~id~, ~max-unified-mb: 4096~, ~probe-interval-ms: 150~, ~rolling-cold-layers: 12~; inherits ~80/92/98~ & ~preempt-on-hard?~);
+     - ~profiles/inference/specs/memory-envelope-tight-high.json~ (pure 4-field POO delta overlay over ~MemoryEnvelopeUnboundedProfile.~: ~id~, ~max-unified-mb: 5120~, ~soft-pct: 82~, ~probe-interval-ms: 200~; inherits ~92/98~, ~preempt-on-hard?~, ~rolling-cold-layers: 0~).
+   - Lower via inheritable POO methods (~.to-desc~, ~.to-json~, ~.extend~) invoking ~validate-*-desc~ at module load, preserving bit-identical field values and FNV-64 digests.
+5. *~REQ-JPROTO-25~ (Zero-Digit Formal Trinity & Standing Modularity Gates)*:
+   - Reach *50 canonical zero-digit L1 JSON prototypes* (~12~ manifests + ~6~ platform + ~32~ inference = ~50~, ~0~ orphans, ~0~ digits, ~0~ ~poo~ filename substrings).
+   - Deliver zero-digit SysML v2 (~private import ScalarValues::*;~), pure-integer Quint (~50,000 x 60 --backend=rust~), pure-core Lean 4 (~30~ public theorems / ~0~ private / ~0~ sorry-axiom-admit / ~0~ theorem-name digits -> *783* cumulative authored public Lean 4 theorems), and live Actor-Fanout integration/parity suite.
+
+* Dependency Note
+Upstream ~tao3k/agentic-ai-lab~ PR ~#34~ added ~0d7ee190~ (Stage 23 ~hypothesis-decision-tree~ / ~sqlite-turso~), which does not touch any module in Kontinuum's 21-module RFC 169 inference-boundary DAG; ~gerbil.pkg~ therefore stays minimally pinned at ~0ce15a637036fad844870e6857384387c7a6e7b3~.
+
+* Non-Goals / Deferred Boundaries
+- Zero edits to ~csrc/*.{c,h,m,mm,hpp,metal,cu,cuh}~ or ~docs/README.org~; under ~server/idwr-mesh/*~, strictly ONLY ~protocol-json-proto.ss~ is collapsed into a transparent re-export (authorized 3-in-1 unification). Read-only security findings ~F24~ / ~F25~ in ~cluster-router-epp.ss~ remain untouched pending separate authorization.

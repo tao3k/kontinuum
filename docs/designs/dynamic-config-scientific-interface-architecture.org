@@ -1,0 +1,78 @@
+#+TITLE: Scientific User-Facing POO Dynamic Configuration Interface (Introspection, Provenance, Dry-Run Planning & Atomic Multi-Domain Bundles)
+#+AUTHOR: tao3k / Kontinuum Team
+#+DATE: 2026-12-09
+
+* Metadata
+- Namespace: Runtime.Config
+- Feature: DynamicConfigScientificInterface
+- Requirements: =REQ-DCSI-1= .. =REQ-DCSI-6=
+- Lean 4 Unbounded Proof (=tao3k/lean-poo=): [[file:../../dev/proofs/lean/DynamicConfigScientificInterfaceSafety.lean][DynamicConfigScientificInterfaceSafety.lean]]
+- Quint Bounded Concurrency Spec: [[file:../../dev/proofs/quint/dynamic_config_scientific_interface_spec.qnt][dynamic_config_scientific_interface_spec.qnt]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/dynamic-config-scientific-interface.sysml][dynamic-config-scientific-interface.sysml]]
+
+* 1. Two Scientific Principles: Practice & User Interface
+Kontinuum's post-bandwidth runtime already surpasses mainstream inference
+engines (vLLM, SGLang) in practice through native Gerbil Scheme POO composition,
+lock-free =:std/sync/atomic= hot paths, and =:std/sync/mutex-guard= exception
+safety. This design closes the second scientific pillar: **making the
+user-facing configuration and control-plane interface equally scientific**.
+
+| Capability | vLLM / SGLang | Kontinuum Scientific POO Interface |
+|---|---|---|
+| Schema Discovery | Flat CLI =--help= / hand-maintained docs | Single-source =schema= reflected directly from live =ProtoRecord= & =ConfigDomain.= (types, defaults, enums, hot/cold mutability, aliases, tombstones, registered model catalog) |
+| Layer Attribution | Opaque flattened runtime state | Exact five-layer =explain= (=user-case > user-scheme > evolution > domain-json > base-profile=), plus native POO =$computed= closure detection |
+| Pre-Flight Preview | Apply-and-hope or restart | Strictly read-only =plan= & =plan-scheme= returning exact field-level =before -> after= diffs (including reactive =$computed= cascades) with zero mutation to live generation or rollback ring |
+| Coupled Multi-Domain Changes | Sequential per-endpoint RPCs (partial skew on failure) | Canonical-lock-ordered atomic =bundle/plan= & =bundle/apply= (all-or-nothing across =models=, =serving=, =headroom=, =concurrency=) |
+| Rollback Visibility | Blind or restart-only | Structured =history= inspection over the bounded =O(1)= rollback ring before rollback |
+
+* 2. Strict Formal Verification Division of Labor (Unbounded LeanPoo vs. Bounded Quint)
+To avoid duplicated verification obligations, formal guarantees are partitioned
+strictly by what each formalism proves best:
+
+- **Lean 4 (=tao3k/lean-poo= — Unbounded Universal Algebra & Structural Soundness)**:
+  - =LeanPoo.Prototype.SlotSpec= & =LeanPoo.Prototype.C3=: proves universal
+    five-layer POO composition (=Method.compose=), =$computed(self, super)=
+    reactive chaining, identity fallback, and exact winning-layer attribution
+    for arbitrary slot types =\alpha= and =Self=.
+  - =LeanPoo.Proof.Patch=: proves via =Patch.frame= and =append_then= that ANY
+    unbounded list of hot-safe patches folded into a multi-domain bundle
+    preserves every cold slot (=pinned-weight-dtype=, =weight-arena-mode=,
+    =kv-page-layout=, =policy-bits=) bit-for-bit.
+  - =LeanPoo.Prototype.RecordDescription=: proves single-source schema-driven
+    validated field updates preserve record validity and leave all sibling slots
+    unchanged.
+  - =LeanPoo.Functional.ComponentPublication=: proves universal all-or-nothing
+    bundle acceptance/refusal across arbitrary domain lists, stale-head and
+    approval-revision rejection, and unbounded obsolete-batch immunity.
+- **Quint (Bounded Multi-Actor Fine-Grained Concurrent Interleaving)**:
+  - Models three concurrent actors (two bundle writers requesting opposite
+    domain orders =[models, serving]= vs. =[serving, models]= across fine-grained
+    lock/validate/publish/release micro-steps, plus one wait-free reader/planner/
+    rollback actor).
+  - Verifies zero AB-BA deadlock under canonical sorted lock ordering, strict
+    per-domain mutex exclusivity, wait-free linearizable snapshot reads, and
+    bounded =O(1)= rollback ring wrap-around across 2,000 x 50 interleaved runs.
+
+* 3. Modular Pure-Scheme Implementation Surface
+- =runtime/config/dynamic-config-introspect.ss= (=Namespace: Runtime.Config=,
+  =Feature: DynamicConfigIntrospect=):
+  - =dynamic-config-domain-schema-hash=
+  - =dynamic-config-explain-domain-hash=
+  - =dynamic-config-history-hash=
+  - =dynamic-config-plan-json-hash=, =dynamic-config-plan-scheme-hash=
+  - =dynamic-config-plan-bundle-hash=, =dynamic-config-apply-bundle!=
+    (nested canonical-sorted =with-owned-mutex-wait=, zero raw =mutex-lock!=,
+    validates every domain before publishing any =atomic-box-set!=)
+- =runtime/config/dynamic-config-io.ss= HTTP Admin Dispatch:
+  - =GET  /v1/admin/config/<domain>/schema=
+  - =GET  /v1/admin/config/<domain>/explain=
+  - =GET  /v1/admin/config/<domain>/history=
+  - =POST /v1/admin/config/<domain>/plan=
+  - =POST /v1/admin/config/<domain>/plan-scheme=
+  - =POST /v1/admin/config/bundle/plan=
+  - =POST /v1/admin/config/bundle/apply=
+- =runtime/config/cli-bridge.ss= CLI Subcommands:
+  - =kontinuum config domains|schema|explain|plan|history|sync|show|check=
+- =server/idwr-mesh/mesh-gateway-routes.ss=:
+  - Automatically syncs =/v1/models= and =/health= on any =200 OK= from
+    =/v1/admin/config/*= (including =POST /v1/admin/config/bundle/apply=).

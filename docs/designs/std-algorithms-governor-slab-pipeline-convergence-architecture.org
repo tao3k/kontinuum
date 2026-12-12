@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architecture & Design: Wave-Sixteen ADR-0201 Convergence of `Std.Algorithms` Pillar-One Governors & Live Serving Pipeline
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Wave-Sixteen ADR-0201 Convergence of `Std.Algorithms` Governors & Live Serving Pipeline :design:sdd:
+:PROPERTIES:
+:ID: kont-design-std-algorithms-governor-slab-pipeline-convergence
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: architecture
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: std
+:SDD_PARENT: [[id:kont-arch-red-blue-ceiling-break][Red-Blue Ceiling-Break Audit]]
+:SYSML_PACKAGE: StdAlgorithmsGovernorSlabPipelineConvergence
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/StdAlgorithmsGovernorSlabAndPipelineConvergenceSafety.lean
+:QUINT_SPEC: dev/proofs/quint/std_algorithms_governor_slab_pipeline_spec.qnt
+:END:
+
+** 1. Architectural Alignment with ADR-0201's Canonical `Std` Domain Taxonomy
+
+Per [[file:../adrs/adr-0201-std-domain-extensibility-clos-mop-record-contracts-telemetry-and-pipelines.org][ADR-0201]], MOP, sealed `Record` contracts, and hygienic compile-time macros are woven natively into Kontinuum's canonical top-level `Std` domains (`types -> contracts -> ops -> telemetry -> pipelines -> algorithms / testing`), never isolated in a standalone `std/mop/` bucket.
+
+Following ADR-0201, a concrete gap remained in the Wave-13..15 Pillar-One still-slab governors (`+turn-quiescent-config-governor`, `+coherent-serving-lease-governor`, `+decision-head-uma-lease-governor`) and `Server.scheduler-plane`'s `post-bandwidth-live-bridge`:
+1. All three governors still hand-coded `##still-copy (make-u64vector 16 0)` with manual integer offsets `0..15` instead of compiling through `Std.Types`'s `define-still-slab-schema` (`StillSlabIface`, `:std/iter` `Iterable`, Gambit 8B header padding `pad = 15` to exact 128B cache-line alignment, 60-bit unboxed fixnum masks).
+2. All three Yuanxu feature packages lacked canonical `define-yuanxu-feature-spec` + `(.def Feature ...)` scope-contract bindings and CLOS-MOP `contract-and` / `policy-append` / `engine-specialize` participation.
+3. `Server.scheduler-plane` (`post-bandwidth-live-bridge`) did not yet expose a composed `Std.Pipelines` + `Std.Telemetry` + `ReactiveConfigLensMixin.` live serving pipeline alongside `Server.epistemic-plane`.
+
+** 2. Wave-Sixteen Refactoring & Unification (100% Pure Scheme, Zero C/FFI)
+
+1. **`Std.Algorithms` Governors #28, #29, #30 Migrated onto `Std.Types` + `Std.Contracts`**:
+   - `std/algorithms/turn-quiescent-config-governor.ss`: compiled via `define-still-slab-schema turn-config-cell`, declared via `define-poo-engine TurnQuiescentConfigEngine. (AlgorithmEngineBase. ReactiveConfigLensMixin.)` with CLOS `contract-and` (`host-jitter-pct <= 15`, `1 <= gdn-target <= phys-slot-cap`), `policy-append`, and `engine-specialize`.
+   - `std/algorithms/coherent-serving-lease-governor.ss`: compiled via `define-still-slab-schema coherent-lease-cell`, declared via `define-poo-engine CoherentServingLeaseEngine.` with CLOS `contract-and` (dual-mask dirty-cone + policy-epoch gate), `policy-append`, and 2-arg `engine-specialize` (`PostBandwidthServingRegime.`, `ColdNoveltyServingRegime.`).
+   - `std/algorithms/decision-head-uma-lease-governor.ss`: compiled via `define-still-slab-schema uma-lease-cell`, declared via `define-poo-engine DecisionHeadUmaLeaseEngine.` with CLOS `contract-and` (watermark + ABA slot-epoch + world/policy epoch gate), `policy-append`, and 2-arg `engine-specialize` (`PostBandwidthServingRegime.`, `RecurrentBarrierServingRegime.`).
+   - All three `std/algorithms/features/*/{types,objects,interface}.ss` upgraded to `define-yuanxu-feature-spec` + canonical Yuanxu `(.def Feature ...)` declarations.
+2. **`Server.scheduler-plane` Live Serving Pipeline (`server/scheduler-plane/post-bandwidth-live-pipeline.ss`)**:
+   - `live-bridge-still-slabs-audit`: uniform `:std/interface` (`StillSlabIface`) + `:std/iter` (`in-still-slab-slots`) cache-line audit across live bridge governors.
+   - `LiveServingConfigProto.` (`ReactiveConfigLensMixin.`) + `live-config-semantic-cone-affected?`: traces semantic slot dependencies `(enable-thinking?, proj-mode)` so resource-only `gdn-soft-limit` / `thermal-cap-mw` updates never wipe warm L0 slots.
+   - `default-live-bridge-telemetry-sink` (`make-still-telemetry-sink`) + `PostBandwidthLiveTelemetryCollector.` (`ServingPlaneTelemetryMixin.`) integrated into CLOS `policy-append` `telemetry-collect` & `telemetry-prometheus-lines`.
+   - `PostBandwidthLiveServingPipeline.` (`LiveConfigCoherencyGuardStage.` -> `LiveGraduatedShortCircuitStage.` -> `LiveUmaAnchorAuditStage.`) with SRFI-226 zero-capture short-circuiting, `ColdNoveltyServingRegime.` bypass, and idempotent `.defmethod-bundle` (`post-bandwidth-live-governors-bundle`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/StdAlgorithmsGovernorSlabAndPipelineConvergenceSafety.lean][StdAlgorithmsGovernorSlabAndPipelineConvergenceSafety.lean]] (12/12 theorems, `-DwarningAsError=true`, `0` sorry, `0` custom axioms, `0` digits in public identifiers).
+- *Quint*: [[file:../../dev/proofs/quint/std_algorithms_governor_slab_pipeline_spec.qnt][std_algorithms_governor_slab_pipeline_spec.qnt]] (5/5 adversarial tests + 100,000 trace steps, `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/std-algorithms-governor-slab-pipeline-convergence.sysml][std-algorithms-governor-slab-pipeline-convergence.sysml]] (`REQ-SAGP-1..4`, `sysml -strict -no-record-cache -validate` PASS).

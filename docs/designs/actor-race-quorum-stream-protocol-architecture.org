@@ -1,0 +1,115 @@
+#+TITLE: Native Gerbil-Actor Zero-Condvar Race, CALM Quorum, Micro-Stream Broker & DirectReplyPeer Cluster Dispatch Architecture
+#+AUTHOR: Kontinuum Architecture Team
+#+DATE: 2026-12-10
+#+OPTIONS: toc:3 num:t
+
+* Overview
+
+- Namespace: Docs.Designs.Runtime.Concurrency
+- Feature: ActorRaceQuorumStreamProtocol
+
+This specification defines the complete elimination of all remaining condition
+variables (`make-condition-variable`, `%cv-wait-relock-timeout!`) across
+`runtime/concurrency/` (`15/15` modules -> `RUNTIME_CONCURRENCY_CONDVAR_CALLS=0`)
+together with zero-thread native `:std/actor` `DirectReplyPeer` callback
+dispatch across `server/actor-protocol/cluster-router.ss`.
+
+All concurrency primitives build directly on Gerbil-Actor's own `:std/actor`,
+`:std/sync/atomic` (128-byte cache-line-isolated inline MOP `struct-atomic-*`),
+`:std/sync/completion` (4-state lock-free `%completion-wait-deadline!` with
+32-iteration cross-core fan-out spin and lazy kernel parking), and `:std/sync/threads`
+(`spawn-actor`, `actor-local-state`, `thread-send-fast!`,
+`mailbox-take-deadline!`) — with zero custom fan-out wrapper layers and zero FFI.
+
+* Requirements & Design Contracts (`REQ-NARQS-1..6`)
+
+1. *`REQ-NARQS-1` — Lock-Free `stream-race-arbiter` & 16-Shard `race-cancel-fence`*
+   (`runtime/concurrency/race-coordinator.ss`):
+   - `stream-race-arbiter` drops `mu`, `win-cv`, `drain-cv`, and all five heap
+     `fx-counter` / `atomic-box` allocations in favor of 128-byte isolated inline
+     MOP atomic slots (`claim-slot`, `winner-slot`, `done-slot`,
+     `stale-rejects-slot`, `payload-slot`, `settled-mask-slot`) and two native
+     4-state `:std/sync/completion` gates (`win-comp`, `drain-comp`), pre-posted
+     when `total-shards <= 0`.
+   - `stream-race-record-shard-done-once!` enforces exact-once shard settlement
+     via lock-free bitmask CAS so duplicate `DirectReplyPeer` replies can never
+     double-increment `done-slot`.
+   - `race-cancel-fence` stripes `wake-mu`/`wake-tbl` across 16 independent
+     shards (`+race-fence-shards+ = 16`), converts stats to inline atomic slots,
+     and delivers zero-hop cancel wakeups via `thread-send-fast!`.
+
+2. *`REQ-NARQS-2` — Zero-Condvar `calm-quorum-collector`*
+   (`runtime/concurrency/race-coordinator.ss`):
+   - Replaces `cv` and `%cv-wait-relock-timeout!` with a native `:std/sync/completion`
+     (`ready-comp`) posted strictly outside `q.mu` upon transition to `quorum-met`
+     or `quorum-impossible`, pre-posted when `required-k <= 0` or `total-n <= 0`.
+   - `calm-quorum-await!` checks wait-free inline `ready-slot`, waits via
+     `%completion-wait-deadline!` with zero mutex held, and acquires `q.mu` once
+     to snapshot `(values status results closed?)`.
+   - `calm-quorum-run!` spawns worker actors via `spawn-actor`.
+
+3. *`REQ-NARQS-3` — Lock-Free Three-State `micro-stream-broker` & Inline-Atomic `two-queue-merger`*
+   (`runtime/concurrency/micro-stream.ss`):
+   - Eliminates `wake-mu`, `wake-cv` (`kont-mstream-cv`), and all 13 heap
+     `fx-counter` boxes across `two-queue-merger` and `micro-stream-broker`.
+   - Implements a lock-free 3-state `wake-comp-slot` lattice
+     (`IDLE = #f | WAKE_PENDING = '%mstream-wake-pending | SLEEPING = Completion`)
+     with Dekker `seq_cst` ordering via inline `seq-fence-slot`:
+     - `micro-stream-submit!` enqueues -> `seq-fence = 1 (seq_cst)` -> loads
+       `wake-comp-slot (seq_cst)` -> single-winner CAS `SLEEPING(c) -> IDLE`
+       before calling `completion-try-post!`, eliminating mutex lock/unlock and
+       thundering-herd wakeups.
+     - `micro-stream-wake!` CAS-loops `SLEEPING(c) -> IDLE + post`,
+       `IDLE -> WAKE_PENDING`, `WAKE_PENDING -> WAKE_PENDING`, guaranteeing zero
+       lost wakes even when stop/wake precedes consumer entry.
+     - `micro-stream-wait-or-drain!` consumes `WAKE_PENDING -> IDLE` immediately
+       without sleeping or installs `SLEEPING(comp)`, performs the Dekker `seq_cst`
+       re-check, awaits `%completion-wait-deadline!`, and unwind-clears
+       `SLEEPING(comp) -> IDLE`.
+   - `micro-stream-publish-receipts!` delivers receipts to thread targets via
+     `thread-send-fast!`.
+
+4. *`REQ-NARQS-4` — Zero-`err-mu` Eager-`ActorState` Chase-Lev `ws-steal-pool`*
+   (`runtime/concurrency/micro-stream.ss`):
+   - Eliminates `err-mu` via lock-free inline `struct-atomic-cas!` `#f -> err`
+     on `active-err-slot` and converts pool/lease counters to inline MOP atomic
+     slots.
+   - Spawns Chase-Lev workers via `spawn-actor` with eager `(actor-local-state)`
+     and `(mailbox-take-deadline! #f)` woken by `thread-send-fast!`.
+
+5. *`REQ-NARQS-5` — Zero-Thread `DirectReplyPeer` Cluster Router Dispatch*
+   (`server/actor-protocol/cluster-router.ss`):
+   - `start-cluster-router!` eagerly initializes `(actor-local-state)` for
+     96-iteration `ActorState.inbox-seq` fan-out adaptive spin.
+   - For `LocalActor` workers, `dispatch-distributed-tree-race!`,
+     `dispatch-calm-quorum!`, and `%dispatch-cancel-race-epoch!` send `Envelope`s
+     carrying native `DirectReplyPeer` callbacks directly via `thread-send-fast!`
+     with zero spawned caller/cancel threads and exact-once shard settlement
+     (`stream-race-record-shard-done-once!`).
+   - `cluster-fanout-branches!` pipelines concurrent `cluster-call-async`
+     `Completion`s directly inside `with-actor-context` without spawning
+     per-branch wrapper actors.
+
+6. *`REQ-NARQS-6` — Strict Verification Division & Zero-Regression Closure*:
+   - *Gate 1 (Lean 4 on `tao3k/lean-poo` `v4.34.0`)*:
+     [[file:../../dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean][ActorRaceQuorumStreamProtocolSafety.lean]]
+     proves unbounded 4-tier C3 precedence, `RecordDescription` framing,
+     arbitrary-length hot `Patch` trace framing & `Obligation.stable`,
+     `SharedCellRefinement`, `ComponentPublication` permanence, unbounded
+     3-state broker conservation & sticky wake soundness, unbounded exact-once
+     `DirectReplyPeer` settlement & race linearizability, and unbounded CALM
+     monotone/non-monotone barrier closure.
+   - *Gate 2 (Quint)*:
+     [[file:../../dev/proofs/quint/actor_race_quorum_stream_spec.qnt][actor_race_quorum_stream_spec.qnt]]
+     models bounded fine-grained multi-Actor Dekker micro-step interleavings and
+     adversarial duplicate `DirectReplyPeer` / CALM replay races with zero
+     duplicated obligations from Lean 4.
+   - *Gate 3 (SysML v2)*:
+     [[file:../../dev/sysml/compiler/structural-context/actor-race-quorum-stream-protocol.sysml][actor-race-quorum-stream-protocol.sysml]]
+     validates `REQ-NARQS-1..6`.
+   - *Gate 4 (Runtime & 12-Core fan-out)*:
+     `Std.Testing` PBT/complexity/microbench suite
+     [[file:../../t/yanxu/Server/actor-race-quorum-stream-protocol-pbt-test.ss][actor-race-quorum-stream-protocol-pbt-test.ss]],
+     existing integration suites (`streaming-race-and-calm-test.ss`,
+     `micro-stream-and-ws-pool-test.ss`), and compiled 12-core `GAMBOPT=p12`
+     Actor-Fanout stress benchmark.

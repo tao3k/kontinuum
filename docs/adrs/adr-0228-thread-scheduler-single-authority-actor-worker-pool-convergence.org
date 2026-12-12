@@ -1,0 +1,107 @@
+#+TITLE: ADR-0228: Single-Authority ThreadScheduler Persistent Actor Worker-Pool & Compute-Plane Lifecycle Convergence
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-21, REQ-THREAD-SCHEDULER-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (thread-scheduler +actor-worker-pool)
+:LEAN_PROOF: dev/proofs/lean/ThreadSchedulerWorkerPoolSafety.lean
+:QUINT_SPEC: dev/proofs/quint/thread_scheduler_worker_pool_spec.qnt
+:END:
+
+* Context
+
+In Gerbil Scheme, multicore concurrency is already provided natively by the
+runtime's Actor model and `:std/sync` primitives (`channel`, `completion`,
+`mutex-guard`, `atomic`, `threads`); introducing low-level concurrency jargon
+into domain layers splits the mental model. Meanwhile,
+`runtime/thread-scheduler/` (`ThreadScheduler`) stood mounted in `init.ss` with
+an empty `features` slot while `server/compute-plane/` housed a persistent
+worker pool (`worker-pool.ss`), per-lane scratch caches (`batch-prep-core.ss`,
+`spec-verify-lanes.ss`), and 10 raw unguarded mutex sites across 7 files
+(`worker-pool.ss`, `worker-io-lane.ss`, `worker-continuation-lane.ss`,
+`worker-executor.ss`, `batch-prep-core.ss`, `spec-verify-lanes.ss`,
+`kernel-staging.ss`).
+
+A Red-Team concurrency and lifecycle audit revealed six concrete defects:
+1. Default-pool resize/shutdown Use-After-Free (UAF) in `worker-pool.ss` and
+   its serving callers (`worker-executor.ss`, `batch-prep-core.ss`,
+   `batch-prep-lanes.ss`, `batch-prep.ss`): returning an unborrowed pool handle
+   and immediately closing the superseded pool on resize (e.g., 4 -> 8) or
+   shutdown crashed concurrent active waves.
+2. Partial-spawn actor leaks in pool construction (no rollback of started
+   worker actors `0..k-1` on startup exception) and stale-epoch completion
+   channel poisoning if range dispatch failed mid-loop without draining woken
+   workers from `done-ch`.
+3. Concurrent Lane-B async IO shutdown race and busy-spin drain in
+   `worker-io-lane.ss`: `io-lane-shutdown!` spun via `thread-yield!` waiting
+   for `submit-in-flight` to drain, and a second concurrent `io-lane-shutdown!`
+   caller saw `chan-box == #f` and returned immediately while worker actors
+   were still executing IO thunks.
+4. Post-close Lane-C fiber resume escape in `worker-continuation-lane.ss`:
+   continuation fiber resume did not verify `(not (closed? sched))` before
+   claiming `+FIBER-RESUMED+`, permitting continuation execution after
+   scheduler closure.
+5. Broken weak-memory double-checked locking on the non-atomic sampler lane
+   scratch vector in `batch-prep-core.ss`, unguarded raw mutexes in `spec-verify-lanes.ss`,
+   non-atomic `(box ...)` telemetry sinks across Lanes A/B/C, and `dynamic-wind`
+   raw mutex locking for a simple temporary filename counter in
+   `kernel-staging.ss`.
+6. Split authority keeping the persistent actor worker pool and lane scratch
+   registry inside `server/compute-plane/` instead of under `ThreadScheduler`.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-THREAD-SCHEDULER-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-21`
+   (`SingleAuthorityThreadSchedulerSafe`, positive witness
+   `p21SingleAuthorityThreadScheduler`, and adversarial negative witnesses
+   `n42..n44`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all six adversarial counterexamples and twenty constructive safety
+   theorems in `dev/proofs/lean/ThreadSchedulerWorkerPoolSafety.lean` (26/26
+   standalone zero-import theorems under `lean -DwarningAsError=true`) and
+   model concurrent interleavings in
+   `dev/proofs/quint/thread_scheduler_worker_pool_spec.qnt` (3/3 unit runs +
+   100,000 x 60 Rust traces with zero `invAll` violations).
+3. Implement `runtime/thread-scheduler/actor-worker-pool.ss` directly on native
+   Gerbil `:std/sync/{atomic,channel,completion,mutex-guard,threads}` with
+   strict `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, zero `Any`, zero raw
+   mutexes, and mount it under Yuanxu Feature
+   `(thread-scheduler +actor-worker-pool)`
+   (`ThreadSchedulerActorPoolFeatureContract`, `ActorWorkerPoolCoordinator.`
+   with tracked CLOS-MOP specialization for `ColdNoveltyServingRegime.` and
+   `RecurrentBarrierServingRegime.`), providing:
+   - `actor-worker-pool` with partial-spawn rollback, unwind-safe completion
+     barrier drain, wait-free atomic epoch/closed readers, and exact-once CAS
+     shutdown under `:std/sync/mutex-guard`;
+   - `actor-pool-lease-slot` with completion-drained inflight borrow fencing
+     (`with-default-actor-pool`, `default-actor-pool-for-each-range!`,
+     `default-actor-pool-map-vector!`) so resize and shutdown never close a
+     borrowed pool;
+   - `lane-scratch-registry` providing monotonic acquire/release atomic
+     per-lane scratch storage with prefix identity preservation.
+4. Shrink `runtime/concurrency/features/actor-worker-pool/pool.ss` to a thin leaf adapter
+   registering `silicon-pin-hot-p-core!` as the worker-start hook, migrate all
+   compute-plane default-pool callers (`worker-executor.ss`,
+   `batch-prep-core.ss`, `batch-prep-lanes.ss`, `batch-prep.ss`) onto
+   borrow-fenced actor-pool operations, upgrade `worker-io-lane.ss` to
+   completion-drained concurrent shutdown and atomic telemetry boxes, gate
+   `worker-continuation-lane.ss` post-close fiber resumes fail-closed, switch
+   `batch-prep-core.ss` and `spec-verify-lanes.ss` onto `lane-scratch-registry`,
+   and replace `%ks-tmp-mtx` in `kernel-staging.ss` with lock-free
+   `atomic-fxbox-fetch-add!`, eliminating ALL raw unguarded mutexes across both
+   `runtime/thread-scheduler/` and `server/compute-plane/`.
+
+* Consequences
+
+- Domain and runtime abstractions stay strictly within Gerbil Scheme's native
+  Actor and `:std/sync` mental model without leaking low-level concurrency
+  labels into new runtime namespaces.
+- `runtime/thread-scheduler/` and `server/compute-plane/` both maintain zero
+  raw unguarded `mutex-lock!` sites and strict `RUNTIME_IMPORTS_SERVER=0`.
+- Concurrent default-pool resizing and shutdown drain all inflight parallel
+  waves cleanly via completion barriers with zero UAF; concurrent async IO
+  shutdown callers block until all worker actors join with zero busy-spin;
+  closed continuation schedulers reject late resumes fail-closed.

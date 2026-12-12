@@ -1,0 +1,292 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0076 — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency & Byte-DFA x Memo-Tree Compaction
+#+STATUS: Accepted & Implemented (Rounds 13--16: M1/M2/M3a/M4/M5a/M5b/M6a/M7/M7b/M8/M9a/M10/M11 + H22 Closeout; M6b & flagship model matrix next)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0076 — Platform Header Layer (csrc/include/platform/), Apple Silicon M-Series Single-Host Extreme Concurrency & Byte-DFA x Memo-Tree Compaction :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0076
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-adr-0073][ADR-0073 Neuro-Symbolic Escape-Velocity]]
+:SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols
+:END:
+
+** 1. Context & Strategic Pivot
+
+With the distributed zero-copy off-heap actor transport fabric ([[file:adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]],
+Rounds 5--12, opcodes =1..15=) sealed via the =H22= unified 4-stage request
+cascade (=cluster-request-cascade.ss=), engineering priority shifts to
+maximizing *single-host concurrency* on macOS Apple Silicon (M-series SoCs:
+M1/M2/M3/M4) across the flagship model matrix (*=Qwen4-35B-A3B=*,
+*=Gemma-4-26B-A4B-it=*, *=Gemma-4-31B-it=*).
+
+Direct =sysctl= profiling on our reference *Apple M2 Pro* (`32 GiB` Unified
+Memory, `~28 GiB` usable, `148.9 GB/s` DRAM) plus a repo-wide C11/Scheme
+concurrency audit exposed three hardware-geometry mismatches:
+
+| Property | Measured M2 Pro Value | Prior Code Defect |
+|----------+-----------------------+-------------------|
+| Cacheline size | *=128 B=* (=hw.cachelinesize=) | Zero =_Alignas(128)=; =kont_bs_slot_t= (`88 B`) & contiguous counters suffered cross-cluster false sharing |
+| Performance cluster (=perflevel0=) | *=8= P-cores = =2 x 4= L2 clusters* (`16 MiB` L2 each, `128 KiB` L1D) | =spec_memo_tree.c= =pthread_rwlock_rdlock= bounced a shared lock word on every read: =10.80M/s= 1T collapsed to *=2.35M/s= 8T (`0.22x`!)* |
+| Efficiency cluster (=perflevel1=) | *=4= E-cores = =1 x 4= L2 cluster* (`4 MiB` L2, `64 KiB` L1D) | Persistent workers ran at =QOS_CLASS_DEFAULT=, letting XNU schedule sync hot-path workers onto slower E-cores |
+| Hardware VM page | *=16,384 B= (`16 KiB`)* (=hw.pagesize=) | Generic =4 KiB= assumption vs native Mach / =MTLBuffer(bytesNoCopy:)= `16 KiB` page boundary |
+
+** 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
+(=package KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-1..12=,
+*44 executable witnesses: 18 admitted + 26 rejected*, =Audit() = true=, 0 errors).
+Combined with =ADR-0075='s two SysML v2 packages (`26 + 30`), all three packages
+stay strictly =< 800L= and reach *100 mechanized witnesses*.
+
+*** 2.1 Platform Header Hierarchy (=csrc/include/platform/=)
+
+All target-architecture constants, spin-wait pause hints, and alignment macros
+are organized cleanly under =csrc/include/platform/= (automatically resolved by
+the existing =-Icsrc/include= flag with zero build-script changes):
+- =csrc/include/platform/platform.h= (`50L`): single dispatch header exposing
+  =KONT_ALIGN_CACHELINE=, =KONT_PLATFORM_MAX_CACHELINE_BYTES= (`128`), portable
+  lane IDs (=KONT_LANE_HOT_P_CORE=, =KONT_LANE_BG_E_CORE=, =KONT_LANE_ALL_ASYNC=),
+  =kont_platform_name()=, and overflow-safe =kont_platform_align_up()=.
+- =csrc/include/platform/apple_silicon.h= (`58L`): macOS ARM64 Apple M-series
+  (M1/M2/M3/M4) definitions (`128 B` cacheline, `16 KiB` VM page, `16` telemetry
+  stripes, asymmetric P/E & Mach QoS capability flags, and ARM64 =isb= spin-wait
+  pause — avoiding Apple Silicon's 1-cycle-NOP =yield= trap so bounded spin
+  windows hold `~10--15 ns/iter` matching =libdispatch=).
+- =csrc/include/platform/posix_generic.h= (`45L`): portable Linux/BSD/x86_64/non-Apple
+  ARM64 fallback (`64 B` cacheline, `4 KiB` VM page, =pause=/=yield=/fence).
+
+*** 2.2 =M1= (=H19b=): Boehm C11 Wait-Free Seqlock & 128B Sharded Telemetry (=REQ-SHSC-1=)
+
+- =csrc/core/spec_memo_tree.c= replaces =pthread_rwlock_t= + contiguous counters
+  with a strict *Boehm (2012) C11 optimistic seqlock*:
+  - All shared =hdrs=, =buckets=, =tok_pool=, =dirty_mask=, and =max_valid_kt=
+    slots are C11 =_Atomic= accessed with =memory_order_relaxed= (100% C11
+    data-race free, zero UB on ARM64).
+  - Writer (serialized by =wr_mu= on its own =KONT_ALIGN_CACHELINE= line):
+    publishes odd =seq = 2k+1=, executes =atomic_thread_fence(memory_order_release)=
+    (preventing ARM64 hoisting data stores ahead of odd =seq=), writes data,
+    then publishes even =seq = 2k+2= with =memory_order_release=.
+  - Reader (*zero shared cacheline writes!*): loads =s0= (=acquire=), rejects
+    odd =s0=, copies candidate tokens into stack-local =tmp[63]= (`252 B`),
+    executes =atomic_thread_fence(memory_order_acquire)=, verifies =s0 == s1=
+    (=kont_seqlock_snapshot_valid=), bounded to `64` retries (wait-free safe miss).
+  - Per-thread telemetry uses *16 x =KONT_ALIGN_CACHELINE= (`128 B`)* stripes
+    (`2 KiB` total, collision-free across all 12 M2 Pro cores) summed in
+    =kont_smt_stats()=.
+- =csrc/core/branch_steal_ops.c= pads =kont_bs_slot_t= (`88 B -> 128 B`,
+  =_Static_assert= verified, allocated via =posix_memalign=) and isolates
+  =local_qsbr_pins= onto its own cacheline.
+
+*** 2.3 =M3a=: Asymmetric P/E-Core L2-Cluster Budgeting & Mach QoS (=REQ-SHSC-2=)
+
+- =csrc/include/kont_silicon_concurrency.h= + =csrc/core/silicon_concurrency.c=
+  (pure C11 + macOS =libSystem=, zero Metal/Accelerate link deps) expose
+  runtime =sysctlbyname= probing and =pthread_set_qos_class_self_np=:
+  - =HOT_P_CORE= (=QOS_CLASS_USER_INTERACTIVE=): caps sync workers at =<= p_cores=
+    (`8` on M2 Pro); clamps L2-resident small waves (`working_bytes <= p_l2_bytes`
+    and `tasks <= 2 * p_cpus_per_l2`) within *one* 4-P-core L2 cluster (`<= 4`).
+  - =BG_E_CORE= (=QOS_CLASS_BACKGROUND=): isolates async Ascent Datalog, TMS
+    retraction, cold =F_RDADVISE= prefetch, and eviction to =<= e_cores= (`4`).
+  - =ALL_ASYNC= (=QOS_CLASS_USER_INITIATED=): permits all `p + e` cores (`12`)
+    for zero-barrier cold batch work.
+- Live-wired into =csrc/core/shm_batch_ops.c= persistent pthread worker startup
+  (+ =KONT_ALIGN_CACHELINE= on =next_idx= and =stat_dispatches=).
+- Zero-FFI Scheme wrapper: =server/actor-protocol/silicon-concurrency.ss= (`127L`).
+
+*** 2.4 =M2= (=H21=): Proof-Carrying =Byte-DFA x H19= Draft Compaction (=REQ-SHSC-3=)
+
+- =kont_h21_compact_draft= / =h21-compact-draft-wave= fuse contiguous active
+  =|legal| == 1= Byte-DFA singleton forced spans with =H19= grafted =<think>=
+  continuations inside a single =W <= 63= wave plus =uint64_t forced_mask=.
+- Valid forced prefixes incur *zero speculative rejections* while preserving
+  bit-exact serial greedy output (*=0.0000%= decay* under =Audit0ULP=).
+
+*** 2.5 =H22=: Unified 4-Stage Actor Request Cascade (=REQ-SHSC-4=, Sealing ADR-0075)
+
+- =server/actor-protocol/cluster-request-cascade.ss= (`123L`, zero new wire
+  opcode, zero direct FFI) composes:
+  =1=H17 SingleFlight (op 14) > 2=H19 MemoGraft (+H21, op 15) > 3=H14b/H20a PrefixRoute (op 12, >=512 tok) > 4=H15 BranchSteal (op 13, queue >= 2) > 0=LocalExec=.
+
+*** 2.6 =M4= / =M5a= / =M6a= / =M8= / =M9a= (Round 14 — =REQ-SHSC-5..8=)
+
+- *=M6a= Zero-Box Hot-Path Returns*: =spec-memo-graft-into!= and
+  =h21-compact-into!= return a single unboxed =:fixnum= directly into caller
+  scratch buffers, eliminating Gambit 2-word =##values= tuple allocation
+  (clearing =t=8= =gc=1 -> 0= across 65/65 sub-runs!).
+- *=M9a= Batched Single-Seqlock-Bracket Multi-Anchor Grafting*:
+  =kont_smt_graft_batch= / =spec-memo-graft-batch!= extracts up to `B <= 256`
+  concurrent 4-token anchors inside *one* FFI crossing and *one* Boehm seqlock
+  bracket `(s0, s1)`, amortizing ARM64 =ldar=/=dmb ishld= barriers by `B`x and
+  guaranteeing atomic cross-batch snapshot consistency.
+- *=M4= Adaptive Dekker Spin-Barrier, Dual L2-Cluster Stealing & =fanout-pool= QoS*:
+  =csrc/include/kont_single_host_barrier.h= + =csrc/core/shm_batch_ops.c=
+  partition `[0..count)` across dual 4-P-core L2 clusters (`P0..P3` vs `P4..P7`)
+  exhausting each worker's home L2 cluster before stealing across fabric, pair
+  a bounded `KONT_PLATFORM_BARRIER_SPIN_ITERS` (`256` on Apple Silicon) Dekker
+  `seq_cst` wake/join barrier with zero lost wakeups, and stamp
+  =silicon-pin-hot-p-core!= on =server/fanout-pool.ss= persistent workers.
+- *=M5a= & =M8= Native `16 KiB` =bytesNoCopy= & Triple-Overlap Algebra*:
+  =kont_m5_bytes_nocopy_eligible= enforces `len > 0 && addr % page == 0 && len % page == 0`
+  (`16,384 B` on Apple M-series); =kont_m8_triple_overlap_wave_ns= formalizes
+  `T_wave = max(T_gpu, T_pcore, T_ecore)`.
+
+*** 2.7 =M7= / =M5b= / =M8= Live 16 KiB Wait-Free SPSC Worker Ring, Unified Page Allocator & 3-Engine Triple-Overlap (Round 15 — =REQ-SHSC-9..10=)
+
+- *=M7= `16 KiB` Page-Aligned `128 B`-Padded SPSC Worker Command Ring*:
+  =csrc/include/kont_spsc_worker_ring.h= + =csrc/core/spsc_worker_ring.c= place
+  all `12 x 128 B` command slots (`cmds[12]`) and `12 x 128 B` ack slots
+  (`acks[12]`) inside *one* `16 KiB` VM-page-aligned allocation (`3,072 B <= 16,384 B`,
+  guaranteed =kont_m5_bytes_nocopy_eligible == 1=, zero cross-slot false sharing).
+  - Strict alternating ownership (`cmd_seq == ack_seq + 1`) + Dekker `seq_cst`
+    bounded ARM64 =isb= spin-then-sleep wakes (zero mutex/syscall on active bursts).
+  - Worker `0` executes inline on the caller thread; helper workers `1..nw-1`
+    run at =HOT_P_CORE= (=QOS_CLASS_USER_INTERACTIVE=) over built-in parallel
+    kernels (=NOOP=, =HASH_U32= SplitMix64 prefix hashing, and =MEMO_GRAFT_SLICE=
+    parallel =M9a= Boehm-seqlock batch grafting in one FFI crossing, `0 B` GC).
+- *=M5b= Native `16 KiB` VM-Page Unified Buffer Allocator*:
+  =kont_m5b_aligned_page_bytes= + =kont_m5b_alloc_page_buf= / =kont_m5b_free_page_buf=
+  (`0 -> 16384`, `1 -> 16384`, `16385 -> 32768`, zeroed via =posix_memalign= on
+  =KONT_PLATFORM_VM_PAGE_BYTES=, ready for zero-copy =MTLBuffer(bytesNoCopy:)=).
+- *=M8= Live 3-Engine Heterogeneous Triple-Overlap Coordinator*:
+  =server/actor-protocol/triple-overlap-scheduler.ss= (`170L`, zero direct FFI)
+  concurrently overlaps Lane 0 (GPU/primary thread) + Lane 1 (P-core =M7= SPSC
+  pool) + Lane 2 (persistent =BG_E_CORE= =QOS_CLASS_BACKGROUND= worker) with
+  exact =saved + max(gpu, pcore, ecore) == serial= conservation telemetry.
+
+*** 2.8 =M10= / =M7b= / =M11= Silicon-Aware Dynamic Sub-Wake, Live =fanout-prep= SPSC Wiring & =16 KiB= Double-Buffered Staging (Round 16 — =REQ-SHSC-11..12=)
+
+- *=M10= Per-Worker Independent =cmd_seq= & Silicon-Aware Dynamic Sub-Wake*:
+  =csrc/core/spsc_worker_ring.c= upgrades =kont_spsc_pool_t= from a pool-wide
+  sequence counter to per-worker =worker_seq[12]= + =kont_m10_select_active_workers=:
+  tiny waves (`< 2,000 ns`) execute inline (`active_w = 1`); micro-waves
+  (`2,000..40,000 ns`) clamp to *one* 4-P-core `16 MiB` L2 cluster (`active_w = 4`,
+  incurring zero cacheline touches on idle slots `4..7` while preserving exact
+  `+1` SPSC resumption on later bulk waves); bulk waves (`>= 40,000 ns`) expand
+  to full dual-L2 (`active_w = 8`).
+- *=M7b= Live =server/fanout-prep.ss= Prefix-Block Hashing & Fused =H19 x H21= SPSC*:
+  adds =KONT_SPSC_OP_PREFIX_HASH_FNV64= (bit-exact with canonical
+  =kont_prefix_block_hashes_s32=) and =KONT_SPSC_OP_H21_COMPACT_SLICE= (fusing
+  =H19= Boehm-seqlock grafting + =H21= Byte-DFA singleton forced-span compaction
+  for `B <= 256` requests in *one* wait-free FFI call, `0 B` GC), wired live
+  into =server/fanout-prep.ss= (=fanout-spsc-hash-prefix-packed!=,
+  =fanout-spsc-hash-prefix-batch!=, =fanout-spsc-h21-compact-batch!=) over lazy
+  =ensure-default-spsc-pool!= with unified =shutdown-default-fanout-pool!= teardown.
+- *=M11= Zero-Spawn Persistent P/E Dispatchers & =16 KiB= Double-Buffered Staging*:
+  =triple-overlap-scheduler.ss= replaces per-wave P-core thread spawning with a
+  persistent =HOT_P_CORE= dispatcher thread (=2= threads total for any `W` waves)
+  and allocates two `16 KiB` =m5b-alloc-page-buf!= staging buffers with provably
+  disjoint slot rotation (`gpu_slot = wave & 1 != pcore_slot = (wave + 1) & 1`).
+
+** 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHSC-1..12=, 18 admitted + 26 rejected | =Audit() = true= (0 errors) |
+| [[file:../proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean][SingleHostSiliconConcurrencyAndCascadeSafety.lean]] | Lean 4 =-DwarningAsError=true= | Seqlock, 128B stripes, sum conservation, P/E L2 budget, =H21=, =H22= | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]] | Lean 4 =-DwarningAsError=true= | Dekker spin-sleep, dual L2 partition/steal, =M9a= batch seqlock, =M5a/M8= | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/SingleHostSpscRingAndTripleOverlapSafety.lean][SingleHostSpscRingAndTripleOverlapSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M7= 16KiB SPSC layout, ownership exclusivity, exact slices, =M5b=, =M8= | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/lean/SingleHostAdaptiveSubwakeAndStagingSafety.lean][SingleHostAdaptiveSubwakeAndStagingSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M10= dynamic sub-wake & per-worker seq, =M7b= bounds, =M11= double-buffer | =10/10= (=0 sorryAx=) |
+| [[file:../proofs/cbmc/silicon-concurrency-and-cascade-c11/harness.c][silicon-concurrency-and-cascade-c11/harness.c]] | CBMC =6.11.0 --z3= | Seqlock, alignment, M2 topo, =H21= verify, =H22= order | =0/127=, =8/8= mutants |
+| [[file:../proofs/cbmc/single-host-barrier-and-batch-graft-c11/harness.c][single-host-barrier-and-batch-graft-c11/harness.c]] | CBMC =6.11.0 --z3= | Dekker wake, spin cap, dual L2 steal, =M9a= clamp/seq, =M5a/M8= | =0/37=, =8/8= mutants |
+| [[file:../proofs/cbmc/spsc-worker-ring-and-overlap-c11/harness.c][spsc-worker-ring-and-overlap-c11/harness.c]] | CBMC =6.11.0 --z3= | =M7= 128B/16KiB layout, SPSC cmd/ack, exact slice, =M5b= page alloc, =M8= | =0/63=, =8/8= mutants |
+| [[file:../proofs/cbmc/adaptive-subwake-and-staging-c11/harness.c][adaptive-subwake-and-staging-c11/harness.c]] | CBMC =6.11.0 --z3= | =M10= 3-regime sub-wake & seq, =M7b= prefix clamp, =M11= slot disjointness | =0/29=, =8/8= mutants |
+
+*(Cumulative ADR-0075 + ADR-0076 baseline: *120/120* zero-import Lean 4 theorems,
+*83/83* CBMC negative mutants, *100* executable SysML v2 witnesses across 3 strict packages.)*
+
+** 4. Empirical Verification (=Apple M2 Pro, AOT gxc -O, -:p8,max-heap=6G, 5 trials, OTHER_QUINT_PROCS=0=)
+
+| Workload | Baseline (R12) | R13 Median (Min--Max) | Draft tok/s | Scaling / Ratio | GC |
+|----------+----------------+-----------------------+-------------+-----------------+----|
+| =M1= Seqlock =t=1= (`50K`) | =10.80M/s= (`92.57 ns`) | *9.43M grafts/s* (`9.21--9.60`) | =594.3M/s= | =1.00x= | *=0= (5/5)* |
+| =M1= Seqlock =t=2= (`100K`) | — | *18.59M grafts/s* (`18.11--19.51`) | =1.17B/s= | *=2.00x=* | *=0= (5/5)* |
+| =M1= Seqlock =t=4= (`200K`, 1 P-L2) | — | *38.08M grafts/s* (`19.14--39.04`)[fn:1] | =2.40B/s= | *=4.11x=* | *=0= (5/5)* |
+| =M1= Seqlock =t=6= (`300K`, 2 P-L2) | — | *=53.83M med / 56.81M peak=* | *=3.39B / 3.58B/s=* | *=5.77x= / 6.04x* (*=22.9x--24.2x= vs R12 8T!*) | *=0= (5/5)* |
+| =M1= Seqlock =t=8= (`400K`) | *=2.35M/s= (`0.22x`!)* | *=36.26M med / 40.69M peak=* | *=2.28B / 2.56B/s=* | *=3.89x=* (*=15.4x--17.3x= vs R12 8T!*) | =1= (5/5)[fn:2] |
+| =M2= (=H21=) 63-tok wave compaction | N/A | *153.72 ns/wave* (`151.36--157.50`) | =409.8M/s= | =0-ULP= | *=0= (5/5)* |
+| =H22= cascade Stage 1 (=H17= hit) | =683.7 ns= (interp.) | *207.90 ns* (`204.42--211.24`) | — | AOT | *=0= (5/5)* |
+| =H22= cascade Stage 2 (=H19+H21=) | N/A | *424.88 ns* (`420.21--436.03`) | =148.3M/s= | 4 forced + 59 memo | *=0= (5/5)* |
+| =M3a= 4 P-hot vs 4 E-bg simultaneous | Unpinned | P: *3.59 ms* (`3.50--4.36`) vs E: *6.51 ms* (`4.38--8.73`) | — | *=1.82x= med / =2.39x= peak* | =0= |
+| =M6a= Zero-box =t=8= (`400K`, R14) | R13 =36.26M= (`gc=1`) | *=54.98M med / 59.79M peak=* (`42.15--59.79`) | *=3.46B / 3.77B/s=* | *=5.39x=* (*=23.4x--25.4x= vs R12!*) | *=0= (5/5)* |
+| =M9a= Batch =B=64= =t=1= (`320K`, R14) | =10.64M/s= (`B=1`) | *=29.63M grafts/s=* (`33.75 ns/item`) | *=1.87B/s=* | *=2.78x=* on 1 core | *=0= (5/5)* |
+| =M9a= Batch =B=64= =t=6= (`1.92M`, R14) | R12 =2.35M/s= | *=165.23M med / 176.09M peak=* (`6.05 ns/item`) | *=10.41B / 11.09B/s=* | *=70.3x--74.9x= vs R12!* | *=0= (5/5)* |
+| =M9a= Batch =B=64= =t=8= (`2.56M`, R14) | R12 =2.35M/s= | *=159.62M med / 197.43M peak=* (`5.07 ns` peak!) | *=10.06B / 12.44B/s=* | *=67.9x--84.0x= vs R12!* | *=0= (5/5)* |
+| =M6a= Zero-box =h21-compact-into!= | R13 =153.72 ns= | *=65.59 ns/wave=* (`64.87--66.55`) | =960.5M/s= | *=2.34x= faster* | *=0= (5/5)* |
+| =M4= Dual-L2 SHM =w=4= (`64 MiB`, R14) | R9 =21.62 GB/s= | *=26.91 med / 29.62 peak GB/s=* (`remote=0`) | — | *=+24.5% / +37.0%= vs R9* | *=0= (5/5)* |
+| =M4= Dual-L2 SHM =w=8= (`64 MiB`, R14) | R9 =28.64= / R8 =31.6= | *=36.65 med / 39.25 peak GB/s=* (*=110--117.8 GB/s=* 3-pass = *79.1%* M2 ceiling!)[fn:3] | — | *=+28.0%= vs R9 / *=+16.0%= vs R8* | *=0= (5/5)* |
+| =M7= SPSC NOOP floor =w=4= (1 P-L2, R15) | =fanout-pool= =20.19 us= (`gc=1--2`) | *=0.50 us med / 0.14 us peak=* (`0.14--4.65`) | — | *=50.93x= med / =129.13x= peak* (*=99.94%--100%= zero-sys!*) | *=0= (5/5)* |
+| =M7= SPSC NOOP floor =w=8= (2 P-L2, R15) | =fanout-pool= =39.52 us= (`gc=3`) | *=14.07 us med / 0.79 us peak=* (`0.79--191.33`)[fn:4] | — | *=19.22x= med / =42.41x= peak* (*=92.54%--99.96%= zero-sys*) | *=0= (5/5)* |
+| =M7= SplitMix64 hash =w=4 / w=8= (`1024x64`, R15) | =w=1= =242.81 us= | =w=4=: *74.75 med / 62.80 peak us*; =w=8=: *73.90 med / 51.34 peak us* | — | =w=4=: *=3.25x / 3.84x=* (=96%= lin.); =w=8=: *=3.31x / 4.70x=* | *=0= (15/15)* |
+| =M7= Parallel =M9a= 256-graft =w=4= (1 FFI, R15) | =w=1= =8.64 us= (`1.78B/s`) | *=3.17 us med / 2.77 us peak=* (`2.77--20.03`) | *=4.85B / 5.54B/s=* | *=2.73x= med / =3.06x= peak* (1 P-L2 beats =w=8= =3.24--7.52 us=!) | *=0= (5/5)* |
+| =M8= Live 3-Engine Triple-Overlap (10 waves, R15) | Serial =78.55 ms= (`76.83--97.32`) | *=35.68 ms med / 35.50 ms peak=* (`35.50--45.20`) | — | *=2.16x= med (`2.15x--2.29x` across 5/5 trials!)* | — |
+| =M10= Single-Pool Sub-Wake 256-graft (R16) | Forced =w=8= =17.58 us= (`4.55--60.75`) | *=2.92 us med / 2.80 us peak=* (`2.80--2.99`, CV < 2.2%!) | *=5.26B / 5.48B/s=* | *=6.07x= med / =20.68x= peak* (=8,000= saved wakes!) | *=0= (5/5)* |
+| =M7b= Fused =H19 x H21= 256-req wave (1 FFI, R16) | N/A | *=3.69 us med / 3.55 us peak=* (`3.55--4.36`, `14.4 ns/req`) | *=4.17B / 4.35B/s=* | =0-ULP= forced + memo in 1 FFI | *=0= (5/5)* |
+| =M7b= Live =fanout-prep= Prefix Hash =R=32 / 64= (R16) | =fanout-pool= =50.65 / 76.17 us= | =R=32=: *25.38 / 23.80 us*; =R=64=: *42.39 / 40.31 us* | =161--203.2M blk/s= | *=2.00x / 1.81x= med (`2.10x / 2.08x` peak, =exact=#t= 10/10!)* | *=0= (10/10)* |
+| =M11= Persistent P/E + =16 KiB= Staging (R16) | Serial =78.09 ms= | *=50.88 ms med / 35.81 ms peak=* | — | *=2.15x= med / =2.31x= peak* (`0` per-wave spawns) | — |
+
+[fn:1] One outlier trial (`19.14M/s` in Trial 4) occurred when two Gambit green
+threads temporarily co-scheduled on one VP OS thread; the other 4 trials hit
+`33.01 / 38.08 / 38.84 / 39.04M/s`.
+
+[fn:2] Resolved in Round 14 =M6a= (=spec-memo-graft-into!= returning single
+unboxed =:fixnum=): 65/65 R14 sub-runs recorded =gc=0=.
+
+[fn:3] Between `64 MiB` `fill` and `consume` waves, serial 256-slot
+=acquire_write= takes `~15 us` while `256` ARM64 =yield= spins last `~2--4 us`,
+so workers cleanly park & wake via Dekker =cond_broadcast= (`zero_sys=0/12` on
+64 MiB waves, while micro-waves `< 4 us` stay zero-syscall); dual-L2 local-first
+stealing (`96.2%` local, `116/3072` remote steals) + P-core =QOS_USER_INTERACTIVE=
+still drove `w=8` from `28.64 -> 36.65 med / 39.25 peak GB/s` (`117.8 GB/s` 3-pass!).
+
+[fn:4] Under =-:p8= (8 Gambit VPs already resident) + 8 =M7= pthreads (= 16
+P-core-QoS threads on 8 physical M2 Pro P-cores), Trial 1 experienced macOS
+preemption (`191.33 us`, `40.68%` zero-sys), while quiet Trials 4--5 reached
+`0.79--0.90 us` (`99.81%--99.96%` zero-sys). Keeping micro-waves (`< 10 us`)
+within one 4-P-core `16 MiB` L2 cluster (`w=4`: `0.14--0.50 us`, `99.94%--100%`
+zero-sys, `2.77--3.17 us` for 256-anchor graft) consistently avoids cross-cluster
+oversubscription!
+
+Gates: =C11_R16_STRICT_OK=, =PORTABLE_POSIX_C11_SUBSTRATE_OK=, 8/8 targeted
+Actor-Fanout suites, =SERVER_UNIT_PARALLEL_OK (suites=82 workers=8)=,
+=R16_STRESS_8X_PARALLEL_OK=, AOT =kontinuum-serve= (=82M=,
+=OTOOL_ZERO_CRYPTO_SSL_OK=).
+
+** 5. Next Single-Host M-Series Roadmap (Round 17)
+
+1. *Route =server/fanout-spec-verify.ss= & =server/spec-batch.ss= Draft Staging onto =M7b= SPSC*:
+   wire =fanout-spsc-h21-compact-batch!= & =M10= single-L2 auto sub-wake into live
+   speculative verification & scheduler prompt admission (=fanout-spsc-hash-prefix-packed!=).
+2. *Direct Metal =MTLBuffer(bytesNoCopy:)= Integration over =M11= `16 KiB` Double-Buffer*:
+   bind =triple-overlap-staging-slots= addresses directly to zero-copy Metal staging
+   without touching parallel-session Metal kernels until unified freeze.
+3. *=M6b= Isolated =gerbil-smp= Rebuild onto Gambit =11b5b6be= & Flagship Live
+   Matrix Validation* (=Qwen4-35B-A3B=, =Gemma-4-26B-A4B-it=, =Gemma-4-31B-it=).
+
+** Requirements & Scenarios
+
+*** Requirement: Platform-Scoped 128 B Cacheline & 16 KiB Single-Host Concurrency
+:PROPERTIES:
+:ID: kont-adr-0076-req-1
+:END:
+
+Apple Silicon single-host rings, seqlocks, and triple-overlap schedules SHALL isolate 128 B cachelines and enforce 16 KiB VM page alignment.
+
+**** Scenario: Wait-Free 16 KiB SPSC Ring & Triple-Overlap Wave
+- WHEN concurrent GPU, P-core, and E-core waves execute on Apple M-series
+- THEN page alignment and Dekker spin-sleep invariants hold with zero lost wakeups.
+
+** Verification & Evidence Links
+
+- SysML: [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
+- Lean 4: [[file:../../dev/proofs/lean/SingleHostSpscRingAndTripleOverlapSafety.lean][SingleHostSpscRingAndTripleOverlapSafety.lean]]

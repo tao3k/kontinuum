@@ -6,9 +6,9 @@
 ;;; continuation & COW KV lifecycle module (Gerbil v0.19 typed MOP, ADR-0005).
 ;;; Delegates lock-free 3-state one-shot cells to `Runtime.concurrency`.
 
-(import "./types.ss"
-        "../concurrency/objects.ss"
-        :tao3k/kontinuum/csrc/ffi)
+(import
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena "./types.ss"
+        "../concurrency/objects.ss")
 (export with-finally
         with-cow-arena
         with-cow-fork
@@ -27,20 +27,20 @@
   (with-cleanup cleanup thunk))
 
 ;;; Append `count` fresh COW KV blocks to `seq` and return `seq`.
-(def (append-blocks! (seq : :foreign) (count : :fixnum))
-  => :foreign
+(def (append-blocks! (seq : :t) (count : :fixnum))
+  => :t
   (let loop ((i 0 :- :fixnum))
     (when (fx< i count)
-      (c-kont-seq-append-new-block seq)
+      (emmu-seq-append-new-block! seq)
       (loop (fx+ i 1))))
   seq)
 
 ;;; Higher-order bracket: fork a C11 COW handle from `parent`, append `extra-blocks`,
 ;;; pass child to `proc`, and deterministically release on normal or abnormal exit.
-(def (with-cow-fork (parent : :foreign) (extra-blocks : :fixnum) (proc : :procedure))
-  (let ((child (c-kont-seq-fork parent)))
+(def (with-cow-fork (parent : :t) (extra-blocks : :fixnum) (proc : :procedure))
+  (let ((child (emmu-seq-fork parent)))
     (with-finally
-      (lambda () (c-kont-seq-release-all child))
+      (lambda () (emmu-seq-release-all! child))
       (lambda ()
         (when (fx> extra-blocks 0)
           (append-blocks! child extra-blocks))
@@ -53,14 +53,14 @@
                      (block-bytes : :fixnum)
                      (prefix-blocks : :fixnum)
                      (proc : :procedure))
-  (let* ((arena (c-kont-arena-create max-blocks block-bytes))
-         (root (c-kont-seq-create arena 16)))
+  (let* ((arena (emmu-arena-create max-blocks block-bytes))
+         (root (emmu-seq-create arena 16)))
     (append-blocks! root prefix-blocks)
     (let* ((res (with-finally
-                  (lambda () (c-kont-seq-release-all root))
+                  (lambda () (emmu-seq-release-all! root))
                   (lambda () (proc arena root))))
-           (zero-leak? (= (c-kont-arena-live-blocks arena) 0)))
-      (c-kont-arena-destroy arena)
+           (zero-leak? (= (emmu-arena-live-blocks arena) 0)))
+      (emmu-arena-destroy! arena)
       (values res zero-leak?))))
 
 ;;; Build `(0 1 ... n-1)` purely.

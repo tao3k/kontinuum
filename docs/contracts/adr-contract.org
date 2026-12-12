@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum ADR Baseline Org Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum ADR Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.adr.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: adr
+:END:
+
+Applies automatically to every subtree whose =:PROPERTIES:= drawer declares
+=:ARTIFACT_KIND: adr=. All property predicates bind strictly =(at scope)= so a
+child subtree cannot spoof the ADR root's governance metadata.
+
+#+name: kontinuum-adr-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "adr.id-prefix" error
+  (bindings)
+  (org-elements headline (property-contains property:ID "kont-adr-") (at scope))
+  (expect exactly 1)
+  (message "ADR root :ID: must use the kont-adr- prefix")
+  (fix "set :ID: kont-adr-NNNN on the ADR root headline"))
+(assert-org-element "adr.sdd-kind-decision" error
+  (bindings)
+  (org-elements headline (property property:SDD_KIND "decision") (at scope))
+  (expect exactly 1)
+  (message "ADR root must declare :SDD_KIND: decision")
+  (fix "set :SDD_KIND: decision in the ADR root :PROPERTIES: drawer"))
+(assert-org-element "adr.sdd-status-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_STATUS "draft")
+            (property property:SDD_STATUS "review")
+            (property property:SDD_STATUS "accepted")
+            (property property:SDD_STATUS "superseded"))
+    (at scope))
+  (expect exactly 1)
+  (message "ADR :SDD_STATUS: must be one of draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to a closed-enum lifecycle value"))
+(assert-org-element "adr.sdd-viewpoint-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_VIEWPOINT "runtime")
+            (property property:SDD_VIEWPOINT "kernel")
+            (property property:SDD_VIEWPOINT "compiler")
+            (property property:SDD_VIEWPOINT "memory")
+            (property property:SDD_VIEWPOINT "protocol")
+            (property property:SDD_VIEWPOINT "verification")
+            (property property:SDD_VIEWPOINT "governance"))
+    (at scope))
+  (expect exactly 1)
+  (message "ADR :SDD_VIEWPOINT: must belong to the controlled 7-viewpoint taxonomy")
+  (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+(assert-org-element "adr.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (property-contains property:SDD_PARENT "[[id:") (at scope))
+  (expect exactly 1)
+  (message "ADR :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-rfc-0001][RFC-0001]] or parent ADR/index ID"))
+(assert-org-element "adr.has-structured-sections" error
+  (bindings)
+  (org-elements headline (child-of scope))
+  (expect at-least 2)
+  (message "ADR must contain at least 2 direct structured child sections")
+  (fix "structure the ADR into explicit Context, Decision, and Verification sections"))
+#+end_src

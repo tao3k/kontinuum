@@ -1,0 +1,30 @@
+#+TITLE: ADR 0150 — Scheme-First Federated EMMU Merkle Prefix Bloom Inventory Gossip, Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm (Runtime.emmu +federated-bloom-inventory)
+#+DATE: 2026-12-07
+#+STARTUP: overview
+
+* ADR 0150 — Scheme-First Federated EMMU Merkle Prefix Bloom Inventory Gossip, Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm (Runtime.emmu +federated-bloom-inventory) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0150
+:STATUS: Accepted
+:DECIDERS: tao3k / kontinuum architecture
+:END:
+
+** Context
+Following =REQ-IDWR-102= / =REQ-IDWR-103= and =ADR-0148= (=manifest-converged-topology=), Kontinuum actively reduces its C/FFI attack surface so that C is strictly reserved for hardware kernels (Metal 3 / ARM64 =I8MM=/=NEON=/AMX), POSIX/Darwin OS syscalls (=mmap=, =proc_pidinfo=, signals/sockets), and existing raw byte-level crypto primitives (=c-kont-acpr-sha256-bytes=). Meanwhile, distributed EMMU clusters require autonomous prefix-cache inventory visibility across nodes and bounded proactive hot-prefix replica prewarming before failover — without adding new C control-plane state machines or FFI trampolines.
+
+** Decision
+1. *Strict Scheme-First vs Minimal-C Boundary (ZERO New C Files, ZERO New FFI Shims)*:
+   - Implement the entire 256-bit double-hash Merkle Prefix Bloom engine, gossip anti-entropy admission, and bounded read-only replica prewarm planner in pure AOT-compiled Gerbil-Scheme ([[file:../../runtime/emmu/federated-bloom-inventory.ss][federated-bloom-inventory.ss]]).
+   - Represent the 256-bit Bloom bitset as =8 x 32-bit= unboxed Gambit fixnum words (=u32vector=), compiling directly to native ARM64 bitwise and hardware popcount (=fxbit-count=) instructions with zero heap bignums and zero FFI marshaling overhead.
+   - Reuse ONLY the already-compiled raw-byte FIPS 180-4 SHA-256 primitive (=c-kont-acpr-sha256-bytes= in [[file:../../csrc/ffi-audit-chain-policy-reload.ss][ffi-audit-chain-policy-reload.ss]]) for constant-time domain-separated gossip seals (=ZERO= OpenSSL linkage, =ZERO= new C/FFI files).
+2. *Explicit Yuanxu DI Feature (=Runtime.emmu +federated-bloom-inventory=)*:
+   - Mount [[file:../../runtime/emmu/features/federated-bloom-inventory/interface.ss][interface.ss]], [[file:../../runtime/emmu/features/federated-bloom-inventory/types.ss][types.ss]], and [[file:../../runtime/emmu/features/federated-bloom-inventory/objects.ss][objects.ss]] explicitly in [[file:../../runtime/emmu/interface.ss][runtime/emmu/interface.ss]], [[file:../../init.ss][init.ss]], and [[file:../../t/yanxu/Runtime/emmu/emmu-test.ss][emmu-test.ss]] with sealed POO types, three domain enums (=BloomGossipStatusType=, =PrewarmActionType=, =PrefixDiscoveryMatchType=), and zero untyped wildcards.
+3. *Table-Driven Route Convergence & 8-Level =json-proto= Extension*:
+   - Append the 4 =/v1/protocols/inventory/*= routes to =+emmu-distributed-control-routes+= in [[file:../../runtime/emmu/topology-governor.ss][topology-governor.ss]] (17 converged control-plane routes total, requiring ZERO edits to =microkernel-serving.ss= or =unified-http-listener.ss=).
+   - Register [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-federated-bloom.json][kontinuum-emmu-federated-bloom.json]] (=kontinuum-emmu-federated-bloom-v1=) in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] as =KontinuumFederatedBloomProfile.= (8-level built-in POO inheritance) and serve live endpoints via [[file:../../server/http-plane/emmu-federated-bloom-serving.ss][emmu-federated-bloom-serving.ss]], [[file:../../server/http-plane/build.ss][build.ss]], and [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]].
+
+** Formal Verification & Real-Silicon Proof
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuFederatedBloomInventorySafety.lean][EmmuFederatedBloomInventorySafety.lean]] (29 standalone zero-import theorems, =-DwarningAsError=true=, =0 sorry=).
+- *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-federated-bloom-inventory-protocols.sysml][emmu-federated-bloom-inventory-protocols.sysml]] (=KontinuumEmmuFederatedBloomInventoryProtocols::Audit() = true=, 12 witnesses, 0 errors).
+- *CBMC Attack-Surface Reduction*: =+0= lines of new C code, =+0= new FFI shims; all existing C/CBMC proofs remain untouched and green.
+- *Apple Silicon M2 Pro Live Verification*: [[file:../../t/integration/server/emmu-federated-bloom-inventory-test.ss][emmu-federated-bloom-inventory-test.ss]] (live 3-node loopback TCP gossip + zero-false-negative peer discovery + bounded live prewarm + 18 adversarial red-team checks + 8-thread Actor-Fanout stress) and [[file:../../benchmarks/emmu-federated-bloom-inventory-bench.ss][emmu-federated-bloom-inventory-bench.ss]].

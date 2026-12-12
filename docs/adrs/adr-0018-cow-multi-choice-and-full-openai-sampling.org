@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0018 — Zero-Copy COW Multi-Choice Fan-Out (=n > 1=) & Complete OpenAI Sampling Co-Execution
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0018 — Zero-Copy COW Multi-Choice Fan-Out (=n > 1=) & Complete OpenAI Sampling Co-Execution :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0018
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Implemented & Verified on PR #2 (=feat/inward-convergence-v2=).
+
+** Context: Closing the OpenAI Multi-Choice & Penalty Co-Execution Gap
+
+Following completion of ADR-0013 Stages 1--4, Kontinuum's serving
+core provides zero-copy COW KV prefix forking (=kont_seq_fork_prefix=),
+single-pass Lineage-Batched FlashGQA (=lineage_cow4= / =lineage_cow8=),
+unified speculative co-execution (=csrc/core/spec_batch.c=), sliced pipelined
+HBM<->DRAM tiering, and multi-architecture (Qwen2.5/Qwen3/Llama-3) parity across
+Portable C11 fan-out CPU, Apple Metal, and CUDA VMM CI.
+
+An audit of the sealed 5-route OpenAI surface (=/v1/chat/completions= and
+=/v1/completions=) identified two closely related production gaps sitting
+directly on Kontinuum's core architectural moat:
+
+1. *Multi-Choice Parallel Generation (=n > 1=)*: Best-of-N, self-consistency,
+   Tree-of-Thoughts, and GRPO rollout workloads issue =n > 1= choices per
+   prompt. Without native COW fan-out, callers fall back to =n= separate HTTP
+   requests or eager prompt KV copies, multiplying cold prompt prefill compute
+   and HBM KV footprint by =n=.
+2. *Complete OpenAI Sampling & Penalty Surface*: =csrc/core/sampler.c= supported
+   =temperature=, =top_p=, =top_k=, =repetition_penalty=, =seed=, and
+   =logprobs=, but lacked OpenAI's =presence_penalty= (= [-2.0, 2.0] =),
+   =frequency_penalty= (= [-2.0, 2.0] =), =min_p= (= [0.0, 1.0] =), and sparse
+   =logit_bias= (= {token_id: [-100, 100]} =) — both in direct decode and inside
+   Stage 2 speculative co-execution waves (=w=W == w=0=).
+
+** Architectural Decisions
+
+*** 1. Unified Portable C11 Sampler & Speculative Penalty Co-Execution
+
+Extend =csrc/include/kont_sampler.h=, =csrc/core/sampler.c=, and
+=csrc/core/spec_batch.c= behind a backward-compatible =kont_sampler_cfg_t=
+descriptor (keeping existing =kont_sample_logits_f32= as a zero-churn wrapper):
+
+- *Deterministic Logit Transform Order* (strictly ascending =token_id= over active
+  unmasked vocabulary =M = DFA ∩ ban_substr ∩ repair=):
+  1. Start from FP32 =lv = (double)logits[v]= for =v ∈ M=.
+  2. *Mask Dominance over =logit_bias=*: tokens with =v ∉ M= are never evaluated,
+     so even =logit_bias[v] = +100.0= cannot violate a Byte-DFA grammar or
+     =ban_substr= security constraint. For =v ∈ M=, add sparse =bias(v)=.
+  3. *Exact Multiplicity History Penalties*: sort =hist_ids= once to compute
+     exact multiplicity =c(v) >= 1= per seen generated token, then apply
+     =repetition_penalty= (when => 1.0=), =frequency_penalty * c(v)=, and
+     =presence_penalty * 1[c(v) > 0]=.
+  4. *Calibrated Log-Softmax & =min_p=*: compute exact log-softmax over adjusted
+     active logits (=logprob <= 0.0=, =sum exp(logprob) == 1.0=); for
+     =temperature > 0.0=, apply =min_p= in log space (=sv >= max_sv + log(min_p)=),
+     followed by =top_k=, =top_p=, and SplitMix64 =kont_sampler_uniform(seed, step)=.
+- *Deterministic Sub-Seed Derivation*: =kont_sampler_choice_seed(base_seed, k)=
+  returns =base_seed= identically for =k == 0= (100% bit-exact =n=1= backward
+  compatibility) and applies an invertible SplitMix64 bijection for =k > 0= so
+  each choice =0..n-1= yields an independent, reproducible trajectory.
+- *Speculative Co-Execution Exactness (=w=W == w=0=)*: =kont_spec_wave_exec_ex=
+  updates token multiplicities incrementally across verification rows =0..dlen=,
+  guaranteeing 0-ULP pathwise equality between speculative and unspeculated
+  decoding under all penalties, =min_p=, =logit_bias=, Byte-DFA, =stop=, and
+  calibrated =logprobs=.
+
+*** 2. Request-Private Zero-Copy COW Fan-Out (=server/multi-choice.ss=)
+
+For =n ∈ [2..16]= on =/v1/chat/completions= and =/v1/completions= (zero new HTTP
+routes; =n == 1= retains the exact zero-overhead fast path):
+
+- *Leader-Only Prompt Prefill*: only choice =0= enters the scheduler queue
+  initially. Siblings =1..n-1= hold zero HBM slabs and zero batch slots until
+  choice =0= finishes prefill at =plen - 1= (whether cold, warm Radix-TTL, C4
+  global spine, or DRAM-restored).
+- *O(1) Request-Private COW Prefix Snapshot*: at =prefill_pos == plen - 1=,
+  the scheduler snapshots =fg.prefix-seq = kont_seq_fork_prefix(leader.seq, plen - 1)=
+  (zero physical prompt copy, tenant-isolated even under =disable_sharing=true=)
+  and enqueues siblings =1..n-1=. Each admitted sibling forks =fg.prefix-seq=
+  in O(1), sharing 100% of full prompt blocks so Metal's =lineage_cow4/cow8=
+  clusters all =n= siblings into a single shared-KV attention wave. Once the
+  last sibling forks (or on any cancel/OOM/timeout), =fg.prefix-seq= is
+  immediately released.
+- *Deadlock-Free Under =n > max_batch= & Atomic Partial-Fault Reclamation*:
+  excess siblings wait cleanly in =pending-reqs= with zero private slabs while
+  =fg.prefix-seq= stays pinned; client disconnect, timeout, OOM, or SIGTERM
+  cancels all =n= siblings atomically so =live_cow_slabs == 0= and
+  =dram_live_slabs == 0= on drain.
+- *Read-Only Shared Immutable Byte-DFA*: for =n > 1= with =response_format= or
+  =tools=, the Byte-DFA is compiled once, shared read-only across all =n=
+  siblings (each maintaining its own =dfa-state=), and freed once on parent
+  completion.
+- *OpenAI Wire Parity*:
+  - Non-streaming: returns =choices= sorted =index: 0..n-1= with per-choice
+    =message=/=text=, =finish_reason=, =logprobs=, =tool_calls=, single-counted
+    =usage.prompt_tokens = plen=, and aggregated =usage.completion_tokens = sum_k ctoks_k=.
+  - Streaming SSE: multiplexes all =n= choices through one lock-free
+    =:std/sync/channel= emitting standard OpenAI =choices: [{"index": k, "delta": ...}]=
+    frames with per-choice stop/tool zero-leak buffering and optional aggregated
+    =stream_options.include_usage= before =[DONE]=.
+
+** Formal Verification Grounding
+
+- *Quint Spec #26*: [[file:../../dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout.qnt][multi_choice_cow_fanout.qnt]]
+  (8 safety invariants, 7 adversarial negative-control mutants, 48th local
+  Yuanxu owner).
+- *Lean 4 Suite #16*: [[file:../../dev/proofs/lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]]
+  (Theorems 87--89: zero-copy prompt slab & shared-KV read bound, partial-fault
+  exact refcount conservation, and DFA mask dominance + penalty/sub-seed
+  pathwise invariance; 80 total machine-checked theorems, 0 =sorry=).
+
+** Exit Gates
+
+1. =just verify-formal= passes 24 Quint specs (147 mutants) + 16 Lean 4 suites (80 theorems, 0 =sorry=).
+2. =just verify-portable-c11= passes ARM64 NEON + C11 scalar + CUDA VMM CI under =-Wall -Wextra -Werror= including full penalty/logit_bias/min_p/sub-seed speculative 0-ULP oracles.
+3. =just build && just test= passes all Yuanxu suites + layout gate (0 errors).
+4. Live pure-Scheme E2E (=just test-e2e-multi-choice= + existing 4 E2E suites) verifies =n=1/4/8= non-streaming & SSE, exact =choice k == standalone(seed_k)= 0-ULP parity, Byte-DFA dominance over =+100= =logit_bias=, =w=4 == w=0= penalty parity, CPU & Metal parity, and 0-slab leak on cancel/timeout/SIGTERM.
+5. Canonical =gxi benchmarks/kontinuum-suite.ss multi-choice= records ABBA Apple M2 Pro silicon wall-time and KV slab savings for =n=4= and =n=8= on =0.5B= and =3B=.
+
+** Verified Results & Apple M2 Pro Silicon Measurements
+
+- *Formal Proofs*:
+  - Quint Spec #26 (=multi_choice_cow_fanout.qnt=, 8 invariants, 9/9 adversarial
+    & positive tests, 2,000 traces x 25 steps 0 violations, 48th local Yuanxu owner).
+  - Lean 4 Suite #16 (=MultiChoiceCowFanout.lean=, Theorems 87--89, raising total
+    to 80 machine-checked Lean 4 theorems across 16 suites, 0 warnings).
+- *Portable C11 + CUDA VMM CI (=just verify-portable-c11=, =-Wall -Wextra -Werror=)*:
+  - =arm64-neon= + =c11-scalar= + =CUDA_VMM_CI_VERIFY_ALL_OK= pass 100% including
+    =kont_sampler_choice_seed= bijection, =presence_penalty= / =frequency_penalty=
+    exact multiplicity scaling, =min_p= pruning, =logit_bias= + strict bitset/DFA
+    mask dominance, and =kont_verify_spec_coexec_0ulp= (=w=4 == w=0= across
+    =F32/F16/Q4_0/Q8_0= with all ADR-0018 sampling parameters active simultaneously).
+- *Live Pure-Scheme HTTP/SSE E2E (=just test-e2e-multi-choice=)*:
+  - Passed 100% on BOTH Portable C11 fan-out CPU and Apple Metal: 7 fail-closed =400=
+    validation gates, =presence_penalty/frequency_penalty/min_p/logit_bias= +
+    Byte-DFA mask dominance over =+100.0= bias + =w=4 == w=0= exact parity,
+    =n=4= zero-copy COW fan-out (=14= prompt slabs shared, =42= slabs saved),
+    exact Choice-Isolation 0-ULP parity (=choice k == standalone(seed_k)=),
+    =4/4= multiplexed SSE streaming parity + aggregated =include_usage=, shared
+    read-only Byte-DFA under =n=4=, =/v1/completions= =n=4= + =stop=, and clean
+    SIGTERM exit 0 (=live_cow_slabs=0, dram_live_slabs=0=).
+- *Apple M2 Pro ABBA Silicon Benchmark (=gxi benchmarks/kontinuum-suite.ss multi-choice both=, =plen=1,639=, =24= out/choice, =T=0.8, top_p=0.9, min_p=0.05, presence_penalty=0.3, frequency_penalty=0.2, seed=4242, disable_sharing=true=)*:
+  - =Qwen2.5-0.5B-Instruct (q4_0)=:
+    - =n=4=: Independent =3,509.7 ms= -> COW =995.1 ms= (*3.53x*), =309= HBM slabs saved (=103= shared), =14.67 GB= total avoided KV reads, =replay_0ulp=#t=, =live_slabs=0=.
+    - =n=8=: Independent =8,128.4 ms= -> COW =1,346.3 ms= (*6.04x*), =721= HBM slabs saved (=103= shared), =16.51 GB= total avoided KV reads, =replay_0ulp=#t=, =live_slabs=0=.
+  - =Qwen2.5-3B-Instruct (q4_0)=:
+    - =n=4=: Independent =20,009.4 ms= -> COW =5,045.7 ms= (*3.97x*), =309= HBM slabs saved (=103= shared), =44.02 GB= total avoided KV reads (=4.13 GB= decode + prefill lineage coalescing), =replay_0ulp=#t=, =live_slabs=0=.
+    - =n=8=: Independent =40,819.7 ms= -> COW =5,316.4 ms= (*7.68x*; only =+270.7 ms / +5.4%= over =n=4= for 2x choices), =721= HBM slabs saved (=103= shared, ~405 MB HBM saved), =49.53 GB= total avoided KV reads (exact =+5.51 GB= decode delta matching first-principles $4 \times 102 \times 576\text{ KB} \times 24$), =replay_0ulp=#t=, =live_slabs=0=.

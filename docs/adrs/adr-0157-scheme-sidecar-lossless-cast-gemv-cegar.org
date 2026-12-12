@@ -1,0 +1,75 @@
+#+TITLE: ADR 0157 — Tier-0 Pure-Scheme c-ast Lossless GEMV Foundation, 5-Cap Metal Native Sidecar & Online CEGAR Coupling
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STATUS: Accepted (Formally Verified — Lean 4 + SysML v2 Strict + Live Apple M2 Pro Metal 3 Silicon)
+
+* ADR 0157 — Tier-0 Pure-Scheme c-ast Lossless GEMV Foundation, 5-Cap Metal Native Sidecar & Online CEGAR Coupling :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0157
+:SDD_TYPE: adr
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0156
+:END:
+
+** Context
+Following [[file:adr-0156-certified-continuation-durable-dec.org][ADR-0156]] (durable checkpoint De-C & certified delimited-continuation orchestration) and =REQ-IDWR-108= (capability-oriented 4-domain native sidecar consolidation), an architectural and silicon-roofline audit of Kontinuum's GPU GEMV / small-batch path revealed two coupled root causes limiting both bandwidth utilization (~35% of M2 Pro =200 GB/s=) and architectural purity:
+
+1. *Per-Component FFI Proliferation & Hardcoded C Dispatch Walls*:
+   - Across =csrc/ffi-*.ss= (23 files) and =csrc/ffi-platform.ss= (16+ per-operator =c-kont-metal-eval-*-candidate-0ulp= bindings) alongside =csrc/backends/metal/metal_graph_op_encode.m=, batching thresholds (=B <= 4= hard-cut to =BM=16= AMX), grid geometry, and 3-pass Router dispatch (=router_norm_b -> router_proj_b -> router_sel_b=) were hardcoded in C/Objective-C instead of owned by the Tier-0 Gerbil-Scheme foundation.
+   - This severed =c-ast= from Scheme's POO / SRFI-226 Delimited Continuation runtime: Scheme could emit MSL strings, yet could not directly compile, bind, batch, fuse, or auto-tune arbitrary multi-kernel Metal 3 compute graphs without adding per-component C code and FFI bindings.
+2. *Raw-GGUF Unaligned Narrow Device Loads & Missing Small-Batch `IQ4_XS` Path*:
+   - In [[file:../../kernel/tile-pipeline/graph-ast/quant-dequant.ss][quant-dequant.ss]] and [[file:../../kernel/tile-pipeline/graph-ast/batch-router-select.ss][batch-router-select.ss]], =Q6_K= (=210 B=, =210 mod 16 = 2=) issued 7 separate narrow =ushort=/=char= unaligned device loads per lane (224 narrow loads per 210 B superblock), while =mg_dot4_mv_tt= omitted =IQ4_XS= (=tt == 23=) entirely — silently falling back to a =for (b < B)= loop that re-read the entire =IQ4_XS= weight matrix =B= times from DRAM.
+   - =LM-Head= (=Q6_K=, ~500 MiB) scanned 100% of vocabulary rows unconditionally with zero mathematically lossless Cauchy-Schwarz spherical-cone pruning.
+
+** Decision
+Under *Extreme Separation of Gerbil-Scheme and C Frameworks* aligned with =REQ-IDWR-108='s 4 native sidecar domains (=darwin-mach-vm=, =posix-zerocopy-io=, =metal-objc-gpu=, =arm64-simd-neon=):
+
+1. *Domain-Blind 5-Primitive `metal-objc-gpu` Native Sidecar (0 Per-Component FFI, 0 C Domain Semantics)*:
+   - Expose strictly 5 generic Objective-C Metal capability primitives in [[file:../../csrc/backends/metal/metal_eval_pso.m][metal_eval_pso.m]] (zero new files in =csrc/backends/metal/=, strictly =68 <= 68= files, =<= 800L=), declared in [[file:../../csrc/include/kont_abi_eval_slice.h][kont_abi_eval_slice.h]], stubbed in [[file:../../csrc/core/topology.c][topology.c]], bound in [[file:../../csrc/ffi-platform.ss][ffi-platform.ss]], and wrapped by pure-Scheme POO driver [[file:../../runtime/decode/device-gpu-capability.ss][metal-gpu-capability.ss]] (=MetalGpuCapability.=):
+     1. =kont_mtl_cap_compile_pso(msl_src, fn_name)= (FNV-64 library-cached PSO compilation)
+     2. =kont_mtl_cap_buf_alloc(byte_len)= (shared UMA =MTLBuffer= allocation)
+     3. =kont_mtl_cap_buf_xfer(buf_id, byte_off, host_ptr, byte_len, is_write)= (raw byte transfer)
+     4. =kont_mtl_cap_cb_dispatch_batch(ops_u32, n_ops, iters)= (1-CB generic POD multi-kernel dispatch returning hardware =GPUEndTime - GPUStartTime= in nanoseconds)
+     5. =kont_mtl_cap_release(kind, handle_id)= (handle reclamation)
+   - Zero operator, dtype, GEMV, Router, LM-Head, or CEGAR knowledge exists anywhere in these 5 sidecar primitives; zero C-to-AST conversion layers are introduced.
+2. *100% Pure-Scheme `c-ast` Lossless (`0-ULP`) High-Bandwidth Silicon Foundation*:
+   - [[file:../../kernel/tile-pipeline/lossless-gemv-cegar-ast.ss][lossless-gemv-cegar-ast.ss]] (pure homoiconic S-expr AST, zero raw MSL strings):
+     - *Zero-Copy 16B-Aligned `uint4` Cooperative 2-Superblock Burst + `sg-barrier` Funnel-Shift* for cold =mmap= =Q6_K= (=210 B=, 28 =uint4= lanes = 448 B >= =lead + 420=, =0 B MAP_ANON=) and =IQ4_XS= (=136 B=, 18 =uint4= lanes = 288 B >= =lead + 272=, =0 B MAP_ANON=), `1-pass` `M=1..8` register broadcast with exact =0-ULP= (=memcmp == 0=) parity.
+     - *Hot-Tier 128B-Aligned SoA* (=Q6_K= =224 B= exact 16B-aligned; =IQ4_XS= =144 B= with 128B-contiguous =qs[0..127]= zero-TG-SRAM, zero-barrier direct coalesced loads), CBF-gated by Scheme.
+     - *Cross-Op Epilogue Fusion* (=kont_msl_fused_down_res_rmsnorm_router_topk=): fuses MoE DownProj Scatter-Reduce + Shared Expert + Residual + Next-Layer RMSNorm + Next-Layer FP32 Router Dot & Top-8 Softmax inside =9,248 B <= 16 KiB= Threadgroup SRAM (0 intermediate DRAM spills, 3 dispatches -> 1).
+     - *Mathematically Lossless (`0-ULP`) Cauchy-Schwarz Spherical Cone `LM-Head`*: Phase-1 SLC-resident upper bound $\text{UB}(c, b) = \langle h_b, \mu_c \rangle + \lVert h_b \rVert_2 R_c + \epsilon_{\text{round}}$ + Phase-2 masked =Q6_K= `1-pass` `M=1..8` GEMV skipping pruned cones before any DRAM read.
+   - [[file:../../kernel/tile-pipeline/graph-ast/batch-router-select.ss][batch-router-select.ss]]: adds native =mg_dot4_mv_iq4_xs= (=tt == 23=) into production =mg_dot4_mv_tt=, eliminating =B=-times DRAM re-read fallback.
+3. *100% Pure-Scheme Zero-FFI Planner & Online `CEGAR` Coupling*:
+   - [[file:../../runtime/decode/lossless-gemv-cegar-planner.ss][lossless-gemv-cegar-planner.ss]] (=LosslessGemvCegarPlanner.=, zero FFI imports): owns alignment policy (=zc-funnel-shift= vs CBF-gated =hot-tier-soa=), bijective =Q6_K=/=IQ4_XS= SoA repacking, `1-pass` intra-wave MoE expert coalescing sorted by ascending virtual page offset (=M1/M2/M4/M8= micro-buckets), exact Cauchy-Schwarz spherical-cone index & pruner, and 3-stage Online =CEGAR= (=Path B= early exit -> UNSAT Core =m=2..4= extraction -> =Path C= =prefix_recomp = 0L= surgical resume).
+4. *Formal Architecture Model Correction*:
+   - Updated [[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]] to include =cast-gemv-bandwidth-and-batch-orchestration=, =lossless-lmhead-cone-pruning-and-cegar-refinement=, =metal-objc-gpu-five-cap-sidecar-dispatch=, and allowed prefix =kont_mtl_cap_=.
+   - Formally proved the corrected Tier-0 Scheme Foundation x 5-Cap Metal Sidecar boundary and all lossless GEMV / Cauchy-Schwarz / CEGAR invariants in Lean 4 and SysML v2 Strict.
+
+** Formal Verification (Gate 1)
+- *Lean 4* ([[file:../../dev/proofs/lean/LosslessGemvCegarSidecarSafety.lean][LosslessGemvCegarSidecarSafety.lean]]): =28/28= standalone zero-import theorems verified with =-DwarningAsError=true=, =0 sorry=, zero digits in theorem/def names (cumulative =819/819= Lean 4 theorems). Proves sidecar purity (=perComponentFfi = 0=, =cToAstConversions = 0=, =cDomainSemantics = 0=, =genericMetalCapCount = 5=), =uint4= 2-SB window span bounds, SoA round-trip bijections, =<= 16 KiB= Router epilogue SRAM (=9,248 B=), exact Cauchy-Schwarz spherical-cone pruning soundness (=0= false prunes, exact argmax preservation), and =CEGAR= zero-recompute work reduction.
+- *SysML v2 Strict* (#52nd session package, [[file:../../dev/sysml/compiler/structural-context/lossless-gemv-cegar-sidecar-protocols.sysml][lossless-gemv-cegar-sidecar-protocols.sysml]]): =sysml -validate= 0 errors; =KontinuumLosslessGemvCegarSidecarProtocols::Audit() = true= (=12= executable positive/negative witnesses; cumulative =730= witnesses).
+
+** Real Apple M2 Pro Metal 3 Silicon Proof (Gate 2)
+- *Actor-Fanout Integration Test*: [[file:../../t/integration/server/lossless-gemv-cegar-test.ss][lossless-gemv-cegar-test.ss]] (=HARNESS-OK=, =TEST_ADR0157_V2_RC=0= — live Apple M2 Pro Metal 3 =0-ULP= =memcmp == 0= parity across =Q6_K= / =IQ4_XS= ZC & SoA at =M = 1, 2, 4, 8=, 16-Core Parallel Cross-Op Router Epilogue exact parity, Cone-Pruned =LM-Head= =0-ULP= surviving logits, and pure-Scheme planner invariants).
+- *Live Apple M2 Pro Metal 3 Hardware Benchmark* ([[file:../../benchmarks/lossless-gemv-cegar-bench.ss][lossless-gemv-cegar-bench.ss]], =BENCH_ADR0157_LOSSLESS_GEMV_CEGAR_OK=, ALL matrices => 24 MiB= SLC -> honest LPDDR5 DRAM measurement):
+  - *Q6_K* (=N=16384, K=2048 = 27.5 MiB > SLC=, =0-ULP= exact):
+    - =B=1=: =657.8 us (41.8 GB/s, 20.9%)= -> ZC spec =347.5 us (79.2 GB/s, 39.6%, 1.89x)= | SoA =383.6 us (76.5 GB/s, 1.71x)=
+    - =B=2=: =668.3 us (41.2 GB/s, 20.6%)= -> SoA =332.5 us (88.3 GB/s, 44.2%, 2.01x)=
+    - =B=4=: =1,628.4 us= -> ZC spec =662.9 us (2.46x)= | SoA =519.7 us (3.13x)=
+    - =B=8=: =3,472.1 us= -> ZC spec =1,024.8 us (3.39x)= | SoA =1,008.1 us (3.44x)=
+  - *IQ4_XS* (=N=32768, K=2048 = 35.6 MiB > SLC=, =0-ULP= exact):
+    - =B=1=: =383.8 us (92.9 GB/s, 46.4%)= -> ZC spec =346.2 us (103.0 GB/s, 51.5%, 1.11x)= | SoA =336.1 us (112.3 GB/s, 56.2%, 1.14x)=
+    - =B=2=: =800.2 us= -> ZC spec =470.6 us (1.70x)=
+    - =B=4=: =2,560.4 us= -> ZC spec =611.7 us (4.19x)= | SoA =483.8 us (5.29x, only 1.44x of B=1 for 4x tokens!)=
+    - =B=8=: =3,995.9 us= -> ZC spec =1,402.9 us (2.85x)= | SoA =1,239.9 us (3.22x)=
+  - *16-Core Parallel Cross-Op Router Epilogue* (=H=2048, E=256, SRAM=8,224 B <= 16 KiB=, =0-ULP= exact):
+    - =B=4=: 3-pass baseline =184.3 us= -> parallel fused =175.6 us (1.05x, 0.35 ms saved / 40L)=; =B=1/8= honestly note small redundant reduce overhead (`0.80x`/`0.91x`) when splitting 16 TGs per token without DownProj producer fusion.
+  - *Lossless Cauchy-Schwarz Spherical Cone Q6_K LM-Head* (=V=65536, H=2048 = 105.0 MiB > SLC=, =103/512= active = =79.9%= pruned, =0-ULP= exact):
+    - =B=1=: full ZC =1,411.0 us (78.0 GB/s)= -> cone-pruned =280.2 us (5.04x)=
+    - =B=4=: full ZC =2,366.2 us= -> cone-pruned =487.8 us (4.85x)=
+    - =B=8=: full ZC =3,649.5 us= -> cone-pruned =648.3 us (5.63x)=
+
+** Consequences
+- Scheme regains 100% ownership of =c-ast= synthesis, batching, coalescing, fusion, cone pruning, and =CEGAR= continuation scheduling over a domain-blind 5-primitive Objective-C Metal capability sidecar.
+- Establishes the direct migration runway to excise all 16+ legacy per-operator =kont_metal_eval_*_candidate_0ulp= C evaluators and FFI bindings in the next De-C wave.

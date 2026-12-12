@@ -1,0 +1,115 @@
+#+TITLE: ADR-0198: Wave-Twelve Zero C Core, Sub-Fifty FFI, and Blind Metal Hardware Actuator Convergence
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+
+Following Wave-Eleven (ADR-0194), Kontinuum had already reduced explicit FFI
+bindings from 502 to 183, leaving 31 C/H files in =csrc/core/=, 20 files in
+=csrc/formats/=, 9 files in =csrc/backends/cpu/=, 2 files in
+=csrc/backends/linear/=, and 48 files in =csrc/backends/metal/= (including
+=metal_eval_pso.m=, 7 =metal_eval_*.h= evaluators, and the
+=kontinuum_metal_eval_worker.c= subprocess binary).
+
+Continuing piecemeal excision left duplicated control-plane logic across C
+and Scheme, expanded Objective-C/C++ evaluator shims inside
+=csrc/backends/metal/=, and maintained 135 legacy engine, model, format,
+plan-bytecode, and Metal-evaluator FFI bindings.
+
+* Decision
+
+Wave-Twelve executes a total convergence of the inference control plane into
+native Gerbil/Gambit Scheme backed directly by =std/= primitives and
+Yuanxu/POO module admission, eliminating the entire legacy C core and
+retaining only the minimal stateless hardware sidecars:
+
+1. *Total Excision of Legacy C Control Planes (=NEW_C = 0=)*:
+   - Physically remove all 31 files in =csrc/core/= (=31 -> 0=, directory deleted).
+   - Physically remove =csrc/formats/= (=20 -> 0=), =csrc/backends/cpu/= (=9 -> 0=),
+     and =csrc/backends/linear/= (=2 -> 0=).
+   - Physically remove all 44 non-actuator files in =csrc/backends/metal/=
+     (=48 -> 4=), keeping strictly the 4 blind hardware actuator files:
+     =metal_device_actuator.m=, =metal_gguf_store.m=,
+     =metal_device_internal.h=, and =metal_gguf_zc_cursor.h=.
+   - Physically remove 23 obsolete headers from =csrc/include/= (=29 -> 6=),
+     retaining strictly =kont_abi.h= (64 LOC), =kont_container_bounds.h=,
+     =kont_gpu_device.h=, =kont_gpu_dispatch.h=, =kont_hotpath_kernels.h=,
+     and =kont_silicon_concurrency.h= (plus =csrc/include/platform/*=).
+   - Physically remove =csrc/ffi-looped.ss=, =csrc/ffi-model-props.ss=, and 14
+     obsolete CBMC harnesses referencing deleted =csrc/core/= sources (=27 -> 13=).
+
+2. *Pure-Scheme POO Inference Engine Connected to =std/= and Yuanxu Admission*:
+   - =runtime/inference-engine/dtype-bridge.ss=: thin bridge delegating hashing,
+     SplitMix64, dtype geometry, F16/BF16/FP8/MXFP4/Q8_0/PTQ1_0 codecs, and
+     KV/MLA slot geometry to =std/types/objects=, =std/ops/hash-ops=,
+     =std/algorithms/quant-codecs=, =std/algorithms/stratified-quant=, and
+     =runtime/emmu-kv/platform-catalog=.
+   - =runtime/inference-engine/plan-policy.ss=: declarative Weight Binding Table
+     (single-sourced from =models/profile/binding-core::+universal-default-weight-bindings+=,
+     59 entries with bit-exact FNV-64 digest), KDT, Scheme Compute DAG
+     (=compiler/graph-ir/dag-flags=), Plan Bytecode VM, and provider status.
+   - =runtime/inference-engine/model-objects.ss=: =:clan/poo/object= prototype
+     hierarchy inheriting from =AlgorithmEngineBase.= (=BaseModelProto.= ->
+     =DenseGqaModelProto.= -> =GqaMoeModelProto.= / =HybridSsmModelProto.=,
+     plus =MlaMoeModelProto.=).
+   - =runtime/inference-engine/model-formats.ss=: explicit-cursor GGUF v2/v3
+     (including 3D expert tensors) and HF Safetensors v1 reader/writer with
+     fail-closed active WBT required-role enforcement.
+   - =runtime/inference-engine/forward-kernels.ss=: 0-ULP batch-invariant
+     (=B=1 == B=N=) forward engine delegating core linear algebra, RMSNorm,
+     RoPE, SwiGLU, softmax, and argmax to =std/ops/tensor-ops= and
+     =runtime/emmu-kv/emmu-slab-arena=, supporting heterogeneous local/global
+     head dimensions, GeGLU-tanh, SWA, K=V, 4-norm sandwich, MLA+DSA Top-K,
+     Hybrid SSM/GDN + COW snapshot ring, Looped Depth, and multi-segment
+     layer-slice hidden-state handoff.
+   - =runtime/inference-engine/device-evaluator.ss=: 100% pure-Scheme live Apple
+     Silicon Metal 0-ULP candidate evaluator, CST-generated shader digest
+     registry, PSO promotion/rollback, and =mtl-cap-*= primitives driven
+     strictly over the 256-byte blind GPU dispatch tape (=metal_device_actuator.m=)
+     with live FNV-1a-64 weight-immutability fault latching.
+   - =runtime/inference-engine/execution-engine.ss=: =ExecutionEngineProto.= ->
+     =CpuExecutionEngineProto.= / =MetalExecutionEngineProto.= with refcounted
+     plan hot-swap, fail-closed plan-bytecode schedule verification, async
+     tickets, and layer-slice hidden-state handoff.
+   - =runtime/inference-engine/{types,interface}.ss= and
+     =runtime/substrate-bridge/engine-runtime.ss=: Yuanxu/POO module admission
+     and unified runtime facade across all 150 migrated callers.
+
+3. *Sub-Fifty Explicit FFI Sidecar Surface (=183 -> 48=, =-135=, Cumulative =-90.4%=)*:
+   - =csrc/ffi-gpu-device.ss=: 27 explicit FFI bindings (blind GPU device, UMA
+     buffers, zero-copy GGUF store, dynamic PSOs, 256B dispatch tape).
+   - =csrc/ffi-engine.ss=: 11 explicit FFI bindings (stateless =csrc/tokenizers/= BPE).
+   - =csrc/ffi-shm.ss=: 9 explicit FFI bindings (POSIX/Darwin mmap/shm/sysctl/QoS).
+   - =csrc/ffi-platform.ss=: 1 explicit FFI binding (process RSS bytes).
+   - Total: *48* explicit FFI bindings across 7 allowlisted =csrc/*.ss= files.
+
+4. *Positive-Allowlist Boundary v5*:
+   - Updated =runtime/emmu-kv/actuator-boundary.json= and
+     =dev/check-actuator-boundary.ss= to Positive-Allowlist Boundary v5:
+     =allowed-csrc-core = []= (0 files), =metal-dir-max-files = 4=,
+     =max-explicit-ffi-bindings = 48=, =allowed-csrc-ss = 7=,
+     =allowed-csrc-include = 6=, and strictly 0 =csrc/ffi= imports in both
+     =std/= and =runtime/emmu-kv/=.
+
+* Consequences
+
+- Native substrate library =libkontinuum_substrate.dylib= compiles strictly
+  from 3 C tokenizer files (=csrc/tokenizers/*.c=) and 2 blind Objective-C
+  Metal actuator files (=metal_device_actuator.m=, =metal_gguf_store.m=) with
+  zero warnings and =OTOOL_SSL = 0=.
+- Every ML data structure, format codec, execution scheduler, and Metal 0-ULP
+  verification loop is now pure Gerbil/Gambit Scheme reusing =std/= and POO
+  contracts, eliminating C/H/ObjC sidecar drift permanently.
+
+* Formal & Empirical Verification
+
+- *SysML v2*: =dev/sysml/compiler/structural-context/wave-twelve-zero-c-core-protocols.sysml=
+  (=sysml -validate -strict=, =Audit() = true=).
+- *Quint*: =dev/proofs/quint/wave-twelve-zero-c-core/wave_twelve_zero_c_core.qnt=
+  (Rust backend, 50,000 samples x 60 steps, =--invariant=invAll=).
+- *Lean 4*: =dev/proofs/lean/WaveTwelveZeroCCoreSafety.lean=
+  (24 theorems, =lean -DwarningAsError=true=, 0 sorry/axiom/admit/private/digits).
+- *Live Hardware & Integration Suites (=--no-cache=)*: Positive-Allowlist
+  Boundary v5 gate, 7/7 live Apple Silicon Metal 0-ULP GPU qualification checks
+  (=rmsnorm_f32=, =gemm_q4_0=, =flash_gqa_s8_merge=, weight-mutation fault
+  latch), and 25 live =gxtest --no-cache= suites passing cleanly.

@@ -1,0 +1,74 @@
+#+TITLE: ADR-0190: Wave-9 Ascent-Calibrated Zero-FFI Lineage Pool, Complete Superwave FFI Excision (-47 FFI to 455), Zero-fan-out Production Filenames & Std.Ops SSOT
+#+AUTHOR: tao3k / Kontinuum Architecture
+#+DATE: 2026-12-08
+#+PROPERTY: ID kont-adr-0190
+#+PROPERTY: STATUS Accepted
+
+* Context
+Following Wave-8 (=ADR-0187=, pushed =90312a14=, =539= explicit FFI), three remaining
+structural tensions constrained our pure Gerbil Scheme + Actor + Ascent mental model:
+1. *Opaque C Lineage Pool & Speculative Proposers (=csrc/core/lineage_pool.c=, 789L)*:
+   Ten =c-kont-lineage-pool-*= and two =c-kont-spec-propose-*= FFI bindings trapped pure
+   CPU bigram/n-gram token drafting inside an opaque C struct, blocking relational
+   integration with Gerbil-Ascent (=parent_edge=, =ancestor=, transitive =invalidated=
+   quarantine) and maintaining 789 lines of custom C11 seqlock/pthread boilerplate.
+2. *Redundant =ffi-superwave= Module & Non-Hardware / Duplicate FFI*:
+   =csrc/ffi-superwave.ss= (4 FFI), duplicate tokenizer shims (=c-kont-mg-tok-*= /
+   =c-kont-mg-utf8-flush=), duplicate multi-row quantizers (=c-kont-dtype-{quant,dequant}-rows-f32=),
+   3-line integer prefix arithmetic (=c-kont-model-prefix-*=), dead orphan C files
+   (=epoch_ledger.c= 138L, =lineage_cluster.c= 155L), dead dynamic C plugin / CUDA stubs
+   (=c-kont-provider-*=), and zero-prod legacy getters kept the explicit FFI surface
+   above 500 (=539=).
+3. *Redundant =fanout-= Production Naming & Scattered Hash Duplicates*:
+   With Actor-Fanout natively integrated into Gerbil's thread & Actor runtime, keeping a
+   separate =server/fanout-plane/= directory and =fanout-*.ss= / =idwr-fanout-amb.ss= filenames
+   polluted the unified Actor mental model. Likewise, duplicate local FNV-64 / SplitMix64
+   implementations remained scattered across =runtime/= and =server/=.
+
+* Decision
+1. *Ascent-Calibrated Zero-FFI =LineagePoolDrafter.= (=std/algorithms/lineage-pool.ss=, =-12= FFI)*:
+   - Physically delete =csrc/core/lineage_pool.c= (789L), =csrc/include/kont_spec_ngram_neon.h=,
+     and strip =kont_spec_propose_{ngram,tree_branches}= from =csrc/core/spec_frontier.c=.
+   - Mount =+lineage-pool= under =Std.Algorithms= (=init.ss=) with unboxed =s32vector=
+     rings & bigram hash chains, Gerbil native mutex concurrency, strict =key=0= and
+     cross-tenant isolation, separator =-1= boundaries, AND first-class Ascent Datalog
+     lineage-graph hooks (=lineage-pool-link-parent!= with cycle rejection,
+     =lineage-pool-quarantine!= with transitive ancestor invalidation,
+     =lineage-pool-ancestors=, and =lineage-pool-ascent-facts= exporting =parent_edge=,
+     =lineage_slot=, and =invalidated= EDB tuples).
+2. *Complete =csrc/ffi-superwave.ss= & Redundant FFI Excision (=-35= Additional FFI, Total =-47= -> =492=)*:
+   - Physically delete =csrc/ffi-superwave.ss= (-4 FFI), =runtime/emmu/superwave-unify.ss=
+     + =runtime/emmu/features/superwave-unify/=, =csrc/core/epoch_ledger.c= (138L),
+     =csrc/core/lineage_cluster.c= (155L), 4 obsolete CBMC harnesses, and 4 obsolete
+     benchmarks/tests; strip =csrc/core/substrate_superwave_ops.c= (183L -> 73L) down to
+     only the 3 live Mach VM memory-headroom probes called by Metal VPT/pyramid bridges.
+   - Replace =c-kont-dtype-{quant-mxfp4,dequant}-rows-f32= (-2 FFI) with zero-FFI
+     multi-row dispatch directly inside =QuantCodecEngine.= (=std/algorithms/quant-codecs.ss=).
+   - Replace =c-kont-mg-tok-*= / =c-kont-mg-utf8-flush= (-5 FFI) with canonical
+     =c-kont-tok-*= + pure Scheme UTF-8 streaming flush in =models/mtl-graph/dsl.ss=.
+   - Replace =c-kont-model-prefix-{align-pos,keep-blocks,publish-tokens}= (-3 FFI) with
+     exact pure Scheme integer arithmetic in =server/scheduler-plane/serve-types.ss=.
+   - Excise =c-kont-substrate-host-total-ram-bytes= (-1 FFI), =c-kont-provider-*= &
+     =c-kont-linear-cuda-cublaslt-register-dynamic= (-5 FFI), =c-kont-model-spec-*= (-3 FFI),
+     and 12 zero-prod / superseded engine, arena, DFA, and sampler FFI (-12 FFI).
+3. *Zero-=fanout= Production Filename Convergence & =Std.Ops= SSOT Deduplication*:
+   - Rename =server/fanout-plane/= -> =server/compute-plane/= (=worker-executor.ss=,
+     =worker-pool.ss=, =batch-prep.ss=, =batch-prep-core.ss=, =batch-prep-lanes.ss=,
+     =quant-dispatch.ss=, =spec-verify.ss=, =spec-verify-lanes.ss=) and
+     =server/actor-protocol/idwr-fanout-amb.ss= -> =server/actor-protocol/idwr-actor-amb.ss=
+     across all 108 importers (=PROD_FANOUT_FILENAMES=0=).
+   - Consolidate duplicate FNV-64 / SplitMix64 helpers across 7 =runtime/= and =server/=
+     modules onto =std/ops/hash-ops.ss= (=HashOps.=).
+   - Enforce clean positive structural plane boundaries in =dev/check-actuator-boundary.ss=
+     Rule 4 (=std/= zero =csrc/ffi*= imports; production Scheme planes zero =fanout= filenames),
+     without legacy dead-symbol blacklists.
+
+* Verification
+- *Lean 4*: =dev/proofs/lean/AscentLineageAndSubFiveHundredFfiSafety.lean=
+  (zero imports, =-DwarningAsError=true=, zero axioms).
+- *SysML v2 (#61st)*: =dev/sysml/compiler/structural-context/ascent-lineage-and-sub-five-hundred-ffi-protocols.sysml=
+  (=sysml -validate -strict=, 0 errors, =Audit() = true=).
+- *Native Substrate & Actor-Fanout M2 Pro (=:p8=)*:
+  =EXACT_CKONT_FFI_TOTAL=455= (post-rebase with ADR-0188, cumulative =-564= explicit from =1,019=, >-55.3%),
+  =EXCISED_DYLIB_SYMBOLS=0=, =OTOOL_CRYPTO_SSL_HITS=0=, =PROD_FANOUT_FILENAMES=0=,
+  =UNRESOLVED_EXCISED_HITS=0=, all affected =--no-cache= Actor-Fanout test suites =HARNESS-OK=.

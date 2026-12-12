@@ -5,8 +5,7 @@
 ;;; Pure functional kernel for Kontinuum's unified Scheme Tile Pipeline
 ;;; (Gerbil v0.19 typed MOP + POO Flow / Yuanxu functional kernel style).
 
-(import "./types.ss"
-        :tao3k/kontinuum/csrc/ffi)
+(import "./types.ss")
 (export device->code
         effect->code
         task-rows-of

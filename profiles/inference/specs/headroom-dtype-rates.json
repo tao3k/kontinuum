@@ -1,0 +1,18 @@
+{
+  "fallback-bytes-per-k": 1000,
+  "rates": [
+    { "dtype": "f32",      "bytes-per-k": 4000 },
+    { "dtype": "f16",      "bytes-per-k": 2000 },
+    { "dtype": "bf16",     "bytes-per-k": 2000 },
+    { "dtype": "q8_0",     "bytes-per-k": 1063 },
+    { "dtype": "fp8_e4m3", "bytes-per-k": 1063 },
+    { "dtype": "fp8",      "bytes-per-k": 1063 },
+    { "dtype": "q6_k",     "bytes-per-k": 820 },
+    { "dtype": "q4_k_m",   "bytes-per-k": 580 },
+    { "dtype": "q4_0",     "bytes-per-k": 563 },
+    { "dtype": "mxfp4",    "bytes-per-k": 563 },
+    { "dtype": "q2_k",     "bytes-per-k": 320 },
+    { "dtype": "q2t",      "bytes-per-k": 320 },
+    { "dtype": "ptq1_0",   "bytes-per-k": 160 }
+  ]
+}

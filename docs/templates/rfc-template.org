@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: RFC-NNNN: <Capability Proposal Title>
+#+PROPERTY: ARTIFACT_CLASS template
+#+OPTIONS: toc:3
+
+* RFC-NNNN: <Capability Proposal Title> :template:rfc:sdd:
+:PROPERTIES:
+:ID: kont-template-rfc
+:ARTIFACT_KIND: template
+:SDD_KIND: capability
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+Copy this template into =docs/rfcs/<slug>.org=, change =:ARTIFACT_KIND: rfc=,
+=:ID: kont-rfc-NNNN=, add =:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1=, and validate
+with =just verify-docs=.
+
+** Motivation
+
+Describe the systemic capability gap and why incremental patches are insufficient.
+
+** Architecture & Interfaces
+
+Specify the cross-layer interfaces, POO contracts, and failure/rollback semantics.
+
+** Requirements & Scenarios
+
+*** Requirement: <Behavior-Facing Capability>
+:PROPERTIES:
+:ID: kont-template-rfc-req-1
+:REQ_ID: REQ-RFC-NNNN-1
+:END:
+
+The system SHALL provide <observable capability>.
+
+**** Scenario: <Primary / Fault Scenario>
+- WHEN <system event or fault occurs>
+- THEN <exact fail-closed or recovery behavior>.
+
+** Verification & Evidence
+
+- System model: [[file:../../project.sysml][SysML v2 System Model]]
+- Contract gate: [[file:../contracts/rfc-contract.org][RFC Org-SDD Contract]]

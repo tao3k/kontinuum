@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0219: Unified Epistemic Execution Backbone, Lock-Free Plane-A Seqlock Arena & Ten-Engine Still-Slab Silicon Closure
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* Status
+Accepted (Formally Verified via Lean 4 / Quint Rust 100k / Strict SysML v2 + Actor-Fanout PBT + Apple Silicon Metal E2E).
+
+* Context
+Following the convergence of the `DELC-GraphKV` epistemic lattice session and the eight-engine
+frontier governance coordinator, two structural gaps remained in the live execution backbone:
+1. `runtime/emmu-kv/epistemic-arena.ss` executed Plane-A P-core reads and 128-bit ghost-resonance
+   scans under the global Plane-B mutex with per-call closure allocations over movable vectors,
+   and lacked an atomic slot eviction primitive (`emmu-evict-slot-native!`).
+2. The two newly verified cold-novelty still-slab engines (`std/algorithms/margin-certified-depth-exit.ss`
+   and `std/algorithms/single-node-lowmem-energy-engine.ss`) had zero live callers in `Server`,
+   and no unified causal-epoch fence coupled `DELC-GraphKV` surgical `dead_override` supersessions
+   to fused silicon tile routing, depth-adaptive early exit, or keyless residual transport.
+
+* Decision
+1. *Lock-Free Plane-A Seqlock & Atomic Eviction*: Upgrade `runtime/emmu-kv/epistemic-arena.ss`
+   with `##still-copy` Plane-A arrays, per-slot SRFI-230 `atomic-fxbox` seqlocks, atomic `closed-b`
+   exact-once teardown, zero-closure `unwind-protect` E-core locking, truly lock-free
+   `emmu-pcore-read-native` and `emmu-ghost-scan-native`, and `emmu-evict-slot-native!`.
+2. *Unified Ten-Engine Scientific Backbone (`Server.epistemic-plane`)*: Introduce
+   `server/epistemic-plane/epistemic-execution-backbone.ss` (pure scientific namespace, zero
+   C/FFI, zero `Any`, `<= 800` LOC) unifying all ten verified still-slab engines (`8` frontier +
+   `mcde-store` + `lowmem-energy-store`) with `DELC-GraphKV` turn projection, quadruple-epoch
+   `(graphEpoch, rewindEpoch, godelianEpoch, dredEpoch)` silicon/residual fencing, tracked
+   CLOS-MOP (`EpistemicExecutionBackboneEngine.`), and composable `Std.Pipelines` stages
+   (`EpistemicBackbonePipeline.`).
+3. *Live Serving Integration*: Attach a per-runtime `epistemic-execution-backbone` inside
+   `server/http-plane/decision-head-adapter.ss` so live Apple Silicon Metal HTTP/SSE turns
+   record 0-GPU symbolic closures, couple DRed supersessions to backbone epoch fences, and
+   publish `epistemic_backbone` telemetry on `/v1/chat/completions`, `/health`, and `/metrics`.
+
+* Formal Verification Trinity
+- *Lean 4*: =dev/proofs/lean/EpistemicExecutionBackboneSafety.lean=
+  (=lean -DwarningAsError=true=, 17 standalone theorems, zero dependencies).
+- *Quint*: =dev/proofs/quint/epistemic_execution_backbone_spec.qnt=
+  (=quint test= + Rust =100,000 x 60= =--invariant=invAll=, 0 violations).
+- *SysML v2*: =dev/sysml/compiler/structural-context/epistemic-execution-backbone.sysml=
+  (=sysml -validate -strict=, 0 errors, =REQ-EEB-1..6=).
+
+* Consequences
+- P-core Plane-A reads and 128-bit ghost scans run lock-free with zero mutex contention against
+  E-core Plane-B mutations and zero torn reads under Actor-Fanout `-:p4`.
+- All ten verified still-slab engines participate live in `Server.epistemic-plane` and live
+  Apple Silicon Metal serving with strict quadruple-epoch fencing and exact-once atomic shutdown.
+- All monotonic repository invariants (`EXPLICIT_FFI <= 13`, `METAL_FILES <= 1`, `CSRC_DOT_C = 0`,
+  `STD_ANY = 0`, `OVER_800 = 0`) are preserved.

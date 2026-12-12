@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Tiered Mixed-Precision VPT Strata (On-GPU Q4_K->Q2_EMMU Cold-Tail Requantizer) & Open N-Bank Disjoint Async Overlapped Mega-Wave Ring (4.05x GPU / -39.3% Model RAM)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Tiered Mixed-Precision VPT Strata & Open N-Bank Disjoint Async Overlapped Mega-Wave Ring :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-tiered-vpt-ring
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-megawave-pyramid-radix][O(B) Linear-Time Half-Core Radix-Histogram Mega-Wave Pyramidal Compaction & Register-Hoisted Multi-Tile Execution]]
+:SYSML_PACKAGE: KontinuumEmmuTieredVptRing
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-megawave-pyramid-radix][REQ-EMMU-68..69]], this specification compounds two orthogonal levers—per-expert mixed-precision memory compression and inter-wave GPU overlap—to simultaneously slash model RAM by nearly 40% and push Pyramidal Mega-Wave throughput past 4x over the baseline =4 x B=1024= regime:
+
+1. *=REQ-EMMU-70= (Tiered Mixed-Precision VPT Strata & On-GPU Live Cold-Tail =Q4_K -> Q2_EMMU= Requantizer)*:
+   - *Neutral C11 Contract* ([[file:../../csrc/include/kont_emmu_tiered_vpt_ring.h][kont_emmu_tiered_vpt_ring.h]]) & *Metal 3 Live Requantizer* ([[file:../../csrc/backends/metal/metal_vpt_msl_requant_q2.h][metal_vpt_msl_requant_q2.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_tiered_ring.h][metal_vpt_moe_tiered_ring.h]]):
+     In Zipfian MoE workloads, cold tail experts represent ~90% of DRAM weight bytes while serving only ~20-30% of tokens. =kont_msl_vpt_requant_q4k_to_q2_emmu= live-requantizes cold tail experts on GPU (0 B SRAM, 0 offline tools) from =Q4_K= (=144 B / 256w=) into compact symmetric 2-bit Lloyd-Max =Q2_EMMU= (=10 B / 32w=, ={-3, -1, +1, +3} * d=, 100% bit-compatible with =sw8_u4_to_q2h=), cutting cold-tail DRAM by =1.80x= while keeping all SLC-pinned hot core experts and all Audit-Exact runs strictly at full =Q4_K=.
+
+2. *=REQ-EMMU-71= (Open N-Bank Disjoint Async Overlapped Mega-Wave Ring Pipeline)*:
+   - *Open Parameterized N-Bank Scratch Ring* ([[file:../../csrc/backends/metal/metal_vpt_moe_internal.h][metal_vpt_moe_internal.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_tiered_ring.h][metal_vpt_moe_tiered_ring.h]]):
+     Generalizes async GPU scratch storage to an open =N in [2..4]= bank ring (=kont_metal_vpt_execute_megawave_ring=). Consecutive Pyramidal Mega-Waves dispatch into strictly disjoint slots (=epoch % n_banks=) with =in_flight < n_banks=, overlapping wave =w+1= shallow AMX work with wave =w= coalescer/compactor/deep tail barriers. Live OS pressure (=os_pressure_level >= 2=) or insufficient headroom automatically degrades =max_inflight -> 1= (synchronous single-bank smoothness).
+   - *Plane-2 Dedicated POO Submodule & Apple8 Semantic Profile* ([[file:../../runtime/oopp-prefill/tiered-vpt-ring.ss][tiered-vpt-ring.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     =TieredVptPrecisionPolicy.=, =MegawaveDisjointRingPolicy.=, and =plan-tiered-vpt-ring-execution= select =ring-banks= (defaulting to =2= on 24 MiB SLC M2 Pro while permitting =3..4= on larger SLC platforms), registered as =vpt-tiered-mixed-precision-ring= (=13= semantic families, =57= Apple8 specs).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 13.71 GiB=, =plvl = 0=) across 6 consecutive Pyramidal Mega-Waves (=24,576= tokens, 16L x 128E, =116/128= active experts):
+
+| Configuration (per 4,096-token Pyramidal Mega-Wave, 16L) | Model Slice RAM | Wall / 4,096 tok (ms) | Slice Throughput (tok/s) | Speedup vs 4x B=1024 | Verified Invariants |
+|---|---|---|---|---|---|
+| Baseline =4 x B=1024= (=WS128=, All-=Q4_K=) | `442.50 MiB` | `100.962` | `40,570` | `1.00x` | Reference |
+| All-=Q4_K= Pyramidal Mega-Wave (Sync) | `442.50 MiB` | `33.776` | `121,270` | `2.99x` | `0` NaNs |
+| All-=Q4_K= Pyramidal Mega-Wave (Open Ring, `N=2`) | `442.50 MiB` | `27.337` | `149,834` | `3.69x` | `0` NaNs |
+| *Mixed Hot-=Q4_K= / Cold-=Q2_EMMU= Pyramidal (Open Ring, `N=2`)* | *`268.50 MiB` (`-39.3%`)* | *`24.905`* | *`164,467`* | *`4.05x`* | On-GPU requant `0.0190 ms` (`cos=0.952997`), `0` NaNs |
+| Mixed Hot-=Q4_K= / Cold-=Q2_EMMU= (Open Ring, `N=3`, SLC-bound) | `268.50 MiB` | `39.167` | `104,578` | `2.58x` | Validates `default-ring-banks=2` for 24 MiB SLC |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Tiered Mixed-Precision VPT Strata & On-GPU Live Requantization
+:PROPERTIES:
+:ID: kont-req-emmu-70
+:SYSML_REQ: REQ-EMMU-70
+:REQ_MODALITY: MUST
+:END:
+
+Tiered mixed-precision VPT execution MUST retain full hot-core precision (=Q4_K=)
+on all SLC-pinned hot experts and on all experts under Audit-Exact mode
+(=audit_exact != 0=), MUST bound the symmetric 2-bit Lloyd-Max quantizer output
+monotonically in ={0, 1, 2, 3}=, and MUST strictly reduce or maintain per-layer
+weight footprint (=mixed_blk32_bytes <= full_blk32_bytes=).
+
+**** Scenario: 19-Microsecond On-GPU Requantization & -39.3% Model Slice RAM
+- *Given* a 16-layer, 128-expert =Q4_K= model slice (=442.50 MiB=) with 12 SLC-pinned hot experts.
+- *When* =kont_metal_vpt_requant_q4k_to_q2_emmu= converts cold-tail matrices on GPU to =Q2_EMMU=.
+- *Then* each =256 x 512= matrix compacts =1.80x= (=73,728 B -> 40,960 B=) in =0.0190 ms= with weight reconstruction =cos = 0.952997=, reducing total slice RAM by =39.3%= (=442.50 -> 268.50 MiB=) with =0= NaNs.
+
+*** Requirement: Open N-Bank Disjoint Async Overlapped Mega-Wave Ring
+:PROPERTIES:
+:ID: kont-req-emmu-71
+:SYSML_REQ: REQ-EMMU-71
+:REQ_MODALITY: MUST
+:END:
+
+The Mega-Wave async ring executor MUST support an open parameterized bank count
+(=2 <= n_banks <= 4=), MUST enforce strict slot disjointness for all in-flight
+waves (=in_flight < n_banks= implies distinct =epoch % n_banks= slots), and MUST
+degrade to synchronous single-bank execution (=max_inflight = 1=) whenever live OS
+memory pressure is elevated (=os_pressure_level >= 2=) or total ring workspace
+exceeds available headroom (=n_banks * per_bank_ws_mib > live_avail_mib - min_headroom_mib=).
+
+**** Scenario: 4.05x Overlapped Mixed-Precision Throughput & 4-Layer Gate-1 Proof Closure
+- *Given* 6 consecutive Pyramidal Mega-Waves (=24,576= tokens) on Apple M2 Pro plus SysML v2, Lean 4, Quint, and CBMC formal models.
+- *When* =kont_metal_vpt_execute_megawave_ring= runs with =n_banks = 2= and all 4 Gate-1 verifiers execute.
+- *Then* per-4,096-token wall time reaches =24.905 ms= (=164,467 tok/s=, =4.05x= vs =4 x B=1024=) with =0= NaNs, SysML returns =Audit() = true=, Lean 4 proves =12/12= theorems, Quint checks =100,000 x 103= traces with =0= violations, and CBMC kills =12/12= red-team mutants (=rc = 10=).
+
+** 3. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-tiered-vpt-ring.sysml][epistemic-mmu-tiered-vpt-ring.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuTieredVptRingSafety.lean][EmmuTieredVptRingSafety.lean]] (=12/12= theorems, =-DwarningAsError=true=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-tiered-vpt-ring/epistemic_mmu_tiered_vpt_ring.qnt][epistemic_mmu_tiered_vpt_ring.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-tiered-vpt-ring-c11/harness.c][harness.c]] (Baseline PASS + =12/12= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-tiered-mixed-precision-ring=, =13= semantic families, =57= Apple8 specs)

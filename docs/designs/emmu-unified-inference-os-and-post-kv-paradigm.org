@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Theoretical Specification: De-KV-ified EMMU Unified Inference OS & Six-Dimension Mainstream Challenge
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Theoretical Specification: De-KV-ified EMMU Unified Inference OS :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-emmu-unified-inference-os
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0098][ADR-0098 De-KV-ified EMMU Unified Inference OS]]
+:SYSML_PACKAGE: KontinuumEmmuUnifiedInferenceOs
+:END:
+
+** 1. Architecture, Ontology & Six-Dimension Benchmark Decomposition
+
+This specification provides the complete mathematical model comparing
+Kontinuum's *Epistemic Inference OS* (=ADR-0081= EMMU + =ADR-0097= OOPP/Attention
++ =ADR-0074= Open-Cadence Evolution) against static-tensor batch schedulers
+(vLLM V1 / =vllm-metal= and SGLang v0.5+) across all six architectural axes:
+
+| Dimension | vLLM (V1) / SGLang (v0.5+) Assumption | Kontinuum De-KV-ified EMMU Inversion | Machine-Checked Proof |
+| :--- | :--- | :--- | :--- |
+| 1. Control plane & dispatch | Host-driven Python/Rust double-buffering + fragmented static graphs | 1-CB 40L/30L zero-glue native dispatch -> persistent Seqlock bytecode VM | =ADR-0097= Thm 12 |
+| 2. Memory lifecycle & co-residency | 90%–92% greedy static allocator silos; 1 model/process | Unified 6-payload EMMU address space; 0.06% dirty RSS dual-model co-residency | =ADR-0098= Thm 1 |
+| 3. Quantization granularity | Layer-uniform static tensors per launch | Per-expert per-tensor intra-wave mixed strata (=Q4_0 + Q2_0_EMMU= + phase =mmap=) | =ADR-0097= Thm 2 |
+| 4. Dynamic KV & hybrid GDN | 1D prefix hash / LRU Radix tree; GDN =align mode= breaks spec-decode | Split-Merkle causal lattice + sparse slow-head Scope-Header + fast spectral replay | =ADR-0098= Thms 2–3 |
+| 5. Distributed & non-UMA scale | DeepEP (EP64) synchronous All-to-All + static raw-FP16 PD transfer | 4-tier topology-agnostic VPT + =ExFold= remote drop + 5x–19x PD capsule collapse | =ADR-0098= Thms 4–6 |
+| 6. Day-0 models & RLVR ecosystem | Python glue + 3 duplicated processes for Actor/Ref/Judge RLVR | Fixed model-blind basis (=c_lines == 0=) + COW single-address-space RLVR | =ADR-0098= Thms 7–8 |
+
+** 2. Formal Algebra of the Six-Payload EMMU Space
+
+Let the active emergent physical RAM budget be $B = M_{\text{usable}} - M_{\text{floor}}$.
+Every resident page belongs to exactly one payload class:
+$$P \in \{\text{attn\_kv},\ \text{gdn\_state},\ \text{expert\_weight},\ \text{symbolic\_fact},\ \text{lora\_delta},\ \text{continuation\_cap}\}$$
+satisfying the global conservation law:
+$$m_{\text{kv}} + m_{\text{gdn}} + m_{\text{exp}} + m_{\text{sym}} + m_{\text{lora}} + m_{\text{cap}} \le B$$
+
+1. *Cross-Payload Zero-Silo Reallocation*: If Attention head-role splitting
+   (=ATTN-3=) or pyramidal halting (=OOPP-1=) reduces $m_{\text{kv}}$ by
+   $\delta \le m_{\text{kv}}$, then transferring $\delta$ directly into
+   $m_{\text{exp}}$ (or $m_{\text{gdn}}$ / co-resident Judge model) leaves the
+   total sum *identically conserved* without allocator fragmentation or process
+   restart.
+2. *Attention-as-EMMU-Transaction*: Attention reads exclusively from 64 B
+   Plane-A Seqlock slots (=kont_emmu_read_slot_t=, inline 2-bit DRed filter,
+   =672.13 M reads/s= on M2 Pro). It *never* mutates Plane A during a forward
+   query. Its register epilogue (=ATTN-4=) posts normalized =region_mass= into
+   the 128 B-disjoint Plane-B Shadow-Pricing ledger, unifying Attention
+   salience with EMMU eviction pricing and JTMS support pruning.
+
+** 3. Formal Refutations of Mainstream Framework Bottlenecks
+
+*** 3.1 Refutation of 1D Prefix-Hash / Flat RadixAttention (=Dim 4=)
+Consider a sequence of $N$ tokens partitioned into independent semantic CST
+modules where a leaf implementation body of length $d$ at offset $k \ll N$ is
+edited without altering its interface signature (=H_spine= invariant).
+- Any 1D prefix-hash cache (vLLM Hash-Block / SGLang RadixAttention) matches
+  only prefix $[0, k)$ and *must recompute* all $N - k$ suffix tokens.
+- EMMU Split-Merkle preserves =H_spine= and untouched sibling subtrees,
+  recomputing strictly $d$ tokens (validated in =ADR-0081=: =8,960= vs
+  =355,776= tokens = =39.71x= reduction, =97.48%= eliminated).
+
+*** 3.2 Hybrid GDN + Speculative Tree Rollback (=Dim 4=)
+For a hybrid stack with $H_{\text{gdn}} = H_{\text{fast}} + H_{\text{slow}}$
+heads per GDN layer (where empirically $H_{\text{slow}} \approx 0.18\text{–}0.26 \cdot H_{\text{gdn}}$):
+- Full-layer SSM checkpointing stores $H_{\text{gdn}} \cdot S$ bytes per fork.
+- EMMU stores *only* $H_{\text{slow}} \cdot S + C_{\text{conv1d}}$ bytes per
+  Scope-Header (plus $O(1)$ =attn_kv= epoch cursor); fast heads self-heal via
+  per-head spectral suffix replay with zero snapshot storage. On rejecting
+  speculative tokens $[a..W)$, state rolls back algebraically with *0 drift*.
+
+*** 3.3 Discrete-VRAM Non-UMA Topology-Agnostic VPT (=Dim 5=)
+Define monotone physical access costs across 4 open stratum tiers:
+$$c(\text{LocalHBM}) \le c(\text{NVLink/UMA}) \le c(\text{HostDRAM/GDS}) \le c(\text{RDMA})$$
+- *EP64 All-to-All Traffic Reduction*: Out of $R_{\text{remote}}$ cold expert
+  routes normally shipped synchronously by DeepEP, let $F_{\text{fold}}$ be
+  admitted by =ExFold= (0 network bytes) and $P_{\text{hit}}$ be prefetched
+  asynchronously by 2nd-order Markov lookahead (0 synchronous stall bytes).
+  Then:
+  $$R_{\text{emmu\_sync}} = R_{\text{remote}} - F_{\text{fold}} - P_{\text{hit}} \le R_{\text{remote}}$$
+- *Cross-Node PD Capsule Collapse*: Compared to static raw-FP16 KV transfer
+  $H_{\text{kv}} \cdot N \cdot L_{\text{attn}}$, EMMU transfers
+  $H_{\text{ret}} \cdot N_{\text{surv}} \cdot L_{\text{attn}}$ (=attn_kv=) plus
+  sparse slow =gdn_state= heads — reducing cross-node bandwidth by 5x–19x.
+
+*** 3.4 Zero-C Onboarding & Single-Address-Space RLVR (=Dim 6=)
+- When a new model's operator alphabet satisfies $\text{Ops}(M) \subseteq \text{BasisOps}$,
+  Plane-3 changes are identically *0 lines* of C/Metal/CUDA; the model binds as
+  a pure =:clan/poo/object= C4 Profile lowered to =Plan Bytecode=.
+- For async RLVR serving *Actor + Reference + Judge*, multi-process isolation
+  consumes $2 M_{\text{base}} + M_{\text{judge}}$ weight bytes; EMMU COW-shares
+  $M_{\text{base}}$ read-only across Actor and Reference separated only by
+  $M_{\text{lora}} \ll M_{\text{base}}$, saving $M_{\text{base}} - M_{\text{lora}}$
+  bytes (~45%–49% total VRAM).
+
+** 4. Failure Modes, Adversarial Red-Team Analysis & The Four Red-Lines
+
+| Red-Team Attack / Failure Mode | Brutal Vulnerability Exposed | Blue-Team Invariant & Acceptance Red-Line |
+| :--- | :--- | :--- |
+| *Jagged-Batch Illusion* (=Dim 4=) | Neat =B=32/64= benchmarks hide dynamic 128–96K + GDN + spec-decode crashes | *Red-Line 1*: Hybrid GDN + non-prefix edits + multi-branch spec-decode simultaneously 0-ULP |
+| *Apple UMA Crutch* (=Dim 5=) | =mmap= dirty RSS =0.06%= relies on UMA; PCIe copy wall kills naive porting | *Red-Line 2*: Explicit 4-tier non-UMA cost model + discrete-VRAM VPT DMA benchmark |
+| *Hand-Coded C Creep* (=Dim 6=) | Writing 1,000L custom C/Metal per new model destroys Day-0 ecosystem velocity | *Red-Line 3*: Mandatory =c_lines_added == 0= gate for any in-basis model onboarding / LoRA |
+| *Paper-Only Formalism / Bloat* | Proving abstract lemmas while adding =< 15%= micro-optimizations or regressions | *Red-Line 4*: =ADR-0081= Amdahl =>= 15%= + sticky quarantine (=rollbacks > 2=) + unilateral degradation |
+| *Cross-Payload Starvation* | Unbounded =attn_kv= growth starves =expert_weight= or =gdn_state= under long bursts | Per-payload emergent floor pins + Plane-B shadow-pricing arbitrage inside single conserved budget |
+
+*** Requirement: Six-Payload Zero-Silo Budget Conservation
+:PROPERTIES:
+:ID: kont-design-eos-req-fungible
+:SYSML_REQ: REQ-EOS-1
+:REQ_MODALITY: MUST
+:END:
+
+EMMU SHALL account for =attn_kv=, =gdn_state=, =expert_weight=, =symbolic_fact=,
+=lora_delta=, and =continuation_cap= inside one conserved physical budget.
+
+**** Scenario: Cross-Payload Transfer Preserves Total Footprint Exactly
+- WHEN =attn_kv= yields =delta= bytes to =expert_weight=
+- THEN total resident bytes remain identically conserved and =<= budgetBytes=.
+
+*** Requirement: Four Red-Lines Conjunctive Promotion Gate
+:PROPERTIES:
+:ID: kont-design-eos-req-redlines
+:SYSML_REQ: REQ-REDLINE-4
+:REQ_MODALITY: SHALL
+:END:
+
+No paradigm shift SHALL be promoted unless all four red-lines pass together
+with =ADR-0081= Anti-Trap guarantees (=Amdahl >= 15%=, =rollbacks <= 2=).
+
+**** Scenario: Failing Any Single Red-Line Blocks Promotion
+- WHEN Red-Line 2 (non-UMA cost verification) is false even if Red-Lines 1, 3, and 4 pass
+- THEN the conjunctive promotion gate returns false (fail closed).
+
+** 5. Verification & Traceability Evidence Links
+
+- ADR: [[file:../adrs/adr-0098-emmu-unified-inference-os-and-post-kv-paradigm.org][ADR-0098]]
+- Parent Ontology: [[file:../adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081 (EMMU & De-KV-ification)]]
+- Companion Execution Spec: [[file:../adrs/adr-0097-oopp-pyramidal-prefill-and-epistemic-attention-execution.org][ADR-0097 (OOPP & Epistemic Attention)]]
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-unified-inference-os.sysml][emmu-unified-inference-os.sysml]]
+- Lean 4: [[file:../../dev/proofs/lean/EmmuUnifiedInferenceOsSafety.lean][EmmuUnifiedInferenceOsSafety.lean]]
+- Quint: [[file:../../dev/proofs/quint/emmu-unified-inference-os/emmu_unified_inference_os.qnt][emmu_unified_inference_os.qnt]]

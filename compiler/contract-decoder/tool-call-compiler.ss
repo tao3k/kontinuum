@@ -16,6 +16,7 @@
 ;;; conformance at every decode step with ZERO new `/v1/*` routes.
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
         "./dfa-compiler.ss")
 
 (export (struct-out tool-call-spec)
@@ -40,7 +41,7 @@
       (if (void? v) #f v))
     #f))
 
-(def (build-single-tool-call-schema (fname : :string) (params-schema : :t))
+(def (build-single-tool-call-schema (fname : :string) params-schema)
   (let* ((args-s (if (hash-table? params-schema)
                    params-schema
                    (hash ("type" "object"))))
@@ -173,29 +174,25 @@
         (make-tool-call-spec mode parallel? names forced dfa-rf prompt-block))))))
 
 (def (%find-substr (hay : :string) (needle : :string) (from : :fixnum))
+  ;; Pure zero-alloc `char=?` scanner (`ADR-0172`): immune to Gerbil `builtin.ssxi.ss:1465`
+  ;; `string-contains` `boolean::t` return-type DCE under `optimize: #t`.
   (let ((hl (string-length hay))
         (nl (string-length needle)))
-    (if (or (fx= nl 0) (fx> (fx+ from nl) hl))
+    (if (or (fx< from 0) (fx= nl 0) (fx> (fx+ from nl) hl))
       #f
       (let ((lim (fx- hl nl)))
         (let lp ((i from :- :fixnum))
           (cond
            ((fx> i lim) #f)
-           ((string=? (substring hay i (fx+ i nl)) needle) i)
+           ((let ck ((k 0 :- :fixnum))
+              (cond
+               ((fx>= k nl) #t)
+               ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+               (else #f)))
+            i)
            (else (lp (fx+ i 1)))))))))
 
-(def (%trim-ws (s : :string))
-  => :string
-  (let ((n (string-length s)))
-    (def (ws? c)
-      (or (char=? c #\space) (char=? c #\tab) (char=? c #\newline) (char=? c #\return)))
-    (let lp1 ((i 0 :- :fixnum))
-      (if (and (fx< i n) (ws? (string-ref s i)))
-        (lp1 (fx+ i 1))
-        (let lp2 ((j n :- :fixnum))
-          (if (and (fx> j i) (ws? (string-ref s (fx- j 1))))
-            (lp2 (fx- j 1))
-            (substring s i j)))))))
+(def (%trim-ws (s : :string)) => :string (str-trim s))
 
 (def (%extract-all-tagged-payloads (text : :string))
   (let ((open-tag "<tool_call>")

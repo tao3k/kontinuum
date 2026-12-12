@@ -1,0 +1,60 @@
+#+TITLE: ADR-0128: Byte-Budgeted UMA-Aware Subspace Head Bank, Cross-Island Route Seal, and Zero-Digit Yuanxu Modularity
+#+DATE: 2026-12-07
+#+STATUS: Proposed
+#+SCHEMA: kontinuum.sdd.adr.v1
+#+ADR_ID: ADR-0128
+#+SYSML_PACKAGE: KontinuumHeadBankBudgetGovernance
+#+QUINT_MODULE: head_bank_budget_governance
+#+LEAN_NAMESPACE: KontinuumHeadBankBudgetGovernance
+
+* Context
+Following ADR-0127 (resident exclusive-lease C11 Q6_K subspace head bank and zero-digit Yuanxu server modularization pushed at ~fc9a60c5~), post-rebase audit across upstream commits ~79e1ba99..758fd8d3~ (ADR-0115, ADR-0116, and REQ-IDWR-76..80) identified five concrete operational and security gaps:
+
+1. *Slot-count only eviction misses memory heterogeneity*: A resident C11 ~ADR-0113~ handle at ~vocab=65536, hidden=256~ consumes ~13.76 MiB~ of ~w_q6k~ plus mutable per-handle scratch buffers (~tail_buf~, ~q8_acts~, ~sparse_out~, ~ref_ids~, ~ref_scores~), whereas ~vocab=2048, hidden=256~ consumes ~0.42 MiB~. Slot count alone cannot prevent unified-memory overshoot on Apple Silicon UMA when vocabularies vary or host UMA headroom shrinks.
+2. *Cross-island route and tenant drift (~F12-ext2~ / ~F13-ext2~)*: Upstream ~REQ-IDWR-76..80~ introduced five new ~POST~ routes (~/v1/8d/emmu/wormhole-route~, ~/v1/8d/emmu/predictive-prefetch~, ~/v1/8d/emmu/universal-transfer~, ~/v1/mesh/emmu/cross-model-transfer~, and ~/v1/mesh/emmu/cluster-transfer~) plus a new ~/v1/mesh/~ prefix. All five match via substring ~http-str-find-sub~ (~F13-ext2~) and default missing ~tenant_domain~ to ~1001~ (or omit tenant check on ~predictive-prefetch~, ~F12-ext2~). In addition, ~GET /v1/8d/telemetry~ uses substring matching.
+3. *Query-string loss in live HTTP listener (~F17-new~)*: ~unified-http-listener.ss~ validated and split ~raw-target~ into ~(path, query)~, then forwarded only ~path~ to ~dispatch-unified-microkernel-serving-route~, silently dropping ~?tenant_domain=...~ on ~GET /v1/emmu/sessions/telemetry~.
+4. *Capability matrix alignment after upstream ~F7*~ closure*: Commit ~14ff8451~ closed ~F7*~ across ~runtime/emmu/{superwave-unify,tiered-pyramid-ring,vpt-megawave-live}.ss~ via explicit ~(:- ... :fixnum)~ annotations, allowing a clean unified fixnum capability summary covering ~ADR-0113..0116~ alongside live Mach UMA headroom probing.
+5. *Permanent regression guard for zero-digit Yuanxu server modularization*: All 11 ~server/<subpkg>/~ packages now hold 100% of server logic with zero `.ss` files at top-level ~server/*.ss~ (matching ~compiler/~, ~kernel/~, ~models/~, ~runtime/~, ~reasoning/~, ~scenarios/~, and ~dev/proofs/quint/~; removing the obsolete monolithic ~server/{build,interface,objects,types}.ss~) and zero ASCII digits in any ~server/**/*.ss~ filename. Without an executable contract test, future commits can silently re-introduce flat files or digit-polluted names.
+
+* Decision
+We introduce strictly zero-C, zero-digit-named Plane-2 policy and Plane-3 governance modules inside existing Yuanxu subpackages (~server/delta-strata/~), keeping ~csrc/*~, ~server/idwr-mesh/*~, ~server/delimited-control/*~, and ~docs/README.org~ untouched.
+
+** Requirements
+- *REQ-GOV-1 (Atomic Multi-Victim Byte-Budget & UMA Headroom Admission)*:
+  - Model total handle footprint as exact integer sum of ~w_q6k~ (~vocab * (hidden / 256) * 210~) plus per-handle mutable C11 scratch buffers (~max_reqs * hidden * 5 + max_reqs * max_cands * 12~).
+  - Clamp static byte cap ~static_max_bytes~ against live Mach UMA probe (~probe-live-uma-headroom~) via ~floor(max(0, uma_avail - min_reserve) * headroom_bps / 10000)~; on probe failure, clamp fail-closed to ~min(static_max_bytes, fallback_bytes)~.
+  - Under ~bank.mu~, reserve bytes directly on ~'opening~ slots so concurrent fan-out threads cannot race past ~effective_budget_bytes~. Evict the fewest oldest-~last_used_ms~ ~'idle~ slots (tie-break lowest slot index) needed to fit the incoming handle, returning all detached C11 handles to close strictly *outside* ~bank.mu~. Return HTTP ~503~ fail-closed when active+opening bytes leave insufficient budget or a single request exceeds ~effective_budget_bytes~.
+  - Provide active trim (~POST /v1/serving/head-bank/trim~) and live budget inspection (~GET /v1/serving/head-bank/budget~) endpoints to reclaim idle handles when UMA headroom tightens dynamically.
+- *REQ-GOV-2 (Complete Cross-Island Route Seal & Query Propagation)*:
+  - Expand ~serving-route-manifest~ to all 17 disjoint entries across 3 islands (7 microkernel, 5 EMMU covering ~ADR-0114..0116~, 5 IDWR covering ~REQ-IDWR-72..80~ including ~/v1/mesh/~).
+  - Enforce exact Island-3 allowlist across all 14 ~POST~ routes (12 ~/v1/8d/emmu/*~ + 2 ~/v1/mesh/emmu/*~), exact ~GET /v1/8d/telemetry~, exact ~GET /health~, exact ~GET /v1/models~, and exact ~POST /v1/chat/completions~; reject suffix smuggling and disallowed HTTP methods with HTTP ~404~.
+  - Enforce strict ~u32~ ~tenant_domain~ (~[1, 4294967295]~, HTTP ~403~ fail-closed, zero fallback to ~1001~) across both ~/v1/8d/emmu/*~ and ~/v1/mesh/emmu/*~ inside ~microkernel-serving.ss~.
+  - Preserve validated query strings in ~unified-http-listener.ss~ (~path?query~ when non-empty) while performing route allowlist checks strictly against clean ~path~.
+- *REQ-GOV-3 (Unified EMMU Fixnum Capability & UMA Matrix)*:
+  - Aggregate fixnum capability flags for ~ADR-0113..0116~ alongside live Mach UMA headroom availability in a pure JSON-serializable summary.
+- *REQ-GOV-4 (Zero-Digit Yuanxu Server Modularity Contract)*:
+  - Remove the dead legacy root descriptors ~server/{build,interface,objects,types}.ss~ and converge all server binaries into a *single* unified executable ~(exe: "kontinuum" bin: "kontinuum")~ declared in ~server/http-plane/build.ss~ (~server/http-plane/kontinuum.ss~, subcommands ~serve | gateway | mesh | desktop | help | version~; eliminating top-level ~bin/~ and retiring separate ~kontinuum-serve~ and duplicate ~delimited-control~ ~exe:~ slots). ~dev/build-fanout-serve.ss~ projects the sole ~exe:~ slot dynamically from ~(.get Server __std-make-spec)~.
+  - Enforce via pure policy predicates and an integration contract test that top-level ~server/*.ss~ contains *zero* `.ss` files of any kind, top-level ~bin/~ does not exist, every ~server/<subpkg>/~ contains all four Yuanxu descriptor files, zero ~server/**/*.ss~ filenames contain ASCII digits, zero stale flat ~:tao3k/kontinuum/server/<mod>~ imports remain, and every ~server/**/*.ss~ file is strictly under 800 lines.
+- *REQ-GOV-5 (Large-Vocab Apple Silicon Cold-vs-Warm Amortization)*:
+  - Benchmark isolated ~c-kont-e2e-head-open + project~ versus resident cache-hit ~project~ at ~vocab=32768~ and ~vocab=65536~ (~hidden=256~) on live Apple Silicon ARM64 I8MM hardware, verifying multi-victim eviction, 8-thread Actor-Fanout byte conservation, and ~leaked_handles == 0~.
+
+* Formal Verification Mapping
+- *SysML v2*: ~dev/sysml/compiler/structural-context/head-bank-budget-governance.sysml~ (~KontinuumHeadBankBudgetGovernance::Audit() = true~).
+- *Quint*: ~dev/proofs/quint/head-bank-budget-governance/head_bank_budget_governance.qnt~ (10 safety invariants, ~50,000 x 60~ Rust simulator traces, 0 violations).
+- *Lean 4*: ~dev/proofs/lean/HeadBankBudgetGovernanceSafety.lean~ (30 public theorems, 0 private theorems, ~-DwarningAsError=true~, zero ~sorry/axiom/admit~).
+
+* Implementation Artifacts
+- ~runtime/residency/head-bank-budget-policy.ss~ (Plane-2 pure policy, zero server imports)
+- ~runtime/residency/microkernel-serving-governor.ss~ (17-entry disjoint 3-island manifest)
+- ~runtime/residency/subspace-head-bank-policy.ss~ (14-route exact allowlist sync)
+- ~server/delta-strata/subspace-head-bank.ss~ (atomic single-lock ~budget-bytes:~ multi-victim reservation & ~'opening~ byte accounting + trim helper)
+- ~server/delta-strata/subspace-head-bank-governor.ss~ (Plane-3 live Mach UMA governor, HTTP budget/trim endpoints, cap matrix, large-vocab profiler)
+- ~server/delta-strata/microkernel-serving.ss~ (~/v1/mesh/emmu/*~ fail-closed ~u32~ tenant guard & routing)
+- ~server/delta-strata/unified-http-listener.ss~ (query propagation ~F17-new~, method-aware Island-3 allowlist, budget/trim endpoints)
+- ~server/delta-strata/build.ss~ (registers ~subspace-head-bank-governor~)
+- ~t/integration/server/head-bank-budget-and-modularity-test.ss~ (live hardware E2E, TCP, fan-out stress, and repo modularity guard)
+
+* Consequences
+- Zero C, Metal, or CUDA lines modified; zero sibling ~idwr-mesh~ edits required to neutralize ~F12-ext2~ and ~F13-ext2~.
+- Dynamic UMA shrinkage is handled smoothly: active handles complete safely without mid-flight revocation while new acquires fail closed (~503~) or reclaim idle LRU victims until resident+reserved bytes fit inside ~effective_budget_bytes~.
+- ADR numbering note: upstream ~emmu~ reached ~ADR-0116~ leaving 3 free slots (~0117..0119~) before our ~ADR-0120..0128~ series.

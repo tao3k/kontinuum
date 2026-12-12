@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Windowed Zero-Copy Metal mmap Pool & ARM64 NEON Dual-Tier Cold-Expert Codec
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Windowed Zero-Copy Metal mmap Pool & NEON Dual-Tier Codec :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-metal-window-codec
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-expert-bundle][Unified Native Loader, Hot/Cold Expert Reload & KEXB1 Fusion]]
+:SYSML_PACKAGE: KontinuumEmmuMetalWindowCodec
+:END:
+
+** 1. Scope, Module Boundaries & Breaking the Apple Silicon =maxBufferLength= Ceiling
+
+On a 32 GiB Apple Silicon workstation (=Apple M2 Pro=), Metal enforces a hard
+per-buffer cap of =[dev maxBufferLength] = 18.72 GiB= (=20,100,448,256 B=) and
+=[dev recommendedMaxWorkingSetSize] = 24.96 GiB=. Because Shard 1 of
+=Qwen4-35B-A3B-UD-IQ4_XS= alone is =19.11 GiB= (total =29.84 GiB= across 2 shards),
+single-=MTLBuffer= zero-copy =mmap= wrapping previously failed silently and fell
+back to anonymous GPU copies (=newBufferWithBytes:=), risking instant OOM.
+
+This specification delivers two compounding native C11/Metal breakthroughs:
+
+1. *Windowed Multi-Buffer Zero-Copy Metal =mmap= Pool (=REQ-EMMU-21=)*:
+   [[file:../../csrc/include/kont_metal_mmap_window.h::kont_metal_window_stride][kont_metal_mmap_window.h]]
+   and [[file:../../csrc/backends/metal/metal_mmap_pool.m::kont_metal_mmap_weights_init][metal_mmap_pool.m]]
+   dynamically partition any =mmap= exceeding =[dev maxBufferLength]= into
+   OS-page-aligned zero-copy =MTLBuffer= windows strictly =<= maxBufferLength / 2=
+   (zero hardcoded GiB or page constants), and wrap window-straddling or unaligned
+   GGUF tensors via downward OS-page rounding (=page_lo = ptr & ~(page - 1)=) with
+   exact sub-page offset =ptr - page_lo=.
+2. *ARM64 NEON Dual-Tier Cold-Expert Codec (=REQ-EMMU-22=)*:
+   [[file:../../csrc/include/kont_emmu_q2_codec.h::kont_emmu_q2_pack4][kont_emmu_q2_codec.h]]
+   and [[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q2_0_to_q4_0_neon][emmu_q2_codec.c]]
+   compress cold long-tail =Q4_0= experts (=18 B / 32 weights=) into Lloyd-Max
+   symmetric 2-bit =Q2_0_EMMU= (=10 B / 32 weights=, exact =1.80x= reduction) and
+   re-expand directly back to standard =Q4_0= in L1 cache at =11.46 GiB/s=
+   (=0.181 ms/expert=) via register-resident NEON =vqtbl1q_u8= with =0= new Metal shaders.
+
+| Module | Responsibility | Ceiling |
+|--------+----------------+---------|
+| [[file:../../csrc/include/kont_metal_mmap_window.h][csrc/include/kont_metal_mmap_window.h]] | Single-source window stride, resolve & sub-page NoCopy bounds | =< 150L= |
+| [[file:../../csrc/backends/metal/metal_mmap_pool.m][csrc/backends/metal/metal_mmap_pool.m]] | Multi-window =newBufferWithBytesNoCopy= pool & sub-page wrap | =< 600L= |
+| [[file:../../csrc/backends/metal/metal_mla_moe_lifecycle.m][csrc/backends/metal/metal_mla_moe_lifecycle.m]] | Accurate zero-copy accounting across windows & sub-page buffers | =< 360L= |
+| [[file:../../csrc/include/kont_emmu_q2_codec.h][csrc/include/kont_emmu_q2_codec.h]] | Single-source =Q4_0 <-> Q2_0_EMMU= ABI & bit-pack bijection | =< 110L= |
+| [[file:../../csrc/core/emmu_q2_codec.c][csrc/core/emmu_q2_codec.c]] | Register-resident ARM64 NEON Lloyd-Max compressor & LUT expander | =< 250L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Windowed Multi-Buffer Zero-Copy Metal mmap Pool
+:PROPERTIES:
+:ID: kont-design-emmu-req-21
+:SYSML_REQ: REQ-EMMU-21
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/backends/metal/metal_mmap_pool.m::kont_metal_mmap_weights_init][metal_mmap_pool.m]]
+MUST dynamically query =[dev maxBufferLength]= and =sysconf(_SC_PAGESIZE)=,
+partition any =mmap= exceeding =maxBufferLength= into OS-page-aligned zero-copy
+=MTLBuffer= windows strictly =<= maxBufferLength=, wrap window-straddling or
+unaligned tensors via downward OS-page rounding with exact sub-page byte offset,
+and achieve =0 B= anonymous GPU copies across all =mmap=-backed weight tensors.
+
+**** Scenario: 43.28 GiB Dual-Model Zero-Copy Metal GPU Mapping on 32 GiB Apple M2 Pro
+- WHEN [[file:../../csrc/backends/metal/metal_mmap_pool.m::kont_metal_mmap_weights_init][kont_metal_mmap_weights_init]]
+  and [[file:../../csrc/backends/metal/metal_mmap_pool.m::kont_metal_wrap_mmap_or_copy][kont_metal_wrap_mmap_or_copy]]
+  simultaneously map =Qwen4-35B-A3B= Shard 1 (=19.11 GiB > 18.72 GiB maxBufferLength=),
+  Shard 2 (=10.73 GiB=), and =Gemma-4-26B-A4B= (=13.45 GiB=) = =43.28 GiB= total
+- THEN Shard 1 cleanly activates =3= zero-copy =MTLBuffer= windows (=stride = 9.36 GiB=),
+  all =43.28 GiB= bind in =2.03 ms= with =0 B= copied and =phys_footprint= rising only
+  =3.36 MiB -> 3.41 MiB= (=+0.05 MiB=), and all 4 pointer-identity hardware checks
+  (including a window-straddling tensor and a => 18.72 GiB= tail tensor) satisfy
+  =buf.contents + rel_off == mmap_ptr=.
+
+*** Requirement: ARM64 NEON Dual-Tier Cold-Expert Codec
+:PROPERTIES:
+:ID: kont-design-emmu-req-22
+:SYSML_REQ: REQ-EMMU-22
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q4_0_to_q2_0_neon][emmu_q2_codec.c]]
+MUST compress cold =Q4_0= expert blocks (=18 B / 32 weights=) into =Q2_0_EMMU=
+(=10 B / 32 weights=, exact =1.80x= reduction) with lossless 2-bit pack/unpack
+bijection and valid =[0..15]= re-expanded =Q4_0= output nibbles, executing L1
+re-expansion via ARM64 NEON with =0= new handwritten Metal shaders.
+
+**** Scenario: Live NEON Dual-Tier Compression and Re-Expansion on Real Gemma-4-26B Weights
+- WHEN [[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q4_0_to_q2_0_neon][kont_emmu_q4_0_to_q2_0_neon]]
+  and [[file:../../csrc/core/emmu_q2_codec.c::kont_emmu_q2_0_to_q4_0_neon][kont_emmu_q2_0_to_q4_0_neon]]
+  run on 32 real =Gemma-4-26B-A4B= =blk.0.ffn_gate_up_exps= experts (=68.06 MiB= =Q4_0=)
+- THEN size shrinks to =37.81 MiB= (exact =1.80x=, =-44.44%=), NEON compression runs at
+  =3.00 GiB/s= (=0.691 ms/expert=), NEON L1 re-expansion runs at =11.46 GiB/s=
+  (=0.181 ms/expert=), real weight cosine similarity across =7.93M= weights is =0.93627=,
+  and full-model dual-tier storage (20% hot =Q4_0= + 80% cold =Q2_0_EMMU=) drops from
+  =11.96 GiB= to =7.71 GiB= (=-35.56%=).
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Window exceeds =maxBufferLength= | =MUTANT_WIN_EXCEED_MAXBUF= | =epistemic-mmu-metal-window-codec-c11= | CBMC =rc=10=; stride =<= maxBuf/2= |
+| Unaligned window stride | =MUTANT_WIN_UNALIGNED_STRIDE= | =epistemic-mmu-metal-window-codec-c11= | CBMC =rc=10=; exact page multiple |
+| Straddling tensor OOB access | =MUTANT_WIN_ALLOW_STRADDLE_OOB= | =epistemic-mmu-metal-window-codec-c11= | CBMC =rc=10=; routes to sub-page wrap |
+| Sub-page end truncation / limit bypass | =MUTANT_SUBPAGE_TRUNCATE_END= / =SKIP_MAXBUF= | =epistemic-mmu-metal-window-codec-c11= | CBMC =rc=10=; ceil-aligned & bounded |
+| Broken 1.80x size / 2-bit pack / nibble OOB | =MUTANT_Q2_WRONG_BLOCK_SIZE= / =PACK_SHIFT= / =NIBBLE_OOB= | =epistemic-mmu-metal-window-codec-c11= | CBMC =rc=10=; exact bijection & =[0..15]= |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: =KontinuumEmmuMetalWindowCodec::Audit() = true= (=-strict -validate= pass).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuMetalWindowCodecSafety.lean][EmmuMetalWindowCodecSafety.lean]] (6 theorems, 0 =sorry=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-metal-window-codec/epistemic_mmu_metal_window_codec.qnt][epistemic_mmu_metal_window_codec.qnt]] (=100,000 x 101= Rust backend, 0 violations).
+- *CBMC =--z3=*: [[file:../../dev/proofs/cbmc/epistemic-mmu-metal-window-codec-c11/harness.c][epistemic-mmu-metal-window-codec-c11/harness.c]] (=0/109= failed, =8/8= mutants killed =rc=10=).

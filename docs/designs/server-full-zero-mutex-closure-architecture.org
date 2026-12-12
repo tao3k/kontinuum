@@ -1,0 +1,63 @@
+#+TITLE: Full Server Eleven-Plane Zero-Mutex Closure Architecture
+#+AUTHOR: Kontinuum Architecture Team
+#+PROPERTY: Namespace Docs.Designs.Server.ServerFullZeroMutexClosure
+#+PROPERTY: Feature ServerFullZeroMutexClosure
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+- *Namespace*: ~Docs.Designs.Server.ServerFullZeroMutexClosure~
+- *Feature*: ~ServerFullZeroMutexClosure~
+- *Requirements*: ~REQ-SFZMC-1..6~
+
+Following the zero-mutex closure of five server planes (~actor-protocol~,
+~continuation-plane~, ~emmu-kv-tiering-plane~, ~speculative-plane~, and
+~delimited-control~), six remaining ~server/*~ planes retained 74 ~make-mutex~
+allocations and ~:std/sync/mutex-guard~ imports:
+
+1. ~server/compute-plane/~ (5 mutexes)
+2. ~server/idwr-mesh/~ (11 mutexes)
+3. ~server/epistemic-plane/~ (13 mutexes)
+4. ~server/scheduler-plane/~ (14 mutexes)
+5. ~server/http-plane/~ (15 mutexes)
+6. ~server/delta-strata/~ (16 mutexes)
+
+This specification converges all six remaining planes onto Gerbil-Actor native
+~:std/sync/atomic~, ~:std/sync/concurrent~, ~:std/sync/completion~, and
+~:std/actor~ primitives—achieving **11 of 11 ~server/*~ planes at ~0~
+~make-mutex~ and ~0~ ~:std/sync/mutex-guard~** with zero custom fan-out wrapper
+layers.
+
+* Canonical Convergence Mechanisms
+
+1. *Wait-Free ~ConcurrentTable~ + Atomic CAS Key/Observer Registries* (~REQ-SFZMC-1~):
+   All fallback dispatch tables, trace recorders, observer lists, session/tenant
+   registries, mode tables, ingress registries, and audit caches migrate to
+   ~:std/sync/concurrent~ ~ConcurrentTable~ and wait-free ~AtomicBox~ /
+   ~AtomicFxBox~ CAS updates.
+2. *Wait-Free Atomic CAS Once-Singletons* (~REQ-SFZMC-2~):
+   All lazy Datalog program caches, supervisor handles, serving singletons, and
+   wavefront scorers publish via ~atomic-box-ref acquire~ fast paths and
+   ~atomic-box-compare-and-swap!~ cold publication.
+3. *Lock-Free Immutable Snapshot CAS & Wait-Free Telemetry* (~REQ-SFZMC-3~):
+   Multi-field framing stats, gateway stats, vsync budgets, fast-weight stores,
+   and daemon drain/lifecycle state publish atomic snapshots and ~AtomicFxBox~
+   counters without locks.
+4. *Cancellable CLH FIFO ~Completion~ Queue Gate* (~REQ-SFZMC-4~):
+   Genuine hardware/GPU turn serialization, I/O lanes, disk/cartridge commits,
+   and multi-field stateful transaction boundaries use a single canonical
+   ~make-completion-fifo-gate~ / ~with-completion-fifo-gate~ built purely on
+   ~AtomicBox~ + ~:std/sync/completion~ + SRFI-226 ~dynamic-wind~ inside
+   ~server/actor-protocol/adaptive-actor-types.ss~. Even if a waiter escapes or
+   aborts during ~completion-wait!~, a handoff Actor preserves strict mutual
+   exclusion (~active <= 1~) and zero deadlock.
+5. *Full 11-Plane Zero-Mutex Closure* (~REQ-SFZMC-5~):
+   Every ~server/*~ plane maintains ~make-mutex == 0~, ~:std/sync/mutex-guard == 0~,
+   ~make-condition-variable == 0~, and zero redundant ~native~/~live~ names in
+   newly authored modules.
+6. *Formal Verification Separation* (~REQ-SFZMC-6~):
+   Unbounded algebraic invariants live in
+   ~dev/proofs/lean/ServerFullZeroMutexClosureSafety.lean~ on ~tao3k/lean-poo~;
+   bounded fine-grained multi-Actor interleavings live in
+   ~dev/proofs/quint/server_full_zero_mutex_spec.qnt~; structural traceability
+   lives in ~dev/sysml/compiler/structural-context/server-full-zero-mutex-closure.sysml~.

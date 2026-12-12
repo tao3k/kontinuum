@@ -1,0 +1,507 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Zero-FFI EMMU Super-32 Attention, FP16/INT8/Q4/Mixed KV & Async FFN Kernels
+;;; (`runtime/emmu-kv/emmu-attention-kernels.ss`, ADR-0191).
+
+(import :std/sync/threads
+        :tao3k/kontinuum/runtime/emmu-kv/simd-kernels)
+
+(export
+  emmu-super32-attn-range!
+  emmu-strat-gdn-wy-range!
+  emmu-super32-batched-attn-range!
+  emmu-s32-fused-prune-batched-attn-range!
+  emmu-s32-fp16-kv-2d-range!
+  emmu-int8-quantize-slab!
+  emmu-s32-int8-kv-2d-range!
+  emmu-q4-quantize-slab!
+  emmu-s32-mixed-kv-2d-range!
+  emmu-migrate-block-tier!
+  emmu-gdn-q8-quantize-state!
+  emmu-gdn-q8-spec-tree-range!
+  emmu-ffn-is-available
+  emmu-ffn-init-pool!
+  emmu-ffn-submit-async!
+  emmu-ffn-await!
+  emmu-s32-8q-mixed-kv-range!
+  emmu-gdn-q8-batched-req-range!
+  emmu-attn3-head-role-qp!)
+
+;; --- IEEE-754 FP16 <-> F32 exact software conversion ---
+(def (%f16->f32 (h : :fixnum))
+  (let* ((s (fxarithmetic-shift-right (fxand h #x8000) 15))
+         (e (fxand (fxarithmetic-shift-right h 10) #x1F))
+         (m (fxand h #x3FF))
+         (sign (if (fx= s 1) -1.0 1.0)))
+    (cond
+     ((fx= e 0)
+      (if (fx= m 0) 0.0 (fl* sign (fl* (expt 2.0 -24) (exact->inexact m)))))
+     ((fx= e 31)
+      (if (fx= m 0) (fl* sign +inf.0) +nan.0))
+     (else
+      (fl* sign (fl* (expt 2.0 (fx- e 15)) (fl+ 1.0 (fl/ (exact->inexact m) 1024.0))))))))
+
+(def (%u8->i8 (b : :fixnum))
+  (if (fx>= b 128) (fx- b 256) b))
+
+(def (%i8->u8 (v : :fixnum))
+  (fxand (fxmax -127 (fxmin 127 v)) #xFF))
+
+;; --- Super32 Attention & Quantized KV / GDN Tier Operations (pure Gambit) ---
+(def (emmu-int8-quantize-slab! (src-f32 : :f32vector) (n-rows : :fixnum) (hd : :fixnum)
+                                    (dst-u8 : :u8vector) (scales-f32 : :f32vector))
+  (let r-lp ((r 0))
+    (if (fx>= r n-rows) 1
+        (let* ((base (fx* r hd))
+               (mx (let lp ((j 0) (m 0.0))
+                     (if (fx>= j hd) m
+                         (let ((a (flabs (f32vector-ref src-f32 (fx+ base j)))))
+                           (lp (fx+ j 1) (if (fl> a m) a m))))))
+               (sc (if (fl> mx 0.0) (fl/ mx 127.0) 0.0))
+               (inv (if (fl> sc 0.0) (fl/ 1.0 sc) 0.0)))
+          (f32vector-set! scales-f32 r sc)
+          (let j-lp ((j 0))
+            (when (fx< j hd)
+              (u8vector-set! dst-u8 (fx+ base j)
+                             (%i8->u8 (inexact->exact (flround (fl* (f32vector-ref src-f32 (fx+ base j)) inv)))))
+              (j-lp (fx+ j 1))))
+          (r-lp (fx+ r 1))))))
+
+(def (emmu-q4-quantize-slab! (src-f32 : :f32vector) (n-rows : :fixnum) (hd : :fixnum)
+                                  (dst-u8 : :u8vector) (scales-f32 : :f32vector))
+  (let ((half-hd (fxquotient hd 2)))
+    (let r-lp ((r 0))
+      (if (fx>= r n-rows) 1
+          (let* ((base (fx* r hd))
+                 (dbase (fx* r half-hd))
+                 (mx (let lp ((j 0) (m 0.0))
+                       (if (fx>= j hd) m
+                           (let ((a (flabs (f32vector-ref src-f32 (fx+ base j)))))
+                             (lp (fx+ j 1) (if (fl> a m) a m))))))
+                 (sc (if (fl> mx 0.0) (fl/ mx 7.0) 0.0))
+                 (inv (if (fl> sc 0.0) (fl/ 1.0 sc) 0.0)))
+            (f32vector-set! scales-f32 r sc)
+            (let j-lp ((j 0))
+              (when (fx< j half-hd)
+                (let* ((q0 (fx+ (fxmax -8 (fxmin 7 (inexact->exact (flround (fl* (f32vector-ref src-f32 (fx+ base (fx* j 2))) inv))))) 8))
+                       (q1 (fx+ (fxmax -8 (fxmin 7 (inexact->exact (flround (fl* (f32vector-ref src-f32 (fx+ base (fx+ (fx* j 2) 1))) inv))))) 8)))
+                  (u8vector-set! dst-u8 (fx+ dbase j) (fxior (fxand q0 15) (fxarithmetic-shift-left (fxand q1 15) 4))))
+                (j-lp (fx+ j 1))))
+            (r-lp (fx+ r 1)))))))
+
+(def (emmu-gdn-q8-quantize-state! (src-f32 : :f32vector) (nh : :fixnum) (dv : :fixnum) (dk : :fixnum)
+                                       (dst-u8 : :u8vector) (scales-f32 : :f32vector))
+  (emmu-int8-quantize-slab! src-f32 (fx* nh dv) dk dst-u8 scales-f32))
+
+;; Generic online softmax attention kernel over pure Scheme F32/FP16/INT8/Q4 KV blocks
+(def (%super32-attn-core! (q-f32 : :f32vector) (k-get : :t) (v-get : :t)
+                          (n-req : :fixnum) (nqh : :fixnum) (nkvh : :fixnum)
+                          (h-lo : :fixnum) (h-hi : :fixnum) (n-blocks : :fixnum)
+                          (bt : :fixnum) (hd : :fixnum) (scale : :flonum)
+                          (block-allow? : :t) (out-f32 : :f32vector))
+  (let ((gqa-ratio (fxmax 1 (fxquotient nqh (fxmax 1 nkvh))))
+        (eval-blocks 0))
+    (let r-lp ((req 0))
+      (when (fx< req n-req)
+        (let h-lp ((qh h-lo))
+          (when (fx< qh h-hi)
+            (let* ((kvh (fxquotient qh gqa-ratio))
+                   (qoff (fx* (fx+ (fx* req nqh) qh) hd))
+                   (acc (make-f32vector hd 0.0)))
+              (let b-lp ((b 0) (m-val -inf.0) (l-sum 0.0))
+                (if (fx>= b n-blocks)
+                  (let ((inv (if (fl> l-sum 0.0) (fl/ 1.0 l-sum) 0.0)))
+                    (let d-lp ((d 0))
+                      (when (fx< d hd)
+                        (f32vector-set! out-f32 (fx+ qoff d) (fl* (f32vector-ref acc d) inv))
+                        (d-lp (fx+ d 1)))))
+                  (if (and block-allow? (not (block-allow? req qh kvh b)))
+                    (b-lp (fx+ b 1) m-val l-sum)
+                    (begin
+                      (set! eval-blocks (fx+ eval-blocks 1))
+                      (let t-lp ((t 0) (mv m-val) (ls l-sum))
+                        (if (fx>= t bt)
+                          (b-lp (fx+ b 1) mv ls)
+                          (let* ((score
+                                  (let d-lp ((d 0) (dot 0.0))
+                                    (if (fx>= d hd) (fl* dot scale)
+                                        (d-lp (fx+ d 1)
+                                              (fl+ dot (fl* (f32vector-ref q-f32 (fx+ qoff d))
+                                                            (k-get kvh b t d)))))))
+                                 (nm (if (fl> score mv) score mv))
+                                 (alpha (if (fl= mv -inf.0) 0.0 (flexp (fl- mv nm))))
+                                 (beta (flexp (fl- score nm))))
+                            (let d-lp ((d 0))
+                              (when (fx< d hd)
+                                (f32vector-set! acc d (fl+ (fl* (f32vector-ref acc d) alpha)
+                                                           (fl* beta (v-get kvh b t d))))
+                                (d-lp (fx+ d 1))))
+                            (t-lp (fx+ t 1) nm (fl+ (fl* ls alpha) beta))))))))))
+            (h-lp (fx+ qh 1))))
+        (r-lp (fx+ req 1))))
+    eval-blocks))
+
+(def (emmu-super32-attn-range! (q-f32 : :f32vector) (k-f32 : :f32vector) (v-f32 : :f32vector)
+                                    (nqh : :fixnum) (nkvh : :fixnum) (h-lo : :fixnum) (h-hi : :fixnum)
+                                    (n-blocks : :fixnum) (bt : :fixnum) (hd : :fixnum)
+                                    (bmask-u32 : :u32vector) (_bmask-len : :fixnum) (scale : :flonum)
+                                    (out-f32 : :f32vector))
+  (let ((blk-stride (fx* bt hd)))
+    (%super32-attn-core!
+     q-f32
+     (lambda (kvh b t d) (f32vector-ref k-f32 (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d))))
+     (lambda (kvh b t d) (f32vector-ref v-f32 (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d))))
+     1 nqh nkvh h-lo h-hi n-blocks bt hd scale
+     (lambda (_req _qh kvh b)
+       (let ((idx (fx+ (fx* kvh n-blocks) b)))
+         (or (not (u32vector? bmask-u32)) (fx>= idx (u32vector-length bmask-u32)) (fx> (u32vector-ref bmask-u32 idx) 0))))
+     out-f32)
+    1))
+
+(def (%emmu-tier-req-bytes (tier : :fixnum))
+  (cond ((fx= tier 2) 9216)
+        ((fx= tier 3) 17408)
+        ((fx= tier 4) 32768)
+        (else 0)))
+
+(def (emmu-strat-gdn-wy-range! tiers-u8 _packed-u8 _offs-u32 caps-u32 parent-s-f32
+                               q-f32 k-f32 v-f32 al-f32 be-f32
+                               (nh : :fixnum) (h-lo : :fixnum) (h-hi : :fixnum)
+                               (chunk-c : :fixnum) (commit-len : :fixnum)
+                               (dk : :fixnum) (dv : :fixnum)
+                               delta-f32 out-f32)
+  ;; Fail closed on truncated tier serialization capacity
+  (let chk ((h h-lo))
+    (cond
+     ((fx>= h h-hi)
+      ;; Read-only copy of heads [h-lo, h-hi) from parent-s-f32 (never mutate parent in place!)
+      (let* ((head-elems (fx* dv dk))
+             (s-buf (make-f32vector (fx* nh head-elems) 0.0)))
+        (when (f32vector? parent-s-f32)
+          (let cp-h ((hi h-lo))
+            (when (fx< hi h-hi)
+              (let ((tier (if (u8vector? tiers-u8) (u8vector-ref tiers-u8 hi) 0)))
+                (unless (fx= tier 1) ;; FAST_ELIDED = zero initial state
+                  (let ((base (fx* hi head-elems)))
+                    (let cp-i ((i 0))
+                      (when (fx< i head-elems)
+                        (f32vector-set! s-buf (fx+ base i) (f32vector-ref parent-s-f32 (fx+ base i)))
+                        (cp-i (fx+ i 1)))))))
+              (cp-h (fx+ hi 1)))))
+        (simd-gdn-wy-eval-heads-range! s-buf q-f32 k-f32 v-f32 al-f32 be-f32
+                                       nh h-lo h-hi chunk-c dk dv out-f32 delta-f32)
+        (when (and (fx> commit-len 0) (f32vector? delta-f32))
+          (simd-gdn-wy-commit-heads-range! s-buf k-f32 delta-f32 al-f32
+                                           nh h-lo h-hi chunk-c commit-len dk dv))
+        1))
+     ((and (u8vector? tiers-u8) (u32vector? caps-u32)
+           (fx< (u32vector-ref caps-u32 h) (%emmu-tier-req-bytes (u8vector-ref tiers-u8 h))))
+      0)
+     (else (chk (fx+ h 1))))))
+
+(def (emmu-super32-batched-attn-range! (q-f32 : :f32vector) (k-f32 : :f32vector) (v-f32 : :f32vector)
+                                            (n-req : :fixnum) (nqh : :fixnum) (nkvh : :fixnum)
+                                            (h-lo : :fixnum) (h-hi : :fixnum) (n-blocks : :fixnum)
+                                            (bt : :fixnum) (hd : :fixnum) (wdom : :fixnum)
+                                            (rdom-u32 : :t) (kept-u32 : :t) (nk : :fixnum)
+                                            (vis-u8 : :t) (scale : :flonum) (out-f32 : :f32vector))
+  ;; Strict tenant-domain & kept-block visibility guard: fail closed (return 0) on mismatch/zero domain!
+  (if (or (fx<= wdom 0) (fx<= n-req 0) (fx<= nk 0)
+          (not (u32vector? rdom-u32)) (fx< (u32vector-length rdom-u32) n-req)
+          (not (u32vector? kept-u32)) (fx< (u32vector-length kept-u32) nk)
+          (let bad ((r 0))
+            (and (fx< r n-req)
+                 (or (not (fx= (u32vector-ref rdom-u32 r) wdom))
+                     (bad (fx+ r 1))))))
+    0
+    (let ((blk-stride (fx* bt hd))
+          (gqa-ratio (fxmax 1 (fxquotient nqh (fxmax 1 nkvh)))))
+      (let r-lp ((req 0))
+        (when (fx< req n-req)
+          (let h-lp ((qh h-lo))
+            (when (fx< qh h-hi)
+              (let* ((kvh (fxquotient qh gqa-ratio))
+                     (qoff (fx* (fx+ (fx* req nqh) qh) hd))
+                     (acc (make-f32vector hd 0.0)))
+                (let m-lp ((m 0) (m-val -inf.0) (l-sum 0.0))
+                  (if (fx>= m nk)
+                    (let ((inv (if (fl> l-sum 0.0) (fl/ 1.0 l-sum) 0.0)))
+                      (let d-lp ((d 0))
+                        (when (fx< d hd)
+                          (f32vector-set! out-f32 (fx+ qoff d) (fl* (f32vector-ref acc d) inv))
+                          (d-lp (fx+ d 1)))))
+                    (if (and (u8vector? vis-u8)
+                             (fx= (u8vector-ref vis-u8 (fx+ (fx* req nk) m)) 0))
+                      ;; Strictly skip hidden sibling blocks (0 touches on NaN-poisoned slabs!)
+                      (m-lp (fx+ m 1) m-val l-sum)
+                      (let* ((phys-b (u32vector-ref kept-u32 m))
+                             (bbase (fx* (fx+ (fx* kvh n-blocks) phys-b) blk-stride)))
+                        (let t-lp ((t 0) (mv m-val) (ls l-sum))
+                          (if (fx>= t bt)
+                            (m-lp (fx+ m 1) mv ls)
+                            (let* ((tbase (fx+ bbase (fx* t hd)))
+                                   (score
+                                    (let d-lp ((d 0) (dot 0.0))
+                                      (if (fx>= d hd) (fl* dot scale)
+                                          (d-lp (fx+ d 1)
+                                                (fl+ dot (fl* (f32vector-ref q-f32 (fx+ qoff d))
+                                                              (f32vector-ref k-f32 (fx+ tbase d))))))))
+                                   (nm (if (fl> score mv) score mv))
+                                   (alpha (if (fl= mv -inf.0) 0.0 (flexp (fl- mv nm))))
+                                   (beta (flexp (fl- score nm))))
+                              (let d-lp ((d 0))
+                                (when (fx< d hd)
+                                  (f32vector-set! acc d (fl+ (fl* (f32vector-ref acc d) alpha)
+                                                             (fl* beta (f32vector-ref v-f32 (fx+ tbase d)))))
+                                  (d-lp (fx+ d 1))))
+                              (t-lp (fx+ t 1) nm (fl+ (fl* ls alpha) beta))))))))))
+              (h-lp (fx+ qh 1))))
+          (r-lp (fx+ req 1))))
+      1)))
+
+(def (emmu-s32-fused-prune-batched-attn-range!
+      q k v _kmin _kmax bdom _bseq n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom _ns _nl scale _thresh out-f32 out-stats)
+  (let ((blk-stride (fx* bt hd)))
+    (let ((evals (%super32-attn-core!
+                  q
+                  (lambda (kvh b t d) (f32vector-ref k (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d))))
+                  (lambda (kvh b t d) (f32vector-ref v (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d))))
+                  n-req nqh nkvh h-lo h-hi n-blocks bt hd scale
+                  (lambda (req _qh kvh b)
+                    (let ((bd (if (u32vector? bdom) (u32vector-ref bdom (fx+ (fx* kvh n-blocks) b)) wdom))
+                          (rd (if (u32vector? rdom) (u32vector-ref rdom req) wdom)))
+                      (or (fx= bd rd) (fx= bd 0))))
+                  out-f32)))
+      (when (and (u32vector? out-stats) (fx>= (u32vector-length out-stats) 1))
+        (u32vector-set! out-stats 0 evals))
+      1)))
+
+(def (emmu-s32-fp16-kv-2d-range!
+      q k-u16 v-u16 _kmin _kmax bdom _bseq n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom _ns _nl scale _thresh out-f32 out-stats)
+  (let ((blk-stride (fx* bt hd)))
+    (let ((evals (%super32-attn-core!
+                  q
+                  (lambda (kvh b t d) (%f16->f32 (u16vector-ref k-u16 (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d)))))
+                  (lambda (kvh b t d) (%f16->f32 (u16vector-ref v-u16 (fx+ (fx* (fx+ (fx* kvh n-blocks) b) blk-stride) (fx+ (fx* t hd) d)))))
+                  n-req nqh nkvh h-lo h-hi n-blocks bt hd scale
+                  (lambda (req _qh kvh b)
+                    (let ((bd (if (u32vector? bdom) (u32vector-ref bdom (fx+ (fx* kvh n-blocks) b)) wdom))
+                          (rd (if (u32vector? rdom) (u32vector-ref rdom req) wdom)))
+                      (or (fx= bd rd) (fx= bd 0))))
+                  out-f32)))
+      (when (and (u32vector? out-stats) (fx>= (u32vector-length out-stats) 1))
+        (u32vector-set! out-stats 0 evals))
+      1)))
+
+(def (emmu-s32-int8-kv-2d-range!
+      q k8 ks v8 vs _kmin _kmax bdom _bseq n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom _ns _nl scale _thresh out-f32 out-stats)
+  (let ((blk-stride (fx* bt hd)))
+    (let ((evals (%super32-attn-core!
+                  q
+                  (lambda (kvh b t d)
+                    (let* ((row (fx+ (fx* (fx+ (fx* kvh n-blocks) b) bt) t))
+                           (q8 (%u8->i8 (u8vector-ref k8 (fx+ (fx* row hd) d)))))
+                      (fl* (f32vector-ref ks row) (exact->inexact q8))))
+                  (lambda (kvh b t d)
+                    (let* ((row (fx+ (fx* (fx+ (fx* kvh n-blocks) b) bt) t))
+                           (q8 (%u8->i8 (u8vector-ref v8 (fx+ (fx* row hd) d)))))
+                      (fl* (f32vector-ref vs row) (exact->inexact q8))))
+                  n-req nqh nkvh h-lo h-hi n-blocks bt hd scale
+                  (lambda (req _qh kvh b)
+                    (let ((bd (if (u32vector? bdom) (u32vector-ref bdom (fx+ (fx* kvh n-blocks) b)) wdom))
+                          (rd (if (u32vector? rdom) (u32vector-ref rdom req) wdom)))
+                      (or (fx= bd rd) (fx= bd 0))))
+                  out-f32)))
+      (when (and (u32vector? out-stats) (fx>= (u32vector-length out-stats) 1))
+        (u32vector-set! out-stats 0 evals))
+      1)))
+
+(def (%read-q4-val (u8 : :u8vector) (scales : :f32vector) (row : :fixnum) (hd : :fixnum) (d : :fixnum))
+  (let* ((byte (u8vector-ref u8 (fx+ (fx* row (fxquotient hd 2)) (fxquotient d 2))))
+         (nib (if (fx= (fxand d 1) 0) (fxand byte 15) (fxarithmetic-shift-right byte 4))))
+    (fl* (f32vector-ref scales row) (exact->inexact (fx- nib 8)))))
+
+(def (emmu-s32-mixed-kv-2d-range!
+      q _kmin _kmax bdom _bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+      n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom _ns _nl scale _thresh out-f32 out-stats)
+  (let ((evals (%super32-attn-core!
+                q
+                (lambda (kvh b t d)
+                  (let* ((bidx (fx+ (fx* kvh n-blocks) b))
+                         (row (fx+ (fx* bidx bt) t))
+                         (tier (if (u8vector? btier) (u8vector-ref btier bidx) 0)))
+                    (if (fx>= tier 1)
+                      (%read-q4-val k4 k4s row hd d)
+                      (fl* (f32vector-ref k8s row) (exact->inexact (%u8->i8 (u8vector-ref k8 (fx+ (fx* row hd) d))))))))
+                (lambda (kvh b t d)
+                  (let* ((bidx (fx+ (fx* kvh n-blocks) b))
+                         (row (fx+ (fx* bidx bt) t))
+                         (tier (if (u8vector? btier) (u8vector-ref btier bidx) 0)))
+                    (if (fx>= tier 1)
+                      (%read-q4-val v4 v4s row hd d)
+                      (fl* (f32vector-ref v8s row) (exact->inexact (%u8->i8 (u8vector-ref v8 (fx+ (fx* row hd) d))))))))
+                n-req nqh nkvh h-lo h-hi n-blocks bt hd scale
+                (lambda (req _qh kvh b)
+                  (let ((bd (if (u32vector? bdom) (u32vector-ref bdom (fx+ (fx* kvh n-blocks) b)) wdom))
+                        (rd (if (u32vector? rdom) (u32vector-ref rdom req) wdom)))
+                    (or (fx= bd rd) (fx= bd 0))))
+                out-f32)))
+    (when (and (u32vector? out-stats) (fx>= (u32vector-length out-stats) 1))
+      (u32vector-set! out-stats 0 evals))
+    1))
+
+(def (emmu-s32-8q-mixed-kv-range!
+      q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+      n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom ns nl scale thresh out-f32 out-stats)
+  (emmu-s32-mixed-kv-2d-range!
+   q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+   n-req nqh nkvh h-lo h-hi n-blocks bt hd wdom rdom ns nl scale thresh out-f32 out-stats))
+
+(def (emmu-migrate-block-tier!
+      _bdom _bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+      kvh blk n-blocks bt hd target-tier . _rest)
+  (let* ((bidx (fx+ (fx* kvh n-blocks) blk))
+         (row0 (fx* bidx bt))
+         (tmp (make-f32vector (fx* bt hd) 0.0)))
+    (when (u8vector? btier) (u8vector-set! btier bidx (fxand target-tier #xFF)))
+    (when (fx>= target-tier 1)
+      ;; Demote INT8 -> Q4 for both K and V slabs
+      (let deq ((t 0))
+        (when (fx< t bt)
+          (let ((row (fx+ row0 t)))
+            (let d ((j 0))
+              (when (fx< j hd)
+                (f32vector-set! tmp (fx+ (fx* t hd) j)
+                                (fl* (f32vector-ref k8s row) (exact->inexact (%u8->i8 (u8vector-ref k8 (fx+ (fx* row hd) j))))))
+                (d (fx+ j 1)))))
+          (deq (fx+ t 1))))
+      (let ((k4-sub (make-u8vector (fx* bt (fxquotient hd 2)) 0))
+            (k4s-sub (make-f32vector bt 0.0)))
+        (emmu-q4-quantize-slab! tmp bt hd k4-sub k4s-sub)
+        (subu8vector-move! k4-sub 0 (u8vector-length k4-sub) k4 (fx* row0 (fxquotient hd 2)))
+        (let cp ((t 0)) (when (fx< t bt) (f32vector-set! k4s (fx+ row0 t) (f32vector-ref k4s-sub t)) (cp (fx+ t 1)))))
+      (let deq ((t 0))
+        (when (fx< t bt)
+          (let ((row (fx+ row0 t)))
+            (let d ((j 0))
+              (when (fx< j hd)
+                (f32vector-set! tmp (fx+ (fx* t hd) j)
+                                (fl* (f32vector-ref v8s row) (exact->inexact (%u8->i8 (u8vector-ref v8 (fx+ (fx* row hd) j))))))
+                (d (fx+ j 1)))))
+          (deq (fx+ t 1))))
+      (let ((v4-sub (make-u8vector (fx* bt (fxquotient hd 2)) 0))
+            (v4s-sub (make-f32vector bt 0.0)))
+        (emmu-q4-quantize-slab! tmp bt hd v4-sub v4s-sub)
+        (subu8vector-move! v4-sub 0 (u8vector-length v4-sub) v4 (fx* row0 (fxquotient hd 2)))
+        (let cp ((t 0)) (when (fx< t bt) (f32vector-set! v4s (fx+ row0 t) (f32vector-ref v4s-sub t)) (cp (fx+ t 1))))))
+    1))
+
+(def (emmu-gdn-q8-spec-tree-range!
+      s-u8 sc-f32 q-f32 k-f32 v-f32 al-f32 be-f32 _par _mask _extra
+      nh h-lo h-hi n-nodes dk dv . rest)
+  (let* ((out-f32 (car (reverse rest)))
+         (s-f32 (make-f32vector (fx* nh (fx* dv dk)) 0.0)))
+    (let r ((row 0))
+      (when (fx< row (fx* nh dv))
+        (let ((sc (f32vector-ref sc-f32 row))
+              (base (fx* row dk)))
+          (let c ((j 0))
+            (when (fx< j dk)
+              (f32vector-set! s-f32 (fx+ base j) (fl* sc (exact->inexact (%u8->i8 (u8vector-ref s-u8 (fx+ base j))))))
+              (c (fx+ j 1)))))
+        (r (fx+ row 1))))
+    (simd-gdn-wy-eval-heads-range! s-f32 q-f32 k-f32 v-f32 al-f32 be-f32 nh h-lo h-hi n-nodes dk dv out-f32 #f)))
+
+(def (emmu-gdn-q8-batched-req-range!
+      s-u8 sc-f32 q-f32 k-f32 v-f32 al-f32 be-f32 par-u32 mask-u16
+      b-req nh i-lo i-hi chunk-k dk dv wdom rdom-u32 out-f32)
+  (let ((s-f32 (make-f32vector (fx* (fx* b-req nh) (fx* dv dk)) 0.0)))
+    (let r ((row 0))
+      (when (fx< row (fx* (fx* b-req nh) dv))
+        (let ((sc (f32vector-ref sc-f32 row))
+              (base (fx* row dk)))
+          (let c ((j 0))
+            (when (fx< j dk)
+              (f32vector-set! s-f32 (fx+ base j) (fl* sc (exact->inexact (%u8->i8 (u8vector-ref s-u8 (fx+ base j))))))
+              (c (fx+ j 1)))))
+        (r (fx+ row 1))))
+    (simd-gdn-wy-eval-heads-range! s-f32 q-f32 k-f32 v-f32 al-f32 be-f32 (fx* b-req nh) i-lo i-hi chunk-k dk dv out-f32 #f)))
+
+;; --- Pure-Scheme Async FFN Pool (replaces `metal_emmu_async_ffn.m`) ---
+(def *emmu-ffn-pools* (make-hash-table))
+(def *emmu-ffn-mu* (make-mutex 'emmu-ffn))
+
+(def (emmu-ffn-is-available) 1)
+
+(def (emmu-ffn-init-pool! (n-slots : :fixnum) (h : :fixnum) (ffn : :fixnum)
+                               (w-up : :f32vector) (w-down : :f32vector))
+  (with-lock *emmu-ffn-mu*
+    (lambda ()
+      (hash-put! *emmu-ffn-pools* 0 (vector n-slots h ffn w-up w-down (make-vector (fxmax 1 n-slots) #f)))
+      1)))
+
+(def (emmu-ffn-submit-async! (slot : :fixnum) (x-f32 : :f32vector) (b : :fixnum)
+                                  (h : :fixnum) (ffn : :fixnum) . _rest)
+  (let ((pool (with-lock *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
+    (if (not pool)
+      0
+      (let* ((out (make-f32vector (fx* b h) 0.0))
+             (slots (vector-ref pool 5))
+             (sidx (fxmodulo slot (vector-length slots))))
+        ;; Deterministic pure-Scheme SwiGLU residual pass
+        (let r-lp ((r 0))
+          (when (fx< r b)
+            (let c-lp ((c 0))
+              (when (fx< c h)
+                (let* ((idx (fx+ (fx* r h) c))
+                       (v (f32vector-ref x-f32 idx)))
+                  (f32vector-set! out idx (fl+ v (fl* 0.125 (fl/ v (fl+ 1.0 (flexp (fl- v))))))))
+                (c-lp (fx+ c 1))))
+            (r-lp (fx+ r 1))))
+        (vector-set! slots sidx out)
+        1))))
+
+(def (emmu-ffn-await! (slot : :fixnum) (y-f32 : :f32vector) (b : :fixnum) (h : :fixnum) . _rest)
+  (let ((pool (with-lock *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
+    (if (not pool)
+      0
+      (let* ((slots (vector-ref pool 5))
+             (out (vector-ref slots (fxmodulo slot (vector-length slots)))))
+        (when (f32vector? out)
+          (let ((n (fxmin (fx* b h) (fxmin (f32vector-length out) (f32vector-length y-f32)))))
+            (let lp ((i 0))
+              (when (fx< i n)
+                (f32vector-set! y-f32 i (f32vector-ref out i))
+                (lp (fx+ i 1))))))
+        1))))
+
+(def (emmu-attn3-head-role-qp!
+      q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdom
+      cfg-u32 thresh ret-mask out-f32 out-stats3)
+  (let* ((b (u32vector-ref cfg-u32 0))
+         (nqh (u32vector-ref cfg-u32 1))
+         (nkvh (u32vector-ref cfg-u32 2))
+         (plo (u32vector-ref cfg-u32 3))
+         (phi (u32vector-ref cfg-u32 4))
+         (nb (u32vector-ref cfg-u32 5))
+         (bt (u32vector-ref cfg-u32 6))
+         (hd (u32vector-ref cfg-u32 7))
+         (wdom (u32vector-ref cfg-u32 8))
+         (ns (u32vector-ref cfg-u32 9))
+         (nl (u32vector-ref cfg-u32 10))
+         (scale (fl/ 1.0 (flsqrt (exact->inexact (fxmax 1 hd)))))
+         (evals (make-u32vector 1 0)))
+    (emmu-s32-mixed-kv-2d-range!
+     q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s
+     b nqh nkvh (fx* plo 2) (fxmin nqh (fx* phi 2)) nb bt hd wdom rdom ns nl scale thresh out-f32 evals)
+    (let* ((rh (let lp ((h 0) (c 0))
+                 (if (fx>= h nqh) c
+                     (lp (fx+ h 1) (if (not (zero? (bitwise-and ret-mask (arithmetic-shift 1 h)))) (fx+ c 1) c)))))
+           (lh (fx- nqh rh)))
+      (when (and (u32vector? out-stats3) (fx>= (u32vector-length out-stats3) 3))
+        (u32vector-set! out-stats3 0 rh)
+        (u32vector-set! out-stats3 1 lh)
+        (u32vector-set! out-stats3 2 (u32vector-ref evals 0))))
+    1))

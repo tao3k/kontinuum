@@ -1,0 +1,8 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified Gemma Model-Family POO Prototypes (`models/gemma/objects.ss`).
+
+(import "./module.ss")
+(export GemmaBase. Gemma4Profile.)

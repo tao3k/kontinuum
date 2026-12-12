@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0029: Orthogonal Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled FP8, CUDA Per-Slot SSM Stream & Exact Dual-Stream Interval-Union GPU Timeline
+#+DATE: 2026-12-02
+#+STATUS: Accepted & Verified
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0029: Orthogonal Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled FP8, CUDA Per-Slot SSM Stream & Exact Dual-Stream Interval-Union GPU Timeline :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0029
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context
+
+Following ADR-0026 (speculative Hybrid Gated DeltaNet SSM step-ring & safetensors), ADR-0027 (parametric 2D block-scaled `FP8_E4M3` across CPU/Metal/CUDA), and ADR-0028 (CUDA SMEM tiled 8-dtype GEMM, `wake_fd`, & GCD FP8 expert scale refinement), three orthogonal convergence gaps remained inside Kontinuum's pure inference substrate:
+
+1. *Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled `FP8_E4M3` Composition*: Frontier 2026 Hybrid SSM + MoE checkpoints on HuggingFace publish `F8_E4M3` weights with parametric 2D `*.weight_scale_inv` tables (both fused `in_proj_qkv` and split `in_proj_q/k/v`, plus 3D stacked or per-expert MoE). Previously, `safetensors_hybrid_ssm.c` and `metal_hybrid_ssm.m` ignored `*.weight_scale_inv`, and `hybrid_ssm.c` teardown omitted `wt->scale_inv`.
+2. *NVIDIA CUDA Hybrid SSM Stream Binding*: `cu_launch_ssm_layer_0ulp` (`csrc/backends/cuda/cuda_hybrid_ssm.cuh`) launched `kont_cu_ssm_conv1d_silu_0ulp` and `kont_cu_ssm_deltanet_0ulp` on the legacy default stream instead of `slot->stream`.
+3. *Exact Dual-Stream Interval-Union GPU Timeline Accounting*: In ADR-0028, CUDA `gpu_timeline_stats` summed per-ticket durations directly without tracking dual-stream interval overlaps or inter-command gaps (`gpu_union_active_ms_total + gpu_gap_ms_total == gpu_window_ms_total`, `gpu_active_ms_total - gpu_union_active_ms_total == gpu_overlap_ms_total >= 0`).
+
+Per ADR-0015 (`REQ-GATEWAY-ENGINE-SEPARATION`), all changes remain strictly inside Kontinuum's pure inference substrate (`csrc/`, `t/integration/http/`, `dev/proofs/`, `t/yanxu/Proofs.Quint/`, `dev/just/`, docs) with zero edits to `server/` or `bin/`.
+
+** Decision
+
+*** 1. Parametric 2D Block-Scaled FP8 on Hybrid Gated DeltaNet SSM Across CPU, Metal AMX & CUDA
+
+- Fix `free_wt_if_owned` in `csrc/core/hybrid_ssm.c` to release `wt->scale_inv` when `wt->scale_owned` is set (zero memory leaks on teardown).
+- Export `kont_st_decode_fp8_scale_f32`, `kont_st_attach_single_fp8_scale`, and `kont_st_attach_moe_fp8_scales` from `csrc/formats/safetensors_fp8_block.c` for zero-duplication reuse.
+- Add modular `csrc/formats/safetensors_hybrid_fp8.c` (keeping `safetensors_hybrid_ssm.c` strictly `< 1,000` lines):
+  - `kont_st_attach_hybrid_ssm_fp8_scales`: loads companion `*.weight_scale_inv` for `embed_tokens`, `lm_head`, SSM projections (fused `in_proj_qkv` OR split `in_proj_q/k/v` via exact GCD row-block refinement `g = gcd(gcd(D_k, D_v), br)`), `in_proj_z`, `out_proj`, interleaved GQA `q/k/v/o`, and 3D or per-expert MoE (with exact GCD expert-row refinement).
+  - `kont_model_save_hybrid_ssm_fp8_block_dir`: exports frontier `[B_r, B_c]` block-scaled FP8 Hybrid SSM directories supporting fused/split QKV and 3D/per-expert MoE.
+  - `kont_verify_hybrid_ssm_fp8_block_0ulp`: verifies `[64, 64]` fused QKV + per-expert MoE (non-multiple `moe_ffn_dim = 96 -> GCD = 32`) AND `[128, 128]` split Q/K/V + 3D stacked MoE across CPU SIMD, Apple M2 Pro Metal AMX, and NVIDIA CUDA CI (F32 reference parity, `B=1 == B=4 memcmp == 0`, speculative Step-Snapshot Ring `w=4 == w=0`, and `live_blocks == 0`).
+- Upgrade `csrc/backends/metal/metal_hybrid_ssm.m` and `csrc/backends/metal/metal_mla_moe.m` (`kont_metal_encode_dense_amx_8dt_ex`) to pack `[aligned_fp8 | 16B meta | scale_inv]` and forward `scale_off` across all SSM, GQA, and dense FFN AMX projections with zero extra PSOs.
+- Extend `t/integration/http/sealed-hybrid-ssm-e2e-test.ss` to serve a live `[64, 64]` split-QKV + per-expert (`moe_ffn_dim = 96`) block-scaled FP8 Hybrid SSM `safetensors` directory via zero-edit `kontinuum-serve` (`speculative_w=4 == w=0`, SSE, Byte-DFA `json_object`, COW `n=4`, `Metal == CPU`, `live_cow_slabs == 0`).
+
+*** 2. NVIDIA CUDA Per-Slot SSM Stream & Exact Dual-Stream Interval-Union GPU Timeline
+
+- Pass `slot->stream` into `cu_launch_ssm_layer_0ulp` (`csrc/backends/cuda/cuda_hybrid_ssm.cuh` & `cuda_exec.cuh`) so Hybrid SSM conv1d and DeltaNet kernels execute exclusively on `slot->stream`.
+- Add `timeline_origin` anchor event (`5` total events per context: `2 * (start + done) + 1 origin`, all destroyed on teardown -> `live_events == 0`) and exact interval-union accounting `cuda_timeline_record_interval` (`csrc/backends/cuda/cuda_tiled_gemm.cuh`) preserving `union + gap == window` and `raw - union == overlap >= 0` under both disjoint gaps and overlapping dual-stream execution.
+- Verify both disjoint-gap and overlapping dual-stream interval-union conservation plus `kont_verify_hybrid_ssm_fp8_block_0ulp("cuda" & "cpu") == 1` in `csrc/tools/verify_cuda_vmm_ci.cc`.
+
+*** 3. Formal Verification Closure
+
+- *Lean 4 (`dev/proofs/lean/HybridSsmFp8AndCudaTimelineUnion.lean`, `-DwarningAsError=true`)*: Theorems 132--135 (total 135 unbounded theorems), mechanizing the exact GCD row-block refinement bijection and dual-stream interval-union conservation.
+- *Quint Spec #37 (`dev/proofs/quint/hybrid-ssm-fp8-cuda-timeline/`)*: 6 safety invariants + 1 positive control + 6 negative-control adversarial mutants (total 37 Quint specs / 228 adversarial mutants), mounted in Yuanxu `Proofs.Quint` and `dev/just/proofs.just`.

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Information-Theoretic Semantic Residual Compression & Zero-Redundancy Transport
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Information-Theoretic Semantic Residual Compression & Zero-Redundancy Transport :design:sdd:
+:PROPERTIES:
+:ID: kont-design-semantic-residual-compression-transport
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: SemanticResidualCompressionTransport
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SemanticResidualCompressionTransportSafety.lean
+:QUINT_SPEC: dev/proofs/quint/semantic_residual_compression_transport_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum eliminates the raw token and dense tensor representation tax by transmitting exact orthogonal semantic-residual frames (`residual = raw - symPred`, `decode = symPred + residual`) across checkpoints, cartridges, and inter-agent transport. Every admitted frame carries a verified bijection witness (`decode (encode raw) = raw`), collapsing fully entailed symbolic states to `0` residual bits while strictly dominating raw tensor transfer in wire bits and DRAM/bus energy (`(proofBits + residualBits) * energyPerBit < rawTensorBits * energyPerBit`). Rejecting unwitnessed lossy packets closes Cross-Plane Defect M3 so downstream proof-carrying silicon kernels and Byzantine CRDT peers suffer `0` silent corruptions.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= (`+content-packstore`, `+quant-codecs`) | Orthogonal semantic-residual encoding/decoding, zero-residual entailment collapse, and bijection integrity verification | `decodeResidual (encodeResidual p raw) = raw`; `raw = p -> residualBits = 0`; `0` drift across arbitrary streams | [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]], [[file:../../std/algorithms/quant-codecs.ss][quant-codecs.ss]], [[file:../../std/algorithms/epistemic-tlb-slab.ss][epistemic-tlb-slab.ss]] |
+| =Runtime.emmu= (`durable-checkpoint-codec`, `distributed-handoff-mesh`) | Bijection admission gate before silicon kernel dispatch and cross-host cartridge handoff | `silentCorruptions == 0`; `totalSemBitsSent < totalRawBitsAvoided`; lossy packets atomically rejected | [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]], [[file:../../runtime/emmu/distributed-handoff-mesh.ss][distributed-handoff-mesh.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Exact Two-Sided Bijective Semantic-Residual Coding
+:PROPERTIES:
+:ID: kont-design-srct-req-1
+:SYSML_REQ: REQ-SRCT-1
+:REQ_MODALITY: MUST
+:END:
+
+=Std.algorithms= and =Runtime.emmu= MUST encode semantic-residual frames with exact two-sided bijective reconstruction (`decode (encode raw) = raw`, `encode (decode f) = f`) across arbitrary-length multi-frame streams with `0` cumulative drift.
+
+**** Scenario: Bijective Non-Zero Residual Frame Reconstructs Exact Raw State
+- WHEN `symPred == 10` and `rawVal == 27` are transmitted with exact residual `+17` and bijection witness
+- THEN `decodeResidual` recovers `27`, `acceptedFrames == 1`, `totalSemBitsSent == 384`, and `silentCorruptions == 0`.
+
+*** Requirement: Zero-Residual Entailment Collapse
+:PROPERTIES:
+:ID: kont-design-srct-req-2
+:SYSML_REQ: REQ-SRCT-2
+:REQ_MODALITY: MUST
+:END:
+
+Whenever the shared symbolic proof or CST context completely entails the target state (`raw = symPred`), the encoder MUST collapse residual payload bits to `0` (`entailedResidualBits == 0`) with `0` neural tensor transfers.
+
+**** Scenario: Fully Entailed Symbolic Frame Emits Zero Residual Bits
+- WHEN `symPred == 77` and `rawVal == 77` are encoded
+- THEN `residual == 0`, `entailedZeroBitFrames == 1`, and `totalSemBitsSent == 128` (proof header only).
+
+*** Requirement: Strict MDL Bit and Energy Dominance
+:PROPERTIES:
+:ID: kont-design-srct-req-3
+:SYSML_REQ: REQ-SRCT-3
+:REQ_MODALITY: MUST
+:END:
+
+Admitted semantic-residual streams MUST strictly dominate raw tensor/token transfer in both wire bits and DRAM/bus energy (`totalSemBitsSent < totalRawBitsAvoided`).
+
+**** Scenario: Three-Frame Mixed Stream Achieves 19.2x Bit Reduction Over Raw Tensor Transfer
+- WHEN two entailed frames (`128 b` each) and one residual frame (`384 b`) are transmitted in place of three `4096 b` raw tensor frames
+- THEN `totalSemBitsSent == 640 < 12288 == totalRawBitsAvoided` (`invStrictMdlBitDominance` holds).
+
+*** Requirement: Lossy Packet Rejection Across Planes (Defect M3 Defense)
+:PROPERTIES:
+:ID: kont-design-srct-req-4
+:SYSML_REQ: REQ-SRCT-4
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu= MUST reject any packet lacking a verified round-trip bijection witness before it reaches Ceiling XIII synthesized silicon kernels or Ceiling XI Byzantine CRDT peers (`silentCorruptions == 0`).
+
+**** Scenario: Adversarial Lossy Packet Dropping Non-Zero Residual Rejected
+- WHEN an adversary strips the non-zero residual (`rawVal = 27`, `symPred = 10`, forged `residual = 0`)
+- THEN bijection verification fails, `rejectedLossyFrames` increments, `acceptedFrames == 0`, and `silentCorruptions == 0`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SemanticResidualCompressionTransportSafety.lean][SemanticResidualCompressionTransportSafety.lean]] (9/9 universal no-go, Defect M3, two-sided bijection, zero-residual entailment, MDL bit/energy dominance, stream induction, and transport gate theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/semantic_residual_compression_transport_spec.qnt][semantic_residual_compression_transport_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/semantic-residual-compression-transport.sysml][semantic-residual-compression-transport.sysml]] (`REQ-SRCT-1..4`, `Audit() = true`).

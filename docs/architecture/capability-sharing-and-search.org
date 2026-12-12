@@ -1,0 +1,1188 @@
+#+TITLE: Kontinuum capability design: sharing computation, folding search and resuming across nodes
+#+LANGUAGE: en
+#+OPTIONS: toc:2
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Kontinuum capability design: sharing computation, folding search and resuming across nodes :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-capability-sharing-and-search
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Research question and revisions
+
+How many components must an algorithm author change to introduce a new inference strategy?
+How much work does the engine repeat for each consumer? A capability declaration can expose
+what an operation reads, what its caller observes and where it produces an external effect.
+The compiler can then identify shared work, each waiting branch can cancel independently,
+and the backend receives the numerical operations it must execute.
+
+The earlier study used Kontinuum PR #2 at =a09cf84c= and research child =0f16f123=.
+The delivered-report experiment below uses Stage XVI at =df621422= and research child =53db5965=. The PolyStrata comparison uses =4106d1a7=. Implementation claims come from the
+two repositories. The discussion screenshots supplied background for the research.
+[[https://github.com/tao3k/kontinuum/pull/2][Kontinuum PR]] ·
+[[https://github.com/simplexai-labs/PolyStrata/tree/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e][Pinned PolyStrata revision]]
+
+** Architecture comparison
+
+| Design question | PolyStrata evidence | Kontinuum implementation and opportunity |
+|-----------------+---------------------+------------------------------------------|
+| Where does a model family differ? | Engine hooks supply geometry, routing, state storage, visibility and chunk boundaries at a layer or request boundary. | POO ModelSpec and the GPU macros already exist. Stage XV-3 moved the 27B Looped iteration into the shared Plan VM. Scheme selects the semantic cuts and Metal supplies the operation callbacks. A policy panel can reuse this ownership boundary. |
+| Where does an input lose its identity? | Image rows contribute to the conversation cache identity. A mirrored picture at the same position and size forces a reread. Qwen and Gemma define different position and attention rules. | The chat template converts content parts to a string and reads the text field. Multi-resource inference needs typed content, revision, position and producer identity through the compiler boundary. Imaging is one domain in which to test this requirement. |
+| Where can repeated work disappear? | The engine restores conversation prefixes, dispatches resident and nonresident experts, and provides a native Metal path. | Existing prefill single-flight handles isolation, waiters and copy-on-write. The next opportunity is pure work shared by distinct histories with the same observable result. The baseline must include the prefix reuse already available. |
+| Who may adopt a result? | The reported cache experiments exercise conversation behavior for particular models. Cross-branch publication authority lies outside those experiments. | Each continuation has its own resumption right. Ensemble ActorHost and portable checkpoints provide a path for computing near the data and validating the result independently at each consumer. |
+| What evidence supports a change? | The pinned report includes identical answers across rounds, a mirrored input and model-specific counterexamples. | Retain the cold execution oracle, an executable contract and a counterexample for each optimization. Track proof status, runtime parity, engineering effort and device timing independently. |
+
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/BACKENDS.md#L228-L256][Model hooks and image semantics]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/BACKENDS.md#L1277-L1287][Mirrored-image and cold-run controls]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/MAC.md#L63-L105][Apple backend and test configuration]].
+[[file:../../models/spec/objects.ss][ModelSpec]] ·
+[[file:../../csrc/core/plan_bytecode.c::int32_t kont_plan_vm_exec_looped_range][Shared Looped Plan VM]] ·
+[[file:../../server/http-json.ss::(def (%message-content->string c)][Chat content conversion]] ·
+[[file:../../server/prefill-coalescer.ss][Prefill single-flight]]
+
+** Define a capability once in Scheme
+
+Start with =json_schema_keys= in the existing Program IR. Two requests inspect the same
+immutable candidate text. One requires key x and the other requires key y. They can share
+one extraction and JSON parse, then evaluate their checks independently. Two different
+texts may both contain x while only one contains a forbidden substring. The current verifier
+also returns a reward, a diagnostic and a substring hint. A consumer of all four results
+can observe the order of missing keys and which forbidden substring matched first.
+The current verifier therefore provides an independent oracle that can falsify an
+overly broad reuse rule. [[file:../../compiler/program-ir/core.ss::(def (verify-candidate-builtin][Verifier reference semantics]]
+
+| Proposed Program IR field | Meaning for a parse-and-check capability |
+|---------------------------+-----------------------------------------|
+| Input and producer | Bind a parse to the text content, extraction rules, parser and configuration revision. Model operations also bind weights, adapters, position rules and numerical mode. |
+| Result and observer | Authorized verifiers may read the parsed object. Key existence admits a narrower projection. A consumer that reads the text, field values or full diagnostics needs those observations as well. |
+| Reads and effects | Record the ordered key/value answers actually read, including known absence, at one immutable revision. An unknown answer stops reuse. SSE publication, tool calls and writes delimit the pure segment. |
+| Branch and budget | Bind the issuer, branch, incarnation, cut, resource scope and budget. A pure result may have several readers. Each waiter owns a publication slot. Charge retention, validation, transport and wakeup. |
+
+A concrete language difference arises when a resource request occurs several ordinary calls
+below the scheduler. Standard C++ =co_await= suspends its enclosing coroutine. Propagating a
+wait through the calling chain requires suitable coroutine return types and awaits, or a
+stackful runtime. SRFI-226 captures the Scheme computation up to a chosen prompt. A verifier
+can request data at depth while an outer handler chooses local execution, replay or Ensemble.
+Intermediate ordinary functions can retain their interfaces. Device operations cross the
+boundary through tickets and fences.
+[[https://eel.is/c++draft/expr.await][C++ await semantics]] · [[https://srfi.schemers.org/srfi-226/][SRFI-226 control features]]
+
+1. Expand a restricted Scheme form into a reference operation, an optimized plan,
+   projection obligations and test inputs. POO composes model and strategy differences.
+   A semantic change gets a new producer revision. Each new primitive needs evidence for
+   its behavior. Kontinuum already expands a GPU language to a backend AST.
+   [[file:../../compiler/abi/gpu-dsl.ss][GPU macro expansion]] · [[file:../../kernel/tile-pipeline/cross-backend-ast.ss][Cross-backend AST]]
+2. Let a Fiber park at a prompt while it waits for a resource, a verifier input or a remote
+   reply. The fan-out executor can serve other ready work. An atomic compare-and-swap decides
+   between resume and cancellation. Memory visibility, Metal fences and buffer ownership
+   carry their own obligations.
+   [[file:../../server/actor-executor.ss][fan-out executor]] · [[file:../../server/effect-handlers.ss::(def (resume-effect-k!][One-shot resumption]] ·
+   [[https://srfi.schemers.org/srfi-226/][SRFI-226]] · [[https://srfi.schemers.org/srfi-230/][SRFI-230]]
+3. Run a new policy on frozen inputs through a read-only handler. An unrecorded read identifies
+   where cold execution must resume. A tool action, new sample or other change to the environment
+   can require a separate run for the counterfactual outcome. On rollout, new admissions receive
+   the new producer version. In-flight work finishes under its original version. The recipient
+   checks its current contract before adoption.
+4. Qualify each pure stage by proving that running then projecting yields the same result as
+   projecting then running its specialized operation. Stages with the same intermediate
+   projection compose. This lets a new strategy reuse existing proofs and scheduling protocols.
+   [[file:../../dev/proofs/lean/CapabilitySharing.lean::theorem compose_stages][Stage composition theorem]]
+
+** What can be shared
+
+| Capability | Work that can be reused or eliminated | Counterexample |
+|------------+---------------------------------------+----------------|
+| Pure result delivery | A and B check scope, producer and all observations against a sealed value. After A cancels, B may still adopt it and record both its production and validation revisions. | A reused device slot has overwritten the original bytes. A delayed reply addresses a newer incarnation of the same branch number. |
+| Incremental imaging | A hypothetical fixed-region mean reads the region and its parameters. An edit outside that region can preserve the result. Sharing an encoder also requires matching preprocessing, position dependencies and model semantics. | A mirrored image has the same dimensions. A crop with global normalization also reads whole-image statistics. Widen recomputation when the declared footprint is incomplete. |
+| Folding a search tree | A bounded, pure existential query can visit one successor when both successors always project to the same next state and the terminal decision depends only on that projection. The compiler can fold before creating a Fiber or dispatching the GPU. | Current scores agree and only the right successor later succeeds. A caller asks for the winning text, witness, probability mass, every sample or per-path rewards. |
+| Policy experiments | Multiple new strategies may reach different decisions on the same frozen observations. The cost of acquiring those observations is shared. | The new strategy needs an unrecorded field, or an earlier action changed the subsequent environment. Reusing the historical outcome can misprice the policy. |
+| Distributed inference | Run a pure subgraph where weights, KV or other inputs reside and return a small result. A validated portable checkpoint can also reconstruct local execution at the destination. | A remote device pointer has no portable value. Two partitioned owners both publish. Transferring the full KV state takes longer than recomputation. |
+
+** Distributed execution and producer identity
+
+The service listener starts an EngineActor. ActorHost transmits binary envelopes and wakes
+waiters when a peer disconnects. The portable checkpoint actor exports and restores state.
+ADR 0004 also describes a broader multi-host roadmap.
+[[file:../../server/actor-protocol/serve-ensemble.ss::(def (start-serve-ensemble-listener!][Service entry point]] ·
+[[file:../../server/actor-protocol/ensemble-host.ss][ActorHost]] ·
+[[file:../../server/actor-protocol/portable-checkpoint-actor.ss][Capture and restore]] ·
+[[file:../adrs/adr-0004-distributed-ensemble-concurrency-roadmap.org][Distributed roadmap]]
+
+The portable actor passes =s.model-name= as the producer digest during capture and restore.
+=KONTINUUM_MODEL_NAME= can override that name. Two nodes can use the same name with different
+weights. This field alone cannot distinguish them. Bind the existing producer and scope identity
+to the actual model asset, adapter, program, numerical mode and state layout. The first
+integration control should use two processes with the same public name and different weights,
+then check that the old checkpoint is refused. Other restore checks may also reject this case.
+[[file:../../server/serve-types.ss::(def (resolve-model-identity][Model identity source]] ·
+[[file:../../server/actor-protocol/portable-checkpoint-actor.ss::producer-digest: s.model-name][Checkpoint capture]]
+
+B receives a versioned operation, input references, observation contract and budget.
+A's Fiber and prompt stay on A. A successor to a failed A reconstructs execution from a
+portable checkpoint and committed position, and obtains a fresh writer term. A single
+publication authority checks the term and branch incarnation in the same serialized step
+as slot publication. A timeout can trigger another pure execution. A partitioned worker
+waits to publish until it can reach that authority. Process-loss recovery additionally
+requires durable result bytes and a durable claim. External effects require transactional
+or idempotent receivers. Compare remote queueing, transfer, execution, validation and return
+against local completion. Large resident inputs and small results favor remote placement.
+A network round trip per token can consume that saving.
+
+** Where a hundredfold reduction can arise
+
+In a pure binary search of depth d, assume every pair of successors projects to the same
+next verifier state even though their histories differ. An existential terminal observer
+depends only on that state. Full eager expansion visits 2^(d+1)-1 nodes. The folded path
+visits d+1. At depth 7 this is 255 versus 8. At depth 10 it is 2,047 versus 11, about 186
+times fewer visits. Lean proves decision equality at every depth and checks a failing case
+where only the right successor succeeds. A short-circuiting or memoized baseline may already
+approach the folded cost. Compare its actual visits and charge projection and validation.
+
+On Apple Silicon, if this reduction affected 80% of the original wall time and carried zero
+additional overhead, the end-to-end upper bound would be 1/(0.20+0.80/186), about 4.9.
+A hundredfold gain would require the affected share to exceed 99.5% (threshold about 99.535%).
+For N consumers, G distinct qualified computations, cold computation cost C, validation V,
+publication P and shared maintenance H, compare N(C+P) against GC+N(V+P)+H. When G approaches
+N, cold execution may win. This model counts aggregate work. Measure elapsed time and peak
+memory separately when batching or concurrency overlaps work.
+
+On an M5 Ultra, the pinned PolyStrata report gives a median of 135.2 decode tok/s for Qwen3.6
+UD-Q2_K_XL with a 31-token prompt. Kontinuum ADR 0065 reports 9.30 tok/s for 27B Base on
+M2 Pro, direct C11 Metal, Audit0ULP, B=1. The machines, models, execution paths and numerical
+policies differ. Neither number measures the folded search or its comparative throughput.
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/MAC.md#L81-L104][PolyStrata same-machine comparison]] ·
+[[file:../adrs/adr-0065-stage-xv-27b-roofline-extreme-convergence-and-parallel-session-roadmap.org][Kontinuum historical baseline]]
+
+Engineering leverage has its own break-even point. If the declaration and proof tools
+cost B to build, and each strategy takes T units of engineering effort today and L with the
+new approach, k strategies repay the investment when B+kL < kT. Track engineering time to
+pass the same positive and negative controls, the number of independent semantic definitions
+edited, the modules touched by a rule change and subsequent semantic drift. A second capability
+reusing the same protocol and backend would supply the first cross-domain evidence.
+
+** First implementation sequence
+
+1. Express the existing =json_schema_keys= path as extraction, parsing, checking and publication.
+   Keep all four outputs of the current verifier as the oracle. A cancels and B must receive the
+   complete cold result. Vary the forbidden text, revision, branch incarnation and delivery order.
+   Record actual parses, p50/p95 wall time, peak retained bytes and effort to add a new condition.
+2. Select a real repeated-branch query with a Boolean observer. Generate obligations for the
+   projection and both successors. Compare against the best existing short-circuit or deduplicated
+   search. Count candidates, equivalence classes, GPU work avoided and total validation cost.
+   A witness or reward-vector observer requires a stronger theorem.
+3. Add a second capability family, such as a fixed-region statistic and a globally normalized
+   imaging operation. Record what can reuse the macros, cancellation and publication protocol,
+   and what requires operator-specific semantics, dependencies and backend evidence. Include
+   a whole-image edit that forces a cache miss and report workloads where reuse loses.
+4. Execute the first pure stage in another process over Ensemble. Exercise same-name/different-weight
+   models, timeout retries, late receipts and recipient restart. Count bytes, duplicate work,
+   residency savings and commits. A two-process test on one host exercises the protocol.
+   Multiple physical hosts and durable restart need separate evidence.
+
+** PolyStrata performance and the ASCENT wave planner (2026-12-04)
+:PROPERTIES:
+:CUSTOM_ID: ascent-wave-cuts
+:END:
+
+PolyStrata ships several execution engines. The following comparisons use the pinned
+=4106d1a7= revision. Each measurement belongs to the engine, machine and workload in its row.
+Kontinuum can preserve each model's observable semantics while ASCENT chooses among qualified
+ways to run it.
+
+| Execution path | PolyStrata evidence | What Kontinuum must preserve | What the planner may vary |
+|----------------+---------------------+-------------------------------+---------------------------|
+| Original Qwen3.8 engine, decode | M5 Max, 128 GB, Q2_0, greedy, 200 generated tokens. With the suffix drafter off, the short prompt reached 114.0 tok/s with MTP and 87.4 without. The story reached 107.9 versus 87.3. Outputs matched token for token. The report omits the engine version. | Target-model verification, committed prefix, KV/recurrent recovery after rejection and the chosen sampler contract. This experiment covers greedy decoding. | Draft source, verification window and command buffer boundaries. Price each accepted token including rejected drafts. |
+| Smaller-model strata-poly, prefill | On supported machines the quantized projections decode weights to fp16 in threadgroup memory and use matrix units. A large dense projection can convert once. Prompt and single-token decode use different attention decompositions. | GGUF block interpretation, position and attention rules, and the selected numerical policy. | Tile shape, conversion reuse and kernel selection. Recalibrate row thresholds on the target Mac. |
+| strata-poly, MoE and unified memory | The GPU can execute resident experts while the CPU handles others. Growing KV on demand leaves capacity for experts. KV growth briefly needs both buffers. | Selected expert IDs, weights, reduction semantics and visible state. Qwen3.6 tail-skip can change answers. The M5 Ultra short-prompt comparison sets it to zero. Q8 KV also needs a precision contract. | Resident set, CPU/GPU assignment, KV growth increments and memory limits. Shared Apple memory bandwidth makes overlap a measured quantity. |
+| Concurrent decode | In the reported 12 GB card test, four conversations read about 24 CPU experts per layer versus about 8 for one. The fourth request started after 1.8 s versus 11.2 s, while aggregate decode throughput fell 11–24%. | Fair ordering, deadlines, the required experts and each row's KV/SSM state. | Choose boundaries in the admitted order. Price first output, final completion and aggregate throughput independently. The 12 GB result gives a workload shape to test on Apple hardware. |
+
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/MAC.md#L339-L353][M5 Max speculation control]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/poly/quantized.cpp#L99-L128][Metal projection selection]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/MAC.md#L113-L153][Residency, memory and numerical modes]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/FAQ.md#L24-L35][Quality cost of tail-skip]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/docs/BATCHING.md#L741-L751][Negative concurrent-throughput result]]
+
+*** What the new planner decides
+
+Kontinuum's live C4 program has seven input relations, recursive invalidation, stratified
+negation and whole-input memoization. HTTP consumes all five public results and checks for
+cycles. Preserve those answers and existing limit failures. Gerbil implements SLA ordering.
+The prefill coalescer orders single-flight leaders and related lineages before packing rows
+within its budget. Given that fixed order, which contiguous waves finish the final row
+earliest while meeting intermediate constraints? The question applies to prefill in general.
+Expert pages enter a quote only for a model that actually routes to experts.
+[[file:../../compiler/c4-graph-kv/ascent-live.ss][Current relational program]] ·
+[[file:../../server/graph-kv-serve.ss::(inv-ids (c4-ascent-analysis-invalidated-nodes ascent-rep))][Consumer of the five public results]] ·
+[[file:../../compiler/ascent-scheduler/admission.ss][Admission ordering]] ·
+[[file:../../server/prefill-coalescer.ss::(def (stage-coalesced-prefill-wave!][Wave packing entry point]]
+
+Freeze the admitted order and a set of qualified quotes. Each edge covers [i,j) and specifies
+a release time, duration, exclusive deadline, physical pages and other live memory. A physical
+page shared by several rows counts once toward simultaneous residency. Each row still runs
+its assigned expert computation. ASCENT checks that every row has a sealed inventory before
+publishing a legal edge. A sealed empty inventory is valid. A missing inventory makes the
+edge unavailable. The interval's deadline must cover every row's obligation. A conservative
+quote may take the earliest member deadline and publish all rows at wave completion.
+
+Retain the earliest arrival for each cut. A wave finishes at =max(arrival, ready) + ticks=.
+When future resource state is identical, an earlier arrival can wait and follow any legal
+suffix available to a later one. Lean's =exact_table= gives necessary and sufficient certificate
+conditions. The origin has time zero. Every legal edge respects the reported lower bound.
+Every reported time has a tight incoming edge from a smaller cut, except the origin.
+Following tight predecessors reconstructs an executable partition. =no_plan= characterizes
+an absent terminal in a complete, settled relation. On a rule failure, resource-limit failure
+or missing quote, fall back to the existing scheduler. An incomplete table cannot establish
+that service is infeasible.
+
+*** Results reproduced with the rule engine
+
+| Control | ASCENT result checked against independent enumeration | Interpretation |
+|---------+-------------------------------------------------------+----------------|
+| Three rows, capacity 2 | Greedily taking the first two rows finishes at 14. The optimal cuts 0, 1, 3 finish at 7. One combined wave needs 3 capacity units. | A fixed request order still admits better batching decisions. Times are model units. |
+| Deadline and snapshot change | Set the later edge's deadline to 7 and change another edge's release. The previously tight path reaches its exclusive deadline. The new optimum is 15 and the old snapshot still returns 7. Withhold the middle inventory and the terminal becomes unreachable. Seal an empty middle inventory and it is reachable again. | Recompute the changed decision. The old snapshot remains available for replay. Execution requires the current snapshot. |
+| Twenty rows sharing one physical page | The independent oracle visited all 524,288 complete partitions. ASCENT returned 210 legal intervals and 21 cut labels. The two agreed at every cut, and predecessor recovery returned the single wave 0 to 20. | For n ordered rows there are 2^(n-1) complete partitions and n(n+1)/2 distinct nonempty intervals. The current coalescer uses a heuristic. These counts describe the search for a certified optimum. |
+
+The 20-row reference rules also emitted 1,540 =known(i,j,row)= facts to establish inventory
+coverage. Sweep the interval end j to the right and retain each page's most recent touching
+row plus one, using zero for unseen pages. The page belongs to [i,j) exactly when its stamp
+exceeds i. A stamp for the last unknown inventory gives the analogous completeness test.
+=page_needed= and =sealed_interval= prove these decisions for every row sequence. The Gerbil
+fixture compares the index with both public relation projections on complete and incomplete
+snapshots. A future weighted index could retain byte sums by last position, subtracting a
+page at its old position before adding it at the new one. Charge index maintenance and memory
+in any end-to-end comparison.
+
+*** Conditions that invalidate the plan
+
+- Two prefixes reach the same cut at times 2 and 4. The earlier prefix evicted a weight
+  needed by the suffix, so its next step costs 12. The later prefix retained it and pays 1.
+  Keeping only the earliest arrival selects 14 and loses the plan finishing at 5. Include
+  future-visible residency, outstanding commands, device occupancy and credit in the state,
+  or hold them fixed during the planning window. Additional states can require several
+  quotes per interval.
+- Metal computes MoE top-k, groups the experts on the GPU, then dispatches indirectly.
+  Reading the routes back on every layer can consume the entire gain. Start with known
+  prefill/page layouts or an offline route trace. Future expert predictions can price
+  alternatives but cannot authorize omitting expert work.
+  [[file:../../csrc/backends/metal/metal_mla_moe.m::Zero-Sync GPU Expert Grouping Plan][On-device grouping]]
+- Optimality is relative to the quotes. Unified-memory contention, different floating-point
+  accumulation order, concurrent publication and new arrivals can invalidate them.
+  Every edge needs per-row parity in the current numerical mode, a legal state cut and
+  owner publication rights. Conservative quotes yield the best bound for that model.
+  Predicted quotes select candidates for measurement.
+
+*** Route to production
+
+1. *Replay existing scheduling decisions on Apple Silicon.* Start with prefill, using the
+   same request order, model, KV precision, cache temperature and memory envelope. Record
+   actual pages, peaks, per-row completion and current cuts. Compare the current heuristic,
+   a specialized dynamic program and the ASCENT reference. Time fact construction, solving,
+   reconstruction, GPU waiting and accepted output. Include shared and disjoint page sets,
+   and compare the predicted optimum with the measured one.
+2. *Compile the qualified rules into a low-cost plan selector.* Maintain the last-use index
+   at known Scheme boundaries and traverse cuts in endpoint order with bounded batch width W.
+   Keep the public ASCENT API as an audit reference. Independently check the predecessor
+   witness and the bounds on every edge. Account for added computation and synchronization.
+   Maintain p95 time to first token, inter-token latency, peak memory and numerical parity.
+   The current heuristic is sufficient when it already selects the optimum.
+3. *Extend to placement, speculation depth and Ensemble.* Represent CPU, Metal and remote
+   numerical eligibility, residency, transfer, queueing, retry and owner term as facts.
+   Apply the cut theorem separately to equivalent future states. Merge different states only
+   when their suffix observations are proven equivalent. ASCENT selects and explains the
+   plan, Fibers execute and cancel it, and device backends report actual completion.
+
+=just verify-ascent-wave-cuts= runs Lean, Gerbil ASCENT and SysML. It uses an existing
+gerbil-ascent build and accepts a source directory override for the GHQ default.
+This study used the local compiled API with a source checkout at =9fae82fb=. The dependency
+was not rebuilt. Production GPU throughput was not measured.
+[[file:../../dev/proofs/lean/AscentWaveCuts.lean][Cut and last-use proofs]] ·
+[[file:../../dev/proofs/ascent/wave-cuts.ss][ASCENT rules, exhaustive oracle and witness reconstruction]] ·
+[[file:../../dev/sysml/compiler/ascent-scheduler/wave-cuts.sysml][Executable SysML decision contract]]
+
+** Verification evidence
+
+=just verify-capability-sharing= runs Lean and four strict SysML evaluations.
+=share_after_cancel= inherits the complete-read-trace guarantee of =ClauseSuffixRejoin.splice=.
+=fold_search= proves the search decision, =compose_stages= composes local stage proofs, and
+=shadow_sound= proves that a successful read-only experiment agrees with running the new
+policy on the captured snapshot. =fenced= and =duplicate_remote= check a single publication
+authority. The theorems assume pure programs, sound input, independently retained values and
+atomic updates. Plan-generator conformance, native memory ordering, cross-host writer terms,
+durable recovery, local throughput and engineering effort each need implementation evidence.
+[[file:../../dev/proofs/lean/CapabilitySharing.lean][Lean proofs and counterexamples]] ·
+[[file:../../dev/sysml/clause/capability-sharing.sysml][Executable SysML capability contract]] ·
+[[file:../../dev/proofs/lean/HomeReadReceipt.lean][Result custody after device-slot reuse]]
+
+** One forward pass for a panel of policy interventions
+:PROPERTIES:
+:CUSTOM_ID: policy-panel
+:END:
+
+Freeze the comparison before timing. A model researcher asks which next token each
+single-token intervention would select at the same prompt boundary. Return one token
+ID per policy, in input order. Allow a hard ban and finite additive biases, neutral
+penalties and greedy selection, with lower token ID winning a tie. The workload ends
+after this decision. Panels contain 1, 16, 64, 256 or 1,024 policies. Use the same
+Qwen2.5-0.5B Q8_0 forward on each arm, with input ID 9707 at position zero, warmed
+weights, and one shared row even on the reference arm. Charge the forward, row copy,
+policy handling and ordered output. Compare both the pinned Metal sampler's per-slot
+dispatch shape and a stronger grouped submission using the same kernels. Include a
+single-policy control, report all panel sizes, and give a one-pass C++ implementation
+credit for the same algorithm. Measure a fixed panel on one Apple GPU and record
+separate forward and decision costs. Production wire, queueing, device-to-device
+transport and general chat decoding require independent evidence.
+
+*** A follow-up workload selected after the panel comparison
+
+The grouped control reduced the one-round advantage below 10x. Freeze a second,
+adaptive workload. For each of the first 1, 16, 64, 256 or 1,024 vocabulary IDs,
+find the least integer additive bias in [-99,100] that makes that ID the greedy
+winner, or report unreachable. This measures token steerability at a specific
+decision boundary. A hard ban has separate semantics. The single-row bias control
+is present upstream. The multi-ID threshold experiment is our proposed use case.
+
+Each arm pays one warm forward and keeps the entire row. The reference bisects
+the same domain, omits finished searches and groups up to 16 active queries per
+Metal command buffer. The candidate computes the two maxima once and bisects
+the exact two-candidate predicate in host binary32. In both arms, -100 and 101
+are internal bounds and never submitted as biases. Check the result at its
+boundary and predecessor against an independent dense maximum. Keep nine paired
+trials, alternate arm order, retain every panel size and report every outcome.
+
+*** Where the work goes
+
+| Boundary | What the pinned sources do today | Proposed Kontinuum contract |
+|----------+---------------------------------+-----------------------------|
+| Model execution | The original strata Metal engine runs a batch window, then visits each slot with its own active sampler. A plain greedy slot keeps the in-graph argmax. | Give both paths one warm producer and one immutable row. Include model, adapter, tokenizer, positions, KV/SSM and vision state, isolation scope and numerical revision in the identity. |
+| Policy execution | A biased slot copies its dense bias vector and runs samp_part and samp_pick. The first kernel adds binary32 bias and reduces the vocabulary. The second returns a token. Lower ID breaks a tie. | For one edit, keep two ordered maxima and gather the original score at the edited ID. If the edit touches the leader, the runner-up is the best untouched ID. Otherwise the leader survives. Compare the edited score with the survivor using the same arithmetic. This costs O(V+P) for V entries and P policies. |
+| Algorithm research | The upstream English example uses a first answer to choose which token to ban next. PolyStrata also has a host-accessible Verifier::copy_logits interface and a diagnostic top-two scan. | Declare the experiment's observation in Program IR. A first-winning-bias query composes the two-candidate comparison with an ordered search over valid biases. Every comparison after the initial scan touches just the edited score and its rival. A C++ caller with the same row can implement the same reduction. |
+| Rules and publication | Kontinuum already coalesces prefill and can access the completed row through its C ABI. Its existing host sampler adds a sparse bias in double precision. | A Scheme policy declaration supplies the arithmetic, domain, tie rule and observation. ASCENT groups eligible demands by sealed row, scope and revision, deduplicates point gathers, and keeps branch rights separate. Fibers wait on the producer fence. Each owner rechecks its live incarnation at publication. |
+| Remote or image-conditioned requests | PolyStrata binds pictures to its conversation identity and has model-family-specific position rules. | Ensemble may run the query at the row owner and return one authorized answer per demand. A prompt with a different image, crop, preprocessing revision or visual position needs a new producer unless equivalence is independently certified. Only the final row interface is common across modalities. |
+
+Source distinctions affect the result. The traced backend is the original =strata= on
+Metal. The native =strata-poly= family and the separate Qwen3.6 engine need independent
+qualification. In PolyStrata an input bias of -100 denotes exclusion. In Kontinuum's host
+sampler the finite value is added to the logit in double precision. A row with scores
+250 and 1 still chooses the first token after a finite -100, while a hard ban chooses
+the second. Adding half a binary32 ULP to the higher-ID token in an equal pair also
+separates float and double decisions. Compile each observation against its own semantic
+contract. Filtering reported logprobs through =allowed_token_ids= is a different operation.
+The public result for a caller requesting probabilities, diagnostics or a stochastic draw
+needs those additional observations.
+
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/src/core/verify.cpp#L5374-L5393][Metal slot dispatch]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/engine/window.cpp#L3529-L3608][Bias copy and sampler submission]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/kernels/sample.metal#L91-L140][Metal bias and reduction]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/src/core/verify.cpp#L5864-L5873][Host access to a logit row]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/terminal/tools/logit_bias_english_example.py#L63-L75][Upstream intervention example]] ·
+[[file:../../csrc/core/sampler.c::static inline double adjust_active_logit][Kontinuum host arithmetic]] ·
+[[https://www.lmsys.org/blog/2024-01-17-sglang/][SGLang prefix reuse and fork]].
+
+*** Evidence and limits
+
+The harness links the rebased Kontinuum native Metal library and compiles the pinned
+PolyStrata MSL with its own mtl::Context. All arms start the clock before creating a
+fresh sequence, run the same one-token forward, materialize the same completed row
+and stop after producing an ordered vector. All arms use one GPU in the same process.
+The reference gets preallocated bias buffers and prebuilt dispatch descriptors. It
+patches only changed entries, saving even the production dense bias copy. The grouped
+control sends 16 independent sampler pairs through a single command buffer. The shared
+arm is a native C++ implementation of the proposed lowering. It includes the finite-row
+check and the scan on each trial. The ASCENT planner was executed separately. Scheme
+compilation, scheduler integration, policy registration, external I/O, model load and
+remote publication are outside the timer. Each answer vector and each produced input
+row was checked after the timer. The live PolyStrata server and its model forward were
+outside this experiment. The screenshots supplied discussion context only.
+
+One 151,936-entry binary32 row occupies 607,744 bytes. The 16 preallocated reference
+bias vectors occupy 9,723,904 bytes. The shared path needs two ranked entries, retains
+the row until its gathers finish, and returns O(P) answers. The harness allocates both
+arms' scratch throughout, so process memory applies to the combined harness. The
+4–5 GB target for 27B needs a separate device-memory and allocator accounting run with those
+weights. A C++ extension using PolyStrata's existing copied row has the same asymptotic
+cost and can use exactly the timed shared routine. No language-specific numerical
+speed premium is included.
+
+For a common cost F, reference decision cost D and shared decision cost S, tenfold
+improvement requires D >= 9F + 10S. Include queueing, per-caller delivery and copies
+in the appropriate term. Additional common cost erodes the margin. A caller interested
+in only one token rarely pays for a panel. Large cold prefills, divergent images,
+large models or early divergence can also dominate. A homogeneous panel could support
+a dedicated two-dimensional GPU kernel, another control before promoting the feature.
+
+*** Results on Apple M2 Pro
+
+Each speedup is the median of nine paired wall-time ratios. The two columns for
+each comparison are independent runs. Each experiment used the same input, verified
+the entire row bit for bit across arms, and checked the ordered answers.
+
+| Policies | One round vs slot, runs 1 / 2 | One round vs grouped 16, runs 1 / 2 | Minimum bias vs grouped 16, runs 1 / 2 |
+|--+--+--+--|
+| 1 | 1.11 / 1.07 | 1.04 / 1.05 | 1.12 / 1.14 |
+| 16 | 1.44 / 1.36 | 1.14 / 1.04 | 1.34 / 1.39 |
+| 64 | 2.38 / 3.09 | 1.16 / 1.22 | 2.51 / 2.41 |
+| 256 | 5.41 / 9.25 | 1.86 / 2.45 | 7.04 / 6.86 |
+| 1024 | 30.53 / 22.50 | 4.68 / 4.39 | 20.10 / 20.43 |
+
+The 1,024 one-round policies returned 346 distinct token IDs. The 1,024 adaptive
+targets had 25 distinct minimum biases and all were reachable. Bisection recovered
+the thresholds in both implementations. The dense oracle checked success at each
+threshold and failure at the preceding admissible integer. At 1,024 targets the
+first adaptive run had median times of 292.74 ms for grouped Metal and 13.56 ms
+for the shared calculation, including both forwards in their respective arms.
+The repeat gave 315.68 ms and 17.75 ms.
+This establishes the design point for a warm single-row intervention study at this
+model size. A specialized PolyStrata client could use its host row to run the same
+algorithm. Single-stream token throughput, fleet-wide sharing opportunity and the
+cost of the production Scheme control path remain unmeasured.
+[[file:../../dev/evidence/policy-panel-m2-pro.org][All four runs and reproduction commands]].
+
+*** Represent the report at its actual publication boundary
+
+Across the 18 paired 1,024-target threshold trials, the smallest remaining candidate-only
+budget for a 10x result was 11.59 ms, computed as reference time divided by ten minus
+candidate time. With one authorized caller requesting one ordered vector, ASCENT can
+plan a single report and keep the immutable target vector behind a validated descriptor.
+For many callers with independent cancellation or delivery rights, retain a separate
+grant for each caller. A report cannot collapse those rights.
+
+The Gerbil experiment checked every target and returned a plan for a new descriptor.
+At 1,024 targets, starting a new report session took 8.50 ms median.
+Replacing the descriptor in an already initialized session took 0.43 ms
+median across five trials, with a maximum of 0.45 ms. Encoding one demand
+and grant for each target exhausted the fixture's 64-input-fact budget at 64 targets.
+That budget belongs to this experiment. The result shows how one
+user-visible report can carry a vector as data, while rules track its ownership
+and revision. The planner times were collected separately. Scheduling contention,
+real authorization checks and publication still need a combined service measurement.
+
+*** Integration sequence and rejection conditions
+
+1. Add a sparse-intervention observation to the existing Program IR. Use the existing
+   sampling profile to specify the exact bias arithmetic, tie order and public outputs.
+   Stage a numerical operation and a reference comparison from the same declaration.
+   The first product use is a model or guardrail researcher's token-steerability report.
+2. Seal the completed producer row and record its lifetime at the existing ticket boundary.
+   Gather unique edited IDs while the row is retained. Fall back on any missing lease,
+   mismatched scope or unsupported mask, penalty, probability request or sampling mode.
+   Compare against the existing host sampler as well as the qualified Metal semantics.
+3. Run the ASCENT joins on arrival, cancellation and revision changes. Emit a compact
+   plan, then let one numerical operation evaluate its demands. Keep per-consumer
+   publication and deadlines with Scheme Fibers. Compare real plan construction,
+   waiting and publication against the measured common-cost margin.
+4. For adaptive decoding, regroup only branches with equal complete successor state.
+   Once a bias changes a token, the next model state needs its own forward. For remote
+   or image workloads, colocate the computation with the sealed row, account for the
+   transport and revalidate ownership at delivery. Match answers and cancellation
+   traces at a second host before enabling remote publication.
+5. Reject the performance claim for any cohort where the strongest qualifying baseline
+   meets the same goal more cheaply. In particular, compare a PolyStrata extension
+   that directly reads the complete row. Track the number of declarations, backend
+   changes and parity cases needed for a second independent capability (for example
+   image-conditioned next-token interventions). Engineering-cost savings remain open.
+
+The Lean result proves equality to the unique dense winner for all ranked rows that
+satisfy the top-two certificate and edit locality. The threshold theorem proves that
+a passing dense boundary and failing predecessor identify the least winning bias of a
+monotone predicate, including the unreachable sentinel. The proof abstracts the
+backend's ordering and assumes the certificate. The real Metal comparison exercises
+the scan, ties, rounding, hard exclusion and publication of an ordered vector. The
+ASCENT fixture handles a canceled demand, branch incarnation reuse, stale revision,
+unqualified policy and cross-scope access. Publication to a real external observer
+still needs a live ticket and an atomic owner transition. More than one edited token
+would need a larger certificate and a new lowering.
+
+[[file:../../dev/proofs/lean/PolicyPanel.lean][Lean equivalence and threshold proofs]] ·
+[[file:../../dev/proofs/ascent/policy-panel.ss][Executable ASCENT eligibility and gather rules]] ·
+[[file:../../dev/sysml/clause/policy-panel.sysml][SysML v2 admission and threshold certificate]] ·
+[[file:../../benchmarks/policy-panel-metal.cpp][Measured Metal comparison]].
+
+** Delivery of an adaptive report and a direct row comparator
+:PROPERTIES:
+:CUSTOM_ID: delivered-policy-report
+:END:
+
+Freeze this follow-up before timing. Use PR #2 at =df621422=, research checkout
+=53db5965=, the same PolyStrata source and Q8_0 fixture as the preceding study.
+Keep the five target counts, one warm-up followed by nine counterbalanced trials
+and two complete runs. Benchmark three arms. The first asks the grouped Metal
+sampler. The second gives a specialized C++ client access to the complete copied
+row. The third runs Gerbil ASCENT planning and authorizes delivery around that
+same specialized numerical operation. Each descriptor denotes targets [0,P), a
+single ordered report, the fixed prompt and the integer bias domain [-99,100].
+Time through receipt by a separate local Scheme thread. Check all returned
+thresholds and preserve every timing. Track native work as a subset of elapsed
+time. Repeated and canceled receipts must fail their one-shot publication check.
+
+The direct row arm models an in-process caller of the pinned implementation's
+host row-copy interface using the same model producer as the other arms. Its raw
+arithmetic can also run underneath the Scheme declaration. The comparison tests
+both the grouped-sampler speedup and the cost of carrying the exact same optimized
+operation through a policy owner. It excludes model loading and process startup.
+
+*** Results through delivery
+
+The fixed comparison used a warm Qwen2.5-0.5B Q8_0 row on Apple M2 Pro. Grouped Metal uses
+the pinned kernels with 16 sampler pairs per submission. The direct client computes the exact
+threshold on the copied row in native C++. Gerbil uses that same routine in the planned arm.
+The native worker returns an ordered list through a local pipe. A different Scheme thread
+receives it, compares each entry to its reference, then acknowledges the report. Every arm
+pays for this delivery. The planned arm also pays for its rule session update and atomic claim.
+
+| Targets | Grouped / planned, A and B | Direct / planned, A and B |
+|--+--+--|
+| 1 | 1.02 / 0.99 | 0.93 / 0.92 |
+| 16 | 1.17 / 1.25 | 0.87 / 0.85 |
+| 64 | 2.18 / 2.10 | 0.90 / 0.85 |
+| 256 | 5.72 / 5.76 | 0.90 / 0.95 |
+| 1024 | 21.64 / 20.78 | 0.93 / 0.95 |
+
+These are medians of paired ratios, so dividing separate latency medians can give a different value.
+At 1,024 targets all 18 completed grouped comparisons exceeded 10x. The lowest was 14.23x.
+Median delivered times for grouped, direct and planned were 377.78, 15.73 and 16.81 ms in A,
+and 357.32, 20.03 and 16.90 ms in B. The planned arm spent a median 2.08 / 2.25 ms
+outside native computation. The direct arm spent 0.75 / 0.78 ms there. Those intervals
+include IPC and checking, so their difference is not an isolated ASCENT measurement.
+The specialized direct client has the same numerical algorithm and generally lower paired
+elapsed time. The results support compiling this observer and preserving its contract.
+They do not establish a general advantage over a PolyStrata implementation of that operator.
+Neither its full server forward nor a 27B model was timed.
+[[file:../../dev/evidence/policy-panel-m2-pro.org::#delivered-receipts][Pilot and both complete runs]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/engine/window.cpp#L3010-L3014][Native host row copy]] ·
+[[file:../../benchmarks/policy-panel-delivery.ss][Gerbil delivery and controls]].
+
+*** What an upper-level observer can keep
+
+For a named token, expose the question “does this token win if its bias is b?” with
+b ranging over the 200 integers from -99 to 100. Monotonicity means a single threshold
+answers every future question in this family. Encoding the threshold plus 99 requires
+one byte including code 200 for unreachable. One report for 1,024 known, ordered targets
+therefore retains 1,024 result bytes. A full binary32 row at this vocabulary size takes
+607,744 bytes, a 593.5x ratio of numerical payloads. Framing, target identity and
+provenance are separate. The timed protocol sent a textual list. Actual network bytes,
+remote throughput and device speedups cannot be inferred from the payload ratio.
+An equally specialized C++ service can send exactly the same bytes.
+
+Lean proves both directions. Equal thresholds give identical answers at every allowed
+bias. If two thresholds differ, the smaller threshold is a legal query on which the
+answers disagree, including when its rival is the unreachable sentinel. Hence every exact
+encoding for this observer must distinguish such a pair. This is minimal in terms of
+observable distinctions. It does not prove byte-optimal compression of correlated targets.
+Rows [0,8,7] and [0,7,8] make token zero win from bias eight onward and yield different
+fallback tokens below eight. A full-token observer, probability observer, changed bias
+domain or numerical mode needs its own projection. In the native worker a rounded
+logit-gap estimate is accepted only after testing the candidate and its predecessor.
+A bounded binary search handles large ULPs. The captured row used zero fallbacks.
+The adversarial numerical control required them.
+
+After the timed trials a fresh native reply raced an explicit replacement before local
+adoption. The old receipt could not claim the new grant. The live receipt was admitted
+once, and its duplicate was rejected. The Scheme process then packed the live result.
+For every target an independent native oracle scanned all other IDs to find its strongest
+rival and evaluated all 200 biases. Both complete runs agreed on all 204,800 answers.
+These are local process and atomic-state observations. Durable external delivery remains open.
+
+*** Architectural consequence
+
+Expose the question family, numerical domain, result schema, target set and lifetime on
+the Program IR capability. The owner may send its small immutable report to authorized
+consumers and let them answer later probes locally. A new scope still needs its own
+authorization. A row with a different image or history needs independent equivalence
+evidence for this observer. Row equality and threshold equality have different costs.
+Observational equivalence can justify reusing a completed answer but detecting it after
+two forwards saves neither forward. The next service comparison should charge the cost
+of obtaining that evidence and compare against a specialized client with the same compact
+format and access rights. The fixture routes qualified reports to an explicitly selected
+native operator and measures through one-shot delivery. Automatic lowering from a user
+declaration still needs implementation. The cost of
+maintaining a second capability or a second backend remains an engineering hypothesis.
+[[file:../../dev/proofs/lean/PolicyPanel.lean::theorem summaryCollision][Observation-equivalence theorem]] ·
+[[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ScopedThresholdReport][SysML report contract]].
+
+*** Recheck on the Stage XVI multi-actor PR update
+
+During the experiments PR #2 advanced to =76c3b9de=, research child =8c01df5f=.
+Its Looped T=3 batch driver starts a wave-level Coda prefetch and asynchronous
+lineage proposals. It waits for each request's proposal before its own effect-handled
+step, then schedules the shared-window eviction at wave completion. This shares an
+opportunity to read weight pages across requests with different model states. Each
+request still needs its own output and publication right. Place report qualification
+after a completed logit-producing ticket. Membership in the same weight window
+alone cannot qualify a shared report or a shared KV/SSM state. Keep a report that
+outlives the ticket in owned storage. A pending prefetch cannot certify residency.
+The experiments below repeated the one-token Qwen2.5 workload on the new revision.
+The reported speedups exercise the observer and delivery path. Measuring the 27B
+wave driver requires its own Looped workload.
+[[file:../../server/self-spec.ss::(def (run-multi-actor-spec-batch!][Multi-actor wave owner]] ·
+[[file:../../server/memory-governor.ss][Window and pressure decisions]].
+
+Each cell below gives the median paired ratio in complete runs C and D. A value below
+one in the direct column means the native client completed sooner than the planned arm.
+
+| Targets | Grouped / planned, C and D | Direct / planned, C and D |
+|--+--+--|
+| 1 | 1.02 / 1.01 | 0.89 / 0.89 |
+| 16 | 1.12 / 1.20 | 0.84 / 0.91 |
+| 64 | 2.15 / 2.07 | 0.90 / 0.87 |
+| 256 | 5.70 / 5.71 | 0.87 / 0.92 |
+| 1024 | 19.50 / 21.15 | 0.91 / 0.94 |
+
+At 1,024 targets the smallest grouped / planned ratio across the 18 matched pairs was 16.11x.
+The planned arm spent 2.01 / 2.03 ms median outside the native computation, including transport and delivery.
+The median grouped, direct and planned latencies were 383.11, 18.17 and 17.35 ms in C,
+and 365.44, 15.57 and 16.42 ms in D. Each run checked 204,800 observer decisions.
+[[file:../../dev/evidence/policy-panel-m2-pro.org::#stage-xvi-3-delivery][Stage XVI-3 raw measurements and receipts]].
+
+*** Second observer experiment design (frozen before timing)
+
+Score the next single-token labels of the literal Qwen prompts "Sky color:" and
+"Snow color:". Return a distribution in the caller's original order for each
+of three panels: (blue, green, white), (white, gray, black), and (yes, no).
+Each English label includes its leading space. Use temperature one, no sampling,
+no global probability, no winning-token publication and no cross-request reuse.
+These are text inputs to the real model. An image encoder is outside this experiment.
+
+Compare one dense final head plus direct gathers, a dense head plus one shared
+full-vocabulary normalization, and a prepared subset of unchanged tied GGUF rows
+plus direct gathers. Give the specialized native paths direct access to the
+completed row. Charge the entire fresh three-token inference and calculation
+of every conditional probability, report the final step separately, and time
+preparation outside warm requests. Inspect the selected original scores bit for
+bit and require finite probabilities within 1e-12 of dense conditioning.
+Rotate the three arms over nine measured trials per prompt after warm-up.
+Repeat in two processes. The row subset includes all prompt tokens and label
+IDs in this fixture. Reject missing input coverage and a request for global
+mass. A mutable schema that forces preparation for every request is an explicit
+cost control. A second GPU engine in the experiment holds a prepared view;
+it does not establish production memory savings.
+
+*** Adaptive follow-up experiment design (frozen after the fixed panels)
+
+The directly gathered head was already competitive on fresh prompts. Change the
+question: after reading the first color distribution, the researcher requests a
+new pair of labels at the *same* position. If blue has probability above 0.5,
+ask for (red, blue); otherwise ask for (black, yellow). Red and yellow are absent
+from the original report. Compare making another full inference, privately retaining
+the completed full F32 row, gathering the predeclared union of possible IDs in advance,
+and retaining the final F32 residual and replaying only final RMSNorm and selected
+original Q8_0 output rows. Time capture through both answers and the incremental
+second answer separately. Include allocation, packing, synchronization and readback
+in residual replay. Rotate four arms over nine pairs per prompt after warm-up, in
+two processes. Validate both intermediate and held-out scores against the original
+dense head. Bind the retained state to the exact producer and keep it private. The
+public observer receives only the authorized panel. Compare value payload sizes
+at equal future-query coverage; the union comparator has a known future alphabet.
+
+An additional untimed control asks the residual to reconstruct every original token
+ID after the opposite prompt has overwritten the engine slot. Require byte equality
+with the owned dense row for both prompts and require the opposite row to differ.
+This control tests ID coverage and storage lifetime outside the latency samples.
+
+*** Compile a future observation into a retained value
+:PROPERTIES:
+:CUSTOM_ID: conditional-labels
+:END:
+
+Suppose a user runs an evaluation, reads the first answer and chooses the next
+label panel at the same model position. The system must preserve the ability
+to answer that second question under the original weights and input. Keeping
+KV for future tokens, keeping the current logit row, and keeping the current
+final residual provide different operations. A continuation captures where
+the caller will resume. The tensor owner still has to finish the required
+computation, await the device fence and keep the promised values alive.
+
+**** Which information is sufficient?
+
+For finite logits at temperature one, log odds within a named set are
+=z_i - z_j=. Two sets sharing a token share an additive reference. On the
+graph connecting co-members of each panel, all conditional distributions agree
+on two rows exactly when their difference is constant on each connected
+component. With U token IDs and C components, a star per component supplies
+U-C free coordinates for unrestricted exact score rows. Each non-root
+coordinate can vary independently with the component root set to zero.
+The proof uses integers, including dyadics at a common scale. The connection to
+probabilities uses the real-valued identity log(p_i/p_j) = z_i - z_j for
+positive softmax outputs. Lean checks reachability, independence and recovery.
+It does not formalize transcendental functions or a floating-point softmax.
+[[file:../../dev/proofs/lean/ConditionalLabels.lean::theorem anchorsIff][Component theorem and constructive witness]].
+
+Our three panels contain seven unique IDs in two components. Five independent
+contrasts suffice for this observer. A query joining the color component and
+the yes/no component needs their relative offset. A token outside both can
+alter global probability without changing a single panel. Disclosing all
+anchored contrasts also permits inference of unlisted odds *within* a component.
+Group only within one authorization domain and release only the requested panels.
+A binary64 encoding of five contrasts takes 40 bytes, versus 28 bytes for seven
+private F32 logits. Coordinate count alone cannot minimize encoded bytes.
+The fixture checks exact representability of each anchored difference and uses
+direct logits inside the scorer if an anchor subtraction loses information.
+Equal inputs, ties, an exponent-gap counterexample, stale authorization and
+unsupported observers are executable controls.
+
+A real model places further constraints on feasible rows. For a normalized
+hidden vector h and an affine head Wh+b, the linear part of a family of
+requested log odds is DW, where D takes the requested row differences. On an
+unrestricted real hidden space the number of independent *linear* coordinates
+is rank(DW), at most min(H,U-C). A retained linear map L answers every such
+observation precisely when ker(L) is contained in ker(DW). This is the exact
+linear-algebra design criterion. Lean verifies the kernel-containment equivalence
+for difference-preserving maps with integer outputs and proves the general
+factorization test on reachable producer states. We did not measure the rank of
+these weights. Reordering floating-point dot products to use a fitted basis would
+need its own numerical evidence. The native implementation reuses the original
+normalization, original quantized weights and Metal projection operators.
+[[file:../../dev/proofs/lean/ConditionalLabels.lean::theorem factorsOnImage][Factorization on reachable states and kernel test]].
+
+**** Comparison matrix and selection rule
+
+| Future demand at one fixed position | Private retained values for this fixture | Work on the next request | Admission or falsifier |
+|---+---+---+---|
+| Complete adaptive policy available at the row owner before slot retirement | A fenced lease on the producer row for the duration of the program | Run all permitted queries directly and publish the final result | The lease pins an entire slot. A human choosing later or an external callback may arrive after overwrite. Measure slot occupancy and admission under concurrency. |
+| Identical authorized result | Exact completed answer | Validate its identity and deliver | A new panel or producer may have a different answer. |
+| Known future alphabet of nine labels, arbitrary panels over these IDs | 36 bytes of gathered F32 scores | Local gather and conditional softmax | A label outside the union forces a new plan. The benchmark gives this specialist all possible future IDs up front. |
+| Unknown future IDs, one full model traversal, 4 KiB value budget | 3,584 bytes of owned F32 final residual | Reapply final RMSNorm and original Q8_0 rows to the selected IDs | The full row needs 607,744 bytes. The residual requires access to matching head weights and exact arithmetic. It cannot advance a new token without the corresponding causal state. |
+| Unknown future IDs, direct lookup and adequate memory | 607,744 bytes of owned F32 logits | Local gather and conditional softmax | It wins follow-up latency. Eviction, producer revision change or quota loss requires another decision. |
+| Unknown future IDs and zero retained numeric bytes | Zero score bytes, original input and model available | Repeat the producer | It consumes another forward. A live prefix checkpoint can reduce the repeated work. |
+| Global probability or generated text | Global normalizer or a qualified plan to compute it; for generation, sampler and causal state | Whole-vocabulary reduction or exact sampling | A conditional panel alone cannot supply global mass, generated token identity or new KV/SSM. |
+
+Byte counts apply to retained numeric values per position. Model weights, transient
+buffers, descriptors, the input and KV have separate budgets. The union and residual
+contain more information than the final report. They stay private at the producer.
+When weights reside elsewhere, shipping a residual trades network bytes against
+model and numerical compatibility at the receiver. An Ensemble owner can instead
+keep it local and return only panel answers. A different image, crop, visual position,
+text history, adapter or checkpoint needs an independent producer key. Neither the
+distributed transport nor a vision encoder was timed here.
+
+The Gerbil declaration compiles panel groups into unique gather IDs, component
+anchors and delivery order. It reuses the first observer's ASCENT sealed-report
+and live-epoch rules. A second relation takes future ID coverage, numeric-byte
+budget and permitted recomputation as inputs, selects the best admissible work
+class, and emits the native strategy. With open ID coverage and at most a head
+replay, lowering rejects 3,583 bytes and admits the residual at 4 KiB. Known
+coverage and a 36-byte budget select the union. The native experiment consumes
+these decisions. The priority order prefers a direct read, then head replay,
+then another full producer. It does not estimate future request frequencies.
+Production integration would bind that declaration to each actual producer ticket
+and check the live grant again when a waiting Fiber publishes. Here the scope
+decision is verified in a fixture and compiled before the timing loop.
+[[file:../../dev/proofs/ascent/conditional-labels.ss][Gerbil and ASCENT lowering]] ·
+[[file:../../dev/sysml/clause/policy-panel.sysml::requirement def ConditionalLabelReport][SysML v2 requirement]].
+
+**** What the comparison with PolyStrata establishes
+
+The pinned engine materializes a full verifier row and computes the full-vocabulary
+normalizer once for its logprob line. The server conditions the named alternatives
+and handles the sampled token separately. Its output passes through six-decimal text.
+A direct native caller can use the existing row and condition an entire panel with
+one gather. Our direct control grants access to that row without even charging the
+full host copy. We compare a common model producer and equivalent research observations.
+We do not time the PolyStrata server for this study. Its draft head already copies
+selected original vocabulary rows into a compact output matrix. Preserve that
+physical approach, its optimized kernels, distinct prefill/decode paths and its
+model-specific state and visibility rules. The opportunity in Kontinuum is to let a
+declared future observation and its memory budget choose the representation.
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/src/program/generate.cpp#L254-L293][Logprob output]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/terminal/serve/server_parts/openai_api.py#L123-L151][Named-set normalization]] ·
+[[https://github.com/simplexai-labs/PolyStrata/blob/4106d1a7c1dc37db8c0dd4d51261699d2cb65f4e/engine/metal/src/engine/window.cpp#L2602-L2615][Physical draft head rows]].
+
+Decoder-only named-label scoring is an existing application. vLLM also documents
+last-layer hidden-state extraction. Apple's Cut Cross-Entropy shows how a training
+observer can avoid materializing logits while still computing a global normalizer.
+The research contribution here is the admission rule across future queries, budgets,
+authorization and device lifetime, plus a measured counterexample to treating an
+output mask as a declaration of everything the caller may need.
+[[https://github.com/sgl-project/sglang/blob/main/docs/docs/basic_usage/native_api.mdx][SGLang scoring API]] ·
+[[https://docs.vllm.ai/en/v0.32.0/features/speculative_decoding/extract_hidden_states/][vLLM hidden-state extraction]] ·
+[[https://machinelearning.apple.com/research/cut-your-losses][Cut Cross-Entropy]].
+
+**** Results and architecture decision
+
+On PR #2 at =1aace15f= the complete fresh three-token request had a 1.03-1.07x
+median paired direct/selected ratio across the two prompts and two
+processes. The prepared view reduced the physical output head from 151,936 to 11
+rows. The earlier revision included a ratio below one. Scaling that row reduction
+into a whole-model or service-throughput claim gives the wrong answer.
+
+For an adaptive second query on the same position the residual used 169.57x fewer
+retained value bytes than the full row. Against repeating the three-token forward
+the incremental speedup ranged over 27.19-100.64x and the complete two-question
+speedup over 1.98-2.08x. The certificate replayed all 151,936 F32 values at
+both prompts after the opposite prompt had overwritten the device slot. Both the
+full-row and the known-union controls answered the second query in a few
+microseconds, faster than replay. The 36-byte union has narrower coverage. The
+complete two-question latency was close across the three one-forward methods.
+On this same PR base, the first observer achieved 42.30x / 46.20x at 1,024 targets
+against grouped pinned Metal sampling. The specialized native direct/planned
+ratios were 0.94 / 0.89. The ratios describe different workloads and
+cannot be multiplied.
+[[file:../../dev/evidence/conditional-labels-m2-pro.org][Native baselines, negative controls and all trials]].
+
+The largest demonstrated algorithmic reduction in this search comes from expressing
+which future queries must remain answerable. The strongest implementation reuse is
+one scoped report owner plus existing numeric operators for a second query family.
+The strongest architecture point is the choice of where a future query can resume:
+an answer, original scores, or the state just before the output head. The compiler
+should carry that choice back to the producer before deciding which operations to
+skip. In the GQA path, a headless save formerly stopped after final-layer KV scatter.
+Its saved Sky residual reproduced a blue logit of 10.45991 against the actual
+11.73090. The fix keeps the last attention and feed-forward operations live for
+SAVE_X. A pure KV-only request can still exit early. This protects the observable
+boundary while reusing existing numeric kernels.
+[[file:../../csrc/backends/metal/metal_exec.m::if (!vc->eff_logits && !vc->exit_save_x][Corrected GQA execution boundary]].
+
+Ship the capability first as a same-owner score query under a registered head,
+with per-position value budgets and an owned seal. Keep prefix/KV sharing for
+requests moving to new positions. Add image-conditioned and remote consumers
+under the same contract once their independently qualified producer identity,
+lease and delivery costs are demonstrated. Generalize a physical operator only
+when a second backend or model passes the same late-query and overwrite controls.
+Any end-to-end 10x claim over PolyStrata requires the same application, quality,
+hardware and strongest available client on both sides. The measurements justify
+different choices on a latency/memory frontier and give no global optimum over
+unrestricted inference workloads.
+
+*** Global log probabilities after producer retirement
+:PROPERTIES:
+:CUSTOM_ID: retrospective-global-scores
+:END:
+
+Freeze the following comparison on PR #2 at =f7b26b96= before timing. At one
+position in "Sky color:" or "Snow color:", acknowledge capture, release the
+producer slot, then answer zero, one or eight sequential requests for the
+original next-token log probability at temperature one. The test client chooses
+from eight distinct single-token labels, with its next choice depending on the
+previous answer. Give a closed-alphabet specialist all eight possible IDs in
+advance. The open-alphabet contract admits every original vocabulary ID.
+
+Compare an owned dense F32 row with a lazily cached normalizer, a private table
+of eight F32 logits with a precomputed normalizer, a final residual with a
+precomputed normalizer, and a final residual that computes and caches the
+normalizer on the first request. For the latter, prebind the model's original
+dense Q8_0 output matrix; read the first requested logit directly during the
+same full-head replay. Each later open-label lookup replays only the selected
+row. Charge capture through the last answer and report capture, first-answer
+and subsequent-answer costs separately. Retained bytes concern values for one
+position between calls. Shared weights, reusable scratch, model load, tokenizer,
+query plan and storage for correctness oracles are outside that budget.
+Rotate four arms within each of nine trials after one warm-up, in two independent
+M2 Pro processes. Check each answer against the dense full-vocabulary oracle
+before accepting the trial. Preserve misses, all zero-query cases and negative
+controls. The workload measures inference log probabilities before display rounding.
+
+**** Follow-up fixed before timing the intervention panel
+
+Measure independent global log-probability queries after *one* named token has
+been banned or its raw score shifted by +4 or -4, before sampling. The engine's
+public unmodified logprob line describes a different observation. On each of the
+same two prompts, compare panels of one and 64 interventions, nine rotated
+trials after warm-up in two fresh processes. Include the original leader, a
+banned token that is queried, distinct unedited targets, and repeated IDs.
+Use one dense forward per arm. Compare dense normalization per policy, a direct
+native client holding the full row with one common summary, and a retired-row
+client holding the residual with that summary. Grant the latter one gathered
+Metal projection of all IDs declared in this ordered report. Charge summary
+construction, projection, each answer and the full forward. Include a synthetic
+leader with rounded probability one and a tied-leader case. Require matching
+negative infinity for excluded labels and absolute error at most 1e-10 for
+finite log probabilities against a fresh max-shifted dense oracle per policy.
+
+The first intervention in the original one-item panel banned and queried the
+same ID. Its answer is always negative infinity. Retain those pilot receipts
+and exclude the one-item case from performance conclusions. For a stronger
+follow-up, freeze a one-item query asking for a *different* label after the
+ban. Add an independent dense baseline that returns self-bans immediately
+and computes a normalizer only once per distinct (token, bias) pair. Keep the
+same two prompts, warm-up, nine rotated trials, two processes and tolerances.
+
+**** Decision after the grouped and full-row controls
+
+Make the future score observation explicit in the Scheme report descriptor.
+A fiber requesting the original probability of an unknown token can keep a
+final residual and defer normalization. A reader authorized for a fixed
+alphabet can use a small host table. Independent requests for a one-token
+counterfactual on the same row can share its original log partition, the
+original leader ID and a separately computed log partition excluding that
+leader. When the edited ID is the leader, use the tail directly. Every other
+ID carries at most half the mass, so removing it leaves a well-conditioned
+fraction in exact arithmetic. Add the replacement mass and return only the
+authorized named probability. Distinct fibers keep distinct delivery grants.
+
+On M2 Pro and PR base =a3f9e493=, 64 policies required 40 original scores.
+After capture, the compact client was 43.74-53.46x faster than a dense client
+that already grouped identical edits. Over a complete three-token request
+the paired ratio was 2.10-2.16x. For one meaningful intervention the compact
+client was slower. A direct C++ client retaining the whole row and using the
+same algebra was slightly faster overall even for 64. Compact retention
+reduced its private numerical payload from 607764 to 3604 bytes. Choose it
+when a position quota or a large number of retained positions justifies the
+projection cost. Keep the full row for hot positions and the 40-byte table
+for eight predeclared labels. These choices are local to the model, hardware
+and arithmetic qualification.
+[[file:../../dev/evidence/global-scores-m2-pro.org][Measurements, counterexamples and raw receipts]].
+
+Use the existing scoped ASCENT report owner to derive one normalization
+demand per sealed row, sharing scope, revision and math profile. Retiring a
+fiber retracts its demand while other live readers may continue. Gerbil
+tests cover two readers sharing a demand, distinct arithmetic, stale epochs
+and a reader that needs only conditional scores. The native benchmark binds
+the strategy explicitly. Production wiring would lower the chosen descriptor
+to the existing RMSNorm and output-head operators.
+[[file:../../dev/proofs/ascent/scoped-report.ss][Report admission and partition rule]].
+
+The next candidate is to batch *different* retired positions whose waiting
+fibers request the same output-head rows. Their residuals, partitions and
+rights remain position-specific. The scheduler could reuse packed weight rows
+and amortize Metal submission across independent matrix rows. To decide this,
+compare an indexed native batched gather with per-position replay and a
+full-row host client, charge queue delay to the first answer, and vary ID
+overlap down to zero. Measure actual p95 read latency and total workspace.
+The current experiment measures a batch of policy questions at a single
+position and supplies no cross-position speed estimate.
+
+*** Cross-position output-head replay
+:PROPERTIES:
+:CUSTOM_ID: cross-position-output-head
+:END:
+
+Freeze this comparison over PR #2 at =285ca973= before collecting timings.
+Capture eight distinct prefixes of two token sequences on Qwen2.5-0.5B Q8_0.
+Each grants an ordered vector of eight original-token global log probabilities
+at its own retired position and fixed arithmetic. Prepare the ID layouts and
+weight buffers before serving and report their setup and storage separately.
+Use 8, 4, or 0 shared IDs out of 8 per reader. Compare a full-row host read,
+immediate one-position submission, one submission with independent per-position
+dispatches, one rectangular union projection, and independent dispatches of
+only the readers already ready. Use an actual client thread with simultaneous
+arrivals or a target spacing of 250 microseconds. Take service latency from
+actual enqueue until the returned vector is written. Measure the first arrival's
+p95, p95 over all readers, eight readers per cohort divided by elapsed time,
+physical output cells, packed weights, and explicit Metal buffer bytes.
+Retain transport-free and setup exclusions. Run 31 rotated measured cohorts
+per cell after warm-up in each of two fresh processes. Keep every measured
+trial including slow ones. Match raw F32 bits and normalized values to the
+individual dense rows. A new arithmetic mismatch disqualifies the corresponding
+lowering for the exact observer, with its diagnostic retained. Cover ownership,
+lane permutation, separate partitions, revocation and stale revision separately.
+
+The five-arm pilot kept all trials. Its full-batch policies delayed the
+first staggered reader. Freeze a sixth arm before retiming. ASCENT admits
+positions within one compatible scope and head family. Scheme emits their
+owner permutation, ID layouts and readiness choices. If all eight readers
+are already ready at dispatch, select the rectangle. Otherwise submit exactly
+the available positions independently in one command without waiting for
+more. Keep both prepared plans resident and charge both sets of buffers to
+this policy. Repeat all six arms with the same arrivals, oracle and trial
+counts in two new processes. Record the actual number of rectangle executions.
+
+**** Result and adoption boundary
+
+At PR base =52f8bf2f= the Q8_0 rectangle reproduced every requested raw F32
+score and global log probability at eight distinct positions. Even at zero
+ID overlap, it completed a simultaneous cohort 2.80-3.16x faster than a
+single command with independent projections. Both packed 60928 weight bytes.
+The rectangle computed 512 cells instead of 64 but required only one pair
+of RMSNorm/GEMM dispatches. At full overlap its paired advantage against
+the same control was 1.58-1.66x. These ratios measure the retired-position
+read service. Token generation and model capture are outside this interval.
+
+With full overlap and staggered arrivals, first-reader p95 was 3.17-5.31 ms
+when waiting for the rectangle and 0.64-1.45 ms with the Scheme readiness
+plan. The latter selected zero rectangles in those staggered strata. Prefer
+an already-ready rectangle when its head profile and scope qualify. Protect
+the first reader with immediate ready-subset service. Keep a dense host row
+when its memory is affordable, or a selected-score table when the future
+alphabet is closed. The next decision is whether transient, previously unseen
+ID layouts are worth packing. Compare the first-use packing and indexing cost
+against an indexed read from the original Q8_0 head, including first-reader
+p95 and cold plan lifetime. The prepared measurements cannot price that path.
+[[file:../../dev/evidence/cross-position-m2-pro.org][Full matrix, memory costs and raw traces]].
+
+*** First use of an output-head layout
+:PROPERTIES:
+:CUSTOM_ID: first-use-output-head
+:END:
+
+Freeze the following study on PR #2 at =98661082= before timing. A warm
+Q8_0 worker receives an ordered vector of previously unbound IDs. Read it
+at eight successive sets of distinct retired positions. Measure an individual
+position and an already-ready batch of eight. Use 8 or 64 IDs with contiguous,
+permuted-contiguous, every-other-ID and widely separated addresses. Change
+the base ID each trial. Keep the original model resident and reuse worker
+scratch. Give the packed strategy reusable capacity and charge the actual
+weight copies on first use. Give the indexed strategy one ID upload and one
+original-weight indexed projection per read. Give a borrowed contiguous
+range the existing routed GEMM whenever its full interval fits 128 rows,
+scattering results into caller order. Add direct host lookup from owned
+dense rows as the memory-rich incumbent. All arms deliver original global
+log probabilities with the same privately held partition per position.
+
+In each of two fresh processes rotate arms over 31 trials per stratum after
+one warm-up. Charge validation, layout binding, RMSNorm, projection, command
+submission, wait and host delivery from receipt of the first layout. Record
+binding, first-answer p95 and cumulative times at 1, 2, 4 and 8 uses. Check
+every score against a fresh dense source row at the declared position.
+Separate worker startup, scratch capacity, per-layout bytes and repeat reads.
+Report only observed crossover points. Rejection controls include invalid
+IDs, repeated and permuted IDs and replacement of an earlier layout.
+
+The pilot at =98661082= used the shared 8x16 tile for all indexed widths.
+Inspection of the production routing table showed that width 64 selects
+8x32 for the packed path. Preserve both pilot processes. For the matched
+comparison, bind indexed row addresses to the existing 8x32 tile as well,
+using the same tile selector as the packed implementation. Repeat the
+original matrix on the updated PR base with fresh processes and identical
+acceptance. Attribute indexing and packing differences only within this
+matched comparison. A span can have a different width from its named set.
+
+For the matched runs, use process A to price each eligible GPU strategy by
+its median cumulative time at horizons 1, 2, 4 and 8. Use those choices on
+process B and report regret relative to its own best fixed GPU strategy at
+each horizon. Keep these pre-priced choices distinct from an unknown-lifetime
+decision. For an empirical packing threshold, require packed to beat indexed
+in median paired cumulative time in both processes at the candidate use and
+at every subsequent measured use through eight. Report disagreement and
+unqualified ranges. A stable-price theorem alone cannot supply device prices.
+
+The matched 64-ID scattered panel found a packed-from-start winning suffix
+beginning at use six for eight positions. Freeze a prospective control for
+the distinct decision to switch on the sixth actual use. On both batch sizes
+compare indexed throughout, packed throughout, and five indexed reads followed
+by rebinding to packed before read six. Charge both binds and every answer.
+Keep the same layouts, oracle, trial count and two new processes. Include the
+total at use six, the total at use eight and first-answer p95. The original
+suffix remains a result for advance knowledge of the lifetime.
+
+**** Decision after replication and the prospective switch
+
+Admit direct indexed projection over the original Q8_0 head as the
+low-state route for new scattered layouts. At 64 IDs it keeps 256 bytes of
+indices, while packing copies 60928 bytes of weights. With one queried
+position on =09f200d9=, first-return p95 was 0.545 / 1.531 ms for indexing
+and 1.014 / 3.568 ms for packing. Keep the interval route for a bounded span
+under a scope that permits its internal cells. The same exact head loader
+and production tile bodies qualify the three routes. Grants, position-specific
+partitions and the declared output order still belong to the report owner.
+
+With eight positions and 64 scattered IDs, the apparent six-use crossover
+on =eab3ea86= did not replicate on =09f200d9=. Charging an actual switch on
+use six gave total times of 0.980 / 1.055 times the stay-indexed control on
+the latest eight-use workload. Do not hardcode a sixth-use promotion. Base a
+packing decision on expected future reads, measured savings at the current
+geometry, price revision and memory budget. The Lean bound for a stable-price
+online policy states its assumptions explicitly. ASCENT trained on process A
+came within 5% of process B's best GPU median in 52 of 64 cases on the latest
+revision. The worst selection cost 27.34% extra.
+[[file:../../dev/evidence/first-layout-m2-pro.org][Matched costs, independent switch controls and raw receipts]].
+
+Next, price transitions between related layouts. Replacing one of 64 distinct
+IDs could require one 952-byte Q8 row copy if a qualified existing packed
+slot can be updated after its last GPU reader retires. A pure permutation
+could change only the result-column mapping. Compare both against direct
+indexing and full repacking under the same owner, lease, first-return and
+memory constraints. The 64-to-1 copy count is a work estimate. Its latency
+effect and the frequency of such edits remain open.
+
+*** Edits between retired-position output layouts
+:PROPERTIES:
+:CUSTOM_ID: incremental-output-layout
+:END:
+
+Freeze the study on PR #2 at =36570a52=. Use the same 64 retired Q8_0
+positions, with one position or eight already-ready positions per read.
+Each episode starts by binding 64 distinct scattered IDs and delivering
+the seed answer. Deliver seven further answers for distinct positions or
+cohorts. Rotate the declared order every step and replace 0, 1, 8 or 64
+physical IDs. Compare a full ordered index upload, a full ordered weight
+pack, discovering the missing packed rows from a complete new ID vector,
+and applying a versioned slot-edit receipt to either packed weights or
+original indices. Give the indexed editor the same trusted edits as the
+packed editor. Charge receipt validation, column reconstruction or scatter,
+Metal work and delivery. Separate initial, transition and complete-episode
+times. Record actual payload writes, median binding and transition p95,
+and paired totals in 31 rotated trials after warm-up in two fresh processes.
+A live comparison excludes model capture and transport.
+
+Check raw F32 bits and per-position global log probabilities on every
+delivered ID. Gate a real Metal command with a shared event to hold an old
+reader outstanding. Withhold physical writes until the read retires. A
+logical reorder may publish a new mapping while the old read uses its
+own immutable map. Require rejection of stale base versions, bad old
+values, out-of-range IDs and duplicate edit slots before any partial write.
+Keep estimates about copy work separate from complete query latency.
+
+Keep the physical ID in a stable slot and bind the caller's order to its
+read ticket. At 64 IDs, one packed replacement writes 952 bytes, a complete
+repack writes 60,928 bytes, and the same edit to an index writes four.
+A cyclic reorder writes no GPU-visible layout bytes. A gated Metal command
+returned its earlier order after a new order had been published. The worker
+refused physical writes until that reader retired. An update derived from
+a retired read carries that read's owner and generation to the next call.
+
+An existing packed layout can therefore attain the minimum row writes.
+For a new scattered layout keep the original-index baseline. A client
+that supplies only a new ordered list pays discovery. A producer that
+already knows which slot changed can preserve that fact in the edit it
+sends. Measured episode and tail costs govern route selection.
+[[file:../../dev/evidence/layout-edits-m2-pro.org][Five-way M2 Pro comparison, proof boundary and native receipts]].
+
+The next candidate is to share a head projection across already-ready
+positions whose requested layouts differ. For an initial width W and E
+slot writes, Lean bounds the union of IDs across the entire edit history
+by W+E. For eight positions, each requesting 64 IDs and replacing one per
+transition, an authorized private rectangle computes at most 568 values
+to deliver 512. At full churn it can compute 4,096. Keep both independent
+indexed encodings in one submission and serial first delivery as controls.
+A Scheme fiber owns its position, exact ordered output, authorization
+epoch and deadline. ASCENT can group compatible ready reads. Metal
+executes the chosen geometry. An answer-dependent future request cannot
+join early. The next native test must price time to first authorized
+delivery, tails, submission count and additional private memory.
+
+*** Teacher scores for caller-named tokens at causal prompt positions
+:PROPERTIES:
+:CUSTOM_ID: teacher-causal-rows
+:END:
+
+A distillation caller knows the student candidates before the teacher runs.
+For each requested token position p, it needs the teacher's global log
+probability for each supplied ID in the supplied order, from the prefix
+ending immediately before p. A classification client also needs a named
+label that falls outside the teacher's own top five. These are concrete
+requirements for the identity and completeness of an answer. The sources
+give no distribution for overlap between adjacent positions.
+[[https://github.com/vllm-project/vllm/issues/56860][Distillation RFC and lifecycle follow-up]] ·
+[[https://github.com/vllm-project/vllm/issues/43466][Multilabel HTTP report]].
+
+Freeze the M2 Pro trial on =9205fb8e= with the existing Qwen2.5-0.5B
+Q8_0 fixture. Use one nine-token trajectory per request and eight possible
+causal producer rows. Include empty positions, low-ranked IDs, reordered
+duplicates, and high-overlap and disjoint controls. Compare one dense
+prefill batch with direct ordered gathering, selective output rows with
+direct gathering, and selective rows with a private union gather and
+ordered scatter. Each nonempty position pays its full-vocabulary
+normalization. Independently run each prefix at batch one. Require exact
+raw F32 and binary64 answers for a route to qualify, preserve failed
+comparisons, and report prefill-through-readout wall time including
+normalization. Use two processes and 15 rotated matched trials after
+warm-up. Count separately the output-head rows, named results and private
+union cells. No decode token is appended. Measure no network transport.
+
+The measured pair returned 11,880 named outputs with exact raw bits and
+global probabilities against independent prefix forwards. ID 5000 ranked
+1327 and 3084 at the two probe positions. For four nonempty rows the
+selective head requested four full rows in place of eight. Its paired
+episode time was 1.035 / 0.968 times the dense control. On disjoint rows
+the private host union gathered 256 cells to deliver 32. The stronger
+product priority is an explicit score-only lifecycle on a canonical
+request, with a choice of global probabilities or two-label relative
+scores, correct position and media association, and visible backend
+capability. Keep physical union projection conditional on workload data.
+[[file:../../dev/evidence/teacher-rows-m2-pro.org][Issue matrix, source audit, native evidence and next acceptance case]].

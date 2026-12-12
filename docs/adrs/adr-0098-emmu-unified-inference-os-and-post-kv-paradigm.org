@@ -1,0 +1,210 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0098 — De-KV-ified EMMU Unified Inference OS: Six-Payload Fungibility, Non-UMA Distributed VPT & Zero-C Paradigm Leap
+#+DATE: 2026-12-06
+#+STATUS: Accepted Formal Architecture & Theory Foundation (SysML v2 + Lean 4 12/12 + Quint 200k States Verified)
+#+OPTIONS: toc:3
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0098 — De-KV-ified EMMU Unified Inference OS: Six-Payload Fungibility, Non-UMA Distributed VPT & Zero-C Paradigm Leap :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0098
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081 Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management]]
+:SYSML_PACKAGE: KontinuumEmmuUnifiedInferenceOs
+:END:
+
+** 1. Context & Adversarial Critique Against Mainstream Inference Engines
+
+Mainstream inference engines (vLLM V1 / =vllm-metal=, SGLang v0.5+) are
+*static-tensor batch schedulers* inherited from PyTorch's worldview: a model is
+a monolithic set of immutable GPU tensors allocated inside a greedy 90%–92%
+static memory arena, and a request is a flat 1D token array. Kontinuum already
+outperforms this paradigm on single-node unified memory across three core axes:
+1. *Control plane*: 1-CB 40L/30L zero-glue native dispatch (eliminating Python
+   wrappers and fragmented graph capture).
+2. *Co-residency*: 43.28 GiB dual-model co-residency inside 32 GiB RAM with
+   only 15.31–31.67 MiB dirty RSS (=0.06%= RAM, zero dynamic fragmentation).
+3. *Intra-wave precision*: heterogeneous mixed precision (=Q4_0 + Q2_0_EMMU=)
+   inside a single wave with zero regression.
+
+However, an honest adversarial audit exposes three real moats held by vLLM and
+SGLang where naive extrapolation would fail:
+- *Dimension 4 (Dynamic Irregular Concurrent State)*: real production traffic
+  mixes jagged 128–96K sequences, tree-forked agents, non-prefix edits, hybrid
+  =Gated DeltaNet= (=75%= of layers), and speculative decoding. Even vLLM's
+  GDN =align mode= cannot stack speculative decoding on hybrid GDN, while
+  SGLang's RadixAttention remains a 1D prefix LRU tree with $\Omega(N)$
+  non-prefix edit invalidation cascades.
+- *Dimension 5 (The UMA Illusion vs. Discrete VRAM / EP64 Scale)*: =mmap= over
+  Apple Silicon UMA has zero PCIe copy wall; datacenter 8x H100/B200 clusters
+  must cross discrete HBM, PCIe Gen5, NVLink, and RDMA where vLLM/SGLang deploy
+  TP/PP/DeepEP (EP64) and static PD disaggregation.
+- *Dimension 6 (Day-0 Model Onboarding & RLVR Ecosystem)*: if every new model
+  architecture or silicon generation requires hand-writing thousands of lines
+  of C11/Metal/CUDA, kernel efficiency loses the ecosystem war.
+
+** 2. Decision: Five Radical Axioms of the Unified EMMU Inference OS
+
+Building directly on =ADR-0081= (where Attention =attn_kv= has been fully
+transferred inside EMMU as strictly one 25% payload alongside 75% =gdn_state=
+and =symbolic_fact=) and =ADR-0097= (OOPP & Epistemic Attention/Execution),
+Kontinuum establishes five formal, zero-hardcoding architectural axioms prior
+to runtime landing:
+
+#+begin_src mermaid
+flowchart TB
+  subgraph OS["Unified De-KV-ified EMMU Virtual Address Space (64 Open Strata, 1 Budget)"]
+    P1["attn_kv (25% layers: 15% retrieval / 85% O(1) local)"]
+    P2["gdn_state (75% layers: fast spectral replay + slow Scope-Header)"]
+    P3["expert_weight (Q4_0 / IQ4_XS / Q4_K / Q6_K / Q2_EMMU / ptq1)"]
+    P4["symbolic_fact (0-FLOP Ascent / JTMS facts)"]
+    P5["lora_delta (COW hot-swap adapter strata)"]
+    P6["continuation_cap (SRFI-226 ABA-free branch frames)"]
+  end
+
+  subgraph PlaneA["Plane A: Read-Only 64B Seqlock + 2-bit DRed (672M reads/s)"]
+    TX["Attention-as-EMMU-Transaction (zero allocator silos)"]
+  end
+
+  subgraph Topo["Topology-Agnostic 4-Tier Physical Stratum Cost Hierarchy"]
+    T0["S0: Local HBM"] --> T1["S1: NVLink P2P / UMA"] --> T2["S2: Host DRAM / NVMe-GDS"] --> T3["S3: RDMA Cross-Host"]
+  end
+
+  OS --> PlaneA --> Topo
+#+end_src
+
+*** 2.1 Axiom 1 — Total De-KV-ification: Unified Six-Payload EMMU Fungibility
+No standalone "KV Cache allocator" exists. All six runtime payload classes
+(=attn_kv=, =gdn_state=, =expert_weight=, =symbolic_fact=, =lora_delta=,
+=continuation_cap=) live as typed pages inside *one* EMMU virtual address space
+governed by *one* emergent budget $M_{\text{usable}} - M_{\text{floor}}$.
+Every byte liberated by =attn_kv= head-role splitting (=5x–6x=) or pyramidal
+halting (=OOPP-1=) is *immediately fungible* to upgrade =expert_weight= strata
+(=Q2_0_EMMU -> Q4_0/Q6_K=), retain slow =gdn_state= Scope-Headers, or co-host
+secondary Judge/Draft models. Attention operates strictly as a read-only
+*Plane-A EMMU transaction* emitting zero-HBM *Plane-B shadow-price epilogues*
+(128 B cache-line disjoint, zero false sharing).
+
+*** 2.2 Axiom 2 — Shattering Dimension 4: Hybrid GDN + Speculative Rollback + Split-Merkle Lattice
+Replace 1D prefix LRU trees with EMMU Split-Merkle (=H_spine= / =H_dirty=)
+causal continuation lattices (refuting 1D prefix-hash $\Omega(N)$ non-prefix
+invalidation cascades). Every speculative branch frame pairs:
+- =attn_kv= logical epoch cursor (=O(1)= rollback);
+- =gdn_state= split into fast self-healing heads (~59%–89%, zero-checkpoint
+  spectral suffix replay) and slow anchor heads (~18%–26%, sparse COW EMMU
+  Scope-Headers, 4x–5x smaller than full-layer SSM checkpoints);
+- =conv1d (k=4)= 3-token rolling boundary window (=O(1)= bytes).
+This achieves mathematically exact hybrid GDN + multi-branch speculative
+decoding coexistence — surpassing vLLM's =align mode=.
+
+*** 2.3 Axiom 3 — Shattering Dimension 5: Non-UMA Topology-Agnostic VPT vs. EP64 & Static PD
+Eliminate any hidden assumption of Apple UMA by parameterizing EMMU VPT strata
+over a strictly monotone 4-tier physical cost hierarchy
+(=LocalHBM <= NVLink/UMA <= HostDRAM/GDS <= RDMA=). On discrete-VRAM clusters:
+- *Beating DeepEP (EP64) All-to-All*: =ExFold= (=OOPP-3=) folds 60%–85% of
+  non-protected low-loss cold remote routes into local HBM hot experts with *0*
+  network bytes, while federated 2nd-order Markov lookahead (=ADR-0074=)
+  prefetches remaining unique experts asynchronously over NVLink/RDMA.
+- *Beating Static PD Disaggregation*: transferring only retrieval-head
+  surviving =attn_kv= (~15% x 35%) + sparse slow =gdn_state= heads (~22%)
+  collapses cross-node PD state volume by *5x–19x* while enabling elastic
+  wave-level P/D role switching on commodity PCIe boxes without NVSwitch.
+
+*** 2.4 Axiom 4 — Shattering Dimension 6: Zero-C Algebraic Onboarding & Single-Address-Space RLVR
+Lock Plane-3 C11/Metal/CUDA to a compact, fixed, model-blind basis of stateless
+mathematical atoms (=ADR-0089=, =policy_bits == 0=). Any new frontier model
+whose layer operators lie inside =BasisOps= requires *zero new C/Metal/CUDA
+lines* (=c_lines_added == 0=), onboarding purely as a declarative
+=:clan/poo/object= C4 Profile lowered to =Plan Bytecode= (with C4-Tile AST
+subprocess 0-ULP PSO synthesis across hardware targets). In async RLVR
+rollouts, *Actor + Reference + Judge* share *one* EMMU address space: Actor and
+Reference COW-share immutable =M_base= PTEs separated only by a tiny
+=lora_delta= stratum (=M_base + M_lora + M_judge < 2 * M_base + M_judge=),
+halving RLVR weight VRAM with sub-microsecond continuation fork/retract.
+
+*** 2.5 Axiom 5 — Built-In Anti-Self-Deception: The Four Red-Lines & Anti-Trap Gate
+Promote no paradigm extension unless it passes the conjunctive gate combining
+=ADR-0081= Anti-Trap Firewalls (=Amdahl >= 15%= hotspot admission, unilateral
+degradability across all $2^K$ subsets, sticky quarantine after => 2= rollbacks)
+with all *Four Red-Lines* (Dynamic Hybrid GDN+Spec, Non-UMA Discrete-VRAM
+Validation, Zero-C In-Basis Onboarding, and Gate-1 Formal-to-Silicon Closure).
+
+** 3. Decision & Requirements (Org-SDD Binding)
+
+*** Requirement: Unified Six-Payload EMMU Fungibility & Plane-A Read Isolation
+:PROPERTIES:
+:ID: kont-adr-0098-req-1
+:END:
+
+All six EMMU payload classes (=attn_kv=, =gdn_state=, =expert_weight=,
+=symbolic_fact=, =lora_delta=, =continuation_cap=) SHALL share one conserved
+physical budget, and Attention read queries SHALL never mutate Plane-A Seqlock
+slots.
+
+**** Scenario: Freed attn_kv Pages Immediately Upgrade Cold Expert Precision
+- WHEN head-role splitting frees =delta= bytes of =attn_kv= inside EMMU
+- THEN =expert_weight= may expand by up to =delta= bytes without exceeding =budgetBytes= or restarting the engine.
+
+*** Requirement: Exact Hybrid GDN + Speculative Rollback & Non-Prefix Edit Locality
+:PROPERTIES:
+:ID: kont-adr-0098-req-2
+:END:
+
+EMMU continuation frames SHALL support exact rollback of hybrid GDN + Attention
+speculative branches using sparse slow-head Scope-Headers plus fast-head
+spectral replay while strictly outperforming full SSM snapshots and 1D prefix
+invalidation cascades.
+
+**** Scenario: Rejected Speculative Suffix Restores Exact Hybrid GDN State
+- WHEN a speculative tree branch rejects tokens =[a..W)= on a =3 GDN + 1 QSA= stack
+- THEN =attn_kv= epoch rewinds in =O(1)=, slow GDN heads restore from sparse Scope-Headers, fast GDN heads replay within spectral horizon, and =conv1d= restores its 3-token boundary with zero drift.
+
+*** Requirement: Non-UMA Distributed VPT Collapse & RLVR Single-Address-Space Efficiency
+:PROPERTIES:
+:ID: kont-adr-0098-req-3
+:END:
+
+Discrete-VRAM EMMU VPT routing SHALL strictly obey monotone 4-tier physical
+stratum cost ordering, strictly reduce remote EP64 traffic via =ExFold= +
+prefetches, collapse cross-node PD transfer volume, enforce =c_lines_added == 0=
+for in-basis model onboarding, and COW-share RLVR Actor/Reference base weights.
+
+**** Scenario: RLVR Actor, Reference & Judge Co-Reside Below Duplicated Multi-Process Footprint
+- WHEN =M_lora < M_base= inside one EMMU address space
+- THEN total resident weight memory =M_base + M_lora + M_judge= is strictly less than multi-process =2 * M_base + M_judge=.
+
+*** Requirement: Four Red-Lines & Anti-Trap Conjunctive Promotion Gate
+:PROPERTIES:
+:ID: kont-adr-0098-req-4
+:END:
+
+Every candidate optimization SHALL fail closed unless Amdahl hotspot share is
+=>= 15%=, rollback count is =<= 2= (sticky quarantine beyond 2), and all four
+red-lines pass simultaneously.
+
+**** Scenario: Sub-15% Hotspot or Third Rollback Fails Closed
+- WHEN a lever triggers a third rollback (=rollbacks > 2=) or targets =< 15%= E2E time
+- THEN the Anti-Trap gate rejects promotion and quarantines the lever deterministically.
+
+** 4. Verification & Evidence Links
+
+- Deep Formal Theory & SRS Design Spec:
+  [[file:../designs/emmu-unified-inference-os-and-post-kv-paradigm.org][docs/designs/emmu-unified-inference-os-and-post-kv-paradigm.org]]
+- Executable SysML v2 Package:
+  [[file:../../dev/sysml/compiler/structural-context/emmu-unified-inference-os.sysml][emmu-unified-inference-os.sysml]]
+  (=KontinuumEmmuUnifiedInferenceOs::Audit() = true=, =REQ-EOS-1..5=, =REQ-REDLINE-1..4=)
+- Standalone Lean 4 Proof Suite:
+  [[file:../../dev/proofs/lean/EmmuUnifiedInferenceOsSafety.lean][EmmuUnifiedInferenceOsSafety.lean]]
+  (=12/12= Theorems incl. constructive mainstream-engine refutations, =-DwarningAsError=true=, =0 sorry=)
+- Quint Adversarial State Machine + 6/6 Negative Mutants:
+  [[file:../../dev/proofs/quint/emmu-unified-inference-os/emmu_unified_inference_os.qnt][emmu_unified_inference_os.qnt]] &
+  [[file:../../dev/proofs/quint/emmu-unified-inference-os/emmu_unified_inference_os_adversarial.qnt][emmu_unified_inference_os_adversarial.qnt]]
+  (=invAll= verified across 200,000 transitions; 6/6 red-team mutants killed)

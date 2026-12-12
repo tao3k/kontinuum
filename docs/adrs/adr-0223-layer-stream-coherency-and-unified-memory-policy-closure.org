@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0223: Layer Stream Coherency, Atomic Unified Memory Policy Closure, and Pressure-Coupled Thermal Lowering
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0223: Layer Stream Coherency, Atomic Unified Memory Policy Closure, and Pressure-Coupled Thermal Lowering :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0223-layer-stream-coherency
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-design-layer-stream-coherency][Layer Stream Coherency Design Spec]]
+:END:
+
+** Status
+
+Accepted.
+
+** Context
+
+Kontinuum's constant-memory state folding, asymmetric-silicon energy-optimal lowering, and zero-swap ping-pong layer streaming invariants were formalized and packaged inside `std/algorithms/lowmem-energy-store.ss`, but live serving memory stability (`server/emmu-kv-tiering-plane/memory-governor.ss`) and delimited-continuation layer slicing (`server/continuation-plane/layer-slice-continuation.ss`) still exhibited six structural and concurrency gaps:
+
+1. `lowmem-energy-store.ss` locked `SpinLock` and bumped its seqlock to odd parity without `unwind-protect`, omitted explicit ARM64 `acquire`/`release` memory ordering on seqlock and atomic reads/writes, sampled unsynchronized fields in `lowmem-probe-m4-m5-fast` and `lowmem-safe?`, and lacked an exact-once atomic close fence (`lowmem-close!`).
+2. `memory-governor.ss` wrote seven policy slots across independent atomic boxes (permitting torn hybrid watermark snapshots), retained three plain unlocked mutable boxes (`%gov-last-probe-ms`, `%gov-advised-kb`, `%gov-test-probe-fn`), updated monotonic-max cold credits and mmap peaks with non-atomic check-then-set races, and never tightened asymmetric-silicon thermal ceilings under `soft`/`hard`/`critical` unified memory pressure.
+3. `layer-slice-continuation.ss` executed cold-layer lookahead prefetch and post-retirement eviction without generation-fenced ping-pong admission or disjoint active-slice / pinned-core span validation, mutated `%layer-slice-capable-backends` through an unlocked hash table, and replaced `%live-slice-fiber-sched` without closing the prior `kont-fiber-scheduler`.
+4. `epistemic-execution-backbone.ss` froze frontier, state-algebra, and fabric stores on `epistemic-backbone-close!`, leaving `lowmem-energy-store` unfrozen.
+
+** Decision
+
+1. **Harden `std/algorithms/lowmem-energy-store.ss`**:
+   - Guard every `SpinLock` + seqlock write critical section with zero-closure `unwind-protect` restoring even seqlock parity on fault and releasing the spinlock deterministically.
+   - Apply explicit ARM64 `(memory-order acquire)` / `(memory-order release)` on seqlock transitions and atomic boxes, and read consistent seqlock snapshots in `lowmem-probe-m4-m5-fast` and `lowmem-safe?`.
+   - Add exact-once atomic `closed-b` lifecycle fencing (`lowmem-close!`, `lowmem-closed?`) and wire it into `epistemic-backbone-close!` / `epistemic-backbone-closed?`.
+2. **Modularize Unified Memory Policy & Thermal Coupling (`server/emmu-kv-tiering-plane/memory-governor-policy.ss` + `memory-governor.ss`)**:
+   - Publish immutable `memory-envelope-snapshot` values atomically via a single `:std/sync/atomic` `atomic-box` enforcing `50 <= softPct < hardPct < critPct <= 100`.
+   - Replace all unlocked boxes and non-atomic RMW/max updates with native `:std/sync/atomic` CAS (`atomic-fxbox-max!`), `atomic-fxbox-fetch-add!`, and `atomic-box`.
+   - Couple unified memory pressure transitions (`0..3`) monotonically to `lowmem-recalibrate-thermal!` (`35000 -> 28000 -> 18000 -> 12000 mW`) so `hard`/`critical` pressure blocks `32000 mW` Matrix Cube wakeups.
+   - Expose tracked CLOS-MOP `MemoryGovernorEngine.` and `MemoryGovernorTelemetryCollector.`.
+3. **Add Live Layer Stream Coherency Plane (`server/continuation-plane/layer-stream-coherency.ss` + `layer-slice-continuation.ss`)**:
+   - Validate disjoint lookahead prefetch (`[pfStart, pfEnd) ∩ [activeStart, activeEnd) = ∅`), pinned-core eviction immunity (`[evStart, evEnd) ∩ [coreStart, coreEnd) = ∅`), and generation-fenced two-slot ping-pong progression backed by `lowmem-energy-store` before Lane B I/O submission.
+   - Replace the unlocked backend hash table with a `:std/sync/mutex-guard` protected immutable-list snapshot registry and close replaced `kont-fiber-scheduler` instances deterministically on reset/shutdown.
+   - Expose `LayerStreamTelemetryCollector.`, composable SRFI-226 `LayerStreamCoherencyStage.`, and tracked CLOS-MOP `LayerStreamCoherencyEngine.`.
+
+** Consequences
+
+- Zero torn unified-memory policy reads, zero lost monotonic-max cold credits, zero unlocked global boxes or backend hash races, zero odd-seqlock fault wedges, zero active-slot/pinned-core clobbers, and zero Matrix Cube wakeups under `hard`/`critical` memory distress.
+- Full twelve-engine atomic shutdown closure across `Server.epistemic-plane`, `Server.emmu-kv-tiering-plane`, and `Server.continuation-plane` with zero C/FFI additions, zero `Any` types, and every module strictly `<= 800` LOC.
+- Verified end-to-end by Lean 4 (`21` standalone theorems), Quint (`3/3` unit tests + `100,000 x 60` Rust simulation), strict SysML v2 (`REQ-LSC-1..6`), Actor-Fanout `-:p4` PBT + `O(1)` complexity/benchmark proofs, and real Apple Silicon Metal E2E.

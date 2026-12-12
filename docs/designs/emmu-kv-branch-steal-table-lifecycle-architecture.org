@@ -1,0 +1,33 @@
+#+TITLE: Speculative Branch-Steal Lease Table Lifecycle Safety, Generation Headroom & QSBR Pin Conservation
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-09
+#+OPTIONS: toc:2 num:nil
+
+* 1. Namespace & Feature Scope
+
+- *Scheme Namespace*: ~:tao3k/kontinuum/runtime/emmu-kv/branch-steal-table~ (~runtime/emmu-kv/branch-steal-table.ss~)
+- *Tracked CLOS-MOP Engine*: ~BranchStealTableEngine.~ (inherits ~[AlgorithmEngineBase.]~)
+- *Feature Responsibility*: Zero-FFI, Zero-~Any~ speculative branch-steal lease table managing 64-bit packed lease words ~[state:3 | dirty:1 | gen:16 | race_epoch:44]~ across single-winner local resume vs. cross-process remote steal, four-domain QSBR pin accounting, monotonic race-epoch cancellation, lease-expiry reclaim, symmetric local completion, and exact-once atomic destroy scrubbing.
+
+* 2. Red-Team Audit Findings
+
+1. *Generation-Ceiling Terminal Deadlock & Permanent QSBR Pin Leak*: Both the legacy implementation and prior formal model allowed ~bs-slot-park!~ and ~bs-slot-try-steal!~/~bs-slot-try-local-resume!~ to advance slots to ~gen = 65535~ (~+bs-max-gen+~), after which ~accept-result!~, ~cancel-race!~, ~reclaim-expired!~, ~try-steal!~, and ~try-local-resume!~ all rejected with ~+bs-st-gen-exhausted+~ — permanently deadlocking ~STOLEN_REMOTE~ / ~RUNNING_LOCAL~ slots and permanently leaking four-domain QSBR pins on ~PARKED~ slots.
+2. *Destroy-Path QSBR Pin Leak & Unscrubbed Metadata*: ~bs-table-destroy!~ zeroed ~words~ without resetting ~stat-vec[0]~ (~local-qsbr-pins~) or scrubbing 32-byte Merkle roots and slot metadata, violating ~localQsbrPins == count(PARKED)~.
+3. *Silent 44-Bit Epoch Wraparound & Unchecked Signed Results*: Epoch inputs validated full 64-bit unsigned range and silently masked to 44 bits, allowing ~epoch = 2^44~ to wrap to ~0~ and bypass stale-epoch / cancellation fences; ~bs-slot-accept-result!~ omitted ~u32~ and ~u16~ validation on ~result-val~ and ~claim-gen~, silently wrapping negative fixnums.
+4. *Missing Symmetric Local Completion & Result Reader*: Locally resumed slots lacked a terminal completion transition matching ~bs-slot-accept-result!~ and had no lock-consistent result reader.
+5. *Hot-Path Closure Allocation & Lock-Dependent Destroyed Check*: ~%with-bs-lock~ allocated closures and ~try/finally~ thunks on every operation; ~bs-table-destroyed?~ acquired the table mutex instead of performing a wait-free atomic load.
+
+* 3. Blue-Team Hardened Design
+
+- *Two-Step Generation Headroom Budget*: ~+bs-park-max-gen+ = 65533~ (~#xFFFD~) and ~+bs-claim-max-gen+ = 65534~ (~#xFFFE~). Parking requires ~next-gen <= +bs-park-max-gen+~; claiming (~try-steal!~ / ~try-local-resume!~) requires ~gen <= +bs-park-max-gen+~ (landing at ~<= 65534~); terminal transitions (~accept-result!~, ~complete-local!~, ~cancel-race!~, ~reclaim-expired!~) always have ~gen + 1 <= 65535~ headroom.
+- *Exact Four-Domain QSBR Pin Conservation & Exact-Once Atomic Destroy*: ~closed-b~ (~atomic-fxbox 0 -> 1~ with ~acquire-release~) makes ~bs-table-destroyed?~ wait-free ~O(1)~, gates all operations with pre-lock fast reject + post-lock authoritative check, and scrubs all slot words, metadata, roots, and ~local-qsbr-pins = 0~ exactly once on destroy.
+- *Exact 44-Bit Epoch, 16-Bit Gen & 32-Bit Result Firewalls*: Fail closed (~+bs-st-not-found+~) on any out-of-range epoch (~>= 2^44~ or ~< 0~), generation (~< 0~ or ~> 65535~), or result value (~< 0~ or ~> #xFFFFFFFF~).
+- *Symmetric Local Completion & Result Inspection*: Exports ~bs-slot-complete-local!~ and ~bs-slot-result~.
+- *Zero-Closure `unwind-protect` Locking & Tracked CLOS-MOP*: Replaces closure-based locking with zero-closure ~with-bs-lock~ macro and exports ~BranchStealTableEngine.~ inheriting ~[AlgorithmEngineBase.]~.
+
+* 4. Formal Verification & Test Anchors
+
+- *Lean 4 Proof*: [[file:../../dev/proofs/lean/EmmuKvBranchStealTableLifecycleSafety.lean][EmmuKvBranchStealTableLifecycleSafety.lean]] (5 Red-Team counterexamples + 9 Blue-Team theorems, zero sorry, zero warnings)
+- *Quint Spec*: [[file:../../dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt][emmu_kv_branch_steal_table_lifecycle_spec.qnt]] (6 deterministic adversarial runs + 100,000 Rust-backend steps, ~invAll~ 0 violations)
+- *SysML v2 Contract*: [[file:../../dev/sysml/compiler/structural-context/emmu-kv-branch-steal-table-lifecycle.sysml][emmu-kv-branch-steal-table-lifecycle.sysml]] (~-strict~ 0 errors)
+- *PBT, Complexity & Bench Suite*: [[file:../../t/yanxu/Runtime/emmu-kv-branch-steal-table-lifecycle-pbt-test.ss][emmu-kv-branch-steal-table-lifecycle-pbt-test.ss]]

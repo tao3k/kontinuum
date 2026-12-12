@@ -1,0 +1,253 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0097 — Out-of-Order Pyramidal & Phase-Disaggregated Prefill (OOPP) and Epistemic Next-Gen Attention / Persistent Execution Architecture
+#+DATE: 2026-12-06
+#+STATUS: Accepted Formal Architecture & Theory Foundation (SysML v2 + Lean 4 14/14 + Quint Verified; Staged Implementation)
+#+OPTIONS: toc:3
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0097 — Out-of-Order Pyramidal & Phase-Disaggregated Prefill (OOPP) and Epistemic Next-Gen Attention / Persistent Execution Architecture :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0097
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0074][ADR-0074 Emergent-Floor Unified-Memory Headroom Overclocking & C4-Linearized Physical-mmap Lazy Expert Loader / Exporter]]
+:SYSML_PACKAGE: KontinuumOoppAndEpistemicAttention
+:END:
+
+** 1. Context: Breaking the Last Structural Ceilings Beyond Prefix Caching
+
+Once =ADR-0081= EMMU (=Epistemic Memory Management Unit=, =kont_emmu_*=)
+eliminates up to 97.48% of redundant prefix recomputation (demoting Attention
+=attn_kv= strictly to its 25% payload subtype alongside 75% =gdn_state= and
+=symbolic_fact=) and =ADR-0074= / =ADR-0089=–=ADR-0092= establish emergent-floor
+unified-memory residency, EMMU open-strata GPU VPT, and stateless ARM64 I8MM +
+Metal AMX heterogeneous execution, two remaining traditional bottlenecks
+dominate first-time long-context agent workloads (fresh source trees, streaming
+tool logs, cold multi-document synthesis under tight unified-memory floors):
+
+1. *Conventional Prefill Lock-In* (Chunked Prefill / static PD separation):
+   - *Synchronous Arrival Barrier*: waits for the full prompt byte stream before
+     scheduling compute, wasting 100–2,000 ms of external tool I/O shadow time.
+   - *Rectangular Compute Grid*: pushes 100% of tokens through 100% of layers
+     and allocates full-depth KV for low-information boilerplate.
+   - *Single-Format Weight Coupling*: forces compute-bound Prefill (=GEMM=) and
+     bandwidth-bound Decode (=GEMV=) onto one compromised quantization format.
+   - *MoE Cold-Expert Avalanche*: a 4K–16K Prefill activates nearly 100% of MoE
+     experts per layer, collapsing compute-bound Prefill into NVMe/mmap I/O
+     stalls inside a tight physical memory floor.
+2. *Forward-Pass & Execution Black-Box Lock-In* (FlashAttention / static CUDA Graph):
+   - Reads full =d256= K/V vectors for 85%+ history tokens whose Softmax weight
+     underflows to zero in FP16/BF16.
+   - Materializes dense 2D attention masks and executes GQA decode in the
+     memory-bound =GEMV= regime.
+   - Allocates uniform full-context KV budgets to all heads despite ~85% of
+     heads behaving as local streaming/induction heads.
+   - Discards attention mass after reduction, blinding JTMS causal maintenance
+     and drift/hallucination monitors.
+   - Pays 25–40% decode bandwidth on full 152K–256K vocabulary =LM_HEAD=
+     projections even when Byte-DFA / AST grammar restricts valid next tokens
+     to =|V_valid| <= 2,048=.
+   - Suffers host-driven kernel launch tax on dynamic control flow (branch
+     pruning, dynamic recall, expert folding) and intermediate FP16 dequant
+     round-trips.
+
+** 2. Decision: Unified 13-Pillar Formal Architecture (6 OOPP + 7 Attention/Execution)
+
+Kontinuum establishes a formally verified, zero-hardcoding, Plane-2/Plane-3
+separated architecture spanning two tightly coupled halves. All policy,
+routing, profile algebra, and formal contracts live in Plane-2 Gerbil-Scheme
+(=:clan/poo/object= open prototypes, zero hardcoded model names, layer counts,
+or GiB floors); all numeric kernels remain stateless Plane-3 C11/Metal/CUDA
+primitives (=policy_bits == 0=).
+
+#+begin_src mermaid
+flowchart TB
+  subgraph Plane2["Plane 2: Gerbil-Scheme Executable Profile Algebra & Policy (Zero Hardcoding)"]
+    SPINE["Protected Spine N Bitset (AST / CST / Def-Use Immunity)"]
+    OOPP["OOPP-1..6: Pyramidal Halt + Phase-Quant Map + ExFold Tri-Path + OOO Stream Lease + Spectral Tail-Replay + Cross-Scale Bridge"]
+    ATTNP["ATTN-1..4 & EXEC-5..7: Anchor-First FWHT Bounds + Intensional LCA Fold + Head-Role Split + Epilogue + Sparse LM-Head + Megakernel VM"]
+    SPINE --> OOPP
+    OOPP --> ATTNP
+  end
+
+  subgraph Plane3["Plane 3: Stateless C11 / Metal 3 AMX / ARM64 I8MM / CUDA Primitives (policy_bits == 0)"]
+    H21["H21 Dense Tile Compaction + VPT Open-Strata mmap"]
+    MOE["Metal 2D-Mesh M64xN32 AMX + ARM64 I8MM Q4_K/Q6_K Bifocal Offload"]
+    FA["FWHT Sign-Sketch FlashAttention + Register Epilogue + Sparse LM_HEAD"]
+    VM["Seqlock Shared-Ring Persistent Plan-Bytecode VM"]
+  end
+
+  OOPP --> H21
+  OOPP --> MOE
+  ATTNP --> FA
+  ATTNP --> VM
+#+end_src
+
+*** 2.1 OOPP: Six Pillars of Out-of-Order Pyramidal & Phase-Disaggregated Prefill
+1. *OOPP-1 (AST-Protected Pyramidal Prefill)*: Protects statically tagged
+   structural tokens (=Protected Spine N=: module skeleton, signatures,
+   =Def-Use= bridges, query anchors) unconditionally. At shallow lexical
+   convergence layer =L_lex=, non-protected tokens =P= whose pre-residual
+   attention norm =Delta_t = ||U_t||_2= saturates are halted (with SSMax
+   log-ratio calibration) and compacted in-place into dense 64-token hardware
+   tiles via H21 compaction, allocating =0= deep KV bytes for halted tokens.
+   Hybrid Gated DeltaNet (GDN) layers declare explicit =pyramidal-prunable?=
+   metadata so recurrent state decay steps are never silently corrupted.
+2. *OOPP-2 (Zero-Extra-RAM Phase-Disaggregated =mmap= Quantization)*: Co-stores
+   Prefill compute-native segments (=W4A4/MXFP4/FP8=) and Decode ultra-compact
+   weight-only segments (=ptq1= 1.75-bpw / =q2t=) on NVMe (=ADR-0048=), while
+   mapping strictly *one* phase slice into the active physical RAM window at any
+   layer-slice barrier (=ADR-0062= / VPT =dtype_flags=), guaranteeing zero
+   duplicate resident RAM.
+3. *OOPP-3 (Loss-Gated Tri-Path MoE Prefill)*: Combines open POO Profile
+   calibration micro-tables =(s -> t, scale_bps, loss_bps)= with three disjoint
+   paths:
+   - *Path 1 (Hot Resident)*: GPU batched AMX GEMM on resident hot experts.
+   - *Path 2 (Low-Loss Cold -> Zero-I/O =ExFold= Scalar Folding)*: non-protected
+     tokens activating cold expert =s= fold =w_{i,s} * s_{s->t}= into hot
+     resident target =t= iff =loss < tau_fold= AND =fanin(t) < max_fold_fanin=
+     (preventing FP16 AMX amplitude explosion; =tau_fold = 0= degenerates to
+     exact zero-fold =Audit0ULP= mode).
+   - *Path 3 (Protected Spine =N= or High-Uniqueness Cold =loss >= tau_fold=)*:
+     never blindly folded; routed to =PDScope= 2-layer lookahead DMA prefetch
+     or =DOPS= bifocal ARM64 I8MM CPU offload (=ADR-0091=/=ADR-0092=).
+4. *OOPP-4 (Out-of-Order Epistemic Streaming Prefill + =VPP= + =weaver= Lease)*:
+   Exploits EMMU (=ADR-0081=) Pre-RoPE =attn_kv= frames with Split-Merkle
+   (=H_spine=/=H_dirty=) isolation to prefill closed CST/log chunks during
+   external tool I/O shadow time using =VPP= zero-bubble layer-slice yields,
+   governed by a bounded =Speculative-Stream-Prefill= admission lease with
+   fail-closed micro-slice cancellation settlement.
+5. *OOPP-5 (Per-Head Sparse Spectral Decay Horizon =Tail-Replay= + EMMU Scope-Headers)*:
+   Consistent with =ADR-0081= and =EmmuTheory.lean= (which refute dense WY $M_C$
+   matrices on 75% GDN layers via the 2,304-head spectral probe), each chunk
+   tracks per-head cumulative log-decay =G_C^(h) = sum g_t^(h)= to compute the
+   minimal zero-loss replay window where =exp(sum g^(h)) < eps_ulp= for fast
+   self-healing heads (~59%–89%), while attaching tiny sparse EMMU Scope-Header
+   checkpoints strictly to slow long-horizon heads (~18%–26%).
+6. *OOPP-6 (Bidirectional Cross-Scale Collaboration)*: Resident scout kernels
+   generate =UniPrefill= block-sparse masks for unstructured cold corpora (with
+   =Super32 S1= recall metadata preserved), while deterministic decode suffixes
+   may hand off across scale via =BridgeKV= projections verified at bounded
+   =opcode-15= capsule checkpoints.
+
+*** 2.2 Next-Gen Attention & Execution: Seven Pillars Beyond FlashAttention
+1. *ATTN-1 (Anchor-First Online Softmax + FWHT 1-Bit Upper-Bound Short-Circuit)*:
+   Loads high-energy anchors (=sink + active tail + H22 top-1=) first to raise
+   =m_running= immediately, then evaluates 256-bit Hadamard sign sketches via
+   4x =popcnt= to compute a conservative upper bound =s_upper >= s_true=. When
+   =s_upper + theta_ulp < m_running=, skips full =d256= K/V loads with zero
+   false-negative peak drops; borderline tokens fall back to 64-dim refinement.
+2. *ATTN-2 (Intensional Predicate Attention & Multi-World GQA Folding)*:
+   Replaces materialized 2D masks with 3-instruction register checks over
+   =(dfs_in, dfs_out, dusa_2bit_mask)= and folds =GQA x spec-tree x worlds=
+   into =M_eff >= 64= GEMM tiles over the shared LCA spine, recombining private
+   tails via exact Log-Sum-Exp associativity.
+3. *ATTN-3 (Intra-Layer Head-Role Physical Split inside EMMU =attn_kv=)*:
+   Calibrates per-layer retrieval-head masks (~15% full EMMU =attn_kv= payload
+   pool) vs local induction heads (~85% constant-memory =sink + window + Pinned
+   Scope Skeleton=), slashing Attention =attn_kv= footprint and bandwidth by
+   5x–6x without retraining, and returning freed pages directly to EMMU for
+   =expert_weight= or =gdn_state= use (=ADR-0098=).
+4. *ATTN-4 (Zero-HBM Register Epistemic Epilogue -> EMMU Plane B)*: Accumulates
+   per-region attention mass in SMEM during reduction at zero extra HBM
+   bandwidth and publishes directly into EMMU Plane-B Verification-Work Shadow
+   Pricing (=kont_emmu_*=), JTMS minimal evidence sets =W(kappa)=, =eps=-drift
+   ledgers, and Sink-Collapse IDWR traps (never mutating Plane-A Seqlock slots).
+5. *EXEC-5 (Grammar-Pruned Sparse =LM_HEAD= & Continuous Latent Pondering)*:
+   Applies Byte-DFA / AST valid-token sets =|V_valid| <= 2,048= *before*
+   =LM_HEAD= projection (cutting up to 99% projection bandwidth while preserving
+   exact constrained =argmax=) and supports zero-KV-growth recurrent latent
+   iterations via =looped_depth=.
+6. *EXEC-6 (Seqlock Shared-Ring Persistent GPU Megakernel VM)*: Replaces
+   host-driven dynamic kernel launches with a persistent bytecode interpreter
+   fed by 64-byte SRFI-230 Seqlock descriptors, protected against grid-sync
+   deadlock and starvation by static SM/SG slot reservation and bounded
+   cooperative yield horizons.
+7. *EXEC-7 (Cross-Layer =ptq1= Bilinear Collapse & Shallow Early-Exit Self-Spec)*:
+   Folds RMSNorm/rotation scales bilinearly into compressed bitplane inner
+   products without materializing FP16 weights, and overlaps shallow early-exit
+   drafting with deep-layer verification inside a single model weight set.
+
+** 3. Decision & Requirements (Org-SDD Binding)
+
+*** Requirement: Protected Spine Immunity & Loss-Gated Tri-Path MoE Conservation
+:PROPERTIES:
+:ID: kont-adr-0097-req-1
+:END:
+
+Pyramidal prefill truncation and =ExFold= cold-expert folding SHALL never drop
+or fold any token marked in the Protected Spine =N=, SHALL enforce
+=loss < tau_fold= and bounded hot-expert fan-in =fanin < max_fold_fanin=, and
+SHALL degenerate to zero folding when =tau_fold == 0=.
+
+**** Scenario: Protected Token Never Halted or Folded Under Memory Pressure
+- WHEN a token belongs to Protected Spine =N= and activates an unloaded cold expert
+- THEN pyramidal compaction preserves the token and =ExFold= routes it to Path 3 (DMA prefetch or ARM64 I8MM CPU offload) rather than folding.
+
+*** Requirement: Zero-Extra-RAM Phase-Disaggregated Quantization & Bounded Lease
+:PROPERTIES:
+:ID: kont-adr-0097-req-2
+:END:
+
+Phase-disaggregated =mmap= segments SHALL maintain mutual exclusion of active
+physical phase mappings within the emergent memory budget, and cancelled
+speculative streaming prefills SHALL settle strictly within executed
+micro-slices =<= lease_quota=.
+
+**** Scenario: Phase Switch & Streaming Lease Cancellation Preserve Physical Floor
+- WHEN a request transitions from W4A4 Prefill to =ptq1= Decode or cancels mid-stream
+- THEN resident physical memory never exceeds =budgetBytes= and billed slices never exceed =min(executed, lease_quota)=.
+
+*** Requirement: Conservative FWHT Attention Short-Circuit & Head-Role Bounds
+:PROPERTIES:
+:ID: kont-adr-0097-req-3
+:END:
+
+Anchor-first FWHT upper-bound short-circuiting SHALL guarantee zero
+false-negative pruning of any token with =s_true + theta_ulp >= m_running=,
+intensional LCA folding SHALL preserve exact visible KV coverage, and local
+induction heads SHALL use strictly =O(sink + window + skeleton)= KV memory.
+
+**** Scenario: High-Energy Anchor Eliminates Zero-ULP d256 Reads Without Peak Loss
+- WHEN =m_running= is initialized from =sink + tail + H22 top-1= anchors and =s_upper + theta_ulp < m_running=
+- THEN full =d256= K/V reads are skipped with mathematically zero false negatives against =s_true=.
+
+*** Requirement: Sparse LM-Head Exactness & Deadlock-Free Persistent VM
+:PROPERTIES:
+:ID: kont-adr-0097-req-4
+:END:
+
+Grammar-pruned sparse =LM_HEAD= SHALL preserve the exact constrained =argmax=
+over =V_valid=, and persistent Megakernel VM scheduling SHALL enforce static
+SM/SG reservation =sum(slots) <= total_sm= with bounded cooperative yield.
+
+**** Scenario: Constrained Grammar Slot Skips 98%+ Vocab Projection Rows Safely
+- WHEN Byte-DFA / AST grammar narrows valid tokens to =|V_valid| <= 2,048=
+- THEN sparse =LM_HEAD= computes inner products only over =V_valid= with identical constrained =argmax= and zero KV growth during latent pondering.
+
+** 4. Formal Verification & Design Evidence Links
+
+- Deep SRS & Mathematical Theory Spec:
+  [[file:../designs/oopp-and-epistemic-attention-execution.org][docs/designs/oopp-and-epistemic-attention-execution.org]]
+- Executable SysML v2 Specification:
+  [[file:../../dev/sysml/compiler/structural-context/oopp-and-epistemic-attention-protocols.sysml][oopp-and-epistemic-attention-protocols.sysml]]
+  (=KontinuumOoppAndEpistemicAttention::Audit() = true=, =REQ-OOPP-1..6=,
+  =REQ-ATTN-1..4=, =REQ-EXEC-5..7=)
+- Lean 4 Standalone Formal Proofs:
+  [[file:../../dev/proofs/lean/OoppAndEpistemicAttentionSafety.lean][OoppAndEpistemicAttentionSafety.lean]]
+  (=14/14= Theorems, =-DwarningAsError=true=, =0 sorry=)
+- Quint Formal State Machine + 6/6 Adversarial Mutants:
+  [[file:../../dev/proofs/quint/oopp-epistemic-attention/oopp_epistemic_attention.qnt][oopp_epistemic_attention.qnt]] &
+  [[file:../../dev/proofs/quint/oopp-epistemic-attention/oopp_epistemic_attention_adversarial.qnt][oopp_epistemic_attention_adversarial.qnt]]
+  (=invAll= verified across 60,000 transitions; 6/6 red-team mutants killed)
+- Zero-C First-Knife Prototype:
+  [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]] +
+  [[file:../../server/oopp-effect-handlers.ss][oopp-effect-handlers.ss]] +
+  [[file:../../t/integration/server/oopp-exfold-and-zero-c-delta-strata-e2e-test.ss][oopp-exfold-and-zero-c-delta-strata-e2e-test.ss]]

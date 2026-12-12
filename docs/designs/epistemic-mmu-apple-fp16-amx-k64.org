@@ -1,0 +1,139 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Apple Silicon FP16-Input/FP32-Acc K64 Bank-Skewed AMX & Open Pareto Split-N/Split-M Multi-Strata VPT
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Apple Silicon FP16-Input/FP32-Acc K64 Bank-Skewed AMX & Split-M VPT :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-apple-fp16-amx-k64
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-vpt-superblock-pipeline][Per-Tensor Open Strata, Native IQ4_XS/Q4_K Super-Blocks & Single-CB Multi-Layer AMX Pipeline]]
+:SYSML_PACKAGE: KontinuumEmmuAppleFp16AmxK64
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Architecture
+
+Zero-copy multi-strata MoE execution on Apple Silicon Metal 3 (=Apple8= M2 Pro
+32 GiB Unified Memory) was previously ALU- and barrier-bound under FP32
+=simdgroup_matrix<float,8,8>= =K=32= tiling (=643.9 MoE tok/s= on full 40-layer
+=Qwen4-35B-A3B=, =439.7 MoE tok/s= on full 30-layer =Gemma-4-26B-A4B=). To push
+full-model zero-copy MoE throughput past =1,100-1,190+ MoE tok/s= inside 32 GiB
+RAM while keeping core GPU VPT headers 100% platform-neutral, this specification
+defines an Apple Silicon platform-scoped mixed-precision =simdgroup_matrix<half,8,8>=
+A/B + =simdgroup_matrix<float,8,8>= FP32-accumulator =K=64= double-step engine
+with bank-skewed SRAM (=STRIDE=72= halves = =144 B=), single-read super-block
+pair decoding, Metal =function_constant= dtype specialization, and open Pareto
+Split-N (=M8=/=M16=, =N=32=) plus Split-M (=M32=/=M64=, =N=16=) wave layouts:
+
+#+begin_src mermaid
+flowchart LR
+  subgraph PlaneTwo["Plane 2: Open Composable Strata & Apple Silicon Platform Profile"]
+    MESH["ComposedStrataMesh. (Open N>=1 Strata, Q4_0/Q2_0_EMMU/IQ4_XS/Q4_K)"]
+    APROF["macos-apple-silicon.ss (FP16-K64 M8/M16 Split-N + M32/M64 Split-M Specs)"]
+    MESH --> APROF
+  end
+
+  subgraph CoreNeutral["Plane 3 Platform-Neutral Core (100% AMX-Free)"]
+    VPT["kont_emmu_gpu_vpt_t (64B Cacheline PTE + Per-Tensor Strata + Refcounts)"]
+  end
+
+  subgraph ApplePlatform["Apple Silicon Platform Layer (csrc/include/platform/apple_silicon.h + csrc/backends/metal/)"]
+    GUARD["kont_apple_vpt_amx_fp16_k64_ok + kont_apple_vpt_amx_select_group_cap"]
+    SPEC["Metal 3 Function Constants (0=Dynamic Mixed-Strata, 1..4=Specialized Q4_0/Q2/IQ4_XS/Q4_K)"]
+    SPLITN["M8/M16 Split-N (N=32, <=11.4 KiB SRAM, 4-thr/row K64 Pair Decode)"]
+    SPLITM["M32/M64 Split-M (N=16, <=14.0 KiB SRAM, 8-thr/row Coalesced Octant Decode)"]
+    RED["FP16 Internal out_bk + Vectorized half4 Canonical Ascending FP32 Reduce"]
+    GUARD --> SPEC
+    SPEC --> SPLITN
+    SPEC --> SPLITM
+    SPLITN --> RED
+    SPLITM --> RED
+  end
+
+  APROF --> GUARD
+  VPT --> SPEC
+#+end_src
+
+Strict Plane-2 / Plane-3 and Platform Layer contracts remain enforced:
+- Core VPT headers ([[file:../../csrc/include/kont_emmu_gpu_vpt.h][kont_emmu_gpu_vpt.h]], [[file:../../csrc/core/emmu_gpu_vpt.c][emmu_gpu_vpt.c]]) remain 100% platform-neutral (=ZERO_AMX_IN_NEUTRAL_CORE_OK=).
+- All Apple Silicon FP16/K64 tile predicates live exclusively in [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]] and [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]].
+- All 12 Plane-3 native files pass =ResidencyBoundaryContract. .assert-plane3-file-purity!= (zero =___SCMOBJ=, =gambit.h=, =getenv(=, or model-specific identifiers).
+
+** 2. Requirements & Formal Verification Obligations
+
+*** Requirement: Apple Silicon FP16-Input / FP32-Acc K64 Bank-Skewed Tile Contract
+:PROPERTIES:
+:ID: req-emmu-34
+:SYSML_REQ: REQ-EMMU-34
+:REQ_MODALITY: MUST
+:END:
+
+The macOS Apple Silicon platform layer ([[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]] and
+[[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]) MUST own the mixed-precision
+=simdgroup_matrix<half,8,8>= A/B + =simdgroup_matrix<float,8,8>= FP32
+accumulator =K=64= double-step tile contract (=KONT_APPLE_AMX_FP16_TILE_K = 64=,
+bank-skewed =KONT_APPLE_AMX_FP16_SRAM_STRIDE = 72= halves = =144 B=,
+=KONT_APPLE_AMX_HALF_SRAM_CAP_BYTES = 16384= guaranteeing >= 2 resident
+threadgroups per 32 KiB GPU core across =M8=/=M16= Split-N and =M32=/=M64=
+Split-M layouts, with verified zero-extra-SRAM in-place FP32 output staging),
+while keeping platform-neutral core VPT headers strictly free of Apple/AMX symbols.
+
+**** Scenario: Occupancy & In-Place Staging Admission Across M8/M16/M32/M64
+- GIVEN symbolic batch size =B in [0..127]= and model dimensions =(H, F)=
+- WHEN =kont_apple_vpt_amx_select_group_cap(B)= and =kont_apple_vpt_amx_fp16_k64_ok(cap, H, F, 4)= evaluate the Apple Silicon platform contract
+- THEN =B=0= fails closed (=0=), every =B >= 1= maps to ={8, 16, 32, 64}= with total SRAM =<= 14,336 B <= 16,384 B= (=2x <= 32,768 B=), stride =144 B mod 128 B = 16 B != 0= (eliminating 8-way SRAM bank conflicts), in-place FP32 staging never overflows its backing tile, and oversized =M=128= or non-64-aligned dimensions are rejected fail-closed.
+
+*** Requirement: Single-Read Super-Block Pair Decoding & Pareto Split-N/Split-M Dispatch
+:PROPERTIES:
+:ID: req-emmu-35
+:SYSML_REQ: REQ-EMMU-35
+:REQ_MODALITY: MUST
+:END:
+
+The Apple Silicon Metal 3 VPT MoE actuator ([[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]]) MUST step
+=K=64= weights per threadgroup barrier across all open on-chip dtypes (=Q4_0=,
+=Q2_0_EMMU=, =IQ4_XS=, =Q4_K=), reading shared 32-byte K-quant nibble chunks
+once per 64-weight sub-block pair with aligned 32-bit super-block loads,
+MUST use Metal =function_constant= specialization for uniform-dtype waves while
+preserving slot-0 dynamic mixed-dtype open-strata dispatch, MUST route =M32=/=M64=
+through Split-M (=N=16=, 8-thread-per-row coalesced octant decoding, vectorized
+=float4=/=half4= epilogues), and MUST accumulate internal FP16 =out_bk= in
+canonical ascending =k = 0..top_k-1= FP32 order without regressing reference cosine.
+
+**** Scenario: Live Apple M2 Pro Full 40-Layer Qwen4-35B-A3B & Co-Resident 30-Layer Gemma-4-26B-A4B
+- GIVEN =43.28 GiB= simultaneously co-mapped zero-copy (=29.84 GiB= Qwen4-35B-A3B =IQ4_XS=+=Q4_K= across multi-window Strata 0..1 + =13.45 GiB= Gemma-4-26B-A4B =Q4_0= in Stratum 0) inside 32 GiB Unified Memory
+- WHEN executing single-CB zero-sync multi-layer waves across =B in {1, 8, 16, 32, 64}=
+- THEN CPU FP32 GGML reference vs Metal 3 AMX matches across all four regimes (=M8=/=M16=/=M32=/=M64=) at =cos = 0.9999996= (=max_abs_diff = 0.000055=), full 40-layer =Qwen4-35B-A3B= reaches =1,114.2 MoE tok/s= at =B=32= (=28.72 ms=) and =1,190.1 MoE tok/s= at =B=64= (=53.78 ms=, =phys_footprint = 18.70 MiB=), and co-resident full 30-layer =Gemma-4-26B-A4B= reaches =863.2 MoE tok/s= at =B=32= (=37.07 ms=) and =884.3 MoE tok/s= at =B=64= (=72.37 ms=, =phys_footprint = 31.11 MiB=).
+
+** 3. Adversarial Failure Modes & Red-Team Mutants
+
+All eight adversarial failure modes are directly encoded and killed (=rc=10=) by
+[[file:../../dev/proofs/cbmc/epistemic-mmu-apple-fp16-amx-k64-c11/harness.c][harness.c]]:
+1. =KONT_MUTANT=1=: Admitting oversized =M=128= cap (overflows 16 KiB SRAM cap =24,064 B > 16,384 B=).
+2. =KONT_MUTANT=2=: Dropping =K=64= alignment guard on =hidden_dim= (causes out-of-bounds =K64= read).
+3. =KONT_MUTANT=3=: Dropping =K=64= alignment guard on =ffn_dim=.
+4. =KONT_MUTANT=4=: Admitting wrong simdgroup count (=sg != 4=, breaking 128-thread cooperative decode).
+5. =KONT_MUTANT=5=: Collapsing =B=64= down to =M=32= (causes 2x redundant expert weight DRAM reload).
+6. =KONT_MUTANT=6=: Returning nonzero group cap for =B=0= (violates fail-closed admission).
+7. =KONT_MUTANT=7=: Removing =+8= half bank-skew padding (=128 B mod 128 B = 0=, triggering 8-way SRAM bank conflicts).
+8. =KONT_MUTANT=8=: Under-estimating Split-M =M64= output staging size by half (hides =x_raw= overflow).
+
+** 4. Traceability Matrix (Formal Proofs, Production Code & Empirical Qualification)
+
+| Layer | Artifact | Verification Evidence |
+|---|---|---|
+| Executable SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-apple-fp16-amx-k64.sysml][epistemic-mmu-apple-fp16-amx-k64.sysml]] | =KontinuumEmmuAppleFp16AmxK64::Audit() = true= |
+| Lean 4 Theorem Prover | [[file:../../dev/proofs/lean/EmmuAppleFp16AmxK64Safety.lean][EmmuAppleFp16AmxK64Safety.lean]] | 7/7 theorems (=LEAN4_APPLE_FP16_AMX_K64_OK=, =-DwarningAsError=true=, 0 =sorry=) |
+| Quint State Machine | [[file:../../dev/proofs/quint/epistemic-mmu-apple-fp16-amx-k64/epistemic_mmu_apple_fp16_amx_k64.qnt][epistemic_mmu_apple_fp16_amx_k64.qnt]] | =100,000 x 102 = 10.2M= states explored, 0 violations |
+| CBMC C11 + Red-Team Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-apple-fp16-amx-k64-c11/harness.c][harness.c]] | Nominal =0 of 54 failed= + =8/8= mutants killed (=rc=10=) |
+| Apple Silicon Platform Header | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]] | Single-source =kont_apple_vpt_amx_fp16_k64_ok= & =select_group_cap= |
+| Apple Silicon Platform Profile | [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | =+macos-apple-silicon-vpt-amx-specs+= (=M8/M16/M32/M64 K64=) |
+| Metal 3 Backend Actuator | [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]] | =-O3 -Wall -Wextra -Werror= clean; =cos=0.9999996=; =1,190.1 MoE tok/s= (40L Qwen4) & =884.3 MoE tok/s= (30L Gemma-4) |

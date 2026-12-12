@@ -7,8 +7,7 @@
 ;;; + Delimited Continuation O(1) Rollback.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool element? validate)
-        :clan/poo/types/object-contract
+        (only-in :clan/poo/type Type. Record define-type String Bool element? validate)
         :gerbil-parser/language-support/grammar
         (only-in :gerbil-parser/src/runtime/parser parse-source)
         (only-in :gerbil-parser/src/runtime/machine parser-machine-runtime parser-machine-grammar-digest)
@@ -114,19 +113,15 @@
 (define-type (StepListType @ Type.)
   .element?: (lambda (v) (and (list? v) (list-every (lambda (s) (element? PlanStepContract s)) v))))
 
-(def PlanStepContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.plan-step
-       responsibilities:
-       (.o name: String
-           cost: PositiveCost)))
+(define-type PlanStepContract
+  (.cc (Record name: [String]
+               cost: [PositiveCost])
+       identity: 'kontinuum.plan-step))
 
-(def PlanBudgetContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.plan
-       responsibilities:
-       (.o budget: PositiveBudget
-           steps: StepListType)))
+(define-type PlanBudgetContract
+  (.cc (Record budget: [PositiveBudget]
+               steps: [StepListType])
+       identity: 'kontinuum.plan))
 
 ;;; Parse source using the compiled Gerbil-Parser machine and emit ParseArtifact v1.
 (def (parse-plan-source (source : :string))
@@ -174,24 +169,23 @@
 ;;; Returns '() when valid, or a list of structured diagnostic symbols/records.
 (def (validate-plan-poo plan-obj)
   => :list
-  (let ((structural-issues (diagnose PlanBudgetContract plan-obj)))
-    (if (pair? structural-issues)
-      (list (list 'poo-structural-violation (length structural-issues)))
-      (let* ((budget (.@ plan-obj budget))
-             (steps (.@ plan-obj steps))
-             (total-cost (foldl (lambda (s acc) (+ acc (.@ s cost))) 0 steps))
-             (names (map (lambda (s) (.@ s name)) steps))
-             (unique-names (list-dedup-strings names))
-             (issues '()))
-        (when (> total-cost budget)
-          (set! issues
-                (cons `(budget-exceeded (total . ,total-cost) (budget . ,budget))
-                      issues)))
-        (when (< (length unique-names) (length names))
-          (set! issues
-                (cons `(duplicate-step-name (names . ,names))
-                      issues)))
-        (:- (reverse issues) :list)))))
+  (if (not (element? PlanBudgetContract plan-obj))
+    (list (list 'poo-structural-violation 1))
+    (let* ((budget (.@ plan-obj budget))
+           (steps (.@ plan-obj steps))
+           (total-cost (foldl (lambda (s acc) (+ acc (.@ s cost))) 0 steps))
+           (names (map (lambda (s) (.@ s name)) steps))
+           (unique-names (list-dedup-strings names))
+           (issues '()))
+      (when (> total-cost budget)
+        (set! issues
+              (cons `(budget-exceeded (total . ,total-cost) (budget . ,budget))
+                    issues)))
+      (when (< (length unique-names) (length names))
+        (set! issues
+              (cons `(duplicate-step-name (names . ,names))
+                    issues)))
+      (:- (reverse issues) :list))))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 3. Live Gerbil-Parser LR Checkpoint Next-Token Masking
@@ -255,14 +249,14 @@
   ((mode                : :symbol)
    (accepted?           : :boolean)
    (final-source        : :string)
-   (plan-poo            :? :t)
+   plan-poo
    (tokens-generated    : :fixnum)
    (tokens-wasted       : :fixnum)
    (syntax-masked-count : :fixnum)
    (contract-backtracks : :fixnum)
    (kv-blocks-reclaimed : :fixnum)
    (kv-pool-stats       : :list)
-   (grammar-digest      : :t))
+   grammar-digest)
   id: tao3k/kontinuum#decode-report
   transparent: #t
   final: #t)

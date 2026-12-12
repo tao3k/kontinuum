@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Multi-Actor Epistemic Admission, SRFI-226 Preemption Arena & 120Hz Host QoS Isolation
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Multi-Actor Epistemic Admission, SRFI-226 Preemption Arena & 120Hz Host QoS Isolation :design:sdd:
+:PROPERTIES:
+:ID: kont-design-multi-actor-epistemic-admission-qos
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumMultiActorEpistemicAdmissionQos
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/MultiActorEpistemicAdmissionQosSafety.lean
+:QUINT_SPEC: dev/proofs/quint/multi_actor_epistemic_admission_qos_spec.qnt
+:END:
+
+** 1. Architectural Contract & Adversarial Failure-Mode Isolation
+
+Foreground interactive actors share unified memory and GPU queues with background E-core synaptic condensation writers and speculative forks. Kontinuum enforces five non-negotiable multi-actor isolation invariants across =Server.scheduler-plane=, =Server.delimited-control=, =Runtime.emmu=, and =Kernel.tile-schedule=:
+
+| Isolation Axis | Enforced Mechanism | Verified Bound |
+|---|---|---|
+| *Cross-Actor VSync Margin* | Global =FrameQuantumBank= across all concurrent actors | `fgUsed + bgUsed <= 4000 us` (`>= 2500 us` UI + `>= 1833 us` SLC guard in `8333 us` frame) |
+| *Foreground & Pressure Priority* | Dual-mode calm-surplus admission broker | `bgGranted == 0` when `fgWaiting > 0` or `hostPressure > 0`; `1500 us` calm surplus cap |
+| *Slab Seqlock Anti-Starvation* | Epoch-paced background writer governor | `<= 1` slab write / foreground probe window -> `retries <= 2 <= 8`, `0` spurious L3 wakeups |
+| *Preemption Heap Bound* | Bounded SRFI-226 parked continuation arena | `parkedSlots <= 4`, `parkedBytes <= 1024 KiB`; overflow cancels speculative branch cleanly |
+| *Preemption Latency & Leaf Safety* | Off-slab preemptible compilation + O(1) non-preemptible leaf flip | Leaf `<= 2 us` (`0` loops, `0` preemption in odd seq); preemption latency `<= 1502 us` |
+
+** 2. Module Decomposition & Yuanxu Plane Ownership
+
+| Yuanxu Namespace | Responsibility | Verified Bound / Invariant | Implementation Substrate |
+|---|---|---|---|
+| =Server.scheduler-plane= | Global 120Hz =FrameQuantumBank= credit ledger across all actors | `fgUsed + bgUsed <= 4000 us`; `fg + bg + 2500 + 1833 <= 8333 us` | [[file:../../server/scheduler-plane/scheduler-admission.ss][scheduler-admission.ss]], [[file:../../server/scheduler-plane/scheduler-credit.ss][scheduler-credit.ss]] |
+| =Server.delimited-control +preemption= | Bounded SRFI-226 parked continuation arena + clean cancellation | `parkedSlots <= 4`, `parkedBytes <= 1024 KiB`, `0` slab mutation on cancel | [[file:../../server/delimited-control/features/preemption/interface.ss][interface.ss]] |
+| =Runtime.emmu +scheme-pure-boundary= | Epoch-paced background writer governor & O(1) non-preemptible leaf commit | `<= 1` write/window, leaf `<= 2 us`, `retries <= 2 <= 8`, `0` preemption in leaf | [[file:../../runtime/concurrency/atomic.ss][atomic.ss]] |
+| =Kernel.tile-schedule +roofline-tile-engine= | GPU micro-quantum slicing bound to global frame bank tokens | Single quantum `<= 1500 us` AND global bank authorization mandatory | [[file:../../kernel/tile-schedule/tile-dispatch-solver.ss][tile-dispatch-solver.ss]] |
+| =Server.epistemic-plane= | Dual-mode admission broker separating foreground interactive vs background condensation | `bgGranted == 0` under contention/host pressure; calm surplus liveness | [[file:../../server/epistemic-plane/interface.ss][interface.ss]] |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Global FrameQuantumBank Preserving 120Hz Host VSync Margin
+:PROPERTIES:
+:ID: kont-design-maea-req-1
+:SYSML_REQ: REQ-MAEA-1
+:REQ_MODALITY: MUST
+:END:
+
+=Server.scheduler-plane= MUST govern GPU micro-quantum admission via a single global per-VSync =FrameQuantumBank= (`fgUsed + bgUsed <= 4000 us`) across all concurrent actors, guaranteeing `>= 2500 us` WindowServer UI reserve and `>= 1833 us` SLC guard inside every `8333 us` 120Hz frame.
+
+**** Scenario: Three Concurrent Actors Compete Inside One VSync Window
+- WHEN a background actor consumes `1500 us` and two foreground actors subsequently request `1500 us` and `1000 us` inside the same frame
+- THEN the global bank admits `1500 + 1500 + 1000 = 4000 us` and strictly defers any further dispatch until the next VSync tick (`invVsyncMarginPreserved`).
+
+*** Requirement: Strict Foreground & Host-Pressure Isolation
+:PROPERTIES:
+:ID: kont-design-maea-req-2
+:SYSML_REQ: REQ-MAEA-2
+:REQ_MODALITY: MUST
+:END:
+
+=Server.epistemic-plane= and =Server.scheduler-plane= MUST grant background speculative or condensation actors `0 us` whenever `fgWaiting > 0` OR `hostPressure > 0`, while guaranteeing up to `1500 us` of surplus per calm idle frame so synaptic condensation makes monotonic `NSR` progress.
+
+**** Scenario: WindowServer Pressure Spike Preempts Background Dispatch
+- WHEN host pressure rises (`hostPressure = 1`) while a background actor is active
+- THEN new background admissions are blocked (`0 us`) and the running background actor is preempted cleanly at its micro-quantum boundary.
+
+*** Requirement: Epoch-Paced Seqlock Writer Eliminating Spurious L3 Escalation
+:PROPERTIES:
+:ID: kont-design-maea-req-3
+:SYSML_REQ: REQ-MAEA-3
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu= MUST pace background slab writes to at most `1` commit per foreground probe window so foreground L0 probes complete within `<= 2` attempts (strictly inside `seqlockRetryCap = 8`) with `0` spurious L3 DRAM escalations.
+
+**** Scenario: Foreground L0 Probe Concurrent With Background Condensation Commit
+- WHEN a background E-core writer commits a newly graduated morphism during an active frame
+- THEN foreground L0 reads observe at most `2` Seqlock retries and suffer `0` fallback wakeups (`fgSpuriousEscalations == 0`).
+
+*** Requirement: Bounded SRFI-226 Parked Continuation Arena
+:PROPERTIES:
+:ID: kont-design-maea-req-4
+:SYSML_REQ: REQ-MAEA-4
+:REQ_MODALITY: MUST
+:END:
+
+=Server.delimited-control +preemption= MUST bound live parked background continuations to `<= 4` slots and `<= 1024 KiB`; upon saturation, overflow speculative continuations MUST be cleanly cancelled with zero slab mutation rather than growing heap root-scan cost.
+
+**** Scenario: Fifth Preemption Saturates Continuation Arena
+- WHEN `4` background continuations are already parked (`1024 KiB`) and a 5th background actor is preempted by foreground arrival
+- THEN the 5th speculative continuation is dropped cleanly (`bgCancelledCount += 1`), preserving `parkedSlots == 4` and bounded STW-GC scan time.
+
+*** Requirement: Off-Slab Compilation Split & `<= 1502 us` Preemption Latency Bound
+:PROPERTIES:
+:ID: kont-design-maea-req-5
+:SYSML_REQ: REQ-MAEA-5
+:REQ_MODALITY: MUST
+:END:
+
+Background morphism compilation MUST execute off-slab in preemptible Scheme code; only the O(1) atomic Seqlock flip and word store (`<= 2 us`, zero loops, zero allocation) runs non-preemptibly, strictly forbidding preemption while `slabSeq % 2 == 1` and bounding foreground preemption latency to `<= 1502 us`.
+
+**** Scenario: Preemption Request Arrives During Leaf Commit
+- WHEN foreground demand arrives while a writer is inside its O(1) non-preemptible leaf commit
+- THEN preemption is deferred for `<= 2 us` until `slabSeq` returns even (`preemptedWhileInLeaf == false`).
+
+** 4. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/MultiActorEpistemicAdmissionQosSafety.lean][MultiActorEpistemicAdmissionQosSafety.lean]] (8/8 theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/multi_actor_epistemic_admission_qos_spec.qnt][multi_actor_epistemic_admission_qos_spec.qnt]] (6/6 tests + `5,000 x 35` traces `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/multi-actor-epistemic-admission-qos.sysml][multi-actor-epistemic-admission-qos.sysml]] (`REQ-MAEA-1..5`, `Audit() = true`).

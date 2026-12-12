@@ -1,0 +1,30 @@
+{
+  "protocol-id": "openai-responses-v1",
+  "standard-family": "openai",
+  "spec-version": "2025-03",
+  "vendor": "openai-standard",
+  "base-path": "/v1/responses",
+  "routes": [
+    "POST /v1/responses",
+    "GET /v1/responses/{id}",
+    "DELETE /v1/responses/{id}",
+    "POST /v1/chat/completions",
+    "GET /v1/models"
+  ],
+  "sse-streaming": true,
+  "sse-events": [
+    "response.created",
+    "response.output_text.delta",
+    "response.completed"
+  ],
+  "sse-done-sentinel": "[DONE]",
+  "stateful-continuation": true,
+  "branching-fork": true,
+  "tenant-isolation": "strict-404",
+  "backpressure-status": 503,
+  "extension-capabilities": [
+    "previous-response-id-chaining",
+    "prompt-cache-key-routing",
+    "openai-responses-sse-streaming"
+  ]
+}

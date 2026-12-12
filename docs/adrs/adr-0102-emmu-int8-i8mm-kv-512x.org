@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0102 — EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D 512x DRAM Reduction & Runtime.emmu +int8-i8mm-kv Feature
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0102 — EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D 512x DRAM Reduction & Runtime.emmu +int8-i8mm-kv Feature :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0102
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0101][ADR-0101 Native FP16 Plane-B KV 2D (4-Batch x 2-QHead) Register-Shared Fused EMMU Super32 & Runtime.emmu +fp16-kv Feature]]
+:SYSML_PACKAGE: KontinuumEmmuInt8I8mmKvProtocols
+:END:
+
+** 1. Context: 512x Compound KV DRAM Reduction & ARM64 I8MM SMMLA Attention Engine
+
+In =ADR-0101=, native FP16 Plane-B KV with =2D (4-batch x 2-qhead = 8-way)= register sharing achieved =256x= compound KV DRAM reduction (=2x= FP16 x =8x= 2D x =16x= Plane-A Super32 skip). On Apple Silicon M2 Pro (=FEAT_I8MM=1=, =FEAT_DotProd=1=), moving Plane-B KV to symmetric per-token =Q8_0= INT8 (=1 B/elem=) unlocks two multiplicative ceilings simultaneously:
+- *Exact =512x= Compound KV DRAM Reduction*: =4x= INT8 vs FP32 (=2x= smaller than =ADR-0101= FP16, doubling concurrent batch or context capacity in unified memory!) x =8x= 2D register sharing x =16x= Plane-A Super32 skip = *=512x= vs naive FP32 dense attention*;
+- *ARM64 I8MM (=vmmlaq_s32=) =32 int8xint8 MACs/inst=*: Pre-packing 4 query pairs =(8 queries)= once per wave lets =8= =vmmlaq_s32= instructions evaluate =256= MACs =(8 queries x 2 K-tokens x 16 dims)= from just two 16-byte K loads (=8x= MAC/inst over FP32 FMA);
+- *Mathematical Exactness & 3-Way Hardware Backend Invariance*: Enforcing =head_dim <= 256= (covering =Qwen4-35B-A3B= =128= and =Gemma-4-26B/31B= =256=) guarantees =|dot_i32| <= 256 * 127 * 127 = 4,129,024 < 2^24 = 16,777,216= — zero =int32= overflow, zero =int32 -> fp32= conversion rounding loss, and bit-exact =0-ULP= invariance across ARM64 =SMMLA=, ARM64 =SDOT=, and pure scalar C11;
+- *Zero Per-Element V Dequantization Multiply*: Folding =v_scale[t]= into the 8 scalar FP32 softmax weights once per token (=w_eff[g][t] = w[g][t] * v_scale[t]=) with hoisted transposed weight tiles lets register-pinned =vld1_s8= V accumulation keep all 16 FP32 accumulators pinned in NEON registers across the entire 32-token Super32 block.
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation + =Runtime.emmu +int8-i8mm-kv=
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_INT8_I8MM_KV= (=1u << 26=).
+- =csrc/include/kont_simd_emmu_int8_i8mm_kv.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_int8_quantize_slab=: Stateless fail-closed symmetric =Q8_0= quantizer (rejects non-finite inputs and invalid =head_dim=).
+  - =kont_substrate_emmu_s32_int8_i8mm_kv_2d_range=: Fail-closed Weaver tenant, even-GQA >= 2, =head_dim <= 256 & 16B aligned=, and strict FP32 softmax/accum guards; zero Plane-B reads on pruned, cross-tenant, or dirty-Seqlock blocks (verified via =+nan.0= scale poison traps).
+- =csrc/ffi-platform.ss=: Thin zero-copy FFI shims =c-kont-substrate-emmu-int8-quantize-slab= & =c-kont-substrate-emmu-s32-int8-i8mm-kv-2d-range=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & =Runtime.emmu +int8-i8mm-kv=
+- =runtime/emmu/int8-i8mm-kv-executor.ss= + =runtime/emmu/features/int8-i8mm-kv/{types.ss,objects.ss,interface.ss}= + =init.ss=: Adds cohesive =+int8-i8mm-kv= feature directly to independent =Runtime.emmu= explicit DI module (=(emmu +super32 +strat-gdn +pipeline +fp16-kv +int8-i8mm-kv)=; zero =runtime/framework/=).
+- =runtime/substrate-bridge/=: Exports =+cap-emmu-int8-i8mm-kv+= & =substrate-has-emmu-int8-i8mm-kv?=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuInt8I8mmKv512xSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =342/342= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-int8-i8mm-kv-c11/harness.c= — =BASE 0/101 failed= + =8/8= Red-Team adversarial mutants killed (=261/261= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-int8-i8mm-kv-protocols.sysml= — 22nd strict executable package =KontinuumEmmuInt8I8mmKvProtocols::Audit() = true= (=REQ-EMMUI8-1..3=, =12= witnesses, =370= combined witnesses).
+- *Single-Core Roofline & Backend Invariance*: =Qwen4-8K B=16 HD=128= =2,348.0 us= (=1.64x= vs FP32, =1.15x= vs FP16); =Gemma4-8K B=16 HD=256= =4,448.0 us= (=1.69x= vs FP32, =1.18x= vs FP16); =SMMLA == SDOT == Scalar= =0-ULP= (=fnv64= bit-identical), =B=1 == B=16= =0-ULP=, =1W == 8W= =0-ULP=, =0= NaN leaks under poisoned cold/dirty/cross-tenant scales.

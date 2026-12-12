@@ -1,0 +1,109 @@
+#+TITLE: ADR-0236: Single-Authority Compiler Epistemic Sync Governor & Total Zero-Raw-Mutex Non-Server Stack Closure
+#+DATE: 2026-12-10
+#+STATUS: Accepted
+
+:PROPERTIES:
+:ADR_ID: ADR-0236
+:SYSML_REQ: REQ-DELC-39, REQ-COMPILER-EPISTEMIC-SYNC-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (stratum-graph-kv +compiler-sync-governor)
+:LEAN_PROOF: dev/proofs/lean/CompilerEpistemicSyncSafety.lean
+:QUINT_SPEC: dev/proofs/quint/compiler_epistemic_sync_spec.qnt
+:END:
+
+* Context
+
+After completing total zero-raw-mutex convergence across `std/`, `profiles/`,
+`runtime/`, and `reasoning/`, only two non-server files in the entire repository
+still used raw unguarded mutexes (`compiler/live-evolution/objects.ss` and
+`compiler/stratum-graph-kv/ascent-live.ss`), alongside concrete concurrency,
+memory-ordering, cache-coherency, key-injectivity, graph-validation, and native
+resource-cleanup defects across the compiler plane:
+
+1. **Backwards Epoch Publication, Unguarded Locks & Unsynchronized Fault Latch (`compiler/live-evolution/objects.ss`)**:
+   `admit-candidate-envelope!` advanced `s.epoch-counter` BEFORE updating the
+   non-atomic `s.current-handle` slot, allowing concurrent `epoch-store-current`
+   readers to observe a torn handle; `admit-candidate-envelope!` and
+   `epoch-store-recreate-worker!` used raw `mutex-lock!` across five manual
+   unlock paths without unwind protection; `epoch-store-trip-fault!` mutated
+   `s.eval-active-sha` unsynchronized; and `make-epoch-store` accepted negative
+   cell/reserve inputs.
+2. **Unfenced Datalog Cache, Contended Memo Hits, Full-Table Eviction Cliff, Reset Race & Delimiter Key Collision (`compiler/stratum-graph-kv/ascent-live.ss`)**:
+   `%get-cached-live-c4-datalog-program` used unfenced double-checked locking;
+   `c4-ascent-analyze-table` acquired a raw mutex on EVERY memo hit and insert;
+   reaching `+live-c4-memo-cap+ = 64` wiped ALL 64 hot entries at once; slow
+   in-flight runs racing with `c4-ascent-memo-reset!` could pollute the fresh
+   post-reset cache; and `%build-ascent-canonical-edb-key` lacked length-prefixed
+   tokens, allowing delimiter-containing IDs to collide.
+3. **Uncached Relational Program, Incomplete Cycle/Override Transitivity & Unchecked Graph Bounds (`compiler/stratum-graph-kv/{relations,objects}.ss`)**:
+   `c4-ascent-analyze-graph` recompiled its Ascent program per call, checked
+   only 1-hop `supersedes_edge` for `dead_override`, and checked cycles only on
+   `parent_edge`; `objects.ss` lacked fail-closed guards for `max-dead-ratio`,
+   negative `version`/`stratum`, self-supersede/self-override cycles, and
+   non-finite rebase cost inputs.
+4. **Unsynchronized Incremental Ascent Scheduler (`compiler/ascent-scheduler/objects.ss`)**:
+   `ascent-scheduler` mutated `s.session` and `s.last-result` with zero
+   synchronization and recompiled `make-scheduler-program` on every instance.
+5. **Unwind-Unsafe Native C11/EMMU Cleanup & Per-Call Admissibility Recompilation (`compiler/extension-registry/objects.ss`)**:
+   `execute-approved-plan` lacked unwind-safe reverse-order cleanup of `seqs`,
+   `masks`, `root`, `bctx`, `arena`, and `model` and lacked a positive
+   `batch-size` guard, while `admit-and-select` recompiled its Ascent program on
+   every invocation.
+
+* Decision
+
+1. **Single-Authority Coordinator & Yuanxu Feature `(stratum-graph-kv +compiler-sync-governor)`**:
+   Add pure-Scheme `compiler/stratum-graph-kv/compiler-sync-governor.ss`
+   (`CompilerSyncGovernorCoordinator.`, sealed `CompilerEpistemicSyncContract`,
+   specializing `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`,
+   zero `Any`, zero C/FFI) mounted via
+   `compiler/stratum-graph-kv/features/compiler-sync-governor/{types,objects,interface}.ss`
+   and wired into `compiler/stratum-graph-kv/{types,interface}.ss` and explicit
+   `./compiler` selection in `init.ss`.
+2. **Modular SysML v2 Backbone Package (`REQ-DELC-39`)**:
+   Author standalone domain package `KontinuumDelcCompilerEpistemicSync`
+   (`dev/sysml/compiler/structural-context/delc-backbone/compiler-epistemic-sync.sysml`,
+   `<= 110 LOC`, `p39SingleAuthorityCompilerEpistemicSync`, `n81..n83`) imported
+   by the thin `delc-graph-kv-epistemic-backbone.sysml` umbrella, alongside
+   positive `REQ-COMPILER-EPISTEMIC-SYNC-SINGLE-AUTHORITY` in `project.sysml`
+   and `dev/sysml/system-requirements.sysml`.
+3. **Total Zero-Raw-Mutex Non-Server Stack Closure (`RAW_MUTEX_COMPILER = 0`)**:
+   Converge all remaining raw mutexes in `compiler/` (`6 -> 0`, achieving ZERO
+   raw `mutex-lock!` across ALL non-server trees: `std/`, `profiles/`,
+   `runtime/`, `reasoning/`, `compiler/`, `models/`, `kernel/`) directly on
+   native Gerbil Actor and `:std/sync` (`atomic`, `mutex-guard`):
+   - `compiler/live-evolution/objects.ss`: `atomic-box` `current-handle-box`
+     published with `release` fence BEFORE advancing `epoch-counter`, wait-free
+     `acquire` `epoch-store-current`, wait-free `eval-active-sha-box`, clamped
+     non-negative cells/reserve, and `with-owned-mutex-wait` admission/recreate.
+   - `compiler/stratum-graph-kv/ascent-live.ss`: acquire/release `atomic-box`
+     lazy-once Datalog program, wait-free immutable snapshot hash memo hits,
+     monotonic reset-epoch fence rejecting stale post-reset inserts, single-entry
+     FIFO eviction eliminating 64-entry wipe cliffs, and length-prefixed
+     mathematically injective canonical EDB keys.
+   - `compiler/stratum-graph-kv/{relations,objects}.ss`: acquire/release cached
+     Ascent program, full transitive `causal_reach` cycles & `supersedes_trans`
+     dead overrides, and fail-closed graph/threshold validation.
+   - `compiler/ascent-scheduler/objects.ss`: acquire/release cached Ascent
+     scheduler program, owned-mutex serialized `scheduler-update!`, and
+     wait-free acquire/release `atomic-box` snapshot queries.
+   - `compiler/extension-registry/objects.ss`: acquire/release cached Ascent
+     admissibility program with transactional session inputs, positive
+     `batch-size` guard, and `dynamic-wind` reverse-order cleanup of all native
+     C11/EMMU handles.
+
+* Verification
+
+- **SysML v2**: `/opt/homebrew/bin/sysml -strict -no-record-cache -validate`
+  certifies `KontinuumDelcGraphKvEpistemicBackbone::Audit() = true` and
+  `KontinuumDelcCompilerEpistemicSync::Audit() = true`.
+- **Lean 4**: `dev/proofs/lean/CompilerEpistemicSyncSafety.lean` proves 68/68
+  standalone theorems under `lean -DwarningAsError=true` with zero warnings,
+  zero axioms, and zero numeric public identifiers.
+- **Quint**: `dev/proofs/quint/compiler_epistemic_sync_spec.qnt` passes 3/3
+  `quint test` traces and 100,000 x 60 Rust simulation traces (`invAll`).
+- **Runtime & Live Metal E2E**: Layered AOT compilation, `Std.Testing` PBT +
+  `O-const` + microbenchmark + 5x consecutive uncached multi-actor stress runs
+  (`compiler-sync-single-authority-convergence-pbt-test.ss`), full `compiler/`
+  isolated CAS regression, triple Apple Silicon Metal (`OpenJEV-4B Q4_0`) live
+  E2E suites, `RAW_MUTEX_COMPILER = 0` (`RAW_MUTEX_NON_SERVER = 0`), and
+  pure-Scheme boundary assertions.

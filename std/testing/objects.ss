@@ -1,0 +1,162 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; POO-Extensible Algorithm Verification Specification Prototype
+;;; (`std/testing/objects.ss`).
+;;;
+;;; Every `Std.Algorithms` engine (and any downstream POO child engine) defines
+;;; a composable `clan/poo` specification inheriting `AlgorithmVerificationSpec.`.
+;;; Child specs automatically inherit and dynamically re-bind parent properties,
+;;; complexity laws, and benchmarks to the child's `engine:` via POO `self`.
+
+(import :std/test
+        :std/test/base
+        (only-in :clan/poo/object .def .@ .call .ref .slot? object?)
+        (only-in :clan/poo/type element?)
+        "../contracts/types.ss"
+        "../contracts/objects.ss"
+        "types.ss"
+        "property-bench.ss"
+        "live-suite-contract.ss"
+        "live-suite-runner.ss")
+
+(export
+  (import: "types.ss")
+  (import: "property-bench.ss")
+  (import: "live-suite-contract.ss")
+  (import: "live-suite-runner.ss")
+  AlgorithmVerificationSpec.
+  format-fixed-dec
+  verify-spec-in-test-suite!)
+
+(def (format-fixed-dec x)
+  (let* ((v (exact->inexact x))
+         (scaled (inexact->exact (round (fl* v 100.0))))
+         (neg? (< scaled 0))
+         (abs-s (abs scaled))
+         (whole (quotient abs-s 100))
+         (frac  (remainder abs-s 100)))
+    (string-append (if neg? "-" "")
+                   (number->string whole)
+                   "."
+                   (if (< frac 10) "0" "")
+                   (number->string frac))))
+
+(.def (AlgorithmVerificationSpec. self [])
+  spec-name: 'unspecified-algorithm-spec
+  engine: AlgorithmEngineBase.
+  expected-feature: #f
+  zero-ffi-required?: #t
+  zero-ulp-required?: #f
+  properties: '()
+  complexity-laws: '()
+  benchmarks: '()
+
+  verify-contract!:
+  (lambda ()
+    (unless (element? VerificationSpecContract self)
+      (error "VerificationSpecContract violation" self))
+    (let ((eng (.@ self engine)))
+      (unless (element? AlgorithmContract eng)
+        (error "Engine violates AlgorithmContract" (.@ self spec-name) eng))
+      (let ((exp-feat (.@ self expected-feature)))
+        (when (and exp-feat (not (eq? (.@ eng feature-name) exp-feat)))
+          (error "Engine feature-name mismatch" (.@ self spec-name)
+                 exp-feat (.@ eng feature-name))))
+      (when (and (.@ self zero-ffi-required?)
+                 (.slot? eng 'zero-ffi?)
+                 (not (.ref eng 'zero-ffi?)))
+        (error "Engine violates zero-ffi? requirement" (.@ self spec-name) eng))
+      (when (and (.@ self zero-ulp-required?)
+                 (not (.@ eng zero-ulp-exact?)))
+        (error "Engine violates zero-ulp-exact? requirement" (.@ self spec-name) eng))
+      #t))
+
+  run-properties!:
+  (lambda ()
+    (map (lambda (entry) (run-property-entry self entry))
+         (.@ self properties)))
+
+  run-complexity!:
+  (lambda ()
+    (map (lambda (entry) (run-complexity-entry self entry))
+         (.@ self complexity-laws)))
+
+  run-benchmarks!:
+  (lambda ()
+    (map (lambda (entry) (run-benchmark-entry self entry))
+         (.@ self benchmarks)))
+
+  run-all!:
+  (lambda ()
+    (let ((contract-ok? (.call self verify-contract!))
+          (prop-reports (.call self run-properties!))
+          (comp-reports (.call self run-complexity!))
+          (bench-reports (.call self run-benchmarks!)))
+      (list (cons 'spec (.@ self spec-name))
+            (cons 'contract-ok? contract-ok?)
+            (cons 'properties prop-reports)
+            (cons 'complexity comp-reports)
+            (cons 'benchmarks bench-reports)))))
+
+;; Executes a POO `AlgorithmVerificationSpec.` inside `:std/test`, emitting
+;; structured machine-parseable telemetry and crisp failure diagnostics.
+(def (verify-spec-in-test-suite! spec)
+  (let ((sname (symbol->string (.@ spec spec-name))))
+    ;; 1. POO Contract Gate
+    (test-case-add!
+      (TestCase (string-append sname " :: POO AlgorithmContract")
+        (lambda ()
+          (check (.call spec verify-contract!) => #t))))
+    ;; 2. Inherited + Local Property-Based Tests
+    (for-each
+      (lambda (entry)
+        (test-case-add!
+          (TestCase (string-append sname " :: PBT :: " (PropertyEntry-name entry))
+            (lambda ()
+              (let ((r (run-property-entry spec entry)))
+                (unless (PropertyReport-passed? r)
+                  (displayln "[STD-PBT] FAIL | " sname "." (PropertyReport-name r)
+                             " | " (PropertyReport-message r)
+                             " | counterexample=" (PropertyReport-counterexample r)))
+                (check (PropertyReport-passed? r) => #t))))))
+      (.@ spec properties))
+    ;; 3. Inherited + Local Asymptotic Complexity Laws
+    (for-each
+      (lambda (entry)
+        (test-case-add!
+          (TestCase (string-append sname " :: Complexity :: " (ComplexityEntry-name entry))
+            (lambda ()
+              (let ((r (run-complexity-entry spec entry)))
+                (displayln "[STD-COMPLEXITY] "
+                           (if (ComplexityReport-passed? r) "OK" "FAIL")
+                           " | " sname "." (ComplexityReport-name r)
+                           " | class=" (ComplexityReport-complexity-class r)
+                           " | slope=" (format-fixed-dec (ComplexityReport-empirical-slope r))
+                           "<=" (format-fixed-dec (ComplexityReport-max-slope r))
+                           " | spread=" (format-fixed-dec (ComplexityReport-normalized-spread r))
+                           " | sizes=" (ComplexityReport-sizes r)
+                           " | ns/op=" (map format-fixed-dec (ComplexityReport-ns-per-op r)))
+                (unless (ComplexityReport-passed? r)
+                  (displayln "  reason: " (ComplexityReport-message r)))
+                (check (ComplexityReport-passed? r) => #t))))))
+      (.@ spec complexity-laws))
+    ;; 4. Inherited + Local Allocation-Aware Microbenchmarks
+    (for-each
+      (lambda (entry)
+        (test-case-add!
+          (TestCase (string-append sname " :: Benchmark :: " (BenchmarkEntry-name entry))
+            (lambda ()
+              (let ((r (run-benchmark-entry spec entry)))
+                (displayln "[STD-BENCH] "
+                           (if (BenchmarkReport-passed? r) "OK" "FAIL")
+                           " | " sname "." (BenchmarkReport-name r)
+                           " | us/op=" (format-fixed-dec (BenchmarkReport-us-per-op r))
+                           " | ops/sec=" (inexact->exact (round (BenchmarkReport-ops-per-sec r)))
+                           " | bytes/op=" (format-fixed-dec (BenchmarkReport-bytes-per-op r))
+                           " | gcs=" (BenchmarkReport-gc-count r))
+                (unless (BenchmarkReport-passed? r)
+                  (displayln "  reason: " (BenchmarkReport-message r)))
+                (check (BenchmarkReport-passed? r) => #t))))))
+      (.@ spec benchmarks))))

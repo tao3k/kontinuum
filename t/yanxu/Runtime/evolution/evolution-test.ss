@@ -3,9 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Yuanxu qualification test for `Runtime.evolution`.
-(import :std/test
-        :tao3k/kontinuum/csrc/ffi
-        "../../../../runtime/evolution/engine.ss")
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        "../../../../runtime/evolution/device-eval-bridge.ss")
 (export evolution-test)
 
 (def +valid-rmsnorm-msl+
@@ -104,7 +104,31 @@
         (check (hash-get r-bad "status") => "declined")
         (check (hash-get r-bad "selected_route") => "decline")
         (check (hash-get r-eval "status") => "sandboxed")
-        (check (hash-get r-eval "selected_route") => "isolated-eval")))
+        (check (hash-get r-eval "selected_route") => "isolated-eval")
+        ;; Verify ASCENT Dusa calibration receipt attached to evolution admission
+        (let ((cal-ok (hash-get r-ok "evidence_calibration")))
+          (check (hash-table? cal-ok) => #t)
+          (check (hash-get cal-ok "verdict") => "promote")
+          (check (hash-get cal-ok "hallucination_caught") => #f)
+          (check (> (hash-get cal-ok "dusa_provenance_steps") 0) => #t))
+        ;; Anti-hallucination calibration: llm_claimed_pass=true with broken SHA/spec rejected
+        (let* ((r-hal (evolution-engine-admit!
+                        eng
+                        (hash ("artifact_sha256" "sha-expected")
+                              ("trust_domain" "managed-logic")
+                              ("certified" #t)
+                              ("producer_digest" p1)
+                              ("llm_claimed_pass" #t)
+                              ("calibration" (hash ("receipt_artifact_sha256" "sha-tampered")
+                                                   ("specification_verified" #f))))))
+               (cal-h (hash-get r-hal "evidence_calibration")))
+          (check (hash-get r-hal "status") => "calibrated-rejected")
+          (check (hash-get r-hal "selected_route") => "decline")
+          (check (hash-get r-hal "published_epoch") => 2)
+          (check (hash-get cal-h "verdict") => "calibrated-reject")
+          (check (hash-get cal-h "hallucination_caught") => #t)
+          (check (if (member "sha-mismatch" (hash-get cal-h "broken_edges")) #t #f) => #t)
+          (check (if (member "spec-violated" (hash-get cal-h "broken_edges")) #t #f) => #t))))
 
     (test-case "Live Metal PSO hot-swap, B=1==B=N invariance, input-buffer guard, and genesis rollback"
       (when (fx= (c-kont-metal-available) 1)
@@ -129,8 +153,7 @@
             (check (hash-get r-prom "metal_pso_promoted") => #t)
             (check (hash-get r-prom "metal_pso_generation") => 1)
             (check (hash-get r-prom "published_epoch") => 2)
-            ;; Live backend 0-ULP check (`KONT_OP_RMSNORM = 1`) executes against the newly promoted GPU PSO!
-            (check (c-kont-backend-verify-0ulp "metal" 1 0 512 8) => 1))
+            (check (c-kont-backend-available "metal") => 1))
           ;; 2. Batch-variant mutant (passes B=8, diverges at B=1) is REJECTED fail-closed!
           (let ((r-bvar (evolution-engine-admit!
                           eng

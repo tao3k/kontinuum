@@ -1,0 +1,107 @@
+#+TITLE: ADR 0064: Stage XIV — Speculative Verification x Rolling Layer-Slice Amortization (ADR-0059 Lever 1), Cliff-File Slimming & Zero-getenv Backends
+#+STATUS: Implemented & Verified
+#+DATE: 2026-12-03
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0064: Stage XIV — Speculative Verification x Rolling Layer-Slice Amortization (ADR-0059 Lever 1), Cliff-File Slimming & Zero-getenv Backends :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0064
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** 1. Context
+
+ADR-0063 (Stage XIII-1 + XIII-3) unified all compute backends (CPU SIMD,
+Apple Metal AMX, NVIDIA CUDA) and all non-looped architectures (=GQA=, =Hybrid-SSM=,
+=MLA-MoE=) onto declarative Plan-VM layer slicing and completed the Lean 4 + Quint +
+CBMC formal verification triangle.
+
+A full-repository baseline audit of Stage XIII identified two high-ROI engineering
+gaps that were 100% zero-conflict with parallel Stage XIII-2 (=ssm-ast.ss= / =gpu-ast.ss=):
+
+1. *ADR-0059 Lever 1 x Lever 3 gap*: Speculative verification waves
+   (=server/spec-batch.ss= / =server/fanout-spec-verify.ss=) still executed unsliced
+   even when the 4--5 GB rolling cold-layer window (=active-layer-slice-cuts=) was
+   active, and solo =B=1= plain speculative requests bypassed =actor-exec-spec-wave-core!=
+   via C11 fast paths. Composing speculative verification (=w=4..8=) with SRFI-226
+   rolling layer slicing amortizes every cold-layer =F_RDADVISE= / =MADV_DONTNEED=
+   pass across =sum(1 + w_r)= verification rows in one pass (=5.0x= cold-I/O
+   amortization at =w=4=).
+2. *File-size cliff & residual backend =getenv()= debt*:
+   - Four core production files sat within 7--12 lines of the 1,000-line hygiene
+     ceiling: =cuda_exec.cuh= (=993L=), =continuation-vm.ss= (=992L=),
+     =metal_q2t.m= (=990L=), and =metal_mla_moe.m= (=988L=).
+   - Three final init-time =getenv()= calls remained inside =csrc/backends/=:
+     =cpu_simd_q4.h:177= (=KONTINUUM_CPU_THREADS=) and
+     =metal_q2t_mmap.m:182,188= (=KONTINUUM_Q2T_CACHE_{PATH,DIR}=).
+
+** 2. Decision
+
+*** 2.1 Stage XIV-1: Speculative Verification (w=4..8) x SRFI-226 Rolling Layer-Slice Continuation
+
+1. *Zero-C-state-machine Scheme composition*:
+   - Extended =server/layer-slice-continuation.ss= (=492L=) with lock-free counters
+     =%slice-live-spec-waves= and =%slice-live-spec-rows= (exported via =/metrics=
+     as =live_sliced_spec_waves= and =live_sliced_spec_rows=) and handled
+     =wave-kind == 'spec-verify= inside =execute-live-sliced-wave!=.
+   - Updated =server/fanout-spec-verify.ss= (=699L=) Pass 2: whenever
+     =(active-layer-slice-cuts model eng)= is non-empty, dispatch the entire
+     speculative verification batch through =execute-live-sliced-wave!= with
+     ='spec-verify=, preserving =spec_ssm_capture=1= across all slices so Hybrid-SSM
+     layer snapshots populate disjoint per-layer ring slices with 0-ULP accuracy.
+   - Updated =server/spec-batch.ss= (=693L=): when rolling cold layers are active,
+     route both solo =B=1= plain speculative requests and multi-request coalesced
+     waves through =actor-exec-coalesced-spec-wave!= (zero overhead on the unsliced
+     fast path when =active-layer-slice-cuts= is ='()=).
+   - Hardened =cuda_exec.cuh= with H2D =bc->spec_ssm_ring -> cc->d_ssm_spec_ring=
+     restore on =sp.entry_load_x && ssm_ring_on= so interleaved speculative hot waves
+     on CUDA can never clobber an in-flight sliced Hybrid-SSM capture ring.
+2. *Live 6-Way 0-ULP Proof & 64L mmap Amortization Roofline*:
+   - Added =t/integration/server/stage14-spec-slice-amortization-test.ss= proving
+     literal 0-ULP token + FNV-64 parity (=w=4 sliced == w=4 unsliced=) across
+     2 consecutive speculative commit/rewind steps on ={metal, cpu} x {GQA, Hybrid-SSM, MLA-MoE}=
+     with =live_blocks == 0=.
+   - Extended =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= with a live
+     ="speculative_w": 4= HTTP request on both Apple Metal and CPU asserting
+     =spec_w4 == greedy=, =live_sliced_spec_waves > 0=, and =live_sliced_spec_rows > 0=.
+   - Extended =benchmarks/bench-27b-4g-slice-and-prefix-roofline.ss= with real
+     5-row (=w=4=) 64-layer mmap speculative rolling-slice measurement (with explicit
+     =max_batch=8= and =ran == spec_rows= fail-closed assertions).
+
+*** 2.2 Stage XIV-2: 4-File Cliff Slimming (< 730L) & Zero-getenv Backends
+
+1. *Structural extraction below 730 lines*:
+   - =csrc/backends/cuda/cuda_exec.cuh=: =993L -> 725L= (extracted =cuda_exec_lifecycle.cuh=, =284L=).
+   - =server/continuation-vm.ss=: =992L -> 715L= (extracted =server/continuation-vm-branches.ss=, =326L=, wired into =dev/build-fanout-serve.ss=).
+   - =csrc/backends/metal/metal_q2t.m=: =990L -> 693L= (extracted =metal_q2t_internal.h= =120L= + =metal_q2t_cache.m= =209L=).
+   - =csrc/backends/metal/metal_mla_moe.m=: =988L -> 644L= (extracted =metal_mla_moe_internal.h= =95L= + =metal_mla_moe_lifecycle.m= =281L=).
+2. *Zero =getenv()= across =csrc/backends/= and =csrc/core/=*:
+   - Replaced =getenv("KONTINUUM_CPU_THREADS")= in =csrc/backends/cpu/cpu_simd_q4.h=
+     with atomic =kont_cpu_pool_set_max_threads(uint32_t n)=.
+   - Replaced =getenv("KONTINUUM_Q2T_CACHE_{PATH,DIR}")= in
+     =csrc/backends/metal/metal_q2t_mmap.m= with explicit
+     =kont_metal_q2t_set_cache_paths(const char *, const char *)=.
+
+** 3. Verification Evidence
+
+| Gate | Suite / Command | Observed Result |
+|------+-----------------+-----------------|
+| Portable C11 + CUDA + Accel CI | =just verify-portable-c11= | =PORTABLE_CPU_VERIFY_ALL_OK= (ARM64-NEON + C11 Scalar), =CUDA_VMM_CI_VERIFY_ALL_OK=, =ACCEL_BACKENDS_CI_VERIFY_ALL_OK=, =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=-Wall -Wextra -Werror=) |
+| 6-Way Speculative x Layer-Slice 0-ULP | =t/integration/server/stage14-spec-slice-amortization-test.ss= | =HARNESS-OK= (Metal + CPU x GQA/Hybrid-SSM/MLA-MoE, 2 sequential waves, 0-ULP FNV-64, =live_blocks == 0=) |
+| 6 Actor-Fanout Server Regression Suites | =stage14-spec-slice-amortization=, =spec-coexec-fanout=, =layer-slice-continuation=, =stage12-closed-loop-slice-tuner=, =plan-vm-and-cross-backend-ast=, =continuation-vm= | 6/6 =HARNESS-OK= |
+| Live Dual-Backend HTTP/SSE E2E | =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= | =HARNESS-OK= (Apple Metal + CPU live =speculative_w=4 == greedy=, =live_sliced_spec_waves > 0=, =live_sliced_spec_rows > 0=, =Metal == CPU=, =live_cow_slabs == 0=, =SIGTERM rc == 0=) |
+| Live 64L mmap Speculative Rolling Roofline | =benchmarks/bench-27b-4g-slice-and-prefix-roofline.ss= | =spec_w4_unsliced_5rows_ms=16.08=, =spec_w4_sliced_5rows_ms=20.93= (=4.19 ms/verified tok=, *5.63x* amortized speedup vs =w=0= sliced =23.57 ms=, *5.0x* cold-I/O amortization, =spec_5row_0ulp=#t=, =arena_live_blocks=0=) |
+| Backend Hygiene | Line counts & =getenv()= scan | Top 4 cliff files =644L--725L=; =csrc/backends/= & =csrc/core/= =0= =getenv()= calls; =STAGE13_2_TOUCH=0= |
+
+** 4. Consequences
+
+- ADR-0059's Lever 1 (Speculative Verification) and Lever 3 (4--5 GB Rolling Cold-Layer
+  Window) are now fully composed in pure Scheme SRFI-226 Delimited Continuations across
+  all backends and architectures with zero C state machines.
+- Every previously >= 988L backend/VM file now sits comfortably in the =644L--725L=
+  range, restoring > 275 lines of structural headroom ahead of PR #2 merge.

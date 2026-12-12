@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0084 — 16-Wide NEON Exact Estrin Activations (Gemma-4 Softcap / GeGLU / SwiGLU), 4-Head Register-Tiled Qwen4 QSA Indexer & Parallel Pass-3 Wave Verification
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0084 — 16-Wide NEON Exact Estrin Activations, 4-Head Register-Tiled QSA Indexer & Parallel Pass-3 Wave Verification :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0084
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0083][ADR-0083 Register-Only Branchless NEON PTQ1_0 Ternary Unpack, 16-Wide Exact Bitset Argmax & Zero-Alloc Speculative Wave Verification]]
+:SYSML_PACKAGE: KontinuumSingleHostNeonActivationsQsaParWaveProtocols
+:END:
+
+** 1. Context & Architectural Ceiling Audit
+
+After =ADR-0083= eliminated the `PTQ1_0` stack-spill unpack (`4.14x`) and
+`V=151K--262K` argmax (`30.5x--32.7x`) ceilings, profiling the remaining
+scalar hot loops on the *=Gemma-4-26B/31B=* and *=Qwen4-35B-A3B=* decode paths
+exposed three severe single-host ceilings:
+
+1. *Scalar =libm expf()= Cliff in =Gemma-4= Softcap (`V=262,144`), =GeGLU= & =SwiGLU= (=csrc/core/prim_attn_geglu.c=, =cpu_gqa_vm.h=, =cpu_kernels.c=)*:
+   =kont_cpu_softcap_inplace_f32= executed `262,144` scalar =expf()= + divisions
+   per token (`2.23 ms/token`, `~71 ms` per `W=32` wave on =Gemma-4=), while
+   =GeGLU= and =SwiGLU= executed scalar =expf()= per FFN element across all
+   layers.
+2. *Scalar =Qwen4-35B-A3B= QSA Compressed-Key Indexer (=csrc/core/prim_hc_ple_qsa.c=)*:
+   At `32K` context (`G=8,192` compressed blocks, `H=32`, `D=128`),
+   =kont_qwen4_qsa_index_select= re-read each compressed key `kg` `32` times
+   via scalar =qwen4_dot_f32=, burning **`65.24 ms`** per pass (capping long-context
+   throughput below `15 tok/s`).
+3. *Serial Pass-3 Multi-Request Host Sampling in =csrc/core/spec_frontier_wave.c=*:
+   When `num_reqs >= 2` concurrent requests used host sampling / logprobs /
+   penalties inside a coalesced speculative wave, Pass 3 sampled all requests
+   serially on one CPU thread despite disjoint per-request output buffers.
+
+** 2. Decision
+
+1. *16-Wide ARM64 NEON Exact Estrin Activations (`REQ-SHAP-1`)*:
+   Add =csrc/include/kont_activation_neon.h= (with portable C11 fallback under
+   =-DKONT_FORCE_SCALAR_SIMD=) implementing Cody-Waite range reduction +
+   3-level Estrin degree-6 minimax =expf(t)= (`t <= 0`), exact binary32 tanh
+   saturation (`|z| >= 9.01f -> copysignf(1.0f, z)`), overflow-free symmetric
+   SiLU, and 16-wide =scale=. Evaluate any `1..3` tail elements through the
+   identical 4-lane NEON kernel so `B=1 == B=4` remains literal `0-ULP`
+   (`memcmp == 0`) even on prime dimensions (`F=17, 73, 257`). Wire
+   =kont_cpu_swiglu_inplace_f32= into =cpu_gqa_vm.h= and =cpu_kernels.c=.
+2. *4-Head x 16-Wide Register-Tiled QSA Scoring & NEON HC Injection (`REQ-SHAP-2`)*:
+   Add =csrc/include/kont_qwen4_qsa_neon.h= loading each compressed-key chunk
+   `kg` once into NEON registers and reusing it across `4` query heads
+   simultaneously (`4x` less memory traffic + `4x` SIMD width), strictly
+   covering `n_q_heads % 4` remainder heads and clamping negative dots via ReLU;
+   vectorize =qwen4_dot_f32= and =kont_qwen4_hc_post_inject_f32=.
+3. *Disjoint Parallel Pass-3 Multi-Request Wave Verification (`REQ-SHAP-3`)*:
+   Split Pass 3 in =csrc/core/spec_frontier_wave.c= into pure parallel
+   per-request sampling (Pass 3A) reusing the existing persistent pthread pool
+   (=kont_cpu_pool_parallel_for_tasks_ex=, zero new thread pools) gated strictly
+   by =kont_pass3_should_parallel(n_host_samp_reqs, work_ops, 65536ULL)=,
+   followed by sequential O(1) COW fork adoption and sparse SSM replay staging
+   (Pass 3B).
+
+** 3. Formal Model-First Verification
+
+- *Lean 4 (=dev/proofs/lean/SingleHostNeonActivationsQsaAndParallelWaveSafety.lean=)*:
+  `10/10` theorems proved with `0 sorryAx` under `-DwarningAsError=true`
+  (tanh odd symmetry & saturation bound, softcap bound, positive SiLU denom,
+  SIMD lane-0 tail `B=1 == B=4` invariance, 4-head tile exact cover, ReLU
+  non-negativity, tail-reservation bound, Pass-3 output slot disjointness,
+  worker partition cover, and single-request inline gate).
+- *CBMC `6.11.0` (=dev/proofs/cbmc/neon-act-qsa-par-wave-c11/harness.c=)*:
+  BASE `0 of 49 failed` (`rc=0`) and `8/8` domain-named red-team mutants caught
+  (`rc=10`).
+- *Strict Executable SysML v2 (=dev/sysml/compiler/structural-context/single-host-neon-activations-qsa-par-wave-protocols.sysml=)*:
+  Package =KontinuumSingleHostNeonActivationsQsaParWaveProtocols=,
+  `REQ-SHAP-1..3`, `12` witnesses (`4 admitted + 8 rejected`), `Audit() = true`,
+  `0 errors`.
+
+** 4. Empirical M2 Pro Benchmarks (Same-Binary A/B, Idle Host)
+
+- *=Qwen4-35B-A3B= 32K QSA Indexer (`G=8,192, H=32, D=128`)*:
+  `65,235.1 us -> 2,400.5 us` (*`27.18x`*, `max_err=1.53e-05`).
+- *=Gemma-4= `V=262,144` `final_logit_softcap=30.0f`*:
+  `2,230.6 us -> 269.8 us` (*`8.27x`*, `max_err=5.72e-06`).
+- *=Qwen4= / Dense `SwiGLU` (`FFN=16,384`)*:
+  `116.5 us -> 14.2 us` (*`8.21x`*, `max_err=1.91e-06`).
+- *=Gemma-4= `GeGLU` (`FFN=16,384`)*:
+  `400.1 us -> 103.4 us` (*`3.87x`*, `max_err=9.54e-07`).
+- *Prime-Dimension `B=1 == B=4` Batch Invariance (`F=17, 257`)*:
+  `ACT_PRIME_DIM_B1_EQ_B4_0ULP_OK` (`memcmp == 0`).
+
+** 5. Traceability
+
+- SysML v2: =KontinuumSingleHostNeonActivationsQsaParWaveProtocols= (`REQ-SHAP-1..3`)
+- C11 / NEON: =csrc/include/kont_activation_neon.h=, =csrc/include/kont_qwen4_qsa_neon.h=,
+  =csrc/core/prim_attn_geglu.c=, =csrc/core/prim_hc_ple_qsa.c=, =csrc/core/spec_frontier_wave.c=,
+  =csrc/core/kont_internal.h=, =csrc/backends/cpu/cpu_gqa_vm.h=, =csrc/backends/cpu/cpu_kernels.c=,
+  =csrc/include/kont_hotpath_kernels.h=
+- Tests & Benchmarks: =t/integration/server/neon-activations-qsa-and-par-wave-test.ss=,
+  =benchmarks/neon-activations-qsa-and-par-wave-bench.c=

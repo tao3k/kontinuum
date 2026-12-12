@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Keyless Constant-Memory State Folding & Ultra-Low-RAM Single-Node Inference
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Keyless Constant-Memory State Folding & Ultra-Low-RAM Single-Node Inference :design:sdd:
+:PROPERTIES:
+:ID: kont-design-keyless-constant-memory-state-folding
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KeylessConstantMemoryStateFolding
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/KeylessConstantMemoryStateFoldingSafety.lean
+:QUINT_SPEC: dev/proofs/quint/keyless_constant_memory_state_folding_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum dismantles Transformer's growing `O(N)` attention-history memory wall and FP16/Q4 weight bloat on low-RAM single-node hardware (consumer laptops, compact workstations, and edge accelerators). Instead of retaining an unbounded per-token key history across long multi-turn chat sessions, =Runtime.recurrent-state= and =Std.algorithms= fold conversational state into a fixed-size `O(1)` recurrent state paired with a bounded sparse exact-recall anchor bank (`<= 32` slots) and margin-certified sub-2-bit LUT-packed resident weights (`<= 2` bits/weight, `>= 8x` smaller than FP16). Any growing-history allocation request or unsafe LUT perturbation (`2 * quantErr >= top1Margin`) fails closed, guaranteeing strictly bounded RAM (`<= 2048 MiB`), constant `O(1)` interactive chat ITL (`<= 8000 us`), and `0` argmax flips across arbitrary turn horizons.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Std.algorithms= & =Runtime.recurrent-state= | Constant-space recurrent state folding, bounded sparse exact-recall anchor bank (`<= 32` slots), and pinned causal anchor preservation across multi-turn chat | `activeAnchors <= 32`, `currentRamMiB <= 2048`, `ramBreaches == 0`, `growingHistoryAllowed == 0` | [[file:../../std/algorithms/epistemic-tlb-slab.ss][epistemic-tlb-slab.ss]], [[file:../../std/algorithms/residency-vm.ss][residency-vm.ss]] |
+| =Std.algorithms= & =Kernel.tile-pipeline= | Sub-2-bit LUT weight packing (`<= 2` bits/weight) and margin-safe logit error certification (`2 * quantErr < top1Margin`) | `>= 8x` FP16 weight reduction, `argmaxFlips == 0`, `lastItlUs <= 8000` (`O(1)` independent of turn count) | [[file:../../std/algorithms/interval-pruner.ss][interval-pruner.ss]], [[file:../../std/algorithms/quant-codecs.ss][quant-codecs.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Constant-Space Recurrent State Folding
+:PROPERTIES:
+:ID: kont-design-kcms-req-1
+:SYSML_REQ: REQ-KCMS-1
+:REQ_MODALITY: MUST
+:END:
+
+Single-node multi-turn chat MUST replace growing per-token attention history with constant-space recurrent state folding so total working RAM remains strictly `O(1)` independent of conversation length (`growingHistoryAllowed == 0`).
+
+**** Scenario: Multi-Turn Long Chat Preserves Constant Working RAM
+- WHEN a conversation folds three successive turns adding `1024`, `4096`, and `16384` tokens
+- THEN `turnsProcessed == 3`, `currentRamMiB <= 2048`, and `ramBreaches == 0`.
+
+*** Requirement: Bounded Sparse Exact-Recall Anchor Bank
+:PROPERTIES:
+:ID: kont-design-kcms-req-2
+:SYSML_REQ: REQ-KCMS-2
+:REQ_MODALITY: MUST
+:END:
+
+Exact factual recall MUST operate through a bounded sparse anchor bank (`activeAnchors <= 32`) that preserves pinned causal hashes across arbitrary folding turns while clamping total RAM strictly `<= 2048 MiB`.
+
+**** Scenario: Pinned Critical Anchor Survives Ongoing State Folding
+- WHEN a critical factual anchor is promoted and pinned on turn `1`, followed by additional turns adding `6144` tokens
+- THEN `pinnedAnchorPresent == true`, `activeAnchors <= 32`, and `currentRamMiB <= 2048`.
+
+*** Requirement: Margin-Safe Sub-2-Bit LUT Weight Packing
+:PROPERTIES:
+:ID: kont-design-kcms-req-3
+:SYSML_REQ: REQ-KCMS-3
+:REQ_MODALITY: MUST
+:END:
+
+Sub-2-bit LUT weight packing (`<= 2` bits/weight, `>= 8x` smaller than FP16) MUST gate every decode step on `2 * quantErr < top1Margin`, failing closed whenever quantization perturbation threatens top-1 ranking (`argmaxFlips == 0`).
+
+**** Scenario: Narrow Logit Margin Rejects Unsafe LUT Step With Zero Argmax Flips
+- WHEN a candidate LUT step presents `top1Margin == 20` and `quantErr == 15` (`2 * 15 >= 20`)
+- THEN the margin gate rejects the step (`rejectedUnsafeQuant == 1`, `argmaxFlips == 0`).
+
+*** Requirement: Constant O(1) Interactive Chat ITL Floor
+:PROPERTIES:
+:ID: kont-design-kcms-req-4
+:SYSML_REQ: REQ-KCMS-4
+:REQ_MODALITY: MUST
+:END:
+
+Single-node interactive chat ITL MUST remain strictly `O(1)` (`foldStepUs + anchorLookupUs + lutGemvUs <= 8000 us`) with zero linear history-scan degradation as sessions grow.
+
+**** Scenario: Growing History Allocation Rejected Before Breaching ITL Floor
+- WHEN an adversarial request attempts to allocate linear attention history for `8192` extra tokens
+- THEN admission rejects the growing allocation (`rejectedGrowingHistory == 1`, `lastItlUs <= 8000`, `itlBreaches == 0`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/KeylessConstantMemoryStateFoldingSafety.lean][KeylessConstantMemoryStateFoldingSafety.lean]] (9/9 universal no-go, arbitrary-turn induction, pinned recall, 8x sub-2-bit packing, and RAM/Joules dominance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/keyless_constant_memory_state_folding_spec.qnt][keyless_constant_memory_state_folding_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/keyless-constant-memory-state-folding.sysml][keyless-constant-memory-state-folding.sysml]] (`REQ-KCMS-1..4`, `Audit() = true`).

@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Six-Layer Engineering-Grade Decoupled Foundation (Post-ADR-0002)
+#+startup: overview
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Kontinuum Six-Layer Engineering-Grade Decoupled Foundation (Post-ADR-0002) :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-six-layer-decoupled-foundation
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: system
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Governing Principle
+
+#+begin_quote
+No monolithic inference engine — and no gateway/governance control plane inside
+the inference engine. Stable semantic contracts, independently evolvable
+compiler extensions, a unified actor-fanout programmable runtime, and strict
+separation from the external Weaver Agent Gateway ([[file:../adrs/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+#+end_quote
+
+With [[file:../adrs/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] (zero Rust
+sidecar) and [[file:../adrs/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]]
+(zero TileLang/Python/TVM core dependency) empirically sealed, the resulting
+six-layer architecture unifies *Apache TVM TIRx*-grade extension decoupling,
+*gerbil-poo* open target prototypes and local incremental graph repair,
+*gerbil-ascent* checked admissibility & cross-device overlap/effect analysis,
+and *Actor-Fanout Gambit-C* execution over a single audited C11/C++ ABI toolchain.
+
+** Six Decoupled Architectural Layers
+
+| Layer | Responsibility | Stability Cadence | Kontinuum Realization |
+|-------+----------------+-------------------+-----------------------|
+| *Layer 1 · Language* | Compute macros, GPU/Tile DSL, SRFI-226 continuations, Lexa O(1) capabilities | High | =Runtime.continuation=, Scheme DSLs |
+| *Layer 2 · Semantic IR* | Typed Compute Graph IR (shape, layout, dtype, memory tier, effects) + POO local incremental invalidation | Very High (minimal stable core) | [[file:../../compiler/graph-ir/interface.ss][Compiler.graph-ir]] |
+| *Layer 3 · Optimization & Contract Admission* | Machine-checkable =CompilerExtensionManifest=, Ascent admissibility gate (compile/regime boundary only, never per-token hot path), cost-model selection | High | [[file:../../compiler/extension-registry/interface.ss][Compiler.extension-registry]], =Compiler.contract-decoder=, =Compiler.ascent-scheduler= |
+| *Layer 4 · Decoupled Compilation & Kernel Extensions* | Independently evolvable backend extensions registered over pure C ABI (Unified Scheme =def-tile-pipeline= POO targets for C11+Accelerate/Metal, CUDA VMM+FlashInfer, CuTe/TileIR; optional pre-compiled C-ABI artifacts) | Medium-High (independently deployable) | [[file:../../kernel/tile-pipeline/interface.ss][Kernel.tile-pipeline]], =Kernel.tile-schedule=, =Kernel.substrate=, =csrc/kontinuum_substrate.h= |
+| *Layer 5 · Unified Actor-Fanout Execution* | Chase-Lev Fibers, zero-bridge =ActorNursery=, Micro-Batch Coalescer, Fast-Path Autellix PLAS + Continuum Radix-TTL, off-heap C11 atomic KV/MLA/SSM arenas & SPSC rings | Very High (strict C11 ABI gate) | =Runtime.fiber-scheduler=, =Runtime.batch-coalescer=, =Runtime.recurrent-state=, =Kernel.ring-buffer= |
+| *Layer 6 · Formal & Empirical Evidence* | Quint protocol model checking, Lean 4 conservation proofs, 0-ULP batch-invariance gates, $C_{\text{token}}$ cost attribution feeding back into Layer 3 | Continuous | =Proofs.Quint=, =dev/proofs/lean/=, =dev/evidence/= |
+
+** Differentiation Against Apache TVM TIRx and OCaml Raven
+
+1. *Beyond Apache TVM TIRx (IR Decoupling -> Semantic & Runtime Decoupling)*:
+   TIRx provides a minimal stable core IR with dynamically loaded compiler
+   extensions. Kontinuum elevates extensions to POO-typed
+   =CompilerExtensionManifest= contracts checked by =gerbil-ascent= (blocking
+   illegal optimizations such as non-deterministic kernels under 0-ULP RLVR
+   regimes, device mismatches, or unverified Quint receipts), paired with
+   dependency-tracked incremental graph repair (=Compiler.graph-ir=) and a
+   first-class Actor-Fanout serving runtime.
+2. *Beyond OCaml Raven (Functional GPU Language -> Rule-Driven Incremental Serving)*:
+   Kontinuum's leverage is not "functional syntax for tensors", but avoiding
+   unnecessary recompilation, graph reconstruction, invalid token generation,
+   and head-of-line blocking under dynamic multi-branch agent workloads.
+
+** Token Cost Attribution Model ($C_{\text{token}}$)
+
+$$C_{\text{token}} = C_{\text{compute}} + C_{\text{mem}} + C_{\text{launch}} + C_{\text{sched}} + C_{\text{compile\_amortized}}$$
+
+- =gerbil-ascent= governs *correctness and admissibility* strictly at compile
+  and regime-shift boundaries (zero per-token hot-path tax).
+- The empirical cost model selects the lowest-$C_{\text{token}}$ admissible
+  extension from measured receipts.
+
+** Binding Charter: Scheme Compute DAG Sovereignty & Zero-Legacy C-ABI Boundary
+
+Enforced structurally in [[file:../../project.sysml][project.sysml]]
+(=REQ-SCHEME-DAG-SOVEREIGNTY=) and mechanized in
+[[file:../../dev/proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]],
+[[file:../../dev/proofs/quint/scheme-dag-lowering/scheme_dag_lowering.qnt][scheme_dag_lowering.qnt]],
+and [[file:../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11/harness.c]]
+(detailed charter in [[file:runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][scheme-dag-sovereignty-and-zero-legacy-lowering.org]]):
+
+1. *Compiled Gerbil Scheme Is the Sole Authoritative Control Plane & DAG Compiler*:
+   Because Gerbil compiles via Gambit (=gsc -O=) to native C with zero-overhead
+   embedded =c-lambda= calls, *all* Compute DAG construction, declarative fusion,
+   incremental regime repair, silicon threshold calibration, custody gating, and
+   one-time startup operator overrides live in compiled Gerbil Scheme
+   ([[file:../../compiler/graph-ir/dag-lowerer.ss][compiler/graph-ir/dag-lowerer.ss]]
+   + [[file:../../server/dag-compiler.ss][server/dag-compiler.ss]]), lowering
+   into the 64-byte cacheline-aligned C11 descriptor
+   ([[file:../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]]) installed
+   atomically via =kont_engine_install_scheme_dag=.
+2. *Strict Four-Role Ceiling on Native =csrc/=* (zero legacy carve-outs):
+   Native C11 / Objective-C Metal / CUDA code under =csrc/= is strictly bounded to:
+   (a) GPU shaders (MSL/CUDA) and CPU SIMD inner microkernels (NEON/AVX2/Scalar),
+   (b) off-heap zero-GC physical COW/tiering slab arenas,
+   (c) zero-copy =mmap= weight views and OS/driver ABI handles, and
+   (d) thin stateless executors consuming the Scheme-lowered =kont_dag_desc_t=.
+3. *Zero Shadow C Policy Engines & Zero Hot-Loop =getenv()=*:
+   Hardcoded per-backend dispatch heuristics bypassing the Scheme-lowered DAG,
+   unlinked Scheme DAG compilers, and per-layer/per-batch =getenv()= scans in
+   =csrc/= are *prohibited*. The sole permitted =getenv()= in =csrc/= is the
+   one-time =pthread_once= thread-pool width initializer (=KONTINUUM_CPU_THREADS=
+   in [[file:../../csrc/backends/cpu/cpu_simd_q4.h][cpu_simd_q4.h]]).
+4. *Zero Shadow Hand-Written Shaders, Single SpecFrontier & No Unwired Silos ([[file:../adrs/adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+   Migrated GPU shader headers MUST be emitted at build time from the single
+   authoritative Scheme AST under =kernel/tile-pipeline/= and their hand-written
+   =csrc/backends/metal/shaders_*.h= counterparts physically deleted (zero dual
+   maintenance). Speculative execution converges onto one forest-shaped
+   =SpecFrontier= kernel (replacing 6 legacy C verifiers). Runtime modules may
+   be reported as live server features only when called on the active HTTP
+   execution path (=hot_path_callers >= 1=), never when imported solely by
+   =server/metrics-routes.ss= or unit tests.
+
+** Verified Closed Loop (=Compiler.graph-ir= -> =Compiler.extension-registry= -> C11/AMX)
+
+Executable verification in [[file:../../t/yanxu/Compiler/graph-ir/graph-ir-test.ss][graph-ir-test.ss]] and
+[[file:../../t/yanxu/Compiler/extension-registry/extension-registry-test.ss][extension-registry-test.ss]]:
+
+1. *Incremental Graph Repair (=Compiler.graph-ir=, 32-layer / 228-node Transformer IR)*:
+   - =kv-tier= transition dirties only 32 Attention nodes (*85%+ preserved*, 100% equivalent to cold rebuild).
+   - =vocab-size= expansion to 151,936 dirties only 3 nodes (*98%+ preserved*, 100% equivalent to cold rebuild).
+   - =batch-size= scaling preserves all Embedding, RMSNorm, RoPE, and VocabMask nodes (*99/228 preserved*).
+2. *Ascent Contract Gate + Real C11 Execution (=Compiler.extension-registry=)*:
+   - Blocks 10 illegal candidate selections across 3 regimes (CUDA SM90 on Apple AMX host, unverified Quint candidate, batch-bounds mismatch, and non-deterministic AMX kernel under 0-ULP RLVR mode).
+   - Automatically dispatches =ext.gemv.low-latency-single= ($B=1$),
+     =ext.gemm.amx-coalesced= ($B=16$, non-deterministic), and
+     =ext.gemm.deterministic-fixed-tile= ($B=16$, 0-ULP batch-invariant) directly
+     to =csrc/kontinuum_substrate.c= with 100% mask compliance, 0-ULP GEMM
+     invariance, and exact zero KV slab leak (=live-blocks-after == 0=).

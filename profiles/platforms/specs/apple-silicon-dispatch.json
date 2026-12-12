@@ -1,0 +1,776 @@
+{
+  "base-profile-id": "apple8-base",
+  "backend": "apple-metal",
+  "silicon-target": "apple8-m2pro",
+  "state-kind": -1,
+  "weight-dtype": "any",
+  "require-audit-zero-ulp": false,
+  "max-sram-bytes": 32768,
+  "append-genesis-rule": true,
+  "dispatch-rules": [
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 5,
+      "max-b": 8,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 101,
+      "kernel-name": "q2t_fused_swiglu_bm8_tglut_4sg_nr1"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 102,
+      "kernel-name": "q2t_fused_swiglu_bm4_tglut_4sg_nr1"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 1,
+      "max-b": 1,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 103,
+      "kernel-name": "q2t_fused_swiglu_b1_tglut_4sg_nr4"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 25,
+      "max-b": 256,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 11264,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 115,
+      "kernel-name": "q2t_amx_fused_swiglu_64x32_dirA"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "audit",
+      "min-b": 5,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 104,
+      "kernel-name": "q2t_fused_swiglu_0ulp_b8"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "q2t",
+      "regime": "audit",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 105,
+      "kernel-name": "q2t_fused_swiglu_0ulp_b4"
+    },
+    {
+      "op": "linear",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 2,
+      "max-b": 8,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 106,
+      "kernel-name": "q2t_gemm_bm4_tglut_4sg_nr2"
+    },
+    {
+      "op": "linear",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 9,
+      "max-b": 24,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 16384,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 133,
+      "kernel-name": "q2t_amx_16x16_bk64_1sg"
+    },
+    {
+      "op": "linear",
+      "dtype": "q2t",
+      "regime": "fast",
+      "min-b": 25,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 16384,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 134,
+      "kernel-name": "q2t_amx_64x64_dirA"
+    },
+    {
+      "op": "linear",
+      "dtype": "q2t",
+      "regime": "audit",
+      "min-b": 2,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 108,
+      "kernel-name": "q2t_gemm_0ulp_b4"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 1,
+      "max-b": 1,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 124,
+      "kernel-name": "ptq1_strict_gemv_b1_tglut"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 125,
+      "kernel-name": "ptq1_strict_gemm_bm4_tglut"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 5,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 126,
+      "kernel-name": "ptq1_strict_gemm_bm8_tglut"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 1,
+      "max-b": 1,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 127,
+      "kernel-name": "ptq1_strict_swiglu_b1_tglut"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 128,
+      "kernel-name": "ptq1_strict_swiglu_bm4_tglut"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 5,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 129,
+      "kernel-name": "ptq1_strict_swiglu_bm8_tglut"
+    },
+    {
+      "op": "fused-multi",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 1,
+      "max-b": 1,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 130,
+      "kernel-name": "ptq1_strict_multi_b1_tglut"
+    },
+    {
+      "op": "fused-multi",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 131,
+      "kernel-name": "ptq1_strict_multi_bm4_tglut"
+    },
+    {
+      "op": "fused-multi",
+      "dtype": "ptq1_0",
+      "regime": "audit",
+      "min-b": 5,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 132,
+      "kernel-name": "ptq1_strict_multi_bm8_tglut"
+    },
+    {
+      "op": "fused-multi",
+      "dtype": "any",
+      "regime": "any",
+      "min-b": 1,
+      "max-b": 48,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 135,
+      "kernel-name": "metal_fused_qkv_ex"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 109,
+      "kernel-name": "ptq1_gemm_bm4_tglut_4sg_nr4"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 5,
+      "max-b": 8,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 11776,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 147,
+      "kernel-name": "ptq1_amx_8x64_k64_f32"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 9,
+      "max-b": 16,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 12800,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 148,
+      "kernel-name": "ptq1_amx_16x64_k64_f32"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 17,
+      "max-b": 64,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 14848,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 149,
+      "kernel-name": "ptq1_amx_32x64_k64_f32"
+    },
+    {
+      "op": "linear",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 65,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 19968,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 114,
+      "kernel-name": "ptq1_amx_64x64_tglut_dirA"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 2,
+      "max-b": 4,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 111,
+      "kernel-name": "ptq1_fused_swiglu_bm4_tglut_4sg_nr2"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 5,
+      "max-b": 8,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2560,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 112,
+      "kernel-name": "ptq1_fused_swiglu_bm8_tglut_4sg_nr1"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 9,
+      "max-b": 16,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 12800,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 151,
+      "kernel-name": "ptq1_amx_swiglu_16x64_k64_f32"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 17,
+      "max-b": 64,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 14848,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 150,
+      "kernel-name": "ptq1_amx_swiglu_32x64_k64_f32"
+    },
+    {
+      "op": "fused-swiglu",
+      "dtype": "ptq1_0",
+      "regime": "fast",
+      "min-b": 65,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 19968,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 113,
+      "kernel-name": "ptq1_amx_fused_swiglu_64x32_tglut_dirA"
+    },
+    {
+      "op": "deltanet-ssm",
+      "dtype": "any",
+      "regime": "fast",
+      "min-b": 16,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 16384,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 116,
+      "kernel-name": "ssm_deltanet_chunk16_d128_amx"
+    },
+    {
+      "op": "conv1d-ssm",
+      "dtype": "any",
+      "regime": "any",
+      "min-b": 4,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 117,
+      "kernel-name": "ssm_conv1d_d4_par_0ulp"
+    },
+    {
+      "op": "ssm-ab-proj",
+      "dtype": "any",
+      "regime": "fast",
+      "min-b": 96,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 9216,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 118,
+      "kernel-name": "ssm_f32_ab_amx32"
+    },
+    {
+      "op": "ssm-ab-proj",
+      "dtype": "any",
+      "regime": "any",
+      "min-b": 2,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 2048,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 119,
+      "kernel-name": "ssm_f32_ab_bm8_0ulp"
+    },
+    {
+      "op": "flash-gqa",
+      "dtype": "any",
+      "regime": "fast",
+      "min-b": 32,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 20480,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 120,
+      "kernel-name": "flash_gqa_fa2_d256"
+    },
+    {
+      "op": "flash-gqa",
+      "dtype": "any",
+      "regime": "any",
+      "min-b": 3,
+      "max-b": 65536,
+      "min-n": 1,
+      "max-n": 1048576,
+      "sram-bytes": 20480,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 121,
+      "kernel-name": "flash_gqa_cow4_d256"
+    },
+    {
+      "op": "lineage-gqa",
+      "dtype": "any",
+      "regime": "fast",
+      "min-b": 12,
+      "max-b": 65536,
+      "min-n": 512,
+      "max-n": 1048576,
+      "sram-bytes": 20480,
+      "audit-zero-ulp-ok": false,
+      "kernel-slot-id": 122,
+      "kernel-name": "lineage_gqa_cascade_super32_d256"
+    },
+    {
+      "op": "lineage-gqa",
+      "dtype": "any",
+      "regime": "any",
+      "min-b": 2,
+      "max-b": 65536,
+      "min-n": 64,
+      "max-n": 1048576,
+      "sram-bytes": 20480,
+      "audit-zero-ulp-ok": true,
+      "kernel-slot-id": 123,
+      "kernel-name": "lineage_gqa_lin4_d256"
+    }
+  ],
+  "profile-overlays": [
+    {
+      "profile-id": "apple8-gqa",
+      "mode": "extra",
+      "spec-groups": [
+        "gqa"
+      ],
+      "state-kind": 0
+    },
+    {
+      "profile-id": "apple8-hybrid-ssm",
+      "mode": "extra",
+      "spec-groups": [
+        "ptq-raw",
+        "qtwo",
+        "ssm-gqa",
+        "ptq-amx",
+        "ptq-roofline",
+        "ptq-fast"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "ptq1_0"
+    },
+    {
+      "profile-id": "apple8-ptq1-raw",
+      "mode": "replace",
+      "spec-groups": [
+        "ptq-raw"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "ptq1_0",
+      "require-audit-zero-ulp": true
+    },
+    {
+      "profile-id": "apple8-q2t",
+      "mode": "replace",
+      "spec-groups": [
+        "qtwo"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "q2t",
+      "require-audit-zero-ulp": true
+    },
+    {
+      "profile-id": "apple8-ssm-gqa",
+      "mode": "replace",
+      "spec-groups": [
+        "ssm-gqa"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "any",
+      "require-audit-zero-ulp": true
+    },
+    {
+      "profile-id": "apple8-ptq1-amx",
+      "mode": "replace",
+      "spec-groups": [
+        "ptq-amx"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "ptq1_0",
+      "require-audit-zero-ulp": false
+    },
+    {
+      "profile-id": "apple8-ptq1-s18-roofline",
+      "mode": "replace",
+      "spec-groups": [
+        "ptq-roofline"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "ptq1_0",
+      "require-audit-zero-ulp": false
+    },
+    {
+      "profile-id": "apple8-ptq1-x3-fast",
+      "mode": "replace",
+      "spec-groups": [
+        "ptq-fast"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "ptq1_0",
+      "require-audit-zero-ulp": false
+    },
+    {
+      "profile-id": "apple8-vpt-amx",
+      "mode": "extra",
+      "spec-groups": [
+        "vpt-amx"
+      ],
+      "state-kind": 2,
+      "weight-dtype": "any",
+      "require-audit-zero-ulp": true
+    }
+  ],
+  "kernel-family-defaults": {
+    "family-id": "abstract-kernel-family",
+    "tile-m": 32,
+    "tile-n": 32,
+    "tile-k": 32,
+    "max-batch": 1024,
+    "sram-bytes": 0,
+    "sram-cap-bytes": 16384,
+    "tdp-qos-tier": "efficiency-background"
+  },
+  "semantic-kernel-families": [
+    {
+      "family-id": "vpt-weight-stationary-moe-gu",
+      "tile-m": 128,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 15360
+    },
+    {
+      "family-id": "vpt-weight-stationary-moe-dn",
+      "tile-m": 128,
+      "tile-n": 64,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 15872
+    },
+    {
+      "family-id": "vpt-router-weight-stationary",
+      "tile-m": 128,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 12800
+    },
+    {
+      "family-id": "vpt-oopp-superwave-compactor",
+      "tile-m": 256,
+      "tile-n": 4,
+      "tile-k": 4,
+      "max-batch": 1024,
+      "sram-bytes": 12288
+    },
+    {
+      "family-id": "vpt-fused-reduce-next-rmsnorm",
+      "tile-m": 256,
+      "tile-n": 4,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 160
+    },
+    {
+      "family-id": "vpt-epistemic-super32-attention",
+      "tile-m": 32,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 14336
+    },
+    {
+      "family-id": "vpt-chunked-wy-gdn-recurrence",
+      "tile-m": 32,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 32,
+      "sram-bytes": 12800
+    },
+    {
+      "family-id": "vpt-hetero-tdp-paced-pipeline",
+      "tile-m": 128,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 12800,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-router-epistemic-bypass-coalesce",
+      "tile-m": 256,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 12376,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-online-exfold-slc-centroid",
+      "tile-m": 128,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 1024,
+      "sram-bytes": 2080,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-megawave-slc-serpentine",
+      "tile-m": 256,
+      "tile-n": 64,
+      "tile-k": 32,
+      "max-batch": 4096,
+      "sram-bytes": 12380,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-megawave-pyramid-radix",
+      "tile-m": 256,
+      "tile-n": 32,
+      "tile-k": 32,
+      "max-batch": 4096,
+      "sram-bytes": 2112,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-tiered-mixed-precision-ring",
+      "tile-m": 256,
+      "tile-n": 64,
+      "tile-k": 32,
+      "max-batch": 4096,
+      "sram-bytes": 15360,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-cold-migration-decoupled-dag",
+      "tile-m": 256,
+      "tile-n": 64,
+      "tile-k": 32,
+      "max-batch": 4096,
+      "sram-bytes": 15360,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-parallel-coalesce-zerospill",
+      "tile-m": 64,
+      "tile-n": 64,
+      "tile-k": 64,
+      "max-batch": 4096,
+      "sram-bytes": 16384,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-convergence-skip-compact-act",
+      "tile-m": 64,
+      "tile-n": 64,
+      "tile-k": 64,
+      "max-batch": 4096,
+      "sram-bytes": 256,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-graded-k-block-sparse",
+      "tile-m": 64,
+      "tile-n": 64,
+      "tile-k": 64,
+      "max-batch": 4096,
+      "sram-bytes": 16384,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-active-shared-ctx-governor",
+      "tile-m": 64,
+      "tile-n": 64,
+      "tile-k": 64,
+      "max-batch": 4096,
+      "sram-bytes": 16384,
+      "tdp-qos-tier": "efficiency-background"
+    },
+    {
+      "family-id": "vpt-conv-pyramid-gate-compact",
+      "tile-m": 64,
+      "tile-n": 64,
+      "tile-k": 64,
+      "max-batch": 4096,
+      "sram-bytes": 16384,
+      "tdp-qos-tier": "efficiency-background"
+    }
+  ]
+}

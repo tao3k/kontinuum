@@ -1,0 +1,117 @@
+#+TITLE: ADR-0230: Single-Authority Inference Engine Execution-Policy & Zero-Raw-Mutex Convergence
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-27, REQ-INFERENCE-ENGINE-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (inference-engine +execution-policy)
+:LEAN_PROOF: dev/proofs/lean/InferenceExecutionPolicySafety.lean
+:QUINT_SPEC: dev/proofs/quint/inference_execution_policy_spec.qnt
+:END:
+
+* Context
+
+`runtime/inference-engine/` (`InferenceEngine`) is the single authoritative
+execution engine, plan hot-swap, weight-binding/dispatch policy, Metal PSO
+qualification, and BPE tokenization plane underpinning all serving and
+continuation-tree execution in Kontinuum.
+
+Prior to this convergence, `runtime/inference-engine/` was mounted in `init.ss`
+with an empty `features` slot, carried 34 raw unguarded `mutex-lock!` calls
+across four core modules (`execution-engine.ss`: 13, `plan-policy.ss`: 9,
+`metal-evaluator.ss`: 9, `bpe-tokenizer.ss`: 3 — the largest remaining
+raw-mutex concentration in `runtime/`), and harbored six concrete concurrency,
+wire-integrity, path-confinement, and lifecycle defects:
+1. Cross-engine async ticket spoofing and weak-index data race in
+   `execution-engine.ss`: `engine-batch-await!` did not verify that `ticket`
+   belonged to `eng`, allowing a foreign ticket to underflow another engine's
+   `inflight-box` to `-1` and break 3-way plan conservation
+   (`active + retired + reclaimed == created`) on both engines; `%try-eng-st`
+   read `*engine-state-weak-index*` unlocked concurrently with `table-set!`
+   rehashes, `*lazy-wave-hook*` and `exec-ticket-result-box` lacked atomic
+   fences, and 13 raw `mutex-lock!` calls lacked unwind protection.
+2. Corrupted default Weight Binding Table (WBT) wire unpacking, negative
+   policy-field bypasses, and mutex-bound hot dispatch in `plan-policy.ss`:
+   `%unpack-wbt-entries` decoded `role-id` as 1 byte and shifted
+   `layer-filter`/`transform-id`/`flags` to offsets `+1/+2/+3` instead of
+   `+2/+3/+4` (causing `(wbt-validate? (wbt-active-get))` to fail on the
+   default table); `wbt-validate?`, `kdt-validate?`, `dag-desc-validate?`, and
+   `plan-program-validate?` omitted `>= 0` lower-bound checks; every hot WBT/KDT
+   read acquired global raw mutexes; and external provider counters were
+   unsynchronized globals.
+3. Metal evaluator rollback/promote split-brain, unlocked MSL cache race,
+   path traversal, and capability mutex deadlock risk in `metal-evaluator.ss`:
+   `*gen-msl-cache*` was mutated with zero synchronization;
+   `%generated-header-path` accepted arbitrary path segments (`../`, `/`);
+   `metal-promote-certified-pso!` and `metal-rollback-psos!` updated
+   `*pso-generation-b*` outside `*promoted-mu*` without rollback-epoch fencing
+   (allowing stale pre-rollback evaluations to promote after rollback); and
+   `mtl-cap-cb-dispatch-batch!` / `mtl-cap-buf-xfer!` omitted buffer/scalar/grid
+   bounds validation while holding raw unguarded `*cap-mu*`.
+4. Non-atomic double-destroy cache refcount underflow and cell aliasing in
+   `bpe-tokenizer.ss`: `tok-destroy!` checked and cleared a plain non-atomic
+   `box`, enabling competing actors destroying the same handle to decrement the
+   shared `*tok-cache*` refcount twice or evict a newly reloaded cache cell for
+   the same normalized path.
+5. Missing Yuanxu DI Feature contract and tracked CLOS-MOP serving-regime
+   coordination for `Runtime.inference-engine`.
+6. Remaining raw unguarded mutexes across the `runtime/inference-engine/`
+   directory tree.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-INFERENCE-ENGINE-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-27`
+   (`SingleAuthorityInferenceEngineExecutionPolicySafe`, positive witness
+   `p27SingleAuthorityInferenceEngineExecutionPolicy`, and adversarial negative
+   witnesses `n56..n58`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all adversarial Red-Team counterexamples and constructive Blue-Team
+   safety theorems in `dev/proofs/lean/InferenceExecutionPolicySafety.lean`
+   (31/31 standalone zero-import theorems under `lean -DwarningAsError=true`)
+   and verify interleaved state transitions in
+   `dev/proofs/quint/inference_execution_policy_spec.qnt` (3/3 unit runs +
+   100,000 x 60 Rust traces with zero `invAll` violations).
+3. Eliminate ALL 34 raw unguarded `mutex-lock!` sites across the entire
+   `runtime/inference-engine/` tree by converging natively onto Gerbil Actor and
+   `:std/sync/{atomic,mutex-guard}`:
+   - `execution-engine.ss`: Bind `owner-est` on `exec-ticket` and fail-closed
+     `-1` on foreign tickets in `engine-batch-await!`; upgrade ticket result,
+     active-plan snapshot, and lazy-wave hook to acquire/release SRFI-230
+     atomics; guard `*engine-state-weak-index*`, `plan-mu`, `logits-mu`, and
+     `timeline-mu` via unwind-safe `with-owned-mutex-wait`.
+   - `plan-policy.ss`: Fix `%unpack-wbt-entries` to decode exact `u16-le`
+     `role-id` and offsets `+2/+3/+4` matching `pack-weight-binding-entries-u8`
+     so default WBT self-validation holds; enforce strict `>= 0` lower bounds
+     across WBT/KDT/DAG/Plan validators; publish active WBT/KDT tables wait-free
+     over acquire/release `atomic-box`es and provider status over `atomic-fxbox`.
+   - `metal-evaluator.ss`: Restrict shader family names strictly to
+     `[A-Za-z0-9_-]+`; lock `*digest-cache*` and `*gen-msl-cache*`; introduce
+     monotonic `*pso-rollback-epoch-b*` and `metal-commit-certified-pso-for-epoch!`
+     updating `*promoted-psos*`, `*promoted-count-b*`, and `*pso-generation-b*`
+     atomically under `*promoted-mu*`; bounds-check `mtl-cap-buf-xfer!` and
+     `mtl-cap-cb-dispatch-batch!` under unwind-safe `with-owned-mutex-wait`.
+   - `bpe-tokenizer.ss`: Replace plain boxes with acquire/release `atomic-box`es
+     (`table-box`, `cell-box`), claiming handle teardown linearizably exact-once
+     via `atomic-box-swap!` and verifying exact cache-cell identity under
+     `with-owned-mutex-wait` before decrementing shared refcounts.
+4. Mount single-authority Yuanxu Feature `(inference-engine +execution-policy)`
+   via `runtime/inference-engine/execution-policy.ss`
+   (`InferenceExecutionCoordinator.` specialized on `ColdNoveltyServingRegime.`
+   and `RecurrentBarrierServingRegime.`),
+   `runtime/inference-engine/features/execution-policy/{types,objects,interface}.ss`,
+   `runtime/inference-engine/types.ss` (`execution-policy: [Object optional: #t]`),
+   `runtime/inference-engine/interface.ss`, and `init.ss`, with strict
+   `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports in the new coordinator, and
+   zero `Any`/`:t`.
+
+* Consequences
+
+- Raw unguarded `mutex-lock!` count across the entire `runtime/inference-engine/`
+  directory drops from 34 to **0**.
+- Cross-engine ticket spoofing, default WBT wire corruption, negative policy
+  bypasses, shader path traversal, stale post-rollback PSO promotion, and
+  double-destroy BPE tokenizer cache underflow are formally ruled out across
+  SysML v2, Lean 4, Quint, PBT, parallel isolated CAS suites, and real Apple
+  Silicon Metal serving E2E.

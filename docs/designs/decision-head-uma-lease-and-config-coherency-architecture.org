@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXII (Wave-15) — Decision-Head Metal UMA Exclusive Lease, Watermark/Epoch-Bound Prefix-Anchor Safety & Live Dynamic-Config / Distiller Coherency
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXII: Decision-Head Metal UMA Exclusive Lease, Watermark/Epoch-Bound Prefix-Anchor Safety & Live Dynamic-Config / Distiller Coherency :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-decision-head-uma-lease-and-config-coherency
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-coherent-http-short-circuit-and-branch-liveness][Ceiling XXXI: Coherent HTTP Short-Circuit, Branch Liveness & Policy-Epoch Firewall]]
+:SYSML_PACKAGE: DecisionHeadUmaLeaseAndConfigCoherency
+:END:
+
+** 1. Context & Cross-Plane Defects Exposed by Formal Verification (M29a--M29c)
+
+Jointly auditing upstream Ceilings XXX--XXXI (=4eed6ac4=, zero-copy Metal UMA
+decision-head + cross-turn M15 prefix-anchor cache), ADR-0196 (=7cc30bf2=,
+lock-free graduated L0 + =k >= 3= probationary auto-distiller + =Runtime.config=
+sync), ADR-0197 (=8c6534cd=), and Wave-13/14 (=TurnQuiescentConfigFence= M22 +
+=CoherentServingLeaseSlab= M23) exposed three concrete cross-plane hazards:
+
+1. *Defect M29a (=ADR-0196 x M22 x M23c= Live Dynamic-Config / Distiller Split-Brain)*:
+   - =post-bandwidth-sync-dynamic-config!= dropped =fact-projection-mode=, never
+     read =enable-thinking= or =gdn-snapshot-slots= from =ServingConfigDomain.=,
+     never invoked =turn-config-fence-apply-reload!= or =coherent-lease-apply-config!=,
+     and never purged =probationary-distiller= on semantic =policy-epoch= advance.
+   - =kontinuum-serve.ss= polled =poll-serve-dynamic-config-throttled!= without
+     triggering =post-bandwidth-sync-dynamic-config!= on the live bridge.
+   - =observe-epistemic-l2-completion!= omitted active =enable-thinking= parity
+     when checking =epistemic-request-spec-complete?=.
+2. *Defect M29b (=Ceiling XXX/XXXI x Actor-Fanout= Unleased Metal UMA Mount Race)*:
+   - A mounted =decision-head-metal-mount= owns a single mutable GPU =act-buf=,
+     =tape-u8=, and =logits-f32=. =decision-head-score-session!= executes =K + 1=
+     separate =model-session-copy-hidden-to-buf!= blits followed by
+     =decision-head-eval-metal-resident!= with no exclusive mount lease or
+     generation fence, allowing concurrent Actor-Fanout callers to clobber UMA state.
+3. *Defect M29c (=Ceiling XXX M23 x M22a x M9= Draining-Watermark Pinning, ABA Slot Reuse & Epoch Drift)*:
+   - =decision-head-prefix-cache= checked only =(%toks-prefix? ctoks q-toks)=
+     without validating =gdn-pool-soft-slot-limit= (=M22a= shrinking watermark),
+     =(allocated?, slot-epoch)= (=ABA= pool slot reuse), =world-epoch= (=M9=),
+     or =policy-epoch= (=M23c=).
+
+** 2. Zero-C11-FFI 4-Pillar Architecture Closure
+
+- *Pillar-1 `Std.Algorithms` Engine #30 (`+decision-head-uma-lease-governor`)*:
+  Single 128B (=16 x u64=) immortal =still= =u64vector= slab (=##still-copy=) +
+  compile-time macro offsets + SRFI-230 atomic CAS lease & O(1) anchor gate
+  (=uma-lease-try-acquire!=, =uma-lease-verify-resident!=, =uma-lease-release!=,
+  =uma-lease-check-prefix-anchor!=, =uma-lease-safe?=), strictly zero C/FFI.
+- *Live Bridge & HTTP Coherency (`server/scheduler-plane/post-bandwidth-live-bridge.ss`,
+  `server/epistemic-plane/probationary-distiller.ss`,
+  `server/http-plane/epistemic-short-circuit-adapter.ss`,
+  `server/http-plane/kontinuum-serve.ss`)*:
+  Closes =Runtime.config= -> =TurnConfigFence= + =CoherentServingLeaseSlab= +
+  =probationary-distiller-purge-all!= on semantic flips while keeping warm L0
+  slots and distiller candidates intact on resource-only GDN slot reloads.
+- *Reasoning Decision-Head & Metal UMA Closure (`reasoning/temporal-causality/decision-head-metal.ss`,
+  `reasoning/temporal-causality/decision-head.ss`)*:
+  Wraps multi-step zero-copy resident scoring and Metal evaluation inside an
+  exclusive UMA mount lease + generation fence, and binds =decision-head-prefix-cache=
+  to =(slot-id, slot-epoch, world-epoch, policy-epoch)= with fail-closed draining
+  watermark eviction.
+
+** 3. Formal Proof & Verification Evidence
+
+- Lean 4 (standalone, =-DwarningAsError=true=, 0 =sorry=, 0 =axiom=, 12 theorems):
+  [[file:../../dev/proofs/lean/DecisionHeadUmaLeaseAndDynamicConfigCoherencySafety.lean][DecisionHeadUmaLeaseAndDynamicConfigCoherencySafety.lean]]
+- Quint (5 adversarial tests + 100,000-step invariant check, 0 violations):
+  [[file:../../dev/proofs/quint/decision_head_uma_lease_and_config_coherency_spec.qnt][decision_head_uma_lease_and_config_coherency_spec.qnt]]
+- Strict SysML v2 (=REQ-DHUC-1..4=):
+  [[file:../../dev/sysml/compiler/structural-context/decision-head-uma-lease-and-config-coherency.sysml][decision-head-uma-lease-and-config-coherency.sysml]]

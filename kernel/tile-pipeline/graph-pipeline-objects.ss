@@ -1,0 +1,221 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; True POO Kernel-Pipeline Prototype Hierarchy & JSON-Profile Registry
+;;; (`kernel/tile-pipeline/graph-pipeline-objects.ss`).
+;;;
+;;; 100% Pure Homoiconic `compiler/abi/c-ast.ss` CST Composition (ZERO `string-append`,
+;;; ZERO raw MSL strings, ZERO hardcoded device-specific Scheme prototypes!):
+;;;   1. 3-in-1 unified `json-proto` decoder (`./profiles/default.json` + delta profiles)
+;;;   2. POO prototype method inheritance (`.emit-base-unit`, `.emit-batch-unit`,
+;;;      `.emit-base-msl`, `.emit-batch-msl`, `.stage-libraries!`, `.stage-amx!`,
+;;;      `.stage-all!`) validated by `c-tree-validate!` before unparsing via `c-tree->string`
+;;;   3. Declarative JSON profile registry (`resolve-graph-pipeline-profile`,
+;;;      `active-graph-pipeline-profile`, `register-graph-pipeline-json-file!`,
+;;;      `graph-pipeline-override`) so hardware/tuning profiles live in JSON data,
+;;;      not hardcoded Scheme symbols!
+
+(import (only-in :clan/poo/object .def .@ .call .+)
+        (only-in :clan/poo/type define-type Record String Bool List validate)
+        (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c-ast
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-base-ops
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-moe-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-hc-ssm-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra)
+
+(export
+  GraphKernelPipelineContract
+  GraphKernelPipelineBase.
+  register-graph-pipeline-profile!
+  register-graph-pipeline-json-file!
+  registered-graph-pipeline-profiles
+  resolve-graph-pipeline-profile
+  active-graph-pipeline-profile
+  graph-pipeline-override)
+
+(def +msl-lib-slot-base+     0)
+(def +msl-lib-slot-batch+    1)
+(def +amx-slot-qmm-large+    0)
+(def +amx-slot-lmhead-large+ 2)
+(def +amx-slot-qmm-small+    5)
+(def +amx-slot-lmhead-small+ 6)
+
+(define-type GraphKernelPipelineContract
+  (Record
+   name:              [String]
+   target-id:         [String]
+   amx-bm-small:      [Integer]
+   amx-bm-large:      [Integer]
+   moe-csmall-cutoff: [Integer]
+   moe-amx-bm:        [Integer]
+   hc-down-bn:        [Integer]
+   gdn-mode:          [String]
+   amx-qsyms:         [(List String)]
+   enable-small-tile: [Bool]))
+
+(def GraphPipelineDefaultJson
+  (json-proto GraphKernelPipelineContract "./profiles/default.json"))
+
+(def +poo-staged-lib-cache+ (make-hash-table))
+(def +poo-staged-amx-cache+ (make-hash-table))
+
+(.def (GraphKernelPipelineBase. self [GraphPipelineDefaultJson])
+  .pipeline-key:
+   (lambda ()
+     (validate GraphKernelPipelineContract self)
+     (list (.@ self target-id)
+           (.@ self amx-bm-small)
+           (.@ self amx-bm-large)
+           (.@ self moe-csmall-cutoff)
+           (.@ self moe-amx-bm)
+           (.@ self hc-down-bn)
+           (.@ self gdn-mode)
+           (.@ self enable-small-tile)))
+
+  .emit-base-unit:
+   (lambda ()
+     (let ((u (sexpr->c-tree
+                (cons 'msl-unit
+                      (append (emit-graph-quant-helpers-ast)
+                              (emit-graph-base-gemv-ast)
+                              (emit-graph-base-ops-ast)
+                              (emit-graph-base-ssm-ast)))
+                #f)))
+       (c-tree-validate! u)
+       u))
+
+  .emit-batch-unit:
+   (lambda ()
+     (let ((u (sexpr->c-tree
+                (cons 'msl-unit
+                      (append (emit-graph-quant-helpers-ast)
+                              (emit-graph-batch-core-ast)
+                              (emit-graph-moe-ast (.@ self moe-csmall-cutoff)
+                                                  (.@ self moe-amx-bm))
+                              (emit-graph-hc-ssm-ast (.@ self hc-down-bn)
+                                                     (.@ self gdn-mode))))
+                #f)))
+       (c-tree-validate! u)
+       u))
+
+  .emit-base-msl:
+   (lambda () (c-tree->string (.call self .emit-base-unit)))
+
+  .emit-batch-msl:
+   (lambda () (c-tree->string (.call self .emit-batch-unit)))
+
+  .amx-slot-matrix:
+   (lambda ()
+     (let ((bm-lg (.@ self amx-bm-large))
+           (bm-sm (.@ self amx-bm-small)))
+       (append
+         (list (list +amx-slot-qmm-large+    compose-graph-amx-qmm    bm-lg)
+               (list +amx-slot-lmhead-large+ compose-graph-amx-lmhead bm-lg))
+         (if (.@ self enable-small-tile)
+           (list (list +amx-slot-qmm-small+    compose-graph-amx-qmm    bm-sm)
+                 (list +amx-slot-lmhead-small+ compose-graph-amx-lmhead bm-sm))
+           '()))))
+
+  .stage-libraries!:
+   (lambda (graph (force? #f))
+     (let ((k0 (cons graph (cons 'base 'base)))
+           (k1 (cons graph (cons 'batch (.call self .pipeline-key)))))
+       (when (or force? (not (hash-get +poo-staged-lib-cache+ k0)))
+         (let ((rc0 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-base+ (.call self .emit-base-msl))))
+           (unless (= rc0 0)
+             (error "GraphKernelPipelineBase..stage-libraries!: base library failed" rc0))
+           (hash-put! +poo-staged-lib-cache+ k0 #t)))
+       (when (or force? (not (hash-get +poo-staged-lib-cache+ k1)))
+         (let ((rc1 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-batch+ (.call self .emit-batch-msl))))
+           (unless (= rc1 0)
+             (error "GraphKernelPipelineBase..stage-libraries!: batch library failed" rc1))
+           (hash-put! +poo-staged-lib-cache+ k1 #t)))
+       #t))
+
+  .stage-amx!:
+   (lambda (graph)
+     (let ((tgt-sym   (string->symbol (.@ self target-id)))
+           (qsyms     (map string->symbol (.@ self amx-qsyms)))
+           (matrix    (.call self .amx-slot-matrix))
+           (installed 0))
+       (for-each
+         (lambda (qsym)
+           (let ((tt (graph-quant-sym->ggml-type qsym)))
+             (for-each
+               (lambda (entry)
+                 (let* ((slot (car entry))
+                        (fn   (cadr entry))
+                        (bm   (caddr entry))
+                        (key  (list graph slot tt tgt-sym bm)))
+                   (unless (hash-get +poo-staged-amx-cache+ key)
+                     (let* ((k  (fn qsym bm tgt-sym))
+                            (rc (%invoke-gpu-prog-register-amx-pso!
+                                  graph slot tt
+                                  (staged-msl-kernel-msl-source k)
+                                  (staged-msl-kernel-fn-name k))))
+                       (when (= rc 0)
+                         (hash-put! +poo-staged-amx-cache+ key (staged-msl-kernel-digest-hex k))
+                         (set! installed (+ installed 1)))))))
+               matrix)))
+         qsyms)
+       installed))
+
+  .stage-all!:
+   (lambda (graph (force? #f))
+     (.call self .stage-libraries! graph force?)
+     (.call self .stage-amx! graph)))
+
+;; -------------------------------------------------------------------------
+;; Declarative JSON Profile Registry (zero hardcoded device names in code!)
+;; -------------------------------------------------------------------------
+(def +graph-pipeline-profile-registry+ (make-hash-table))
+
+(def (register-graph-pipeline-profile! proto)
+  (validate GraphKernelPipelineContract proto)
+  (hash-put! +graph-pipeline-profile-registry+ (.@ proto name) proto)
+  proto)
+
+(def (register-graph-pipeline-json-file! json-path (base-proto GraphKernelPipelineBase.) (dir "."))
+  (let* ((layer (json-proto-at GraphKernelPipelineContract json-path dir))
+         (proto (.+ base-proto layer)))
+    (register-graph-pipeline-profile! proto)))
+
+(def (registered-graph-pipeline-profiles)
+  (hash-keys +graph-pipeline-profile-registry+))
+
+(def (graph-pipeline-override (base-proto : :t) (json-str : :string))
+  (.+ base-proto (json-proto-text GraphKernelPipelineContract json-str)))
+
+;; Built-in capability-driven delta JSON profiles (zero numeric device names in filenames or code!)
+(register-graph-pipeline-profile! GraphKernelPipelineBase.)
+(register-graph-pipeline-profile!
+  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "./profiles/dense-amx.json")))
+(register-graph-pipeline-profile!
+  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "./profiles/recurrent-ssm.json")))
+
+(def (resolve-graph-pipeline-profile name-or-path)
+  (cond
+   ((or (not name-or-path) (string=? name-or-path "") (string=? name-or-path "default"))
+    GraphKernelPipelineBase.)
+   ((hash-get +graph-pipeline-profile-registry+ name-or-path) => values)
+   ((file-exists? name-or-path)
+    (register-graph-pipeline-json-file! name-or-path GraphKernelPipelineBase. "."))
+   (else
+    (error "resolve-graph-pipeline-profile: unknown profile or missing JSON file"
+           name-or-path (registered-graph-pipeline-profiles)))))
+
+;; Dynamically resolve active pipeline profile from `KONT_GRAPH_PIPELINE_PROFILE`
+;; (registered profile name OR path to any user JSON profile file; defaults to `"default"`).
+(def (active-graph-pipeline-profile)
+  (let ((env-p (getenv "KONT_GRAPH_PIPELINE_PROFILE" "")))
+    (if (string=? env-p "")
+      GraphKernelPipelineBase.
+      (resolve-graph-pipeline-profile env-p))))

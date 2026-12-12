@@ -2,6 +2,51 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 package EngineVerification {
     private import ScalarValues::*;
+    private import ServicePageReserve::ColdWindowPeak;
+    private import ServicePageReserve::MayResumeDeviceImage;
+    private import CaptureReplay::QualifiesParsedKernel;
+    private import CaptureReplay::DemandedBodyCertificate;
+
+    calc def JointWorkSaved {
+        doc /* Both counts come from actual baseline occurrences after memo
+           resolution, in the same unit at the same commit frontier. */
+        in a : Integer; in b : Integer; in overlap : Integer; return : Integer;
+        if overlap<0 or overlap>a or overlap>b ? -1 else a+b-overlap
+    }
+    calc def WholeEngineOptimizationAudit {
+        return : Boolean;
+        DemandedBodyCertificate(true,true,true,true) and not DemandedBodyCertificate(true,true,false,true) and
+        not DemandedBodyCertificate(true,true,true,false) and
+        QualifiesParsedKernel(true,true,true) and not QualifiesParsedKernel(true,false,true) and
+        not QualifiesParsedKernel(true,true,false) and JointWorkSaved(4,3,2)==5 and
+        JointWorkSaved(4,3,4)==-1 and ColdWindowPeak(22,6,0)==22 and
+        ColdWindowPeak(18,10,0)==18 and ColdWindowPeak(18,10,18)==28 and
+        ColdWindowPeak(9,19,0)==19 and ColdWindowPeak(19,9,0)==19 and
+        ColdWindowPeak(18,9,18)==27 and ColdWindowPeak(18,10,0)==18 and
+        MayResumeDeviceImage(true,true,true,true,true) and not MayResumeDeviceImage(true,true,true,false,true) and
+        not MayResumeDeviceImage(false,true,true,true,true) and
+        MayDiscardAlternative(true,4,4,8,12,2,2,18,22) and
+        not MayDiscardAlternative(false,4,4,8,12,2,2,18,22) and
+        not MayDiscardAlternative(true,4,4,8,12,3,2,18,22) and
+        TenfoldAtSerialCut(2,3,48) and not TenfoldAtSerialCut(2,3,47) and
+        not TenfoldAtSerialCut(2,0,17)
+    }
+    calc def TenfoldAtSerialCut {
+        doc /* Use the same committed frontier and price unit in both runs.
+           The candidate includes index maintenance, qualification and replay. */
+        in fixed : Integer; in candidate : Integer; in reference : Integer; return : Boolean;
+        fixed>=0 and candidate>=0 and reference>=0 and 9*fixed+10*candidate<=reference
+    }
+    calc def MayDiscardAlternative {
+        doc /* The retained plan must reproduce all future choices and
+           charges at this cut. Live leases, generations, restart data,
+           precision, outputs and pending effects participate in the key. */
+        in sameFuture : Boolean; in rows : Integer; in otherRows : Integer;
+        in bytes : Integer; in otherBytes : Integer; in host : Integer; in otherHost : Integer;
+        in peak : Integer; in otherPeak : Integer; return : Boolean;
+        sameFuture and rows>=0 and bytes>=0 and host>=0 and peak>=0 and
+        rows<=otherRows and bytes<=otherBytes and host<=otherHost and peak<=otherPeak
+    }
     private import InferenceRegion::*;
     private import RegionSelection::LegalRopeScatter;
     private import RegionSelection::CoversRegionContract;

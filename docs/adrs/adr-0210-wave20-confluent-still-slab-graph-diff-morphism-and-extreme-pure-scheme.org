@@ -1,0 +1,82 @@
+#+TITLE: ADR-0210: Wave-20 Confluent Non-Autoregressive Proof-Carrying AST & Graph-IR Diff Morphism Still-Slab Engine (#36), Lock-Free Seqlock & Cross-Engine Bridges
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0210: Confluent Still-Slab Graph-IR Diff Morphism Engine & Extreme Pure-Scheme Convergence :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0210
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Context
+Following =ADR-0209= (Wave-19 Ceiling XI Super-Byzantine =+byzantine-epistemic-mesh= #35)
+and the Bi-Temporal Causal IR Kernel (=9da6cc5a=), Ceiling VII
+(=docs/designs/non-autoregressive-graph-diff-morphism-architecture.org=,
+=REQ-NAGD-1..4=) had complete Lean/Quint/SysML designs but zero stateful
+=Std.Algorithms= production implementation. Escaping flat 1D left-to-right BPE
+text serialization on L3 epistemic faults requires a pure-Scheme, zero-FFI,
+zero-allocation staged Graph-IR morphism engine enforcing pairwise disjoint
+target-cone confluence, all-or-nothing atomic commits (`tornCommits == 0`),
+bounded `1 <= K <= 16` wave cardinality, `>= 8x` decode-step collapse,
+stale-epoch anti-replay, and `retries <= 2` deterministic symbolic fallback.
+
+** Decision
+1. Implement =std/algorithms/graph-diff-morphism.ss= (=788L <= 800L=, =0= FFI,
+   =0= raw JSON, =0= =Any=) as Yuanxu =Std.Algorithms= Engine #36
+   (=+graph-diff-morphism=) backed by:
+   - Immortal =##still-copy= Graph-IR node slab (=s64vector= payload +
+     =u32vector= packed cone/epoch meta) + pre-allocated 16-op immortal =still=
+     staging and =O(K)= undo slabs (`0.00 B/op`, `dGC=0`).
+   - Compiled 128B cache-line-isolated immortal =still= audit slab
+     (=define-still-slab-schema graph-diff-audit-cell=).
+   - Two-phase zero-closure =spin-lock!/spin-unlock!= + odd/even SRFI-230
+     seqlock atomic commit (=graph-diff-commit-staged-fast!=) verifying pairwise
+     `nid[i] != nid[j]` AND `(fxand cone[i] cone[j]) == 0`, exact epoch match,
+     contract witness, `1 <= K <= 16`, and `tokens >= 8` read-only BEFORE any
+     live slab mutation; 3 consecutive invalid waves transition cleanly to
+     ='fallback-symbolic= (`retries <= 2`).
+   - =O(K)= zero-alloc atomic rollback (=graph-diff-rollback-last-wave!=) with
+     monotonic epoch advance blocking stale-wave replay, plus order-invariant
+     XOR-folded 56-bit =Std.Ops= FNV-64 proof digests.
+   - Live production bridges to Ceiling XXXV =EpistemicDecisionCollapseEngine.=
+     (=graph-diff-commit-and-fence-collapse!=), Wave-19
+     =ByzantineEpistemicMeshEngine.= (=graph-diff-commit-and-publish-mesh!=),
+     and Wave-18 =ReversibleContinuationEngine.=
+     (=graph-diff-commit-with-reversible-checkpoint!=).
+   - =Std.Codec= 8-slot RFC-8259 staged JSON wire codec (=graph-diff-wave-wire=,
+     =RAW_JSON_CODEC=0=), =Std.Protocols= CLOS-MOP =graph-diff-regime-policy= +
+     =clos-gen-cache-call-fast!=, native =:std/interface= =EpistemicStage=,
+     =Std.Telemetry= CLOS =(qualifier policy-append)= collector, and sealed
+     Zero-=Any= POO Record + =.mix= + =Function.= contract
+     (=GraphDiffMorphismEngineContract=).
+2. Gate 1 Formal Verification:
+   - Lean 4: =dev/proofs/lean/GraphDiffMorphismStillSlabAndSeqlockSafety.lean=
+     (=31/31= universal & inductive theorems, =-DwarningAsError=true=, =0= sorry,
+     =0= axioms, =0= digit-suffixed identifiers).
+   - SysML v2 #72: =dev/sysml/compiler/structural-context/graph-diff-morphism-still-slab-seqlock.sysml=
+     (=sysml -validate -strict=, =0= errors, 5 witnesses =reqGdm1..5=).
+
+** Consequences
+- Eliminates torn AST/Graph-IR commits (`torn-commits == 0`), stale-epoch replay,
+  and 1D BPE serialization overhead on L3 faults with zero new FFI (`13`-FFI
+  GPU-only floor preserved, =METAL_FILES=1=, =STD_ANY_COUNT=0=, =RAW_JSON_CODEC=0=).
+- Pure-Scheme GCC-16 =-O= compiled silicon benchmarks on Apple M2 Pro
+  (=GAMBOPT=p8=) confirm `0.00 B/op`, `dGC=0`:
+  - Lock-free SRFI-230 seqlock read =graph-diff-node-read-fast=:
+    `w=1 47.13 ns/op (21.22 Mops/s)` -> `w=4 15.90 ns/op (62.88 Mops/s)` ->
+    `w=8 9.02 ns/op (110.90 Mops/s, 5.23x fan-out scaling)`.
+  - 16-op confluent staged wave commit (=still= slab, `0.00 B/op`, `dGC=0`) vs
+    naive transactional =hash-copy= 16-op commit:
+    `w=1 1198.02 vs 4681.47 ns (3.91x)` -> `w=4 319.08 vs 1900.26 ns (5.96x, dGC=0 vs 3)` ->
+    `w=8 206.17 ns/op (4.85 Mwaves/s = 77.6M Graph-IR ops/s) vs 1568.26 ns (7.61x, dGC=0 vs 6, 5.81x fan-out scaling)`.
+  - =Std.Codec= 8-slot =encode-graph-diff-wave-into!= (`0.00 B/op`, `dGC=0`) vs
+    dynamic =hash + json->string=:
+    `w=1 372.20 vs 6067.09 ns (16.30x)` -> `w=4 104.87 vs 1682.47 ns (16.04x)` ->
+    `w=8 90.09 ns/op (11.10 Mops/s) vs 1918.22 ns (21.29x, dGC=0 vs 15)`.
+  - CLOS-MOP =clos-gen-cache-call-fast!= (=graph-diff-regime-policy=, `0.00 B/op`, `dGC=0`):
+    `w=1 68.87 ns/op (14.52 Mops/s)`.

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0101 — Native FP16 Plane-B KV 2D (4-Batch x 2-QHead) Register-Shared Fused EMMU Super32 & Runtime.emmu +fp16-kv Feature
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0101 — Native FP16 Plane-B KV 2D (4-Batch x 2-QHead) Register-Shared Fused EMMU Super32 & Runtime.emmu +fp16-kv Feature :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0101
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0100][ADR-0100 Fused EMMU Super32 Plane-A->Plane-B Pipeline, Async Dual-Engine Overlap & Explicit Yuanxu Runtime DI Feature Architecture]]
+:SYSML_PACKAGE: KontinuumEmmuFp16KvProtocols
+:END:
+
+** 1. Context: 256x Compound KV DRAM Reduction via Native FP16 Plane-B & 2D Register Tiling
+
+In =ADR-0100=, fused Plane-A->Plane-B EMMU Super32 still stored Plane-B KV slabs in FP32 (=4 B/elem=) and shared each KV load across only 4 batch queries of a single query head (=1D= reuse). On Apple Silicon M2 Pro (=FEAT_FP16=), combining native IEEE-754 FP16 Plane-B KV (=2 B/elem=, =vld1q_f16= loading 8 halfwords/inst) with a register-pinned =2D (4-batch x 2-qhead = 8-way)= tile over sibling GQA query heads multiplies three orthogonal levers:
+- =2x= Plane-B KV DRAM halving (=FP16= vs =FP32=);
+- =8x= 2D register sharing (=4= batch queries x =2= sibling GQA query heads per single =vld1q_f16= load, with all 16 FP32 accumulator registers pinned across the entire 32-token Super32 block via =vfmaq_laneq_f32=);
+- =16x= Plane-A EMMU Super32 outward-rounded FP16 interval skip (=93.75%= cold skip).
+This yields an exact *=256x= compound KV DRAM reduction* vs naive FP32 dense attention while keeping all softmax and output accumulation strictly in FP32 (=max_diff = 0.00e+00= on exact FP16 KV values, =1W == 8W= and =B=1 == B=16 slot 0= =0-ULP=).
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation + =Runtime.emmu +fp16-kv=
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_FP16_KV_2D= (=1u << 25=).
+- =csrc/include/kont_simd_emmu_fp16_kv.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_s32_fp16_kv_2d_range=: Fail-closed even-GQA pair guard (=gqa_ratio >= 2 && (gqa_ratio & 1) == 0=), fail-closed Weaver tenant check, zero-heap Plane-A Super32 prune + register-pinned FP16 2D block-softmax over disjoint GQA pairs =[pair_lo, pair_hi)= (=8= pairs saturating all 8 P-cores on both =Qwen4 16Q/2KV= and =Gemma-4 16Q/8KV=). Zero Plane-B FP16 loads on pruned, cross-tenant, or dirty-Seqlock blocks (verified via FP16 qNaN =0x7E00= poison traps).
+- =csrc/ffi-platform.ss=: Thin zero-copy FFI shim =c-kont-substrate-emmu-s32-fp16-kv-2d-range=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & =Runtime.emmu +fp16-kv=
+- =runtime/emmu/fp16-kv-executor.ss= + =runtime/emmu/features/fp16-kv/{types.ss,objects.ss,interface.ss}= + =init.ss=: Adds cohesive =+fp16-kv= feature directly to independent =Runtime.emmu= DI module (=(emmu +super32 +strat-gdn +pipeline +fp16-kv)=).
+- =runtime/substrate-bridge/= & =server/spec-batch.ss=: Export =+cap-emmu-fp16-kv-2d+=, =substrate-has-emmu-fp16-kv-2d?=, and =spec-batch-compile-emmu-fp16-kv-2d-plan=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuFp16Kv2dRegisterReuseSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =332/332= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-fp16-kv-c11/harness.c= — =0 of 87= failed + =8/8= Red-Team mutants killed (=253/253= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-fp16-kv-protocols.sysml= — 21st strict executable package =KontinuumEmmuFp16KvProtocols::Audit() = true= (=REQ-EMMUFP16-1..3=, =12= witnesses, =358= combined witnesses).
+- *Tests & Bench*: =t/integration/server/emmu-fp16-kv-2d-redteam-test.ss=, =t/yanxu/Runtime/emmu/emmu-test.ss=, and =benchmarks/emmu-fp16-kv-2d-bench.ss=.

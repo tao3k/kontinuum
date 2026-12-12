@@ -1,0 +1,164 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXII — Monotonic Ping-Pong Prefix-Anchor Promotion, Queue-Ordered Async Metal GDN Blit/Handoff Pipelining & HTTP/SSE M19 De-Echo
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXII: Monotonic Ping-Pong Prefix-Anchor Promotion, Queue-Ordered Async Metal GDN Blit/Handoff Pipelining & HTTP/SSE M19 De-Echo :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-monotonic-prefix-promotion-async-blit
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-reasoning-domain-and-factored-option-wave][Ceiling XXXI: Reasoning Domain Unification & Factored Option-Prefix Adaptive Wave Acceleration]]
+:SYSML_PACKAGE: MonotonicPrefixPromotionAsyncBlit
+:END:
+
+** 1. Scope & Failure Modes (M29--M31)
+
+Following Ceiling XXXI (`7.14x` 5-turn E2E speedup on Apple M2 Pro Metal and
+complete `Reasoning` DI domain unification), three high-leverage runtime and
+serving gaps remained:
+
+1. *Failure Mode M29 (Static Turn-1 Prefix Pinning & Redundant History Re-Prefill)*:
+   `decision-head-prefix-cache` pinned only Turn 1's static prefix (`86` tokens),
+   forcing Turns 2, 3, and 4 to re-prefill growing incident history deltas from
+   scratch and Turn 5 final generation to reset from token 0. Fixed by monotonic
+   ping-pong M15 prefix-anchor promotion (allocating a fresh slot strictly before
+   releasing the prior anchor) plus `model-session-begin-chat-with-prefix!` for
+   zero-reset final answer generation.
+2. *Failure Mode M30 (Synchronous CPU-GPU Stalls on GDN Pool Blits & Host Memcpy Handoff)*:
+   Every M15 GDN snapshot/restore called `gpu-prog-wait-ticket!`, stalling the
+   CPU between option branches, and hidden-state copies waited for compute drain
+   before host-side buffer copy. Fixed by queue-ordered async `KONT_GPU_DISP_BLIT_COPY`
+   enqueues onto Apple Silicon's single serial `MTLCommandQueue` under a bounded
+   pending-ticket watermark (`<= 4 < 16` hardware tickets), draining cleanly at
+   the single final decision-head fence.
+3. *Failure Mode M31 (Unfiltered Post-Close `</think>` Echo on Live HTTP/SSE)*:
+   `server/epistemic-plane/dfa-tools.ss` emitted raw streaming SSE chunks and
+   sync JSON text without applying M19 post-close `</think>` de-echo hygiene.
+   Fixed by stateful M19 de-echo filtering in `serve-sse-req!` and full-text
+   sanitization in `serve-sync-req!`, paired with multi-model profile and Yuanxu
+   cold-qualification verification across OpenJEV-4B, Qwen4-35B-A3B, and
+   Gemma-4-26B-A4B.
+
+** 2. Module Ownership & Interface Architecture
+
+- `runtime/decode/gdn-lineage-pool.ss` (`Runtime.decode`): owns the bounded
+  async ticket FIFO (`pending-tickets`, watermark `<= 4`), `gdn-pool-drain-tickets!`,
+  `gdn-pool-snapshot-slot-async!`, `gdn-pool-alloc-and-snapshot-async!`,
+  `gdn-pool-restore-slot-async!`, and `gdn-pool-blit-copy-async!`.
+- `models/mtl-graph/dsl.ss` (`Models.mtl-graph`): exposes
+  `model-session-blit-hidden-to-buf-async!` (queue-ordered GPU-to-GPU hidden
+  handoff) and `model-session-begin-chat-with-prefix!` (zero-reset chat
+  continuation from a restored M15 prefix anchor).
+- `reasoning/temporal-causality/decision-head-session.ss` &
+  `reasoning/temporal-causality/decision-head.ss` (`Reasoning.temporal-causality`):
+  pure-Scheme cognitive session orchestrator (zero `csrc/ffi-*` imports) owning
+  M29 ping-pong prefix promotion, M27 factored `opt-lcp` waves, M30 async
+  pipelined option scoring, and M25 canonical `'decision-head` ASCENT projection.
+- `server/epistemic-plane/dfa-tools.ss` (`Server.epistemic-plane`): applies
+  M19 post-close `</think>` de-echo filtering cleanly across both streaming SSE
+  chunks and synchronous JSON completion responses.
+
+** 3. Formal Verification & Live Evidence Links
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`/0 `axiom`):
+  [[file:../../dev/proofs/lean/MonotonicPrefixPromotionAndAsyncBlitSafety.lean]]
+- Quint (Apalache 12-step bounded check + Rust 500k-step simulator):
+  [[file:../../dev/proofs/quint/monotonic_prefix_promotion_async_blit_spec.qnt]]
+- Strict SysML v2 (`sysml -validate -strict`):
+  [[file:../../dev/sysml/compiler/structural-context/monotonic-prefix-promotion-async-blit.sysml]]
+- Live Apple M2 Pro Metal Silicon Benchmark:
+  [[file:../../benchmarks/openjev-ceiling30-zerocopy-prefix-multikind-bench.ss]]
+
+** 4. Requirements & Acceptance Scenarios
+
+*** Requirement: Monotonic Ping-Pong Prefix Promotion
+:PROPERTIES:
+:SYSML_REQ: REQ-MPAB-1
+:REQ_MODALITY: MUST
+:END:
+
+Multi-turn decision-head prefix caching MUST monotonically promote its pinned
+M15 GDN anchor slot via ping-pong allocation (allocating the new slot strictly
+before releasing the prior slot) with zero live-slot overwrites.
+
+**** Scenario: Multi-Turn Incident Triage Monotonically Promotes Prefix Anchor
+- GIVEN a 5-turn incident triage episode where turns 1..4 append monotonically
+  to the incident state and turn 5 emits the final synthesis answer
+- WHEN `decision-head-score-session!` runs turns 1..4 and turn 5 continues via
+  `model-session-begin-chat-with-prefix!`
+- THEN `promotions >= 3`, `live-slot-overwrites == 0`, `tokens-saved` increases
+  strictly over static Turn-1 anchoring, and turn 5 reuses the promoted anchor
+  with zero duplicate `</think>` echo.
+
+*** Requirement: Queue-Ordered Async Metal GDN Blit & Handoff Pipelining
+:PROPERTIES:
+:SYSML_REQ: REQ-MPAB-2
+:REQ_MODALITY: MUST
+:END:
+
+GDN pool snapshot/restore blits and GPU-to-GPU hidden-state copies MUST enqueue
+asynchronously onto the serial Metal command queue under a bounded pending-ticket
+watermark (`<= 4 < 16` hardware tickets) and drain cleanly at the final fence.
+
+**** Scenario: Pipelined Option Wave Preserves Exact FP32 Logit Parity
+- GIVEN `OpenJEV-4B Q4_0` with bundled `decision_head.safetensors` mounted on
+  Apple Silicon Metal
+- WHEN `decision-head-score-session!` uses `gdn-pool-restore-slot-async!` and
+  `model-session-blit-hidden-to-buf-async!` with a single final decision-head
+  fence
+- THEN `host-roundtrips == 0`, `lmhead-calls == 0`, `async-blits > 0`,
+  `ticket-overflows == 0`, and `max-logit-diff <= 0.002` against the synchronous
+  reference.
+
+*** Requirement: Live HTTP/SSE M19 Post-Close Think De-Echo
+:PROPERTIES:
+:SYSML_REQ: REQ-MPAB-3
+:REQ_MODALITY: MUST
+:END:
+
+Live HTTP/SSE `/v1/chat/completions` streaming and synchronous responders MUST
+suppress duplicate post-close `</think>` echo tokens while preserving the first
+closing tag and normal prose.
+
+**** Scenario: Streaming SSE Suppresses Post-Close Duplicate Think Close Tag
+- GIVEN a streaming `/v1/chat/completions` sequence emitting `<think>plan</think>\n</think>\nAnswer`
+- WHEN processed by the stateful M19 SSE filter in `dfa-tools.ss`
+- THEN the first `</think>` and `"Answer"` are emitted intact while the
+  duplicate post-close `</think>` is suppressed (`dup_close == #f`).
+
+*** Requirement: Multi-Model Profile & Yuanxu Cold-Qualification Gate
+:PROPERTIES:
+:SYSML_REQ: REQ-MPAB-4
+:REQ_MODALITY: MUST
+:END:
+
+Generic `Models.profile` and all four `Reasoning` DI modules MUST qualify
+cleanly across OpenJEV-4B, Qwen4-35B-A3B, and Gemma-4-26B-A4B without hardcoded
+dimensions or stale imports.
+
+**** Scenario: OpenJEV-4B, Qwen4-35B-A3B, and Gemma-4-26B-A4B Profiles Qualify Cleanly
+- GIVEN local model directories for `openjev-4b`, `Qwen4-35B-A3B`, and
+  `Gemma-4-26B-A4B`
+- WHEN `resolve-decision-head-profile-from-dir` and `loader-ownership-test.ss`
+  execute
+- THEN `openjev-4b` resolves its dynamic `DecisionHeadProfile.`, `Qwen4-35B-A3B`
+  and `Gemma-4-26B-A4B` keep `decision-head-profile: #f` with zero overhead, and
+  all four `Reasoning` DI modules qualify cleanly.
+
+** 5. Quantitative Performance & Safety Budget
+
+| Metric | Target | Ceiling XXXI Baseline | Verification |
+|--------+--------+-----------------------+--------------|
+| Live-slot overwrites during promotion | 0 | 0 | Lean 4 + Quint + M2 Pro |
+| Ticket ring overflows (< 16) | 0 | 0 | Lean 4 + Quint + M2 Pro |
+| Multi-turn tokens saved (5-turn triage) | >= 400 | 258 | `bench-openjev-ceiling30` |
+| End-to-end 5-turn wall-clock speedup | >= 8.0x | 7.14x | `bench-openjev-ceiling30` |
+| HTTP/SSE duplicate post-close `</think>` | 0 | N/A | Unit + SSE test |

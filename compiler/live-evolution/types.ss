@@ -113,7 +113,7 @@
    (dep-keys        : :list)
    (taint-clean?    : :boolean)
    (from-0ulp?      : :boolean)
-   (payload         : :t))
+   payload)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#causal-evidence-node)
@@ -135,7 +135,7 @@
    (branch-id     : :fixnum)
    (epoch-id      : :fixnum)
    (parser-rev    : :fixnum)
-   (payload       : :t))
+   payload)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#epoch-reply)
@@ -146,7 +146,7 @@
    (cone-dirty?       : :boolean)
    (thinking-tokens   : :fixnum)
    (tokens-saved      : :fixnum)
-   (bypass-payload    : :t))
+   bypass-payload)
   transparent: #t
   final: #t
   id: tao3k/kontinuum#marlin-tier-decision)

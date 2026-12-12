@@ -1,0 +1,118 @@
+#+TITLE: ADR-0135: Multi-Island Probe & Checkpoint Route Convergence, Audit F20 PackStore Tenant Seal & Zero-Bignum Fingerprint Propagation
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+SCHEMA: kontinuum.sdd.adr.v1
+#+PHASE: 85
+#+REQUIREMENTS: REQ-CONV-1, REQ-CONV-2, REQ-CONV-3, REQ-CONV-4, REQ-CONV-5
+
+* Context
+
+After pushing the repo-wide zero-digit executable Scheme & Yuanxu namespace
+convergence (=5aaf3d64=, parent =c4fc4b0d=, 27th rebase on
+=feat/inward-convergence-v2=), a post-rebase audit across =2825e691..c4fc4b0d=
+(=REQ-IDWR-88..92=, =ADR-0132=, =ADR-0133=) uncovered four real architectural
+gaps and one high-leverage zero-C performance propagation:
+
+1. *Island-2 manifest & classifier drift (=ADR-0132= & =ADR-0133=, +8 routes)*:
+   - =3b860daa= (=ADR-0132=) wired 4 crash-resumable durable streaming
+     checkpoint routes (=durable-stream/{start,resume,rehydrate,telemetry}=)
+     into =server/delta-strata/microkernel-serving.ss=, where =start= and
+     =resume= emit =text/event-stream= SSE payloads.
+   - =c4fc4b0d= (=ADR-0133=) wired 4 single-writer graceful drain routes
+     (=durable-stream/drain/{begin,handoff,admit,telemetry}=) into
+     =server/delta-strata/microkernel-serving.ss= (all 3 POSTs under strict
+     =F12= =u32= =tenant_domain= sealing on the unified gateway; JSON responses).
+   - Plane-2 policy modules (=microkernel-serving-governor.ss=,
+     =explicit-frame-wave-policy.ss=, =split-limb-seal-and-route-policy.ss=,
+     =tail-effect-wave-policy.ss=) still advertised =15= Island-2 manifest
+     entries (=10= tenant POST, =4= GET, =3= SSE) instead of =23= (=16= tenant
+     POST, =2= operator reaper POST, =18= total POST, =6= GET, =5= SSE).
+2. *Island-3 silent HTTP 404 drops in unified TCP listener (=REQ-IDWR-88..92=, 9 routes)*:
+   - =unified-http-listener.ss= checks =strict-island-three-route-allowed?=
+     before forwarding to =dispatch-unified-microkernel-serving-route=.
+   - All 6 new =/v1/8d/= routes (=POST /v1/8d/packstore/retract-lazy=,
+     =POST /v1/8d/packstore/auto-compact=, =POST /v1/8d/admin/reload-policy=,
+     =GET /v1/8d/diagnostics=, =GET /v1/8d/admin/audit-tail=,
+     =GET /v1/8d/admin/audit-verify=) AND all 3 top-level probe/metrics routes
+     (=GET /healthz=, =GET /readyz=, =GET /metrics=) were dropped with HTTP =404=.
+3. *Live security hole Audit F20 (=POST /v1/8d/packstore/retract-lazy=)*:
+   - =server/idwr-mesh/packstore-cloud-daemon.ss:172= extracts =tenant_domain=
+     with implicit default =1001=.
+   - =microkernel-serving.ss= only enforced =validate-u32-tenant-domain= on
+     =/v1/8d/emmu/*= and =/v1/mesh/emmu/*=, allowing =/v1/8d/packstore/retract-lazy=
+     (and query-string variants) to bypass the =F12= =u32= seal.
+   - Additionally, when an Island-2 POST downstream handler returned HTTP =403=
+     (e.g. =ADR-0132= cross-tenant rejection), =gw.auth-403-blocked= was not
+     incremented.
+4. *Read-only upstream audit items*:
+   - *Audit F19* (retained read-only): =emmu-streaming-silicon-serving.ss:151-153=
+     reads =force_evict_count= without an explicit integer guard.
+   - *Audit F21* (new, read-only): =server/idwr-mesh/mesh-gateway.ss:451-457=
+     matches =GET /healthz=, =GET /readyz=, =GET /metrics=, and =GET /health=
+     via substring =http-str-find-sub=. Routing via =unified-http-listener.ss=
+     and =microkernel-serving.ss= neutralizes suffix smuggling (=/healthz/evil=,
+     =/metrics-extra=) and wrong-method access (=POST /healthz=) using exact
+     =string=?= + =GET=-only guards.
+5. *Unpropagated native IEEE-754 bit extraction & split-limb FNV-64*:
+   - =delta-strata-safetensors.ss= (=flonum->f32-bits=, shared across 7
+     runtime/server callers) still executed per-float =fllog=/=expt=.
+   - =delta-strata-fingerprint.ss= (=fnv64-f32vec-mix=) still allocated =12 * n=
+     heap bignums per =n=-float LoRA/PEFT weight vector.
+
+* Decision
+
+Adopt =ADR-0135= with strictly zero C/Metal/CUDA edits and zero =server/= imports
+from =runtime/= (=RUNTIME_IMPORTS_SERVER=0=):
+
+- *REQ-CONV-1 (Island-2 Manifest Parity)*: Expand =serving-route-manifest=
+  Island-2 from =15= to =23= entries (=+4 ADR-0132=, =+4 ADR-0133=), keeping
+  =16= strict =F12= tenant POSTs + =2= operator reaper POSTs (=18= exact POSTs),
+  =6= exact GETs (=18 + 6 = 24 = 23 + 1 exact+stream=), and =5= =F16=-sanitized
+  SSE stream POSTs (=+2=: =durable-stream/{start,resume}=).
+- *REQ-CONV-2 (Island-3 Probe/Metrics & Admin/PackStore Convergence)*: Expand
+  Island-3 manifest from =5= to =8= entries, placing =/healthz= strictly BEFORE
+  =/health= (=healthz_before_health = #t= alongside =async_before_micro = #t=),
+  yielding =38= total disjoint manifest entries (=7 + 23 + 8=). Expand
+  =strict-island-three-post-routes= from =17= to =20= (preserving
+  =strict-idwr-emmu-exact-routes= at =17=) and =strict-island-three-get-routes=
+  from =2= to =5=, covering all =31= live Island-3 endpoints (=21 POST + 10 GET=)
+  with strict exact-match method checking and zero suffix smuggling.
+- *REQ-CONV-3 (Audit F20 Live Fix & Downstream 403 Accounting)*: Enforce strict
+  =F12= =u32= =tenant_domain= validation on =POST /v1/8d/packstore/retract-lazy=
+  and =/v1/8d/packstore/retract-lazy?*= directly inside =microkernel-serving.ss=
+  (zero edits to upstream =packstore-cloud-daemon.ss=). Increment
+  =gw.auth-403-blocked= when Island-2 POST handlers return HTTP =403= without
+  double-incrementing =gw.total-requests=.
+- *REQ-CONV-4 (Shared Zero-Bignum Fingerprint Propagation)*: Upgrade
+  =flonum->f32-bits= to =(if (flnan? v) #x7FC00000 (##flonum->ieee754-32 v))=
+  and =fnv64-f32vec-mix= to the =ADR-0131=-proven 2x32-bit pure-fixnum
+  split-limb FNV-1a-64 loop (=tlo <= 1868310773325 < 2^41=,
+  =thi <= 1872605740799 < 2^42 << 2^61 - 1=, 0 loop bignums, 0 transcendentals,
+  bit-identical mod =2^64=).
+- *REQ-CONV-5 (Unified CLI Flag Parity & Permanent Zero-Digit Contract)*: Sync
+  =kontinuum-usage-string= in =server/http-plane/kontinuum.ss= with all 11
+  canonical =mesh= flags (adding =--auto-rehydrate=,
+  =--auto-compact-retracted-threshold=, =--max-clusters-per-tenant=,
+  =--tenant-policy-file=, =--audit-log-path=, =--audit-max-bytes=) while
+  preserving =EXE_BUILD_SLOTS=1=, =TOP_LEVEL_BIN_EXISTS=0=,
+  =TOP_LEVEL_SERVER_SS=0=, and =EXEC_SS_DIGITS=0= inside Plane-2 policy
+  =runtime/residency/multi-island-route-and-fingerprint-policy.ss=.
+
+* Formal Verification Artifacts
+
+- Policy: =runtime/residency/multi-island-route-and-fingerprint-policy.ss=
+- SysML v2: =dev/sysml/compiler/structural-context/multi-island-route-and-fingerprint-convergence.sysml= (=Audit() = true=)
+- Quint: =dev/proofs/quint/multi-island-route-and-fingerprint-convergence/multi_island_route_and_fingerprint_convergence.qnt= (pure integer IDs, signed =i64=-safe, 10 invariants, =50,000 x 60=, =--backend=rust=)
+- Lean 4: =dev/proofs/lean/MultiIslandRouteAndFingerprintConvergenceSafety.lean= (30 public theorems, 0 private, 0 digits in theorem names, =-DwarningAsError=true=)
+- E2E Suite: =t/integration/server/multi-island-route-and-fingerprint-convergence-test.ss=
+
+* Consequences
+
+- Every single =ADR-0114..0133= and =REQ-IDWR-72..92= HTTP route is now reachable,
+  disjoint, method-locked, and smuggling-proof over the unified loopback TCP
+  gateway without modifying a single upstream C11/Metal/IDWR file.
+- =Audit F20= is closed live for unified gateway traffic; =Audit F19= and
+  =Audit F21= remain documented for direct-gateway upstream follow-up.
+- All 7 =flonum->f32-bits= callers and PEFT delta-strata fingerprinting inherit
+  native IEEE-754 hardware bit extraction and zero-bignum split-limb FNV-64.

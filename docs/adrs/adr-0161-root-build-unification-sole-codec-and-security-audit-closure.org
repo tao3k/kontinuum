@@ -1,0 +1,81 @@
+#+TITLE: ADR-0161: Root Build Script Unification, Sole Canonical json-proto Codec, Security Audit Closure (F19/F21/F23) & Zero-Alloc Scanner Sweep
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+TAGS: build yuanxu json-proto security zero-alloc zero-legacy scheme-first
+
+* Context
+Following ADR-0152 (residency shim purge) and ADR-0155 (MTL shim purge, 5-hop
+inventory overlay, hot-path zero-alloc scanners), three structural debts and
+three open security audit items remained:
+
+1. *Conflicting Redundant Build Drivers under =dev/=* (=dev/build-fanout-serve.ss=,
+   740 LOC, vs =dev/build-kontinuum.ss=, 128 LOC): duplicated hand-rolled
+   dirty-closure scanners, disk =.oN= overrides, hardcoded module lists, and
+   redundant =KONTINUUM_*= environment variables duplicating standard
+   =GERBIL_PATH= and Gerbil v0.19 =:std/build-script= (=defbuild-script=).
+2. *Final Codec Forwarding Shim* (=server/idwr-mesh/protocol-json-proto.ss=):
+   retained 4 pure-POO combinators (=record-defaults=, =record-extend=,
+   =json-proto-file=, =json-proto-decode=) across 20 callers.
+3. *Open Security Audits (=F19=, =F21=, =F23=)*:
+   - =F19=: =POST /v1/emmu/sessions/streaming-fabric/reap= checked =(> ev-want 0)=
+     on untrusted JSON =force_evict_count= without exact integer bounds checks.
+   - =F21=: =server/idwr-mesh/mesh-gateway.ss= matched =/healthz=, =/readyz=,
+     =/metrics=, and 10 other routes with unanchored =http-str-find-sub= substring
+     scans, allowing auth/drain bypass via query/path smuggling;
+     =POST /v1/8d/packstore/retract-lazy= defaulted missing =tenant_domain= to =1001=.
+   - =F23=: =packstore-tenant-auth-policy.ss= and =packstore-ratelimit-audit.ss=
+     matched admin routes via unanchored substring scans, accepted unvalidated
+     =policy_path= traversal segments over HTTP, and fell back to =1001= when
+     explicit =tenant_domain= was malformed.
+4. *Remaining Allocating Substring Loops*: 49 =(string=? (substring ...))= sites
+   remained across =compiler/=, =kernel/=, =runtime/=, and =server/=.
+
+* Decision
+- *REQ-JPROTO-51 (Single Root =build.ss= & Minimal C-Sidecar Split)*: Delete
+  both =dev/build-fanout-serve.ss= and =dev/build-kontinuum.ss= (-868 LOC).
+  Root =build.ss= (44 LOC) uses official =:std/cli/getopt= flags (=--ffi=,
+  =--server-libs=, =--server=) and official =defbuild-script= over
+  =(.get Server __std-make-spec)=. Executable link flags (relocatable
+  =@loader_path/../runtime= / =$ORIGIN/../runtime=) live directly inside
+  =server/http-plane/build.ss=; thin C-sidecar FFI (=csrc/ffi*.ss=) flags derive
+  from standard =(gerbil-path)= / =GERBIL_LOADPATH= inside =csrc/build.ss=
+  (zero hardcoded =.gerbil/runtime=). Pure-Scheme library modules compile
+  without =-lkontinuum_substrate=. =dev/check-actuator-boundary.ss= remains
+  strictly a pure boundary guard.
+- *REQ-JPROTO-52 (Sole Canonical Codec)*: Delete
+  =server/idwr-mesh/protocol-json-proto.ss=, migrate all 20 callers and
+  =server/idwr-mesh/build.ss= directly to
+  =:tao3k/kontinuum/profiles/inference/json-proto-codec=, and promote
+  =record-defaults=, =record-extend=, =json-proto-file=, =json-proto-decode=,
+  =scan-json-proto!=, and =invalidate-stale-json-protos!= into
+  =profiles/inference/json-proto-codec.ss= (zero =:clan/poo/mop=, zero upward
+  imports).
+- *REQ-JPROTO-53 (=F19= Fail-Closed Reap Validation)*: Add =%ssf-opt-int=
+  strict exact-integer bounds validation in
+  =server/http-plane/emmu-streaming-silicon-serving.ss=
+  (=force_evict_count= in =[0, 1024]=, returning HTTP =400 Bad Request= on any
+  non-exact-integer or out-of-range input).
+- *REQ-JPROTO-54 (=F21= & =F23= Exact Request-Line Validation & No Default 1001)*:
+  Add zero-alloc =http-rl-valid-target?=, =http-rl-match?=, =http-rl-prefix?=,
+  =http-rl-query-param-int=, and =http-json-extract-valid-tenant= in
+  =server/idwr-mesh/mesh-http-router.ss= rejecting non-origin targets, control
+  bytes, =\=, =#=, =..= path segments, and =%00=/=%2e=/=%2f=/=%5c= encoded
+  traversal. Apply across =mesh-gateway.ss=, =packstore-cloud-daemon.ss=,
+  =packstore-tenant-auth-policy.ss= (plus =%safe-http-policy-path?= returning
+  =409 Conflict= on traversal), and =packstore-ratelimit-audit.ss=.
+- *REQ-JPROTO-55 (Repo-Wide Zero-Alloc Substring Sweep & Modularity)*: Replace
+  all 49 remaining =(string=? (substring ...))= sites across executable Scheme
+  roots with single-pass =O(n)= =:gerbil/core= =string-prefix?=,
+  =string-suffix?=, =string-contains=, or =fx= character loops (remaining = 0).
+
+* Consequences
+- One authoritative root =build.ss= (44 LOC); zero conflicting =dev/build-*.ss=
+  drivers for Kontinuum; net ~800 LOC removed across builders and shims.
+- Literally one =json-proto= codec file in the entire repository.
+- Security audit ledger closes =F19=, =F21=, and =F23= directly on both unified
+  listener and direct =mesh-gateway= paths.
+- Formal artifacts:
+  - SysML v2: =dev/sysml/compiler/structural-context/root-build-unification-sole-codec-and-security-audit-closure.sysml=
+  - Quint: =dev/proofs/quint/root-build-unification-sole-codec-and-security-audit-closure/root_build_unification_sole_codec_and_security_audit_closure.qnt=
+  - Lean 4: =dev/proofs/lean/RootBuildUnificationSoleCodecAndSecurityAuditClosureSafety.lean= (30 public theorems)
+  - Live Actor-Fanout E2E test: =t/integration/server/root-build-unification-sole-codec-and-security-audit-closure-test.ss=

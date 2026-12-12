@@ -1,0 +1,36 @@
+#+TITLE: ADR-0191: Wave-10 Zero-Legacy C Arena, EMMU, SIMD, IDWR, DFA, Lineage, Spec & CBMC Eradication into Pure-Gambit Short-Circuit EMMU
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+
+Prior waves progressively eliminated C control-plane orchestration, graph capture, SPSC pools, SHM rings, striped AEAD TCP shims, and lineage pools, leaving the explicit FFI surface at =502= declarations prior to Wave-10 (=483= after =ADR-0190=). However, the remaining C footprint still harbored massive duplicated memory-management, orchestration, and SIMD/EMMU layers:
+
+- C slab arena, sequence page tables, Tier-2 DRAM bank, Tier-3 disk store, vocab bitsets, and byte-DFA constrained decoder (=csrc/core/arena*.c=, =dfa.c=, =csrc/ffi-arena.ss=).
+- All C/ObjC EMMU, SIMD, IDWR, speculative frontier, and verification layers: =31= =csrc/include/kont_emmu_*.h=, =16= =kont_simd_*.h=, =11= =kont_idwr*.h=, =16= =csrc/verify/verify_*.c=, =14= Metal EMMU/VPT/IDWR/verify files, =37= C core files, =10= wave/arena/IDWR FFI sidecars, and =78= obsolete CBMC harnesses verifying C code replaced natively in Gambit/Gerbil Scheme.
+- Meanwhile, the Post-Bandwidth Short-Circuit EMMU design ([[file:../designs/epistemic-mmu-short-circuit-architecture.org][epistemic-mmu-short-circuit-architecture.org]], [[file:../../dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean][GambitZeroFfiEmmuSlabSafety.lean]]) establishes a zero-FFI Pure-Gambit 128-byte header-compensated =still= =u64vector= slab substrate with 60-bit unboxed lanes, Dual-Anchor shrink-only FWHT trust radius, Probationary Upward Compilation (=N = 3=), Lossless Orthogonal Residual Conservation, and a 3-Trigger SRFI-226 Fault Elevator.
+
+* Decision
+
+We perform a total zero-legacy cutover (zero new C files, zero redundant =pure-= prefixes, zero legacy shims) into idiomatic Gerbil/Gambit Scheme with POO prototype inheritance:
+
+1. *Zero-New-C Excision*:
+   - Physically deleted =10= entire =csrc/ffi-*.ss= sidecars (=18 -> 8= remaining; =csrc/*.ss = 9= with =build.ss=), ALL =31= =kont_emmu_*.h=, ALL =16= =kont_simd_*.h=, ALL =11= =kont_idwr*.h=, =37= C core files (=csrc/core/*.c = 32=, =csrc/core/ = 42= total), =14= Metal EMMU/VPT/IDWR/verify files (=csrc/backends/metal/ = 52=), ALL =16= =csrc/verify/verify_*.c= (=2= CI stub headers left), and =78= obsolete CBMC harnesses (=111 -> 33=).
+   - Explicit FFI declarations drop from =502 -> 228= (=-274= FFI eradicated, =-54.6%=): =ffi-engine.ss= (=131=), =ffi-looped.ss= (=44=), =ffi-gpu-device.ss= (=27=), =ffi-platform.ss= (=17=), =ffi-shm.ss= (=9=). IDWR C FFI drops to =0=.
+   - Remaining C/Metal compute backends consume strictly stateless POD views (=struct kont_arena=, =struct kont_seq=, =struct kont_bitset= in =csrc/include/kont_abi.h=), synchronized via strictly acyclic =register-emmu-pod-hooks!=.
+
+2. *Pure-Gambit Zero-FFI EMMU & POO Prototype Inheritance*:
+   - Authored =12= zero-FFI Scheme modules under =runtime/emmu-kv/= (all =< 800= lines, zero =pure-= prefixes, zero digits in filenames): =gambit-emmu-slab.ss=, =short-circuit-mmu.ss=, =emmu-slab-arena.ss=, =tier-dram-bank.ss=, =tier-disk-store.ss=, =vocab-bitset.ss=, =byte-dfa.ss=, =simd-kernels.ss=, =emmu-attention-kernels.ss=, =wave-engine.ss=, =idwr-engine.ss=, and =spec-orchestrator.ss= (converged with =std/algorithms/lineage-pool.ss= from =ADR-0190= with zero duplication).
+   - =short-circuit-mmu.ss= uses Gerbil POO prototype inheritance (=:clan/poo/object= =.def=/=.o=/=.@=/=.call=) for both the 3-level translation hierarchy (=EpistemicLevelBase.= -> =L0MorphismTlbLevel.=, =L1SlcMicroCoreLevel.=, =L2EpistemicFaultLevel.=) and the composable EMMU mixin chain (=EpistemicTlbMixin.= -> =UpwardCompilerMixin.= -> =ResidualStateMixin.= -> =FaultElevatorMixin.= -> =ShortCircuitEmmu.=).
+   - Mounted all four Short-Circuit EMMU Yuanxu POO features (=+epistemic-tlb=, =+upward-compiler=, =+residual-state=, =+fault-elevator=) in =Runtime.emmu= and =init.ss=.
+   - Authored =runtime/substrate-bridge/emmu-arena-runtime.ss= and =emmu-wave-runtime.ss= as thin runtime facades wiring POSIX =mmap=, OS telemetry (=csrc/ffi-shm=), and stateless compute (=csrc/ffi-engine=), migrating =311+= caller files with =0= remaining excised FFI references.
+
+3. *Positive-Allowlist Boundary Enforcement (v4)*:
+   - Replaced legacy deleted-file blacklists in [[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]], [[file:../../runtime/emmu-kv/contract.ss][contract.ss]], and [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]] with clean *positive allowlists* specifying solely the exact permitted files in =csrc/*.ss= (=9=), =csrc/include/= (=33=), =csrc/core/= (=42=), =csrc/verify/= (=2=), a strict =<= 228= explicit FFI ceiling, =<= 52= Metal actuator files (=0= hardcoded shaders), zero `csrc/ffi` imports in `std/`, and zero redundant `fanout` filenames in production planes.
+
+* Formal Verification Anchors
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/arena-emmu-simd-idwr-excision-protocols.sysml][arena-emmu-simd-idwr-excision-protocols.sysml]] (=sysml -validate -strict=, =Audit() = true=)
+- Quint: [[file:../../dev/proofs/quint/arena-emmu-simd-idwr-excision/arena_emmu_simd_idwr_excision.qnt][arena_emmu_simd_idwr_excision.qnt]] (=50,000= traces x =60= steps, =--backend=rust=)
+- Lean 4: [[file:../../dev/proofs/lean/ArenaEmmuSimdIdwrExcisionSafety.lean][ArenaEmmuSimdIdwrExcisionSafety.lean]] (=30= public theorems, =-DwarningAsError=true=)

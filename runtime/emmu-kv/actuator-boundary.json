@@ -1,0 +1,84 @@
+{
+  "name": "kontinuum-scheme-c-actuator-boundary",
+  "version": 8,
+  "metal-dir-max-kernels": 0,
+  "metal-dir-max-files": 1,
+  "max-explicit-ffi-bindings": 13,
+  "allowed-csrc-subdirs": [
+    "backends",
+    "include"
+  ],
+  "allowed-csrc-backends-subdirs": [
+    "metal",
+    "cuda",
+    "ascend",
+    "rocm",
+    "vulkan"
+  ],
+  "allowed-csrc-backend-placeholders": [
+    "README.org"
+  ],
+  "allowed-csrc-ss": [
+    "build.ss",
+    "ffi-syntax.ss",
+    "ffi-gpu-device.ss"
+  ],
+  "allowed-csrc-include": [
+    "kont_container_bounds.h",
+    "kont_gpu_device.h",
+    "kont_gpu_dispatch.h",
+    "kont_hotpath_kernels.h",
+    "kont_silicon_concurrency.h"
+  ],
+  "allowed-csrc-metal": [
+    "metal_device_actuator.m"
+  ],
+  "cpu-no-cast-dirs": [
+    "std",
+    "runtime/decode",
+    "runtime/emmu-kv",
+    "server/idwr-mesh"
+  ],
+  "forbidden-cpu-cast-imports": [
+    "compiler/abi/c-ast",
+    "compiler/abi/gpu-dsl"
+  ],
+  "governed-portable-tile-files": [
+    "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss",
+    "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/eagle-draft-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss"
+  ],
+  "forbidden-vendor-gpu-tokens": [
+    "device const",
+    "simd_sum",
+    "tg-array",
+    "tg-barrier",
+    "threadgroup_position_in_grid",
+    "simdgroup_index_in_threadgroup",
+    "thread_index_in_simdgroup",
+    "__shared__",
+    "__syncthreads",
+    "__shfl_xor_sync",
+    "blockIdx",
+    "gl_WorkGroupID",
+    "subgroupAdd"
+  ],
+  "forbidden-gpu-control-tokens": [
+    "rollback_wave",
+    "accept_reject",
+    "lfu_evict",
+    "lru_evict",
+    "engram_lookup",
+    "bpe_merge",
+    "utf8_decode",
+    "tree_stage",
+    "kv_compact_policy",
+    "c4_linearize"
+  ]
+}

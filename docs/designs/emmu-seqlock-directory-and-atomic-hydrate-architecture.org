@@ -1,0 +1,97 @@
+#+TITLE: Ceiling XXXIX (Wave-21): ARM64-Fenced Tombstone-Free EMMU Directory, Single-Pass Atomic Hydration & Exact-Once Graduation
+#+AUTHOR: tao3k / Kontinuum Architecture Team
+#+DATE: 2026-12-09
+#+OPTIONS: toc:3 num:t
+
+* 1. Problem Statement & Formal Audit Findings (Defects M38a--M38e)
+
+Following Wave-20 (Ceiling XXXVIII), which established ARM64 textbook seqlock
+fencing and dual-generation A/B PackStore fallback for ~Std.Algorithms~ decision
+collapse, an audit of the core Post-Bandwidth Short-Circuit EMMU substrate
+(~runtime/emmu-kv/gambit-emmu-slab.ss~ and ~runtime/emmu-kv/short-circuit-mmu.ss~)
+uncovered five concrete Actor-Fanout concurrency and lifecycle defects:
+
+1. *M38a — ARM64 Weak-Memory Seqlock Fence Gap*:
+   All four seqlock writers (~dir-put!~, ~dir-clear!~, ~%seqlock-write!~,
+   ~hydrate-words!~) lacked ~(atomic-fence (memory-order release))~ after
+   publishing the odd sequence value, and all three lock-free readers
+   (~dir-lookup~, ~lookup-tlb~, ~lookup-proc-fast~) lacked
+   ~(atomic-fence (memory-order acquire))~ before reading ~s2~. On Apple Silicon
+   ARM64, plain payload stores/loads can reorder across sequence checks and
+   produce silent torn reads even when ~s1 == s2 == even~.
+2. *M38b — Ghost Directory Entries & Linear-Probing Saturation on Revoke / Slot Overwrite*:
+   ~gambit-emmu-slab-revoke-morphism!~ cleared cell words and installed
+   ~%emmu-deopt-sentinel~ without removing the EVA key from the open-addressed
+   flat ~still~ directory (~dir-keys~ / ~dir-slots~). Consequently:
+   - After ~subsumption-gc!~ revoked a slot, ~ShortCircuitEmmu.translate~ still
+     resolved ~slot >= 0~, failed L0 TLB lookup, and erroneously bypassed
+     ~L1SlcMicroCoreLevel~ directly to an L2 GPU fault.
+   - Repeated install/revoke cycles filled the ~2 * cap~ linear-probing table to
+     100% occupancy with dead ghost keys, silently dropping all subsequent L0
+     installations.
+   - Overwriting an occupied slot with a new EVA key left the old key as a
+     dangling ghost entry.
+3. *M38c — Split-Window Non-Atomic Hydration & Stale Warm-Residual Leak*:
+   ~gambit-emmu-slab-hydrate-words!~ cleared all slots in pass 1 (releasing
+   seqlocks to even!), loaded cells in pass 2, and then ~ShortCircuitEmmu.hydrate-slab!~
+   invoked ~dir-clear!~ plus ~N~ separate ~dir-put!~ calls across ~N + 2~ lock
+   windows. Concurrent readers could observe transient empty-slab storms or
+   old-directory/new-slab mismatches, while stale ~warm-residuals~ and
+   ~nvme-evicted~ tables were never cleared on reload.
+4. *M38d — TOCTOU Double-Graduation & Counterexample-vs-NVMe-Eviction Race*:
+   ~ShortCircuitEmmu.confirm-hit!~ sampled ~graduated?~ outside the lock before
+   invoking ~record-clean-hit!~. Two concurrent Actors arriving on the 3rd clean
+   hit both observed ~was-grad? = #f~ and ~now-grad? = #t~, double-counting
+   ~graduations~ and racing NVMe eviction against concurrent counterexample
+   demotions.
+5. *M38e — Hot-Path Untyped Hash-Table Overhead, Non-Atomic ~active-bytes~ Drift & Missing ADR-0203 CLOS-MOP*:
+   ~ShortCircuitEmmu.translate~ probed an untyped hash table (~(hash-ref st 'slab)~)
+   on every hot L0 translation, ~subsumption-gc!~ updated ~active-bytes~ with a
+   non-atomic ~ref/set!~ RMW racing against ~install-l0!~, and ~ShortCircuitEmmu.~
+   lacked ADR-0203 ~defmethod/tracked~ CLOS-MOP registration.
+
+* 2. Blue-Team Post-Bandwidth Architecture
+
+- *ARM64 Textbook Seqlocks (~REQ-ESDH-1~)*:
+  Writers publish odd sequence parity with ~release~ followed immediately by
+  ~(atomic-fence (memory-order release))~, mutate ~still~ payload words, then
+  publish next even parity with ~release~. Readers load ~s1~ with ~acquire~, read
+  payload words, execute ~(atomic-fence (memory-order acquire))~, then load ~s2~
+  with ~acquire~ and retry on mismatch or odd parity.
+- *Knuth Algorithm R Tombstone-Free Backward-Shift Directory (~REQ-ESDH-2~)*:
+  Each ~gambit-emmu-slab~ maintains a non-pointer ~still~ reverse array
+  ~slot-dir-keys~ (length ~cap~) and an SRFI-230 ~dir-count-box~. Deletion clears
+  the matched hole and shifts subsequent colliding keys backward whenever
+  ~cycDist(home(k), hole) < cycDist(home(k), cur)~, preserving every linear-probe
+  chain with zero tombstones and O(1) amortized deletion. Fused atomic
+  ~gambit-emmu-slab-install-with-dir!~ and ~gambit-emmu-slab-revoke-with-dir!~
+  maintain an exact 1-to-1 bijection between live slots and directory entries
+  under a single ~s.mu~ hold.
+- *Single-Pass Atomic Hydration (~REQ-ESDH-3~)*:
+  ~gambit-emmu-slab-hydrate-atomic-with-dir!~ holds ~s.mu~ and keeps
+  ~dir-seqlock~ odd across single-pass per-slot cell hydration and full directory
+  rebuild. ~ShortCircuitEmmu.hydrate-slab!~ consumes Wave-20 A/B PackStore
+  candidates (~epistemic-slab-store-hydrate-raw-candidates~), clears stale
+  ~warm-residuals~ / ~nvme-evicted~ under ~st.mu~, and updates ~active-bytes~
+  atomically.
+- *Exact-Once Graduation (~REQ-ESDH-4~)*:
+  ~gambit-emmu-slab-record-clean-hit-ex!~ returns ~(values now-grad? transitioned-now?)~
+  strictly computed inside the locked seqlock write transaction, and
+  ~confirm-hit!~ fences NVMe residual eviction to exact-once transitions verified
+  against concurrent counterexample demotions.
+- *Typed Lock-Free ~short-circuit-emmu-state~ & ADR-0203 CLOS-MOP (~REQ-ESDH-5~)*:
+  A ~final: #t~ typed ~short-circuit-emmu-state~ struct eliminates hash-table
+  probing from hot L0 ~translate~ while retaining the backward-compatible ~state:~
+  hash table sharing identical atomic boxes and ~still~ slabs. ~active-bytes~ is
+  derived directly from atomic ~dir-count * 128~, and ~ShortCircuitEmmu.~ is
+  registered with ADR-0203 ~defmethod/tracked~ for ~engine-contract-admissible?~,
+  ~engine-capabilities~, and ~engine-specialize~.
+
+* 3. Four-Gate Formal Verification Matrix
+
+| Gate | Artifact | Verification Target |
+|------+----------+---------------------|
+| Gate 1 (Lean 4) | ~dev/proofs/lean/EmmuSeqlockDirectoryAndAtomicHydrateSafety.lean~ | 13/13 theorems (M38a--M38e Red-Team counterexamples + Blue-Team soundness & inductive exact-once invariants), ~-DwarningAsError=true~, 0 sorry |
+| Gate 2 (Quint) | ~dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt~ | 5/5 adversarial runs + 100,000 Rust-backend steps (~invAll~, 0 violations) |
+| Gate 3 (SysML v2) | ~dev/sysml/compiler/structural-context/emmu-seqlock-directory-and-atomic-hydrate.sysml~ | ~REQ-ESDH-1..5~, ~sysml -strict -no-record-cache -validate~ (0 errors) |
+| Gate 4 (Scheme + fan-out) | ~runtime/emmu-kv/{gambit-emmu-slab,short-circuit-mmu}.ss~ + ~t/yanxu/Runtime/runtime-wave-twentyone-emmu-seqlock-directory-pbt-test.ss~ | Native ~gxc -O~ (~.o1/.o2~), 0 warnings, ~< 800L~, Zero-~Any~, Zero-FFI, ~GAMBOPT=p4~ fan-out stress, Actuator Boundary v8 PASS |

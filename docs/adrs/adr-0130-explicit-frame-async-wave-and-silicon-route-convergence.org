@@ -1,0 +1,101 @@
+#+TITLE: ADR-0130: Explicit-Frame Zero-Capture Async Wave Suspension and Silicon Bank Route Convergence
+#+AUTHOR: Kontinuum Contributors
+#+DATE: 2026-12-07
+#+PROPERTY: SCHEMA kontinuum.sdd.adr.v1
+#+PROPERTY: STATUS Accepted
+#+PROPERTY: PHASE Phase 83
+#+PROPERTY: REQUIREMENTS REQ-FRAME-1, REQ-FRAME-2, REQ-FRAME-3, REQ-FRAME-4, REQ-FRAME-5
+#+PROPERTY: BASE_COMMIT 3c6a5d56
+
+* Context
+
+In Phase 82 (ADR-0129, =3c6a5d56=), promoting all five strictly tail-resumptive
+epistemic microkernel effect handlers to Koka-style zero-capture
+=make-tail-effect-handler= reduced async Phase A (=start-resumable-microkernel-wave!=)
+latency from =166.2 ms= to =2.93-3.65 ms= (=45.6x-56.8x=), and adding opt-in
+='tail-direct= wavefront dispatch reduced synchronous wave latency from
+=113.41 ms= to =6.91 ms= (=16.42x=). However, async Phase B
+(=resume-microkernel-wave!=) remained at =67.86 ms= in ='tail-direct= mode
+because the sole remaining SRFI-226 cross-thread operation
+(=emmu/trap-syscall-suspend= + =resume-effect-k!=) walks Gambit's Actor-Fanout
+continuation frame inside =:std/control=.
+
+Concurrently, upstream commits on =feat/inward-convergence-v2= landed:
+- =5238d4ad= (=ADR-0118=): Pressure-resumable resident dual-substrate silicon
+  bank, adding four exact Island-2 HTTP routes under =/v1/emmu/sessions/*=.
+- =409ce709= (=REQ-IDWR-86=): Dual-slot A/B atomic manifest rotation,
+  cryptographic fallback self-heal, and =--checkpoint-on-exit= on
+  =idwr-mesh-serve= (zero new HTTP routes).
+
+ADR numbering headroom alert: only one slot (=ADR-0119=) remains between
+upstream =ADR-0118= and our =ADR-0120..0130= range.
+
+* Decision
+
+Keep strictly zero C / Metal / CUDA edits (=C_METAL_CUDA=0=), preserve
+=TOP_LEVEL_SERVER_SS=0=, =TOP_LEVEL_BIN_EXISTS=0=, =EXE_BUILD_SLOTS=1=
+(=kontinuum=), and zero ASCII digits in non-ADR filenames, namespaces, and
+Lean 4 theorem names:
+
+1. *REQ-FRAME-1 (Plane-2 Pure Policy)*: Introduce
+   =runtime/residency/explicit-frame-wave-policy.ss= (zero server imports, exact
+   integer arithmetic) defining =+valid-async-suspend-modes+=
+   (='(srfi226 explicit-frame)=), fail-closed =validate-async-suspend-mode=
+   (=400=), =compute-frame-pin-mode= (=wait_ms > 10 -> 'watch-only=),
+   exact SRFI-226 op counters (=count-async-start-srfi-ops=,
+   =count-async-resume-srfi-ops=, =count-async-total-srfi-ops= reaching =0=
+   under =('explicit-frame, 'tail-direct)=), =explicit-frame-conservation-ok?=,
+   =async-wave-receipt-equiv?=, and exact method-aware Island-2 allowlists.
+
+2. *REQ-FRAME-2 (Opt-In Stackless Explicit-Frame Suspension)*: Extend
+   =start-resumable-microkernel-wave!= in
+   =server/delta-strata/async-microkernel-wave.ss= with keyword
+   =suspend-mode: 'srfi226= (default preserved) | ='explicit-frame= (opt-in).
+   - Phase A executes Stages 1-2 inline through 100% tail-resumptive handlers
+     (=include-trap-suspend?: #f=, =wavefront-dispatch: 'tail-direct= for
+     Phase A) with zero prompt installs, zero SRFI-226 captures, and zero
+     worker thread spawns, parking a single-use boxed Stage-4 closure.
+   - Phase B (=resume-microkernel-wave!=) verifies binary =KLTC= v1 capsules
+     and executes =project-and-graft-latent-batch!= before consuming the boxed
+     closure directly on the caller's Actor-Fanout thread.
+   - Preserves single-winner mutex FSM (='suspended -> 'resuming -> settled=),
+     anti-DoS non-owner =403= (including =u32= high-word collisions) and
+     tampered =422= (=abort-on-error?: #f=) keeping the slot live, TTL expiry
+     =409=, explicit abort, exception settling (=500= drops consumed frame),
+     =0-ULP= rollback on =commit?: #f=, and a live runtime slot scan for
+     =explicit_leaked_frames=.
+
+3. *REQ-FRAME-3 (ADR-0118 & REQ-IDWR-86 Route Convergence)*: Sync
+   =serving-route-manifest= in
+   =runtime/residency/microkernel-serving-governor.ss= from =19= to =23=
+   disjoint entries (=7= microkernel + =11= EMMU + =5= IDWR), adding the four
+   exact =ADR-0118= routes (=/v1/emmu/sessions/resumable-wave/resume= ordered
+   before =/v1/emmu/sessions/resumable-wave=, =/v1/emmu/sessions/silicon-bank/reap=,
+   and =/v1/emmu/sessions/silicon-bank/telemetry=) and updating =/v1/mesh/= to
+   =REQ-IDWR-79..86=. Keep =+island-two-manifest-count+= and
+   =+total-manifest-count+= aligned in =tail-effect-wave-policy.ss=.
+
+4. *REQ-FRAME-4 (Audit Finding F18 & Single-Binary CLI Visibility)*: Document
+   that =POST /v1/emmu/sessions/silicon-bank/reap= is an intentional host-level
+   operator reaper route without per-tenant =u32= gating (partitioned explicitly
+   in =strict-island-two-operator-post-routes= [=1=] vs
+   =strict-island-two-tenant-guarded-post-routes= [=8=] so callers exposing the
+   gateway publicly must front it with operator authentication). Surface
+   =[--checkpoint-on-exit]= in =kontinuum mesh= usage output.
+
+5. *REQ-FRAME-5 (Zero-Digit Formal Trinity & Live E2E)*: Deliver SysML v2
+   contract (=explicit-frame-async-wave.sysml=), pure-integer-ID Quint model
+   (=explicit_frame_async_wave.qnt=, 10 invariants, =50,000 x 60=), Lean 4
+   safety module (=ExplicitFrameAsyncWaveSafety.lean=, =+30= public theorems,
+   =573= cumulative), and Actor-Fanout E2E suite
+   (=explicit-frame-async-wave-and-route-convergence-test.ss=).
+
+* Consequences
+
+- Combined =('explicit-frame, 'tail-direct)= executes full two-phase async
+  epistemic waves with strictly =0= SRFI-226 prompt installs, captures, or
+  reinstatements while remaining observationally bit-identical to ='srfi226=.
+- Default =('srfi226, 'multishot)= remains unchanged for existing callers and
+  SRFI-226 continuation-registry tests.
+- Pure-integer route IDs in Quint eliminate string-set overhead during Rust
+  simulation.

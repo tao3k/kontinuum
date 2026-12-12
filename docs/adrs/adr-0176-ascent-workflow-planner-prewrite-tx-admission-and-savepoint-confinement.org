@@ -1,0 +1,44 @@
+#+TITLE: ADR-0176: Ascent Stratified Workflow-DAG Planner, Pre-Write Tx Patch-DAG Admission, Savepoint Confinement & Bounded TCP Frame/fan-out Oracle Hardening
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+#+REQUIREMENTS: REQ-JPROTO-86, REQ-JPROTO-87, REQ-JPROTO-88, REQ-JPROTO-89, REQ-JPROTO-90
+
+* Context
+
+Following ADR-0173 (which promoted the 7-module `:gerbil-ascent` IDWR cohort into the default Actor-Fanout CAS build, wired a pure-Scheme `:gerbil-ascent` stratified Datalog policy dirty-cone cross-oracle into `proof-audit.ss`, hardened `idwr-ascent-mesh.ss` CDCL concurrency, and eliminated path traversal in `idwr-triplane-tx.ss`), an audit of the newly promoted neuro-symbolic stack and `Server.delimited-control` revealed five concrete gaps:
+
+1. *Unverified workflow-DAG scheduling (`REQ-JPROTO-86`)*: `schedule-epistemic-subgraph` in `server/delimited-control/proof-ledger.ss` relied solely on `:std/algorithm/scc` without an independent `:gerbil-ascent` cross-oracle proving pre-break cycle parity, post-break strict acyclicity, strict topological precedence over every retained dependency edge, cross-tenant dependency isolation, or live stratified ready/blocked execution frontiers.
+2. *No pre-write patch-DAG admission in `idwr-triplane-tx.ss` (`REQ-JPROTO-87`)*: `run-triplane-epistemic-tx!` wrote candidate files directly to disk before checking whether a speculative candidate contained unsafe relative paths, duplicate-target write conflicts, or cyclic patch-unit dependencies via `ascent-verify-tx-dag-conflicts`.
+3. *Residual path-traversal & symlink-escape primitive in `idwr-nested-triplane.ss` (`REQ-JPROTO-88`)*: The multi-depth savepoint workspace (`make-savepoint-workspace`, `sp-ws-write!`, `sp-ws-rollback-top!`, `sp-ws-commit-all!`) still used `%sp-join`, allowing absolute paths (`/etc/passwd`), `../` traversal, and symlink escapes outside `root-dir`, and lacked pre-write Ascent patch-DAG admission in `run-nested-spec-code-coevo!`.
+4. *Unbounded TCP `fast-rpc` frame allocation & fan-out tmp-path collisions (`REQ-JPROTO-89`)*: `%read-framed-u8` in `server/actor-protocol/idwr-formal-oracles.ss` masked the 30-bit frame length `#x3fffffff` (~1 GiB) and passed it straight to `make-u8vector` without a fail-closed upper bound, enabling a single malformed 4-byte TCP header to trigger OOM DoS. Meanwhile, `make-cbmc-verifier-engine`, `make-sysml-verifier-engine`, and `make-clang-syntax-verifier-engine` generated `/tmp/..._<ci>.c` temp paths lacking PID and monotonic sequence isolation across Actor-Fanout verifier threads.
+5. *Upstream allocating substring regression (`REQ-JPROTO-90`)*: Upstream Wave-12..14 commits introduced `(string=? (substring rl 0 plen) prefix)` in `server/idwr-mesh/plas-policy-evolution.ss:538`, regressing the repo-wide ADR-0161 zero-alloc `alloc_substr_eq=0` gate.
+
+* Decision
+
+1. *Pure-Scheme `:gerbil-ascent` Stratified Workflow-DAG Planner (`REQ-JPROTO-86`)*:
+   - Introduce `server/delimited-control/ascent-workflow-planner.ss` (ZERO C/FFI imports), registered before `"proof-ledger"` in `server/delimited-control/build.ss`.
+   - Compile and lazily mutex-cache two stratified `:gerbil-ascent/program/api` semi-naive Datalog programs:
+     - `ascent-verify-workflow-schedule`: computes `pre_reach`/`pre_cycle`, proves `post_cycle == empty`, builds O(V) `sched_before` -> transitive `sched_precedes` and proves `missing_task == empty` and `order_violation == empty`, and proves transitive `tenant_auth` / stratified `tenant_violation == empty`.
+     - `ascent-workflow-ready-frontier`: propagates `failed_task` transitively through `dep_reach` into `blocked_task`, and computes exact stratified `unmet_dep` and `ready_task` frontiers.
+   - Wire both into `schedule-epistemic-subgraph` in `server/delimited-control/proof-ledger.ss`, failing closed (`#f`) on any Tarjan/Ascent parity mismatch, residual cycle, order violation, or cross-tenant dependency violation, while publishing `ascent-engine`, `ascent-verified`, `ascent-pre-cycles`, and `ascent-initial-ready`.
+2. *Live Pre-Write Ascent Patch-DAG Admission (`REQ-JPROTO-87`)*:
+   - Export `tx-plan-admit-with-ascent` from `server/actor-protocol/idwr-triplane-tx.ss` and invoke it inside `run-triplane-epistemic-tx!` BEFORE `tx-workspace-write!`.
+   - Reject unsafe relative paths (`tx-unsafe-rel-path`), cyclic patch-unit DAGs (`tx-patch-dag-cycle`), and unordered multi-writer conflicts (`tx-patch-write-conflict`) fail-closed before touching disk, recording `ascent-tx-rejected` and learning the conflict tag into the mutex-guarded Actor-Fanout CDCL store.
+3. *Confined Savepoint Workspace & Pre-Write Co-Evolution Gate (`REQ-JPROTO-88`)*:
+   - Excise `%sp-join` completely from `server/actor-protocol/idwr-nested-triplane.ss`.
+   - Canonicalize `root-dir` in `make-savepoint-workspace`, enforce `tx-workspace-resolve-path` across `sp-ws-write!`, `sp-ws-rollback-top!`, and `sp-ws-commit-all!`, use PID + atomic sequence suffixes on `.sp.*.tmp` and `.tx.*.tmp` files, and gate `run-nested-spec-code-coevo!` via `tx-plan-admit-with-ascent`.
+4. *Bounded TCP `fast-rpc` Frame Admission & Collision-Free fan-out Oracle Temp Paths (`REQ-JPROTO-89`)*:
+   - Export `+idwr-tcp-max-frame-bytes+` (`1048576` bytes = 1 MiB) and `idwr-tcp-frame-length-valid?` from `server/actor-protocol/idwr-formal-oracles.ss`.
+   - Validate `1 <= blen <= cap <= 1048576` in `%read-framed-u8` BEFORE calling `make-u8vector`.
+   - Use PID + mutex-guarded monotonic sequence suffixes in `make-cbmc-verifier-engine`, `make-sysml-verifier-engine`, and `make-clang-syntax-verifier-engine` (`server/actor-protocol/idwr-mesh-actor.ss`).
+5. *Zero-Alloc Regression Closure & Repo-Wide Gate Preservation (`REQ-JPROTO-90`)*:
+   - Replace `(string=? (substring rl 0 plen) prefix)` with `(string-prefix? prefix rl)` in `server/idwr-mesh/plas-policy-evolution.ss`, restoring repo-wide `alloc_substr_eq=0`.
+   - Maintain `C=0`, `README=0`, `BUILD_SS_LOC <= 60` (`56`), `BARE_SC=0`, all `runtime/residency/*.ss` and `server/**/*.ss` `< 800L`, and add 30 public Lean 4 theorems (`1,173` cumulative public Lean 4 theorems), SysML v2 strict audit, and Quint 50,000-trace Rust simulation.
+
+* Verification
+
+- Actor-Fanout 8-core CAS `CompilerGraph` (`optimize: #t`) build of all modified and newly introduced Scheme modules.
+- SysML v2 `-strict -no-record-cache -validate -calc 'KontinuumAscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinement::Audit()'`.
+- Lean 4 `-DwarningAsError=true` with `30` public theorems, `0` private, `0` sorry/axiom/admit, `0` theorem-name digits (`1,173` cumulative public Lean 4 theorems).
+- Quint Rust backend `50,000` samples x `60` steps (`invAll`).
+- Live `--no-cache` E2E & red-team suites (`CACHED=0`) including ADR-0176, ADR-0173, ADR-0172, ADR-0170, ADR-0169, ADR-0161, policy dirty-cone, and TDP incremental witness suites.

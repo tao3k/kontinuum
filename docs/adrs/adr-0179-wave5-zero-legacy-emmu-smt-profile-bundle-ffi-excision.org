@@ -1,0 +1,84 @@
+#+TITLE: ADR-0179: Wave-5 Complete Zero-Legacy FFI Excision (-41 FFI: 718 -> 677): Native Scheme EMMU Arena/Escape/Ghost-Scan, Spec Memo Tree (H19/H21) & Atomic Profile Bundle Registry
+#+SDD_SCHEMA: kontinuum.adr.v1
+
+* ADR-0179: Complete Zero-Legacy Wave-5 FFI Excision (-41 FFI -> 677)
+:PROPERTIES:
+:ID: kont-adr-0179
+:SDD_PARENT: kont-adr-0175
+:STATUS: Accepted
+:DATE: 2026-12-08
+:END:
+
+** Context
+
+Following =ADR-0175= (Wave-4, pushed as =e65fdc1d= on =feat/inward-convergence-v2=),
+the repository retained =718= exact =c-kont-*= FFI bindings across 17 =csrc/ffi-*.ss=
+modules. Three major non-hardware control-plane and in-memory tree/registry
+subsystems still lived in C:
+1. The Dual-Plane EMMU Arena, 128-bit Ghost-Resonance scanner, Anti-Trap quarantine
+   firewall, SRFI-226 virtual capability handles, Expert-VM routing sketch hooks,
+   and Closed-Loop Escape-Velocity orchestrator (=csrc/core/emmu.c=,
+   =csrc/core/emmu_escape.c=, =csrc/core/emmu_strat.c= ghost scan, and
+   =csrc/core/emmu_expert_vm.c= arena sketch hooks — 20 FFI in =csrc/ffi-emmu.ss=).
+2. The Algebraic Speculative Memo-Tree Index (=H19=, =csrc/core/spec_memo_tree.c=,
+   504L) and its 3 SPSC memo/H21 bridge wrappers in =csrc/core/spsc_worker_ring.c=
+   (10 FFI in =csrc/ffi-shm.ss=).
+3. The Atomic Double-Buffered Profile Bundle Validator, Ticket-Pinned Registry,
+   and O(1) Rollback controller (=csrc/core/profile_bundle.c=, 333L — 9 FFI in
+   =csrc/ffi-looped.ss=).
+4. Two non-hardware utility/microbench wrappers (=c-kont-os-thread-bucket= in
+   =csrc/ffi-arena.ss= and =c-kont-backend-bench-bitset-152k= in =csrc/ffi-verify.ss=).
+
+** Decision
+
+Execute a **complete, zero-legacy** Wave-5 excision (**-41 FFI: 718 -> 677**,
+cumulative **-342 FFI** from =1019=, with =0= duplicates, =0= new FFI, =0= legacy
+shims, and =0= =pure-= prefixed filenames):
+
+1. **Physically Delete 13 Legacy C/H/CBMC Files (Zero Legacy)**:
+   - =csrc/core/emmu.c= (=365L=), =csrc/core/emmu_escape.c= (=137L=),
+     =csrc/include/kont_emmu.h= (=405L=), =csrc/include/kont_emmu_escape.h= (=118L=),
+     plus 3 obsolete CBMC harnesses (=epistemic-mmu-c11=, =epistemic-mmu-anti-trap-c11=,
+     =epistemic-mmu-escape-c11=).
+   - =csrc/core/spec_memo_tree.c= (=504L=), =csrc/include/kont_spec_memo_tree.h= (=210L=),
+     plus obsolete CBMC harness (=spec-memo-and-sink-paging-c11=).
+   - =csrc/core/profile_bundle.c= (=333L=), =csrc/include/kont_profile_bundle.h= (=114L=),
+     plus obsolete CBMC harness (=profile-bundle-atomic-c11=).
+2. **Replace with 3 Clean Native Gambit/Gerbil Scheme Modules (<= 450L, 0 =pure-= Prefixes)**:
+   - =runtime/emmu-kv/epistemic-arena.ss=: structurally disjoint Plane-A / Plane-B
+     typed numeric vectors, Gambit =make-mutex=, =bit-count= 128-bit Ghost-Resonance
+     scan, Anti-Trap monotonic quarantine latch, SRFI-226 ABA-free capability
+     suspend/resume, routing sketch bitmask, and Closed-Loop Escape-Velocity
+     orchestration (invoking ARM64 NEON =c-kont-emmu-super32-prune-neon= solely for
+     hardware SIMD pruning).
+   - =runtime/emmu-kv/spec-memo-index.ss=: O(1) native =make-hash-table= 4-token
+     anchor index, bi-temporal DRed zone/kt retraction, MoE-bounded CopySpec draft
+     length clamp (=W <= 63=), and =H21= Byte-DFA masked wave compaction.
+   - =runtime/emmu-kv/profile-bundle.ss=: bit-exact FNV-64 policy & bundle digests,
+     fail-closed 0-ULP monotonicity floor, 2-slot double-buffered atomic swap with
+     ticket-pinning overwrite protection, and O(1) rollback pushing only the hardware
+     kernel dispatch table via =c-kont-kernel-dispatch-install-u32=.
+3. **Clean C Trims & Permanent Boundary Lock**:
+   - Remove dead ghost-scan functions from =csrc/core/emmu_strat.c=, dead arena sketch
+     hooks from =csrc/core/emmu_expert_vm.c=, dead SMT/H21 opcodes from
+     =csrc/core/spsc_worker_ring.c= (shrinking from 799L to ~689L), and dead
+     =kont_os_thread_bucket= / =kont_backend_bench_bitset_152k= from
+     =csrc/core/topology.c= and =csrc/core/registry.c=.
+   - Permanently lock all 8 deleted C/H files in =dev/check-actuator-boundary.ss= and
+     =runtime/emmu-kv/actuator-boundary.json= (24 total permanently locked files).
+
+** Verification
+
+- **Gate 1 (Formal)**:
+  - Lean 4: =dev/proofs/lean/EmmuSmtProfileBundleFfiExcisionSafety.lean=
+    (standalone zero-import, 24/24 theorems, =-DwarningAsError=true=, =0 sorry=,
+    =0= ASCII digits in code).
+  - Strict SysML v2 (57th session package):
+    =dev/sysml/compiler/structural-context/emmu-smt-profile-bundle-ffi-protocols.sysml=
+    (=KontinuumZeroLegacyEmmuSmtProfileBundleFfiProtocols::Audit() = true=, =0= errors).
+- **Gate 2 (Real Apple M2 Pro)**:
+  - Native =libkontinuum_substrate.dylib= relinked cleanly (=EXCISED_DYLIB_SYMBOLS=0=,
+    =OTOOL_CRYPTO_SSL_HITS=0=, =METAL_DIR_FILES=67=, =KERNEL_VOID_HITS=0=,
+    =EXACT_CKONT_FFI_TOTAL=677=, =UNIQUE=677=, =DUPLICATES=0=, =PURE_PREFIX_FILES=0=).
+  - Clean Actor-Fanout =just build-fanout-ffi && just build-serve-libs= rebuild and
+    =--no-cache= EMMU, SMT/SPSC, Profile Bundle, and IDWR mesh verification suites.

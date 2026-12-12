@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architecture Audit: Why Kontinuum Does Not Need KTransformers
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+OPTIONS: toc:2
+
+* Architecture Audit: Why Kontinuum Does Not Need KTransformers :architecture:audit:sdd:
+:PROPERTIES:
+:ID: kont-arch-why-we-dont-need-ktransformers
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: audit
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumSynapticLiveEvolution
+:FORMAL_SCOPE: structural-sysml
+:END:
+
+** 1. Verdict (TL;DR Retrieval Summary)
+
+- *Decision*: *DO NOT* adopt, wrap, or port KTransformers (=kt-kernel= + =sglang-kt= + =LLaMA-Factory= / =KT-FT=) into Kontinuum.
+- *Why*: KTransformers is a *split-runtime PyTorch/C++ offloading patch* (SOSP 2025 hybrid CPU/GPU MoE serving via =sglang-kt=; offline LoRA via =LLaMA-Factory=). Its control plane, synchronization model, and kernel authoring strategy are strictly superseded by Kontinuum's single-runtime Yuanxu architecture (=Compiler.graph-ir=, =Kernel.tile-pipeline=, =Runtime.residency=, =Runtime.decode=, =Compiler.live-evolution=).
+- *What we keep*: Exactly *two silicon-physics principles*—(1) weights-stationary cold-expert compute over host RAM rather than thrashing PCIe with weight copies, and (2) adapting quantized experts in place without materializing full-precision backbones—implemented natively inside Kontinuum's Yuanxu namespaces with formal Lean 4 / Quint / SysML v2 proofs ([[file:../designs/synaptic-condensation-live-evolution-architecture.org][synaptic-condensation-live-evolution-architecture.org]]).
+
+** 2. Structural Comparison Matrix (Axis-by-Axis Retrieval)
+
+| Axis | KTransformers (=kt-kernel= / =sglang-kt= / =KT-FT=) | Kontinuum (Yuanxu Single-Machine Runtime) | Verdict |
+|---|---|---|---|
+| *Model Binding* | Runtime YAML module injection (early) -> coupled to Python/SGLang model classes | Compile-time POO profiles -> flat Plan/Tile IR ([[file:../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]], [[file:../../compiler/graph-ir/plan-bytecode.ss][plan-bytecode.ss]]) | *Superseded*: zero Python, zero runtime reflection |
+| *Cold Expert Routing* | Static hot/cold affinity table + SOSP 2025 Expert Deferral shipping cold tokens to CPU | =Runtime.residency.placement-lattice= + Protected Spine $\mathcal{N}$ + zero-I/O =ExFold= absorption ([[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]]) | *Superseded*: cuts bus/CPU traffic by absorbing non-spine cold tokens in-GPU |
+| *CPU-GPU Sync* | Pinned memory + CPU worker pools at ~100% busy-polling to avoid breaking CUDA Graphs | SRFI-226 Actor yield (`spinWaitCores == 0`) + SRFI-230 atomic Seqlock epochs + `< 1000 us` preemption slices | *Superseded*: zero spin-wait core burn beside co-located tools/verifiers |
+| *Multi-ISA Kernels* | Hand-written C++ intrinsics across =(AMX, AVX-512, AVX2, XMX) x (FP8, MXFP4, RAWINT4, IQ1)= | Scheme macro-time affine swizzle $\pi_{\text{ISA}}$ + 5-backend portable tile IR ([[file:../../compiler/abi/c-ast.ss][c-ast.ss]], [[file:../../compiler/abi/gpu-dsl.ss][gpu-dsl.ss]], [[file:../../kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss][zero-shift-hoisted-tiles.ss]]) | *Superseded*: single-source synthesis, `99.4%` DRAM ceiling on M2 Pro |
+| *Adaptation / Learning* | =KT-FT=: offline LoRA/SFT via Python =LLaMA-Factory= + PyTorch/FSDP2 -> export -> reload =sglang-kt= | =Runtime.residency.synaptic-adapter= (`2-16 MiB`, [[file:../../runtime/residency/peft-adapter-bundle.ss][peft-adapter-bundle.ss]]) + =Compiler.live-evolution.choice-rlvr= ([[file:../../compiler/live-evolution/objects.ss][objects.ss]]) | *Superseded*: zero-downtime in-engine online condensation |
+| *KL Anchor & Memory Floor* | Dynamic PyTorch autograd tape + separate reference weights for RL/DPO | AOT dual reverse slices (`4896 MiB <= 5120 MiB` floor) + `0 B` exact Ref-KL (`adapterScale = 0` on immutable `mmap` base) | *Superseded*: zero extra reference RAM, zero GC |
+| *Host Memory Ceiling* | Assumes single dual-Xeon host with `382-512 GiB` DDR5 for 671B cold experts | Single-machine zero-network across local strata; optional sealed `ensemble-peer-rpc` ([[file:../../runtime/evolution/transport-interface.ss][transport-interface.ss]]) | *Superseded*: pools consumer 32 GiB hosts only on opt-in |
+
+** 3. Five Architectural Falsifications (Why Adopting KTransformers Regresses Kontinuum)
+
+*** 3.1 Split-Runtime Chasm (=sglang-kt= != =LLaMA-Factory=)
+KTransformers deprecated its standalone scheduler to become a C++ operator plugin (=kt-kernel=) glued beneath two separate Python runtimes: =sglang-kt= for serving and =LLaMA-Factory= + PyTorch/FSDP2 for =KT-FT=. Serving and adaptation cannot share an atomic memory epoch, cannot harvest live verifier rejections (=pass/bot=) inside the serving loop, and require offline weight export plus service reload. Kontinuum unifies serving and bounded evolution in one Gerbil Scheme runtime with off-heap Shadow-Slab gating and ~100 ns SRFI-230 Seqlock swaps (proven torn-read-free in [[file:../../dev/proofs/quint/synaptic_condensation_evolution_spec.qnt][synaptic_condensation_evolution_spec.qnt]]).
+
+*** 3.2 Busy-Polling Host Starvation (SOSP 2025 Tradeoff)
+Keeping CUDA Graphs uninterrupted while invoking CPU AMX experts pushes host worker threads into high-frequency busy-polling (~100% CPU utilization). On a dedicated benchmark box that hides dispatch latency; on a workstation running co-located compilers, Lean/Quint/SysML verifiers, and agent sandboxes, busy-polling destroys host responsiveness and thermal headroom. Kontinuum enforces `spinWaitCores == 0`: cross-device offload yields via SRFI-226 delimited continuations, foreground arrivals preempt background evolution at single-layer `<= 1000 us` micro-slice boundaries, and E-cores prefetch upcoming domain shards during tool I/O windows.
+
+*** 3.3 Static Expert Hot-Tables Collapse Under Multi-Domain Agent Workloads
+A static global expert-hotness table assumes stationary token distributions. Real agent sessions switch abruptly across domains (e.g., systems code -> SQL governance -> formal proofs), invalidating static GPU hot slots and forcing nearly all traffic onto slow CPU paths. =Runtime.residency.placement-lattice= avoids blind CPU offload: ordinary cold-expert tokens are absorbed in-GPU with `0` bus I/O via loss-bounded =ExFold= ([[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]]), while Protected Spine $\mathcal{N}$ tokens are mathematically immune from folding (Lean 4 Theorem 1 in [[file:../../dev/proofs/lean/SynapticCondensationEvolutionSafety.lean][SynapticCondensationEvolutionSafety.lean]]) and fall back to exact CPU AMX / SIMD. Setting $\tau_{\text{fold}} = 0$ degenerates strictly to bit-exact `0-ULP` audit mode.
+
+*** 3.4 Combinatorial C++ Intrinsics Sprawl vs. Affine Swizzle Synthesis
+Hand-writing C++ intrinsics for every =(ISA x QuantFormat)= pair explodes maintenance cost and invites silent out-of-bounds bugs on bit-packed blocks. Layout swizzling is mathematically a single bijective affine permutation $\pi_{\text{ISA}}: (r, c) \mapsto \text{linear\_offset}$ over tile geometry `(T_r, T_c)`—proven in-bounds and exactly invertible for *all* positive tile dimensions (Lean 4 Theorem 5). For reverse activation gradients $\nabla x = \nabla y W_q^\top$, `64x64` padded in-register SRAM transpose (`8704 B <= 32768 B`, `0 B` DRAM dequantization; Lean 4 Theorem 4) plus lexical-boundary cutoff $l \ge L_{\text{lex}}$ (`>= 33%` reverse work saved; Lean 4 Theorem 2) eliminates the transpose wall without hand-coded per-ISA transpose libraries.
+
+*** 3.5 Optimizing the Wrong Coordinate System (Bandwidth Cage vs. Epistemic Convergence)
+KTransformers optimizes raw token streaming across a saturated DRAM/PCIe bus—a dead coordinate system on Unified Memory workstations where saturating DRAM causes memory-controller HoL blocking, flushes `16-48 MiB` shared SLC textures, and stalls 120Hz =WindowServer= (`8.33 ms` frame budget). Under Kontinuum's *Post-Bandwidth Epistemic Convergence Paradigm* ([[file:../designs/post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]):
+- Even on the rare `< 5%-15%` genuine *L3 Epistemic Cache Misses (`L3-ECM`)* where the multi-GB backbone runs, Kontinuum's portable tiles already reach `99.4%` of M2 Pro's measured DRAM ceiling ([[file:../adrs/adr-0183-zero-shift-hoisted-tiles-coalesced-narrow-mma-and-adaptive-bitplane-pruning.org][ADR-0183]]) while remaining polite via `<= 1.5 ms` micro-quanta and streaming `No-Allocate` SLC bypass—so =kt-kernel= contributes *zero* useful headroom.
+- The true 10x-100x leverage is escaping DRAM weight streaming altogether: resolving `85%-95%` of steps at `0 B` DRAM (`NSR`) via Guarded-JIT compilation + SRFI-226 `DeoptTrap`, Symbolic-First `Structural Decision Panels`, `<= 21 MiB` SLC-resident `looped-depth` micro-cores, and zero-tensor *Proof-Carrying Morphisms*—maximizing *Verified Convergence Velocity (`VCV`)* rather than burning bus bandwidth on token exhaust.
+
+** 4. Keep vs. Reject Ledger (Fast Decision Reference)
+
+| Mechanism | Action | Kontinuum Owner Namespace |
+|---|---|---|
+| Weights-stationary cold-expert compute over host RAM | *KEEP (physics)* | =Runtime.residency.placement-lattice= |
+| In-place quantized expert adaptation (no full-precision dequant) | *KEEP (physics)* | =Runtime.residency.synaptic-adapter= + =Compiler.graph-ir.dual-reverse= |
+| Python / PyTorch / =sglang-kt= / =LLaMA-Factory= split runtime | *REJECT* | Replaced by unified Gerbil Scheme runtime |
+| YAML runtime monkey-patching of model modules | *REJECT* | Replaced by compile-time POO profiles |
+| 100% CPU busy-polling sync threads | *REJECT* | Replaced by SRFI-226 yield + SRFI-230 Seqlock (`spinWaitCores == 0`) |
+| Hand-maintained =(ISA x QuantFormat)= C++ intrinsics matrix | *REJECT* | Replaced by =Kernel.tile-pipeline.affine-swizzle= + 5-backend portable tile IR |
+| Global static adapter merge + server restart | *REJECT* | Replaced by SRFI-226 domain-scoped Shadow-Slab + ~100 ns Seqlock swap |
+| Single-host `382-512 GiB` DDR5 memory assumption | *REJECT* | Local 3-stratum single-machine core + optional sealed `ensemble-peer-rpc` |
+
+** 5. Traceability & Verification Anchors
+
+- *Engineering Design Spec (Hybrid-Disjoint)*: [[file:../designs/synaptic-condensation-live-evolution-architecture.org][synaptic-condensation-live-evolution-architecture.org]]
+- *SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/synaptic-condensation-evolution.sysml::package KontinuumSynapticLiveEvolution][KontinuumSynapticLiveEvolution]] (`Audit() = true`)
+- *Lean 4 Algebraic & Memory-Geometry Proofs*: [[file:../../dev/proofs/lean/SynapticCondensationEvolutionSafety.lean::namespace Kontinuum.SynapticCondensationLiveEvolutionSafety][SynapticCondensationEvolutionSafety.lean]] (7 theorems, `0 sorry`, `0 axiom`)
+- *Quint Concurrent Protocol & Preemption Traces*: [[file:../../dev/proofs/quint/synaptic_condensation_evolution_spec.qnt::module synaptic_condensation_live_evolution_spec][synaptic_condensation_evolution_spec.qnt]] (`2000 x 30`, `0` violations; `4/4` temporal traces)
+- *Single-Machine Silicon Roofline Baseline*: [[file:../adrs/adr-0183-zero-shift-hoisted-tiles-coalesced-narrow-mma-and-adaptive-bitplane-pruning.org][ADR-0183]] (`99.4%` M2 Pro DRAM ceiling)
+- *Sealed Distributed Boundary (Optional Tier-4)*: [[file:../designs/distributed-inference-red-blue-architecture.org][distributed-inference-red-blue-architecture.org]] (`RT-1..RT-12`)

@@ -213,12 +213,50 @@ FIFO_HEAD_FAULTS = [
 ]
 
 
-def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS):
-    source = (MODELS / model_name).read_text()
+WEIGHT_WINDOW_FAULTS = [
+    ("physicalTailTest", "users.fold(0,(acc,d)=>high(acc,d))", "users.fold(4,(acc,d)=>low(acc,d))"),
+    ("physicalTailTest", "blocked or users.size()==0", "users.size()==0"),
+    ("rollingCapTest", "    s.first\n", "    if (s.first<0) s.depth else s.first\n"),
+    ("nativeSpanTest", "if (interiorGlobal) 0 else", "if (interiorGlobal) selected.size() else"),
+    ("inventoryTest", "s.seen+s.pending < limit", "s.seen+s.pending <= limit"),
+    ("coldReceiptTest", "ticket == s.epoch and not(s.borrowed)", "not(s.borrowed)"),
+    ("fullPressureTest", "band(state._1)==band(state._1+state._2)", "band(state._1)<=band(state._1+state._2)"),
+    ("fusionTest", "accum(a._2,p._2)", "accum(a._2,p._1)"),
+    ("coalescingTest", "map(r=>r/bm)", "map(r=>0)"),
+    ("nextWaveTest", "actualTiles(4)+actualTiles(4+q)", "actualTiles(4)+actualTiles(4)+actualTiles(q)"),
+    ("deadlineWindowTest", "p.slot+p.firstLo+p.secondLo-p.joinedHi", "p.slot+p.firstLo+p.secondLo-p.joinedHi+1"),
+    ("deadlineWindowTest", "low(p.firstDue,p.secondDue)-p.joinedHi", "p.secondDue-p.joinedHi"),
+    ("ownerOrderTest", "o.partnerGen==o.currentGen", "o.partnerGen>0"),
+    ("ownerOrderTest", 'o.outcome!="open" or t<p.slot', 't<p.slot'),
+    ("noShowTest", "if (join or t>=cutoff(p))", "if (join)"),
+]
+
+
+ATTENTION_REPLAY_FAULTS = [
+    ("sameRevisionForkTest", "and p.handle==r.handle", ""),
+    ("incompleteJournalTest", "and p.complete", ""),
+    ("staleRevisionTest", "and lease\n", "\n"),
+    ("changedQueryTest", "and p.key==demand", ""),
+    ("earliestEditTest", "and e.tile/4<n", ""),
+    ("lateCallbackTest", "expected.root==liveRoot", "true"),
+    ("ownerSchedulesTest", "not(consumed)", "true"),
+    ("orderedReplayTest", "if(first==4 or interior) first else 0",
+     "if(first==4 or interior) 4 else 0"),
+]
+
+TRANSITION_REUSE_FAULTS = [
+    ("freshInputTest", "bias:b.scale*a.bias+b.bias", "bias:a.scale*b.bias+a.bias"),
+    ("hiddenObservationTest", "not(r.demandIntermediate)", "true"),
+    ("providerCutTest", "and r.exactProvider", ""),
+]
+
+
+def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS, directory=MODELS):
+    source = (directory / model_name).read_text()
     command = ["quint", "test", "--backend=typescript", "--match"]
-    run([*command, pattern, MODELS / model_name], check=True)
+    run([*command, pattern, directory / model_name], check=True)
     with TemporaryDirectory() as temp:
-        model = copytree(MODELS, Path(temp) / "models") / model_name
+        model = copytree(directory, Path(temp) / "models") / model_name
         for case, original, mutant in faults:
             if source.count(original) != 1:
                 raise ValueError(f"Expected exactly one occurrence of {original!r}")
@@ -229,10 +267,239 @@ def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS):
             print(f"{case} rejected {mutant!r}", flush=True)
 
 
+MARLIN_RETRIEVAL_FAULTS = [
+    ("coherentPathTest", "s.live.intersect(row)", "row"),
+    ("rankedFenceTest", "precedes(saved[saved.length()-1],i)", "not(precedes(i,saved[saved.length()-1]))"),
+    ("missingRankTest", "saved.length()==k", "saved.length()<=k"),
+    ("journalGapTest", "m.edits.indices().subseteq(delivered)", "true"),
+    ("journalGapTest", "m.child==tip and ", ""),
+    ("ownerAdoptionTest", "stamp.lease==now.lease", "true"),
+    ("ownerAdoptionTest", "now.allowed and ", ""),
+    ("selectorIdentityTest", "tree.select(n => n.path==q)", "tree.select(n => n.atByte==12)"),
+    ("selectorIdentityTest", "tree.select(n => n.path==q)", "tree.select(n => n.path.symbol==q.symbol)"),
+    ("graphRelocationTest", "members.union(Set(f.id))", "members.union(Set(f.line))"),
+    ("selectorIdentityTest", "pos:s.pos+p.width", "pos:s.pos"),
+    ("structuralOrderTest", "sortValues[a]<sortValues[b]", "a<b"),
+    ("typedRegionTest", "7*prior + pointwise", "0*prior + pointwise"),
+    ("interiorFamilyTest", "inner.slot==k and i!=invalidAt", "inner.slot==k"),
+    ("verificationCostTest", "else s)", "else (false,s._2 + prices[p]))"),
+]
+
+
+ORG_BUFFER_FAULTS = [
+    ("quietBurstTest", 's.with("c",c)', '{...s,c:c,ready:[]}'),
+    ("quietBurstTest", "eligible(s).size()==0 or ", ""),
+    ("revokedAtUseTest", "and allowed(s.c,r) and readyFor", "and readyFor"),
+    ("distinctViewTest", "domain:c.domain,mode:c.mode", "domain:0,mode:c.mode"),
+    ("distinctViewTest", "and c.rev==r.rev ", " "),
+    ("retiringTicketTest", 's.with("wait",s.wait.exclude(Set(r)))',
+     '{...s,wait:s.wait.exclude(Set(r)),flight:[]}'),
+    ("sameKeyOldTicketTest", "s.flight!=[t]", "s.flight==[] or s.flight[0].key!=t.key"),
+    ("gapBoundaryTest", "s.paid+q < build", "s.paid+q <= build"),
+    ("gapBoundaryTest", "returns and not(end.held)", "not(end.held)"),
+]
+
+
+REGION_PLACEMENT_FAULTS = [
+    ("frontierOracleTest", "after.get(left).get(missMask) + (if (not(x.parent) or u.contains(x.id))",
+     "after.get(left).get(missMask) + (if (not(x.parent) or keepMask.contains(x.id))"),
+    ("physicalOracleTest", "val later = if (x.parent) u else u.union(x.deps)", "val later = if (x.parent) u else x.deps"),
+    ("physicalOracleTest", "prev.price+x.holding", "prev.price"),
+    ("physicalOracleTest", "if (not(x.ok) or x.pages>left) miss else {", "if (x.pages>left) miss else {"),
+    ("parentAlternativeTest", "previous.get(left-x.pages).get(u)", "previous.get(left).get(u)"),
+    ("complementTest", "val charged = if (not(x.parent) or u.contains(x.id))", "val charged = if (not(x.parent))"),
+    ("graphAdmissionTest", "x.deps.subseteq(producers)", "true"),
+    ("graphAdmissionTest", "ids(xs).size()==xs.length()", "true"),
+    ("currentUseTest", "old==current and lease", "old.op==current.op and lease"),
+    ("planningGateTest", "price*x.pages) else x.work))-price*b", "price*x.pages) else x.work))"),
+]
+
+
+READ_WINDOW_FAULTS = [
+    ("variableLeaseTest", "pool[b].hi<pool[i].hi", "pool[b].lo<pool[i].lo"),
+    ("frontierTest", "or r.lo<=s.front", "or r.lo<s.front"),
+    ("warmAndDeadlineTest", "rs[i].hi<=endTick", "true"),
+    ("causalCutTest", "o.issue>=seen+turn", "o.issue>=seen"),
+    ("causalCutTest", "o.issue+cold<=o.value.lo", "o.issue<=o.value.lo"),
+    ("causalCutTest", "readers<=o.fanout", "true"),
+    ("causalCutTest", "o.pages<=free", "true"),
+    ("rebindTest", "s.serial==original.gen and ", ""),
+    ("rebindTest", "alarm.epoch==epoch and ", ""),
+    ("rebindTest", "held.lo<=t and t<=held.hi", "true"),
+    ("rebindTest", "w.lo<=t and t<=w.hi", "true"),
+    ("onlineOracleTest", "activate=urgent and", "activate=pending.size()>0 and"),
+    ("actorDeliveryTest", "if (booked) span(t,t+3)", "if (booked) span(t,t+2)"),
+    ("proposalTest", "i==j or\n        pool.indices().forall", "i==j or\n        kept.forall"),
+]
+
+
+CHOICE_ELIMINATION_FAULTS = [
+    ("choiceOracleTest", "incident(fs,k,false).append", "[].append"),
+    ("choiceOracleTest", "accepts(use,w+2^k)", "accepts(use,w)"),
+    ("choiceMultiplicityTest", "accepts(use,w) or accepts(use,w+2^k)",
+     "accepts(use,w)!=accepts(use,w+2^k)"),
+    ("choiceSeparatorTest", "not(local.keys.subseteq(f.keys))", "false"),
+    ("choiceSeparatorTest", "order.indices().exists(i=>bound.contains(order[i]))", "false"),
+    ("choiceSeparatorTest", "not(residual.subseteq(bound))", "false"),
+    ("choiceSeparatorTest", "| Unknown => NeedCheck", "| Unknown => Impossible"),
+    ("choiceOrderTest", "p.peak>cap or ", ""),
+    ("choiceChainTest", "bound.size()>cap or ", ""),
+    ("choiceChainTest", "s.visits+2^width", "s.visits+width"),
+    ("choiceDeliveryTest", "r.pub.key==want", 'r.pub.key.with("law",want.law)==want'),
+    ("choiceDeliveryTest", "r.pub.key==want", 'r.pub.key.with("outsideCoverage",want.outsideCoverage)==want'),
+    ("choiceDeliveryTest", "r.registration==generation and", ""),
+    ("choiceDeltaTest", "fresh.exclude(old).intersect(local)", "old.exclude(fresh).intersect(local)"),
+    ("choiceEvictedOracleTest", "universe.exclude(no.flatten())", "universe"),
+    ("choiceEvictedWitnessTest", "p.intersect(permitted).subseteq(query)", "p.subseteq(query)"),
+    ("choiceEvictedWitnessTest", "p.intersect(permitted).subseteq(query)", "p.intersect(query)!=Set()"),
+    ("choiceEvictedWitnessTest", "if(yes.exists(p=>p.intersect(permitted)==Set()))", "if(false)"),
+    ("choiceEvictedScopeTest", "o.key!=k or o.cut!=rev or", "o.key!=k or"),
+    ("choiceEvictedScopeTest", "not(supported(o)) or", ""),
+]
+
+SUMMARY_FAULTS = [
+    ("summaryCorrelationTest", "limit(b.get(e),live.exclude(yes))", "b.get(e)"),
+    ("summaryOracleTest", "a.escape.intersect(b.clean.union(b.escape))", "a.escape"),
+    ("summaryResumeTest", "times(a.get(n.key),b.get(e))", "times(a.get(0),b.get(e))"),
+    ("summaryResumeTest", "if(e==n.key) zero else a.get(e)", "a.get(e)"),
+    ("summaryOpaqueTest", 'n.op=="opaque") {clean:live,escape:live}', 'n.op=="opaque") {clean:live,escape:Set()}'),
+    ("summaryPackingTest", "n.rows.fold(live", "n.rows.fold(0.to(89)"),
+    ("summaryGapTest", 'or n.key==0) and (n.op!="attach"', 'or true) and (n.op!="attach"'),
+    ("summaryAllExitsTest", "ports.fold(live,(s,e)=>s.exclude", "Set(0).fold(live,(s,e)=>s.exclude"),
+    ("summaryCustodyTest", "r.who==s.lane", "r.who.key.owner==s.lane.key.owner"),
+    ("summaryCustodyTest", "r.who==s.lane", 'r.who.with("cover",s.lane.cover)==s.lane'),
+    ("summaryCustodyTest", "r.who==s.lane", 'r.who.with("valuation",s.lane.valuation)==s.lane'),
+    ("summaryCustodyTest", "r.at==s.at", "r.at.shape==s.at.shape"),
+    ("summaryParkedHomeTest", "r.origin!=t or ", ""),
+    ("summaryParkedHomeTest", "r.at.index==h.head\n", "true\n"),
+    ("summaryParkedHomeTest", "r.at.index==h.head and lane.lane.live", "lane.lane.live"),
+    ("summarySharedFlightTest", "e.who==lane.lane", "e.who.profile==lane.lane.profile"),
+    ("summarySharedFlightTest", "lane.lane.key.owner==w.id and", ""),
+    ("summaryEightStagesTest", "columns.get(2*k).union(columns.get(2*k+1))",
+     "columns.get(2*k).intersect(columns.get(2*k+1))"),
+]
+
+REGIONAL_COMMIT_FAULTS = [
+    ("regionalPremiumTest", "if(g>floor) g-floor else 0", "0"),
+    ("regionalGlobalOracleTest", "pure val bridges=boundary(0.to(9),region,Set(8))", "pure val bridges=Set()"),
+    ("regionalScopeTest", "if(abort) Set(Set()) else Set()", "Set()"),
+    ("regionalScopeTest", "bill(p,g)<g", "bill(p,g)<=g"),
+    ("regionalPairProofTest", "support.subseteq(rows) and ", ""),
+    ("regionalPairProofTest", "2*effects(j).intersect(support).size()<=price(j,g)",
+     "effects(j).intersect(support)==Set() or 2<=price(j,g)"),
+    ("regionalTwinTest", " and currentFloor(s,q)", ""),
+    ("regionalConcurrentCarryTest", "served(extra).intersect(region).subseteq(given)", "extra==Set()"),
+    ("regionalFundsAndSlotTest", " or s.funds<units", ""),
+    ("regionalFundsAndSlotTest", " or s.pending.size()>=s.capacity", ""),
+    ("regionalFenceTest", "q.at==s.scope", "q.at.head==s.scope.head"),
+    ("regionalFenceTest", "not(s.canAbort) and", "true and"),
+    ("regionalFenceTest", "s.pending.contains(t)", "s.pending.exists(x=>x.plan==t.plan)"),
+    ("regionalPublishRaceTest", "a.expected==s.root and ", ""),
+]
+
+PROFILE_DEMAND_FAULTS = [
+    ("quietEpochTest", " or s.seen!=s.head", ""),
+    ("quietEpochTest", "not(eligible(i,p)) or ", ""),
+    ("peerSurvivesCancelTest", "s.waits.get(w.id)==w", "true"),
+    ("receiptAfterEditTest", "s.pending.contains(t)", "s.pending.exists(r=>r.epoch==t.epoch)"),
+    ("checkedCarryTest", " and s.seen==s.head and", " and"),
+    ("changeBeforeUseTest", "s.epoch==w.job.epoch and s.seen==s.head", "s.seen==w.job.epoch"),
+    ("grantAndNegativeReceiptTest", "s.grants.get(w.id)==w.grant and ", ""),
+    ("grantAndNegativeReceiptTest", "s.terminal.contains({job:w.job,ok:true})\n  //", "finished(s,w.job)\n  //"),
+    ("parkRaceTest", 'e=="check" and finished', 'e=="never" and finished'),
+    ("adviceAndFirmControlTest", "if(high) i>v else i<v", "i<v"),
+]
+
+PROFILE_WITNESS_FAULTS = [
+    ("witnessOracleTest", "not(crosses(e,c)) or c.watch.contains(e.key)", "true"),
+    ("witnessPackingTest", "eligible.forall(k => packed.filter", "chosen.forall(k => packed.filter"),
+    ("witnessPackingTest", "paths.contains(q.path) and ", ""),
+    ("witnessHandoffTest", " or e!=s.journal[s.seen]", ""),
+    ("witnessHandoffTest", "s.seen==s.head and s.gen.get(i)==g", "s.gen.get(i)==g"),
+    ("witnessHandoffTest", "s.head!=p.at or ", ""),
+    ("witnessRepairTest", "s.seen!=s.head or ", ""),
+    ("witnessRepairTest", " or s.gen.get(p.id)!=p.expected", ""),
+    ("witnessRepairTest", "owners(index,k).union(Set(id))", "owners(index,k)"),
+    ("witnessRepairTest", "owners(index,k).exclude(Set(id))", "owners(index,k)"),
+    ("witnessScopeTest", "if (e.newScope) ids else ", ""),
+    ("witnessInsertionTest", ".union(byTopology)", ""),
+    ("witnessBoundaryIndexTest", ".exclude(owners(s.sidePosts,e.dst))", ""),
+    ("witnessBoundaryIndexTest", "rebind(s.sidePosts,p.id,old.side,p.c.side)", "s.sidePosts"),
+    ("witnessBillTest", "shared+2+build+1+64+66", "shared+2+build+1+64"),
+]
+
+PROFILE_SEARCH_FAULTS = [
+    ("searchOracleTest", "price(p)+children.fold", "children.fold"),
+    ("searchBudgetTest", "children.exists(s => prev.get(s)<0)", "false"),
+    ("searchTieTest", "xs.intersect(wins.get(w))", "xs.union(wins.get(w))"),
+    ("searchTieTest", "if (ws==Set()) Set() else ws.fold", "if (ws==Set()) moves else ws.fold"),
+    ("searchEvidenceTest", "r.stamp!=s.stamp or ", ""),
+    ("searchEvidenceTest", "not(r.passive) or ", ""),
+    ("searchEvidenceTest", 's.with("bad",true)', "s"),
+    ("searchEvidenceTest", "not(s.observed.keys().subseteq(allowed))", "false"),
+    ("searchEvidenceTest", "s.stamp!=live or ", ""),
+    ("searchEconomicsTest", "r+c+lookups", "r+c"),
+]
+
+PROFILE_FEEDBACK_FAULTS = [
+    ("feedbackOracleTest", "row[room-x.misses]", "row[room]"),
+    ("feedbackStoppingTest", "high<=cap", "true"),
+    ("feedbackCouplingTest", "if (g<=fee)", "if (g<fee)"),
+    ("feedbackReceiptTest", 'r.endpoint!="client-terminal"', "false"),
+    ("feedbackReceiptTest", "r.scope!=p.scope or ", ""),
+    ("feedbackReceiptTest", "not(r.issued)", "false"),
+    ("feedbackStoppingTest", "book.conflict or previous.exists(x => x!=r)", "book.conflict"),
+    ("feedbackDeadlineTest", "now+queue+prefill+finish", "now+prefill+finish"),
+    ("feedbackRollbackTest", "t.p.trialPub==s.root.pub and ", ""),
+    ("feedbackRollbackTest", "and t.cut==s.root.cut", ""),
+    ("feedbackRollbackTest", "s.active==[t] and ", ""),
+    ("feedbackRollbackTest", 'if (now>=t.p.scope.cutoff) s.with("stopping",true) else', 'if (false) s.with("stopping",true) else'),
+    ("feedbackRollbackTest", " or not(providerOk)", ""),
+]
+
+PROFILE_PRICING_FAULTS = [
+    ("weightedOracleTest", "rows[q.lo].value+q.fee", "q.fee"),
+    ("weightedOracleTest", "s.v+q.fee", "q.fee"),
+    ("containmentTest", "inside(xs[i],r)", "inside(r,xs[i])"),
+    ("priceFrontierTest", "p.rent*q.pages*(q.s.hi-q.s.lo+1)", "p.rent*q.pages"),
+    ("certificateTest", "and d[0]==0", ""),
+    ("certificateTest", "and es.indices().forall(i => {val q=es[i]", "and es.indices().filter(k => ids.contains(es[k].id)).forall(i => {val q=es[i]"),
+    ("overlapDualTest", "d[i]<=d[i+1]", "true"),
+    ("profileConeTest", "rent:a*x.rent+b*y.rent", "rent:a*x.rent"),
+    ("warmTest", "if (q.prepaid) 0 else", "if (false) 0 else"),
+    ("peakConflictTest", "t<=pool[i].s.hi) pool[i].pages", "t<pool[i].s.hi) pool[i].pages"),
+    ("bindingTest", 'd.owner=="InferenceProfiles" and ', ""),
+    ("bindingTest", 'd.form=="literal" and ', ""),
+    ("bindingTest", "i==j or ds[j].slot!=d.slot", "true"),
+    ("publicationRaceTest", "s.pub!=expected or ", ""),
+    ("publicationRaceTest", "e!=stamp(s)", "e.key!=stamp(s).key"),
+    ("physicalCustodyTest", "if (s.cell.flight!=[t]) s", "if (s.cell.flight==[]) s"),
+    ("commonObjectiveTest", "proposed+switchFee<old", "proposed<old"),
+    ("interfacePathTest", "z.cut==s.cut and ", ""),
+    ("interfacePathTest", "not(fits(pool,ids,s.optionalPages,4)) or ", ""),
+    ("interfacePathTest", " and z.move==s.p.move", ""),
+    ("interfacePathTest", "s.p.rent<=z.upper", "s.p.rent>=0"),
+]
+
+
 if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--continuation-summary", action="store_true")
+    suite.add_argument("--choice-elimination", action="store_true")
+    suite.add_argument("--regional-commit", action="store_true")
+    suite.add_argument("--profile-demand-repair", action="store_true")
+    suite.add_argument("--profile-witness-maintenance", action="store_true")
+    suite.add_argument("--profile-evidence-search", action="store_true")
+    suite.add_argument("--profile-service-feedback", action="store_true")
+    suite.add_argument("--org-profile-pricing", action="store_true")
+    suite.add_argument("--org-windows", action="store_true")
+    suite.add_argument("--org-placement", action="store_true")
+    suite.add_argument("--org-buffer", action="store_true")
+    suite.add_argument("--marlin-retrieval", action="store_true")
+    suite.add_argument("--graph-kv-reuse", action="store_true")
+    suite.add_argument("--weight-window", action="store_true")
     suite.add_argument("--peer-prefix", action="store_true")
     suite.add_argument("--actor-calendar", action="store_true")
     suite.add_argument("--ranked-prompt", action="store_true")
@@ -247,7 +514,49 @@ if __name__ == "__main__":
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
     options = args.parse_args()
-    if options.fifo_head:
+    if options.choice_elimination:
+        check_mutations("continuation_choice_elimination.qnt", "^choice.*Test$", CHOICE_ELIMINATION_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.continuation_summary:
+        check_mutations("transactional-plan-rollback/continuation_demand_summary.qnt",
+                        "^summary.*Test$", SUMMARY_FAULTS, MODELS.parent)
+    elif options.regional_commit:
+        check_mutations("profile_regional_commit.qnt", "^regional.*Test$", REGIONAL_COMMIT_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_demand_repair:
+        check_mutations("transactional-plan-rollback/profile_demand_repair.qnt", ".*Test$",
+                        PROFILE_DEMAND_FAULTS, MODELS.parent)
+    elif options.profile_witness_maintenance:
+        check_mutations("profile_witness_maintenance.qnt", "^witness.*Test$", PROFILE_WITNESS_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_evidence_search:
+        check_mutations("profile_evidence_search.qnt", "^search.*Test$", PROFILE_SEARCH_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.profile_service_feedback:
+        check_mutations("profile_service_feedback.qnt", "^feedback.*Test$", PROFILE_FEEDBACK_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_profile_pricing:
+        check_mutations("org_context_profile_pricing.qnt", "^(weightedOracle|containment|priceFrontier|certificate|"
+                        "overlapDual|profileCone|warm|peakConflict|binding|publicationRace|physicalCustody|commonObjective|interfacePath)Test$",
+                        PROFILE_PRICING_FAULTS, MODELS.parent / "transactional-plan-rollback")
+    elif options.org_windows:
+        check_mutations("org_context_read_windows.qnt", "^(offerOracle|frontier|variableLease|causalCut|"
+                        "coupledCalendar|rebind|revokeRace|onlineOracle|warmAndDeadline|actorDelivery|holdingPrice|proposal)Test$", READ_WINDOW_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_placement:
+        check_mutations("org_context_region_placement.qnt", ".*Test$", REGION_PLACEMENT_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.org_buffer:
+        check_mutations("org_context_demand_buffer.qnt", ".*Test$", ORG_BUFFER_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.marlin_retrieval:
+        check_mutations("marlin_retrieval_reuse.qnt", ".*Test$", MARLIN_RETRIEVAL_FAULTS,
+                        MODELS.parent / "transactional-plan-rollback")
+    elif options.graph_kv_reuse:
+        directory = MODELS.parent / "transactional-plan-rollback"
+        check_mutations("graph_kv_attention_replay.qnt", ".*Test$", ATTENTION_REPLAY_FAULTS, directory)
+        check_mutations("graph_kv_transition_reuse.qnt", ".*Test$", TRANSITION_REUSE_FAULTS, directory)
+    elif options.fifo_head:
         check_mutations("fifo_head_observation.qnt", "^fifo.*Test$", FIFO_HEAD_FAULTS)
     elif options.guarded_cells:
         check_mutations("guarded_head_cells.qnt", "^guard.*Test$", GUARD_CELL_FAULTS)
@@ -273,6 +582,8 @@ if __name__ == "__main__":
         check_mutations("actor_permit_calendar.qnt", "^calendar.*Test$", CALENDAR_FAULTS)
     elif options.peer_prefix:
         check_mutations("peer_prefix_retirement.qnt", "^prefix.*Test$", PEER_FAULTS)
+    elif options.weight_window:
+        check_mutations("weight_window_decisions.qnt", ".*Test$", WEIGHT_WINDOW_FAULTS)
     elif options.selected_decode:
         check_mutations("selected_decode.qnt", "^selected.*Test$", SELECTED_FAULTS)
     else:

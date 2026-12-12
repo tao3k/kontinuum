@@ -1,0 +1,87 @@
+#+TITLE: ADR-0032: Structural De-fragmentation & NVIDIA CUDA Bounded-SMEM Online-Softmax Flash-GQA and Flash-MLA/DSA
+#+DATE: 2026-12-02
+#+STATUS: Accepted & Implemented
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0032: Structural De-fragmentation & NVIDIA CUDA Bounded-SMEM Online-Softmax Flash-GQA and Flash-MLA/DSA :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0032
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context
+
+Prior to ADR-0032, =csrc/backends/cuda/cuda_exec.cuh= had grown to 994 lines
+(approaching the 1,000-line structural maintainability ceiling) while housing
+a single-thread scalar GQA attention kernel (=kont_cu_gqa_attn_0ulp=) and
+dispatching MLA attention through a per-token un-tiled latent loop. On datacenter
+NVIDIA GPUs (Volta through Blackwell), un-tiled attention causes redundant global
+KV slab loads per head and scales poorly to long contexts and wide head/latent
+dimensions (=head_dim > 256=, =r_kv > 512=).
+
+Simultaneously, =REQ-ORTHOGONAL-CAPABILITY-AXES= forbids hardcoded dimension
+limits (such as =head_dim <= 128= or =r_kv <= 512= static SMEM arrays), and
+=REQ-BATCH-INVARIANCE= requires literal =B=1 == B=4 == B=13= (=memcmp == 0=)
+0-ULP determinism across =F32=, =F16=, and =Q8_0= paged COW KV slabs.
+
+** Decision
+
+1. *Structural De-fragmentation (=cuda_exec.cuh= 994L -> 802L < 850L)*:
+   Extract paged COW KV helpers, GQA RoPE/KV-scatter, elementwise SwiGLU/residual
+   kernels, and the new Flash-GQA / Flash-MLA kernels into a dedicated header
+   =csrc/backends/cuda/cuda_flash_attn.cuh= (610 lines).
+
+2. *Constant-SMEM Arbitrary-Dimension Flash-GQA (=kont_cu_flash_gqa_0ulp=)*:
+   - Tile along sequence length by =BC = 16= tokens and along =head_dim= by
+     =BD = 32= elements.
+   - Static shared memory per CTA is strictly constant:
+     =sQ[32] + sK[16][32] + sV[16][32] + sS[16] + sP[16] + sMeta[4] = 4,368 B <= 49,152 B=
+     (48 KiB), independent of =head_dim= and =kv_len=, with zero =O(seq_len)= score
+     buffers.
+   - Uses Milakov-Gimelshein / FlashAttention-2 blockwise online softmax
+     (=m_tile=, =m_new=, =alpha = exp(m_old - m_new)=, =l_new = l_old * alpha + l_tile=)
+     with strictly ascending token and dimension =__fadd_rn= / =__fmul_rn=
+     accumulation order across =F32=, =F16=, and =Q8_0= paged COW KV slabs.
+
+3. *Constant-SMEM Arbitrary-=r_kv= Flash-MLA & DSA Top-K Sparse-MLA (=kont_cu_flash_mla_dsa_0ulp=)*:
+   - Preserves exact weight-absorbed MLA (=q_abs = q_nope * W_uk=) and canonical
+     DSA Top-K block selection (pinning sink block =0= and tail block =n_blocks - 1=,
+     breaking score ties by smallest block ID).
+   - Packs active block tokens into =BC = 16= tiles and chunks both =r_kv= and
+     =d_rope= by =BD = 32=, keeping static SMEM strictly constant at
+     =sQ[32] + sLat[16][32] + sS[16] + sP[16] + sMeta[4] = 2,320 B <= 49,152 B=
+     even for oversized =r_kv = 640 > 512=.
+
+4. *Certified 6-Tuple Registry Expansion (64 -> 70 CUDA Kernels)*:
+   Register 6 new 0-ULP certified =KONT_OP_ATTN= entries in
+   =csrc/backends/cuda/cuda_backend.cu=:
+   - =kont_cu_flash_gqa_0ulp= across ={F32, F16, Q8_0}= KV slabs (3 entries).
+   - =kont_cu_flash_mla_dsa_0ulp= across ={F32, F16, Q8_0}= KV slabs (3 entries).
+
+** Formal Verification & Evidence
+
+- *Lean 4 (=dev/proofs/lean/CudaBoundedSmemFlashAttn.lean=, Theorems 144--147)*:
+  Unbounded machine-checked proofs (=0 sorry=, =-DwarningAsError=true=) covering
+  constant O(1) SMEM bounds & ceiling-tile coverage (Thm 144), exact blockwise
+  online-softmax semiring homomorphism over arbitrary commutative semirings with
+  exponential shift (Thm 145), DSA sink/tail pinning & strict canonical tie-break
+  order (Thm 146), and per-row 0-ULP batch invariance + 70-kernel registry
+  cardinality (Thm 147).
+- *Quint Spec #40 (=dev/proofs/quint/cuda-bounded-smem-flash-attn/)*:
+  6 safety invariants, 7/7 adversarial tests (1 positive control + 6 negative-control
+  mutants), and 2,000-sample randomized simulation with zero violations.
+- *Portable POSIX C++17 CUDA CI Harness (=csrc/tools/verify_cuda_vmm_ci.cc=)*:
+  Verifies all 70 certified CUDA kernels, oversized =head_dim = 320= Flash-GQA
+  (=kv_len = 37=, =F32/F16/Q8_0= KV, =max_diff < 1e-5= vs FP64 2-pass reference,
+  =B=1 == B=4 == B=13= =memcmp == 0=), and oversized =r_kv = 640= Flash-MLA + DSA
+  Top-K=3 (=F32/F16/Q8_0= KV, =max_diff < 1e-5= vs baseline, =B=1 == B=4= =memcmp == 0=).
+- *Honest Hardware Status*:
+  Because this development workstation is Apple Silicon without an NVIDIA GPU,
+  the CUDA kernels execute and are numerically verified via C++17 host compilation
+  (=KONT_CUDA_CI_HOST_HARNESS=); real =nvcc= PTX compilation and H100/B200 hardware
+  throughput benchmarking remain pending an NVIDIA GPU runner.

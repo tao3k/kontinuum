@@ -4,7 +4,7 @@
 
 ;;; Unified Kontinuum Engine:
 ;;;   - Native Multi-Shot Continuation Tree Search (MCTS / Best-of-N) with
-;;;     O(1) COW KV Forking and SMP parallel branch scoring
+;;;     O(1) COW KV Forking and fan-out parallel branch scoring
 ;;;   - Agent Suspend/Resume Lifecycle driven by Gerbil-Ascent Incremental Scheduler
 
 (import :clan/poo/object

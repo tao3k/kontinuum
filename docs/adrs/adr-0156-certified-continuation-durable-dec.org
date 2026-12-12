@@ -1,0 +1,46 @@
+#+TITLE: ADR 0156 — Durable Checkpoint Full De-C, Minimal-POSIX Syscall Slimming & Certified Delimited-Continuation Distributed EMMU Effect Orchestration
+#+STATUS: Accepted & Implemented
+#+DATE: 2026-12-07
+
+* ADR 0156 — Durable Checkpoint Full De-C, Minimal-POSIX Syscall Slimming & Certified Delimited-Continuation Distributed EMMU Effect Orchestration :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0156
+:SDD_PARENT: kont-adr-0153
+:SDD_STATUS: Accepted
+:SDD_SCOPE: csrc, runtime/emmu, server/http-plane, server/continuation-plane, dev/proofs
+:END:
+
+** Context & Problem Statement
+
+[[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]] established the Pure Gerbil-Scheme vs Minimal-C architectural boundary and physically deleted 15 redundant C/FFI files (`-4,072L`) across all 6 distributed EMMU domains using Gerbil's native stdlib `:std/crypto/digest` (`sha256`) and `:std/encoding/hex` (`hex-encode`) directly. Four further EMMU control-plane stacks still carried substantial pure-math and custom SHA-256 C/FFI code, and the newly purified `opaque-frame = #f` distributed EMMU domains were not yet wired directly into Kontinuum's native compile-time Delimited Continuation / Algebraic Effects plane (`with-certified-effects`, `certified-effects-manifest`, `with-certified-frame`):
+
+1. `durable-streaming-checkpoint` (`887L` across `.h`/`.c`/`.ss`) executed **zero OS syscalls** — only SHA-256 sealing, structural checks, Dual-Slot A/B recovery arbitration, and poison-proof rotation logic.
+2. `graceful-drain-checkpoint` (`830L`), `observability-quota-drain` (`743L`), and `audit-chain-policy-reload` (`646L`) mixed genuine minimal POSIX kernel syscalls (`open`/`flock`/`close`/`getpid`, `sigaction(SIGTERM/SIGINT)`, `sigaction(SIGHUP)`) with ~`1,850L` of pure arithmetic, Drain FSMs, quota limits, and custom C `kont_sha256.h` sealing.
+3. Because `prompt-compiler.ss` (`Lean Thm 6`) automatically widens any frame calling `c-kont-*` to `opaque-top? = #t`, migrating all pure logic to pure Gerbil-Scheme unlocks compile-time certified zero-capture `'tail` / `'fast-abort` effect dispatch and migration-transparent (`opaque-top? = #f`) resumable delimited continuations for distributed EMMU failover and peer evacuation.
+
+** Decision
+
+1. *Full De-C of Zero-Syscall `durable-streaming-checkpoint` (`-887L` C/H/FFI + CBMC deleted)*:
+   - Physically deleted `kont_emmu_durable_streaming_checkpoint.h`, `substrate_durable_streaming_checkpoint.c`, `ffi-durable-streaming-checkpoint.ss`, and `dev/proofs/cbmc/emmu-durable-streaming-checkpoint/harness.c`; removed `csrc/ffi-durable-streaming-checkpoint` from [[file:../../dev/build-fanout-serve.ss][build-fanout-serve.ss]].
+   - Migrated [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]] and [[file:../../runtime/emmu/durable-streaming-checkpoint.ss][durable-streaming-checkpoint.ss]] to 100% pure Gerbil-Scheme using `:std/crypto/digest` (`sha256`) and `:std/encoding/hex` (`hex-encode`) directly, preserving exact 88-byte LE canonical serialization, constant-time 32-byte digest comparison, Dual-Slot A/B self-heal, poison-proof rotation, and monotonic quarantine latching.
+   - Promoted `durable-streaming-checkpoint` into `+emmu-scheme-pure-domains+` in [[file:../../runtime/emmu/features/scheme-pure-boundary/objects.ss][objects.ss]] (now 7 zero-FFI pure-Scheme EMMU domains).
+2. *Minimal-POSIX Kernel Syscall Leaf Slimming (`~-1,850L` C/H/FFI + 3 pure-math CBMC harnesses deleted)*:
+   - [[file:../../csrc/include/kont_emmu_graceful_drain_checkpoint.h][kont_emmu_graceful_drain_checkpoint.h]], [[file:../../csrc/core/substrate_graceful_drain_checkpoint.c][substrate_graceful_drain_checkpoint.c]], [[file:../../csrc/ffi-graceful-drain-checkpoint.ss][ffi-graceful-drain-checkpoint.ss]]: slimmed to **3 POSIX leaves** (`open`/`flock(LOCK_EX|LOCK_NB)`, `flock(LOCK_UN)`/`close`, `getpid`). All Drain FSM, admission, zombie-fence, directory digest, and 72-byte SHA-256 ticket sealing/verification moved into pure Gerbil-Scheme in [[file:../../runtime/emmu/graceful-drain-checkpoint.ss][graceful-drain-checkpoint.ss]].
+   - [[file:../../csrc/include/kont_emmu_observability_quota_drain.h][kont_emmu_observability_quota_drain.h]], [[file:../../csrc/core/substrate_observability_quota_drain.c][substrate_observability_quota_drain.c]], [[file:../../csrc/ffi-observability-quota-drain.ss][ffi-observability-quota-drain.ss]]: slimmed to **6 POSIX leaves** (`sigaction(SIGTERM/SIGINT)` + `volatile sig_atomic_t` + `raise`). All Liveness/Readiness probe splitting, overflow-safe per-tenant quota admission (`403`/`400`/`503`/`429`), and saturating release moved into pure Gerbil-Scheme in [[file:../../runtime/emmu/observability-quota-drain.ss][observability-quota-drain.ss]].
+   - [[file:../../csrc/include/kont_emmu_audit_chain_policy_reload.h][kont_emmu_audit_chain_policy_reload.h]], [[file:../../csrc/core/substrate_audit_chain_policy_reload.c][substrate_audit_chain_policy_reload.c]], [[file:../../csrc/ffi-audit-chain-policy-reload.ss][ffi-audit-chain-policy-reload.ss]]: slimmed to **5 POSIX leaves** (`sigaction(SIGHUP)` + `volatile sig_atomic_t` + `raise(SIGHUP)`). All SHA-256 hash chaining, chain verification, `.1` rotation planning, and policy hot-reload validation moved into pure Gerbil-Scheme in [[file:../../runtime/emmu/audit-chain-policy-reload.ss][audit-chain-policy-reload.ss]].
+   - Added all 6 deleted zero-syscall EMMU C files to the permanent build-time forbidden-file gate in [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]].
+3. *Native Certified Delimited-Continuation Distributed EMMU Effect Orchestrator*:
+   - Added [[file:../../server/http-plane/emmu-certified-continuation-orchestrator.ss][emmu-certified-continuation-orchestrator.ss]] (registered in [[file:../../server/http-plane/build.ss][build.ss]]) composing [[file:../../server/continuation-plane/effect-syntax.ss][effect-syntax.ss]] (`with-certified-effects`, `certified-effects-manifest`, `with-certified-frame`) and [[file:../../server/continuation-plane/effect-handlers.ss][effect-handlers.ss]] directly over the pure-Scheme EMMU domains:
+     - Zero-capture `'tail` fast-path routing (`run-emmu-certified-tail-routing`)
+     - Zero-capture `'fast-abort` fail-closed failover guard (`run-emmu-certified-failover-guard`)
+     - Migration-transparent `'full` resumable peer evacuation (`start-emmu-certified-evacuation-migration`, `resume-emmu-certified-evacuation-migration!`, `fork-emmu-certified-evacuation-shadow!`, `invalidate-emmu-certified-evacuation!`) proving `opaque-top? = #f`, FNV-64 `code-digest` + `schema-epoch` migration gating, linear one-shot double-resume rejection (`409`), speculative peer shadow cloning (`clone-effect-k!`), and ABA-free 60-bit atomic epoch invalidation (`invalidate-effect-k!`).
+
+** Verification & Gate Compliance
+
+- *Gate 1 Formal Verification*:
+  - Lean 4: [[file:../../dev/proofs/lean/EmmuCertifiedContinuationDeCSafety.lean][EmmuCertifiedContinuationDeCSafety.lean]] (`24/24` standalone zero-import theorems, `-DwarningAsError=true`, `0 sorry`, zero digits in identifiers).
+  - SysML v2 Strict (#51st session package): [[file:../../dev/sysml/compiler/structural-context/emmu-certified-continuation-dec-protocols.sysml][emmu-certified-continuation-dec-protocols.sysml]] (`KontinuumEmmuCertifiedContinuationDeCProtocols::Audit() = true`, `12` witnesses).
+- *Gate 2 Real Apple M2 Pro Silicon Proof*:
+  - Build & Zero Direct Crypto/SSL Linkage: `just build-serve` (`rc=0`), `otool -L` `OTOOL_ZERO_CRYPTO_SSL_OK`, live Yuanxu POO contract valid.
+  - Integration Suites: [[file:../../t/integration/server/emmu-certified-continuation-orchestrator-test.ss][emmu-certified-continuation-orchestrator-test.ss]], [[file:../../t/integration/server/emmu-durable-streaming-checkpoint-test.ss][emmu-durable-streaming-checkpoint-test.ss]], [[file:../../t/integration/server/emmu-graceful-drain-checkpoint-test.ss][emmu-graceful-drain-checkpoint-test.ss]], [[file:../../t/integration/server/emmu-observability-quota-drain-test.ss][emmu-observability-quota-drain-test.ss]], [[file:../../t/integration/server/emmu-audit-chain-policy-reload-test.ss][emmu-audit-chain-policy-reload-test.ss]], [[file:../../t/integration/server/emmu-pure-scheme-boundary-test.ss][emmu-pure-scheme-boundary-test.ss]], [[file:../../t/integration/server/continuation-epoch-runtime-test.ss][continuation-epoch-runtime-test.ss]], and [[file:../../t/yanxu/Runtime/emmu/emmu-test.ss][emmu-test.ss]].
+  - Live Apple M2 Pro Benchmark: [[file:../../benchmarks/emmu-certified-continuation-dec-bench.ss][emmu-certified-continuation-dec-bench.ss]].

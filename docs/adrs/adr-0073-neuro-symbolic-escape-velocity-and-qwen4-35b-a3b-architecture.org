@@ -1,0 +1,720 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme Actor-Fanout x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro
+#+DATE: 2026-12-04
+#+STATUS: AUTHORITATIVE BINDING ROOT ARCHITECTURE — Formally Verified (Lean 4 8/8 + Quint 7/7 Mutants + Apalache NoError + Continuation/Graph-KV Corpus)
+#+OPTIONS: toc:3
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme Actor-Fanout x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0073
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-rfc-0003][RFC-0003 Kernel & Neuro-Symbolic Moat Roadmap]]
+:SYSML_PACKAGE: EscapeVelocityFormalContracts
+:END:
+
+** 1. Architectural Thesis & Measured Apple M2 Pro Silicon Bounds
+
+**Kontinuum is a Neuro-Symbolic Continuation Runtime, not a token-by-token
+GEMV loop.** Treating a 30B+ reasoning model as a black-box matrix multiplier
+forces every deterministic syntax byte, known symbol, provable graph relation,
+and redundant =<think>= deduction through billions of neural weights per token.
+
+Direct hardware measurements on our reference workstation (*Apple M2 Pro,
+19-core GPU, 32 GiB Unified RAM*) establish the exact physical silicon bounds:
+
+- *Sustained streaming DRAM read (bypassing SLC)*: *=148.9 GB/s=*
+- *Sustained zero-unpack FP16 AMX (=simdgroup_matrix=)*: *=3.56--5.08 TFLOPS=*
+- *Usable Unified RAM budget*: *=28 GiB=* (=28,672 MiB= leaving OS headroom)
+
+Breaking through *=100--200+ tok/s=* on single-workstation Apple Silicon
+requires two multiplicative architectural levers working together:
+
+1. *Cognitive & Symbolic Compute Bypass (Scheme Actor-Fanout x SRFI-226/230 x
+   Ascent Datalog x Byte-DFA)*: Move deterministic syntax, relational
+   deduction, receipt-based choice elimination, and redundant =<think>= search
+   off the GPU and onto the 8-core Actor-Fanout Gambit/Gerbil CPU runtime (=0 ms=
+   GPU cost).
+2. *Sole Canonical Real-Model Target — =Qwen/Qwen4-35B-A3B= (=qwen4_moe=)*:
+   Standardize all real-model benchmarks and live E2E verification exclusively
+   on *=Qwen/Qwen4-35B-A3B=* (=~3.0--3.8B= active params, =30L GDN + 10L QSA=,
+   =256E Top-8 + 1 shared=, native =2B MTP=, =20.5B PLE= streamed via
+   Bucket-Major Cold-Strata =mmap=). Synthetic =< 1 MB= in-memory unit fixtures
+   remain file-free for CI and are extended to cover =qwen4_moe=.
+
+Formal foundation integrated in this architecture:
+- [[file:../proofs/lean/Qwen4EscapeVelocitySafety.lean][Qwen4EscapeVelocitySafety.lean]] (*8/8* zero-sorry scalar roofline theorems, =-DwarningAsError=true=)
+- [[file:../proofs/quint/qwen4-escape-velocity/qwen4_escape_velocity.qnt][qwen4-escape-velocity]] (*7/7* adversarial mutants killed, 2,000-sample =invAll=, Apalache =NoError=)
+- *Adversarial Formal-Challenge Amendments (Waves 1--4, C1--C8)*:
+  - *C1* ([[file:../proofs/lean/MoeSpecWindowPhaseTransition.lean][MoeSpecWindowPhaseTransition.lean]], 8 theorems + [[file:../proofs/quint/moe-ple-burst/moe_ple_burst.qnt][moe-ple-burst]], 6/6 transition-rule mutants, Apalache =NoError=)
+  - *C2* ([[file:../proofs/lean/ByteDfaBpeJumpRefinement.lean][ByteDfaBpeJumpRefinement.lean]], 7 theorems, aligns Plane A with [[file:../proofs/lean/ForcedDecodeSpan.lean][ForcedDecodeSpan.lean]])
+  - *C3* ([[file:../proofs/lean/QsaSparseTreeAttentionSafety.lean][QsaSparseTreeAttentionSafety.lean]], 5 theorems)
+  - *C4* ([[file:../proofs/lean/CertifyingTileAlgebra.lean][CertifyingTileAlgebra.lean]], 7 theorems + [[file:../proofs/quint/tile-pipeline-barriers/tile_pipeline_barriers.qnt][tile-pipeline-barriers]], 6/6 transition-rule mutants, exhaustive 17-step Apalache =NoError=)
+  - *C5* ([[file:../proofs/lean/ContinuationFrameSafety.lean][ContinuationFrameSafety.lean]], 6 theorems: 4-mode specialization, affine/COW clone hooks, commit-barrier, Frame Demand Descriptor, migration check)
+  - *C6* ([[file:../proofs/cbmc/dual-epoch-qsbr-pso/harness.c][dual-epoch-qsbr-pso]], CBMC =--mm pso= 5/5 mutants + [[file:../proofs/quint/dual-epoch-qsbr/dual_epoch_qsbr.qnt][dual-epoch-qsbr]], 5/5 transition-rule mutants, Apalache =NoError=)
+  - *C7* ([[file:../proofs/lean/BiTemporalIncrementalLatticeAscent.lean][BiTemporalIncrementalLatticeAscent.lean]], 6 unbounded theorems: bi-temporal audit immutability, Kleene LFP convergence, 3-node cycle DRed squeeze, Demand/Receipt lattice ACI, CALM early-wake iff)
+  - *C8* ([[file:../proofs/quint/bitemporal-rewind-saga/bitemporal_rewind_saga.qnt][bitemporal-rewind-saga]], scaled 4-branch x 6-pos x 4-fact x 3-issuer model, 8/8 transition-rule mutants, 10,000x50-step sim + Apalache =NoError=)
+  - Executable SysML v2 gate: [[file:../sysml/compiler/structural-context/escape-velocity-formal-challenges.sysml][escape-velocity-formal-challenges.sysml]] (=EscapeVelocityFormalChallenges::Audit() = true=, 11 admitted + 26 rejected = 37 witnesses)
+- Integrated Continuation & Graph-KV formal corpus:
+  [[file:continuation-choice-elimination.org][ContinuationChoiceElimination.lean]],
+  [[file:continuation-demand-summary.org][ContinuationDemandSummary.lean]],
+  [[file:../evidence/choice-prefix-m2-pro.org][ChoicePrefix.lean]],
+  [[file:inference-design-space.org][inference-design-space.org]], and
+  =GraphKv{Lookahead,EarlySignal,ConditionalResume,StructuralWake,ResidualDispatch,CodedDelivery}.lean=.
+
+** 2. The Four-Plane Neuro-Symbolic Escape-Velocity Architecture
+
+#+begin_example
+Effective Task Speed =
+    Raw Silicon TPS (Qwen4-35B-A3B MoE + Grouped AMX)
+  x Plane A: Active Byte-DFA & Symbol-Table Jump-Forward (2x--4x, 0-ULP exact)
+  x Plane B: In-Flight Ascent Datalog <think> Compression (3x--6x task speed)
+  x Plane C: Symbolic + Native-MTP SpecFrontier Forest (3x--10x wave compression)
+  x Plane D: Dual-Custody Selective Escalation (CognitiveFast 2x--3x; Audit0ULP isolated)
+#+end_example
+
+#+begin_example
+  +------------------------------------------------------------------------+
+  |  Gerbil Scheme Actor-Fanout Control Plane (8 P-Cores, SRFI-226 / SRFI-230) |
+  |  [Ascent Live Datalog]   [Byte-DFA / AST Engine]   [Entropy Governor]  |
+  +----------+-------------------------+------------------------+----------+
+             | (SRFI-230 lock-free atomic handoff / SRFI-226 effects)
+     +-------+-------+         +-------+-------+        +-------+-------+
+     v               v         v               v        v               v
+  [Plane B]      [Plane A]  [Plane C]       [Plane D]  [C11 / Metal / CUDA]
+  In-Flight      DFA Out=1  AST/Ascent +    Selective  Unified SpecFrontier
+  Ascent Think   Zero-GPU   Native MTP ->   Fast-Lane  + PLE Cold-Strata
+  Short-Circuit  Jump-Fwd   W=16..63 Tree   Escalation + QSA + GDN + MoE
+#+end_example
+
+*** Plane A — Active Deterministic Jump-Forward Decoding (0-ULP Exact, C2-Hardened)
+
+1. Whenever the active Byte-DFA / CFG / Ascent symbol mask yields a
+   *unique legal token ID across the entire vocabulary* (=|legalTokenIds| == 1=,
+   not merely byte-level =out_degree == 1=) across a deterministic chain
+   =t_1, ..., t_L= (=L <= 63=, aligned with
+   [[file:../proofs/lean/ForcedDecodeSpan.lean][ForcedDecodeSpan.lean]] and
+   =C2= =ByteDfaBpeJumpRefinement.lean=), the fan-out CPU advances and emits
+   =t_1 .. t_L= immediately over SSE at *>100,000 tok/s* with *zero GPU forward
+   passes*. Naive byte-level =out_degree == 1= is formally *refuted* on standard
+   BPE sub-token splits (={0:"a", 2:"ab"}=), multi-byte CJK UTF-8 pieces
+   (=U+9F98=), and GGUF =token_type==4= special-token aliases (=<think>=), and
+   suffices *only* on prefix-free active sub-vocabularies (=C2= Thms 1--3, 5).
+2. At the next branching decision point (=|legalTokenIds| > 1=), the
+   accumulated forced span =t_1 .. t_L= is pushed as one coalesced
+   =SpecFrontier= wave (=B = L=, *=0 ms=* for terminal closing spans).
+3. *Soundness (C2 Thms 4, 6, 7)*: Model-independent 0-ULP parity holds *iff*
+   every cursor in the span has a singleton legal token mask (=legal = [t*]=).
+   Under =Audit0ULP=, the =B = L= KV/SSM sync kernel *MUST* preserve the exact
+   sequential left-fold reduction tree of =L= serial =B = 1= steps; re-associated
+   parallel tree scans diverge on finite-precision arithmetic and are restricted
+   to =FastCommodity=.
+
+*** Plane B — In-Flight Ascent Datalog Co-Processor & SRFI-226 =<think>= Compression
+
+1. *Pre-Think Minimal Causal Cone*: Before token 0, fan-out CPU runs Ascent
+   fixed-point closure (=< 1 ms=) over the request's bi-temporal fact store
+   (=runtime/temporal-causality/store.ss=) and compiles *only the minimal
+   causal cone* into the C4 COW KV spine.
+2. *In-Flight Lane-B Clause Deduction*: Concurrently with Lane-A GPU wave
+   execution (=server/dual-slot-pipeline.ss=), a supervised fan-out Ascent Actor
+   evaluates emitted assertions and retained choice receipts
+   ([[file:continuation-choice-elimination.org][ContinuationChoiceElimination.lean]]:
+   =forced_yes= / =forced_no=):
+   - *Subgoal Proved (='ascent-subgoal-solved= SRFI-226 effect)*: Injects the
+     proved deterministic conclusion and closes =</think>= early, compressing
+     600--1,000-token neural chains into 60--150 tokens (*3x--6x* task speedup
+     + permanent elimination of downstream KV growth; Lean Thm 5).
+   - *Contradiction Detected (='ascent-contradiction= SRFI-226 effect)*:
+     Immediately triggers =vm-rewind-with-constraint!=
+     (=server/continuation-vm.ss=) at the first contradictory clause with zero
+     leaked COW/SSM slots (Lean Thm 8).
+3. *Deterministic Span Materialization*: Verified symbolic transforms, query
+   results, and unmodified C4 Graph-KV spans materialize directly on fan-out CPU
+   without token-by-token neural copy-pasting.
+
+*** Plane C — Symbolic + Native-MTP Hybrid =SpecFrontier= Forest (=W=16..63=)
+
+Every prompt (cold or warm) feeds a high-acceptance =SpecFrontier= forest into
+AMX verification through =server/draft-provider.ss=:
+- *Tier 1 (=LineageSuffix= / =W<=63 CopySpec=)*: 0-ms host n-gram suffix tree
+  for edits, RAG, and multi-turn repeats (=0.0000%= Output Decay).
+- *Tier 1.5 (=SymbolicAscentDfaDraft=)*: fan-out 8-core parallel synthesis of
+  =W=16..63= multi-branch candidate trees directly from codebase ASTs, Ascent
+  symbol/type tables, and DFA legal continuations (=0 ms= GPU cost).
+- *Tier 2 (=NativeMTPHead= / =ExternalTinyDraft=)*: =Qwen4-35B-A3B='s native
+  =2B= MTP module (=V=248,320=) supplying cold semantic drafts pruned by
+  Pass-1 Byte-DFA masks.
+
+*** Plane D — Dual-Custody Selective Escalation (=CognitiveFast= vs =Audit0ULP=)
+
+- *=Audit0ULP= custody* (CLOS =:around= non-downgrade, Lean Thm 8): Permits
+  *only* bit-exact Planes A + C (DFA Jump-Forward + full target-model AMX
+  verification of Symbolic/MTP/CopySpec drafts).
+- *=CognitiveFast= custody (explicit opt-in)*: Adds Planes B + D. Low-entropy
+  spans where native MTP exhibits high top1-top2 margin (=p_1 - p_2 > tau=)
+  *and* fan-out Byte-DFA + Ascent prove full syntactic/factual validity advance on
+  the fast lane; the target model wakes at high-entropy forks, Ascent
+  contradictions, or periodic AMX semantic checkpoints (=vm-rewind-with-constraint!=
+  on divergence).
+
+** 3. Sole Canonical Verification Architecture: =Qwen/Qwen4-35B-A3B= (=qwen4_moe=)
+
+*** 3.1 Verified Architecture & Kontinuum Substrate Fit
+
+| Property | Verified =Qwen/Qwen4-35B-A3B= Spec (HF SHA =849378c8=) | Kontinuum Native Substrate |
+|----------+-------------------------------------------------------+----------------------------|
+| Base / Active Params | =~35B= base, *=~3.0--3.8B= active/tok* | Fits M2 Pro DRAM & AMX ceilings for =100--400+ tok/s= |
+| Total Checkpoint Layout | =1,466= tensors / =33= shards (=113.65 GB= BF16: =35B= MoE + =20.48B= PLE on =layers.1= + =1L= MTP + Vision) | Solved by *PLE Cold-Strata =mmap=* (§3.2); ready HF quants: =bartowski/Qwen4-35B-A3B-GGUF= (=Q4_0/Q4_K_M=), =intel-ai/Qwen4-35B-A3B-MXFP4-AutoRound= |
+| Layer Schedule (=40L=) | =10 x (3 x Gated DeltaNet [GDN] + 1 x Qwen Sparse Attention [QSA])= (=30L= GDN + =10L= QSA) | Reuses =KONT_STATE_SSM_SNAPSHOT=2= + Adaptive Stride-S SSM Ring |
+| Dimensions & Norms | =H=2048=, =16= Q / =2= KV heads (=head_dim=256=, =partial_rotary=0.25= / 64 M-RoPE dims, =sigmoid= out gate), =V=248,320=, =1M= ctx, zero-centered =1+w= RMSNorm | Reuses =flash_gqa_d256= / =lineage_gqa_d256=; GDN (=16= QK / =32= V, =dim=128=, =conv=4=) slot =~11 MiB= |
+| Sparse MoE | =256= routed experts (=d_exp=512=, *Top-8*, packed 3D =gate_up_proj [256,1024,2048]= & =down_proj [256,2048,512]=) + =1= gated shared expert (=512=) | Reuses 3D stacked experts (=ADR-0023=), =server/moe-strata-cache.ss= & Grouped AMX MoE |
+| QSA Sparse Attention | =index_qk_proj [640,2048]=, =4= Q / =1= KV indexer heads (=d=128=), =4=-tok F32-mean block keys + =ReLU(q·k)/sqrt(128)= -> Top-512 causal blocks (=2048= tok) + tail (<=3) | Generalizes DSA Top-K Sparse Block Attention (=ADR-0019/0020=) to 4-tok compressed-key GQA |
+| Per-Layer N-gram Embedding (PLE) | *Single layer only (=layers.1=, =ple_layer_ids=[2]= 1-based!)*: =128= shards =BF16[1250028,128]= (=20.48B=), =K=16= rows (*=4 KB/tok total!*) via SplitMix64 (=seed=1234=) XOR-mul hash mod 16 primes =>10^7= + =conv1d(k=4, d=3)= | *Kontinuum Killer Moat*: Single-layer Tier-2/3 =mmap= + Zipf Hot-Set (*<= 256 MiB*) + Layer-0 overlapped Lane-B =F_RDADVISE= (*=0 ms= stall!*) |
+| Native MTP Module | *1 QSA+MoE+HC layer* (=31= tensors, =mtp.*=, shares =embed_tokens=/=lm_head=) | Plugs directly into =server/draft-provider.ss= Tier-2 -> =SpecFrontier= (*~0.15 ms/tok* draft!) |
+| Residual Routing | Hyper-Connections (=hc_count=4=, =8192=-dim 4-stream, =hc_lowrank=256=, final =hyper_connection_mixer=) | Fused 4-stream mixing kernel (=< 0.5%= compute) |
+
+*** 3.2 Hard-Risk Resolutions (Proved in Lean 4 + Quint + Apalache)
+
+**** Hard Risk #1 — =20.5B= PLE Memory Envelope & Random NVMe Page-Fault Tail Latency
+
+A flat =Q4_0= load of =57.5B= (=33,120 MiB=) strictly overflows 32 GiB M2 Pro's
+=28,672 MiB= usable RAM, and a naive layer-major =[layer][ngram_bucket]= layout
+hits =L * K = 40 * 16 = 640= disjoint disk pages per token.
+
+Kontinuum eliminates *both* walls via three formally proved layers
+(=Qwen4EscapeVelocitySafety.lean= Thms 1--3 + =qwen4_escape_velocity.qnt=):
+1. *Single-Layer PLE Discovery & Contiguous Page Alignment (<= 16 Reads/Tok — Lean Thm 1)*:
+   Direct checkpoint inspection (=SHA 849378c8=, =modeling_qwen4_moe.py=)
+   confirms =ple_layer_ids = [2]= (1-based -> *ONLY =layers.1=* carries the
+   =20.48B= PLE table!). Every token gathers exactly *=K = 16= rows of =128 BF16=
+   (=4 KB= total!)* once per token across 128 sharded tables — zero 40-layer
+   multiplication, with Bucket-Major alignment preserving =<= K = 16= pages even
+   for future multi-layer PLE models (=40x= IOPS collapse).
+2. *Zipf Hot-Set Pinning (=<= 256 MiB= Hot RAM — Lean Thm 2)*:
+   Pin the top =0.5%--1%= hottest n-gram rows in Unified RAM (=<= 256 MiB=).
+   At =75%+= Zipf hit rate (=h >= 12= of =16=), cold NVMe pages drop to
+   *=<= 4= pages* per token. Total 32 GiB M2 Pro Hot RAM stays strictly inside
+   =28 GiB= (=Q4_0/MXFP4=: =256 + 21,299 + 2,560 = 24,115 MiB <= 28,672 MiB=;
+   =PTQ1_0=: =11,136 MiB <= 28,672 MiB=).
+3. *Token-ID-Only Lookahead Pipelining with Burst Throttling (C1-Hardened)*:
+   Because =layers.1='s PLE hash (=SplitMix64 seed=1234=, multipliers
+   =[23703573157769, 20109073645365, 8052911324071]= mod 16 consecutive primes
+   => 10^7=) depends *exclusively on input token IDs =(x_t, x_{t-1}, x_{t-2})=*,
+   before Layer 0 starts fan-out Lane-B hashes and deduplicates all n-gram IDs for
+   the current token *and speculative draft tokens* (from the 1-layer MTP head
+   or symbolic draft), issuing one vectorized =F_RDADVISE= / =preadv= batch for
+   the deduplicated cold rows.
+   - *C1 Burst Caveat & Fix (=MoeSpecWindowPhaseTransition.lean= Thm 6 + =moe-ple-burst=)*:
+     Static single-token =coldPages <= 4= does *not* hold for =W >= 2= (e.g.
+     =W=6= tokens each at 75% Zipf hit rate can yield =24= disjoint cold pages;
+     =W=63= up to =252= pages = =25.2 ms > 8 ms=). Therefore Lane-B prefetch
+     *MUST* enforce =inflight + cold <= PREFETCH_Q_CAP= and throttle =W -> 1=
+     when a cold burst exceeds the queue, while eviction *MUST* check exact
+     *ID-level pin membership* (=not(pinned.contains(v))=, refuting anonymous
+     count-only guards =hotCount > pinnedHot=).
+
+**** Hard Risk #2 — QSA (=indexer_budget=2048=) Causality, Dedup & Tree Isolation at 1M Context (C3-Hardened)
+
+Pin the first =S_sink >= 4= blocks (attention sinks) and trailing
+=S_local >= 32= blocks (local sliding window) alongside Top-K indexed 4-token
+compressed blocks, enforcing three *C3-mandated* invariants
+(=QsaSparseTreeAttentionSafety.lean= Thms 1--5):
+1. *Deduplicated Set Union*: Attend =dedup(sink ++ local ++ topK)= — never raw
+   concatenation (naive concatenation double-weights overlapping blocks, e.g.
+   mass =100= vs true =60= at short context or when Top-K selects sink =0=).
+2. *Strict Full-Block Causality & Uncompressed Tail*: A compressed 4-token
+   block =b= is strictly causal *iff* =4*b + 3 <= pos= (=b < (pos + 1) / 4=).
+   Reserve =1= block slot whenever =(pos + 1) % 4 != 0=: select at most *=511=*
+   full compressed blocks (=<= 2044= tokens) plus the *=(pos + 1) % 4 <= 3=*
+   uncompressed tail tokens (total =<= 2047 < 2048=, *512x* collapse at 1M).
+3. *Versioned =SpecFrontier= Tree Keys*: Split compressed block keys into
+   =committed(b)= (shared zero-copy for =pos < rootPos=) and
+   =speculative(b, lastNode)= gated by =ancestorOf(lastNode, qNode)=, forbidding
+   position-only indexing that aliases sibling draft branches.
+
+**** Hard Risk #3 — DFA 0-ULP Sync, Ascent Choice Elimination & Custody Isolation
+
+- Byte-DFA Jump-Forward fires *exclusively* when *=|legalTokenIds| == 1=*
+  (token-level singleton across the entire vocabulary, aligned with
+  =ForcedDecodeSpan.lean=) and =L <= 63=, with sequential left-fold =B=L= sync
+  under =Audit0ULP= (=C2= Thms 4, 6, 7).
+- Lane-B Ascent receipt deduction (=ContinuationChoiceElimination.lean=) and
+  early contradiction rewind (=vm-rewind-with-constraint!=) are strictly gated
+  to =CognitiveFast= (CLOS =:around= forbids Planes B/D under =Audit0ULP=) with
+  exact COW/SSM slot conservation (Lean Thms 5 & 8).
+
+*** 3.3 Apple M2 Pro Roofline, MoE =W*= Phase Boundary & Escape-Velocity Budget (C1-Hardened)
+
+#+begin_quote
+*CRITICAL C1 REFUTATION (=MoeSpecWindowPhaseTransition.lean= Thms 4--5)*:
+Unlike dense models, *256E Top-8 Sparse MoE does NOT unconditionally amortize
+weights across large speculative windows =W=*. Under independent uniform
+routing, exact integer-floored unique experts grow as:
+=E(1)=8=, =E(6)=44= (*5.5x* reads), =E(16)=101= (*39.5%* of all experts), and
+=E(63)=221= (*86.3%* of all 256 experts -> =16,454 MB= = =~110.5 ms/wave= @
+=148.9 GB/s=, strictly *slower* than =B=1= at =A=8= accepted tokens and below
+=100 tok/s= unless =A >= 12=!). Therefore =W= *MUST* be dynamically gated by
+the exact break-even predicate =bS + U*bE + bDraft < A*(bS + k*bE)=
+(=U <= maxAdmissibleUniqueExperts=); large =W= applies *only* to high-overlap
+clustered routing (e.g. =W=6, U=16, A=4, bDraft=0= -> =2,514 < 7,880 MB=,
+*>3x* DRAM compression) or zero-GPU Plane A spans.
+#+end_quote
+
+*All benchmarks strictly separate =raw_emitted_tok_s= (head-to-head vs
+=llama.cpp= / =SGLang=) from =effective_task_tok_s= (including Plane B bypass).*
+
+| Quantization & Mode | Active Weight Traffic / Tok | Physical Ceiling | Target Live M2 Pro Rate | Custody | Metric Class |
+|---------------------+-----------------------------+------------------+-------------------------+---------+--------------|
+| =Q4_0= / =MXFP4= — Cold =B=1= (no spec) | =1.97 GB/tok= (=U=8=) | =75.6 tok/s= DRAM | *52--62 tok/s* | =0-ULP= / =Fast= | =raw_emitted_tok_s= |
+| =Q4_0= / =MXFP4= — + Native =2B MTP= (dynamic =W* <= 6=, high overlap =U<=16..24=) | Dynamic =U(W)= bounded | =725 tok/s= AMX (if clustered) | *110--160 tok/s* | *100% 0-ULP* | =raw_emitted_tok_s= |
+| =Q4_0= / =MXFP4= — + Plane A (Token-Singleton Jump-Fwd) + Overlap-Gated CopySpec | Zero-GPU spans + clustered =U= | =725+ tok/s= AMX | *220--400+ tok/s* | *100% 0-ULP* | =raw_emitted_tok_s= |
+| =Q4_0= / =MXFP4= — + Plane B (Ascent =<think>= Compression) | Eliminates 60--85% think tokens | Unbounded by raw tok/s | *500--1,200+ task-tok/s* | =CognitiveFast= | =effective_task_tok_s= |
+| =PTQ1_0= (=1.75 bpw=) — Cold =B=1= / Full Stack | =0.766 GB/tok= (=U=8=) | =194 / 725 tok/s= | *115--145* cold / *250--450+* full | =0-ULP= / =Fast= | =raw_emitted_tok_s= |
+
+*** 3.4 =C4-Tile= — Certifying Tile Algebra & Kernel Synthesis Leverage (C4 Audit & Upgrade)
+
+Kontinuum synthesizes its native kernels via *=C4-Tile=* (*Certifying Tile
+Algebra*), a single-source, homoiconic Gerbil Scheme POO/MOP + =c/tree= CST
+algebra spanning L0 registers/tiles through L4 SRFI-226/230 & ASCENT (requiring
+zero external Python/TVM/TIR DSL dependencies such as TileLang/Triton; external
+kernel DSLs serve strictly as prior-art baselines in benchmarks).
+
+*C4 Empirical Audit of =kernel/tile-pipeline/= (at =926ee92f=)* exposed the exact
+debt preventing full multiplicative leverage today:
+- Total: *56 files / 21,602 LOC (1,111.7 KiB)*; *35 =*-ast.ss= files account for
+  17,224 LOC (79.7%)* and contain *=0=* POO/MOP composition (including 2 files
+  =>= 800L=: =cross-backend-ast.ss= =892L=, =ssm-ast.ss= =832L=; =ptq1/q2t=
+  fragmented across 11 files / =4,299L=).
+- Two previously split partial algebras (=tile-algebra.ss= =488L= and the
+  orphaned =poo-fast-decode.ss= =265L=) have now been *consolidated* into the
+  single build-time + runtime =kernel/tile-pipeline/c4-tile.ss= module (dropping
+  the redundant =poo-= prefix since POO is the ambient object model), physically
+  deleting =poo-fast-decode.ss=, removing its reverse import into =profiles/=,
+  and wiring =c4-tile-emit-decode-fast-kernels= directly into
+  =shader-bundles-core.ss= / =metal-shader-gen.ss=. Forward-only red line: all
+  new =qwen4_moe= kernels (starting with =qwen4-moe-ast.ss='s 6 Metal kernels)
+  *MUST* certify through =C4-Tile= (static SRAM =<= 16 KiB= + structural
+  =Audit0ULP=), avoiding speculative mass-rewrites of the older 35 =*-ast.ss=
+  modules until retired or touched on the critical path.
+
+*C4 Binding Synthesis Consolidation (=CertifyingTileAlgebra.lean= + =tile-pipeline-barriers.qnt=)*:
+Unify =tile-algebra.ss= and =poo-fast-decode.ss= into *one build-time + runtime*
+4-axis certifying synthesizer wired directly into =metal-shader-gen.ss=, adding
+the 4 axes formally verified in =C4=:
+1. *Algebraic 2D Layout & Zero-Pad Bitwise XOR Swizzle (=Thms 1--3=)*: Replace
+   =tile-algebra.ss='s scalar =sram-pad-elems= (which wastes =1,024 B= = =11.1%=
+   on every =64x64= FP16 tile) with provably involutive =c ^^^ (r % width)= XOR
+   swizzling (8-bank AMX & 32-bank CUDA conflict-free across both rows and columns).
+2. *Split-SoA 16B =uint4= Alignment Guards (=Thm 4=)*: Enforce
+   =baseOff % 16 == 0= and =K % 32 == 0= (interleaved 18B GGUF =Q4_0= breaks
+   alignment at block 1 =18 % 16 = 2=; =K=48= row 1 breaks at =24 % 16 = 8=).
+3. *Structural =RedTree= 0-ULP Verification (=Thm 5=)*: Retire the unverified
+   trust-me =audit-0ulp? : :boolean= flag in =tile-algebra.ss=; enforce
+   =b1Tree == bNTree= in =compiler/abi/c/audit= so Split-K re-association cannot
+   sneak into =Audit0ULP=.
+4. *=S >= 2= Software Pipeline & Minimal Barriers (=tile_pipeline_barriers.qnt=)*:
+   Require =S >= 2= double/triple buffering for overlapped load+MMA (=S=1= overlap
+   is provably unsafe, Mutant M6) with exact minimal barrier budget
+   (=prodBarriers == K_TILES=, =consBarriers == K_TILES=, 6/6 transition-rule
+   mutants killed, Apalache =NoError=).
+
+Multiplicative compression (=Thm 6=): =C + O + S + B < C * O * S * B= for all
+axes =>= 2= (e.g. =8 x 3 x 2 x 2 = 96= kernels from =15= prototypes, *6.4x*;
+=10 x 6 x 4 x 3 = 720= from =23=, *31.3x*).
+
+*** 3.5 Surgical =qwen4_moe= Implementation Delta
+
+1. *=qwen4_moe= Loader & Dialect* (=safetensors= + =GGUF=): parse =hc_count=4=,
+   =hc_lowrank=256=, =indexer_*=, =ple.*=, and =mtp.*= metadata/tensors.
+2. *Hyper-Connections Kernel* (single-source =c/tree= CST): fused 4-stream
+   low-rank-256 residual mixing.
+3. *Bucket-Major PLE Cold-Strata Engine*: fan-out CPU n-gram hash + Zipf =<= 256 MiB=
+   Hot-Set + Lane-B =F_RDADVISE= lookahead gather.
+4. *QSA Indexer + Native MTP Provider*: 4-token compressed-key Sink+Window+Top-K
+   indexer driving =flash_gqa_d256=, plus =NativeMTPDraft= in
+   =server/draft-provider.ss= Tier-2.
+
+*** 3.6 Compiler Sovereignty Contracts — SRFI-226 & SRFI-230 (C5 & C6 Hardened)
+
+Because Kontinuum owns the Gambit/Gerbil SRFI-226 (delimited control) and
+SRFI-230 (atomic memory operations) compiler layers directly, two binding
+contracts lock down compiler extensions before any =gsc= modification:
+
+1. *SRFI-226 Compiler Continuation Frames (=C5=, =ContinuationFrameSafety.lean=)*:
+   - *4-Mode Static Prompt Specialization*: =tailResumptive= and =abortOnly=
+     compile to direct calls / stack unwinds with *zero heap frame capture*
+     (=Thm 1=); =oneShot= swaps stack segments linearly (*zero refcount delta*);
+     =multiShot= clones COW frames and *MUST* emit compiler =clone/drop= hooks
+     for every owned KV/SSM slab ID (refuting unhooked cloning =Thm 2=, proving
+     exact per-handle refcount conservation =Thm 3=).
+   - *Unbypassable Commit-Barriers*: Crossing a frame tagged =isCommitBarrier=
+     (flushed SSE chunk or committed non-idempotent external write) fails closed
+     at =call-with-continuation-barrier=, eliminating duplicate external side
+     effects (refuting =[99, 99]= replay, =Thm 4=).
+   - *Compiler-Emitted Frame Demand Descriptors*: Return-address descriptor
+     tables expose static live reads directly into ASCENT's EDB; any opaque /
+     indirect call *MUST* set =hasForeignEffect = true= to widen soundly to
+     =Top= (=Thm 5=, bridging =ContinuationDemandSummary.lean=).
+   - *Relocatable Cross-Node Migration*: Resuming a serialized frame on a remote
+     hot-KV node requires exact =(codeDigest, schemaVer, kvDigest, ssmDigest)=
+     equality and =pkt.epoch >= target.minEpoch= (=Thm 6=).
+2. *Atomic Weak-Memory Lowering & Dual-Epoch QSBR (=C6=, CBMC =--mm pso= + =dual-epoch-qsbr=)*:
+   - *64-bit C11 / 60-bit Unboxed Gambit Fixnum Atomic Residency Word*:
+     Retires the legacy 32-bit / 16-bit-epoch word (=MoeStrataLookaheadSafety.lean=
+     Thm 6), whose silent wrap at =65535 -> 0= causes ABA generation collisions
+     (caught by CBMC =MUTANT_UINT16_EPOCH_WRAP_ABA=). C11 substrate pools pack
+     =tier:2 | pins:14 | epoch:48= in =uint64_t=; 64-bit Gambit Scheme
+     =atomic-fxbox= tables (=server/moe-strata-cache.ss=) pack
+     =tier:2 | pins:14 | epoch:44= (60 bits total, zero fixnum boxing inside
+     61-bit signed fixnums, =1.75 x 10^13= monotonic epochs, proved in
+     =EscapeVelocityComposition.lean= Thm 8; aligned at bit 16 with
+     =ContinuationEpochHeaderSafety.lean= Thm 1 and extended to tri-domain QSBR
+     with parked continuations in =continuation-epoch-reclamation=).
+   - *Strict Dual-Quiescent Reclamation (=cpuSafeEpoch > retireEp AND gpuFenceEpoch > retireEp=)*:
+     Reclaiming a retired KV/SSM/PLE slot requires *strict inequality* (=>=)
+     against *both* the Gambit-Multicore CPU safepoint *and* the GPU command-buffer
+     fence (=MTLSharedEvent= / CUDA stream op). Off-by-one (=>==) reclaims active
+     readers entering during the retirement epoch (caught by Quint =M3=);
+     omitting release fences on slot publish or GPU completion causes torn reads
+     under PSO/ARM64 weak memory (caught by CBMC =MUTANT_RELAXED_DESC_PUBLISH=
+     & =MUTANT_RELAXED_GPU_FENCE_SIGNAL=).
+
+*** 3.7 Bi-Temporal Truth Maintenance, Incremental Lattice ASCENT & Saga Contracts (C7 & C8 Hardened)
+
+Scaling the paused =runtime/temporal-causality/store.ss= into a full reactive
+control plane unified with =compiler/c4-graph-kv/ascent-live.ss= and the
+top-level Yuanxu =Reasoning= domain (=reasoning/ascent-think/= — decoupled from
+=server/= with dependency-inverted SRFI-226 effects) obeys four mechanically
+verified laws (=C7= + =C8=):
+  - *Domain Separation*: =Reasoning= owns pure declarative neuro-symbolic
+    subdomains (=ascent-think=, future =choice-prefix= / =symbolic-dfa=);
+    =Runtime.temporal-causality= owns the bi-temporal =(vt, kt)= event ledger
+    and Saga immutable floor; =Server= remains a pure HTTP/SSE/continuous-batching
+    adapter importing =Reasoning= strictly as a consumer.
+
+1. *Dual-Clock Audit Immutability (=C7= Thm 1)*: Appending retroactive facts or
+   retractions with =knownAt > kt_audit= leaves historical =(vt, kt_audit)=
+   snapshots bit-identical; single-clock (=vt=-only) stores are formally refuted
+   by late-arriving retractions (=true != false= at =vt=2= between =kt=5, 10=).
+2. *DRed Over-Delete + Kleene Re-Derivation (=C7= Thms 2--4)*: Naive support
+   reference counting is formally refuted on a 3-node self-supporting cycle
+   (=0 -> 1 -> 2 -> 0=, all nodes retain =support == 1= after seed retraction).
+   ASCENT incremental maintenance *MUST* use DRed over-deletion + monotone
+   re-derivation, proved pointwise identical (=dredMaintain == batch lfp=) over
+   all finite cyclic graphs of arbitrary universe size =U=.
+3. *Stratified Lattice & CALM Early-Wake Law (=C7= Thms 5--6)*: Join-semilattice
+   rules (=DemandLat=, =ReceiptLat=) satisfy ACI (order-independent Actor-Fanout
+   merging); unstratified negation oscillates forever. Early continuation wakeup
+   before slow tools arrive is sound *iff* the query is monotone with distinct
+   issuer deduplication (e.g. =2-of-3= quorum; duplicate replay =[0,0]= is
+   refuted). Any non-monotone / stratified-negation closure (=pic_eligible=,
+   =not(invalidated)=, Plane B early =</think>=) *MUST* wait for
+   =frontierClosed = true=.
+4. *Surgical Rewind =p_min=, Livelock Ranking & Indistinguishable Timeouts (=C8=)*:
+   Retracting fact =f= marks *only* branches inside =cone(f)= (independent
+   siblings remain untouched), rewinds to exact earliest dependency =p_min=
+   (dropping all downstream causal KV under =Audit0ULP=), *never* crosses
+   =sseFlushed[b]= (escalates to =UNRESOLVED= instead), bounds rewinds by
+   ranking function =maxRewinds - bRewinds >= 0= (proving termination), and
+   escalates timed-out external writes lacking a provider idempotency key to
+   =UNRESOLVED= (forbidding blind retry double-writes).
+
+*** 3.8 Cross-Layer Seam Composition, LeanPoo C3/C4 Reuse & Verified Gain Envelopes (C9)
+
+Individual layer contracts (=C1..C8=) are necessary but insufficient; seven
+cross-layer seams and seven algebraic gain/ROI crossover envelopes are
+mechanically verified (=EscapeVelocityComposition.lean=,
+=ArchitecturalGainBounds.lean=, =escape_velocity_seams.qnt=, plus 49-witness
+SysML v2 split across =escape-velocity-formal-contracts.sysml= and
+=escape-velocity-formal-challenges.sysml=):
+
+1. *Upstream =lean-poo= C3/C4 Reuse & BPE Boundary (=C9= Thm 7)*: C3/C4
+   linearization, suffix sharing, cache coherence, and acyclic =C4.Ranked=
+   descendant invalidation (=mem_invalidated_iff_descendant=) are *not*
+   re-proved here; they come directly from =lean-poo= (=LeanPoo.C4.*=, 32 files,
+   292 theorems, =0 sorry=), bridged by =C4ContextPrefix.lean=. Because greedy
+   BPE can merge across node boundaries (=[97] <+: [97,98]= yet =[0]= is not a
+   prefix of =[2]=), C4 regions *MUST* use per-region delimited tokenization
+   to preserve token-level KV prefix reuse. Cyclic ASCENT Datalog rules leave
+   =C4.Ranked= and require DRed (=C7= Thms 2--4).
+2. *Dispatcher Mode Coupling (=C4 x C2=)*: =Audit0ULP= jump-forward requests
+   *MUST* bind =Audit0ULP= =LEFT_FOLD= =C4-Tile= kernels (pairing a valid
+   =FastCommodity= Split-K kernel passes local checks yet diverges =0 != 1=).
+3. *Forced-Decode Sub-Wave Chunking (=C2 x C1=)*: Forced spans (=A = L=) win
+   DRAM unconditionally for every =L >= 2= (=bS > 0=), saving at least
+   =(L - 1) * bS= bytes even at zero expert overlap, *but MUST* be chunked to
+   =L_c <= floor(PREFETCH_Q_CAP / coldPerTok)= so cold PLE bursts stay bounded.
+4. *Dual-Epoch QSBR Pool Headroom & 14-Bit Pin Cap (=C1 x C6=)*: With =D=
+   in-flight GPU waves awaiting strict =>= dual-epoch reclaim, physical pool
+   capacity *MUST* satisfy =poolSlots >= (D + 1) * waveSlots= (avoiding
+   single-wave allocation deadlock / forced UAF) and =maxConcurrentPins <= 16383=
+   (=2^14 - 1= prevents silent wrap in =tier:2|pins:14|epoch:48=).
+5. *Unified Immutable Rewind Floor (=C5 x C8=)*: Rewind cut *MUST* satisfy
+   =p_min >= max(sseFlushed, maxCommittedToolPos)= so external tool writes
+   buffered inside =<think>= prior to any SSE flush are never replayed.
+6. *Opaque Frame Frontier & Cone (=C7 x C5=)*: Frames carrying
+   =hasOpaqueIndirectCall = true= (=desc.isTop = true=) *MUST NOT* close
+   non-monotone negation on tracked facts alone and conservatively join every
+   retraction =cone(f)=.
+7. *QSA Straddling-Block Demotion (=C3 x C8=)*: Rewinding to =p_min= retains
+   full 4-token compressed blocks *iff* =blockId < p_min / 4= (dropping the
+   straddling block when =p_min % 4 != 0=) and demotes =p_min % 4 <= 3=
+   surviving tokens to the uncompressed tail.
+8. *Adaptive Gain / ROI Crossovers & Metric Separation (Red-Line C)*:
+   - *QSA dense bypass*: enable QSA *iff* =N > budget + c_idx= (=512x= raw scan
+     cut at 1M; strictly slower than dense for =N <= 2048=).
+   - *DRed -> batch fallback*: run incremental DRed *iff* =2*|A| + c_track < |E|=;
+     switch to fresh batch =lfp= on high-churn retractions (=2*|A| >= |E|=).
+   - *=C4-Tile= pipeline & SRAM cliff*: =S=2= double-buffering saves exact
+     =(K-1)*min(t_L, t_M)= (strictly =< 2x=; =< 5%= when extreme memory-bound),
+     while XOR swizzle keeps =2 x 8192 = 16384 B <= 16 KiB= (2 resident TGs in
+     32 KiB vs 1 TG for padded =18432 B=).
+   - *Dual metric honesty*: =T_total = T_bw + T_amx + T_ipc + T_sync + T_redundant=
+     strictly isolates =raw_emitted_tok_s= (first 4 terms) from
+     =effective_task_tok_s= (all 5 terms); zero-IPC cannot beat =H0= on raw
+     decode when =T_bw_K >= T_raw_H0=. Real hardware parameters (=alpha, rho,
+     GB/s, c_idx=) remain empirical gates measured via =sdk/python/chat_bench.py=.
+
+*** 3.9 Calibrated Actor-Native Inference Protocols & Tri-State QSBR Lease (Six Iron Laws)
+
+Mechanized in =dev/sysml/compiler/structural-context/actor-native-inference-protocols.sysml=
+(=package KontinuumActorNativeInferenceProtocols=, 7 requirements =REQ-ANIP-1..7=,
+16 executable witnesses, =Audit() = true=), =dev/proofs/lean/InvertedWatchIndexSafety.lean=,
+and the 30-module engine bridge verified via =just verify-gambit-actor-handoff=
+(=GAMBIT_ACTOR_HANDOFF_30_OK=, reusing upstream =gambit-smp= + =gerbil-smp= =:std/sync/concurrent=
+without modifying upstream sources).
+
+Each law directly attacks specific terms of the 5-term latency law
+(=T_total = T_bw + T_amx + T_ipc + T_sync + T_redundant=) while respecting
+the physical ceiling that no actor protocol reduces single-token DRAM reads
+(=T_bw=) below active weight bytes divided by memory bandwidth:
+
+1. *=REQ-ANIP-1= (Law 1 — Batched Async Micro-Streaming, attacks =T_sync= + =T_amx=)*:
+   Control-plane token steps MUST use fire-and-forget batched lock-free queues
+   (=LFQueue= / =TwoQueueReceiptMerge=) and work-stealing CPU pools (=WSDeque=)
+   with zero-sleep wakeups (=ActorFanoutZeroSleepWakeup=); synchronous per-token
+   =actor-call= round trips are forbidden. Target host scheduling overhead:
+   =<= 100 us/step=.
+2. *=REQ-ANIP-2= (Law 2 — Decentralized Binary Actor Mesh, attacks =T_ipc=)*:
+   Inter-node traffic MUST travel as binary framed =:std/actor= envelopes over
+   =:std/ensemble/network= (DID + UCAN + mTLS) with zero JSON/HTTP hops,
+   decentralized wait-free prefix affinity tables (=ConcurrentTable=), and
+   strict control/data plane separation (=PortableCheckpointDescriptor= <= 4 KiB
+   vs =Delta-KV= block stream).
+3. *=REQ-ANIP-3= (Law 3 — Streaming First-Winner Kill & CALM Quorum, attacks =T_redundant=)*:
+   Distributed speculative tree races arbitrate via monotonic coordinator epoch
+   single-winner CAS and broadcast immediate loser =CANCEL= (=<= 1= token lag,
+   zero leaked COW slabs). CALM =k-of-n= early wakeup is permitted strictly on
+   monotone stages; non-monotone / stratified-negation barriers MUST wait for
+   quorum closure.
+4. *=REQ-ANIP-4= (Law 4 — Partitioned Inverted Fact-Watch Mesh, attacks =T_sync= + =T_ipc=)*:
+   Fact retraction wakeups MUST use an =O(|lost| + |cone(lost)| + |opaque|)=
+   wait-free inverted =ConcurrentTable= watch index (=runtime/concurrency/continuation-watch-index.ss=)
+   with single-winner CAS push mailbox delivery (=thread-send= / =DirectReplyPeer=,
+   aligned with =CowWatchCancellation=), zero wakeup messages to immune sibling
+   actors, =O(1)= lock-free per-shard minimum pinned epoch tracking, and
+   partitioned remote topic routing (blind cluster-wide retraction broadcasts
+   are forbidden).
+5. *=REQ-ANIP-5= (Law 5 — Expert-Affinity Cluster Routing, attacks =T_bw=)*:
+   Sparse MoE decode workers advertise compact hot-expert residency bitmaps;
+   routers cluster co-routing requests onto shared nodes to shrink unique active
+   experts =U= below the =C1= DRAM break-even threshold.
+6. *=REQ-ANIP-6= (Law 6 — 4D Credit Backpressure & Failure Recovery, attacks =T_sync= tail)*:
+   Dispatch MUST debit conserved 4D =Stock = (hostMB, deviceMB, batchSlots, kvPages)=
+   before execution, offload excess waiters to =COLD-HIBERNATED= under overload,
+   forbid =thread-sleep!= in wake paths, and execute =TimeoutHomeTakeover= /
+   =TimerParkTransfer= on peer disconnect.
+7. *=REQ-ANIP-7= (Tri-State QSBR Lease Anti-Starvation Invariant, preserves =C1 x C6=)*:
+   Separate /epoch pinning/ from /demand watching/. Only short-lived micro-quantum
+   or layer-slice =HOT-ACTIVE= / =WARM-PINNED= actors hold a 44-bit QSBR =epoch=
+   pin; long-wait =WATCH-ONLY= / =COLD-HIBERNATED= actors (= > 10 ms=, e.g., tool
+   calls or remote waits) MUST call =registry-detach-epoch-pin!= to release MoE
+   slab reclamation immediately while retaining their inverted demand watch, and
+   re-attach a fresh epoch via =registry-reattach-epoch-pin!= on wakeup so sleeping
+   actors never stall =min_parked_epoch= or violate =poolSlots >= (D+1)*uWave=.
+
+*Rollout Waves (=D1 -> D5=)*:
+- *Wave D1*: =ConcurrentTable= inverted watch index, =O(1)= shard epoch tracker,
+  tri-state QSBR lease (=detach/reattach=), single-winner CAS zero-hop mailbox
+  push wakeups, and =O(|cone|+|opaque|)= =registry-invalidate-facts-fast!= on HTTP
+  =/v1/facts=.
+- *Wave D2*: =LFQueue= batched async micro-streaming + =WSDeque= CPU overlap pool.
+- *Wave D3*: Partitioned remote =fact-retract= topic directory, =with-actor-context=
+  propagation of =(reg, epoch, kt, demand)=, wait-free affinity map + hot-expert
+  bitmap, and =portable-checkpoint-actor.ss= demand + =kt= migration.
+- *Wave D4*: Streaming =dispatch-distributed-tree-race!= (=<= 1= token =CANCEL=) +
+  CALM =k-of-n= early wakeup.
+- *Wave D5*: P/D =PrefillActor -> DecodeActor= =Delta-KV= handoff + 4D =Stock=
+  credit backpressure + =TimeoutHomeTakeover= recovery.
+
+*** 3.10 Zero-Copy Off-Heap Actor Transport Fabric & Session Security (Binding Reference -> ADR-0075)
+
+The live transport implementation fulfilling =REQ-ANIP-2= and =REQ-ANIP-6= across
+the flagship matrix (=Qwen4-35B-A3B=, =Gemma-4-26B-A4B-it=, =Gemma-4-31B-it=) is
+governed by
+[[file:adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]]
+and mechanized in
+[[file:../sysml/compiler/structural-context/actor-offheap-fabric-protocols.sysml][actor-offheap-fabric-protocols.sysml]]
+(=REQ-AOFP-1..10=, 26 witnesses) and
+[[file:../sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml][actor-branch-steal-and-prefix-protocols.sysml]]
+(=REQ-AOFP-11..16=, 30 witnesses; combined *56 executable witnesses*, both
+=Audit() = true=):
+- *Control plane*: 3-way disjoint 2-bit wire header + Bit-30 zero-serde Fast-RPC
+  opcodes =1..15= (=fast-rpc-codec.ss=, =engine-fast-lanes.ss=; *404.9K med /
+  437.3K peak fps*, =7.4x= wire shrink vs =:std/actor/serde=).
+- *Tier 0 (Same-Host)*: 4096B-aligned =MAP_SHARED= POSIX SHM ring v2 with 4-lane
+  hardware =CRC32C-64= =Audit0ULP= (legacy =FNV-1a= removed), unified *4-domain
+  QSBR* (CPU + Metal =gpu_fence_epoch= + =min_parked_epoch= + =shmPins == 0=),
+  batched opcode =10= (*158.6 med / 170.8 peak GB/s*, =7,292 B= / =64 MiB= =
+  =9,203x= cut), and lock-free dynamic atomic work-stealing batch pool (=H13a=,
+  *28.64 med / 29.43 peak GB/s* idle [=85.92 GB/s= 3-pass], *18.69 med / 20.14
+  peak GB/s* under 6-thread live CPU burn with =min 7.78 > w=1 6.06= eliminating
+  static straggler inversion, plus =pressure >= 80%= serial clamp).
+- *Prefix Deduplication & Routing (=H14a/H14b=)*: bi-temporal Causal Merkle
+  KV-Prefix SHA-256 DAG (=merkle_kv_chain.c=, =merkle-kv-prefix.ss=, zone-isolated
+  BPE, =< 512=-token skip gate, opcode =12= =MERKLE_KV_PROBE=; *118.2 us* 256-blk
+  chain, *456.9 us* 1-RTT *48 B* full-hit = *=1,398,101x= wire cut*; 3-node
+  two-phase root-first short-circuit routing in *760.1 us / 2 RTTs / 96 B*
+  [=4.88x= speedup, =26.75x= less wire] with automatic retraction failover).
+- *Cross-Process Branch Stealing (=H15=)*: wait-free 64-bit atomic lease CAS
+  (=branch_steal_ops.c=, =[state:3|dirty:1|gen:16|epoch:44]=, *1.97M med / 2.16M
+  peak ops/s*, exact single-winner exclusion), Bit-30 opcode =13= (=STEAL_BRANCH=,
+  fixed *96 B* envelope, *769.9 us* 1-RTT mTLS, =699,051x= wire cut), immediate
+  =WATCH-ONLY= local QSBR pin detachment, permanent late-result rejection after
+  lease expiry or =CANCEL_FENCE=, and composed =H14b= suffix planning.
+- *Single-Flight Continuation Forest (=H17=)*: cross-tenant deterministic
+  =<think>= coalescing (=single-flight-forest.ss=, 82B SHA-256 key, =C4 x C2=
+  mode isolation, opcode =14= 64B =FLIGHT_JOIN=; *25/25 exact =1= exec*,
+  *=64x= compute cut / =9.71x--11.02x= wall speedup @ =N=64=*, *683.7 ns*
+  wait-free memo, *368.1 us* remote mTLS hit, abort wake-all, bi-temporal poison).
+- *Pluggable Kernel-Bypass Transport ABI (=H16a=)*: =kont_oh_transport_ops_t=
+  5-tier selector (=SHM > RDMA_TB5 > IO_URING_KTLS > POSIX_TCP_AEAD > MTLS_BIT31=,
+  mandatory single-image provenance, boot-time KAT, AEAD, and =64 KiB= bypass gate).
+- *Algebraic Speculative Memo-Trees (=H19=)*: bounded flat C11 4-gram anchor
+  index (=spec_memo_tree.c=, =spec-memo-tree.ss=, zero hot-path =malloc=,
+  =W <= 63=, =C1= MoE DRAM thrash clamp =W <= 4=, exact =0-ULP= greedy parity,
+  bi-temporal retraction, Bit-30 opcode =15= =DRAFT_GRAFT= =32..284 B=; *92.57 ns*
+  local med [=680.53 M tok/s=, =5/5 gc=0=], 8T *2.35M grafts/s* [=147.97 M tok/s=,
+  =5/5 gc=0=], live mTLS *365.24 us* / *5.80 us/draft-tok*).
+- *Dual-Custody Attention-Sink Delta KV Paging (=H20a=)*: exact page
+  conservation =sink + middle_fp16 + middle_quant + tail == total= with exact
+  FP16 sinks + sliding tail, mandatory =middle_quant == 0= under =Audit0ULP=,
+  and =FastCommodity= middle quantization (*3.64x* at =128K= [=29.10 GB/s= eff.],
+  *3.95x* at =1M= [=31.61 GB/s= eff.] over =8.0 GB/s= =H8= link).
+- *Tier 1 (Cross-Host Bulk =>= 16 KiB=)*: direct C11 pthread TCP + OpenSSL 3
+  =AES-256-GCM= lanes (*0 B* Gambit GC heap; *6.0--6.4 med / 8.0 peak GB/s*
+  encrypted, *9.2 med / 10.1 peak GB/s* raw, =96/96 gc=0=), isolated single-image
+  =RTLD_NOW | RTLD_LOCAL= loader (=RTLD_DEFAULT= forbidden, =dladdr.dli_fbase=
+  homogeneity, NIST SP 800-38D TC14 KAT), POSIX =EINTR=-safe =connect_all=, and
+  1-RTT Lane-0 opcode =11= RFC 5869 =HKDF-SHA256= negotiation (*1.2 ms* rekey).
+- *Tier 2 (Small =< 16 KiB= / Fallback)*: pooled striped Bit-31 mTLS (strictly
+  no plaintext downgrade when =requireAead == true=).
+- *Cluster Closeout (=H22=)*: sealed in =cluster-request-cascade.ss= (`H17 -> H19 -> H14b/H20a -> H15`, zero new wire opcode; deferred multi-Mac plugins parked cleanly).
+
+*** 3.11 Apple Silicon Single-Host Concurrency & Platform Header Layer (Binding Reference -> ADR-0076)
+
+Active concurrency execution prioritizes single-host macOS Apple M-series ceilings
+under [[file:adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]]
+and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml][single-host-silicon-concurrency-protocols.sysml]]
+(=REQ-SHSC-1..12=, 44 witnesses, =Audit() = true=; combined *100 witnesses*, *120/120* Lean 4, *83/83* CBMC mutants):
+- *Platform Header Layer (=csrc/include/platform/=)*: =platform.h= dispatches
+  =apple_silicon.h= (`128 B` cacheline, `16 KiB` VM page, ARM64 =isb= pause, Mach QoS)
+  vs =posix_generic.h= (`64 B` cacheline, `4 KiB` page) with zero build-file churn.
+- *Wait-Free Seqlock & 128B Isolation (=M1 / H19b=)*: Boehm C11 optimistic seqlock
+  (zero read-path writes, 100% =_Atomic= relaxed) + 16 x `128 B` thread-local
+  stripes (=spec_memo_tree.c=) + `128 B` =kont_bs_slot_t= padding (=branch_steal_ops.c=),
+  lifting M2 Pro scaling from R12 =2.35M/s= (`0.22x`) to *=53.83M med / 56.81M peak
+  grafts/s (=3.58B tok/s=, 5.77x--6.04x linear, gc=0) @ t=6=* (*=22.9x--24.2x=*)
+  and *=36.26M med / 40.69M peak @ t=8=* (*=15.4x--17.3x=*).
+- *Asymmetric P/E-Core & L2-Cluster QoS (=M3a=)*: =silicon_concurrency.c= pins sync
+  hot lanes (=HOT_P_CORE=, =QOS_CLASS_USER_INTERACTIVE=, =<= 4= single-L2 for small
+  waves, wired into =shm_batch_ops.c=) and isolates async Ascent/TMS/=F_RDADVISE= to
+  E-cores (=BG_E_CORE=, =<= 4=, =QOS_CLASS_BACKGROUND=); live M2 Pro ratio *3.59 ms*
+  P-core vs *6.51 ms* E-core (*=1.82x= med / =2.39x= peak*).
+- *Proof-Carrying =Byte-DFA x H19= Compaction (=M2 / H21=)*: single-wave =W <= 63=
+  fusion of contiguous =|legal|==1= forced tokens + =H19= grafts (*65.59 ns/wave*
+  zero-box =h21-compact-into!=, =gc=0=, zero forced rejection, =0.0000%= =Audit0ULP= decay).
+- *Zero-Box =M6a=, Batched Seqlock =M9a=, Dual-L2 Spin-Barrier =M4= & `16 KiB` =M5a=*:
+  =spec-memo-graft-into!= eliminates =##values= boxing (*54.98M med / 59.79M peak*
+  @ =t=8=, =5/5 gc=0=); =spec-memo-graft-batch!= (=B=64=) hits *=165.23M med /
+  197.43M peak grafts/s (=10.41B--12.44B draft-tok/s=, 5.07 ns/item, gc=0)=*;
+  dual-L2 local-first stealing + P-core QoS drives `64 MiB` `fill+2xCRC32C-64`
+  to *=36.65 med / 39.25 peak GB/s (=110--117.8 GB/s= 3-pass = 79.1% M2 ceiling!)=*.
+- *`16 KiB` Wait-Free SPSC Worker Ring (=M7=), `16 KiB` Unified Allocator (=M5b=) & Live 3-Engine Triple-Overlap (=M8=)*:
+  =spsc_worker_ring.c= packs `12x128B` cmd + `12x128B` ack slots inside ONE `16 KiB`
+  VM page (`3,072 B <= 16,384 B`, zero false sharing, ARM64 =isb= Dekker wakes),
+  cutting `w=4` dispatch+join from `20.19 us` (=fanout-pool= mutex) to *=0.50 us med /
+  0.14 us peak (=50.93x--129.13x=, 99.94%--100% zero-syscall, 25/25 gc=0)=*, scaling
+  1-FFI SplitMix64 hashing (`3.25x--3.84x` @ `w=4`, `4.70x` peak @ `w=8`) and 256-anchor
+  =M9a= batch grafting (`3.17 us med / 2.77 us peak = 5.54B draft-tok/s` @ `w=4`);
+  =triple-overlap-scheduler.ss= concurrently overlaps GPU/Lane-0 + 4-P-core SPSC +
+  E-core =QOS_BACKGROUND= for *=2.16x= med (`2.15x--2.29x`)* live wall-time speedup.
+- *Silicon Dynamic Sub-Wake (=M10=), Live =fanout-prep= SPSC (=M7b=) & =16 KiB= Double-Buffer (=M11=)*:
+  per-worker =worker_seq[12]= + 3-regime =kont_m10_select_active_workers= (`1/4/8`)
+  keeps 256-anchor grafting inside ONE 4-P-core L2 cluster (*2.92 us med / 2.80 us peak =
+  5.26B--5.48B draft-tok/s*, *=6.07x--20.68x=* faster than forced `w=8`, `gc=0`); fused
+  1-FFI =H19 x H21= 256-req compaction hits *3.69 us med / 3.55 us peak (=4.35B/s=, gc=0)*;
+  live =fanout-spsc-hash-prefix-packed!= beats mutex =fanout-pool= *=2.00x / 1.81x=* med
+  (*203.2M peak blocks/s*, `exact=#t`); persistent P/E + `16 KiB` double-buffered
+  =M11= staging sustains *2.15x med / 2.31x peak* with `0` per-wave spawns.
+
+** 4. Execution Plan & Anti-Cheat Verification Gates
+
+Every phase enforces =CSRC_GE_800L == 0=, =SERVER_GE_800L == 0=,
+=HANDWRITTEN_METAL_SHADERS == 0=, =ZERO_GETENV_OK=, =SHUTDOWN_OK 0/0/0=, and
+mechanized Lean 4 + Quint + Apalache gates:
+
+1. *Phase 0 — Clean Single-Source & Test Gate Restoration*:
+   - Migrate =shaders_ptq1_s20_pretrans.h= into pure =c/tree= CST
+     (=kernel/tile-pipeline/ptq1-s20-pretrans-ast.ss=), physically delete the
+     hand-written header, and restore *43/43* server unit green.
+   - Physically remove obsolete small-model real-weight test presets/recipes
+     so =Qwen/Qwen4-35B-A3B= is the sole real-model verification target.
+2. *Phase 1 — Plane A (Active Byte-DFA Jump-Forward) + Plane C (Symbolic Ascent/DFA Draft)*:
+   - Implement zero-GPU token-singleton (=|legal| == 1=) DFA forced-span
+     emission + batched =B=L= AMX KV/SSM sync (left-fold reduction under
+     =Audit0ULP=) in =server/continuation-vm.ss= & =server/scheduler-core.ss=.
+   - Wire Tier-1.5 =SymbolicAscentDfaDraft= in =server/draft-provider.ss=.
+3. *Phase 2 — Plane B (In-Flight Ascent Lane-B Co-Processor & SRFI-226 =<think>= Compression)*:
+   - Promote =ascent-live.ss= + =fact-store.ss= + =ContinuationChoiceElimination=
+     into a live Lane-B Actor emitting ='ascent-subgoal-solved= and
+     ='ascent-contradiction= SRFI-226 effects.
+4. *Phase 3 — =Qwen/Qwen4-35B-A3B= Full M2 Pro Substrate & 100--200+ tok/s Validation*:
+   - Land the 4 surgical =qwen4_moe= deltas + wide zero-SRAM =B=1= MoE GEMV
+     (=KontFastQ40= / =MXFP4= / =PTQ1_0=).
+   - Run the 3-workload anti-cheat M2 Pro matrix (Cold Prose, Code/JSON
+     Structured, Multi-Step Ascent Reasoning), reporting raw emitted tok/s,
+     effective task-tok/s, accuracy parity, peak RSS =<= 28 GiB=, and
+     =SHUTDOWN_OK 0/0/0=.
+5. *Phase 4 — Plane D (Dual-Custody Selective Escalation & Optional ANE Draft Offload)*:
+   - Enable entropy/margin + Ascent/DFA gated fast-lane escalation under
+     =CognitiveFast= (strictly forbidden under =Audit0ULP=), plus optional
+     Apple Neural Engine (=15.8 TOPS=) offload for zero-bubble parallel drafting.
+
+** Requirements & Scenarios
+
+*** Requirement: Bounded Hot-RAM PLE Residency & Neuro-Symbolic Escape Velocity
+:PROPERTIES:
+:ID: kont-adr-0073-req-1
+:END:
+
+The runtime SHALL bound hot-RAM PLE residency and preserve 0-ULP Audit0ULP custody across Byte-DFA jump-forward and Ascent co-execution.
+
+**** Scenario: Byte-DFA Forced Span Parity
+- WHEN Byte-DFA emits a deterministic singleton span
+- THEN Audit0ULP verification SHALL match target greedy logits bit-for-bit.
+
+** Verification & Evidence Links
+
+- SysML: [[file:../../dev/sysml/compiler/structural-context/escape-velocity-formal-contracts.sysml][escape-velocity-formal-contracts.sysml]]
+- Lean 4: [[file:../../dev/proofs/lean/EscapeVelocityComposition.lean][EscapeVelocityComposition.lean]]

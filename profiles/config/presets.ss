@@ -1,0 +1,184 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: Profiles.Config
+;;; Feature:   WorkloadPresets
+;;;
+;;; Composable POO Workload Presets (`WorkloadPresetBase.`,
+;;; `InteractiveLowLatencyPreset.`, `DeepReasoningVerifiedPreset.`,
+;;; `DenseHighThroughputPreset.`, `HostSymbioticQuietPreset.`, and
+;;; `DefaultWorkloadPresetCatalog.`).
+;;;
+;;; Operators and agents express high-level scientific intent via native Gerbil
+;;; POO inheritance (`(.def (MyPreset. @ [InteractiveLowLatencyPreset.]) ...)`)
+;;; and project any preset cleanly into an atomic multi-domain bundle spanning
+;;; `models`, `serving`, `concurrency`, and `headroom`.
+;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
+
+(import :std/encoding/json
+        (only-in :clan/poo/object .def .o .@ .ref .slot? .all-slots object?))
+
+(export
+  WorkloadPresetBase.
+  InteractiveLowLatencyPreset.
+  DeepReasoningVerifiedPreset.
+  DenseHighThroughputPreset.
+  HostSymbioticQuietPreset.
+  DefaultWorkloadPresetCatalog.
+  list-workload-presets
+  resolve-workload-preset
+  workload-preset->summary-hash
+  workload-preset->bundle-json)
+
+;; Open POO base prototype for scientific serving workload intent presets.
+(.def (WorkloadPresetBase. @ [])
+  preset-id:         'workload-preset-base
+  title:             "Workload Preset Base"
+  description:       "Base composable POO workload preset"
+  models-patch:      #f
+  serving-patch:     #f
+  concurrency-patch: #f
+  headroom-patch:    #f)
+
+;; 1. Low-latency interactive serving on sparse MoE with disabled thinking overhead.
+(.def (InteractiveLowLatencyPreset. @ [WorkloadPresetBase.])
+  preset-id:   'interactive-low-latency
+  title:       "Interactive Low-Latency MoE"
+  description: "Sparse MoE fast response with tight 800us VSync slice and disabled thinking budget"
+  models-patch:
+    (hash ("default-model-id"    "qwen4-35b-a3b-moe")
+          ("active-profile-ids"  '("qwen4-35b-a3b-moe"))
+          ("fallback-profile-id" "qwen4-35b-a3b-moe")
+          ("routing-policy"      "profile-match"))
+  serving-patch:
+    (hash ("slice-us"            800)
+          ("max-tree-width"      4)
+          ("host-share-pct"   75)
+          ("vsync-yield-us"      200)
+          ("enable-thinking"     #f)
+          ("thinking-max-tokens" 0)
+          ("answer-max-tokens"   128))
+  concurrency-patch:
+    (hash ("kv-slice-slabs"          192)
+          ("cont-vm-quanta-per-tick" 1)))
+
+;; 2. Deep verified reasoning with expanded thinking budget and DFA fact projection.
+(.def (DeepReasoningVerifiedPreset. @ [WorkloadPresetBase.])
+  preset-id:   'deep-reasoning-verified
+  title:       "Deep Reasoning Verified"
+  description: "Certified DFA-constrained thinking budget (1024 think / 256 answer) on sparse MoE"
+  models-patch:
+    (hash ("default-model-id"    "qwen4-35b-a3b-moe")
+          ("active-profile-ids"  '("qwen4-35b-a3b-moe"))
+          ("fallback-profile-id" "qwen4-35b-a3b-moe")
+          ("routing-policy"      "profile-match"))
+  serving-patch:
+    (hash ("slice-us"             1200)
+          ("max-tree-width"       8)
+          ("host-share-pct"    80)
+          ("vsync-yield-us"       200)
+          ("enable-thinking"      #t)
+          ("thinking-max-tokens"  1024)
+          ("answer-max-tokens"    256)
+          ("fact-projection-mode" "dfa-constrained"))
+  concurrency-patch:
+    (hash ("kv-slice-slabs"          256)
+          ("cont-vm-quanta-per-tick" 2)))
+
+;; 3. Dense high-throughput serving calibrated within the 120Hz VSync dense envelope.
+(.def (DenseHighThroughputPreset. @ [WorkloadPresetBase.])
+  preset-id:   'dense-high-throughput
+  title:       "Dense High-Throughput"
+  description: "Dense 31B model calibrated strictly inside the dense VSync slice*tree compute envelope"
+  models-patch:
+    (hash ("default-model-id"    "gemma4-31b-dense")
+          ("active-profile-ids"  '("gemma4-31b-dense"))
+          ("fallback-profile-id" "gemma4-31b-dense")
+          ("routing-policy"      "profile-match"))
+  serving-patch:
+    (hash ("slice-us"            900)
+          ("max-tree-width"      4)
+          ("host-share-pct"   85)
+          ("vsync-yield-us"      250)
+          ("enable-thinking"     #f)
+          ("thinking-max-tokens" 0)
+          ("answer-max-tokens"   192))
+  concurrency-patch:
+    (hash ("kv-slice-slabs"          256)
+          ("cont-vm-quanta-per-tick" 1)))
+
+;; 4. Ultra-quiet host-symbiotic coexistence preserving desktop 120Hz frame smoothness.
+(.def (HostSymbioticQuietPreset. @ [WorkloadPresetBase.])
+  preset-id:   'host-symbiotic-quiet
+  title:       "Host-Symbiotic Quiet Desktop"
+  description: "Low-impact background serving with 600us slice, 45% bandwidth cap, and 600us VSync yield"
+  models-patch:
+    (hash ("default-model-id"    "qwen4-35b-a3b-moe")
+          ("active-profile-ids"  '("qwen4-35b-a3b-moe"))
+          ("fallback-profile-id" "qwen4-35b-a3b-moe")
+          ("routing-policy"      "profile-match"))
+  serving-patch:
+    (hash ("slice-us"            600)
+          ("max-tree-width"      4)
+          ("host-share-pct"   45)
+          ("vsync-yield-us"      600)
+          ("enable-thinking"     #t)
+          ("thinking-max-tokens" 256)
+          ("answer-max-tokens"   128))
+  concurrency-patch:
+    (hash ("kv-slice-slabs"          128)
+          ("cont-vm-quanta-per-tick" 1)))
+
+;; Extensible POO preset catalog (users inherit to add custom domain presets!).
+(.def (DefaultWorkloadPresetCatalog. @ [])
+  interactive-low-latency: InteractiveLowLatencyPreset.
+  deep-reasoning-verified: DeepReasoningVerifiedPreset.
+  dense-high-throughput:   DenseHighThroughputPreset.
+  host-symbiotic-quiet:    HostSymbioticQuietPreset.)
+
+(def (list-workload-presets (catalog DefaultWorkloadPresetCatalog.))
+  (if (object? catalog) (.all-slots catalog) '()))
+
+(def (resolve-workload-preset preset-id (catalog DefaultWorkloadPresetCatalog.))
+  (let ((sym (cond
+              ((symbol? preset-id) preset-id)
+              ((string? preset-id) (string->symbol preset-id))
+              (else #f))))
+    (if (and sym (object? catalog) (.slot? catalog sym))
+      (.ref catalog sym)
+      #f)))
+
+(def (%preset-domains-hash preset)
+  (let ((dm (make-hash-table)))
+    (let ((mp (and (.slot? preset 'models-patch) (.@ preset models-patch)))
+          (sp (and (.slot? preset 'serving-patch) (.@ preset serving-patch)))
+          (cp (and (.slot? preset 'concurrency-patch) (.@ preset concurrency-patch)))
+          (hp (and (.slot? preset 'headroom-patch) (.@ preset headroom-patch))))
+      (when (hash-table? mp) (hash-put! dm "models" mp))
+      (when (hash-table? sp) (hash-put! dm "serving" sp))
+      (when (hash-table? cp) (hash-put! dm "concurrency" cp))
+      (when (hash-table? hp) (hash-put! dm "headroom" hp)))
+    dm))
+
+(def (workload-preset->summary-hash preset)
+  (let ((dm (%preset-domains-hash preset)))
+    (hash ("preset_id" (symbol->string (.@ preset preset-id)))
+          ("title" (.@ preset title))
+          ("description" (.@ preset description))
+          ("target_domains" (hash-keys dm))
+          ("domains" dm))))
+
+(def (workload-preset->bundle-json preset expected-digest: (expected-digest #f))
+  (let ((root (hash ("domains" (%preset-domains-hash preset)))))
+    (when (and (string? expected-digest) (fx> (string-length expected-digest) 0))
+      (hash-put! root "expected_digest" expected-digest))
+    (json->string root)))
+
+;; Eagerly materialize all built-in POO workload preset slots at module load time
+;; so concurrent Actor-Fanout (`GAMBOPT=p4`) readers never race on lazy slot memoization.
+(for-each
+  (lambda (pid)
+    (let ((p (resolve-workload-preset pid DefaultWorkloadPresetCatalog.)))
+      (when p (workload-preset->summary-hash p))))
+  (list-workload-presets DefaultWorkloadPresetCatalog.))

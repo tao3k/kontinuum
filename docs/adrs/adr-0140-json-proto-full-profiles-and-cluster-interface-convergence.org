@@ -1,0 +1,132 @@
+#+TITLE: ADR-0140: Complete Plane-1 Platform & Model-Family json-proto Migration, Shared Contracts, and REQ-IDWR-96 Cluster Interface Sync
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+PROPERTY: SCHEMA kontinuum.sdd.adr.v1
+#+PROPERTY: STATUS Accepted
+#+PROPERTY: PHASE Phase-88
+#+PROPERTY: REQUIREMENTS REQ-JPROTO-11, REQ-JPROTO-12, REQ-JPROTO-13, REQ-JPROTO-14, REQ-JPROTO-15
+#+PROPERTY: SUPERSEDES none
+#+PROPERTY: DEPENDS ADR-0135, ADR-0137, ADR-0138
+
+* Context
+
+Following ~ADR-0137~ (Plane-2 serving manifests & CLI flags, 8 L1 JSON prototypes)
+and ~ADR-0138~ (Plane-1 codec promotion to ~profiles/inference/json-proto-codec.ss~,
+reserved-namespace isolation, ~kontinuum router~ CLI dispatch, and initial CUDA /
+OpenJev-4B migration, 17 L1 JSON prototypes total), two gaps remained across
+Plane 1 (~mount: Profiles~) plus one upstream serving-surface delta from
+~0a72f6f5~ (~REQ-IDWR-96~):
+
+1. ~profiles/platforms/macos-apple-silicon.ss~ (407 LOC) still hardcoded 38 Metal
+   dispatch rules, 9 staged kernel spec tables (101 specs), 10 kernel profile
+   descriptors, 19 semantic POO kernel families, 2 hardware profiles, and 1
+   reference concurrency profile inline in Scheme literals.
+2. Four model-family modules under ~profiles/inference/~ (~deepseek-mla.ss~,
+   ~llama-moe.ss~, ~qwen-moe.ss~, and ~gemma-family.ss~ including its 30-entry
+   HuggingFace/GGUF weight-binding table) still hardcoded architecture,
+   quantization-variant, and speculative policy literals in Scheme.
+3. ~cuda-nvidia.ss~ and ~macos-apple-silicon.ss~ shared identical hardware,
+   dispatch-rule, and staged-spec schemas without a shared contract module.
+4. Upstream commit ~0a72f6f5~ (~REQ-IDWR-96~) added ~GET /v1/cluster/interface~
+   to ~server/idwr-mesh/cluster-router-epp.ss~ and introduced
+   ~server/idwr-mesh/protocols/mooncake-state-handoff.json~ declaring
+   ~/v1/cluster/state/export~ and ~/v1/cluster/state/import~.
+5. Phase 87 adversarial self-reflection identified that ~dev/build-kontinuum.ss~
+   listed ~profiles/inference/openjev-compact~ without ordering
+   ~profiles/inference/json-proto-codec~ ahead of it, and ~openjev-compact.ss~
+   still used a relative ~"./json-proto-codec.ss"~ import.
+
+* Decision
+
+Adopt five requirements (~REQ-JPROTO-11..15~) with strictly zero C/Metal/CUDA
+edits, zero ~docs/README.org~ edits, zero ~server/idwr-mesh/*~ edits, zero ASCII
+digits ~[0-9]~ in all new non-ADR filenames (including all 23 new ~.json~ files),
+and zero ~poo~ substring in newly coined filenames:
+
+** REQ-JPROTO-11: Apple Silicon L1 json-proto Migration (2/2 Platforms Complete)
+- Migrate ~profiles/platforms/macos-apple-silicon.ss~ (407 -> 229 LOC) onto four
+  zero-digit L1 JSON prototypes under ~profiles/platforms/specs/~:
+  - ~apple-silicon-pro.json~: M2 Pro hardware (9 slots) + M2 Pro 27B fan-out concurrency (12 slots).
+  - ~apple-silicon-max.json~: M4 Max POO-inheriting ~AppleSiliconProProfile.~,
+    overriding 7 nested ~hardware~ slots while inheriting ~hardware.backend~,
+    ~hardware.max-sram-bytes~, and the entire ~concurrency~ record.
+  - ~apple-silicon-dispatch.json~: 38 Metal dispatch rules (+ ~append-genesis-rule: true~
+    -> 39), 9 kernel profile overlays (over ~apple8-base~), ~KernelFamilySpec.~ defaults,
+    and 19 semantic POO kernel families.
+  - ~apple-silicon-staged-specs.json~: 9 staged kernel spec tables (9+1+3+2+5+6+7+6+62 = 101).
+- Preserve all 26 legacy exports and exact FNV-64 ~kernel-profile-digest-fnv64~
+  digests across all 10 Apple Silicon kernel profiles bit-for-bit.
+
+** REQ-JPROTO-12: Full Model-Family L1 json-proto Migration (5/5 Families Complete)
+- Add shared ~profiles/inference/model-spec-contracts.ss~ exporting
+  ~ModelFamilySpecContract~, ~SpecPolicyContract~, ~WeightBindingEntryContract~,
+  and ~WeightBindingBundleContract~.
+- Migrate ~deepseek-mla.ss~ (4 JSON), ~llama-moe.ss~ (4 JSON), ~qwen-moe.ss~
+  (4 JSON), and ~gemma-family.ss~ (7 JSON incl. 30-entry ~gemma-weight-bindings.json~)
+  onto 19 zero-digit L1 JSON prototypes under ~profiles/inference/specs/~.
+- Keep ~Gemma4Dense31BModelProfile.~ inheriting directly from ~ModelProfile.~
+  (not from ~Gemma4Moe26BModelProfile.~) so absent JSON keys define NO POO slot:
+  ~(.has? Gemma4Dense31BModelProfile. n-routed-experts) = #f~ and
+  ~(.has? Gemma4Moe26BModelProfile. ffn-dim) = #f~.
+- Keep these four ~configs.ss~ (~:clan/poo/mop~) modules out of the lean runtime
+  server bundle so server binary bloat remains zero.
+
+** REQ-JPROTO-13: Shared Platform Contract & Lowering Deduplication
+- Introduce ~profiles/platforms/platform-spec-contracts.ss~ providing shared
+  hardware, dispatch-rule, staged-spec, concurrency, overlay, and kernel-family
+  contracts and typed AOT lowering helpers.
+- Deduplicate ~profiles/platforms/cuda-nvidia.ss~ (178 -> 88 LOC) onto the shared
+  module while preserving ~eq?~ contract exports and identical SM89/SM90 records.
+
+** REQ-JPROTO-14: REQ-IDWR-96 Cluster-Router Surface Sync
+- Add ~GET /v1/cluster/interface~ (~REQ-IDWR-96~) to
+  ~runtime/residency/manifests/cluster-router-surface.json~ (11 -> 12 entries,
+  12 -> 13 live ~(method, path)~ routes = 2 POST + 10 GET + 1 DELETE; 2 order
+  constraints unchanged).
+- Verify cross-parity with upstream
+  ~server/idwr-mesh/protocols/mooncake-state-handoff.json~: ~interface-endpoint~
+  resolves in ~ClusterRouterSurfaceProfile.~, and ~export-endpoint~ /
+  ~import-endpoint~ reside strictly inside Island-3's reserved namespace
+  ~/v1/cluster/~ (protected fail-closed against foreign island hijacking).
+
+** REQ-JPROTO-15: Build Ordering & Dirty-Closure Verification
+- Place ~"profiles/inference/json-proto-codec"~ strictly ahead of
+  ~"profiles/inference/openjev-compact"~ in ~dev/build-kontinuum.ss~
+  (~+idwr-base-libs+~), and update ~openjev-compact.ss~ to import canonical
+  ~:tao3k/kontinuum/profiles/inference/json-proto-codec~.
+- Total canonical zero-digit L1 JSON prototype inventory reaches *40*
+  (10 manifests + 6 platform specs + 24 inference specs), with 0 orphan ~.json~
+  files and verified physical ~touch~ mtime dirty-closure rebuild on
+  ~profiles/platforms/specs/apple-silicon-max.json~.
+- *Real dirty-closure eviction fix (~dev/build-fanout-serve.ss~)*:
+  The physical ~touch~ probe caught that when a ~json-proto~ file changed without
+  touching its owner ~.ss~ and the transitive dirty set exceeded 16 modules,
+  ~%compute-dirty-modules~ correctly queued ~eff-spec~ (e.g. 60/376) but
+  ~:std/make~ silently skipped recompilation because ~src.ss <= mod.ssi~.
+  Evicting ~.ssi~ for include/~json-proto~-stale entries right before ~(make eff-spec ...)~
+  forces genuine recompilation of the JSON owner module (~macos-apple-silicon~)
+  without touching its ~.ss~ file (downstream dependents whose imported ~.ssi~
+  signatures remain unchanged are skipped by ~:std/make~, so a follow-up mtime
+  pass still reports ~58/376~ transitive dependents — recorded transparently as
+  a pre-existing mtime-vs-content-hash discrepancy in ~%compute-dirty-modules~).
+
+* Read-Only Upstream & Security Audit Notes
+
+- *Codec unification observation (~0a72f6f5~ / ~tao3k/gerbil-poo#25~)*:
+  Upstream ~server/idwr-mesh/protocol-json-proto.ss~ now imports ~Record~,
+  ~validate~, ~<-json~, and ~json<-~ directly from ~:clan/poo/type~ (without
+  ~:clan/poo/mop~). After refreshing Actor-Fanout ~gerbil-poo~ in ~.gerbil/smp-home~,
+  a future phase (ADR-0140) can optionally unify Plane-1 ~json-proto-codec.ss~
+  and Plane-3 ~protocol-json-proto.ss~ onto ~:clan/poo/type~ once authorized.
+- *Audit Findings F24 & F25 (unchanged, read-only)*:
+  ~server/idwr-mesh/cluster-router-epp.ss~ remains untouched (~IDWR_MESH=0~)
+  awaiting explicit authorization before editing ~server/idwr-mesh/*~.
+
+* Formal Verification Artifacts
+
+- SysML v2: ~dev/sysml/compiler/structural-context/json-proto-full-profiles-convergence.sysml~ (~Audit() = true~)
+- Quint (pure integer, 50,000 x 60 ~--backend=rust~):
+  ~dev/proofs/quint/json-proto-full-profiles-convergence/json_proto_full_profiles_convergence.qnt~
+- Lean 4 (pure core, ~-DwarningAsError=true~, 30 public theorems, 0 private, 0 digits):
+  ~dev/proofs/lean/JsonProtoFullProfilesConvergenceSafety.lean~
+- Actor-Fanout E2E test: ~t/integration/server/json-proto-full-profiles-convergence-test.ss~

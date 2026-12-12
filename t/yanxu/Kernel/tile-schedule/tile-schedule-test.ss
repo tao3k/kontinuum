@@ -14,7 +14,7 @@
       (let* ((mod (.get Kernel tile-schedule))
              (tasks (list RMSNormTile. QKVProjectionTile. TreeAttentionTile. SSMStepTile.))
              (plan ((.get mod synthesize-megakernel-schedule) tasks)))
-        (check (.@ plan backend-tier) => 'tier2-persistent-megakernel)
+        (check (.@ plan backend-tier) => 'persistent-megakernel)
         (check (.@ plan deterministic-reduction?) => #t)
         (check (.@ plan acyclic?) => #t)
         (check (.@ plan task-count) => 4)

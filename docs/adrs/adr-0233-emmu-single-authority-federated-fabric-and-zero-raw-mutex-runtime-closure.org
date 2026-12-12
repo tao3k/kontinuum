@@ -1,0 +1,88 @@
+#+TITLE: ADR-0233: Single-Authority EMMU Federated Fabric, Modular SysML v2 Backbone & Total Zero-Raw-Mutex Runtime Closure
+#+STATUS: Accepted
+#+DATE: 2026-12-10
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-33, REQ-EMMU-FEDERATED-FABRIC-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (emmu +federated-fabric)
+:LEAN_PROOF: dev/proofs/lean/EmmuFederatedFabricSafety.lean
+:QUINT_SPEC: dev/proofs/quint/emmu_federated_fabric_spec.qnt
+:END:
+
+* Context
+
+After converging `runtime/concurrency/`, `runtime/thread-scheduler/`,
+`runtime/decode/`, `runtime/inference-engine/`, `runtime/config/`,
+`runtime/residency/`, and `runtime/emmu-kv/` onto native Gerbil Actor and
+`:std/sync`, only ten raw unguarded `mutex-lock!` sites remained across the
+entire 200+ module `runtime/` tree:
+
+1. `runtime/substrate-bridge/substrate-bridge.ss` (1 raw mutex: unprotected
+   double-checked lock leaking the mutex permanently on capability probe error).
+2. `runtime/recurrent-state/objects.ss` (1 raw mutex: immutable POO state handle
+   allowing double `state-reclaim!` to double-free shared COW sibling blocks,
+   unvalidated storage tiers corrupting tier accounting, and post-reclaim fork).
+3. `runtime/emmu/durable-checkpoint-codec.ss` and
+   `runtime/emmu/durable-streaming-checkpoint.ss` (2 raw mutexes: raw temp-file
+   counter lock, symlink-following unbounded file reads/writes, and unlocked
+   post-execution `live-sessions` cache writes permitting epoch regressions).
+4. `runtime/emmu/federated-quorum-reconciler.ss` and
+   `runtime/emmu/topology-governor.ss` (2 raw mutexes: duplicate peer IDs
+   inflating evacuation capacity ceilings, cross-tenant and term/epoch-downgrading
+   stream registration overwrites, unbounded chunk appends, and nested audit
+   emission while holding coordinator locks).
+5. `runtime/emmu/federated-bloom-inventory.ss` and
+   `runtime/emmu/distributed-protocol-bridge.ss` (2 raw mutexes: shared cross-tenant
+   local Bloom digests, future-skewed gossip timestamps bypassing TTL expiry,
+   and cross-tenant or epoch-regressing bridge session overwrites).
+6. `runtime/emmu/resumable-silicon-bank.ss` and
+   `runtime/emmu/streaming-silicon-fabric.ss` (2 raw mutexes: non-atomic lease
+   release boxes, permanent checkpoint loss when transient bank acquisition fails
+   during `resume-parked-silicon-wave!`, and unlocked capacity TOCTOU on
+   `park-pressure` admission).
+
+Meanwhile, `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+had grown to 1,775 lines as an append-only monolith exceeding the 800-line
+modularity ceiling.
+
+* Decision
+
+1. *Modular SysML v2 Epistemic Backbone*:
+   Decompose `delc-graph-kv-epistemic-backbone.sysml` losslessly from 1,775+ LOC
+   into a ~50-LOC umbrella orchestrator importing eight cohesive domain packages
+   (`67..458 LOC`) under `dev/sysml/compiler/structural-context/delc-backbone/`,
+   placing `REQ-DELC-32` (`KontinuumDelcMixedPrecisionMoeArbitrage`) and
+   standalone `KontinuumDelcEmmuFederatedFabric` (`REQ-DELC-33`,
+   `p33SingleAuthorityEmmuFederatedFabric`, `n71..n73`) alongside positive
+   `REQ-EMMU-FEDERATED-FABRIC-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`.
+2. *Formal-First Mechanization*:
+   Verify all six Red-Team counterexamples, single-step invariants, monotonicity
+   and conservation theorems, and unbounded interleaved trace induction in
+   `dev/proofs/lean/EmmuFederatedFabricSafety.lean` (48/48 standalone zero-import
+   theorems under `lean -DwarningAsError=true`) and model-check multi-actor
+   interleavings in `dev/proofs/quint/emmu_federated_fabric_spec.qnt` (3/3
+   unit runs + 100,000 x 60 Rust traces under `invAll`).
+3. *Total Zero-Raw-Mutex `runtime/` Closure & Single-Authority Feature*:
+   - Migrate all ten remaining `runtime/` modules onto native Gerbil Actor and
+     `:std/sync` (`atomic`, `mutex-guard`), closing all six defect families
+     and achieving `RAW_MUTEX_RUNTIME = 0` across every module under `runtime/`.
+   - Publish tracked CLOS-MOP `EmmuFederatedFabricCoordinator.` specializing
+     `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.` in
+     `runtime/emmu/federated-fabric.ss` mounted via Yuanxu Feature
+     `(emmu +federated-fabric)` (`EmmuFederatedFabricFeatureContract`) with
+     `federated-fabric: [Object optional: #t]` on `EmmuScopeType`.
+   - Harden thin HTTP caller `server/http-plane/emmu-distributed-protocol-serving.ss`
+     to return fail-closed HTTP `409` on rejected cross-tenant or regressed
+     session registrations.
+
+* Consequences
+
+- The entire `runtime/` tree across 200+ modules reaches zero raw unguarded
+  `mutex-lock!` calls while preserving strict `RUNTIME_IMPORTS_SERVER = 0`,
+  `<= 800 LOC` per file, and zero `Any` types.
+- Every SysML v2 package in `delc-backbone/` stays well below 500 LOC, removing
+  monolithic append conflicts and allowing independent per-domain `Audit()` runs.
+- All six concurrency, tenant-isolation, filesystem-safety, and checkpoint
+  durability invariants are machine-checked end-to-end across SysML v2, Lean 4,
+  Quint, `Std.Testing` PBTs/benchmarks, multi-actor stress suites, and live
+  Apple Silicon Metal serving tests.

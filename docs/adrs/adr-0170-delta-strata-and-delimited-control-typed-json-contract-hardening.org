@@ -1,0 +1,97 @@
+#+TITLE: ADR-0170: Complete Delta-Strata & Delimited-Control Fail-Closed Typed JSON Contract Hardening
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+#+REQUIREMENTS: REQ-JPROTO-71, REQ-JPROTO-72, REQ-JPROTO-73, REQ-JPROTO-74, REQ-JPROTO-75
+
+* Context
+
+Following =ADR-0168= and =ADR-0169= (which closed every unchecked integer parser,
+silent =%json-int= / =%fbi-int= helper, unanchored query route, and multi-segment
+path traversal across all 13 =server/http-plane/emmu-*.ss= serving adapters), a
+follow-on static and behavioral audit of =server/delta-strata/= and
+=server/delimited-control/= uncovered the same systemic input-validation gap across
+all ten remaining HTTP control-plane dispatchers:
+
+1. *Unchecked =(or (hash-get j ...) DEFAULT)= & missing numeric guards* across
+   =microkernel-serving.ss= (19 integer fields on =/v1/serving/head-plan= and
+   =/v1/serving/cache-gate=), =async-microkernel-wave.ss= (7 fields on
+   =/v1/microkernel/async/plan-8d= + =now_tick= on =/reap=),
+   =epistemic-microkernel.ss= (7 fields on =/v1/microkernel/governance-plan= and
+   5 unguarded fields on =/v1/microkernel/roi= where =vocab_size=0= triggered
+   division-by-zero), =lookahead-http.ss= (=layer_compute_us= and =ep_xfer_us=
+   completely unvalidated + inexact-admitting =integer?=), and =trap-syscall.ss=
+   (=baseline_json_bytes=, =baseline_reprefill_tokens=, and =n_layers= completely
+   unvalidated + =now_tick= silently ignoring non-fixnum values).
+2. *JSON =false= default-substitution bypasses* where =(or (hash-get j "k") DEF)=
+   or =(and ttl ...)= silently accepted ={"k": false}= (including =ttl_ms=,
+   =now_ms=, =target_bytes= in =unified-http-listener.ss=, =strategy= in
+   =cartridge-plane.ss=, and =branch_cands= / =deny_ids= in
+   =subspace-wavefront.ss=).
+3. *Truthy-string boolean coercion* where =(if (hash-get j "audit_exact") #t #f)=
+   or =(and (hash-get j "allow_cross_policy") #t)= treated ="false"=, ="no"=, or
+   =0= as boolean =#t= across =microkernel-serving.ss=,
+   =async-microkernel-wave.ss=, =epistemic-microkernel.ss=, and
+   =timeline-binding.ss=.
+4. *Inexact-integer & optional-field drift* in =rest.ss= and =timeline-binding.ss=
+   where Gambit =(integer? 101.0)= admitted flonums and malformed optional fields
+   (=per_layer_norm_cap_bps=, =epoch=, =role_default=, =kv_tier=,
+   =idwr_cut_seal=, =winner_cursor=) were silently dropped instead of returning
+   fail-closed HTTP =400=.
+5. *Permissive float parsing in =server/delimited-control/http-sse.ss=* where
+   =%json-float= admitted =+nan.0=, =+inf.0=, =-inf.0=, and negative or unbounded
+   temperatures without fail-closed rejection.
+
+* Decision
+
+1. *REQ-JPROTO-71 (Canonical Typed Extractors in Leaf =route-contract.ss=)*:
+   Extend the pure leaf module =server/http-plane/route-contract.ss= with three
+   canonical fail-closed JSON extractors alongside =rc-opt-exact-int=:
+   - =rc-opt-bool=: absent -> default, strict Scheme =boolean?= -> value,
+     anything else (strings ="false"= / ="no"=, numbers =0= / =1=, =null=, arrays)
+     -> ='invalid=.
+   - =rc-opt-finite-float=: absent -> default, finite real in =[min-v, max-v]= ->
+     flonum, anything else (=+nan.0=, =+inf.0=, =-inf.0=, out-of-range, non-real)
+     -> ='invalid=.
+   - =rc-opt-string=: absent -> default, Scheme =string?= -> value, anything else
+     (including =false= or numbers) -> ='invalid=.
+2. *REQ-JPROTO-72 (Auth-First Precedence & Fail-Closed =400= on Serving & Async Microkernel)*:
+   Harden =server/delta-strata/microkernel-serving.ss= so =403= tenant-domain
+   authorization (=validate-u32-tenant-domain= / =authorize-u32-tenant-match=)
+   strictly precedes field validation, followed by fail-closed =rc-opt-exact-int=
+   and =rc-opt-bool= validation on all 22 parameters across =/v1/serving/head-plan=
+   and =/v1/serving/cache-gate=. Harden =server/delta-strata/async-microkernel-wave.ss=
+   and =server/delta-strata/epistemic-microkernel.ss= across =/async/reap=,
+   =/async/plan-8d=, =/governance-plan=, and =/roi= (positive denominators).
+3. *REQ-JPROTO-73 (Complete Parameter Closure on Lookahead, Traps, Listener, Cartridge & Wavefront)*:
+   Harden =lookahead-http.ss= (all 12 slack-plan fields including
+   =layer_compute_us= and =ep_xfer_us=), =trap-syscall.ss= (all 7 tax-savings
+   fields including =baseline_json_bytes=, =baseline_reprefill_tokens=,
+   =n_layers=, plus =now_tick=), =unified-http-listener.ss= (=ttl_ms=, =now_ms=,
+   =target_bytes= rejecting JSON =false=), =cartridge-plane.ss= (=strategy=
+   rejecting =false=), and =subspace-wavefront.ss= (=vocab_size=, =hidden_dim=,
+   =branch_cands=, =deny_ids= rejecting =false= and non-lists).
+4. *REQ-JPROTO-74 (Exact-Int & Strict-Bool Closure on Adapters & Policy Timelines)*:
+   Harden =server/delta-strata/rest.ss= and =server/delta-strata/timeline-binding.ss=
+   so all required and optional integers, strings, and booleans (=allow_cross_policy=,
+   =materialize=) use =rc-opt-exact-int= / =rc-opt-string= / =rc-opt-bool= and
+   fail closed with HTTP =400= on type mismatches or inexact flonums.
+5. *REQ-JPROTO-75 (Finite Temperature Guard in Delimited-Control SSE Gateway)*:
+   Delete permissive =%json-float= from =server/delimited-control/http-sse.ss=
+   and enforce =rc-opt-finite-float= in =[0.0, 2.0]= on =POST /v1/chat/completions=,
+   returning HTTP =400 Bad Request= (=invalid-temperature=) before worker admission.
+
+* Formal Verification Artifacts
+
+- SysML v2: =dev/sysml/compiler/structural-context/delta-strata-and-delimited-control-typed-json-contract-hardening.sysml=
+- Quint: =dev/proofs/quint/delta-strata-and-delimited-control-typed-json-contract-hardening/delta_strata_and_delimited_control_typed_json_contract_hardening.qnt=
+- Lean 4: =dev/proofs/lean/DeltaStrataAndDelimitedControlTypedJsonContractHardeningSafety.lean= (30 public theorems, zero =sorry=/=axiom=/=admit=, 1,083 cumulative public Lean 4 theorems)
+- Live =--no-cache= E2E & Red-Team Test: =t/integration/server/delta-strata-and-delimited-control-typed-json-contract-hardening-test.ss=
+
+* Consequences
+
+- Zero C/Metal/CUDA changes (=C=0=), zero =docs/README.org= changes (=README=0=),
+  zero circular imports (pure leaf =route-contract.ss=), zero legacy shims.
+- Every HTTP route across =server/http-plane/=, =server/delta-strata/=, and
+  =server/delimited-control/= now enforces uniform fail-closed exact-integer,
+  strict-boolean, strict-string, and finite-float typing while preserving
+  =403=-before-=400= tenant-isolation precedence.

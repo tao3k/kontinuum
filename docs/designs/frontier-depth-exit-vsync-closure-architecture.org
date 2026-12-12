@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Nine-Engine Frontier Depth-Exit & Yield-Outside-Lock VSync Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Nine-Engine Frontier Depth-Exit & Yield-Outside-Lock VSync Closure :design:sdd:
+:PROPERTIES:
+:ID: kont-design-frontier-depth-exit-vsync-closure
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumFrontierDepthExitVsyncClosure
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FrontierDepthExitVsyncClosureSafety.lean
+:QUINT_SPEC: dev/proofs/quint/frontier_depth_exit_vsync_closure_spec.qnt
+:END:
+
+Namespace: =server/epistemic-plane/{frontier-governance-core,frontier-governance-depth-exit,frontier-governance,vsync-wave-guard,stratum-depth-exit-bridge,post-bandwidth-decode-bridge}=, =runtime/decode/post-bandwidth-orchestrator=, =server/continuation-plane/layer-slice-continuation=, =server/scheduler-plane/{post-bandwidth-bridge-telemetry,post-bandwidth-live-pipeline}=
+Feature:   Nine-Engine Still-Slab Frontier Margin-Certified Depth-Adaptive Early-Exit, Triple-Epoch Silicon Fusion / Dual-Epoch Residual Fencing, and Lock-Safe Yield-Outside-Mutex VSync Wave Guard.
+
+** 1. Architectural Gaps & Red-Team Findings Closed
+
+1. *Unwired Ninth Still-Slab Engine (`mcde-store`)*:
+   - `frontier-governance` previously coordinated eight Still-Slab engines and fell back to a stateless scalar depth-exit helper without per-layer Lipschitz suffix tables, saved-layer/byte/us accounting, or live cross-engine bridges (`mcde-exit-and-fuse-prefix!`, `mcde-certify-via-sev!`, `mcde-exit-and-pack-residual!`).
+   - `stratum-margin-certified-early-exit?` in `post-bandwidth-decode-bridge.ss` and `layer-slice-continuation.ss` bypassed `mcde-store` and lacked frontier closed/rewind/SEV fencing.
+2. *Yield-Under-Lock Convoy & Unprotected Mutex Deadlock in VSync Wave Guard*:
+   - `vsync-pre-wave-admit!` and `vsync-pre-wave-begin-frame!` acquired a raw mutex without `unwind-protect` and invoked `vsync-admit-slice-or-yield!` (which calls `(thread-yield!)`) *while holding the global mutex*, stalling concurrent fan-out waves and exposing deadlock on interrupts/exceptions.
+   - `vsync-pre-wave-telemetry` read `frame-bank-ui-headroom-us` without lock or atomic snapshot synchronization.
+3. *Signed Negative Budget & Non-Finite Perturbation Bypass*:
+   - `margin-certified-depth-exit-admissible?` checked `(fx<= check-overhead-us 40)` and `(fx<= slice-us 1500)` without lower bounds (`check-overhead-us >= 0`, `slice-us > 0`) or finite/non-negative checks on `rem-perturb-bound` and logits.
+4. *Unfenced Cross-Engine Silicon Fusion & Residual Packing*:
+   - Invoking `mcde-exit-and-fuse-prefix!` or `mcde-exit-and-pack-residual!` without verifying open triple-epoch silicon fences or dual-epoch graph/rewind equality allowed stale tile fusion or stale residual emission after causal rewind or shutdown.
+
+** 2. Blue-Team Modular Closure & Hard Invariants (`REQ-FDEVC-1..5`)
+
+- *Nine-Engine Frontier Governance* (`frontier-governance-core.ss` + `frontier-governance-depth-exit.ss` + `frontier-governance.ss`):
+  - Embeds Still-Slab `mcde-store` + atomic `mcde-profile-epoch-b` into `frontier-governance-coord` (`backed-engines: 9`) and includes `(mcde-safe? mcde)` inside `frontier-governance-all-engines-safe?`.
+  - Exports closed- and epoch-fenced `frontier-certify-depth-exit-slab!`, `frontier-certify-depth-exit-via-sev!`, `frontier-depth-exit-and-fuse-silicon!`, `frontier-depth-exit-and-pack-residual!`, `frontier-calibrate-depth-profile!`, and wait-free `frontier-depth-exit-telemetry`.
+- *Lock-Safe Yield-Outside-Mutex VSync Wave Guard* (`vsync-wave-guard.ss`):
+  - Replaces raw mutex acquire/release with zero-closure `unwind-protect` (`with-vsync-lock`), performs jitter detection and budget admission inside the lock, and executes every cooperative `(thread-yield!)` strictly *outside* the mutex.
+  - Adds exact-once atomic `vsync-pre-wave-close!` / `vsync-pre-wave-closed?`, non-negative input sanitization, and atomic `frame-epoch` / `ui-headroom-us` mirrors so `vsync-pre-wave-telemetry` is wait-free.
+- *Still-Slab Stratum Depth-Exit Bridge & Modular Decode Facade* (`stratum-depth-exit-bridge.ss` + `post-bandwidth-decode-bridge.ss`):
+  - Splits `post-bandwidth-decode-bridge.ss` into single-responsibility modules strictly below 800 lines, backs live stratum early-exit with Still-Slab `mcde-store` + optional `frontier-governance-coord` fencing, and surfaces saved layers/bytes/us/epoch into `layer-slice-continuation.ss` and `post-bandwidth-bridge-telemetry.ss`.
+- *Strict Signed & Finite Bounds in Decode Orchestrator* (`runtime/decode/post-bandwidth-orchestrator.ss`):
+  - Rejects `check-overhead-us < 0`, `slice-us <= 0`, non-finite logits/bounds, and `rem-perturb-bound < 0.0`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/FrontierDepthExitVsyncClosureSafety.lean::namespace FrontierDepthExitVsyncClosureSafety][FrontierDepthExitVsyncClosureSafety.lean]] (5 Red-Team counterexamples + 11 Blue-Team inductive/trace theorems, `0` sorry, `0` custom axioms).
+- *Quint*: [[file:../../dev/proofs/quint/frontier_depth_exit_vsync_closure_spec.qnt::module frontier_depth_exit_vsync_closure_spec][frontier_depth_exit_vsync_closure_spec.qnt]] (6/6 deterministic runs + `100,000` Rust-backend steps, `invAll`, `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/frontier-depth-exit-vsync-closure.sysml::package KontinuumFrontierDepthExitVsyncClosure][frontier-depth-exit-vsync-closure.sysml]] (`REQ-FDEVC-1..5`, strict validation `0` errors).

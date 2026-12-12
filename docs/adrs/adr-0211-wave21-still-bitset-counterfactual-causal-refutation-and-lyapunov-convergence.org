@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0211: Wave-21 L1-Resident Immortal Still-Bitset Counterfactual Causal-Graph Refutation & Lyapunov Convergence Engine
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0211: Wave-21 L1-Resident Immortal Still-Bitset Counterfactual Causal-Graph Refutation & Lyapunov Convergence Engine :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0211
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: CounterfactualCausalRefutationStillBitset
+:LEAN_PROOF: dev/proofs/lean/CounterfactualCausalRefutationStillBitsetSafety.lean
+:END:
+
+** Status
+Accepted (Wave-21, Ceiling X =REQ-CCCR-1..4=).
+
+** Context
+Ceiling X (=docs/designs/counterfactual-causal-refutation-architecture.org=) specifies Counterfactual Causal-Graph Refutation and witness-verified monotonic Unsat-Core Lyapunov convergence to replace blind edit-compile-fail retries. Prior to Wave-21, only two stateless predicate helpers existed in =epistemic-frontier-kernels.ss=, with no L1-resident immortal =still=-bitset Unsat-Core engine, no lock-free SRFI-230 seqlock pre-execution gate, and no live bridges connecting Bi-Temporal Causal-IR minimal unsat cores (=causal-extract-minimal-unsat-core=), Wave-20 =GraphDiffMorphismEngine.= (#36), and Wave-19 =ByzantineEpistemicMeshEngine.= (#35).
+
+** Decision
+Land =Std.Algorithms= Engine #37 (=+counterfactual-causal-refutation=, =CounterfactualCausalRefutationEngine.=) in =std/algorithms/counterfactual-causal-refutation.ss= (`<= 800L`, `0` new FFI, `0` raw JSON strings, `0` =Any=):
+
+1. *L1-Resident Immortal =still=-Bitset & 128B Audit Slab (`0.00 B/op`, `dGC=0`)*:
+   - Monotonic =##still-copy= =u32vector= forbidden-motif bitset (512 bytes for 4,096 motifs = 4 Apple M2 128B L1D cache lines), immortal =still= witness-digest (=s64vector=) and causal-cone (=u32vector=) slabs, and a 128B cache-line-isolated =define-still-slab-schema cccr-audit-cell= slab.
+   - Hygienic macro =%seqlock-read= generates zero-closure SRFI-230 lock-free seqlock readers (=cccr-forbidden-fast?=, =cccr-witness-ref-fast=, =cccr-lyapunov-potential-fast=, =cccr-precheck-fast=) paired with zero-closure =SpinLock= writers.
+2. *Sound Over-Approximate Refutation, M1 Peer Censorship Defense & Lyapunov Conservation*:
+   - =cccr-gate-candidate-fast!= guarantees =falseRejections == 0=, =wastedBuilds == 0=, O(1) retry-amnesia blocking (=repeatAmnesiaLoops == 0=), exact Lyapunov conservation (=remainingDoomed + forbiddenDoomed == totalDoomed=), cost dominance (=totalRefuteUs <= avoidedBuildUs=), and order-invariant 56-bit XOR-folded =Std.Ops= proof digests (=fnv64-u8vector-range=, =u64->hex16=).
+   - =cccr-admit-peer-clause!= refuses untrusted peer censorship clauses unless independent local verification proves =(!concreteSafe motif && witnessDigest > 0)=.
+3. *Three Live Cross-Engine Bridges*:
+   - =cccr-gate-and-commit-graph-diff!= gates Wave-20 =GraphDiffMorphismEngine.= (#36) staged waves prior to commit (`0` slab mutations on refuted/forbidden motifs).
+   - =cccr-verify-and-sync-mesh!= enforces M1 peer censorship defense locally before certifying Unsat-Core clauses into Wave-19 =ByzantineEpistemicMeshEngine.= (#35).
+   - =cccr-ingest-unsat-reasons!= deterministically compiles Bi-Temporal Causal-IR minimal unsat-core strings (=causal-extract-minimal-unsat-core=) into L1 immortal =still=-bitset guards.
+4. *Deep =Std.*= / POO / MOP Integration*:
+   - 8-slot =Std.Codec= =defstaged-json-codec cccr-refutation-wire= (`0` raw JSON) + sealed =CccrRefutationPacketContract=,
+   - =Std.Protocols= CLOS-MOP =cccr-regime-policy= + =clos-gen-cache-call-fast!= + =engine-contract-admissible?= (=contract-and=) / =engine-capabilities= (=policy-append=) / =engine-specialize=,
+   - Native =:std/interface= =EpistemicStage= (=cccr-refutation-stage=),
+   - =Std.Telemetry= CLOS =(qualifier policy-append)= =CccrTelemetryCollector.=,
+   - Sealed Zero-=Any= =CccrEngineContract= (=EngineProtocolContract= + =AlgorithmEngineBase.=) mounted as Yuanxu feature =+counterfactual-causal-refutation= (#37).
+
+** Verification
+- *Lean 4*: =dev/proofs/lean/CounterfactualCausalRefutationStillBitsetSafety.lean= (32/32 theorems, =-DwarningAsError=true=, `0` sorry, `0` axioms, `DIGIT_IDENTS=[]`).
+- *SysML v2*: =dev/sysml/compiler/structural-context/counterfactual-causal-refutation-still-bitset.sysml= (=sysml -validate -strict=, `0` errors, 5 witnesses =reqCccrSlab1..5=).
+- *Actor-Fanout Silicon Tests & Benchmarks*: =t/yanxu/Std/std-wave-twentyone-counterfactual-causal-refutation-test.ss= (`GAMBOPT=p8`, =--no-cache=) + compiled GCC-16 =-O= Apple M2 Pro scaling benchmarks (`w=1,4,8`).

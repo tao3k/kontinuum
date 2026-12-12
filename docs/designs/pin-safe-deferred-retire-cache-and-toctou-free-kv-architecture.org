@@ -1,0 +1,58 @@
+#+TITLE: Wave-18 (Ceiling XXXVI): Pin-Safe Deferred-Retirement Causal-Epoch `Std.Cache`, Lock-Free/Race-Free Teardown, TOCTOU-Free Subblock KV Forking & Zero-`Any` Cartridge Closure
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-09
+#+SDD_SCHEMA: kontinuum.design.v1
+#+SDD_ID: kont-design-pin-safe-deferred-retire-cache
+#+SDD_STATUS: Accepted
+
+* 1. Problem Statement: Six Formal-Verification & Concurrency Defects (M35a-M35f)
+
+Auditing ADR-0205 (`Std.Cache` + `prompt-prefix-cache.ss` + `StdCacheDomainAndInferenceMopSafety.lean` + `std_cache_domain_and_inference_mop_spec.qnt`) and ADR-0206 (`proof-carrying-skill-cartridge.ss`) exposed six concrete defects:
+
+1. *M35a — Pinned-Entry Use-After-Free (UAF) Under Invalidation, Removal, Sweep & Overwrite*:
+   - `StdCacheDomainAndInferenceMopSafety.lean` proved `positivePinsBlockEviction` only on `pinProtectedEvictable`, while `cacheInvalidateBatch` and `cacheRemoveOne` blindly decremented `live` and released resources without inspecting `pins`.
+   - `std/cache/store.ss` immediately fired `cache-on-evict!` (`emmu-slab-release!` / `emmu-seq-release-all!`) during `invalidate-epoch!`, `invalidate-scope!`, `remove!`, `sweep-expired!`, `close!`, and overwrite `insert!` even while an active Actor held `pins > 0`.
+2. *M35b — Stale-Epoch Zombie Admission & Lookup Resurrection*:
+   - `std_cache_domain_and_inference_mop_spec.qnt` assumed `ep >= currentEpoch` as an action precondition, masking that `std/cache/store.ss` neither tracked an invalidation fence nor rejected stale-epoch `insert!` (`epoch < epoch-fence`) or stale-epoch `lookup-entry!`.
+3. *M35c — Mutex-Held `cache-on-evict!` Re-Entrancy Deadlock & Seqlock Stat-Reset Race*:
+   - Every mutation path invoked `cache-on-evict!` while holding Gambit's non-recursive `bounded-cache-store-mu` (deadlocking any re-entrant callback and stalling readers during GPU/EMMU release), while `cache-store-reset-stats!` mutated the `still` stat-slab seqlock without acquiring `mu`.
+4. *M35d — Concurrent TOCTOU UAF & Pinned-Trim Infinite Livelock in `prompt-prefix-cache.ss`*:
+   - `lookup-subblock-prompt-prefix!` and `lookup-subblock-prefix-extension!` released `mu` without pinning before calling `(emmu-seq-fork e.seq)`, racing concurrent eviction/sweep teardown.
+   - `store-subblock-prompt-prefix!` spun in `(let trim () ...)` infinitely whenever all cached entries were pinned and `cache-store-evict-lru!` returned `0`.
+5. *M35e — Uncached Reflective CLOS Dispatch in `Std.Cache`*:
+   - `std/cache/store.ss` used legacy `.defmethod` instead of ADR-0203 `defmethod/tracked` + generation-checked `clos-gen-cache`.
+6. *M35f — Upstream ADR-0206 Build Regression (`AnyFunctionType` / `Any` Leftovers)*:
+   - `std/algorithms/proof-carrying-skill-cartridge.ss` referenced `AnyFunctionType` (removed in ADR-0205) and `Any`, failing `gxc -O` compilation.
+
+* 2. Architectural Closure (100% Pure Scheme, Zero C/FFI, Zero `Any`)
+
+1. *Deferred Pin-Retirement Tombstone Reclamation (`std/cache/store.ss` + `std/cache/policies.ss`)*:
+   - Each `cache-entry` carries an explicit `retired?` boolean flag and monotonic `entry-id`.
+   - Whenever `invalidate-epoch!`, `invalidate-scope!`, `remove!`, overwrite `insert!`, or `close!` targets an entry with `pins > 0`:
+     - Immediately unlink it from the live lookup hash table (`live` drops; zero zombie hits).
+     - Set `retired? = #t` and record it in an `eq?` `pending-retire` table (handling arbitrary concurrent overwritten generations of the same key without collision).
+     - Do NOT invoke `cache-on-evict!` while `pins > 0` (`pinUafCount == 0`).
+     - Deterministically fire `cache-on-evict!` *exactly once* outside `mu` when `cache-store-unpin-entry!` or `cache-store-unpin!` transitions `pins: 1 -> 0` on a retired entry.
+   - Non-forced `cache-store-sweep-expired!` skips any entry with `pins > 0` (and active TTL pins under `PinProtectedLruPolicy.`).
+   - Exact 3-way resource conservation holds at every state: `totalRetained == totalReleased + live + retired`.
+2. *Monotonic Causal Invalidation Fence (`epoch-fence`)*:
+   - Separate monotonic `epoch-fence` (atomic `fxbox`, advanced solely by `cache-store-invalidate-epoch!`) from `current-epoch` high-water mark.
+   - `cache-store-insert!` defaults omitted `epoch` to `epoch-fence` and fail-closed rejects any explicit `epoch < epoch-fence`.
+   - `cache-store-lookup-entry!` and `cache-store-lookup-and-pin!` fail-closed reject `retired?` or `epoch < epoch-fence`.
+3. *Unlocked Teardown, Serialized Stat Reset & Lock-Free Atomic Metadata Reads*:
+   - Collect evicted/drained `(key . entry)` victims inside `mu`, release `mu`, and fire `cache-on-evict!` strictly outside `mu`.
+   - Serialize `cache-store-reset-stats!` under `mu` with all `%cache-bump-stat!` writers.
+   - Mirror `live-count`, `retired-count`, `epoch-fence`, `current-epoch`, and `closed?` in SRFI-230 `atomic-fxbox`es for wait-free read access (and zero re-entrancy deadlock when `on-evict!` queries store stats!).
+4. *Atomic Lookup-and-Pin & Bounded Trim (`server/emmu-kv-tiering-plane/prompt-prefix-cache.ss`)*:
+   - Add `cache-store-lookup-and-pin!`, `cache-store-find-and-pin!`, `cache-store-unpin-entry!`, `cache-store-retired-count`, and `cache-store-epoch-fence` to `Std.Cache` (`Zero-Any`, `sealed: #t` `StdCacheScopeType`).
+   - Rewire `lookup-subblock-prompt-prefix!` and `lookup-subblock-prefix-extension!` onto atomic pin + `with-catch` deterministic `cache-store-unpin-entry!` around `emmu-seq-fork`.
+   - Bound `store-subblock-prompt-prefix!` `trim` to stop immediately if `cache-store-evict-lru!` returns `0`.
+5. *ADR-0203 `defmethod/tracked` + `clos-gen-cache` & Zero-`Any` Cartridge Repair*:
+   - Extract `std/cache/policies.ss` using `defmethod/tracked` and `clos-gen-cache` for fast-path policy dispatch while auto-invalidating on any runtime `.defmethod` extension.
+   - Purify `std/algorithms/proof-carrying-skill-cartridge.ss` to Zero-`Any` algebraic POO contracts so ADR-0206 builds and passes 100% cleanly under ADR-0205.
+
+* 3. Formal Verification Anchors
+
+- *Lean 4 (15/15 theorems, `-DwarningAsError=true`, `0` sorry, `0` axioms)*: [[file:../../dev/proofs/lean/PinSafeDeferredRetireCacheAndToctouFreeKvSafety.lean][PinSafeDeferredRetireCacheAndToctouFreeKvSafety.lean]]
+- *Quint (5/5 adversarial `quint test` + `2,000 x 50 = 100,000` trace steps, `0` violations)*: [[file:../../dev/proofs/quint/pin_safe_deferred_retire_cache_spec.qnt][pin_safe_deferred_retire_cache_spec.qnt]]
+- *SysML v2 (`REQ-PSDC-1..6`, `-strict -no-record-cache -validate`, `0` errors)*: [[file:../../dev/sysml/compiler/structural-context/pin-safe-deferred-retire-cache.sysml][pin-safe-deferred-retire-cache.sysml]]

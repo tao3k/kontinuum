@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0221: Epistemic State Algebra, Conditional Superposition & Cryptographic Backbone Closure
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted
+
+* Context
+
+The `DELC-GraphKV` epistemic backbone (`docs/designs/delc-graph-kv-epistemic-backbone-architecture.org`) and Algebraic GDN State Cartridge architecture (`docs/designs/algebraic-gdn-state-cartridges.org`) formally specified three high-leverage mechanisms for eliminating redundant DRAM weight reads and linear prefix recomputation:
+1. Linear `O(k)` two-bit conditional superposition with PosBool JTMS witness masks and bounded `epsilon`-drift demand repair (`REQ-DELC-3`).
+2. Associative right-affine GDN state transfer operators `(M_C, delta_S_C)` coupled with a strict `< 8%` AST Def-Use selective bridge refresh gate (`REQ-DELC-2`).
+3. Keyed cryptographic `HMAC-SHA256(Domain_Key, H_spine)` tenant isolation (`REQ-DELC-6`) paired with exception-safe session registry locking in `runtime/emmu-kv/delc-graph-session.ss`.
+
+Prior to this decision, these mechanisms existed in formal proofs and architecture specs but had no live Still-Slab engine in `Std.Algorithms`, leaving `delc-graph-session.ss` on non-cryptographic FNV-1a spine hashes and leaving the epistemic execution backbone at ten engines without live algebraic state composition or superposition collapse.
+
+* Decision
+
+1. *New Eleventh Still-Slab Engine (`Std.Algorithms`)*: Implement `:tao3k/kontinuum/std/algorithms/epistemic-state-algebra` (`std/algorithms/epistemic-state-algebra.ss`) plus Yuanxu feature `+epistemic-state-algebra` (`std/algorithms/features/epistemic-state-algebra/`) and register `EpistemicStateAlgebraEngine.` in `std/algorithms/{objects,interface,types}.ss` and `init.ss`.
+   - Pin all hot-path bitsets and operator arrays via `##still-copy` (`u64vector` two-bit superposition lanes, PosBool JTMS witness bitmasks, `s64vector` exact integer right-affine operators, 128-byte cache-aligned audit slab) with ARM64 acquire-release seqlock wait-free readers and exact-once atomic shutdown.
+   - Enforce monotonic two-bit transitions (`00 -> 01 -> {10, 11}`), inductive `drift-acc-bp <= tau-safe-bp` demand repair, exact integer right-affine homomorphism and associativity with epoch fencing, and strict `bridge_tokens * 100 < total_tokens * 8` AST Def-Use bridge admission.
+2. *Cryptographic Zero-Trust Tenant Isolation (`Runtime.emmu-kv`)*: Upgrade `%compute-h-spine-u8` in `runtime/emmu-kv/delc-graph-session.ss` to keyed `:std/crypto/hmac` `hmac-sha256(domain-key-32b, payload)` and wrap `delc-session-for-runtime` and `delc-session-reset!` in zero-closure `unwind-protect` locking.
+3. *Eleven-Engine Epistemic Execution Backbone (`Server.epistemic-plane`)*: Embed `esa-store` into `server/epistemic-plane/epistemic-execution-backbone.ss` (`+EEB-BACKED-ENGINES+ = 11`), coupling `epsilon`-drift repairs to `frontier-fence-rewind-epoch!`, projecting live `DELC-GraphKV` turns into the two-bit superposition slab and sub-eight-percent bridge verifier, and surfacing live telemetry through OpenAI `/v1/chat/completions` serving responses.
+4. *Formal Verification First*: Machine-verify all red-team counterexamples and blue-team invariants across Lean 4 (`EpistemicStateAlgebraSafety.lean`), Quint (`epistemic_state_algebra_spec.qnt`, `100,000 x 60` Rust simulation), and strict SysML v2 (`epistemic-state-algebra.sysml`).
+
+* Consequences
+
+- Multi-hypothesis reasoning folds exponential `O(2^k)` KV prefix branching into `256`-byte L1-resident bitset operations with monotonic `noneOf` refutation latches.
+- Algebraic module composition and strict `< 8%` AST Def-Use selective bridge refresh quantify and enforce `> 92%` avoided prefill weight reads under epoch and shutdown fences.
+- Tenant Split-Merkle `H_spine` handles gain cryptographic `HMAC-SHA256` isolation without adding any C/FFI or `Any` types.

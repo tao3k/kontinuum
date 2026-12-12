@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0085 — Hardware-Pairwise NEON vpaddq_f32 0-ULP RMSNorm, 16-Wide Estrin Attention Softmax & Multi-Core Parallel Qwen4 QSA Indexer
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0085 — Hardware-Pairwise NEON vpaddq_f32 0-ULP RMSNorm, 16-Wide Estrin Attention Softmax & Multi-Core Parallel Qwen4 QSA Indexer :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0085
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0084][ADR-0084 16-Wide NEON Exact Estrin Activations, 4-Head Register-Tiled QSA Indexer & Parallel Pass-3 Wave Verification]]
+:SYSML_PACKAGE: KontinuumSingleHostNeonRmsnormSoftmaxParQsaProtocols
+:END:
+
+** 1. Context & Architectural Ceiling Audit
+
+After =ADR-0084= eliminated the scalar =libm expf()= cliff in =Gemma-4= softcap /
+GeGLU / SwiGLU (`3.87x--8.27x`) and vectorized the single-thread =Qwen4-35B-A3B=
+QSA indexer (`27.18x`), three high-frequency single-host CPU ceilings remained
+on the =Gemma-4-26B/31B= and =Qwen4-35B-A3B= decode paths:
+
+1. *Recursive Scalar Pairwise RMSNorm Tree (=csrc/backends/cpu/cpu_kernels.c=)*:
+   =pairwise_sum_sq_f32= executed `~2 * dim` recursive function calls per row
+   followed by a scalar `(x[i] * inv_rms) * w[i]` loop (`11.96 us/row` on
+   =Gemma-4-31B= `H=5376`, `6.82 us/row` on =Gemma-4-26B= `H=3840`, `3.49 us/row`
+   on =Qwen4-35B-A3B= `H=2048`). Because =Gemma-4= executes 4 full-hidden
+   RMSNorms per layer across 60 layers (`240` rows/token), recursive RMSNorm
+   alone burned **`~2.87 ms/token`**.
+2. *Scalar GQA Attention Softcap & =libm expf()= Softmax (=csrc/backends/cpu/cpu_kernels.c=)*:
+   =gqa_cow_attention_head= ran scalar =kont_softcap_f32= inside the dot loop,
+   then scalar =expf(att_buf[t] - max_score)= over all `pos - t_start + 1`
+   attention logits, then multiplied =att_buf[t] * inv_sum= inside the `P*V` loop.
+3. *Single-Core =Qwen4-35B-A3B= Long-Context QSA Scoring (=csrc/core/prim_hc_ple_qsa.c=)*:
+   At `32K--128K` context (`G=8,192--32,768`, `H=32`, `D=128`), single-thread
+   NEON scoring still spent `1.93--6.64 ms` per indexer pass on one core even
+   though the `n_mid = local_start - sink_end` compressed blocks are completely
+   independent.
+
+** 2. Decision
+
+1. *32-Element Chunk-Aligned Hardware-Pairwise ARM64 NEON =vpaddq_f32= 0-ULP RMSNorm*:
+   - Update =pairwise_sum_sq_f32= in =csrc/backends/cpu/cpu_kernels.c= with
+     32-element chunk leaves reduced via `8` parallel `vmulq_f32` + 4-stage
+     `vpaddq_f32` hardware-pairwise trees (exact IEEE-754 parenthesization under
+     `#pragma STDC FP_CONTRACT OFF`), paired with a 16-wide NEON
+     `vmulq_f32(vmulq_f32(x, inv_rms), w)` scale pass in
+     =deterministic_rmsnorm_row_f32=.
+   - Chunking by `32` ensures `100%` NEON coverage on BOTH power-of-2 dimensions
+     (=Qwen4= `H=2048`, bit-exact `0-ULP` with the legacy recursive tree) AND
+     non-power-of-2 multiples of `32` (=Gemma-4-26B= `H=3840 = 120*32`,
+     =Gemma-4-31B= `H=5376 = 168*32`), with literal `memcmp == 0` `0-ULP` parity
+     against the portable scalar fallback across all `dim >= 1`.
+2. *Batched 16-Wide NEON Attention Softcap & Max-Shifted Estrin Softmax*:
+   - Add =kont_neon_softmax_inplace_f32= / =kont_softmax_inplace_f32= to
+     =csrc/include/kont_activation_neon.h= (reusing =kont_neon_expf_neg_f32x4=
+     and =kont_neon_scale_inplace_f32= with `n == 0` guard and lane-0 tail for
+     exact `B=1 == B=4` batch invariance).
+   - Update =gqa_cow_attention_head= to store raw scores, apply batched 16-wide
+     =kont_cpu_softcap_inplace_f32= when `attn_logit_softcap > 0`, apply
+     =kont_softmax_inplace_f32=, and read normalized probabilities directly in
+     the `P*V` loop.
+3. *Multi-Core Disjoint Parallel =Qwen4= QSA Block Scoring*:
+   - Add =kont_qwen4_qsa_par_ctx_t= and =kont_qwen4_qsa_score_range= to
+     =csrc/include/kont_qwen4_qsa_neon.h=.
+   - In =kont_qwen4_qsa_index_select= (=csrc/core/prim_hc_ple_qsa.c=), when
+     =kont_par_qsa_should_parallel(n_mid, work_ops, 1048576ULL)= holds, reuse the
+     existing persistent pthread pool (=kont_cpu_pool_parallel_for_tasks_ex=) to
+     populate disjoint `scores[idx]` (`idx = g - sink_end`) in parallel, then
+     feed `scores[0..n_mid-1]` into =qsa_heap_push= in deterministic ascending
+     `g` order — guaranteeing literal `memcmp == 0` identical Top-K token indices.
+
+** 3. Formal-Model-First Verification Evidence (Gate 1)
+
+- *Lean 4* (=dev/proofs/lean/SingleHostNeonPairwiseRmsnormSoftmaxAndParallelQsaSafety.lean=, `134L`):
+  `10/10` theorems (`LEAN_10_OF_10_OK`, `-DwarningAsError=true`, `0 sorryAx`,
+  cumulative `202/202`), proving `vpaddq_f32` pairwise equivalence, positive
+  epsilon guard, softmax non-empty & max-shift non-positivity (`x - max <= 0`),
+  parallel QSA partition coverage/disjointness/bounds, and deterministic
+  ascending heap insertion equivalence.
+- *CBMC `6.11.0`* (=csrc/include/kont_hotpath_kernels.h= +
+  =dev/proofs/cbmc/neon-rmsnorm-softmax-par-qsa-c11/harness.c=, `84L`):
+  `BASE 0 of 61 failed (rc=0)` + `8/8` red-team negative mutants `NEG-CAUGHT (rc=10)`
+  (cumulative `149/149`).
+- *SysML v2* (=dev/sysml/compiler/structural-context/single-host-neon-rmsnorm-softmax-par-qsa-protocols.sysml=, `199L`):
+  8th strict executable package
+  `KontinuumSingleHostNeonRmsnormSoftmaxParQsaProtocols::Audit() = true`
+  (`REQ-SHRS-1..3`, `12` witnesses = `4 admitted + 8 rejected`, `0 errors`;
+  cumulative `202` witnesses across `8` packages).
+
+** 4. Empirical M2 Pro Benchmarks & Verification (Gates 2 & 3)
+
+- *A/B Benchmark* (=benchmarks/neon-rmsnorm-softmax-and-par-qsa-bench.c=, linked
+  directly against `.gerbil/runtime/libkontinuum_substrate.dylib`):
+  - *Hardware-Pairwise NEON `vpaddq_f32` RMSNorm* (`RMSNORM_0ULP_ALL_23_DIMS_MEMCMP_OK`):
+    - =Qwen4-35B-A3B= (`H=2048`): `3.488 us -> 0.355 us` (**`9.82x`**, `0-ULP`)
+    - =Gemma-4-26B-A4B-it= (`H=3840`): `6.820 us -> 0.645 us` (**`10.57x`**, `0-ULP`)
+    - =Gemma-4-31B-it= (`H=5376`): `11.961 us -> 0.944 us` (**`12.67x`**, `0-ULP`)
+  - *16-Wide NEON Estrin Attention Softmax* (`max_abs_err = 1.19e-7`, 12 lengths):
+    - `len=4096`: `15.15 us -> 3.32 us` (**`4.56x`**)
+    - `len=16384`: `60.63 us -> 13.90 us` (**`4.36x`**)
+    - `len=32768`: `122.29 us -> 54.73 us` (**`2.23x`**)
+  - *Multi-Core Parallel =Qwen4-35B-A3B= QSA Indexer* (`0ULP_MEMCMP_OK`, `n=2048`):
+    - `32K` (`G=8,192`): `1,931.1 us -> 1,632.6 us` (`1.18x` on top of `27.18x` NEON)
+    - `128K` (`G=32,768`): `6,637.6 us -> 2,612.9 us` (**`2.54x--3.67x`** on top of `27.18x` NEON -> `~80x--100x` cumulative)
+- *Actor-Fanout Stress & Full Regression*:
+  - =t/integration/server/neon-rmsnorm-softmax-and-par-qsa-test.ss=: `8x GAMBOPT=p8`
+    concurrent stress `STRESS_8X_PARALLEL_OK`; full `just test-server-unit`
+    `92/92` suites PASS; `just build-serve` + `OTOOL_ZERO_CRYPTO_SSL_OK`.
+- *Consequences & Next Leverage*:
+  - Dual-mode C11 `-Wall -Wextra -Werror` clean (NEON + scalar fallback), zero
+    new environment variables (Rule 4b), zero new thread pools (Rule 4d), all
+    files `< 800L`.
+  - Profiling `32K` vs `128K` parallel QSA revealed `~1.3 ms` macOS
+    `pthread_cond_wait` worker wakeup overhead in the shared CPU pool, making
+    bounded adaptive spin-then-park wakeup in =csrc/backends/cpu/cpu_simd_q4.h=
+    a high-leverage global multiplier for the next round.

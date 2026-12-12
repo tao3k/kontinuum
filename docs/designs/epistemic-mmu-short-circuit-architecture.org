@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Epistemic MMU — Pure-Gambit Short-Circuit Address Translation, Probationary Upward Compilation & Starvation-Free Fault Elevator :design:sdd:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-short-circuit
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicMmuShortCircuit
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicMmuShortCircuitTranslationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt
+:END:
+
+** 1. Architectural Mandate: Pure-Gambit Short-Circuit Epistemic MMU
+
+Under Kontinuum's Post-Bandwidth Epistemic Convergence architecture ([[file:post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]), =Runtime.emmu= translates a virtual epistemic address (=EVA=) directly into a verified on-chip symbolic morphism, treating multi-GB DRAM tensor and weight reads as a last-resort L2 Epistemic Page Fault:
+
+| Architectural Axis | =Runtime.emmu= Authoritative Contract |
+|---|---|
+| *Control & Slab Substrate* | *100% Pure Gerbil/Gambit*: 128B header-compensated `still` `u64vector` slab (`0` GC pointers) + 60-bit unboxed lanes + flat tail-call closures |
+| *Primary Hit Class* | *L0 Morphism TLB Hit* (`~100-500 ns`, `0` GPU wakeup, `0 B` DRAM weights) |
+| *Compilation Direction* | *Probationary Upward Compilation*: verified L2 trajectories compile into L0 TLB entries (`>= 3` clean hits), then evict warm residuals to cold NVMe |
+| *Residual Tensor Payload* | *Orthogonal Residual State* ($\mathcal{I}_{\text{raw}} \setminus \mathcal{I}_{\text{sym}}$) with lossless partition conservation (`sym + res = raw`) |
+| *Cache Coloring* | `<= 24 MiB` SLC locked (`<= 8 MiB` module TLB + `<= 6 MiB` lattice/trie + `<= 10 MiB` micro-core); DRAM weight streams quarantined `No-Allocate` |
+| *Page-Fault Dispatch* | *3-Trigger Fault Elevator*: work-conserving single-Actor zero-wait dispatch + concurrent coalescing + bounded foreground deadline (`<= 2000 us`) |
+
+** 2. Module Decomposition & Yuanxu Interfaces Under =Runtime.emmu=
+
+| Yuanxu Feature | Responsibility | Hard Invariant / Budget | Substrate |
+|---|---|---|---|
+| =Runtime.emmu +epistemic-tlb= | 3-level =EVA= translation (`L0 Morphism TLB -> L1 SLC Micro-Core -> L2 Page Fault`) with Dual-Anchor Guard | Hard invariants AND 256-bit FWHT Hamming radius (`R <= 16`, shrink-only); active module TLB `<= 8 MiB` | [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]], [[file:../../compiler/live-evolution/objects.ss][objects.ss]] |
+| =Runtime.emmu +upward-compiler= | Two-phase Probationary Upward Compilation (`PROBATION -> GRADUATED`) + Lattice Subsumption GC | `>= 3` clean verified L0 hits before NVMe residual eviction; `0` premature NVMe ping-pong | [[file:../../std/algorithms/residency-vm.ss][residency-vm.ss]] |
+| =Runtime.emmu +residual-state= | Lossless symbolic-vs-residual partitioner (`sym + res = raw`) + `No-Allocate` DRAM quarantine | Zero dropped raw tokens; exact break-even (`cExtract < sym * cAttn`); full-context `Audit0ULP` bypass | [[file:../../runtime/emmu/adaptive-serving-wave.ss][adaptive-serving-wave.ss]] |
+| =Runtime.emmu +fault-elevator= | SRFI-226 Actor suspension & 3-trigger coalescing elevator | Immediate dispatch on `runnableSymbolic == 0` OR `depth >= 4` OR `oldestFgAgeUs >= 2000 us` (`0` spin-wait cores) | [[file:../../runtime/emmu/async-overlap-orchestrator.ss][async-overlap-orchestrator.ss]] |
+| =Runtime.emmu= (Pure-Gambit Slab) | Single non-pointer `still` `u64vector` 128B-aligned cell pool + sentinel flat dispatch table | `0` C11 business logic, exact 60-bit unboxed lanes (`4x60 + 1x16 = 256` FWHT), `0` Bignum boxing, IRQ-enabled retry loop | [[file:../../runtime/concurrency/atomic.ss][atomic.ss]] |
+
+#+begin_example
+EVA = (Split_Merkle_H_spine, Choice_Context, Intent_Schema)
+  |
+  +--> [L0: Epistemic TLB]     bisim_hash & invariants & popcnt256(anchor ^ sig) <= trustRadius
+  |                             -> ~250 ns on-chip execution, 0 B DRAM weights!
+  +--> [L1: SLC Micro-Core]    narrowed 2..16 legal choices & passes zero-DRAM verifier + break-even gate
+  |                             -> ~50 us..1 ms on-chip, 0 B multi-GB weights!
+  +--> [L2: Epistemic Fault]   suspend Actor via SRFI-226 into 3-Trigger Fault Elevator
+                                -> dispatch on (runnableSym == 0 | batch >= 4 | fgAge >= 2000 us)
+                                -> mount Orthogonal Residual State (`No-Allocate` DRAM quarantine)
+                                -> E-core Probationary Upward Compilation (3 clean hits -> graduate -> evict residual to NVMe)
+#+end_example
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Three-Level Zero-DRAM Translation & Dual-Anchor FWHT Radius Calibration
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-1
+:SYSML_REQ: REQ-EMMU-SC-1
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu +epistemic-tlb= MUST translate =EVA= queries through `L0 -> L1 -> L2` with `0 B` multi-GB DRAM weights on L0 and L1 hits. L0 admission MUST require BOTH exact symbolic invariants (`bisim_skeleton_hash`, proven invariant bitmask, domain scope) AND 256-bit FWHT Hamming distance `<= trustRadius` (`R_init <= 16`). Any semantic counterexample at distance `delta` MUST shrink `trustRadius` monotonically to `min(trustRadius, delta - 1)` (never auto-widening).
+
+**** Scenario: Isomorphic Syntax With Divergent Financial Rounding Semantics
+- WHEN an L0 candidate matches AST skeleton and types on a financial routine whose comments/identifiers diverge in FWHT space (`semDist > trustRadius`, or a counterexample is caught at `delta = 8`)
+- THEN the Dual-Anchor Guard SHALL fail closed to L2 Page Fault and shrink `trustRadius` permanently to `7` (`radiusWidenedCount == 0`).
+
+*** Requirement: Probationary Upward Compilation Eliminating NVMe Ping-Pong
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-2
+:SYSML_REQ: REQ-EMMU-SC-2
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu +upward-compiler= MUST stage newly compiled L0 entries in `PROBATION`, retaining the compact Orthogonal Residual State in warm DRAM quarantine until `>= 3` consecutive verified L0 hits complete with `0` deopts; ONLY upon `GRADUATED` promotion MAY the residual tensor be evicted to cold NVMe audit storage.
+
+**** Scenario: Brittle Rule Deopts on 2nd Invocation vs. Graduated Rule Evicts Cleanly
+- WHEN a freshly compiled L0 entry trips a guard during probation versus completing `3` clean hits
+- THEN probationary deopt SHALL recover from warm residual state with `0` NVMe reload stall (`prematureNvmeEvictCount == 0`), while the 3rd clean hit graduates and frees `100%` of warm residual DRAM.
+
+*** Requirement: Lossless Orthogonal Residual Conservation & Break-Even Admission
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-3
+:SYSML_REQ: REQ-EMMU-SC-3
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu +residual-state= MUST preserve lossless disjoint partition conservation (`symTokens + resTokens = rawTokens`, `0` dropped tokens), engage residual extraction only when `cExtract < symTokens * cAttn`, stream residual/weight reads with `No-Allocate` SLC bypass, and preserve full-context `Audit0ULP` bypass.
+
+**** Scenario: Redundant Boilerplate Partitioned Out Under Clean Break-Even
+- WHEN raw context contains `90%` deterministic CST/type boilerplate (`symTokens`) and `10%` informal architectural intent (`resTokens`) with `cExtract < symTokens * cAttn`
+- THEN L2 Page Fault mounts only the compact boundary descriptor + orthogonal residual frames with `0` lost tokens and strict attention-cost reduction.
+
+*** Requirement: Three-Trigger Work-Conserving & Starvation-Free Fault Elevator
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-4
+:SYSML_REQ: REQ-EMMU-SC-4
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu +fault-elevator= MUST suspend faulting Actors via SRFI-226 (`0` busy-polling cores) and dispatch immediately upon `runnableSymbolic == 0` (`0 ns` single-Actor interactive wait), `elevatorDepth >= 4`, OR `oldestFgAgeUs >= 2000 us` (guaranteeing interactive foreground Actors never starve behind continuous background symbolic batches).
+
+**** Scenario: Continuous Background Symbolic Stream With Queued Interactive Foreground Fault
+- WHEN `5` background symbolic Actors keep `runnableSymbolic > 0` while an interactive foreground fault waits in the elevator
+- THEN once `oldestFgAgeUs` reaches `2000 us`, the deadline trigger SHALL dispatch the elevator immediately (`fgStarvationCount == 0`), while single-Actor sessions dispatch at `0 ns` (`singleActorStallCount == 0`).
+
+*** Requirement: Module-Scoped <= 8 MiB Active TLB Quota & Lattice Subsumption GC
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-5
+:SYSML_REQ: REQ-EMMU-SC-5
+:REQ_MODALITY: MUST
+:END:
+
+Active module L0 Epistemic TLB MUST be strictly capped at `<= 8 MiB` via background Lattice Subsumption GC (merging `m >= 2` narrow guards into `1` general rule) and module-scoped `H_spine` paging over durable storage, keeping total on-chip SLC (`8 + 6 + 10 = 24 MiB`) strictly bounded with `>= 8 MiB` OS headroom on `32 MiB` chips regardless of unbounded disk archive size.
+
+**** Scenario: Switching Project Modules With 100,000 Archived Disk Rules
+- WHEN the developer switches workspace modules while the durable archive grows unboundedly on disk
+- THEN EMMU swaps only the active module's hot TLB page within `<= 8 MiB` (`tlbQuotaOverflowCount == 0`), leaving `>= 8 MiB` SLC clean for `WindowServer` and IDE hot sets.
+
+*** Requirement: 100% Pure Gerbil/Gambit Zero-C11 Slab, 60-Bit Unboxed Ceiling & STW-GC Safety
+:PROPERTIES:
+:ID: kont-design-emmu-sc-req-6
+:SYSML_REQ: REQ-EMMU-SC-6
+:REQ_MODALITY: MUST
+:END:
+
+=Runtime.emmu= MUST contain `0` lines of C11 business logic and `0` active C stack frames on the hot path so SRFI-226 continuation capture works at every guard/DFA/Ascent instruction without C-Stack Sandwich traps. All cognitive cells MUST reside in header-compensated 128B-aligned `still` `u64vector` slabs (`0` GC-scanned pointers) using exact 60-bit unboxed fixnum lanes (`< 2^60`, empirically verified on Actor-Fanout Gambit: `4 x 60 + 1 x 16 = 256` bit FWHT, modulo-`2^60` even Seqlock wrap via SRFI-230 acquire/release atomics), confining `(declare (not interrupts-enabled))` strictly to loop-free O(1) leaf probes (preventing Actor-Fanout STW-GC AB-BA deadlocks), pinning `still` slabs across GPU doorbell fences, and protecting power-of-two flat dispatch tables with a fail-closed sentinel procedure (`0` SIGSEGV under `(not safe)`).
+
+**** Scenario: STW-GC Arrives Mid-Odd-Seqlock With In-Flight GPU Doorbell & Slot Revocation
+- WHEN a Actor-Fanout STW-GC safepoint triggers while the writer holds an odd Seqlock epoch, a GPU doorbell CB reads the `still` slab, and slot `0` is concurrently revoked
+- THEN the IRQ-enabled bounded retry loop reaches safepoint with `gcDeadlockCount == 0`, the `still` slab stays pinned (`stillPrematureFreeCount == 0`), and masked dispatch calls fall back cleanly to `%emmu-deopt-sentinel` (`nullCallCrashCount == 0`).
+
+** 4. Failure Modes & Formal Red-Team Hardening Ledger (`E1..E5` + Gambit `G1..G5`)
+
+| # | Vulnerability / Failure Mode | Fail-Closed Calibration & Structural Fix | Machine-Checked Proof |
+|---|---|---|---|
+| *E1* | Loose FWHT trust radius causes silent semantic corruption (e.g. rounding direction flip) | Triangle-inequality safe ball (`2*R < d(anchor, cex)`) + monotonic shrink-only on counterexample (`R' = min R (delta - 1)`) | Lean Thm 1 & Thm 2 + Quint `dualAnchorGuardShrinksRadiusOnCounterexampleTest` |
+| *E2* | Eager upward-compile -> immediate NVMe evict -> early deopt causes NVMe ping-pong thrash | Two-phase `PROBATION -> GRADUATED` (`N_prob = 3` clean hits before NVMe eviction) | Lean Thm 4 + Quint `probationPreventsPrematureNvmeEvictionTest`, `graduatedMorphismEvictsResidualToNvmeTest` |
+| *E3* | Lossy residual stripping breaks exact reconstruction or wastes extraction CPU | Disjoint lossless conservation (`sym + res = raw`) + exact break-even (`cExtract < sym * cAttn`) + `Audit0ULP` bypass | Lean Thm 5 |
+| *E4* | Continuous background symbolic queue starves interactive foreground Actor in Fault Elevator | 3-Trigger Elevator (`runnableSym == 0` OR `depth >= 4` OR `oldestFgAgeUs >= 2000 us`) | Lean Thm 8 + Quint `singleActorFaultElevatorDispatchesZeroWaitTest`, `continuousSymbolicLoadCannotStarveFgFaultTest` |
+| *E5* | Unbounded upward-compiled rules bloat L0 TLB past `< 24 MiB` SLC budget | Lattice Subsumption GC (`m >= 2 -> 1`) + module-scoped `H_spine` paging (`<= 8 MiB` hard cap) | Lean Thm 6 & Thm 7 + Quint `modulePagingAndSubsumptionGcQuotaTest` |
+| *G1* | `>= 2^60` `u64vector-ref` boxes to Gambit Bignum; `4x60 = 240` drops 16 FWHT bits | Exact empirical 60-bit ceiling (`< 2^60`) + lossless `5`-lane (`4x60 + 1x16 = 256`) unboxed FWHT | Gambit Lean Thm 1 & Thm 2 |
+| *G2* | Plain `u64vector-ref` lacks ARM64 acquire/release barriers & overflows `2^60` | SRFI-230 `:std/sync/atomic` Seqlock cell (`atomic.ss`) + modulo-`2^60` even wrap | Gambit Lean Thm 4 + Gambit Quint `seqlockEvenParityCycleTest` |
+| *G3* | `(not interrupts-enabled)` on Seqlock retry loop deadlocks Actor-Fanout STW-GC | Confine `(not interrupts-enabled)` strictly to loop-free O(1) leaf; IRQ-enabled bounded retry | Gambit Quint `stwGcWhileWriterInOddEpochNeverDeadlocksTest`, `boundedSeqlockRetryYieldsCleanlyTest` |
+| *G4* | GC collects `still` `u64vector` while async GPU doorbell CB still reads raw address | Root-table pin + `still-obj-refcount` released ONLY after GPU CB completion fence | Gambit Quint `stillSlabPinnedUntilGpuCbCompletionFenceTest` |
+| *G5* | OOB or revoked `#f` slot under `(not safe)` `##vector-ref` causes SIGSEGV | Power-of-two bitmask indexing (`idx & (N-1)`) + prefilled `%emmu-deopt-sentinel` (never `#f`) | Gambit Lean Thm 5 + Gambit Quint `revokedDispatchSlotFallsBackToSentinelZeroCrashTest` |
+
+** 5. Verification & Disjoint Formal Division of Labor
+
+| Artifact | Exclusive Formal Responsibility | Machine-Checked Gate |
+|---|---|---|
+| [[file:../../dev/proofs/lean/EpistemicMmuShortCircuitTranslationSafety.lean::namespace Kontinuum.EpistemicMmuShortCircuitTranslationSafety][EpistemicMmuShortCircuitTranslationSafety.lean]] | *Metric, Conservation & Quota Proofs (8 theorems)*: Hamming triangle separation, monotonic counterexample shrinkage, 3-level `0 B` DRAM shortcut, probationary vs. eager eviction dominance, orthogonal residual conservation & break-even, unbounded-archive `<= 24 MiB` SLC headroom, subsumption GC reduction, 3-trigger elevator predicates | `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`) |
+| [[file:../../dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean::namespace Kontinuum.GambitZeroFfiEmmuSlabSafety][GambitZeroFfiEmmuSlabSafety.lean]] | *Pure-Gambit Bit-Level, Alignment & Zero-Boxing Proofs (8 theorems)*: empirical 60-bit fixnum ceiling, 5-lane 256-bit FWHT bijection, 128B object-header compensation, modulo-`2^60` Seqlock wrap, power-of-two mask bounds, zero C-Stack Sandwich, FFI tax elimination, zero-pointer GC & zero closure alloc | `lean -DwarningAsError=true` (`0 sorry`, `0 axiom`) |
+| [[file:../../dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt::module epistemic_mmu_short_circuit_spec][epistemic_mmu_short_circuit_spec.qnt]] | *Stateful Short-Circuit EMMU Lifecycle Protocols*: counterexample radius shrinkage, probation -> graduation NVMe eviction, single-Actor zero-wait & continuous-load starvation-free 3-trigger elevator, `<= 8 MiB` module TLB paging & GC | `quint run --max-samples=5000 --max-steps=35 --invariant=invAllSafety` + `quint test` (`6/6` PASS) |
+| [[file:../../dev/proofs/quint/gambit_zero_ffi_emmu_slab_spec.qnt::module gambit_zero_ffi_emmu_slab_spec][gambit_zero_ffi_emmu_slab_spec.qnt]] | *Actor-Fanout Gambit Runtime Concurrency Protocols*: STW-GC safepoint vs. odd Seqlock deadlock freedom, `still` slab GPU doorbell pinning, revoked sentinel flat dispatch zero-crash, bounded retry yield, zero C stack frames | `quint run --max-samples=5000 --max-steps=35 --invariant=invAllSafety` + `quint test` (`6/6` PASS) |
+| [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-short-circuit.sysml::package KontinuumEpistemicMmuShortCircuit][epistemic-mmu-short-circuit.sysml]] | *Refactored EMMU Structural Contract*: `+epistemic-tlb`, `+upward-compiler`, `+residual-state`, `+fault-elevator`, `PureGambitStillSlabSubstrate`, `REQ-EMMU-SC-1..6`, `Audit()` | `sysml -validate -strict` (`no errors`) + `Audit() = true` |
+| [[file:post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]] | Parent Post-Bandwidth Epistemic Convergence paradigm (`VCV / NSR / EAS`) | Aligned (`REQ-PBEC-1..5`) |
+| [[file:../architecture/epistemic-gain-calibration-and-alternatives.org][epistemic-gain-calibration-and-alternatives.org]] | Quantitative ROI break-even & counterexample calibration audit | Aligned (`Audit() = true`) |

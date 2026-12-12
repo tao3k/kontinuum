@@ -1,0 +1,62 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;; Pure homoiconic c-ast facade for Metal 3 B=1..64 core/EMMU-KV/router/AMX (ZERO raw MSL strings).
+
+(import :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-embed-attn
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-qmm-glu-router
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-router-select
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles)
+
+(export emit-graph-batch-core-ast)
+
+(def (emit-graph-batch-core-ast)
+  (append (emit-batch-embed-attn-ast)
+          (emit-batch-qmm-glu-router-ast)
+          (emit-batch-router-select-ast)
+          (emit-batch-mv-wide-ast)
+          (emit-spec-quant-tiles-ast)
+          (emit-sxhalf-quant-tiles-ast)
+          (emit-compact-amx-tiles-ast)
+          (emit-paired-k-amx-tiles-ast)
+          (emit-paired-k-verify-tiles-ast)
+          (emit-paired-k-shortlist-tiles-ast)
+          (emit-epistemic-super-attn-tiles-ast)
+          (emit-oopp-pyramid-conv-tiles-ast)
+          (emit-compact-moe-amx-tiles-ast)
+          (emit-compact-hc-amx-tiles-ast)
+          (emit-cegar-surgical-tiles-ast)
+          (emit-exact-lmhead-pruning-tiles-ast)
+          (emit-exact-q40-lmhead-pruning-tiles-ast)
+          (emit-zero-shift-hoisted-tiles-ast)
+          (emit-gpu-native-quant-tiles-ast)
+          (emit-eagle-draft-tiles-ast)
+          (emit-coalesced-lmhead-mma-tiles-ast)
+          (emit-narrow-quant-decode-tiles-ast)
+          (emit-moe-gdn-decode-tiles-ast)
+          (emit-ptq-tglut-tiles-ast)
+          (emit-moe-router-mass-tiles-ast)
+          (emit-moe-lookahead-confinement-tiles-ast)
+          (emit-grouped-verify-attn-tiles-ast)))

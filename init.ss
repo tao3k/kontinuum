@@ -8,6 +8,68 @@
 (import :tao3k/yuanxu/module-system/selection/init-syntax)
 
 (yuanxu!
+  ;; ── Foundational Yuanxu Standard Library (POO Prototypes, Contracts & Algorithms) ──
+  :load-modules "./std"
+    mode: explicit
+    mount: Std
+    export: StdSource
+    :test-dir "./t"
+    (types)
+    (contracts)
+    (protocols)
+    (codec)
+    (ops)
+    (telemetry)
+    (cache)
+    (lease)
+    (pipelines)
+    (testing)
+    (algorithms
+      +smooth-roofline
+      +csr-graph
+      +spherical-cone-gumbel
+      +sherman-morrison-rls
+      +stratified-quant
+      +interval-pruner
+      +content-packstore
+      +residency-vm
+      +quant-codecs
+      +suffix-automaton
+      +ngram-engram
+      +latent-micro-propagator
+      +spec-roofline
+      +plas-tree-reshaper
+      +utf-bpe-normalizer
+      +lossless-gemv-cegar-planner
+      +epistemic-tlb-slab
+      +epistemic-governor
+      +epistemic-frontier-kernels
+      +lineage-pool
+      +single-node-lowmem-energy-engine
+      +long-horizon-lineage-ascent-evolution
+      +long-horizon-resumable-branch-governor
+      +epistemic-slab-packstore
+      +diamond-suffix-salvage
+      +still-ring-slab
+      +tool-effect-and-causal-handoff
+      +turn-quiescent-config-governor
+      +coherent-serving-lease-governor
+      +decision-head-uma-lease-governor
+      +epistemic-decision-collapse
+      +proof-carrying-skill-cartridge
+      +epistemic-decision-packstore
+      +reversible-epistemic-continuation
+      +byzantine-epistemic-mesh
+      +graph-diff-morphism
+      +counterfactual-causal-refutation
+      +self-evolving-verifier
+      +semantic-residual-transport
+      +epistemic-silicon-synthesis
+      +margin-certified-depth-exit
+      +epistemic-state-algebra
+      +epistemic-fabric-governor
+      +epistemic-sync-governor)
+
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
     mode: auto
@@ -15,36 +77,216 @@
     export: ProfilesSource
     :test-dir "./t"
 
-  ;; ── Continuation-Native True-SMP Execution Plane ──
+  ;; ── Continuation-Native Actor-Fanout Execution Plane (Explicit DI Modules + Features) ──
   :load-modules "./runtime"
-    mode: auto
+    mode: explicit
     mount: Runtime
     export: RuntimeSource
-    :profiles (exec.phase0-sim tiering.eta-predictive assurance.contract-verified)
+    :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
+    (continuation
+      +control-sync-governor
+      +think-trap
+      +demand-ascent
+      +effect-handlers
+      +dual-slot-pipeline
+      +dag-effects
+      +certified-orchestrator)
+    (concurrency
+      +actor-coordination
+      +adaptive-actor-plan
+      +actor-dispatch-pool
+      +adaptive-actor-supervisor
+      +actor-worker-pool
+      +worker-io-lane
+      +fiber-continuation-lane
+      +actor-executor
+      +thread-scenarios)
+    (batch-coalescer)
+    (decode
+      +speculative-draft
+      +epistemic-wave-governor
+      +unified-wave-compiler
+      +geometric-wave-horizon
+      +structural-grammar
+      +jacobi-lookahead
+      +epistemic-orchestrator
+      +epistemic-bridge
+      +mcone-stratum
+      +serving-regime-mop
+      +structural-cone-spec
+      +mcone-hole-mop
+      +bitplane-fastweight
+      +sampler-config
+      +plan-repair-verifier
+      +compute-dag-installer
+      +kbp-bilinear-decoder
+      +epistemic-slot-slab
+      +epistemic-frame-scheduler
+      +dense-router
+      +expert-planner
+      +gguf-tokenizer
+      +wavefront-runtime
+      +spine-lda-wavefront
+      +core-schedulers
+      +elastic-wavefront-moe
+      +spine-migration
+      +spec-verify-lanes)
+    (emmu-kv
+      +kv-planner
+      +strata-residency
+      +fabric-session
+      +mesh-serving-sync-governor
+      +short-circuit-serving
+      +gguf-tensor-index
+      +bitplane-pager
+      +predictive-pager
+      +spectral-basis
+      +tensor-abi
+      +pingpong-lfu
+      +mesh-emmu-cache
+      +mesh-emmu-feedback
+      +packstore-integrity-guard
+      +emmu-scope-runtime
+      +epistemic-mmu
+      +subspace-head-bank
+      +branch-lease-lane
+      +slab-buffer-pool
+      +epoch-ledger
+      +super-warp
+      +strat-gdn
+      +pipeline
+      +half-precision-kv
+      +int-matmul-kv
+      +mixed-kv-tier
+      +async-overlap
+      +merkle-hybrid
+      +spec-tree-verify
+      +device-async-ffn
+      +batched-tree-emmu
+      +vpt-megawave
+      +tiered-pyramid-ring
+      +convergence-zerospill-wave
+      +unified-end-to-end-wave
+      +adaptive-serving-wave
+      +graded-sparse-serving
+      +ctx-governed-wave
+      +escape-residency-wave
+      +resumable-silicon-bank
+      +streaming-silicon-fabric
+      +durable-streaming-checkpoint
+      +graceful-drain-checkpoint
+      +observability-quota-drain
+      +audit-chain-policy-reload
+      +distributed-protocol-bridge
+      +distributed-handoff-mesh
+      +cluster-quorum-failover
+      +federated-quorum-reconciler
+      +manifest-converged-topology
+      +federated-bloom-inventory
+      +scheme-pure-boundary
+      +epistemic-tlb
+      +upward-compiler
+      +residual-state
+      +fault-elevator
+      +federated-fabric
+      +serving-lifecycle-governor
+      +silicon-bank-governor
+      +dag-sealing
+      +ascent-governance
+      +wire-frame-codec
+      +plas-epistemic-wavefront
+      +endogenous-self-gate
+      +pd-slab-stage
+      +packstore-ab-rotation
+      +protocol-registry
+      +kv-scope
+      +graph-kv-session
+      +lineage-session
+      +prompt-prefix-cache)
+    (recurrent-state)
+    (inference-engine
+      +execution-policy)
+    (config
+      +governed-reload)
+    (evolution
+      +probationary-distiller)
+    (epistemic-attention)
+    (oopp-prefill)
+    (residency
+      +residency-guard
+      +pareto-kdt-governor
+      +pressure-policy
+      +oopp-effect-handlers
+      +moe-strata-cache
+      +spec-tree-actors
+      +think-continuation-trap
+      +oopp-wave-bridge
+      +hole-dag-actors
+      +span-serving-actors
+      +bitplane-fastweight-actors
+      +memory-governor-policy
+      +checkpoint-protocol
+      +serving-session-records
+      +scheduler-credit)
+    (substrate-bridge)
+    (wave-compiler
+      +int-matmul
+      +heterogeneous-glu
+      +mixed-quant
+      +vocab-head
+      +gdn-chunk
+      +dynamic-pipeline)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"
-    mode: auto
+    mode: explicit
     mount: Compiler
     export: CompilerSource
-    :profiles (exec.phase0-sim assurance.contract-verified)
+    :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (ascent-scheduler)
+    (contract-decoder)
+    (extension-registry)
+    (graph-ir)
+    (live-evolution)
+    (stratum-graph-kv
+      +compiler-sync-governor)
+
+  ;; ── Epistemic Reasoning Plane (Temporal Causality, Evidence, Lineage Abstraction & Evolution) ──
+  :load-modules "./reasoning"
+    mode: explicit
+    mount: Reasoning
+    export: ReasoningSource
+    :profiles (exec.baseline-sim assurance.contract-verified)
+    :test-dir "./t"
+    (evidence)
+    (lineage)
+    (temporal-causality)
+    (evolution
+      +reasoning-sync-governor)
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"
-    mode: auto
+    mode: explicit
     mount: Kernel
     export: KernelSource
-    :profiles (exec.tier2-persistent-megakernel assurance.batch-invariant)
+    :profiles (exec.persistent-megakernel assurance.batch-invariant)
     :test-dir "./t"
+    (ring-buffer)
+    (substrate)
+    (tile-lang)
+    (tile-pipeline)
+    (tile-schedule
+      +roofline-tile-engine
+      +csr-dag-analyzer)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"
     mode: auto
     mount: Models
     export: ModelsSource
-    :profiles (exec.phase0-sim assurance.contract-verified)
+    :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
 
   ;; ── Executable RFC Phase-0 Verification Scenarios ──
@@ -54,10 +296,78 @@
     export: ScenariosSource
     :test-dir "./t"
 
+  ;; ── Declarative Functional Formal Proof FunFlow Contract ──
+  :load-modules "./dev/proofs/funflow"
+    mode: auto
+    mount: Proofs.Funflow
+    export: ProofsFunflowSource
+    :profiles (assurance.formal-bounded)
+    :test-dir "./t"
+
+  ;; Research ideas and their evidence are owned by Dev.paper.
+  :load-modules "./dev"
+    mode: explicit
+    mount: Dev
+    export: DevSource
+    :test-dir "./t"
+    (paper)
+
+  ;; ── Actor-Fanout Continuous-Batching HTTP/SSE & Delimited-Continuation Server Plane ──
+  ;; Domain-modularized under `./server` following the Yuanxu +feature architecture
+  ;; (`poo-flow/modules/sandbox` pattern) so every server capability is explicit,
+  ;; composable, and independently maintainable:
+  :load-modules "./server"
+    mode: explicit
+    mount: Server
+    export: ServerSource
+    :test-dir "./t"
+    (delimited-control
+      +preemption
+      +tool-park
+      +epistemic-fork
+      +crash-recovery
+      +entropy-prune
+      +continuation-checkpoint
+      +streaming-emit
+      +http-sse)
+    (idwr-mesh
+      +sparse-pager
+      +host-simd-fabric
+      +host-os-governor
+      +epoch-burst
+      +gguf-tokenizer)
+    (actor-protocol)
+    (delta-strata)
+    (scheduler-plane
+      +delta-strata
+      +oopp-hybrid-wave
+      +sse-zero-rollback)
+    (emmu-kv-tiering-plane
+      +emmu-kv-projection)
+    (continuation-plane)
+    (speculative-plane)
+    (compute-plane)
+    (epistemic-plane)
+    (http-plane)
+
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"
     mode: auto
     mount: Proofs.Quint
     export: ProofsQuintSource
     :profiles (assurance.formal-bounded)
-    :test-dir "./t")
+    :test-dir "./t"
+
+  ;; ── Yuanxu-Managed LLM-Task, Metal Hardware & E2E Benchmarks ──
+  ;; Strictly excluded from top-level production builds via `.make-spec-without`
+  ;; in `build.ss` and compiled on demand via `build.ss --benchmarks`
+  ;; (`.make-spec-for mounts: '(Benchmarks)`). Pure component micro-benchmarks
+  ;; live in hygienic `Std.Testing` suites under `t/yanxu/`.
+  :load-modules "./benchmarks"
+    mode: explicit
+    mount: Benchmarks
+    export: BenchmarksSource
+    :test-dir "./t"
+    (decision-collapse)
+    (decision-head)
+    (temporal-causality))

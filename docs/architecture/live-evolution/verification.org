@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Live Evolution — Formal Verification Matrix & Evidence
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Live Evolution — Formal Verification Matrix & Evidence :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-live-evolution-verification
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: audit
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Verification Artifacts
+
+All four core principles and all five adversarial boundaries are machine-checked
+across Kontinuum's three formal planes (Lean 4, Quint 0.33.0, and SysML v2):
+
+| Formal Plane | Artifact | Imported Foundations | Verified Properties |
+|--------------+----------+----------------------+---------------------|
+| *Lean 4 (v4.34 / Lake)* | [[file:../../../dev/proofs/lean/EvolutionChoiceSafety.lean][EvolutionChoiceSafety.lean]] | =LeanPoo.Functional.KeyIndex=, =Ascent.DependencyInvalidation=, =Ascent.FiniteChoice= (Dusa) | =clean_plane_preserved=, =kv_reuse_safe_iff=, =contaminated_prefix_rejected=, =prod_requires_certified=, =eval_worker_never_in_prod=, =dusa_choice_iff=, =dusa_forbids_live_without_peer_budget=, =dusa_forbids_contaminated_kv_reuse=, =dusa_forbids_unverified_native_in_prod=, =dusa_faulted_worker_fail_closed=, =dusa_epoch_decision_monotonic= |
+| *Lean 4 (v4.34 / Lake)* | [[file:../../../dev/proofs/lean/MarlinCausalBypass.lean][MarlinCausalBypass.lean]] | =LeanPoo.Functional.KeyIndex=, =Ascent.DependencyInvalidation=, =Ascent.FiniteChoice= (Dusa) | =clean_causal_cone_preserves_evidence=, =dusa_forbids_bypass_when_cone_dirty=, =dusa_tainted_or_unauthorized_fail_closed=, =dusa_forbids_bypass_without_0ulp=, =promotion_requires_0ulp_and_clean=, =bypass_strictly_dominates_thinking_cost= |
+| *Lean 4 (v4.34 / Lake)* | [[file:../../../dev/proofs/lean/SelfEvolutionEval.lean][SelfEvolutionEval.lean]] | =Ascent.FiniteChoice= (Dusa) | =promotion_independent_of_llm_claim=, =hallucination_never_promoted=, =tainted_eval_fail_closed=, =ground_truth_admits_promotion=, =broken_edges_empty_iff_verified=, =inadmissible_cannot_outrank_admissible=, =admissible_divergence_preserved= |
+| *Lean 4 (v4.36 / fan-out)* | [[file:../../../dev/proofs/lean/EvolutionActorHandoffSafety.lean][EvolutionActorHandoffSafety.lean]] | =Srfi230AtomicPairCasAndOrderRefinement=, =Srfi226LockFreeOneShotRefinement=, =FiberChannelDekkerCrossSchedNurseryRefinement=, =GambitActorHandoff= | =epoch_cas_mismatch_zero_alloc=, =epoch_cas_publish_linearizable=, =epoch_memory_orders_exact=, =epoch_wake_never_lost=, =broken_latch_fail_closed=, =skew_without_migration_rejected=, =foreign_or_revoked_rejected=, =promoted_multishot_no_epoch_authority=, =epoch_handoff_consumes_oneshot=, =consumed_oneshot_absorbs_later_epoch= |
+| *Quint 0.33.0* | [[file:../../../dev/proofs/quint/transactional-plan-rollback/runtime_evolution.qnt][runtime_evolution.qnt]] | Bounded protocol model + 4 adversarial mutant negative controls | =invProdNeverUnverified=, =invNoContaminatedKv=, =invNoCrossEpochSkew=, =invPeerBReserveHonored=, =invOneShotDisjoint=, =invFaultedWorkerFailClosed=; 3 deterministic/mutant tests + 3,000-sample randomized invariant simulation (0 violations) |
+| *SysML v2* | [[file:../../../dev/sysml/clause/runtime-evolution.sysml][runtime-evolution.sysml]], [[file:../../../dev/sysml/clause/marlin-causal-bypass.sysml][marlin-causal-bypass.sysml]], [[file:../../../dev/sysml/clause/self-evolution-eval.sysml][self-evolution-eval.sysml]] | =LiveEvolution=, =MarlinCausalBypass=, & =SelfEvolutionEval= packages | All three boundary calculations return =true= under =sysml -strict -no-record-cache -validate= |
+
+** Reproducible Verification Commands
+
+#+begin_src sh
+# 1. Lean 4 (POO KeyIndex + ASCENT DependencyInvalidation + ASCENT Dusa FiniteChoice)
+cd "${LEAN_POO_DIR:-../lean-poo}"
+LEAN_PATH="${GERBIL_ASCENT_DIR:-../gerbil-ascent}/packages/proofs/lean/.lake/build/lib/lean${LEAN_PATH:+:$LEAN_PATH}" \
+  lake env lean "$KONTINUUM_DIR/dev/proofs/lean/EvolutionChoiceSafety.lean"
+
+# 2. Lean 4 (Gambit-Multicore SRFI-230 + SRFI-226 + Dekker Wake -> Gerbil Actor Handoff)
+# Compile Gambit-Multicore models + GambitActorHandoff.olean into $ARTIFACTS, then:
+LEAN_PATH="$ARTIFACTS" lean "$KONTINUUM_DIR/dev/proofs/lean/EvolutionActorHandoffSafety.lean"
+
+# 3. Quint 0.33.0 (typecheck + deterministic/mutant tests + 3,000-trace invariant run)
+cd "$KONTINUUM_DIR"
+quint typecheck dev/proofs/quint/transactional-plan-rollback/runtime_evolution.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/runtime_evolution.qnt
+quint run --invariant=invAll --max-steps=25 --max-samples=3000 \
+  dev/proofs/quint/transactional-plan-rollback/runtime_evolution.qnt
+
+# 4. SysML v2 strict validation and executable boundary calculation
+sysml -strict -no-record-cache -validate \
+  -calc 'LiveEvolution::LiveEvolutionBoundary()' \
+  dev/sysml/clause/runtime-evolution.sysml
+#+end_src
+
+** Live Engine Implementation & Measured Evidence (Apple M2 Pro Metal)
+
+| Layer | Artifact | Verified Live Evidence |
+|-------+----------+------------------------|
+| *Upstream Library & Compiler Plane* | [[file:../../../compiler/live-evolution/objects.ss][compiler/live-evolution/objects.ss]], [[file:../../../t/yanxu/Compiler/live-evolution/live-evolution-test.ss][live-evolution-test.ss]], =tao3k/agentic-ai-lab= | =MODULE-OK= under Yuanxu layout gate (zero =Any= sealed POO contracts across all 4 scopes): direct library delegation to upstream =tao3k/agentic-ai-lab= (=temporal-causality/{bitemporal-cone,calibration}=, =ai-agentic-context= Slice 51 Quarantine-Before-Recall & =kv-prefix-admit=, =graph-engine/marlin-handoff= 7-slot C-ABI + =fencing-epoch= guard), sealed 5-route static + runtime OpenAI entrypoint contract (=AdmittedServerRouteType=), SRFI-230 atomic CAS epoch store, SRFI-226 one-shot actor safe-point adoption, and live Metal GPU adversarial weight-mutation fail-closed latch. |
+| *fan-out Runtime Plane* | [[file:../../../runtime/temporal-causality/store.ss][runtime/temporal-causality]], [[file:../../../runtime/evidence/store.ss][runtime/evidence]], [[file:../../../runtime/evolution/engine.ss][runtime/evolution]] | =MODULE-OK= across all 3 dedicated =Runtime= modules (=temporal-causality-test.ss=, =evidence-test.ss=, =evolution-test.ss=): unified lock-disciplined bi-temporal fact store, 0-ULP causal evidence store, and Four-Plane atomic evolution engine with zero HTTP coupling. |
+| *Native Metal Substrate* | [[file:../../../csrc/backends/metal/metal_runtime.m][metal_runtime.m]], [[file:../../../csrc/backends/metal/kontinuum_metal_eval_worker.c][kontinuum_metal_eval_worker.c]], [[file:../../../csrc/ffi.ss][csrc/ffi.ss]] | Single-PSO strict IEEE-754 (=fastMathEnabled = NO=) hot-compile across all 3 Transformer operator families (=rmsnorm_f32=, core =gemm_q4_0= SGMM with =B=1==B=N= batch invariance + =W_q4= integrity, and Split-8 COW-coalesced =flash_gqa_s8_merge= over 8 FP16 KV branches) running inside a macOS-safe isolated OS subprocess (=kontinuum-metal-eval-worker=) with =SIGALRM= timeout watchdog. |
+| *Sealed 5-Route OpenAI Server (Pure Scheme E2E)* | [[file:../../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], [[file:../../../server/http-json.ss][server/http-json.ss]], [[file:../../../server/graph-kv-serve.ss][server/graph-kv-serve.ss]], [[file:../../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]] | Real compiled fan-out =kontinuum-serve= verified via pure Gerbil Scheme (=just test-e2e=, *ZERO Python tests*): strictly 5 admitted routes (=/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=, =/v1/completions=; all removed legacy & non-OpenAI routes return =404=, malformed envelopes fail closed with =400=). All client interactions (inline =fact_updates=, =context_graph= with live =ProducerDigest= KV contamination guard & automatic fact-retraction =selective-rollback=, =causal_context= Tier-0 Zero-Thinking Bypass, and =marlin-agent-core= OpenAI chat loop) execute inside standard OpenAI completions. Live Qwen2.5-0.5B Q4_0 Metal GPU Tier-0 Bypass: cold GPU *177.87 ms* (16 tok) -> Tier-0 bypass *0.017 ms* (0 GPU tok, 16 tok saved, *>10,000x speedup*). |
+
+** Explicit Scope & Open Engineering Obligations
+
+- *What these proofs & live checks establish*: Unbounded algebraic safety of
+  POO/ASCENT incremental locality, Graph-KV =ProducerDigest= gating, ASCENT Dusa
+  finite-choice admissibility, SRFI-230 atomic pair publication, SRFI-226
+  one-shot linearity across epoch handoffs, upstream =agentic-ai-lab=
+  temporal-causality / =ai-agentic-context= Quarantine-Before-Recall /
+  =graph-engine= Marlin fencing-epoch reconciliation, live Apple Metal
+  isolated OS-subprocess PSO hot-compile + 0-ULP diff across =rmsnorm_f32=,
+  =gemm_q4_0=, and =flash_gqa_s8_merge=, and live Qwen2.5 Metal GPU Tier-0
+  Zero-Thinking Bypass strictly through standard OpenAI =/v1/completions= &
+  =/v1/chat/completions=.
+- *What remains for full multi-target production qualification*:
+  1. Binding resident multi-layer model weights via read-only =mmap(PROT_READ)=
+     for full multi-layer COW same-prefix differential evaluation;
+  2. Wiring =marlin-agent-core='s Proposer/Falsifier RSI loop directly onto
+     standard OpenAI =/v1/chat/completions= & =/v1/completions= (=fact_updates=,
+     =context_graph=, =causal_context=), recording returned receipts as
+     first-class Bi-Temporal Org evidence;
+  3. Benchmarking future CUDA/Persistent-Megakernel targets on real NVIDIA hardware.

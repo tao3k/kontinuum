@@ -1,0 +1,322 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Module-Owned Kontinuum IDWR Mesh Dual-Model Serving CLI &
+;;; Daemon (`server/idwr-mesh/idwr-mesh-serve.ss`, `REQ-IDWR-78`).
+;;;   Managed directly inside `server/idwr-mesh/` (NO top-level `bin/` launcher,
+;;;   NO dimension-numbered filenames, explicit CLI flags only, Pure Native EMMU Cache!).
+;;;   Usage:
+;;;     gxi server/idwr-mesh/idwr-mesh-serve.ss [--port 19480] [--self-check]
+;;;         [--max-seconds 0] [--qwen-gguf PATH] [--gemma-gguf PATH]
+;;;         [--qwen-kidx PATH] [--gemma-kidx PATH] [--pack-path PATH]
+;;;         [--manifest-path PATH] [--auto-rehydrate] [--checkpoint-on-exit]
+;;;         [--checkpoint-interval-sec N] [--auto-compact-retracted-threshold N]
+;;;         [--max-clusters-per-tenant N]
+
+(export IdwrMeshServer.
+        parse-idwr-mesh-serve-args
+        run-idwr-mesh-serve-self-check!
+        main)
+
+(import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-timeout!)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
+        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
+        :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
+        :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
+
+(def DEFAULT-PORT 19480)
+(def DEFAULT-QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
+(def DEFAULT-QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
+(def DEFAULT-GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
+(def DEFAULT-GEMMA-KIDX "/tmp/idwr_p24_gemma26b.kidx")
+(def DEFAULT-PACK-PATH  "/tmp/idwr_mesh_serve_emmu.kpack")
+
+(.def (IdwrMeshServer. self)
+  engine-id:    'idwr-mesh-serve
+  cache-engine: 'emmu-cache
+  module-owned: #t
+  role:         'module-owned-co-resident-dual-model-serving-cli-daemon)
+
+(def (%read-all port)
+  (let ((out (open-output-string)))
+    (let lp ()
+      (let ((c (read-char port)))
+        (unless (eof-object? c) (write-char c out) (lp))))
+    (get-output-string out)))
+
+(def (%http-probe port method path body)
+  (let ((p (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+    (display (string-append method " " path " HTTP/1.1\r\n"
+                            "Host: 127.0.0.1\r\n"
+                            (if (> (string-length body) 0)
+                              (string-append "Content-Type: application/json\r\nContent-Length: "
+                                             (number->string (string-length body)) "\r\n")
+                              "")
+                            "Connection: close\r\n\r\n"
+                            body)
+             p)
+    (force-output p)
+    (let ((raw (%read-all p)))
+      (close-port p)
+      raw)))
+
+(def (parse-idwr-mesh-serve-args args)
+  (let lp ((xs args)
+           (p-port DEFAULT-PORT)
+           (p-q-gguf DEFAULT-QWEN-GGUF)
+           (p-q-kidx DEFAULT-QWEN-KIDX)
+           (p-g-gguf DEFAULT-GEMMA-GGUF)
+           (p-g-kidx DEFAULT-GEMMA-KIDX)
+           (p-pack DEFAULT-PACK-PATH)
+           (p-manifest #f)
+           (p-auto-reh? #f)
+           (p-ckpt-exit? #f)
+           (p-ckpt-int 0)
+           (p-ac-thresh 0)
+           (p-max-cl 0)
+           (p-policy #f)
+           (p-audit #f)
+           (p-audit-max 0)
+           (p-proto-spec #f)
+           (p-node-id #f)
+           (p-self-check? #f)
+           (p-max-sec 0)
+           (p-help? #f))
+    (if (null? xs)
+      (.o (:: @ IdwrMeshServer.)
+          port:                            p-port
+          qwen-gguf:                       p-q-gguf
+          qwen-kidx:                       p-q-kidx
+          gemma-gguf:                      p-g-gguf
+          gemma-kidx:                      p-g-kidx
+          pack-path:                       p-pack
+          manifest-path:                   p-manifest
+          auto-rehydrate?:                 p-auto-reh?
+          checkpoint-on-exit?:             p-ckpt-exit?
+          checkpoint-interval-sec:         p-ckpt-int
+          auto-compact-retracted-threshold: p-ac-thresh
+          max-clusters-per-tenant:         p-max-cl
+          tenant-policy-file:              p-policy
+          audit-log-path:                  p-audit
+          audit-max-bytes:                 p-audit-max
+          protocol-spec-file:              p-proto-spec
+          node-id:                         p-node-id
+          self-check?:                     p-self-check?
+          max-seconds:                     p-max-sec
+          help?:                           p-help?)
+      (let ((a (car xs)) (rest (cdr xs)))
+        (cond
+         ((or (string=? a "--help") (string=? a "-h"))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec #t))
+         ((string=? a "--self-check")
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id #t p-max-sec p-help?))
+         ((string=? a "--auto-rehydrate")
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest #t p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((string=? a "--checkpoint-on-exit")
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? #t p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--checkpoint-interval-sec") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? (or (string->number (car rest)) 0) p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--auto-compact-retracted-threshold") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int (or (string->number (car rest)) 0) p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--max-clusters-per-tenant") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh (or (string->number (car rest)) 0) p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--tenant-policy-file") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl (car rest) p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--audit-log-path") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy (car rest) p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--audit-max-bytes") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit (or (string->number (car rest)) 0) p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--protocol-spec-file") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max (car rest) p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--node-id") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec (car rest) p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--port") (pair? rest))
+          (lp (cdr rest) (or (string->number (car rest)) p-port) p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--max-seconds") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? (or (string->number (car rest)) 0) p-help?))
+         ((and (string=? a "--qwen-gguf") (pair? rest))
+          (lp (cdr rest) p-port (car rest) p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--qwen-kidx") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf (car rest) p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--gemma-gguf") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx (car rest) p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--gemma-kidx") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf (car rest) p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--pack-path") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx (car rest) p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         ((and (string=? a "--manifest-path") (pair? rest))
+          (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
+         (else
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?)))))))
+
+(def (%http-extract-body raw)
+  (let ((p (http-str-find-sub raw "\r\n\r\n" 0)))
+    (if p (substring raw (+ p 4) (string-length raw)) "")))
+
+(def (run-idwr-mesh-serve-self-check! gw)
+  (let* ((port (.@ gw port))
+         (req-u (http-json-encode
+                  (list->hash-table
+                    '(("session_id"    . "serve-self-check")
+                      ("tenant_domain" . 1001)
+                      ("qwen_prompt"   . "SysML v2 CBMC Z3 formal proof.")
+                      ("gemma_prompt"  . "Apple Silicon Metal paging verification.")))))
+         (r-h  (%http-probe port "GET" "/health" ""))
+         (r-m  (%http-probe port "GET" "/v1/models" ""))
+         (r-u  (%http-probe port "POST" "/v1/8d/emmu/universal-transfer" req-u))
+         (r-t  (%http-probe port "GET" "/v1/8d/telemetry" ""))
+         (j-h  (http-json-parse (%http-extract-body r-h)))
+         (j-m  (http-json-parse (%http-extract-body r-m)))
+         (j-u  (http-json-parse (%http-extract-body r-u)))
+         (j-t  (http-json-parse (%http-extract-body r-t)))
+         (h200 (if (and (http-str-find-sub r-h "200 OK" 0)
+                        (equal? (hash-get j-h "status") "ok")) 1 0))
+         (m200 (if (and (http-str-find-sub r-m "200 OK" 0)
+                        (equal? (hash-get j-m "object") "list")) 1 0))
+         (u200 (if (and (http-str-find-sub r-u "200 OK" 0)
+                        (equal? (hash-get j-u "transfer_valid") 1)) 1 0))
+         (t200 (if (and (http-str-find-sub r-t "200 OK" 0)
+                        (equal? (hash-get j-t "cache_engine") "emmu-cache")) 1 0))
+         (ok   (and (= h200 1) (= m200 1) (= u200 1) (= t200 1))))
+    `((ok . ,ok) (health-200 . ,h200) (models-200 . ,m200)
+      (transfer-200 . ,u200) (telemetry-200 . ,t200)
+      (transfer-json . ,j-u)
+      (telemetry-json . ,j-t))))
+
+(def (%maybe-checkpoint-on-exit! gw cfg)
+  (when (.@ cfg checkpoint-on-exit?)
+    (let ((ck (mesh-with-owned-lock (.@ gw gpu-mutex)
+                (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: (.@ cfg manifest-path))))))
+      (displayln "IDWR-MESH-EXIT-CHECKPOINT | ok=" (cdr (assoc 'ok ck))
+                 " | clusters=" (cdr (assoc 'checkpointed-clusters ck))
+                 " | rotated_prev=" (cdr (assoc 'rotated-prev ck))
+                 " | pack_gen=" (cdr (assoc 'pack-generation ck))))))
+
+(def (%graceful-shutdown! gw cfg)
+  (let* ((lc (.@ gw lifecycle))
+         (_  (gateway-lifecycle-begin-drain! lc))
+         (ps (stop-periodic-checkpoint-scheduler! gw))
+         (dr (gateway-lifecycle-wait-drain! lc)))
+    (displayln "IDWR-MESH-GRACEFUL-DRAIN | drained=" (cdr (assoc 'drained dr))
+               " | inflight_rem=" (cdr (assoc 'inflight-remaining dr))
+               " | drain_503=" (cdr (assoc 'drain-503-rejects dr))
+               " | periodic_ckpts=" (cdr (assoc 'periodic-checkpoints ps))
+               " | periodic_rots=" (cdr (assoc 'periodic-ab-rotations ps)))
+    (%maybe-checkpoint-on-exit! gw cfg)
+    (close-mesh-gateway! gw)))
+
+(def (main . args)
+  (let ((cfg (parse-idwr-mesh-serve-args args)))
+    (if (.@ cfg help?)
+      (begin
+        (displayln "Kontinuum IDWR Mesh Module-Owned Server (`server/idwr-mesh/idwr-mesh-serve.ss`)")
+        (displayln "  --port PORT                  TCP bind port (default 19480)")
+        (displayln "  --self-check                 Boot live dual-model daemon, run HTTP self-check, exit 0")
+        (displayln "  --max-seconds N              Auto-stop daemon after N seconds (0 = serve until interrupted)")
+        (displayln "  --qwen-gguf PATH             Qwen4-35B-A3B GGUF path")
+        (displayln "  --gemma-gguf PATH            Gemma-4-26B-A4B GGUF path")
+        (displayln "  --pack-path PATH             EMMU Tier-3 PackStore path")
+        (displayln "  --manifest-path PATH         Durable sealed manifest JSON path (default <pack-path>.manifest.json)")
+        (displayln "  --auto-rehydrate             Reopen existing PackStore & verify/rehydrate sealed manifest on startup")
+        (displayln "  --checkpoint-on-exit                 Park all hot clusters & atomically seal/rotate manifest on clean exit")
+        (displayln "  --checkpoint-interval-sec N          Periodic background checkpoint interval in seconds (0 = disabled)")
+        (displayln "  --auto-compact-retracted-threshold N Auto-compact PackStore once retracted tombstones >= N (0 = disabled)")
+        (displayln "  --max-clusters-per-tenant N          Per-tenant PackStore cluster quota cap returning HTTP 429 (0 = unlimited)")
+        (displayln "  --tenant-policy-file PATH            Multi-tenant Bearer auth & quota JSON policy file (SIGHUP hot-reload)")
+        (displayln "  --audit-log-path PATH                Append-only hash-chained JSONL security & admin audit trail file")
+        (displayln "  --audit-max-bytes N                  Size threshold in bytes for atomic .1 audit log rotation (0 = off)")
+        (displayln "  --protocol-spec-file PATH            External JSON protocol prototype extension file loaded via json-proto")
+        (displayln "  --node-id ID                         Distributed cache-affinity node identifier advertised to routers"))
+      (let* ((auto-reh? (.@ cfg auto-rehydrate?))
+             (ac-thresh (.@ cfg auto-compact-retracted-threshold))
+             (pol-path  (.@ cfg tenant-policy-file))
+             (aud-path  (.@ cfg audit-log-path))
+             (_         (cloud-daemon-install-signal-handlers!))
+             (_2        (tenant-auth-install-sighup-handler!))
+             (gw (open-mesh-gateway!
+                   (.@ cfg qwen-gguf) (.@ cfg qwen-kidx)
+                   (.@ cfg gemma-gguf) (.@ cfg gemma-kidx)
+                   port: (.@ cfg port) wave: 32 k-max: 4
+                   pack-path: (.@ cfg pack-path)
+                   fresh-pack?: (not auto-reh?))))
+        (set-box! (.@ (.@ gw lifecycle) auto-compact-thresh-box) ac-thresh)
+        (set-box! (.@ (.@ gw lifecycle) max-clusters-per-tenant-box) (.@ cfg max-clusters-per-tenant))
+        (when (.@ cfg node-id)
+          (gateway-set-node-id! gw (.@ cfg node-id)))
+        (when (.@ cfg protocol-spec-file)
+          (let ((pr (protocol-registry-load-json-file! (gateway-protocol-registry gw) (.@ cfg protocol-spec-file))))
+            (unless (cdr (assoc 'ok pr))
+              (displayln "IDWR-MESH-PROTO-ERROR | path=" (.@ cfg protocol-spec-file) " | error=" (cdr (assoc 'error pr)))
+              (close-mesh-gateway! gw)
+              (exit 1))
+            (displayln "IDWR-MESH-PROTO-LOADED | id=" (cdr (assoc 'protocol-id pr))
+                       " | extends=" (cdr (assoc 'extends pr))
+                       " | version=" (cdr (assoc 'registry-version pr)))))
+        (when aud-path
+          (audit-trail-configure! gw aud-path max-bytes: (.@ cfg audit-max-bytes))
+          (displayln "IDWR-MESH-AUDIT-LOG | path=" aud-path " | max_bytes=" (.@ cfg audit-max-bytes)))
+        (when pol-path
+          (let ((pr (tenant-auth-policy-load-file! gw pol-path source: 'init)))
+            (unless (cdr (assoc 'ok pr))
+              (displayln "IDWR-MESH-POLICY-ERROR | path=" pol-path " | error=" (cdr (assoc 'error pr)))
+              (close-mesh-gateway! gw)
+              (exit 1))
+            (displayln "IDWR-MESH-POLICY-LOADED | version=" (cdr (assoc 'policy-version pr))
+                       " | tokens=" (cdr (assoc 'token-count pr)))))
+        (when auto-reh?
+          (let* ((ar (packstore-auto-rehydrate-startup! gw manifest-path: (.@ cfg manifest-path)))
+                 (fb (let ((p (assoc 'fallback-used ar))) (if p (cdr p) 0)))
+                 (hl (let ((p (assoc 'primary-self-healed ar))) (if p (cdr p) 0))))
+            (displayln "IDWR-MESH-AUTO-REHYDRATE | mode=" (cdr (assoc 'mode ar))
+                       " | ok=" (cdr (assoc 'ok ar))
+                       " | rehydrated_clusters=" (cdr (assoc 'rehydrated-clusters ar))
+                       " | fallback_used=" fb
+                       " | primary_self_healed=" hl)))
+        (when (> (.@ cfg checkpoint-interval-sec) 0)
+          (start-periodic-checkpoint-scheduler!
+            gw (.@ cfg checkpoint-interval-sec)
+            manifest-path: (.@ cfg manifest-path)
+            on-tick-fn: (if (> ac-thresh 0)
+                          (lambda (g) (cloud-daemon-maybe-auto-compact! g ac-thresh))
+                          #f)))
+        (start-mesh-gateway-http! gw)
+        (event-latch-wait-timeout! (create-event-latch 'idwr-mesh-serve-ready) 0.1)
+        (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
+                   " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
+        (force-output)
+        (cond
+         ((.@ cfg self-check?)
+          (let ((sc (run-idwr-mesh-serve-self-check! gw)))
+            (%graceful-shutdown! gw cfg)
+            (let ((ok (cdr (assoc 'ok sc))))
+              (displayln (if ok "SERVE-SELF-CHECK-OK" "SERVE-SELF-CHECK-FAIL")
+                         " | h200=" (cdr (assoc 'health-200 sc))
+                         " | m200=" (cdr (assoc 'models-200 sc))
+                         " | u200=" (cdr (assoc 'transfer-200 sc))
+                         " | t200=" (cdr (assoc 'telemetry-200 sc)))
+              (unless ok (exit 1)))))
+         ((> (.@ cfg max-seconds) 0)
+          (let ((sig (cloud-daemon-wait-until-signal! gw max-seconds: (.@ cfg max-seconds)
+                       on-sighup-fn: (lambda () (tenant-auth-poll-sighup-reload! gw)))))
+            (when (> sig 0)
+              (displayln "IDWR-MESH-SIGNAL-SHUTDOWN | signal=" sig))
+            (%graceful-shutdown! gw cfg)
+            (displayln "IDWR-MESH-SERVE-STOPPED | max_seconds=" (.@ cfg max-seconds)
+                       " | signal=" sig)))
+         (else
+          (let ((sig (cloud-daemon-wait-until-signal! gw max-seconds: 0
+                       on-sighup-fn: (lambda () (tenant-auth-poll-sighup-reload! gw)))))
+            (when (> sig 0)
+              (displayln "IDWR-MESH-SIGNAL-SHUTDOWN | signal=" sig))
+            (%graceful-shutdown! gw cfg)
+            (displayln "IDWR-MESH-SERVE-STOPPED | signal=" sig))))))))

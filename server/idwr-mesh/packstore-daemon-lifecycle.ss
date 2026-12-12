@@ -1,0 +1,298 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: Production Daemon Lifecycle Guard — Cross-Process
+;;; Single-Writer PackStore Kernel Lock (`flock`), Periodic Background
+;;; Checkpoint Scheduler (`--checkpoint-interval-sec N`) & Graceful-Shutdown
+;;; In-Flight HTTP Request Drain (`server/idwr-mesh/packstore-daemon-lifecycle.ss`,
+;;; `REQ-IDWR-87`, 248-Mutant / 34th SysML v2 Milestone, Pure Native EMMU Cache,
+;;; Dimension-Agnostic POO, 100% `:std/encoding/json`, explicit CLI args only).
+
+(export MeshPackstoreDaemonLifecycle.
+        packstore-lock-path
+        packstore-writer-lock-acquire!
+        packstore-writer-lock-release!
+        make-gateway-lifecycle-state
+        gateway-lifecycle-draining?
+        gateway-lifecycle-enter-request!
+        gateway-lifecycle-leave-request!
+        gateway-lifecycle-begin-drain!
+        gateway-lifecycle-wait-drain!
+        gateway-lifecycle-begin-drain-and-wait!
+        start-periodic-checkpoint-scheduler!
+        stop-periodic-checkpoint-scheduler!
+        gateway-lifecycle-telemetry-alist
+        packstore-daemon-lifecycle-contract-admitted?)
+
+(import (only-in :clan/poo/object .def .o .@ .ref)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+                 make-completion-fifo-gate)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+
+(.def (MeshPackstoreDaemonLifecycle. self)
+  cache-engine: 'emmu-cache
+  role:         'packstore-daemon-lifecycle-guard)
+
+(def (packstore-lock-path pack-path)
+  (string-append pack-path ".lock"))
+
+(def (packstore-writer-lock-acquire! pack-path)
+  (let* ((lpath (packstore-lock-path pack-path))
+         (fd    (idwr-os-flock-acquire! lpath)))
+    (if (>= fd 0) fd #f)))
+
+(def (packstore-writer-lock-release! lc)
+  (mesh-daemon-fd-release-once!
+    (.@ lc mtx)
+    (.@ lc lock-fd-box)
+    c-kont-idwr-pack-lock-release)
+  (void))
+
+(def (make-gateway-lifecycle-state pack-path lock-fd)
+  (let ((lc
+         (.o (:: @ MeshPackstoreDaemonLifecycle.)
+             lock-path:            (packstore-lock-path pack-path)
+             lock-fd-box:          (box (or lock-fd -1))
+             mtx:                  (make-completion-fifo-gate 'idwr-daemon-lifecycle)
+             draining-box:         (box #f)
+             draining-gate:        (create-mesh-oneshot-gate)
+             inflight-box:         (box 0)
+             drained-total-box:    (box 0)
+             drain-503-box:        (box 0)
+             periodic-running-box: (box #f)
+             periodic-thread-box:  (box #f)
+             periodic-ckpts-box:   (box 0)
+             periodic-rots-box:    (box 0)
+             periodic-errors-box:  (box 0)
+             auto-compact-thresh-box:     (box 0)
+             auto-compactions-box:        (box 0)
+             max-clusters-per-tenant-box: (box 0)
+             tenant-quota-rejects-box:    (box 0)
+             auth-policy-box:             (box #f)
+             auth-policy-path-box:        (box #f)
+             auth-policy-version-box:     (box 0)
+             auth-policy-reloads-box:     (box 0)
+             auth-policy-sighup-box:      (box 0)
+             auth-policy-rejects-box:     (box 0)
+             auth-401-box:                (box 0)
+             auth-403-box:                (box 0)
+             rate-buckets-box:            (box (make-hash-table))
+             rate-429-box:                (box 0)
+             audit-log-path-box:          (box #f)
+             audit-max-bytes-box:         (box 0)
+             audit-rotations-box:         (box 0)
+             audit-seq-box:               (box 0)
+             audit-last-hash-box:         (box "0000000000000000000000000000000000000000000000000000000000000000")
+             audit-tamper-box:            (box 0)
+             audit-events-box:            (box 0)
+             audit-errors-box:            (box 0)
+             sleeping-box:                (box #f)
+             sleep-level-box:             (box 0)
+             sleep-503-box:               (box 0)
+             responses-store-box:         (box (make-hash-table))
+             responses-seq-box:           (box 0)
+             responses-hits-box:          (box 0)
+             responses-misses-box:        (box 0)
+             responses-cross-model-box:   (box 0)
+             tenant-inflight-box:         (box (make-hash-table))
+             tenant-inflight-503-box:     (box 0)
+             protocol-registry-box:       (create-serving-singleton-cell 'gateway-protocol-registry)
+             node-id-box:                 (box #f)
+             responses-sse-count-box:     (box 0)
+             affinity-probes-box:         (box 0)
+             state-handoff-proto-box:     (box #f)
+             state-exports-box:           (box 0)
+             state-imports-box:           (box 0)
+             state-tamper-409-box:        (box 0))))
+    ;; Eagerly materialize lazy POO slots before concurrent actor publication.
+    (for-each
+      (lambda (slot) (.ref lc slot))
+      '(lock-path lock-fd-box mtx draining-box draining-gate inflight-box drained-total-box
+        drain-503-box periodic-running-box periodic-thread-box periodic-ckpts-box
+        periodic-rots-box periodic-errors-box auto-compact-thresh-box
+        auto-compactions-box max-clusters-per-tenant-box tenant-quota-rejects-box
+        auth-policy-box auth-policy-path-box auth-policy-version-box
+        auth-policy-reloads-box auth-policy-sighup-box auth-policy-rejects-box
+        auth-401-box auth-403-box rate-buckets-box rate-429-box
+        audit-log-path-box audit-max-bytes-box audit-rotations-box audit-seq-box
+        audit-last-hash-box audit-tamper-box audit-events-box audit-errors-box
+        sleeping-box sleep-level-box sleep-503-box responses-store-box
+        responses-seq-box responses-hits-box responses-misses-box
+        responses-cross-model-box tenant-inflight-box tenant-inflight-503-box
+        protocol-registry-box node-id-box responses-sse-count-box
+        affinity-probes-box state-handoff-proto-box state-exports-box
+        state-imports-box state-tamper-409-box))
+    lc))
+
+(def (gateway-lifecycle-draining? lc)
+  (mesh-oneshot-gate-closed? (.@ lc draining-gate)))
+
+(def (gateway-lifecycle-enter-request! lc)
+  (mesh-drain-enter!
+    (.@ lc mtx)
+    (.@ lc draining-box)
+    (.@ lc inflight-box)
+    (.@ lc drain-503-box)))
+
+(def (gateway-lifecycle-leave-request! lc)
+  (mesh-drain-leave!
+    (.@ lc mtx)
+    (.@ lc draining-box)
+    (.@ lc inflight-box)
+    (.@ lc drained-total-box)))
+
+(def (gateway-lifecycle-begin-drain! lc)
+  (mesh-drain-begin!
+    (.@ lc mtx)
+    (.@ lc draining-box)
+    (.@ lc inflight-box)
+    draining-gate: (.@ lc draining-gate)))
+
+(def (gateway-lifecycle-wait-drain! lc timeout-sec: (p-timeout 30.0))
+  (let ((deadline (+ (time->seconds (current-time)) (max 0.1 p-timeout))))
+    (let lp ()
+      (let ((drain-latch (create-event-latch 'packstore-daemon-drain)))
+        (event-latch-wait-predicate!
+          drain-latch
+          (lambda ()
+            (let-values (((_dr rem _dt _r503)
+                          (mesh-drain-snapshot
+                            (.@ lc mtx)
+                            (.@ lc draining-box)
+                            (.@ lc inflight-box)
+                            (.@ lc drained-total-box)
+                            (.@ lc drain-503-box))))
+              (<= rem 0)))
+          (max 0.0 (- deadline (time->seconds (current-time))))
+          0.02)
+        (let-values (((_dr rem drained-tot rej-503)
+                      (mesh-drain-snapshot
+                        (.@ lc mtx)
+                        (.@ lc draining-box)
+                        (.@ lc inflight-box)
+                        (.@ lc drained-total-box)
+                        (.@ lc drain-503-box))))
+          `((drained            . ,(= rem 0))
+            (inflight-remaining . ,rem)
+            (inflight-drained   . ,drained-tot)
+            (drain-503-rejects  . ,rej-503)))))))
+
+(def (gateway-lifecycle-begin-drain-and-wait! gw timeout-sec: (p-timeout 30.0))
+  (let ((lc (.@ gw lifecycle)))
+    (gateway-lifecycle-begin-drain! lc)
+    (gateway-lifecycle-wait-drain! lc timeout-sec: p-timeout)))
+
+(def (%sleep-interruptible! running-box total-sec)
+  (let ((latch (create-event-latch 'packstore-periodic-wait)))
+    (event-latch-wait-predicate!
+      latch
+      (lambda () (not (unbox running-box)))
+      (max 0.0 (exact->inexact total-sec))
+      0.05)
+    (void)))
+
+(def (start-periodic-checkpoint-scheduler! gw interval-sec
+                                           manifest-path: (p-mpath #f)
+                                           on-tick-fn: (p-on-tick #f))
+  (let ((lc (.@ gw lifecycle)))
+    (mesh-daemon-scheduler-try-start!
+      (.@ lc mtx)
+      (.@ lc periodic-running-box)
+      (.@ lc periodic-thread-box)
+      interval-sec
+      (lambda ()
+        (thread-start!
+          (make-thread
+            (lambda ()
+              (let lp ()
+                (%sleep-interruptible! (.@ lc periodic-running-box) interval-sec)
+                (when (and (unbox (.@ lc periodic-running-box))
+                           (not (unbox (.@ lc draining-box))))
+                  (with-exception-catcher
+                    (lambda (_e)
+                      (set-box! (.@ lc periodic-errors-box)
+                                (+ (unbox (.@ lc periodic-errors-box)) 1)))
+                    (lambda ()
+                      (let ((ck (mesh-with-owned-lock (.@ gw gpu-mutex)
+                                  (lambda ()
+                                    (when p-on-tick (p-on-tick gw))
+                                    (packstore-checkpoint-paged-bank! gw manifest-path: p-mpath)))))
+                        (when (cdr (assoc 'ok ck))
+                          (set-box! (.@ lc periodic-ckpts-box)
+                                    (+ (unbox (.@ lc periodic-ckpts-box)) 1))
+                          (when (cdr (assoc 'rotated-prev ck))
+                            (set-box! (.@ lc periodic-rots-box)
+                                      (+ (unbox (.@ lc periodic-rots-box)) 1)))))))
+                  (lp))))
+            'idwr-periodic-checkpoint))))
+    lc))
+
+(def (stop-periodic-checkpoint-scheduler! gw timeout-sec: (p-timeout 10.0))
+  (let ((lc (.@ gw lifecycle)))
+    (mesh-daemon-scheduler-stop-and-join!
+      (.@ lc mtx)
+      (.@ lc periodic-running-box)
+      (.@ lc periodic-thread-box)
+      p-timeout)
+    `((periodic-checkpoints  . ,(unbox (.@ lc periodic-ckpts-box)))
+      (periodic-ab-rotations . ,(unbox (.@ lc periodic-rots-box)))
+      (periodic-errors       . ,(unbox (.@ lc periodic-errors-box))))))
+
+(def (gateway-lifecycle-telemetry-alist lc)
+  `((writer-lock-held      . ,(if (>= (unbox (.@ lc lock-fd-box)) 0) 1 0))
+    (gateway-draining      . ,(if (unbox (.@ lc draining-box)) 1 0))
+    (inflight-requests     . ,(unbox (.@ lc inflight-box)))
+    (inflight-drained      . ,(unbox (.@ lc drained-total-box)))
+    (drain-503-rejects     . ,(unbox (.@ lc drain-503-box)))
+    (periodic-checkpoints  . ,(unbox (.@ lc periodic-ckpts-box)))
+    (periodic-ab-rotations . ,(unbox (.@ lc periodic-rots-box)))
+    (periodic-errors       . ,(unbox (.@ lc periodic-errors-box)))
+    (auto-compact-thresh     . ,(unbox (.@ lc auto-compact-thresh-box)))
+    (auto-compactions        . ,(unbox (.@ lc auto-compactions-box)))
+    (max-clusters-per-tenant . ,(unbox (.@ lc max-clusters-per-tenant-box)))
+    (tenant-quota-rejects    . ,(unbox (.@ lc tenant-quota-rejects-box)))
+    (auth-policy-active      . ,(if (unbox (.@ lc auth-policy-box)) 1 0))
+    (auth-policy-version     . ,(unbox (.@ lc auth-policy-version-box)))
+    (auth-policy-reloads     . ,(unbox (.@ lc auth-policy-reloads-box)))
+    (auth-policy-sighups     . ,(unbox (.@ lc auth-policy-sighup-box)))
+    (auth-policy-rejects     . ,(unbox (.@ lc auth-policy-rejects-box)))
+    (auth-401-rejects        . ,(unbox (.@ lc auth-401-box)))
+    (auth-403-rejects        . ,(unbox (.@ lc auth-403-box)))
+    (rate-limit-429-rejects  . ,(unbox (.@ lc rate-429-box)))
+    (audit-log-enabled       . ,(if (unbox (.@ lc audit-log-path-box)) 1 0))
+    (audit-max-bytes         . ,(unbox (.@ lc audit-max-bytes-box)))
+    (audit-rotations-total   . ,(unbox (.@ lc audit-rotations-box)))
+    (audit-chain-seq         . ,(unbox (.@ lc audit-seq-box)))
+    (audit-tamper-detected   . ,(unbox (.@ lc audit-tamper-box)))
+    (audit-events-total      . ,(unbox (.@ lc audit-events-box)))
+    (audit-errors-total      . ,(unbox (.@ lc audit-errors-box)))
+    (server-sleeping         . ,(if (unbox (.@ lc sleeping-box)) 1 0))
+    (sleep-level             . ,(unbox (.@ lc sleep-level-box)))
+    (sleep-503-rejects       . ,(unbox (.@ lc sleep-503-box)))
+    (responses-stored        . ,(hash-length (unbox (.@ lc responses-store-box))))
+    (responses-cache-hits    . ,(unbox (.@ lc responses-hits-box)))
+    (responses-cache-misses  . ,(unbox (.@ lc responses-misses-box)))
+    (responses-cross-model   . ,(unbox (.@ lc responses-cross-model-box)))
+    (tenant-concurrency-503  . ,(unbox (.@ lc tenant-inflight-503-box)))
+    (responses-sse-streams   . ,(unbox (.@ lc responses-sse-count-box)))
+    (affinity-probes-total   . ,(unbox (.@ lc affinity-probes-box)))
+    (state-handoff-exports   . ,(unbox (.@ lc state-exports-box)))
+    (state-handoff-imports   . ,(unbox (.@ lc state-imports-box)))
+    (state-tamper-409        . ,(unbox (.@ lc state-tamper-409-box)))))
+
+(def (packstore-daemon-lifecycle-contract-admitted?
+      native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks
+      p-ckpts p-rots inflight-dr inflight-rem drain-503 final-exit-ok
+      post-reh post-rec post-rsys disk-gguf native-json cli-ok
+      distinct-models reloads aux-ram peak-phys peak-mtl headroom nan-inf)
+  (let ((v (u32vector native-only planes-disjoint lock-acq second-rej lock-reacq crashes deadlocks
+                      p-ckpts p-rots inflight-dr inflight-rem drain-503 final-exit-ok
+                      post-reh post-rec post-rsys disk-gguf native-json cli-ok
+                      distinct-models reloads aux-ram peak-phys peak-mtl headroom nan-inf)))
+    (= (c-kont-idwr-packstore-daemon-lifecycle-admitted v) 1)))

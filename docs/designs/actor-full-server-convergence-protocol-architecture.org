@@ -1,0 +1,106 @@
+#+TITLE: Native Actor Full-Server Convergence Protocol Architecture (`REQ-NAFSCP-1..6`)
+#+AUTHOR: tao3k Kontinuum Architecture Team
+#+STARTUP: overview
+
+- Namespace: Server.ActorProtocol.FullServerConvergence
+- Feature: ActorFullServerConvergenceProtocol
+
+* 1. Problem Statement & Motivation
+
+After converging 100% of =server/actor-protocol/= to zero raw =spawn=/=spawn/name=, a
+repository-wide static audit across all remaining serving planes of =server/=
+isolated the final **9 raw =spawn=/=spawn/name= sites** and **2 legacy
+=(thread-receive)= files** left in the entire =server/= tree:
+
+1. =server/delimited-control/http-sse.ss=: TCP accept loop used raw =spawn/name=
+   without eager =(actor-local-state)=, without a startup readiness barrier, and
+   without joining the accept Actor before stopping the adaptive pool.
+2. =server/delimited-control/gateway-dynamic-config.ss=:
+   - =start-delimited-gateway-config-actor!= used raw =spawn/name= without
+     detached thread-group isolation or atomic CAS single-start publication.
+   - =delimited-gateway-dispatch-client-actor!= fell back to an unbounded raw
+     =(spawn/name 'kont-http-client-actor thunk)= even *after*
+     =stop-delimited-gateway-adaptive-pool!= cleared =adaptive-pool-atomic= to
+     =#f=, permitting post-close rogue HTTP client threads.
+3. =server/idwr-mesh/plas-epistemic-wavefront.ss= (=770= lines):
+   - =plas-run-delimited-epistemic-search!= spawned unbounded bare =(spawn ...)=
+     branch threads with raw =thread-join!= (leaking sibling threads on fault).
+   - =plas-spawn-wavefront-actor!= used bare =(spawn ...)= and legacy
+     =(thread-receive)= / =(thread-send reply ...)=, risking silent caller
+     mailbox corruption when =plas-actor-flush-waves!= or =plas-actor-stop!=
+     runs inside a thread carrying other mailbox messages.
+4. =server/idwr-mesh/scheme-pingpong-lfu.ss=: double-buffered producer Actor
+   used bare =(spawn ...)= and legacy =(thread-receive)= on both producer and
+   consumer without exception-propagating =Completion= settlement or =finally=
+   producer teardown.
+5. =server/idwr-mesh/predictive-pager.ss=: lookahead prefetch Actors used bare
+   =(spawn ...)= without eager =(actor-local-state)= or =Completion= settlement.
+6. =server/idwr-mesh/scheme-core-schedulers.ss=: =scheme-hds-decide-hier= used
+   two bare =(spawn ...)= calls instead of structured
+   =:std/sync/nursery= =parallel-map=.
+
+* 2. Architecture & Design Decisions
+
+** 2.1 Three-State Gateway Adaptive-Pool Admission & 4-Step Drain-Before-Stop
+
+- =adaptive-pool-atomic= in =server/delimited-control/gateway-dynamic-config.ss=
+  holds one of three lock-free states:
+  1. =#f=: unstarted lightweight test gateway (fallback uses native
+     =(spawn-actor ... (make-detached-thread-group 'kont-http-client-actor))=
+     with eager =(actor-local-state)=);
+  2. active =adaptive-actor-supervisor=: dispatches through
+     =(adaptive-actor-dispatch-cast! pool thunk)= (zero per-client thread spawn);
+  3. ='closed=: published atomically in =stop-delimited-gateway-adaptive-pool!=
+     prior to draining the supervisor; any racing
+     =delimited-gateway-dispatch-client-actor!= immediately fails closed (=#f=,
+     triggering HTTP 503 backpressure with zero post-close rogue threads).
+- =start-delimited-gateway-config-actor!= uses native =spawn-actor= with a
+  detached thread-group, eager =(actor-local-state)=, and
+  =atomic-box-compare-and-swap!= publication so concurrent callers never leak a
+  duplicate config Actor.
+- =start-openai-sse-gateway!= / =stop-openai-sse-gateway!= in
+  =server/delimited-control/http-sse.ss= spawns the TCP accept Actor via native
+  =spawn-actor= with a startup =Completion= barrier and executes strict 4-step
+  *Drain-Before-Stop*: (1) flip =run-atomic= to =#f=, (2) close TCP listener,
+  (3) join accept Actor thread, (4) stop adaptive pool -> stop config Actor.
+
+** 2.2 Modularized Completion-Backed Burst-Draining PLAS Wavefront Actor
+
+- Extract =server/idwr-mesh/plas-wavefront-actor.ss= (<= 650 lines, registered
+  before =plas-epistemic-wavefront= in =server/idwr-mesh/build.ss=), shrinking
+  =server/idwr-mesh/plas-epistemic-wavefront.ss= cleanly below 650 lines while
+  preserving 100% of exported symbols and POO contracts.
+- Define POO =NativeServerConvergencePolicy.= computing hardware-adaptive
+  nursery worker bounds from =probe-adaptive-actor-hardware= (zero hardcoded
+  counts, strictly antitone in memory pressure).
+- Upgrade =plas-spawn-wavefront-actor!= to return a =final: #t=
+  =plas-wavefront-actor= handle with 128B-cache-line-isolated inline
+  =struct-atomic-*= counters (=submitted=, =flushes=, =closed=), native
+  =spawn-actor= + detached thread-group + eager =(actor-local-state)=,
+  =(mailbox-take-deadline! #f)= + =(mailbox-take-nonblocking!)= burst drain,
+  wait-free =thread-send-fast!= submission with atomic post-close rejection,
+  per-call =Completion= isolation for =plas-actor-flush-waves!= and
+  =plas-actor-stop!= (zero =thread-receive=, zero caller-mailbox corruption),
+  and idempotent Drain-Before-Stop teardown.
+
+** 2.3 Structured Nursery & Native =spawn-actor= Mesh Scheduling
+
+- =plas-run-delimited-epistemic-search!= and =scheme-hds-decide-hier= replace
+  bare =(spawn ...)= + =thread-join!= fan-outs with =:std/sync/nursery=
+  =parallel-map= bounded by =NativeServerConvergencePolicy.=, preserving exact
+  SRFI-226 prompt/mark semantics, candidate ordering, and structured fault
+  cancellation.
+- =scheme-pingpong-lfu.ss= and =predictive-pager.ss= converge their producer
+  and lookahead prefetch Actors onto native =spawn-actor= with detached
+  thread-groups, eager =(actor-local-state)=, =mailbox-take-deadline!=,
+  =thread-send-fast!=, per-op =Completion= settlement (propagating errors cleanly
+  via =completion-try-error!=), and guaranteed =finally= drain/join.
+
+* 3. Four-Gate Formal Verification Contract
+
+| Gate | Artifact | Strictly Non-Overlapping Obligation |
+|------+----------+-------------------------------------|
+| Gate 1 (Lean 4 on =tao3k/lean-poo=) | =dev/proofs/lean/ActorFullServerConvergenceProtocolSafety.lean= | Unbounded universal theorems: 4-tier C3 precedence, typed =RecordDescription= cold-slot framing (=serverRawSpawnBudget=0=, =serverLegacyThreadReceiveBudget=0=, =repoProductionCondvarBudget=0=, =maxConvergedModuleLines<=650=), arbitrary-length hot-slot =Patch=/=Obligation=, =SharedCellRefinement=, =ComponentPublication=, unbounded 3-state gateway pool zero-rogue conservation, unbounded wavefront FIFO burst-drain & idempotent stop conservation, unbounded adaptive nursery bounds & pressure antitonicity |
+| Gate 2 (Quint) | =dev/proofs/quint/actor_full_server_convergence_spec.qnt= | Bounded fine-grained multi-Actor concurrent interleavings: gateway 4-step Drain-Before-Stop + CAS config double-start + 3-state pool close race; concurrent wavefront producers + flush/stop =Completion= isolation; ping-pong mid-layer fault unwind & producer join (=4/4= tests + =2,000 x 50= random simulation, =0= violations) |
+| Gate 3 (SysML v2) | =dev/sysml/compiler/structural-context/actor-full-server-convergence-protocol.sysml= | Strict structural requirements =REQ-NAFSCP-1..6= validated with =sysml -strict -no-record-cache -validate= (=0= errors) |
+| Gate 4 (Scheme + 12-Core fan-out) | =server/delimited-control/{gateway-dynamic-config,http-sse}.ss=, =server/idwr-mesh/{plas-wavefront-actor,plas-epistemic-wavefront,scheme-pingpong-lfu,predictive-pager,scheme-core-schedulers}.ss=, =t/yanxu/Server/actor-full-server-convergence-protocol-pbt-test.ss= | Zero warnings under =gxc -O= and CAS-cached =gxtest=, =Std.Testing= PBT + =O-const= + microbench, existing regressions, compiled 12-core (=GAMBOPT=p12=) Actor-Fanout stress (2 runs), =BOUNDARY_OK=, =SERVER_RAW_SPAWN=0=, =SERVER_LEGACY_THREAD_RECEIVE=0=, =PRODUCTION_CONDVAR_CALLS=0= |

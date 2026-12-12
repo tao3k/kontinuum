@@ -1,0 +1,89 @@
+#+TITLE: ADR-0181: Ascent Multi-Tenant RBAC & Health-Rebalance Governance Oracle, Canonical Whole-Document Timeline Sealing, Wave-5 EMMU-KV Hardening & Strict Runtime-Server Layering Closure
+#+STATUS: Accepted
+#+DATE: 2026-12-08
+#+AUTHOR: Kontinuum Engineering
+
+* Context
+
+Following ADR-0180 (embedded =:gerbil-ascent= cluster rollout/drain/snapshot governance,
+Wave-4 EMMU-KV hardening, and atomic control-plane persistence) and upstream ADR-0179 / RT-4..5,
+five concrete security, reliability, and architectural layering defects remained in the pure-Scheme
+control and runtime planes:
+
+1. *Multi-Tenant RBAC Policy Validation Gaps (=server/idwr-mesh/packstore-tenant-auth-policy.ss=)*:
+   =%valid-domain-list?= accepted negative, zero, and duplicate tenant domains; policy hot-reload
+   never rejected =admin_token= colliding with a tenant bearer token inside =tokens=; =admin-rt?=
+   omitted =PUT=/=DELETE= admin prefixes and paged-bank checkpoint/rehydrate routes; and
+   =%safe-http-policy-path?= duplicated =cluster-safe-fs-path?=.
+2. *Health-Sweep Last-Healthy Bypass & Rebalance Peer Leak (=server/idwr-mesh/cluster-health-rebalance.ss=)*:
+   =%run-single-health-sweep!= counted still-quarantined backends (=ok_count < recovery_threshold=)
+   toward =ready-cnt=, allowing =forbid-quarantine-last-healthy: #t= to quarantine the final
+   unquarantined backend and strand the pool with zero unquarantined servers. Simultaneously,
+   =cluster-router-rebalance-cluster!= filtered =active= solely on probe =healthy= without
+   excluding =draining=, =drained=, =sleeping=, or =quarantined= backends, failed to skip empty
+   =response_id= or non-positive =tenant_domain= items, and checked only length =64= rather than
+   exact hex digits on =envelope_sha256=.
+3. *Unsealed Timeline Snapshot Fields (=server/delta-strata/{dag-sealing,timeline-binding,cartridge-plane}.ss=)*:
+   =canonical-snapshot-payload= omitted =bundle_seals=, =registry_epoch=, =active_bank=,
+   =from_kv_tier=, and =to_kv_tier=, while =.load-disk!= silently defaulted missing =fork_edges=,
+   =merge_nodes=, and =prune_edges= keys to empty lists without validating the exact top-level key
+   set. Consequently, flipping a byte inside an unsealed field or empty-list key name could pass
+   =.load-disk!= with =200 OK= instead of fail-closed =422=. Additionally, =.save-disk!= used a
+   static =.tmp= path and =save-gdn-cartridge-disk!= used a PID-only =.tmp.<pid>= path vulnerable
+   to same-process fan-out races.
+4. *Wave-5 Pure-Scheme EMMU-KV Input/Lifecycle Gaps (=runtime/emmu-kv/{epistemic-arena,spec-memo-index,branch-steal-table}.ss=)*:
+   =emmu-pricing-sweep-native!= and =emmu-escape-execute-native!= lacked =flfinite?= guards (allowing
+   =NaN= to bypass =(fl<= cal-raw-tps 0.0)= and =+inf.0= to poison =shadow-price=), =emmu-firewall-*=
+   ignored =closed?=, =spec-memo-index.ss= skipped exact =u64= range checks on =model-digest=,
+   =zone-mask=, =fact-kt=, =dirty-mask=, and =max-valid-kt=, and =bs-table-destroy!= in
+   =branch-steal-table.ss= was a no-op with no =closed?= lifecycle flag.
+5. *Runtime-to-Server Layer Inversion & Non-Atomic Evolution Writes (=runtime/evolution/=)*:
+   =runtime/evolution/ensemble-wire.ss= and =runtime/evolution/disagg-cluster.ss= directly imported
+   =:tao3k/kontinuum/server/actor-protocol/ensemble-host= (=rt_srv == 2=, violating the strict
+   =rt_srv == 0= architecture gate), while =evolution-save-snapshot!= and
+   =self-evolution-save-lineage!= performed direct non-atomic overwrites and
+   =self-evolution-controller-snapshot= unlocked its mutex outside =try ... finally=.
+
+* Decision
+
+We introduce *ADR-0181 (REQ-JPROTO-101..105)* in strictly pure Scheme (=C=0=, =README=0=,
+=rt_srv=0=, =BUILD_SS_LOC=56=):
+
+1. *REQ-JPROTO-101*: Add =server/idwr-mesh/ascent-tenant-health-governance.ss= hosting a compiled,
+   mutex-cached =:gerbil-ascent/program/api= Stratified Semi-Naive Datalog kernel
+   (=ascent-verify-tenant-auth-policy=) wired into =packstore-tenant-auth-policy.ss= to reject
+   admin/tenant token collisions, non-positive/duplicate domains, empty domain sets, and negative
+   quotas; unify path checks onto =cluster-safe-fs-path?=; and guard =PUT=/=DELETE= admin prefixes
+   and paged-bank checkpoint/rehydrate routes.
+2. *REQ-JPROTO-102*: Add a second stratified =:gerbil-ascent/program/api= kernel
+   (=ascent-verify-cluster-health-rebalance=) wired into =cluster-health-rebalance.ss= so
+   still-quarantined nodes (=not eligible_recover=) are excluded from =effective_healthy= prior to
+   enforcing =forbid-quarantine-last-healthy=, rebalance targets strictly intersect
+   =rebalance_eligible= (excluding draining/drained/sleeping/quarantined peers), invalid items are
+   skipped, and =envelope_sha256= requires 64 hex characters.
+3. *REQ-JPROTO-103*: Add recursive sorted-key =tl-canonical-json=, =verify-snapshot-top-keys=, and
+   =compute-full-snapshot-seal= in =server/delta-strata/dag-sealing.ss=, enforce exact top-level
+   keys, =full_doc_fnv64_seal=, and canonical raw-byte parity in =timeline-binding.ss= =.load-disk!=,
+   and upgrade =timeline-binding.ss= and =cartridge-plane.ss= to PID+sequence atomic temp renames
+   with =finally= orphan cleanup so every 1-byte mutation at any offset is deterministically =422=.
+4. *REQ-JPROTO-104*: Harden =runtime/emmu-kv/epistemic-arena.ss= (=flfinite?= + exact =u32= +
+   closed-arena firewall fail-closed + =emmu-arena-closed-native?=),
+   =runtime/emmu-kv/spec-memo-index.ss= (exact =u64= + non-negative MoE costs +
+   =smt-closed-native?=), and =runtime/emmu-kv/branch-steal-table.ss= (real =closed?= lifecycle in
+   =bs-table-destroy!= + =bs-table-destroyed?= + exact =u64=/=u32= validation).
+5. *REQ-JPROTO-105*: Introduce pure-runtime =runtime/evolution/transport-interface.ss=
+   (=:std/interface= =EnsembleWireTransport= + tagged-vector =evolution-raw-slab-*= /
+   =evolution-peer-disconnected-*=), implement =EnsembleWireTransport= on =ensemble-actor-host= in
+   =server/actor-protocol/ensemble-host.ss=, migrate =ensemble-wire.ss= and =disagg-cluster.ss=
+   off =server/= (=rt_srv == 0= restored), and upgrade =declarative-engine.ss= /
+   =self-evolution-loop.ss= to PID+sequence atomic persistence with =try ... finally= mutex safety.
+
+* Verification
+
+- Actor-Fanout 8-core CAS compile (=optimize: #t=) of all 15 touched modules and dependents.
+- Formal Trinity: SysML v2 =-strict -no-record-cache -validate -calc Audit()=, Quint Rust backend
+  (=50,000 x 60=, =invAll=), and Lean 4 =-DwarningAsError=true= (30 public / 0 private / 0 sorry,
+  bringing cumulative authored public Lean 4 theorems to =1,263=).
+- Live =gerbil test --no-cache= suites (100% live, =CACHED=0=) including exhaustive every-offset
+  1-byte timeline tamper sweeps, live =evolution-ensemble-wire-test.ss=,
+  =evolution-disagg-cluster-test.ss=, =evolution-gossip-scoring-test.ss=, and =ADR-0161= (=rt_srv=0=).

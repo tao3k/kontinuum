@@ -1,0 +1,96 @@
+#+TITLE: Native Actor Data-Plane Lifecycle, Lock-Free Shard Directory & DirectReplyPeer Engine Call Architecture
+#+AUTHOR: Kontinuum Architecture Team
+#+STARTUP: overview
+
+- Namespace: Server.ActorProtocol.ActorDataPlaneLifecycleProtocol
+- Feature:   ActorDataPlaneLifecycleProtocol
+
+* 1. Architectural Motivation
+
+With post-bandwidth serving convergence and full-server elimination of raw
+~spawn~ and legacy ~thread-receive~, profiling ~server/actor-protocol/~ exposed
+four remaining native concurrency and modularity gaps:
+
+1. *Close/Abort vs. Active-Operation Races*: ~pd-delta-stream~, ~shm-slab-ring~,
+   and ~branch-lease-table~ previously guarded close/abort via a standalone
+   heap-boxed ~atomic-fxbox~ check without tracking in-flight active operations,
+   allowing concurrent ~close-shm-slab-ring!~ / ~close-branch-lease-table!~ /
+   ~pd-delta-stream-abort!~ to race active pushers or pinners.
+2. *Remaining Raw Mutexes & Heap-Boxed Atomic Counters*: ~pd-slab-stage.ss~
+   retained 16 raw shard ~make-mutex~ locks and 9 heap-boxed global
+   ~make-atomic-fxbox~ counters, ~adaptive-actor-supervisor.ss~ retained 1 raw
+   ~make-mutex~ for its sliding restart window, and ~cluster-pd-state~ /
+   ~pd-delta-stream~ / ~shm-slab-lane~ / ~engine-actor~ allocated 30+ heap-boxed
+   counters on hot paths.
+3. *Local `engine-actor-call` Mailbox Indirection*: ~engine-actor-call~ routed
+   same-process ~LocalActor~ requests through generic ~actor-call~ instead of
+   zero-thread static ~DirectReplyPeer~ + ~Completion~ + ~thread-send-fast!~.
+4. *Monolithic Data-Plane Modules & Hardcoded Worker Caps*: ~pd-handoff.ss~
+   (787L), ~shm-slab-lane.ss~ (709L), ~adaptive-actor-supervisor.ss~ (668L), and
+   ~engine-actor.ss~ (653L) exceeded the 650-line modularity boundary, and
+   ~shm-slab-lane.ss~ defaulted ~max-workers~ to a hardcoded ~8~.
+
+* 2. Native Gerbil-Actor Design (`REQ-NADPLP-1..6`)
+
+** 2.1 Packed `(closed-bit | active-ops)` Inline Atomic Drain-Before-Unmap / Drain-Before-Purge (`REQ-NADPLP-1`)
+
+~shm-slab-ring~, ~branch-lease-table~, and ~pd-delta-stream~ store a 128B
+cache-line-isolated inline fixnum ~lifecycle-word~ (~#x40000000~ closed bit +
+low 30-bit active counter) paired with a lock-free ~Completion~ (~drain-compl~):
+
+- Active operations enter via CAS only when ~closed-bit == 0~, run inside
+  ~unwind-protect~, decrement ~active-ops~ on exit, and post ~'drained~ on
+  ~drain-compl~ if transitioning ~(closed-bit | 1) -> (closed-bit | 0)~.
+- ~close-shm-slab-ring!~, ~close-branch-lease-table!~, and
+  ~pd-delta-stream-abort!~ claim ~closed-bit~ via single-winner CAS, await
+  ~drain-compl~, and only then execute ~shm-engine-close!~, ~bs-table-destroy!~,
+  or ~pd-slab-stage-purge-stream!~.
+
+** 2.2 Lock-Free 16-Shard Inline-Atomic Directory & Restart Window (`REQ-NADPLP-2`, `REQ-NADPLP-3`)
+
+- ~pd-slab-stage.ss~ replaces all 16 raw shard mutexes and 16 mutable hash
+  tables with 16 cache-line-padded ~%pd-slab-shard-bucket~ structs updated via
+  ~struct-atomic-cas!~ over immutable alists, paired with ~ConcurrentTable~ hot
+  lookup and a single inline-atomic ~%pd-slab-telemetry~ struct (0 raw mutexes,
+  0 heap-boxed global counters).
+- ~adaptive-actor-supervisor.ss~ replaces ~restart-mu~ + ~restart-hist-box~ with
+  a single inline ~struct-atomic-cas!~ ~restart-hist-slot~ on
+  ~adaptive-actor-supervisor~ with irreversible escalation.
+
+** 2.3 Zero-Thread `DirectReplyPeer` Engine Call (`REQ-NADPLP-4`)
+
+~actor-dispatch-pool.ss~ exposes static zero-closure
+~native-actor-direct-call~ and ~native-actor-direct-call-async~, wired into
+~engine-actor-call~ and ~engine-actor-call-async~. Alive ~LocalActor~ peers
+receive an ~Envelope~ carrying a ~DirectReplyPeer~ bound directly to a lock-free
+~Completion~ via ~thread-send-fast!~ with zero caller-mailbox scanning, while
+remote ~Handle~ peers fall through to ~actor-call~ / ~actor-call-async~.
+
+** 2.4 Hardware-Adaptive Data-Plane Workers & Full `<= 650L` Modularity (`REQ-NADPLP-5`, `REQ-NADPLP-6`)
+
+- ~NativeDataPlaneLifecyclePolicy.~ and ~adaptive-data-plane-max-workers~ derive
+  default batch worker bounds dynamically from ~probe-adaptive-actor-hardware~.
+- ~branch-lease-lane.ss~ (230L) is extracted from ~shm-slab-lane.ss~ (632L) and
+  re-exported for 100% ABI parity.
+- ~pd-delta-stream.ss~ (253L) is extracted from ~pd-handoff.ss~ (606L) and
+  re-exported for 100% ABI parity.
+- Every module in ~server/actor-protocol/~ is strictly ~<= 648L~.
+
+* 3. Formal Verification & Division of Labor
+
+- *Lean 4 Unbounded Universal Proofs (`tao3k/lean-poo` `v4.34.0`)*:
+  [[file:../../dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean][ActorDataPlaneLifecycleProtocolSafety.lean]] proves four-tier C3
+  precedence, typed ~RecordDescription~ cold-slot framing, arbitrary hot-slot
+  ~Patch~ / ~Obligation~ stability, ~SharedCellRefinement~,
+  ~ComponentPublication~, unbounded packed Drain-Before-Unmap conservation,
+  unbounded lock-free sliding-window restart bounds & irreversible escalation,
+  and unbounded hardware-adaptive worker bounds & pressure antitonicity.
+- *Quint Bounded Fine-Grained Multi-Actor Interleavings*:
+  [[file:../../dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt][actor_data_plane_lifecycle_spec.qnt]] explores concurrent senders
+  racing close/drain/unmap, late ~pd-slab-stage~ puts racing concurrent
+  steal/purge, lock-free restart-window escalation, and single-post
+  ~DirectReplyPeer~ ~Completion~ replies (4 adversarial tests + 2,000 x 50
+  random simulation, 0 violations).
+- *SysML v2 Structural Contract*:
+  [[file:../../dev/sysml/compiler/structural-context/actor-data-plane-lifecycle-protocol.sysml][actor-data-plane-lifecycle-protocol.sysml]] (`REQ-NADPLP-1..6`, strict
+  validation 0 errors).

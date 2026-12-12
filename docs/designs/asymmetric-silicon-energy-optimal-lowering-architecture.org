@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Energy-Optimal Asymmetric Silicon & Huawei Ascend / Commodity Hardware Lowering
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Energy-Optimal Asymmetric Silicon & Huawei Ascend / Commodity Hardware Lowering :design:sdd:
+:PROPERTIES:
+:ID: kont-design-asymmetric-silicon-energy-optimal-lowering
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: AsymmetricSiliconEnergyOptimalLowering
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/AsymmetricSiliconEnergyOptimalLoweringSafety.lean
+:QUINT_SPEC: dev/proofs/quint/asymmetric_silicon_energy_optimal_lowering_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Kontinuum dismantles the peak-TFLOPS and single-vendor CUDA assumption by targeting Joules-per-verified-answer (`J/VCA`) across asymmetric single-node compute islands: Huawei Ascend DaVinci (`Cube`, `Vector`, `Unified Buffer (UB)`, `L1`, `Host CPU`), Apple Silicon (`GPU`, `AMX/NEON`, `SLC`), and commodity `CPU + iGPU`. For narrow-batch interactive chat and sparse LUT-GEMV operations below the Matrix/Cube wakeup amortization knee, routing directly to `Vector/SIMD` or `Host CPU` strictly dominates waking `Cube/GPU` in both Joules and microseconds. Cross-Plane Defect M4 (overlapping Cube reads and Vector dequant writes into the same Unified Buffer bank, or exceeding sustained thermal power envelope `<= 35000 mW`) is closed unconditionally by 2-bank ping-pong UB isolation (`cubeReadBank != vectorWriteBank`) and thermal power-cap admission, while lowering the shared algebraic tile IR preserves bit-identical semantics across all three silicon backends.
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Kernel.tile-schedule= & =Std.algorithms= | Joules-per-answer break-even island router (`Host CPU` / `Vector/SIMD` / `Matrix Cube`), thermal TDP envelope admission, and Defect M4 ping-pong UB bank fence | `activePowerMw <= 35000`, `ubUsedKiB <= 256`, `cubeReadBank != vectorWriteBank`, `totalMicroJ <= vecBaselineMicroJ` | [[file:../../kernel/tile-schedule/tile-dispatch-solver.ss][tile-dispatch-solver.ss]], [[file:../../std/algorithms/smooth-roofline.ss][smooth-roofline.ss]] |
+| =Kernel.tile-pipeline= & =Std.algorithms= | Hardware-agnostic algebraic tile lowering equivalence across Ascend DaVinci, Apple Metal/AMX, and Commodity CPU | `evalTilePipeline b1 ops acc = evalTilePipeline b2 ops acc`, `backendDriftCount == 0` | [[file:../../kernel/tile-pipeline/kernel-pipeline.ss][kernel-pipeline.ss]], [[file:../../std/algorithms/epistemic-frontier-kernels.ss][epistemic-frontier-kernels.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Joules-per-Answer Break-Even Asymmetric Routing
+:PROPERTIES:
+:ID: kont-design-asel-req-1
+:SYSML_REQ: REQ-ASEL-1
+:REQ_MODALITY: MUST
+:END:
+
+=Kernel.tile-schedule= MUST route narrow-batch and sparse chat operators below the Matrix/Cube energy amortization knee to `Vector/SIMD` or `Host CPU`, dispatching `Matrix Cube` only when it strictly lowers Joules without regressing latency.
+
+**** Scenario: Low-Batch Chat Routes to Vector While Dense Prefill Routes to Cube
+- WHEN an interactive chat stage submits `kOps == 32` (`tileKiB == 128`) it dispatches to `Vector/SIMD` (`vectorDispatches == 1`, `cubeDispatches == 0`); when a dense stage submits `kOps == 500` under `35000 mW` TDP it dispatches to `Matrix Cube` with `totalMicroJ < vecBaselineMicroJ`.
+
+*** Requirement: Thermal Power Envelope Admission
+:PROPERTIES:
+:ID: kont-design-asel-req-2
+:SYSML_REQ: REQ-ASEL-2
+:REQ_MODALITY: MUST
+:END:
+
+Every dispatched silicon stage MUST satisfy `activePowerMw <= 35000 mW` and respect dynamic thermal throttling ceilings, falling back automatically to lower-power islands whenever Cube power exceeds the active thermal budget (`tdpOvershoots == 0`).
+
+**** Scenario: Reduced Thermal Limit Forces Vector Fallback
+- WHEN dynamic thermal headroom drops to `25000 mW` and a `kOps == 500` stage arrives
+- THEN Cube wakeup (`32000 mW`) is blocked and the router dispatches cleanly to `Vector/SIMD` (`activePowerMw <= 25000`, `tdpOvershoots == 0`).
+
+*** Requirement: Ping-Pong Unified Buffer Double-Buffer Fence (Defect M4 Defense)
+:PROPERTIES:
+:ID: kont-design-asel-req-3
+:SYSML_REQ: REQ-ASEL-3
+:REQ_MODALITY: MUST
+:END:
+
+On Ascend DaVinci and UMA scratchpads, every pipelined stage MUST enforce `cubeReadBank != vectorWriteBank` (`stageIdx % 2` vs `(stageIdx + 1) % 2`) and `ubUsedKiB <= 256 KiB` (`ubBankRaces == 0`).
+
+**** Scenario: Same-Bank UB Write or Oversized Tile Rejected Before Execution
+- WHEN an adversarial stage attempts same-bank UB overlap (`sameBank == true`) or requests `tileKiB == 384 > 256`
+- THEN admission rejects the stage (`m4BlockedAttempts` increments, `ubBankRaces == 0`, `ubUsedKiB <= 256`).
+
+*** Requirement: Hardware-Agnostic Algebraic Tile Equivalence
+:PROPERTIES:
+:ID: kont-design-asel-req-4
+:SYSML_REQ: REQ-ASEL-4
+:REQ_MODALITY: MUST
+:END:
+
+Lowering any arbitrary operator pipeline from the shared algebraic tile IR to `AscendDaVinci`, `AppleMetalAmx`, or `CommodityCpu` MUST produce bit-identical semantic results (`backendDriftCount == 0`).
+
+**** Scenario: Three-Backend Pipeline Verification Observes Zero Drift
+- WHEN an affine tile pipeline `(scale = 7, bias = -5, acc = 19)` is lowered across Ascend DaVinci, Apple Metal/AMX, and Commodity CPU
+- THEN all three backends yield identical outputs (`backendDriftCount == 0`).
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/AsymmetricSiliconEnergyOptimalLoweringSafety.lean][AsymmetricSiliconEnergyOptimalLoweringSafety.lean]] (9/9 universal no-go, Defect M4 counterexample & defense, TDP admission, 3-backend pipeline induction, and Joules dominance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/asymmetric_silicon_energy_optimal_lowering_spec.qnt][asymmetric_silicon_energy_optimal_lowering_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/asymmetric-silicon-energy-optimal-lowering.sysml][asymmetric-silicon-energy-optimal-lowering.sysml]] (`REQ-ASEL-1..4`, `Audit() = true`).

@@ -1,0 +1,54 @@
+#+TITLE: ADR-0166: 5-Backend Coalesced `BM=32/64` Matrix-Engine Tiles, 8-Lane TG-LUT `PTQ1_0`, `OpenJEV-4B` (`qwen35`), Concurrent `K=64` Serving & Certified `CEGAR` Early-Exit
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4, Quint, Anti-C-Escape Boundary, gxtest, Live Apple M2 Pro Silicon)
+
+* ADR-0166 — Coalesced `BM=32/64` Matrix-Engine Tiles, 8-Lane TG-LUT `PTQ1_0`, `OpenJEV-4B`, Concurrent Serving & Online `CEGAR` :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0166
+:END:
+
+** Context
+Live Apple M2 Pro silicon roofline profiling (`16-core`, `~155 GB/s` sustained UMA DRAM, `4.34 TFLOPS` FP16->FP32 AMX, `32 GiB` UMA) established hard physics ceilings:
+1. Pure `B=1` autoregressive decoding of `2.3 GiB`–`20.5 GiB` checkpoints is strictly DRAM-bandwidth bound (`30–52 tok/s` at Q4/IQ4_XS; `~72 tok/s` at 1.75 bpw `PTQ1_0`). Breaking past `100 -> 200 -> 400+ tok/s` requires amortizing weight reads across `B=16..64` (speculative trees, concurrent multi-stream serving, Best-of-N) AND eliminating unnecessary deep-layer DRAM passes via formally certified early-exit.
+2. Legacy `BM=16, BN=64, BK=32` AMX (`mg_qmm_amx`) double-read weights at `B=32/64` and stalled on `32 KiB`/core TG SRAM and uncoalesced K-step loads, while naive `BM=64` with FP32 `simdgroup_float8x8` accumulators spilled registers (`3.32 ms` vs `0.824 ms` zero-spill FP16-acc — `4.0x` slower).
+3. `Q6_K` superblocks are `210` bytes (`210 % 4 == 2`), causing 4-byte `uint` loads on odd superblocks to silently misalign on Apple Silicon (`Gemma-4 B=16` argmax mismatch).
+4. `OpenJEV-4B` (`arch=qwen35`, 32L hybrid GDN+GQA, same `248,320` vocab as `Qwen4-35B`) and `PTQ1_0` (`tt=143`, 1.75 bpw ternary) needed first-class portable support.
+5. `Qwen4-35B` `B=1` vs `B=3` had a 1-token near-tie diff (`diff@23`) because `B=1` `GLU Q8_0` and `SHEXP_DOWN Q8_0` fell back to legacy `lib 0` instead of `spec-*_m1`.
+
+** Decision (100% Pure Scheme + 5-Backend Portable Tile IR, 0 `.m` Edits, 1-Line GGUF Cursor Case)
+1. **5-Backend Portable 256-Thread Coalesced `BK=64` Matrix-Engine Tiles (`BM=32` & `BM=64`)** (`kernel/tile-lang/lowering.ss`, `kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss`):
+   - Extend `TileLoweringBase.` with 7 portable `8x8` MMA combinators (`.f16-lit`, `.lcast`, `.mma-acc-decl`, `.mma-acc-h-decl`, `.mma-frag-decl`, `.mma-load`, `.mma-acc`, `.mma-store`) across `Metal AMX`, `CUDA WMMA`, `ROCm MFMA`, `Ascend Cube`, and `Vulkan CoopMat`.
+   - Emit 14 coalesced `BK=64` 256t kernels (`QMM` `Q4_0/Q8_0/Q5_K` `m32/m64`, Fused `GLU` `Q4_0/Q8_0` `m32/m64`, `LM_HEAD` `Q4_0/Q6_K` `m32/m64`):
+     - `B in 9..32`: `BM=32, BN=64` FP32-acc (`12.3 KiB` local SRAM, `1` weight pass).
+     - `B in 33..64`: `BM=64, BN=64` zero-spill FP16-acc (`16.4 KiB` local SRAM, `32` packed half2 regs instead of `64` spilled FP32 regs, `3.67 TFLOPS`, `1` weight pass).
+     - `Q6_K` uses strictly 2-byte-aligned `ushort` loads (`(210 * sb + off) % 2 == 0`).
+2. **8-Lane `2.5 KiB` TG-LUT `PTQ1_0` (`tt=143`, 1.75 bpw)** (`kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss`, `spec-quant-formats.ss`, `sxhalf-quant-formats.ss`, 1-line `case 143:` in `csrc/backends/metal/metal_gguf_zc_cursor.h`):
+   - `256 x 5 x 2B = 2,560 B` local LUT (`>= 12` TGs/core), `8` lanes per 128-weight block (`32/32 = 100%` lane occupancy, `4` blocks/warp = `512` weights/warp) for `B=1..4`, switching cleanly to `sxhalf` for `B >= 5`.
+3. **`OpenJEV-4B` (`arch=qwen35`) & `B=1` `0-ULP` Parity** (`models/qwen/qwen35.json`, `models/qwen/module.ss`, `models/mtl-graph/compiler.ss`, `models/mtl-graph/dsl.ss`, `batch-mv-wide.ss`, `graph-dispatch-spec.ss`, `graph-dispatch-encoder.ss`, `metal-wave-actuator.ss`):
+   - Wire `hybrid-gdn-qsa` + portable `mg_pair_concat_b` + optional external tokenizer GGUF in `open-model-session`.
+   - Route `B=1` greedy `.step!` through cached pure-Scheme `graph-tape-submit-range!` and align `B=1` `GLU Q8_0` / `SHEXP_DOWN Q8_0` to `spec-*_m1` (`Qwen4-35B` `quantum-cn` & `code-cn` both `EXACT_0ULP=#t`!).
+4. **Pure-Scheme `ConcurrentBatchServer.` & Live Certified Online `CEGAR` Early-Exit Driver** (`runtime/decode/concurrent-batch-server.ss`, `runtime/decode/cegar-early-exit-driver.ss`):
+   - `ConcurrentBatchServer.` drives `1 <= K <= 64` lockstep streams over ANY `WaveActuator.` with `EMMU-KV` sibling causal masks (`mask[s] = 1 << s`, zero cross-branch leak), per-stream EOS retirement, and `policy_bits == 0` enforcement.
+   - `CegarEarlyExitController.` scans all 3 architectures (`RESIDUAL_ADD=21`, `MERGE_NORM_SCALE=3`, `HC_POST_INJECT=15`), verifies Lipschitz margin invariance (`margin > 2 * tailL * lip`), skips tail layers when `dirty == 0`, and fails closed via `EarlyExitContinuationScheduler.` one-shot SRFI-226 tail resume (`prefix_recomp == 0L`) when `dirty > 0`; also exposes `make-cross-model-draft-hooks`.
+
+** Formal Verification & Boundary Gates
+- **Lean 4**: `dev/proofs/lean/CoalAmxCegarServingSafety.lean` (`lean -DwarningAsError=true`, `0 sorry`, `0 axiom`, 15 theorems covering 4-regime single-pass dispatch, `Q6_K` 2B alignment, `PTQ1_0` 8-lane bijection, `K <= 64` sibling mask disjointness, Lipschitz argmax invariance, and `0L` one-shot SRFI-226 soundness).
+- **Quint**: `dev/proofs/quint/coal_amx_cegar_serving_spec.qnt` (`quint run` 2,000 samples / 40,000 states + `quint test` 5/5 including 4 adversarial mutants: `Q6_K` 4B load, sibling mask leak, uncertified early exit, double-resume continuation).
+- **Anti-C-Escape Gate**: `dev/check-actuator-boundary.ss` adds `coal-amx-tiles.ss`, `ptq-tglut-tiles.ss`, `simdgroup_float8x8`, `simdgroup_multiply_accumulate` to Rule 3; `metal_files <= 67`, `kernel_void == 0`, `policy_bits == 0`, all files `<= 800L`, `0` raw vendor tokens in governed portable IR.
+- **Unit/Integration Suite**: `t/yanxu/Runtime/decode/coal-amx-cegar-serving-test.ss` (100% pure Scheme, zero Metal/C FFI, all 5 GPU lowerings + mock `WaveActuator.`).
+
+** Live Apple M2 Pro Silicon Proof (Measured E2E)
+| Model | Mode | Throughput | Parity / Telemetry |
+|-------+------+------------+--------------------|
+| `OpenJEV-4B PTQ1_0` (1.1 GiB) | `K=1` / `K=4` (8-lane TG-LUT) | **`71.9` / `102.4 tok/s`** | `13.9 / 39.1 ms`, `majflt=0` |
+| `OpenJEV-4B Q4_0` (2.3 GiB) | Single `B=1` / `code-edit` `tree-spec` | **`51.8` / `54.9 tok/s`** (`avg_acc=5.1`) | **`0ULP=#t`** |
+| `OpenJEV-4B Q4_0` (2.3 GiB) | `ConcurrentBatchServer` `K=16/32/64` (`eb=0`) | **`171.8` / `229.0` / `263.7 tok/s`** | `slot0_exact=#t`, `majflt=0` |
+| `OpenJEV-4B Q4_0` (2.3 GiB) | `CEGAR` `B=64` `L=18/32` Resume / Certified Exit | `201.4` / **`438.6 tok/s`** | `prefix_recomp=0L`, **`64slot_0ULP=#t`** |
+| `Gemma-4-26B-A4B` (14.4 GiB) | Single `B=1` / `code-edit` `tree-spec` | `37.1` / **`57.4 tok/s`** (`avg_acc=5.6`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B` (14.4 GiB) | `ConcurrentBatchServer` `K=16/32/64` (`eb=16`) | **`157.3` / `203.7` / `230.0 tok/s`** | `slot0_exact=#t`, `majflt=0` |
+| `Gemma-4-26B-A4B` (14.4 GiB) | `CEGAR` `B=64` `L=18/30` Resume / Certified Exit | `196.2` / **`403.9 tok/s`** | `prefix_recomp=0L`, **`64slot_0ULP=#t`** |
+| `Qwen4-35B-A3B` (20.5 GiB) | Single `B=1` (`quantum-cn`) / `code-edit` `tree-spec` | `32.0` / **`39.2 tok/s`** (`avg_acc=6.4`) | **`0ULP=#t`** (both `quantum-cn` & `code-cn`) |
+| `Qwen4-35B-A3B` (20.5 GiB) | `ConcurrentBatchServer` `K=16/32/64` (`eb=16`) | **`110.6` / `157.1` / `212.3 tok/s`** (`246.7` warm) | `coal-amx m32/m64` |
+| `Qwen4-35B-A3B` (20.5 GiB) | `CEGAR` `B=64` `L=24/40` Resume / Certified Exit | `184.6` / **`395.2 tok/s`** | `prefix_recomp=0L`, **`64slot_0ULP=#t`** |
+| `OpenJEV-4B -> Qwen4-35B` | Cross-Model Speculative (`make-cross-model-draft-hooks`) | `4.1 tok/s` (`avg_acc=1.8`, 4B draft bottleneck) | **`0ULP=#t`** (proves sub-1B/QAT draft needed for 35B) |

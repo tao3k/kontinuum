@@ -1,0 +1,66 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: EMMU-KV Tier-3 Persistent Disk Store Safety, Sharded Integrity & fan-out Concurrency Architecture
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS design
+
+* EMMU-KV Tier-3 Persistent Disk Store Architecture :design:sdd:
+:PROPERTIES:
+:ID: kont-design-emmu-kv-tier-disk-store-persistence
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-adr-0017][ADR-0017 Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store]]
+:END:
+
+** Namespace & Feature Scope
+- *Runtime Namespace*: =:tao3k/kontinuum/runtime/emmu-kv/tier-disk-store=
+- *Tracked CLOS-MOP Facade*: =EmmuKvTierDiskStoreEngine.= (inherits =[AlgorithmEngineBase.]= per ADR-0203)
+- *Feature*: Pure-Scheme, zero-FFI Tier-3 content-addressed persistent KV prefix slab store
+  supporting 2-hex-char sharded on-disk storage, fail-closed =lstat= symlink defense,
+  exact 64-byte =KONTSLB1= header + SHA-256 verification, lock-free Actor-Fanout I/O staging,
+  exact disk byte-budget conservation, and zero-leak HBM slab custody.
+
+** Closed Red-Team Defect Matrix
+1. *Exact-Once Close Fence & Post-Destroy Guard*:
+   Replaced unlocked boolean =closed?= with an acquire-release =atomic-fxbox-swap!= latch
+   (=closed-b=), locked teardown clearing in-memory index accounting, and fail-closed guards
+   across all persist, load, prefix, and chain-key entrypoints.
+2. *Checked HBM Read/Write Custody & Prefix Rollback*:
+   Validated =emmu-slab-arena-bytes-per-block == st.block-bytes=; checked
+   =emmu-slab-read-bytes!= before hashing/writing (eliminating zero-buffer disk cache
+   poisoning); rolled back =emmu-slab-release!= on =emmu-slab-write-bytes!= failure or
+   concurrent close; added =unwind-protect= HBM slab rollback in
+   =emmu-disk-store-load-prefix!= whenever =emmu-seq-assemble-from-blocks= returns =#f=
+   or unwinds abnormally.
+3. *2-Hex Sharded Layout, =lstat= Symlink Rejection & Strict 64-Byte =KONTSLB1= Header*:
+   Restored ADR-0017 sharded path =<root>/<hex[0..1]>/<hex[0..63]>.kslab= with two-level
+   startup scan and stale =.tmp.*= sweep; replaced symlink-following =(file-info path #t)=
+   with =lstat= =(file-info path #f)= rejecting non-regular files (including symlinks)
+   with =-2= and =corrupt_rejects++=; enforced exact file size (=64 + bytes_per_block=),
+   =KONTSLB1= magic, =version == 1=, =kv_dtype=, =state_kind=, =bytes_per_block=,
+   =tokens_per_block=, =reserved == 0=, and full-payload SHA-256 verification.
+4. *Exact Disk Byte-Budget Conservation & Atomic Temp Cleanup*:
+   Reconciled stale index entries (subtracting old =file-bytes= when missing/corrupt),
+   rejected entries with =total > max-bytes= prior to eviction, enforced startup LRU trim
+   to =max-bytes=, removed the hardcoded =#x3FFFFFFF= LRU tick sentinel, used atomic
+   =tmp-seq-b= temp names, and cleaned up staged =.tmp.*= files via =unwind-protect= on
+   every write/rename/dedup/close abort.
+5. *Zero Lock Nesting & Actor-Fanout Parallel I/O*:
+   Replaced closure-allocating =with-lock= with zero-closure =unwind-protect=
+   =with-disk-store-lock=; moved HBM read/write, SHA-256 hashing, temp-file staging, and
+   regular-file reads outside =st.mu=, eliminating =st.mu -> arena.mu= lock nesting and
+   enabling parallel multi-core Tier-3 persist/hydrate.
+
+** Formal & Executable Verification Gates
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuKvTierDiskStorePersistenceSafety.lean][EmmuKvTierDiskStorePersistenceSafety.lean]] (=lean -DwarningAsError=true=, 0 =sorry=, 0 custom axioms).
+- *Quint*: [[file:../../dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt][emmu_kv_tier_disk_store_persistence_spec.qnt]] (5 deterministic adversarial runs + 100,000 Rust-backend steps, =invAll= 0 violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/emmu-kv-tier-disk-store-persistence.sysml][emmu-kv-tier-disk-store-persistence.sysml]] (=sysml -strict -no-record-cache -validate=, 0 errors).
+- *PBT / Complexity / Benchmarks / Actor-Fanout*:
+  [[file:../../t/yanxu/Runtime/emmu-kv-tier-disk-store-persistence-pbt-test.ss][emmu-kv-tier-disk-store-persistence-pbt-test.ss]],
+  [[file:../../t/integration/server/kv-disk-store-test.ss][kv-disk-store-test.ss]], and
+  [[file:../../t/integration/server/fanout-tier3-disk-and-cuda-mla-q8-test.ss][fanout-tier3-disk-and-cuda-mla-q8-test.ss]].

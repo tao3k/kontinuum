@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0123 — Cross-Layer Residual Speculative Lookahead MoE Routing, CPU Slack-Window Async Q2_0_EMMU Warmup & Non-Blocking EP Prefetch
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0123 — Speculative Cross-Layer Residual Lookahead MoE Routing :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0123
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0122][ADR-0122 Continuation Trap Syscalls & Latent-Thought Grafting]]
+:SYSML_PACKAGE: KontinuumLookaheadMoeRouting
+:END:
+
+** 1. Context: Breaking Layer-Reactive MoE Routing (Direction #2)
+
+Mainstream inference engines (=vLLM=, =SGLang=, =TensorRT-LLM=) remain locked into a strictly
+reactive causal chain at every MoE layer =L=: compute layer =L= router logits -> select top-=k=
+experts -> block on cold-expert slab fetches or synchronous distributed Expert-Parallel (EP)
+All-to-All barriers (=40..80= network barriers per decode token on a 40-layer model).
+
+In Kontinuum's heterogeneous dual-slot silicon pipeline on Apple M2 Pro, 8 P-Cores finish
+=Stage-0= in =55.89 ms= (=55,890 us=) while the GPU executes =40F= in =178.36 ms= (=178,360 us=),
+leaving **=122.47 ms= (=122,470 us=) of zero-cost idle ARM64 P-Core matrix compute slack per wave**.
+Whereas earlier Markov predictors (=MoeStrataLookaheadSafety.lean=) relied strictly on discrete
+transition frequencies, Transformer/GDN residual streams exhibit high directional cosine continuity
+between adjacent layers (=h_{L+delta} ~= h_L= for =delta in {1, 2, 3}=).
+
+** 2. Decision: Pure Zero-C Residual Lookahead Routing Plane (=REQ-LOOK-1..5=)
+
+Numbering note: =ADR-0123= and =REQ-LOOK-1..5= occupy a collision-free namespace alongside
+=ADR-0120= (=REQ-CART-*=), =ADR-0121= (=REQ-SUBW-*=), and =ADR-0122= (=REQ-TRAP-*=), completing
+the five non-Attention "Stateful Epistemic Microkernel" directions with zero edits to =csrc/=,
+=runtime/emmu/=, =server/delimited-control/=, =server/idwr-mesh/=, =runtime/oopp-prefill/=, or
+=docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-LOOK-1= Heterogeneous P-Core Slack-Window Budget & EP All-to-All Barrier Folding*:
+   - Exact integer microsecond budget: =cpu_stage0_us + cpu_slack_us == gpu_wave_us=
+     (=55,890 + 122,470 = 178,360 us=). Speculative probing, local cold decompression warmup, and
+     async EP prefetch issue MUST stay within =slack_budget_us <= cpu_slack_us= so critical-path
+     wave stall equals =0 us=.
+   - For horizon =delta in [1, 3]= and per-layer compute =layer_compute_us=, non-blocking EP
+     prefetch folds network transfer latency =xfer_us= behind =delta * layer_compute_us=:
+     =exposed_ep_stall_us = max(0, xfer_us - delta * layer_compute_us)=. When
+     =xfer_us <= delta * layer_compute_us=, the synchronous All-to-All barrier is completely hidden
+     (=exposed_ep_stall_us == 0=).
+2. *=REQ-LOOK-2= Immutable FNV-64 Sealed Low-Rank Cross-Layer Residual Probe*:
+   - Predicts expert affinity at target layer =L + delta= from layer =L= residual =h_L in R^H= via
+     rank-=r= bilinear probe =P_{L->L+delta}(h_L) = W_up * (W_down * rmsnorm(h_L)) + b=, where
+     =W_down: [r, H]=, =W_up: [E, r]=, =1 <= delta <= 3=, and =L + delta < n_layers=.
+   - Achieves strict parameter compression whenever =r * (H + E) < H * E= (e.g., =H = 2048=,
+     =E = 256=, =r = 16=: =36,864= vs =524,288= params, =14.22x= smaller; =E = 128=: =7.53x=).
+   - Defensively copied, IEEE-754 FNV-64 sealed weights (tamper fails closed with =422=); exact
+     binary32 exponent check (=exp8 == #xFF=) rejects =NaN/Inf= with =422=; invalid horizon or shape
+     fails closed with =400=; deterministic smaller-expert-id tie-break (=0-ULP=); softmax
+     probability confidence gate (=prob_bps >= min_conf_bps=).
+   - Computes exact residual directional continuity =cos(h_prev, h_cur)= in basis points.
+3. *=REQ-LOOK-3= Exact 64-Bit Tenant/Policy Sealing (=403=) & Exact Routing Semantic Invariance*:
+   - Probes, cold slab bundles, and prefetch tickets bind full 64-bit =domain_tag > 0=, non-empty
+     =policy_seal=, and =model_id=. Cross-tenant, cross-policy, cross-model, or =uint32_t= modular
+     collisions (e.g., =42= vs =2^32 + 42=) fail closed with HTTP =403=.
+   - Speculative residency transitions are strictly observational: at layer =L + delta=, exact
+     native router top-=k= selection is *invariant* to prefetch hit/miss state (=0= semantic
+     divergence even under 100% misprediction; wrong guesses only consume bounded slack budget).
+4. *=REQ-LOOK-4= Single-Flight Bounded Async Prefetch Queue, Real =Q2_0_EMMU= Warmup & Fresh-Peer EP*:
+   - Thread-safe Actor-Fanout coordinator keyed by =(domain_tag, target_layer, expert_id)= with linear
+     ticket FSM =inflight -> ready -> hit | cancelled= (and =inflight -> cancelled= on late arrival
+     or misprediction).
+   - Single-flight deduplication prevents duplicate transfers/slot thrashing; strictly maintains
+     =inflight + ready <= max_warm_slots=, =inflight + ready + hit + cancelled == issued=, and
+     =leaked_slots == 0= once a layer reconciles against exact router indices.
+   - Executes real async =Cold-Q2_0_EMMU= (=10 B / 32 weights=: =2B= FP16 scale + =8B= 2-bit codes,
+     =1.80x= smaller than =Q4_0= =18 B / 32=) decompression warmup to warm =f32= / row-symmetric
+     =Q8_0= compact staging slots on Gambit multicore threads.
+   - Partitions remote EP candidates through =cluster-capacity-gossip.ss=
+     (=cluster-capacity-fresh-peers=), fail-closed dropping stale or pressured cluster peers.
+5. *=REQ-LOOK-5= EWMA Residual-Drift Hysteresis Cooldown & SRFI-226 Effect Plane*:
+   - Tracks integer EWMA hit-rate (=hit_bps in [0, 10000]=) and residual cosine continuity.
+   - Consecutive low-hit or high-drift waves (>= =trip_streak=) transition the coordinator into
+     =cooldown= (=dispatched = 0=, probe-only shadow telemetry); recovery requires =recover_streak=
+     consecutive waves with =hit_bps >= recover_hit_bps >= min_hit_bps= (hysteresis band prevents
+     oscillation) or explicit operator reset.
+   - Declarative SRFI-226 effects ='emmu/lookahead-predict-experts= and
+     ='emmu/lookahead-prefetch-dispatch= via =with-oopp-effect-policy= + =perform!=, plus IoC HTTP
+     routes =GET /v1/lookahead/telemetry=, =POST /v1/lookahead/slack-plan=, and
+     =POST /v1/lookahead/cooldown-reset=.
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/lookahead-moe-routing-protocols.sysml][lookahead-moe-routing-protocols.sysml]] (=Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/lookahead-moe-routing/lookahead_moe_routing.qnt][lookahead_moe_routing.qnt]] (=50,000 x 60=, =0= violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/ResidualLookaheadMoeRoutingSafety.lean][ResidualLookaheadMoeRoutingSafety.lean]] (=30= public theorems; =363= cumulative public theorems).
+- Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/lookahead-moe-routing-probe.ss][lookahead-moe-routing-probe.ss]] (Plane-2 pure, =RUNTIME_IMPORTS_SERVER=0=)
+  - [[file:../../server/delta-strata-lookahead-plane.ss][delta-strata-lookahead-plane.ss]] (Plane-3 Actor-Fanout coordinator + SRFI-226 effects + HTTP IoC)
+- Real-Hardware E2E Suite: [[file:../../t/integration/server/lookahead-moe-routing-e2e-test.ss][lookahead-moe-routing-e2e-test.ss]].

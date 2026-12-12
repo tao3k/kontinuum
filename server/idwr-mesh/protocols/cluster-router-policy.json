@@ -1,0 +1,20 @@
+{
+  "policy-id": "kontinuum-epp-cluster-router-v1",
+  "extends": "kubernetes-gie-epp-v1",
+  "standard-family": "kubernetes-gie-epp",
+  "routing-strategy": "cache-affinity-load-aware",
+  "probe-endpoint": "/v1/routing/cache-affinity",
+  "health-endpoint": "/readyz",
+  "protocol-discovery-endpoint": "/v1/protocols",
+  "same-model-weight": 1.0,
+  "spectral-bridge-weight": 0.85,
+  "inflight-penalty": 0.1,
+  "failover-on-status": [503, 502, 504],
+  "max-failover-attempts": 2,
+  "forward-auth-header": true,
+  "sticky-header": "X-Cache-Affinity-Key",
+  "routed-node-header": "X-Routed-Node-ID",
+  "failover-header": "X-Router-Failover",
+  "routing-reason-header": "X-Router-Decision",
+  "emmu-native-only": true
+}

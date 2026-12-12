@@ -1,0 +1,38 @@
+#+TITLE: ADR-0200: Wave-14 Staged `:std/encoding/json` Wire Codec, Live L2 Self-Distillation & Auto-Seal Persistence
+#+STATUS: Accepted
+#+DATE: 2026-12-08
+#+AUTHOR: tao3k team
+
+* Context
+
+Wave-13 (=ADR-0196=, pushed as =7cc30bf2= atop upstream Ceilings XXX–XXXI =ba9ad62c= / =4eed6ac4=) proved on Apple M2 Pro (=GAMBOPT=p8=) that the lock-free graduated L0 short-circuit core already scales cleanly to *1,517.2 kops/s* (=659 ns/req=, =4.91x= 8-core scaling, =0= retries). However, two concrete production gaps remained:
+
+1. *6-Hash-Table Allocation Wall on Full OpenAI HTTP Short-Circuit*:
+   =build-epistemic-short-circuit-openai-payload= allocated 6 hash-tables + 1 list + 1 meta-alist on every L0 hit, followed by =json->u8vector= hash traversal, causing full OpenAI JSON serving to peak at =379.5 kops/s (w=4)= and drop to =161.0 kops/s (w=8)= under Gambit STW nursery GC pauses.
+2. *Open Loop on Live Production L2 Completions & PackStore Durability*:
+   =serve-sync-req!= and =serve-sse-req!= (=server/epistemic-plane/dfa-tools.ss=) did not yet feed deterministic =SpecComplete= L2 GPU completions into =observe-epistemic-l2-completion!=, and promoted L0 slots remained RAM-only until manual =post-bandwidth-seal-and-persist!=. Furthermore, =Runtime.config= POO hot-reload was not yet coupled to upstream Ceiling XXX's =TurnConfigFence=.
+
+* Decision
+
+We land *Wave-14* strictly in pure Gerbil Scheme with *0 new C/FFI symbols* and preserving the *sealed 5-route HTTP contract*:
+
+1. *Pillar A — Staged =:std/encoding/json= OpenAI JSON & SSE Wire Codec (=server/http-plane/epistemic-wire-codec.ss=)*:
+   - Uses Gerbil's standard =:std/encoding/json= (=json->u8vector=) and =:std/list/walist= (=walist=) as the *sole declarative source of truth* for OpenAI =chat.completion=, =text_completion=, and 3-frame SSE schemas (zero raw JSON string literals in Scheme source).
+   - Partially evaluates each declarative schema *once* at module load time into an immutable =still= byte-slice plan vector.
+   - At request time, =encode-epistemic-short-circuit-{json,sse}-{u8,into!}= splices only the dynamic scalars (=id=, =created=, =model=, =answer=, =dram_bytes_avoided=, =tlb_slot=, =world_epoch=, =slab_generation=) with exact RFC-8259 UTF-8 escaping and fail-closed bounds checks (=0= hash-tables, =0= alists, =0= intermediate strings; =0 B/op= into caller =still= scratch buffers).
+   - Adds single-return zero-alloc =post-bandwidth-try-http-short-circuit-val!= (calling upstream =epistemic-serving-plane-handle-fast-val!=) and =evaluate-epistemic-http-short-circuit-into!= (with optional direct =still= =sp.tx-ring= enqueue).
+   - Switches live =try-serve-epistemic-short-circuit!= onto =evaluate-epistemic-http-short-circuit-u8= for 1-shot =ResponseHandler-write!= delivery of both JSON and 3-frame SSE responses.
+2. *Pillar B — Closed-Loop Live Production L2 Self-Distillation & Bounded PackStore Auto-Seal*:
+   - Adds bounded =auto-seal-every= cadence (default =8=, configurable via =post-bandwidth-set-auto-seal-every!=) to =probationary-distiller.ss= so every =N= upward promotions automatically trigger =post-bandwidth-seal-and-persist!= into the alternating A/B =EpistemicSlabPackStore= for =< 1 ms= cold-restart warm hydration.
+   - Adds an optional =on-complete= callback to =serve-sync-req!=, =serve-sse-req!= (=server/epistemic-plane/dfa-tools.ss=), and =submit-and-serve!= (=server/http-plane/kontinuum-serve.ss=), wired to =make-epistemic-l2-distill-callback= so deterministic (=SpecComplete=, =reason == 'stop=, non-tool-call) L2 completions autonomously self-distill into L0 after =k >= 3= byte-identical runs.
+3. *Pillar C — Coupled =Runtime.config= POO Hot-Reload & Ceiling XXX =TurnConfigFence=*:
+   - Synchronizes =post-bandwidth-sync-dynamic-config!= directly into =post-bandwidth-hot-reload-config!= (=+TQCE-PROJ-DISABLED+= vs =+TQCE-PROJ-DFA+=) so live reloads and rollbacks advance both planes coherently with zero split-brain.
+
+* Verification
+
+- *Gate 1 (Formal Proofs)*:
+  - Lean 4: [[file:../../dev/proofs/lean/StagedWireCodecAndAutoSealSafety.lean][StagedWireCodecAndAutoSealSafety.lean]] (=25/25= theorems, =-DwarningAsError=true=, =0 sorry=, =0 axioms=, =DIGIT_IDENTS=[]=).
+  - SysML v2 (#66th session package): [[file:../../dev/sysml/compiler/structural-context/staged-wire-codec-and-autoseal-protocols.sysml][staged-wire-codec-and-autoseal-protocols.sysml]] (=sysml -validate -strict=, =0 errors=, =AuditWaveFourteenSafety() = true=, =5= witnesses).
+- *Gate 2 (Actor-Fanout Apple M2 Pro Silicon Proof)*:
+  - [[file:../../t/integration/server/wave14-staged-wire-codec-and-autoseal-test.ss][wave14-staged-wire-codec-and-autoseal-test.ss]] + regression suites via =gxtest --no-cache= under =GAMBOPT=p8=.
+  - Live Apple M2 Pro (=w=1, 4, 8=) Before-vs-After Wire Serialization & Auto-Seal Cold-Restart Benchmarks.

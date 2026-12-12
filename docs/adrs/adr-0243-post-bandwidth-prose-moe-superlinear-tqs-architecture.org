@@ -1,0 +1,151 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0243: Post-Bandwidth Pure-Prose & MoE Super-Linear TQS Architecture (Campaigns 1-4 Red-Blue Formalization)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0243: Post-Bandwidth Pure-Prose & MoE Super-Linear TQS Architecture (Campaigns 1-4) :adr:architecture:decode:redblue:
+:PROPERTIES:
+:ID: kont-adr-0243-post-bandwidth-prose-moe-superlinear-tqs
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: proposed
+:DESIGN_SPEC: docs/designs/post-bandwidth-prose-moe-red-blue-architecture.org
+:LEAN_PROOF: dev/proofs/lean/PostBandwidthProseMoeRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/post_bandwidth_prose_moe_red_blue_spec.qnt
+:SYSML_MODEL: dev/sysml/compiler/structural-context/post-bandwidth-prose-moe-parser-red-blue.sysml
+:END:
+
+** 1. Context & Empirical Silicon Diagnosis (Why TQS Stalled Below 50 on Pure Prose & MoE)
+
+Following the zero-legacy landing of Pillars A/B/C (=3c88cc7a=) on top of the
+Unified Wave Compiler (=ADR-0241=), real Apple Silicon Metal profiling on
+=OpenJEV-4B Q4_0= (32L dense hybrid GDN+GQA, =2.3 GiB=) and =Gemma-4-26B-A4B
+Q4_0= (30L sparse MoE, =E=128=, =top-k=8=, =14 GiB=) proved strong post-bandwidth
+scaling on coding/refactor turns (=OpenJEV-4B= T5 =102.9 tok/s=, Warm Tier-3
+=149 tok/s=, Effective TQS =425 tok/s= at =24x= wave amplification), *yet*
+exposed why pure novel prose and MoE single-stream serving remained pinned below
+=50 tok/s=:
+
+1. *Unpruned =Q4_0= Full-Vocabulary =LM_HEAD= Tax (14%--24% of Every Wave)*:
+   =runtime/decode/exact-lmhead-pruner.ss= only matched =Q6_K= (=dtype = 14=)
+   and was never enabled on =metal-graph-span-bridge.ss=. Both =Gemma-4-26B-A4B=
+   (=V = 262,144=, =5.11 ms= / =23.6%= of =21.65 ms= =B=1=) and =OpenJEV-4B=
+   (=V = 248,320=, =2.30 ms= at =B=1=, =6.47 ms= at =B=8=, =9.52 ms= at =B=16=)
+   use =Q4_0= (=dtype = 2=), inflating both every decode wave and every Pillar C
+   intermediate probe.
+2. *Softcap Saturation Blindness Locking =Gemma-4= CEGAR Early-Exit at =0%=*:
+   Although =Gemma-4= reaches =79.2%= (=19/24=) top-1 agreement at =L = 28/30=
+   (saving =6.5--10.2 ms= of heavy tail attention+MoE), =final_logit_softcapping
+   = 30.0= (=30 * tanh(z / 30)=) crushes large raw logit margins (=10--15=) down
+   to =~1.5=, starving the linear Lipschitz margin check (=cert-exits = 0/20=).
+3. *MoE Coupon-Collector Explosion & Blind =top-8= Expert Scanning*:
+   Empirical pure-prose probing on =Gemma-4-26B-A4B= showed =akb = 3= (=top-3/8=,
+   skipping =62.5%= of experts) achieves =91.67%= (=22/24=) top-1 agreement and
+   =akb = 4= achieves =95.83%= (=23/24=). Yet hot serving passes =akb = 0=
+   (blindly scanning all 8 experts per layer) and leaves batch =expert-budget = 0=,
+   causing =VERIFY_B=4/6/8= to explode to =46.2 / 94.7 / 70.3 ms= (=2.13x--4.37x=
+   of =B=1=) as unrelated draft rows union to ~50+ distinct experts per layer.
+4. *Zero Effective =NSR= on Live Chat Turns (Passive R1 & Feed-Only R0)*:
+   =structural-cone-oracle.ss= attached a passive =(-1, '#s32())= reactive
+   monitor on coding turns (=r1_forced_tokens = 0= across 5 real turns) while
+   =subturn-causal-cone-bank= only primed Suffix/Engram instead of emitting
+   certified 0-DRAM spans (=NSR = 0%=).
+5. *Serial Autoregressive Self-Draft Ceiling on Pure Novel Prose*:
+   Empirical probing proved that serial same-backbone =B=1= drafting on
+   =Gemma-4= still costs =11.78--16.4 ms/tok= (fixed dense attention + shared
+   MLP), making serial =K=-step self-drafting mathematically unable to beat
+   =B=1= once =K * t_d + t_v >= (K + 1) * t_{B=1}=.
+
+** 2. Decision (Formal-First Red-Blue Hardening of Campaigns 1--4)
+
+Before writing production Scheme or Metal code, establish a four-campaign,
+zero-legacy, formally verified post-bandwidth architecture governed by aggressive
+Red-Team counterexamples (Lean 4) and bounded concurrent adversarial games
+(Quint), strictly separating unbounded mathematical soundness from bounded
+interleaving verification:
+
+1. *Campaign 1 — Centered =Q4_0= Exact Bit-Plane + Cauchy-Schwarz =LM_HEAD=
+   Pruner (=0-ULP=, =B = 1..64=)*:
+   Replace uncentered floor MSB-2 reconstruction (=radius 3d=) with centered
+   midpoint reconstruction (=q_hat = 4 * top2 - 6.5=, exact integer radius
+   =1.5d=, cutting Cauchy-Schwarz residual norm in half and Pass-2 survivors by
+   =4x--8x=), guarded by mandatory fail-closed overflow fallback
+   (=surv_cnt > max_surv -> full exact LM_HEAD=), Pass-0 seed feedback from
+   Pillar C and Lookahead candidates, and per-pass =softcap=-consistent =gamma=
+   isolation.
+2. *Campaign 2 — MoE Post-Bandwidth Dual Engine (Softcap-Raw Multi-Cut CEGAR +
+   Router-Mass Certified Adaptive-K & Affinity-Union Budget)*:
+   Exploit strict monotonicity of =c * tanh(z / c)= to run Pillar C probes with
+   =softcap = 0.0= (exact uncrushed raw margin, identical 0-ULP argmax) across
+   multi-cut layers (=L in {24, 26, 28}=); certify =top-k= expert skipping via
+   exact router-mass tail perturbation bounds (=margin > 2 * sum(rho_l * M_l *
+   L_rem)=) with surgical full-=top-K= re-verify exclusively on uncertified rows;
+   and enforce affinity-union expert budgeting (=U_union / K_full < B=).
+3. *Campaign 3 — =gerbil-parser=-Driven Structural Zero-DRAM Engine, =Dynamic Config=
+   =GrammarCatalogConfigDomain.= & LLM Meta-Grammar Self-Synthesis*:
+   Eliminate hand-rolled bounded-depth regex DFAs (=depth = 2=) and passive
+   =(-1, '#s32())= heuristics by anchoring R0 and R1 directly on Kontinuum's
+   programmable LR(1)/GLR syntax engine (=github.com/tao3k/gerbil-parser=) and
+   mounting a fifth first-class POO =Dynamic Config= domain
+   (=GrammarCatalogConfigDomain.= / =grammars:= in =DefaultConfigInterface.=):
+   - *Persistent =lr-checkpoint= + Indexed =lr-action-row=*: tracks arbitrary
+     context-free nesting depth with =O(1)= persistent fork/rollback across
+     speculative tree branches =V/J=, extracts multi-token deterministic forced
+     chains (=|O_LR(s)| = 1= + exact BPE roundtrip =decode(encode(S)) == S=) for
+     *R1-Hard* (=0-DRAM= + canonical lazy KV/GDN sync), feeds small-cardinality
+     LR frontiers into *R1-Soft* (=0 ms= GPU-verified 0-ULP root trees), and
+     seeds Campaign 1's =Q4_0= Pruner Pass-0 with syntax-expected literals.
+   - *Unified 5-Layer POO =Dynamic Config= Convergence (=ASP x Marlin= + =gerbil-parser=)*:
+     Kontinuum MUST NOT invent a second control plane or duplicate
+     repository-side semantic analyzers (Python, Rust, TypeScript, Julia, Gerbil
+     Scheme, C, Org, Markdown). Instead, ALL grammar authors — built-in
+     =gerbil-parser= packs (=base-profile=), operator and =Marlin/ASP= grammar
+     registrations (=domain-json= / =user-scheme=), and LLM meta-grammar
+     self-synthesized DSLs (=evolution=) — converge onto the EXACT same
+     =GrammarCatalogConfigDomain.= (=grammars:=) pipeline, while per-turn =ASP=
+     scoped symbol/field frontiers and =Marlin= bi-temporal causal cuts
+     (=validTime x knowledgeTime=, =taintClean=, =from0Ulp=) ride as the
+     ephemeral immutable =user-case= POO turn overlay (zero rollback-ring
+     thrash, zero hot-path IPC!). This unifies ADR-0243's R0 with Kontinuum's
+     existing =MarlinCausalBypass= under *6-Guard R0* (=specComplete &&
+     cleanCone && worldEpochMatch && policyEpochMatch && grammarDigestMatch &&
+     aspGenAndBitemporalCutClean=), feeds =ASP= scoped symbols safely into
+     *R1-Soft* and Campaign 1 =Q4_0= Pruner Pass-0 (100% 0-ULP even if stale!),
+     and keeps =gerbil-parser= strictly in-process at =<= 50 us= cached
+     =(grammar_digest, lr_state)= lookup overlapped asynchronously inside Metal
+     waves (=0= hot-path IPC calls, =0= full-262K vocab scans).
+   - *LLM Meta-Grammar Self-Synthesis ("Compile Once, Zero-DRAM Forever")*:
+     for open-world custom business/structured formats, the LLM synthesizes a
+     =gerbil-parser= DSL grammar (ISO-BNF / S-expr =deflanguage= / ANTLR4)
+     constrained by =gerbil-parser='s own meta-grammar, compiled off-hot-path in
+     a bounded Actor sandbox (=MAX_LR_STATES=, =MAX_COMPILE_MS=), persisted into
+     =GrammarCatalogConfigDomain.= under 2-hit / amortized-DRAM ROI gating, and
+     governed by a *2-Stage Promotion Firewall*: newly synthesized grammars
+     always enter *Stage 1 (=R1-Soft= shadow mode — 100% GPU-verified 0-ULP for
+     arbitrary/even buggy grammars)* and promote to *Stage 2 (=R1-Hard= 0-DRAM)*
+     ONLY after =SpecComplete= corpus roundtrip or explicit contract signing,
+     with turn-pinned immutable =(grammar_digest, parser-machine)= snapshots.
+4. *Campaign 4 — Zero-Extra-Pass Disjoint Parallel Jacobi Lookahead Tree &
+   Zero-Extra-Expert-DRAM MoE Reuse*:
+   Embed a strictly =non_committable= parallel Jacobi lookahead sub-tree =J=
+   beside verification sub-tree =V= inside ONE =EmmuKvBranchingTree.= wave
+   (=|V| + |J| <= 8= on GDN Zero-Blit Tree-WY, =<= 16= on pure-attention),
+   restrict =J= on MoE models to reuse =V='s already-loaded expert union
+   (=0 B= extra MoE expert DRAM!), and guard incompressible prose via an online
+   break-even ROI gate (=E[L] < t_tree / t_{B=1} => |J| -> 0= with canary).
+
+** 3. Formal Verification Anchors (Strict Unbounded vs. Bounded Split)
+
+- *Red-Blue Architecture & 12-Gap Discovery Matrix*:
+  [[file:../designs/post-bandwidth-prose-moe-red-blue-architecture.org][post-bandwidth-prose-moe-red-blue-architecture.org]]
+- *Lean 4 (30 Unbounded Universal Theorems & Red Counterexamples, 0 sorry/axiom)*:
+  [[file:../../dev/proofs/lean/PostBandwidthProseMoeRedBlueSafety.lean][PostBandwidthProseMoeRedBlueSafety.lean]]
+- *Quint (Bounded Concurrent Adversarial Game: 18 Invariants, 11 Tests, 9/9 Mutants Caught)*:
+  [[file:../../dev/proofs/quint/post_bandwidth_prose_moe_red_blue_spec.qnt][post_bandwidth_prose_moe_red_blue_spec.qnt]]
+- *SysML v2 Structural & Executable Contract (=REQ-PBPM-1..10=, =Audit() = true=)*:
+  [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-prose-moe-parser-red-blue.sysml][post-bandwidth-prose-moe-parser-red-blue.sysml]]
+- *Master Red-Blue Audit Index*:
+  [[file:../architecture/red-blue-ceiling-break-and-paradigm-audit.org][red-blue-ceiling-break-and-paradigm-audit.org]] (Ceiling #81)

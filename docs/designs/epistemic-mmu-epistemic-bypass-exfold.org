@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control (1.53x GPU / 1.12x Audit-0ULP)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-epistemic-bypass-exfold
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-tdp-paced-pipeline][Power-Proportional TDP E-Core Pacing, Multi-Session Live Available-RAM Guard, Zero-Bubble 2-Bank Async CB Pipeline & Semantic POO Kernel-Family Registry (5,681.7 tok/s at ~1.2 W CPU)]]
+:SYSML_PACKAGE: KontinuumEmmuEpistemicBypassExfold
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+With [[id:kont-design-epistemic-mmu-tdp-paced-pipeline][REQ-EMMU-60..61]] offloading CPU Stage-0 onto 4 Efficiency Cores (=94.88 ms= at ~1.2 W, leaving all 8 Performance Cores free for desktop UI), the sole remaining critical path for Full 40-Layer E2E throughput (=178.69 ms=) is *unified DRAM expert weight streaming on the 16-Core Metal GPU*. This specification attacks that DRAM wall directly via two formally verified algorithmic and microarchitectural levers:
+
+1. *=REQ-EMMU-62= (Epistemic Shared-Only Bypass `K_eff = 0` & Wave-Local Hot-Set `ExFold-2` Cold-Tail Consolidation)*:
+   - *Epistemic Shared-Only Bypass (`OOPP-4`)* ([[file:../../csrc/include/kont_emmu_epistemic_bypass_exfold.h][kont_emmu_epistemic_bypass_exfold.h]],
+     [[file:../../csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h][metal_vpt_msl_epistemic_coalesce.h]],
+     [[file:../../runtime/oopp-prefill/objects.ss][runtime/oopp-prefill/objects.ss]]):
+     Every MoE layer already evaluates its dense =Q8_0= Shared Expert unconditionally in parallel with routing. For non-protected low-surprisal tokens (=!is_protected_spine && surprisal_bps < bypass_tau_bps=), =kont_epistemic_bypass_select_k= and =kont_msl_vpt_router_epistemic_coalesce= emit =K_eff = 0= sparse pairs so those tokens complete purely via Shared Expert + Residual with *zero sparse DRAM fetches*. Protected AST Spine, Sink, and Local-Tail tokens are *strictly immune* (=k_eff >= k_min_protected >= 1=), and Audit-0ULP (=bypass_tau_bps == 0=) globally disables bypass.
+   - *Dynamic Wave-Local Hot-Set `ExFold-2` Cold-Tail Consolidation* ([[file:../../csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h][metal_vpt_msl_epistemic_coalesce.h]],
+     [[file:../../runtime/epistemic-attention/objects.ss][runtime/epistemic-attention/objects.ss]]):
+     Using on-chip TG SRAM histograms (=counts[512]=, =prot_counts[512]=), Phase 2 identifies un-protected cold-tail experts (=0 < counts[e] <= cold_tail_max && prot_counts[e] == 0=) and consolidates them exclusively into distinct experts *already hot in the current wave* (=counts[dst] >= min_hot_tokens=) under strict cosine loss (=loss_bps < tau_fold_bps=) and bounded fan-in (=fanin_used < max_fanin <= 8=), guaranteeing *monotonic DRAM expert-fetch reduction with zero newly triggered cold loads*.
+2. *=REQ-EMMU-63= (Parallel 8-Simdgroup Prefix-Sum Coalescer & Semantic Entropy-Adaptive `OOPP-2` Survival Control)*:
+   - *Parallel Simdgroup Prefix-Sum Coalescer* ([[file:../../csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h][metal_vpt_msl_epistemic_coalesce.h]],
+     [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]],
+     [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     Replaces the single-thread serial expert offset loop with hardware =simd_prefix_exclusive_sum= + =simd_sum= across all 256 threads (=12,376 B <= 16,384 B= Half-Core SRAM), delivering a *1.12x GPU speedup even in 100% lossless Audit-0ULP mode* with exact bit-for-bit Layer-0 routing parity.
+   - *Division-Free 8-Octant Monotone `OOPP-2` Adaptive Survival Controller* (=kont_oopp_adaptive_survival_bps= / =compute-adaptive-survival-bps=):
+     Automatically expands token retention up to =10,000 bps= (100% lossless) on high-surprisal reasoning waves while compacting low-surprisal bulk context down to =min_survival_bps= (never below the =1,500 bps= hard floor), registered semantically in =+apple8-semantic-kernel-families+= (=9= semantic families, =53= Apple8 specs).
+
+*** Architectural Diagram
+
+#+begin_src text
++---------------------------------------------------------------------------------+
+| PLANE-2 SEMANTIC POO POLICY LAYER (Zero Hardcoded Numeric Namespaces)           |
+|  runtime/oopp-prefill/                  | runtime/epistemic-attention/          |
+|   OoppEpistemicBypassPolicy. (OOPP-2/4) |  hot-tail-exfold-eligible? (ExFold-2) |
+|   select-epistemic-bypass-k             |  compute-wave-epistemic-surprisal-bps |
+|   compute-adaptive-survival-bps (8-oct) |  +apple8-semantic-kernel-families+ (9)|
++---------------------------------------------------------------------------------+
+                                        |
+                                        v  (Half-Core SRAM: 12,376 B <= 16,384 B)
++---------------------------------------------------------------------------------+
+| METAL 3 SINGLE-TG PARALLEL EPISTEMIC COALESCER (256 threads, 8 simdgroups)      |
+|  Phase 1: Top-K Softmax + Shared-Only Bypass (K_eff=0 on !prot & surp < tau)    |
+|  Phase 2: Wave-Local Hot-Set ExFold-2 (cold tail -> already-hot dst, prot=0)    |
+|  Phase 3: 8-SG Hardware simd_prefix_exclusive_sum (replaces serial tid==0 loop) |
+|  Phase 4: 6-Bucket Indirect Dispatch + Parallel Scatter (-50% pairs, -21% DRAM) |
++---------------------------------------------------------------------------------+
+                                        |
+                                        v  (Real Apple M2 Pro 16-Core Metal GPU)
+            Audit-0ULP Parallel Prefix : 1.12x GPU speedup (0-ULP routing match)
+            Bypass + Hot-Set ExFold-2  : 1.53x GPU / 1.49x Wall speedup (0 spine drop!)
+#+end_src
+
+*** Structured Resource, DRAM-Reduction & Throughput Budget Table
+
+| Component / Regime (Real Apple M2 Pro, 32 GiB) | SRAM / Contract Bound (`REQ-EMMU-62..63`) | Sparse Pairs / Unique Experts | Measured GPU / Wall Time | Speedup & Fidelity |
+|---|---|---|---|---|
+| Coalescer TG SRAM (`kont_msl_vpt_router_epistemic_coalesce`) | `12,376 B <= 16,384 B` (Half-Core) | `maxTTPG = 1024` | 8-SG `simd_prefix_exclusive_sum` | 0 DRAM spill |
+| Protected Spine Immunity (`REQ-EMMU-62`) | `is_prot => k >= k_min_protected >= 1` | `prot_bypasses = 0` (`0` violations) | Exact spine retention | 100% lossless on spine |
+| Baseline Legacy Coalescer (`16L, E=128, B=256, K=4`) | `37.50 MiB` (< 48 MiB live-RAM safe) | `15,830` pairs / `332` unique experts | `gpu=9.37 ms`, `wall=10.09 ms` | `1.00x` baseline |
+| Audit-0ULP Parallel Prefix (`bypass=0, tau_fold=0`) | Exact bit-for-bit L0 routing (`1024/1024`) | `15,830` pairs / `332` unique experts | `gpu=8.33 ms`, `wall=9.01 ms` | `1.12x` GPU (`cos=1.0000000`) |
+| Epistemic Bypass (`K=0`) + Hot-Set `ExFold-2` | `bypass=3500, cold<=2, hot>=6, fanin<=4` | `7,915` (`-50.0%`) / `261` (`-21.4%`) | `gpu=6.10 ms`, `wall=6.79 ms` | `1.53x` GPU / `1.49x` Wall |
+| Multi-Session Live RAM Guard (`REQ-EMMU-60`) | `live_avail = 11.66 GiB < 23 GiB` | `admit_19GiB = 0`, `admit_48MiB = 1` | Zero heavy mmap / zero paging | Desktop 100% smooth |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Epistemic Shared-Only Bypass & Wave-Local Hot-Set ExFold-2 Consolidation
+:PROPERTIES:
+:ID: kont-req-emmu-62
+:SYSML_REQ: REQ-EMMU-62
+:REQ_MODALITY: MUST
+:END:
+
+Epistemic Shared-Only Bypass MUST strictly preserve =k_eff >= k_min_protected >= 1=
+for every Protected Spine, Sink, and Local-Tail token and MUST globally disable
+bypass in Audit-0ULP mode (=bypass_tau_bps == 0=), while permitting low-surprisal
+non-protected tokens to route to =K_eff = 0= (Shared Expert + Residual only).
+Wave-local =ExFold-2= cold-tail consolidation MUST fold only un-protected cold
+experts (=src_prot_count == 0 && 0 < src_count <= cold_tail_max=) into distinct
+already-hot experts (=dst_hot_count >= min_hot_tokens > cold_tail_max=) under
+bounded fan-in (=fanin_used < max_fanin <= 8=) and cosine loss
+(=loss_bps < tau_fold_bps=), guaranteeing monotonic DRAM expert-fetch reduction
+(=folded_unique_experts <= raw_unique_experts=).
+
+**** Scenario: 1.53x GPU Speedup With Zero Protected-Spine Bypasses & -21.4% Unique Expert Fetches
+- *Given* a 16-layer Zipf-skewed MoE VPT workload (=E = 128, B = 256, K = 4, 37.50 MiB=) admitted under =kont_residency_live_avail_admit_ok= on an Apple M2 Pro with tokens =0..31= pinned in =protected_spine_bits=.
+- *When* =kont_metal_vpt_dispatch_epistemic_superwave_async= runs with =bypass_tau_bps = 3500=, =k_min_protected = 2=, =cold_tail_max = 2=, =min_hot_tokens = 6=, =tau_fold_bps = 1500=, and =max_fold_fanin = 4=.
+- *Then* =prot_bypasses == 0= (even when spine tokens carry score =0.01=), all =2,048/2,048= low-surprisal non-spine token-layer instances cleanly bypass to Shared-Only (=K_eff = 0=), sparse pairs drop =-50.0%= (=15,830 -> 7,915=), unique DRAM expert fetches drop =-21.4%= (=332 -> 261=), and 16-Core Metal GPU time drops from =9.37 ms= to =6.10 ms= (*=1.53x=* speedup, =0= NaNs).
+
+*** Requirement: Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control
+:PROPERTIES:
+:ID: kont-req-emmu-63
+:SYSML_REQ: REQ-EMMU-63
+:REQ_MODALITY: MUST
+:END:
+
+Single-threadgroup GPU coalescing MUST compute expert offsets via hardware
+parallel simdgroup prefix-sum (=simd_prefix_exclusive_sum=) inside the Half-Core
+=16,384 B= SRAM budget (=12,376 B=) and MUST preserve exact bit-for-bit routing
+parity in Audit-0ULP mode (=bypass_tau_bps = 0, tau_fold_bps = 0=). The semantic
+=OOPP-2= entropy-adaptive survival controller MUST be monotonically non-decreasing
+in wave surprisal and strictly bounded within =[1500, 10000]= bps.
+
+**** Scenario: 1.12x Lossless Audit-0ULP GPU Speedup & Monotone POO Survival Scaling
+- *Given* Audit-0ULP mode (=bypass_tau_bps = 0, tau_fold_bps = 0=) on =kont_msl_vpt_router_epistemic_coalesce= and =OoppEpistemicBypassPolicy.= in =runtime/oopp-prefill/=.
+- *When* comparing the new parallel prefix-sum coalescer against the legacy serial coalescer across 16 layers and evaluating =compute-adaptive-survival-bps= at surprisal =0, 5000, 10000= bps.
+- *Then* Layer-0 routing pairs match bit-for-bit (=1,024/1,024= exact =memcmp= on both IDs and weights), 16-layer activations achieve =cos = 1.0000000= (=0= NaNs), GPU time improves from =9.37 ms= to =8.33 ms= (*=1.12x=* lossless speedup), and survival scales monotonically =2500 -> 6250 -> 10000= bps.
+
+** 3. Adversarial Cases, Failure Modes & Red-Team Verification
+
+1. *Bypassing a Protected Spine / Sink / Local-Tail Token to `K_eff = 0`*: Rejected by =kont_epistemic_bypass_select_k=; killed by CBMC =MUTANT_1_BYPASS_PROTECTED_SPINE= (=rc=10=).
+2. *Bypassing Tokens During Audit-0ULP Exact Mode (`bypass_tau_bps == 0`)*: Rejected by =kont_epistemic_bypass_select_k=; killed by =MUTANT_2_BYPASS_IN_AUDIT_0ULP= (=rc=10=).
+3. *Folding an Expert Touched by a Protected Spine Token (`src_prot_count > 0`)*: Rejected by =kont_exfold_hot_tail_consolidate_ok=; killed by =MUTANT_3_FOLD_PROTECTED_EXPERT= (=rc=10=).
+4. *Self-Folding Cycle (`src_expert == dst_hot_expert`)*: Rejected by =kont_exfold_hot_tail_consolidate_ok=; killed by =MUTANT_4_ALLOW_SELF_FOLD_CYCLE= (=rc=10=).
+5. *Folding Into a Cold Target (`dst_hot_count < min_hot_tokens`, Risking New DRAM Fetch)*: Rejected by =kont_exfold_hot_tail_consolidate_ok=; killed by =MUTANT_5_FOLD_INTO_COLD_TARGET= (=rc=10=).
+6. *Exceeding Bounded Fan-In (`fanin_used >= max_fanin`)*: Rejected by =kont_exfold_hot_tail_consolidate_ok=; killed by =MUTANT_6_EXCEED_EXFOLD_FANIN= (=rc=10=).
+7. *Non-Monotonic DRAM Expert-Fetch Increase (`folded > raw`)*: Rejected by =kont_dram_fetch_reduction_ok=; killed by =MUTANT_7_ALLOW_DRAM_FETCH_INCREASE= (=rc=10=).
+8. *Dropping Adaptive Survival Below Hard Floor (`< 1500 bps`)*: Rejected by =kont_oopp_adaptive_survival_bps=; killed by =MUTANT_8_DROP_BELOW_SURVIVAL_FLOOR= (=rc=10=).
+9. *Batch Overflow Beyond Coalescer Limit (`batch_tokens > max_batch`)*: Rejected by =kont_epistemic_coalesce_plan_ok=; killed by =MUTANT_9_ALLOW_BATCH_OVERFLOW= (=rc=10=).
+
+** 4. Gate-1 Formal Proofs & Empirical Evidence Links
+
+- Platform-neutral C11 contracts: [[file:../../csrc/include/kont_emmu_epistemic_bypass_exfold.h][kont_emmu_epistemic_bypass_exfold.h]]
+- Semantic Metal 3 MSL parallel prefix-sum epistemic coalescer: [[file:../../csrc/backends/metal/metal_vpt_msl_epistemic_coalesce.h][metal_vpt_msl_epistemic_coalesce.h]]
+- Metal 3 lifecycle, internal context & async dispatcher wiring: [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_internal.h][metal_vpt_moe_internal.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]]
+- Plane-2 standalone OOPP/Epistemic-Attention POO policies & Apple8 semantic registry (=9= families, =53= specs): [[file:../../runtime/oopp-prefill/objects.ss][oopp-prefill/objects.ss]], [[file:../../runtime/oopp-prefill/interface.ss][oopp-prefill/interface.ss]], [[file:../../runtime/epistemic-attention/objects.ss][epistemic-attention/objects.ss]], [[file:../../runtime/epistemic-attention/interface.ss][epistemic-attention/interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- SysML v2 (=Audit() = true=): [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-epistemic-bypass-exfold.sysml][epistemic-mmu-epistemic-bypass-exfold.sysml]]
+- Lean 4 (=11/11= theorems, =-DwarningAsError=true=): [[file:../../dev/proofs/lean/EmmuEpistemicBypassExfoldSafety.lean][EmmuEpistemicBypassExfoldSafety.lean]]
+- Quint (=100,000 x 103=, 0 violations): [[file:../../dev/proofs/quint/epistemic-mmu-epistemic-bypass-exfold/epistemic_mmu_epistemic_bypass_exfold.qnt][epistemic_mmu_epistemic_bypass_exfold.qnt]]
+- CBMC (baseline PASS, =9/9= red-team mutants killed =rc=10=): [[file:../../dev/proofs/cbmc/epistemic-mmu-epistemic-bypass-exfold-c11/harness.c][harness.c]]

@@ -1,0 +1,141 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0015: Strict Separation of Concerns Between Weaver (Agent Gateway) and Kontinuum (LLM Inference Engine)
+#+DATE: 2026-12-01
+#+STATUS: Accepted (Binding Architectural Boundary)
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0015: Strict Separation of Concerns Between Weaver (Agent Gateway) and Kontinuum (LLM Inference Engine) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0015
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: protocol
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context & Architectural Diagnosis
+
+Kontinuum is a continuation-native LLM inference engine (SRFI-226 delimited
+continuations, off-heap COW KV slab arena, HBM<->DRAM tiering, C4 Graph-KV,
+Byte-DFA structured decoding, in-engine semantic rollback, continuous batching,
+speculative decoding, and deterministic 0-ULP multi-hardware kernels).
+
+In the wider tao3k stack, *Weaver* (=github.com/tao3k/weaver=) is the
+dedicated *Policy-Governed AI Agent Gateway* that owns routing, virtual models,
+Cedar policy evaluation and authoritative publication, Zero-Trust admission
+(=FinalUse=, authority ledger, budget reservation, revocation, durable recovery),
+and agent/provider/tool orchestration, while *agentic-ai-lab*
+(=github.com/tao3k/agentic-ai-lab=) supplies shared formal/algebraic Scheme
+libraries.
+
+Mixing gateway governance, authorization policy evaluation, routing, durable
+workflow recovery, or multi-actor agent orchestration directly into
+=kontinuum-serve= causes severe *responsibility confusion* (turning an inference
+engine into a monolithic gateway/agent server) and duplicates Weaver's core
+mandate.
+
+This ADR establishes a *binding, machine-documented architectural boundary*
+(also encoded in [[file:../../project.sysml][project.sysml]] and
+[[file:../../dev/sysml/system-requirements.sysml][dev/sysml/system-requirements.sysml]]
+as =REQ-GATEWAY-ENGINE-SEPARATION=) so both human contributors and automated
+agents never pull gateway or governance policy logic into Kontinuum.
+
+** Canonical Responsibility Matrix
+
+| Architectural Concern | Authoritative Owner | Rationale |
+|-----------------------+---------------------+-----------|
+| *Routing, Virtual Models, Model Catalog, Multi-Provider Dispatch, Retry & Fallback* | *Weaver (Agent Gateway)* | Gateway selects provider/deployment/model/tool per step. Kontinuum serves one loaded model per engine instance on its sealed 5-route OpenAI surface. |
+| *Governance Policy, Cedar Policy Evaluation/Minting, Zero-Trust Admission & =FinalUse=, Authority Ledger, Shared Budgets, Revocation, Protocol-Person Promotion* | *Weaver (Agent Gateway)* | Authorization policy, capability minting, and budget settlement require an external security boundary with durable storage (Turso/MRR) and cryptographic mediation. |
+| *Agent Workflow & Multi-Actor Orchestration* (Post-ReAct graph frontier, convergent context tree/delegation, multi-actor fleet orchestrator, durable work crash-recovery, memory promotion bank, epistemic consolidation, Marlin/Nono sandbox dispatch, turn context assembly) | *Weaver / Agent Runtime* | Multi-turn workflow state, tool execution, memory governance, and delegation lifecycles are independent of GPU compute kernels and KV slab mechanics. |
+| *Inference Substrate & Execution* (SRFI-226 continuations, COW KV slab arena, HBM<->DRAM tiering, C4 Graph-KV linearization, Byte-DFA / tool-call logit masking, in-engine 4-domain semantic rollback, continuous batching, speculative decoding, online cut solver, hardware calibration, 0-ULP CPU/Metal/CUDA/ROCm/Vulkan/Ascend backends, live kernel/PSO evolution) | *Kontinuum (Inference Engine)* | Physically coupled to model weights, GPU/NPU command buffers, off-heap KV slabs, and per-token logit masking. |
+| *Thin Physical KV Isolation & Weight-Epoch Fencing* (opaque =kv_scope= 4-tuple non-aliasing, =ProducerDigest= weight/PSO fencing, bi-temporal =fact_updates= KV invalidation, Tier-0 deterministic =causal_context= evidence cache) | *Kontinuum (Thin Enforcement Only)* | Only the inference engine allocates and shares physical HBM/DRAM KV blocks and knows its live weights/PSO generation. It enforces non-aliasing on *opaque* keys supplied by Weaver without authoring or deciding policy. |
+
+** The Minimal Weaver <-> Kontinuum Seam
+
+Weaver invokes Kontinuum strictly over Kontinuum's sealed 5-route OpenAI
+HTTP/1.1 + SSE surface ([[file:../../server/route-contract.ss][server/route-contract.ss]]):
+
+- =GET /health= — reports backend, device, dtype, arch, loaded model,
+  =producer_digest=, =epoch_id=, =metal_pso_generation=, and =worker_healthy=.
+- =GET /v1/models= — reports the loaded model identity.
+- =GET /metrics= — reports inference telemetry (latency, batching, COW slabs,
+  HBM/DRAM tiering, speculative acceptance, Byte-DFA cache, physical =kv_scope=
+  hit/block counters).
+- =POST /v1/chat/completions= & =POST /v1/completions= — serves inference with
+  standard OpenAI parameters plus strictly inference-coupled optional fields:
+  1. =kv_scope= (={domain, principal, restriction_digest}=): *opaque* isolation
+     tuple supplied by Weaver after Weaver finishes Cedar/Trust-Lattice policy
+     evaluation. [[file:../../server/kv-scope.ss][server/kv-scope.ss]] joins it
+     with the engine's live =producer_key= to enforce 4-tuple physical KV
+     non-aliasing across Radix-TTL, C4 Global Spine, HBM<->DRAM tiering,
+     prefill coalescing, and Tier-0 causal cache.
+  2. =context_graph=: C4-linearized Graph-KV prefix structure for O(1) COW
+     prefix sharing and lossless epoch rebase.
+  3. =fact_updates=: bi-temporal fact mutations triggering selective in-flight
+     continuation rollback and C4 KV invalidation.
+  4. =causal_context=: deterministic Tier-0 evidence cache lookup/seal gated by
+     =ProducerDigest= and bi-temporal cone cleanliness.
+  5. =response_format=, =tools=, =tool_choice=, =plan_contract=, =ban_substr=:
+     Byte-DFA logit masking and in-engine semantic rollback.
+
+** Explicit Non-Goals & Anti-Drift Guardrails (Forbidden Inside Kontinuum)
+
+Any change or future proposal that introduces any of the following into
+Kontinuum =server/=, =bin/=, or =runtime/= *violates this ADR and
+=REQ-GATEWAY-ENGINE-SEPARATION= and MUST be rejected or redirected to Weaver*:
+
+1. *NO Cedar policy evaluation, compilation, or token minting*
+   (=authorization/providers/cedar/*=, =governance/policy/*=).
+2. *NO Trust Lattice escalation/endorsement decisioning or protocol-person
+   promotion* (Weaver decides trust/endorsement and passes opaque =kv_scope=).
+3. *NO gateway routing, virtual model aliasing, provider selection, or
+   multi-provider retry/fallback state machines*.
+4. *NO multi-actor fleet orchestration, Post-ReAct graph frontier schedulers,
+   convergent tree delegation, or durable workflow crash-recovery engines*.
+5. *NO stateful agent memory promotion banks, epistemic inquiry registries, or
+   3-way separation-of-duties consolidation control planes*.
+6. *NO external tool sandbox execution (Nono/Marlin handoff) or budget/authority
+   ledgers*.
+7. *NO new HTTP routes* beyond the sealed 5-route surface.
+
+** Authorized Upstream Imports from =agentic-ai-lab=
+
+Kontinuum's Actor-Fanout serving runtime imports *only* the pure algebraic
+primitives coupled to KV invalidation, physical KV non-aliasing, and native
+kernel/PSO receipt calibration (see
+[[file:adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR-0014]]):
+
+- =modules/temporal-causality/{time,revisions,truth-maintenance,evidence}/*=
+  (bi-temporal cone assessment, reverse-dependency invalidation plans, ASCENT
+  evidence calibration for =runtime/evidence/store.ss= and
+  =runtime/evolution/engine.ss=).
+- =modules/ai-agentic-context/funs-trust-lattice= *strictly for*
+  =agentic-ai-lab-ai-agentic-context-kv-prefix-admit= (4-tuple physical KV
+  prefix non-aliasing in =server/kv-scope.ss=).
+- =modules/ai-agentic-context/funs-epistemic-consolidation= *strictly for*
+  deterministic Tier-0 causal cache quarantine checks in
+  =runtime/evidence/store.ss=.
+
+** Core Inference-Engine Roadmap Priorities
+
+Subsequent architectural stages in Kontinuum MUST focus strictly on
+inference-engine leverage:
+
+1. *Compute Kernels & Multi-Hardware Parity*: C11/SIMD, Metal, CUDA VMM, ROCm,
+   Vulkan, and Ascend 0-ULP kernels, Flash/Paged Attention, fused QKV/SwiGLU,
+   quantized GEMV/GEMM (=q4_0=, =q4_k_m=, =q6_k=, =q8_0=, =fp8_e4m3=), and broad
+   model-family parity (Qwen2.5, Qwen3, Llama-3, MLA/DeepSeek, SSM).
+2. *KV Memory & COW Tiering*: zero-copy COW slab efficiency, C4 Graph-KV
+   prefix-tree sharing, HBM<->DRAM sliced pipelined offload/prefetch, and tight
+   memory pressure stability.
+3. *Continuation-Native Execution*: SRFI-226 branching/rollback, Byte-DFA +
+   speculative tree co-execution throughput, online cut-policy solver, and
+   low-ITL continuous batching.
+4. *Native Kernel/PSO Live Evolution*: isolated hardware qualification worker
+   and deterministic 0-ULP kernel hot-swap under =runtime/evolution/=.

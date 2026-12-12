@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency, Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation & Atomic fan-out Hardening
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* PostBandwidthLiveBridge & EpistemicServingPlane Coherency Hardening :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-post-bandwidth-live-bridge-coherency
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-live-cartridge-revocation-and-bitemporal-coherency][Live Cartridge Revocation Coherency, Non-Laundering PackStore & Zero-Any Std Convergence]]
+:SYSML_PACKAGE: KontinuumPostBandwidthLiveBridgeCoherency
+:END:
+
+** 1. Control-Plane Concurrency & Coherency Defects Exposed in Live Serving Spine
+
+Auditing the live Post-Bandwidth HTTP serving spine (`server/scheduler-plane/post-bandwidth-live-bridge.ss`,
+`server/epistemic-plane/short-circuit-serving.ss`, `server/http-plane/epistemic-short-circuit-adapter.ss`,
+and `server/epistemic-plane/probationary-distiller.ss`) exposed five genuine concurrency, state-coherency,
+and lifecycle defects:
+
+1. *Single-Source State Sharing (`Server.scheduler-plane` vs `Server.epistemic-plane`)*:
+   - `post-bandwidth-live-bridge-create` allocated its own `long-horizon`, `effect-ledger`,
+     `handoff-firewall`, and `config-fence` separately from `epistemic-serving-plane-create`.
+   - Forwarding helpers (`stage-tool!`, `commit-tools!`, `guarded-rewind!`, `admit-handoff!`)
+     mutated `sp`'s instances while `/metrics` inspected `br`'s untouched clones; worse,
+     `post-bandwidth-hot-reload-config!` validated turn-quiescence against `br.config-fence`
+     (`active-turns == 0`) while live turns ran on `sp.config-fence`, allowing mid-turn semantic
+     config reloads!
+   - *Closure*: Single Source of Truth — share `sp`'s exact `coord`, `effect-ledger`,
+     `handoff-firewall`, and `config-fence` inside `post-bandwidth-live-bridge`, and expose
+     `post-bandwidth-open-turn!` / `close-think!` / `close-turn!` directly on the bridge.
+
+2. *Seqlock Still-Slab Slot Metadata, Bitemporal Bit-Epochs & Exception-Safe Locking (`StillSlabSeqlock`)*:
+   - `slot-cone-masks`, `slot-policy-epochs`, `slot-world-epochs` lived in 3 movable `s64vector`s
+     without seqlocks; `slot-world-epochs` was written but never checked on HTTP serve, allowing
+     pre-mutation zombies after `reverify-cone! ... mutated?: #t`; there was no post-lookup fence
+     against concurrent invalidation/reload; and all 15 `mutex-lock!` blocks lacked `unwind-protect`.
+   - *Closure*: Extract `server/scheduler-plane/post-bandwidth-slot-slab.ss` holding a monolithic
+     8B-padded 128B Gambit `still` `u64vector` (`StillSlabIface`) with per-slot `(cone, policy-epoch,
+     world-epoch)`, trailing 52-word `bit-epochs[0..51]`, and per-slot SRFI-230 atomic seqlocks.
+     Enforce pre-read seqlock + `%cone-fresh?` + post-lookup `(seq, dirty-mask, policy-epoch,
+     world-epoch)` double-check fence, stamp `bit-epochs` before clearing dirty on `mutated? = #t`,
+     and guard every mutex critical section with `unwind-protect`.
+
+3. *Epoch-Stamped L2 Distillation & Atomic Locked Graduation (`EpochStampedDistillation`)*:
+   - `make-epistemic-l2-distill-callback` did not snapshot `(start-world-epoch, start-policy-epoch)`
+     at request start, and `post-bandwidth-observe-l2-completion!` installed with `compile-world-epoch = 0`
+     and ran `gambit-emmu-slab-record-clean-hit!` outside `br.mu`.
+   - *Closure*: Capture `(start-world-epoch, start-policy-epoch)` at dispatch time; thread both
+     into `observe-epistemic-l2-completion!` -> `post-bandwidth-observe-l2-completion!` ->
+     `post-bandwidth-install-short-circuit!`; atomically reject promotion on policy drift, dirty
+     cone overlap, or `bit-epochs[b] > compile-world-epoch`; and graduate inside the locked seqlock install.
+
+4. *Atomic Actor-Fanout Telemetry, Locked Elevator/DFA Publication, Bridge-Scoped Observers & Monotonic Sync (`AtomicFanoutTelemetry` / `BridgeScopedObserver`)*:
+   - `short-circuit-serving.ss` incremented `telemetry-u64` non-atomically under Actor-Fanout `-:p8`,
+     raced `flush-elevator!` drain/re-enqueue without locking, and published `perm-dfa` via bare `set!`.
+   - `post-bandwidth-live-bridge.ss` used a single global `%pb-fact-observers` list (leaking
+     Bridge A mutations into Bridge B) and unsynchronized `post-bandwidth-sync-dynamic-config!`.
+   - *Closure*: Replace `telemetry-u64` RMW with 10 SRFI-230 `atomic-fxbox` counters (`0` lost fan-out
+     increments), synchronize `flush-elevator!` with `unwind-protect` mutex, add release-acquire
+     version fence for `perm-dfa`, add bridge-scoped observers (`post-bandwidth-register-bridge-observer!` /
+     `unregister-bridge-observer!`), and serialize monotonic `post-bandwidth-sync-dynamic-config!`.
+
+5. *Formal Verification Trinity & Actor-Fanout `-:p4` PBT / O(1) Complexity Verification*:
+   - Lean 4: [[file:../../dev/proofs/lean/PostBandwidthBridgeCoherencySafety.lean]] (15 zero-import theorems)
+   - Quint: [[file:../../dev/proofs/quint/post_bandwidth_bridge_coherency_spec.qnt]] (2 adversarial runs + Rust `100,000 x 60` `invAll`)
+   - SysML v2: [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-bridge-coherency.sysml]] (`REQ-PBLBC-1..5`)
+   - Test Suite: [[file:../../t/yanxu/Server/post-bandwidth-bridge-coherency-and-seqlock-pbt-test.ss]]
+
+** 2. Quantitative Safety & Hygiene Budget
+
+| Invariant / Metric | Budget | Verification Anchor |
+|--------------------+--------+---------------------|
+| Mid-turn config reloads across `sp`/`br` | `0` | Lean 4 + Quint + Coherency PBT |
+| Split-brain metrics drifts (`br` vs `sp`) | `0` | Lean 4 + Quint + Coherency PBT |
+| Seqlock torn slot reads / post-lookup TOCTOU serves | `0` | Lean 4 + Quint + `-:p4` fan-out Stress |
+| Pre-mutation zombie resurrections on `mutated?=#t` | `0` | Lean 4 + Quint + Coherency PBT |
+| Stale in-flight L2 completion promotions | `0` | Lean 4 + Quint + Coherency PBT |
+| Cross-bridge scoped observer leaks | `0` | Lean 4 + Quint + Coherency PBT |
+| Lost Actor-Fanout `-:p4` `EpistemicServingPlane` telemetry increments | `0` | Lean 4 + Quint + `-:p4` fan-out Stress |
+| Unprotected `mutex-lock!` without `unwind-protect` | `0` | Static scan + exception resilience test |
+| Explicit FFI / Metal `.m` / `STD_ANY` / `OVER_800` | `<=13` / `<=1` / `0` / `0` | Boundary & hygiene gates |

@@ -1,0 +1,50 @@
+#+TITLE: ADR-0180: Ascent Stratified Cluster Rollout, Drain & Snapshot Governance Oracle, Wave-4 EMMU-KV Hardening & Atomic Control-Plane Persistence
+#+AUTHOR: Kontinuum Architecture Team
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+
+* Context
+
+Following ADR-0175 (Wave-4 pure-Scheme replacement of Radix, Epoch Continuation Ring, Transport/Single-Flight, IDWR Router, and Platform Catalog FFI bindings) and ADR-0177 (embedded =:gerbil-ascent= Stratified Datalog lineage & ensemble governance across =runtime/evolution/=), an end-to-end security, concurrency, and formal-governance audit of =server/idwr-mesh/=, =runtime/emmu-kv/=, and =server/fanout-plane/= uncovered five production hazards:
+
+1. *Last-Healthy-Node Drain Bypass & Sticky =draining-map= Leak (=server/idwr-mesh/cluster-membership-drain.ss=)*:
+   - =cluster-router-drain-node!= filtered alternative evacuation peers solely by =(router-aref p 'healthy #f)= without excluding already-=draining=, =drained=, =sleeping=, or =quarantined= peers, enabling a drain to proceed against the last genuinely routable healthy backend when the only peer was already draining, sleeping, or quarantined.
+   - If =inventory_fetch_failed= (=502=) occurred after inserting =src-idx= into =draining-map=, =src-idx= remained permanently wedged in =draining-map=.
+   - =cluster-rollout-orchestrator.ss= did not cross-verify rollout start/step eligibility through a unified stratified Datalog oracle covering draining, drained, sleeping, and quarantined backend status.
+2. *Non-Atomic Partial-Mutation Snapshot Restore & HTTP Path Traversal (=server/idwr-mesh/cluster-state-snapshot.ss=)*:
+   - =%ss-apply-payload-unlocked!= mutated =backends-box=, cleared =owner-map=, and updated canary boxes BEFORE calling =cluster-traffic-governance-proto-load-datum=, leaving the live router half-mutated if fairness validation raised an error, and never rejected duplicate backend indices, orphan =owner_map= references, or invalid progressing rollout references.
+   - =%ss-write-atomic-ab!= used a static =.tmp= filename and renamed/deleted the live primary path before renaming the new temp file into place, leaving a crash window where primary disappeared.
+   - HTTP =POST /admin/cluster/state/checkpoint= and =POST /admin/cluster/state/restore= accepted arbitrary =path= strings without rejecting =..= traversal, backslashes, or control/NUL bytes.
+3. *Wave-4 Pure-Scheme =runtime/emmu-kv/= Lock & Lifecycle Hazards*:
+   - =runtime/emmu-kv/epoch-continuation-ring.ss= locked =epoch-ring-mu= without =try ... finally (mutex-unlock! mu)=; passing a negative, out-of-range, or non-integer =u64= value to =epoch-ring-enqueue!= threw inside =u64vector-set!= while holding =mu=, causing permanent mutex deadlock. =epoch-ring-destroy!= was a no-op, capacity was uncapped, and no epoch-fenced fresh-dequeue helper existed.
+   - =runtime/emmu-kv/radix-prefix-cache.ss= lacked post-destroy closed-state rejection and fail-closed exact =u64= input guards.
+   - =runtime/emmu-kv/transport-single-flight.ss= lacked exact =u64=/=u32=/non-negative input validation in =mkv-compute-chain!=, =sf-compute-key!=, and =tp-select-driver=.
+4. *Remaining Static =.tmp= & Pre-Delete Gaps + PackStore HTTP Path Traversal*:
+   - =server/idwr-mesh/packstore-ab-rotation.ss=, =server/idwr-mesh/packstore-restart-recovery.ss=, and =server/fanout-plane/kernel-staging.ss= used static =<path>.tmp= temp filenames without PID + mutex-sequence uniqueness or =finally= cleanup, and PackStore's HTTP checkpoint/rehydrate routes accepted unvalidated =manifest_path= values.
+
+* Decision
+
+We introduce *ADR-0180 (REQ-JPROTO-96..100)* in pure Scheme (=C=0=, =README=0=, =rt_srv=0=):
+
+- *REQ-JPROTO-96 (=server/idwr-mesh/ascent-cluster-governance.ss=)*:
+  - Compile and mutex-cache two strictly stratified =:gerbil-ascent/program/api= Semi-Naive Datalog kernels:
+    1. =ascent-verify-cluster-rollout-drain=: derives =unavailable_node=, =eligible_node=, =drain_alt_eligible=, =drain_last_healthy_blocked=, =rollout_blocked=, =rollout_admitted=, and =drain_admitted=.
+    2. =ascent-verify-cluster-snapshot=: proves non-empty unique backends, zero =orphan_owner= entries, valid progressing rollout references (=rollout_baseline_orphan=, =rollout_candidate_orphan=, =snap_rollout_same=), valid canary weight =[0, 100]=, and strictly increasing rollout steps =[1, 100]=.
+  - Export shared zero-allocation =cluster-safe-fs-path?= and PID + mutex-sequence atomic writers (=cluster-write-atomic-file!=, =cluster-write-atomic-ab!=).
+- *REQ-JPROTO-97 (=cluster-membership-drain.ss=, =cluster-rollout-orchestrator.ss=)*:
+  - Wire =ascent-verify-cluster-rollout-drain= into =cluster-router-drain-node!= (filtering peers strictly to Ascent-verified =eligible_node=s and rolling back =draining-map= on =inventory_fetch_failed=), =cluster-rollout-orchestrator-start!=, and =cluster-rollout-orchestrator-step!=.
+- *REQ-JPROTO-98 (=cluster-state-snapshot.ss=)*:
+  - Pre-validate backends, URLs, fairness contract, rollout steps, and =ascent-verify-cluster-snapshot= BEFORE mutating live router state; fail closed (=409=) with zero live mutation and automatic =.prev= fallback when enabled.
+  - Upgrade =%ss-write-atomic-ab!= to gap-free atomic backup-first + POSIX =rename-file= and guard HTTP checkpoint/restore =path= with =cluster-safe-fs-path?=.
+- *REQ-JPROTO-99 (=runtime/emmu-kv/{epoch-continuation-ring,radix-prefix-cache,transport-single-flight}.ss=)*:
+  - Wrap all =epoch-ring= critical sections in =try ... finally (mutex-unlock! mu)=, enforce exact non-negative =u64= bounds, cap power-of-2 capacity at =2^20=, implement real =epoch-ring-destroy!= closed-state zeroing + =epoch-ring-destroyed?= + stale-epoch-rejecting =epoch-ring-dequeue-fresh-checksum!=.
+  - Add post-destroy closed-state fail-closed guards and exact =u64= checks to =radix-prefix-cache.ss= (=radix-cache-destroyed?=) and exact =u64=/=u32=/non-negative payload bounds to =transport-single-flight.ss=.
+- *REQ-JPROTO-100 (=packstore-ab-rotation.ss=, =packstore-restart-recovery.ss=, =server/fanout-plane/kernel-staging.ss=)*:
+  - Replace all static =.tmp= / pre-delete persistence paths with PID + mutex-sequence atomic temp files + =finally= cleanup and guard PackStore HTTP =manifest_path= routes with =cluster-safe-fs-path?=.
+
+* Formal Verification & Acceptance Criteria
+
+- SysML v2 (=-strict -no-record-cache -validate -calc=): =KontinuumAscentClusterGovernanceWavefourEmmuHardeningAndAtomicPersistence::Audit() = true=.
+- Lean 4 (=-DwarningAsError=true=): =AscentClusterGovernanceWavefourEmmuHardeningAndAtomicPersistenceSafety.lean= proves *30 public theorems* (0 private, 0 sorry/axiom/admit, 0 digits in theorem names; *1,233 cumulative public Lean 4 theorems*).
+- Quint Rust backend (=50,000= traces x =60= steps): =invAll= holds with zero violations.
+- Live =gerbil test --no-cache= red-team & E2E verification across Phase 105 + prior ADR gates with =CACHED=0=, =C=0=, =README=0=, =rt_srv=0=, =BARE_SC=0=, =alloc_substr_eq=0=, root =build.ss <= 60 LOC=, and all files =< 800L=.

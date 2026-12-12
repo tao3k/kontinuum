@@ -1,0 +1,680 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Native Gerbil v0.19 HTTP/1.1 + RFC-8259 JSON + OpenAI Chat/SSE Helpers
+;;; built directly on `:std/net/http/server`, `:std/encoding/json`, `:std/io`,
+;;; `:std/log`, and Gerbil v0.19 compiler-integrated type/contract annotations
+;;; (ADR-0005).
+
+(import :std/interface
+        :std/io
+        :std/log
+        :std/encoding/json
+        :std/net/http/server
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
+        (only-in :tao3k/kontinuum/std/codec/objects
+                 still-wire-ring-try-borrow-slot!
+                 still-wire-ring-release-slot!)
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
+
+(export now-s
+        now-ms
+        now-epoch-s
+        encode-to-vector
+        decode-token-list
+        string-contains?
+        string-prefix?
+        string-suffix?
+        parse-stop-sequences
+        find-earliest-stop-index
+        gen-ids-hit-stop-tail?
+        trim-at-stop-sequences
+        hash-bytes-fnv1a
+        hash-bytes-fnv1a-salted
+        json-get
+        strict-json-object-valid?
+        read-request-json
+        write-json-response!
+        write-json-response-with-headers!
+        write-openai-error!
+        write-completion-response!
+        write-multi-choice-completion-response!
+        begin-sse-stream!
+        write-sse-chunk!
+        write-sse-tool-call-deltas!
+        write-sse-keepalive!
+        write-sse-meta-chunk!
+        write-sse-event!
+        write-sse-done!
+        make-quiet-http-log-sink
+        (struct-out chat-dialect)
+        +chat-dialect-chatml+
+        +chat-dialect-llama3+
+        register-chat-dialect!
+        resolve-chat-dialect
+        format-chat-prompt
+        (import: :tao3k/kontinuum/server/http-plane/route-contract))
+
+(def (now-s)
+  => :flonum
+  (:- (##current-time-point) :flonum))
+
+(def (now-ms)
+  => :integer
+  (:- (inexact->exact (floor (* (now-s) 1000.0))) :integer))
+
+(def (now-epoch-s)
+  => :integer
+  (:- (inexact->exact (floor (now-s))) :integer))
+
+(def (encode-to-vector (tok : :t) (text : :string))
+  => :vector
+  (:- (c-kont-tok-encode-vector tok text) :vector))
+
+(def (decode-token-list (tok : :t) (ids : :list))
+  => :string
+  (if (null? ids)
+    ""
+    (let* ((chunks (map (lambda ((id :- :fixnum)) (:- (c-kont-tok-decode-piece-u8 tok id) :u8vector)) ids))
+           (total  (let sum ((xs chunks) (acc 0))
+                     (if (null? xs) acc (sum (cdr xs) (fx+ acc (u8vector-length (:- (car xs) :u8vector)))))))
+           (buf    (make-u8vector total 0)))
+      (let fill ((xs chunks) (off 0))
+        (when (pair? xs)
+          (let* ((c (:- (car xs) :u8vector))
+                 (n (u8vector-length c)))
+            (when (fx> n 0)
+              (subu8vector-move! c 0 n buf off))
+            (fill (cdr xs) (fx+ off n)))))
+      (:- (c-kont-utf8-decode-slice buf 0 total) :string))))
+
+(def (%string-match-at? (hay : :string) (i : :fixnum)
+                        (needle : :string) (nl : :fixnum)) => :boolean
+  (let lp ((k 0 :- :fixnum)) => :boolean
+    (cond
+     ((fx>= k nl) #t)
+     ((char=? (string-ref hay (fx+ i k)) (string-ref needle k))
+      (lp (fx+ k 1)))
+     (else #f))))
+
+(def (string-contains? (haystack : :string) (needle : :string))
+  => :boolean
+  (let ((hl (string-length haystack))
+        (nl (string-length needle)))
+    (cond
+     ((fx= nl 0) #t)
+     ((fx> nl hl) #f)
+     (else
+      (let ((c0 (string-ref needle 0))
+            (lim (fx- hl nl)))
+        (let outer ((i 0 :- :fixnum)) => :boolean
+          (cond
+           ((fx> i lim) #f)
+           ((and (char=? (string-ref haystack i) c0)
+                 (%string-match-at? haystack i needle nl))
+            #t)
+           (else (outer (fx+ i 1))))))))))
+
+(def (string-prefix? (s : :string) (pre : :string))
+  => :boolean
+  (let ((pl (string-length pre)))
+    (and (fx>= (string-length s) pl)
+         (%string-match-at? s 0 pre pl))))
+
+(def (string-suffix? (s : :string) (suf : :string))
+  => :boolean
+  (let ((sl (string-length s))
+        (fl (string-length suf)))
+    (and (fx>= sl fl)
+         (%string-match-at? s (fx- sl fl) suf fl))))
+
+(def (%string-find-index (hay : :string) (needle : :string))
+  => :fixnum
+  (let ((hl (string-length hay))
+        (nl (string-length needle)))
+    (if (or (fx= nl 0) (fx> nl hl))
+      -1
+      (let ((c0 (string-ref needle 0))
+            (lim (fx- hl nl)))
+        (let lp ((i 0 :- :fixnum)) => :fixnum
+          (cond
+           ((fx> i lim) -1)
+           ((and (char=? (string-ref hay i) c0)
+                 (%string-match-at? hay i needle nl))
+            i)
+           (else (lp (fx+ i 1)))))))))
+
+(def (parse-stop-sequences obj)
+  => :list
+  (let ((raw (and (hash-table? obj) (hash-key? obj "stop") (hash-get obj "stop"))))
+    (cond
+     ((or (not raw) (void? raw)) '())
+     ((and (string? raw) (fx> (string-length raw) 0)) (list raw))
+     ((list? raw)
+      (let lp ((xs raw :- :list) (acc '() :- :list) (cnt 0 :- :fixnum))
+        => :list
+        (cond
+         ((or (null? xs) (fx>= cnt 4)) (reverse acc))
+         ((and (string? (car xs)) (fx> (string-length (car xs)) 0))
+          (lp (cdr xs) (cons (car xs) acc) (fx+ cnt 1)))
+         (else (lp (cdr xs) acc cnt)))))
+     (else '()))))
+
+(def (find-earliest-stop-index (text : :string) (stops : :list))
+  => (Maybe :fixnum)
+  (let ((best (let lp ((xs stops :- :list) (b -1 :- :fixnum))
+                => :fixnum
+                (if (null? xs)
+                  b
+                  (let ((idx (%string-find-index text (:- (car xs) :string))))
+                    (lp (cdr xs)
+                        (if (and (fx>= idx 0) (or (fx< b 0) (fx< idx b))) idx b)))))))
+    (if (fx>= best 0) best #f)))
+
+;; Exact `O(1)` tail-window stop-sequence check (`REQ-SHDC-3`).
+;; Walks newest-first `gen-ids-rev` in-place (0 `reverse`) decoding ONLY the
+;; minimal trailing byte budget `(max_stop_bytes - 1) + newest_piece_bytes + 3`
+;; (Lean 4 `stop_new_match_lies_in_tail` & `decoded_tail_covers_new_stop`).
+(def (gen-ids-hit-stop-tail? (tok : :t) (gen-ids-rev : :list) (stops : :list))
+  => :boolean
+  (if (or (null? stops) (null? gen-ids-rev))
+    #f
+    (let ((max-stop-b
+           (let mlp ((xs stops :- :list) (mx 0 :- :fixnum)) => :fixnum
+             (if (null? xs) mx
+               (let ((sb (fx* (string-length (:- (car xs) :string)) 4)))
+                 (mlp (cdr xs) (if (fx> sb mx) sb mx)))))))
+      (if (fx<= max-stop-b 0)
+        #f
+        (let* ((u0 (:- (c-kont-tok-decode-piece-u8 tok (:- (car gen-ids-rev) :fixnum)) :u8vector))
+               (n0 (u8vector-length u0))
+               (need-b (fx+ (fx- max-stop-b 1) n0 3)))
+          (let walk ((xs (cdr gen-ids-rev) :- :list)
+                     (chunks (list u0) :- :list)
+                     (total n0 :- :fixnum)) => :boolean
+            (if (or (null? xs) (fx>= total need-b))
+              (let ((buf (make-u8vector total 0)))
+                (let fill ((cs chunks :- :list) (off 0 :- :fixnum))
+                  (when (pair? cs)
+                    (let* ((c (:- (car cs) :u8vector))
+                           (cn (u8vector-length c)))
+                      (when (fx> cn 0) (subu8vector-move! c 0 cn buf off))
+                      (fill (cdr cs) (fx+ off cn)))))
+                (and (find-earliest-stop-index
+                       (:- (c-kont-utf8-decode-slice buf 0 total) :string)
+                       stops)
+                     #t))
+              (let* ((uk (:- (c-kont-tok-decode-piece-u8 tok (:- (car xs) :fixnum)) :u8vector))
+                     (nk (u8vector-length uk)))
+                (walk (cdr xs) (cons uk chunks) (fx+ total nk))))))))))
+
+(def (trim-at-stop-sequences (text : :string) (stops : :list))
+  => :string
+  (if (null? stops)
+    text
+    (let ((idx (find-earliest-stop-index text stops)))
+      (if idx (substring text 0 idx) text))))
+
+(def (hash-bytes-fnv1a (vec : :vector)) => :integer
+  (:- (fnv64-int-vector vec 1469598103934665603 #x7fffffffffffffff) :integer))
+
+;;; ProducerDigest-salted FNV-1a token vector hash so Radix-TTL KV slabs can
+;;; never alias across distinct producer digests (`weights:prefix:numeric:kv`).
+(def (hash-bytes-fnv1a-salted (vec : :vector) (salt : :string)) => :integer
+  (:- (fnv64-int-vector-salted salt vec 1469598103934665603 #x7fffffffffffffff) :integer))
+
+(def %json-read-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (json-get obj (key : :string))
+  (if (hash-table? obj)
+    (let ((v (hash-get obj key)))
+      (if (void? v) #f v))
+    #f))
+
+;;; Strict RFC-8259 JSON object validation via Gerbil v0.19 `:std/encoding/json`.
+;;; Rejects trailing junk, malformed escapes (`\$`), unclosed braces, and non-objects.
+(def (strict-json-object-valid? (text : :string))
+  => :boolean
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((obj (string->json text %json-read-opts)))
+        (hash-table? obj)))))
+
+(def (read-request-json (req : Request))
+  (let ((body (Request-body req)))
+    (if (eof-object? (BufferedReader-peek-u8 body))
+      (make-hash-table)
+      (let ((obj (read-json body %json-read-opts)))
+        (if (hash-table? obj) obj (make-hash-table))))))
+
+(def (write-json-response! (resp : ResponseHandler) (status : Status) obj)
+  => :void
+  (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
+                          (json->u8vector obj)))
+
+(def (write-json-response-with-headers! (resp : ResponseHandler)
+                                        (status : Status)
+                                        (extra-headers : :list)
+                                        obj)
+  => :void
+  (ResponseHandler-write! resp status
+                          (cons '("Content-Type" . "application/json") extra-headers)
+                          (json->u8vector obj)))
+
+(def (write-openai-error! (resp : ResponseHandler)
+                          (status : Status)
+                          (message : :string)
+                          (err-type : :string)
+                          (code : :string)
+                          (param :? :string := #f)
+                          (extra : :list := '()))
+  => :void
+  (if (and (not param) (null? extra))
+    ;; Wave-16 (`ADR-0203`): Zero hash-table allocation staged `Std.Codec` fast path!
+    (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
+                            (encode-openai-error-json-u8 message err-type code))
+    (let* ((err-obj (hash ("message" message)
+                          ("type" err-type)
+                          ("param" (or param #!void))
+                          ("code" code)))
+           (body (hash ("error" err-obj))))
+      (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
+      (write-json-response! resp status body))))
+
+(def (write-completion-response! (resp : ResponseHandler)
+                                 (is-chat? : :boolean)
+                                 (req-id : :string)
+                                 (model-name : :string)
+                                 (reason : :symbol)
+                                 (text : :string)
+                                 (plen : :fixnum)
+                                 (n-gen : :fixnum)
+                                 kont-meta
+                                 (tool-calls #f)
+                                 (logprobs-obj #f))
+  => :void
+  (cond
+   ((eq? reason 'timeout)
+    (write-openai-error! resp Gateway-Timeout
+      "Request timed out before completion"
+      "timeout_error"
+      "request_timeout"
+      #f
+      `(("partial_tokens" . ,n-gen))))
+   ((eq? reason 'oom)
+    (write-openai-error! resp Service-Unavailable
+      "KV arena exhausted or sequence exceeds maximum length"
+      "server_error"
+      "kv_arena_exhausted_or_seq_too_long"))
+   (is-chat?
+    (let* ((has-tc? (and (list? tool-calls) (pair? tool-calls)))
+           (msg (if has-tc?
+                  (hash ("role" "assistant")
+                        ("content" #!void)
+                        ("tool_calls" tool-calls))
+                  (hash ("role" "assistant")
+                        ("content" text))))
+           (fin (if has-tc? "tool_calls" (symbol->string reason)))
+           (choice (hash ("index" 0)
+                         ("message" msg)
+                         ("finish_reason" fin))))
+      (when logprobs-obj (hash-put! choice "logprobs" logprobs-obj))
+      (write-json-response! resp OK
+        (hash ("id" req-id)
+              ("object" "chat.completion")
+              ("created" (now-epoch-s))
+              ("model" model-name)
+              ("choices" (list choice))
+              ("usage" (hash ("prompt_tokens" plen)
+                             ("completion_tokens" n-gen)
+                             ("total_tokens" (fx+ plen n-gen))))
+              ("kontinuum" kont-meta)))))
+   (else
+    (let ((choice (hash ("index" 0)
+                        ("text" text)
+                        ("finish_reason" (symbol->string reason)))))
+      (when logprobs-obj (hash-put! choice "logprobs" logprobs-obj))
+      (write-json-response! resp OK
+        (hash ("id" req-id)
+              ("object" "text_completion")
+              ("created" (now-epoch-s))
+              ("model" model-name)
+              ("choices" (list choice))
+              ("usage" (hash ("prompt_tokens" plen)
+                             ("completion_tokens" n-gen)
+                             ("total_tokens" (fx+ plen n-gen))))
+              ("kontinuum" kont-meta)))))))
+
+(def (write-multi-choice-completion-response! (resp : ResponseHandler)
+                                              (is-chat? : :boolean)
+                                              (req-id : :string)
+                                              (model-name : :string)
+                                              (choices : :list)
+                                              (plen : :fixnum)
+                                              (total-gen : :fixnum)
+                                              kont-meta)
+  => :void
+  (write-json-response! resp OK
+    (hash ("id" req-id)
+          ("object" (if is-chat? "chat.completion" "text_completion"))
+          ("created" (now-epoch-s))
+          ("model" model-name)
+          ("choices" choices)
+          ("usage" (hash ("prompt_tokens" plen)
+                         ("completion_tokens" total-gen)
+                         ("total_tokens" (fx+ plen total-gen))))
+          ("kontinuum" kont-meta))))
+
+(def (begin-sse-stream! (resp : ResponseHandler))
+  => BufferedWriter
+  (ResponseHandler-begin! resp OK
+                          '(("Content-Type" . "text/event-stream")
+                            ("Cache-Control" . "no-cache"))))
+
+;; RT-30: RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
+;; Falls back to private `fallback-fn` when the ring is saturated or overflows,
+;; guaranteeing zero mid-flight wraparound clobber across concurrent sockets.
+(def (%write-sse-borrowed! (writer : BufferedWriter) (encode-into-fn : :procedure) (fallback-fn : :procedure))
+  => :void
+  (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
+    (if (fx>= idx 0)
+      (unwind-protect
+        (let ((len (:- (encode-into-fn (:- buf :u8vector)) :fixnum)))
+          (if (fx>= len 0)
+            (BufferedWriter-write writer (:- buf :u8vector) 0 len)
+            (let ((fb (:- (fallback-fn) :u8vector)))
+              (BufferedWriter-write writer fb 0 (u8vector-length fb))))
+          (BufferedWriter-flush writer))
+        (still-wire-ring-release-slot! default-live-sse-wire-ring idx))
+      (let ((fb (:- (fallback-fn) :u8vector)))
+        (BufferedWriter-write writer fb 0 (u8vector-length fb))
+        (BufferedWriter-flush writer)))))
+
+(def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
+                       (model-name #f) (choice-idx : :fixnum := 0) (is-chat? : :boolean := #t))
+  => :void
+  (let ((ts (now-epoch-s)))
+    (%write-sse-borrowed!
+      writer
+      (lambda (buf)
+        (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+          (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece)))
+      (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
+
+(def (write-sse-tool-call-deltas! (writer : BufferedWriter)
+                                  (req-id : :string)
+                                  (model-name : :string)
+                                  (tool-calls : :list)
+                                  (kont-meta #f)
+                                  (usage-obj #f)
+                                  (choice-idx : :fixnum := 0))
+  => :void
+  (let lp ((xs tool-calls) (idx 0))
+    (when (pair? xs)
+      (let* ((tc (car xs))
+             (tc-id (or (json-get tc "id")
+                        (string-append "call_" req-id "_" (number->string idx))))
+             (fn (json-get tc "function"))
+             (fname (or (and (hash-table? fn) (json-get fn "name")) ""))
+             (fargs (or (and (hash-table? fn) (json-get fn "arguments")) "{}"))
+             (ts-h  (now-epoch-s)))
+        (%write-sse-borrowed!
+          writer
+          (lambda (buf-h)
+            (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+              (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname)))
+          (lambda () (encode-live-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
+        (let ((alen (string-length fargs))
+              (step 24))
+          (let clp ((pos 0))
+            (when (fx< pos alen)
+              (let* ((end  (fxmin alen (fx+ pos step)))
+                     (seg  (substring fargs pos end))
+                     (ts-a (now-epoch-s)))
+                (%write-sse-borrowed!
+                  writer
+                  (lambda (buf-a)
+                    (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                      (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg)))
+                  (lambda () (encode-live-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
+                (clp end))))))
+      (lp (cdr xs) (fx+ idx 1))))
+  (write-sse-meta-chunk! writer req-id 'tool_calls kont-meta model-name usage-obj choice-idx #t))
+
+(def (write-sse-keepalive! (writer : BufferedWriter))
+  => :void
+  (let ((ka (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.keepalive-bytes))))
+    (BufferedWriter-write writer ka 0 (u8vector-length ka))
+    (BufferedWriter-flush writer)))
+
+(def (write-sse-meta-chunk! (writer : BufferedWriter)
+                            (req-id : :string)
+                            (reason : :symbol)
+                            kont-meta
+                            (model-name #f)
+                            (usage-obj #f)
+                            (choice-idx : :fixnum := 0)
+                            (is-chat? : :boolean := #t))
+  => :void
+  (if (and (not kont-meta) (not usage-obj) (string? model-name))
+    (let* ((ts   (now-epoch-s))
+           (rstr (symbol->string reason))
+           (mstr (:- model-name :string)))
+      (%write-sse-borrowed!
+        writer
+        (lambda (buf)
+          (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+            (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr)))
+        (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
+    (let* ((choice-obj
+            (if is-chat?
+              (hash ("index" choice-idx)
+                    ("delta" (hash))
+                    ("finish_reason" (symbol->string reason)))
+              (hash ("index" choice-idx)
+                    ("text" "")
+                    ("finish_reason" (symbol->string reason)))))
+           (chunk-obj
+            (hash ("id" req-id)
+                  ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
+                  ("created" (now-epoch-s))
+                  ("choices" (list choice-obj))))
+           (_ (when kont-meta (hash-put! chunk-obj "kontinuum" kont-meta)))
+           (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
+           (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
+           (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
+      (BufferedWriter-write-string-utf8 writer payload)
+      (BufferedWriter-flush writer))))
+
+(def (write-sse-event! (writer : BufferedWriter) (event-name : :string) obj)
+  => :void
+  (let ((payload (string-append "event: " event-name "\ndata: " (json->string obj) "\n\n")))
+    (BufferedWriter-write-string-utf8 writer payload)
+    (BufferedWriter-flush writer)))
+
+(def (write-sse-done! (writer : BufferedWriter))
+  => :void
+  (let ((dn (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.done-bytes))))
+    (BufferedWriter-write writer dn 0 (u8vector-length dn))
+    (BufferedWriter-flush writer)))
+
+;;; Lightweight LogSink for `:std/net/http/server` that suppresses per-request
+;;; INFO chatter during benchmarks while retaining ERROR diagnostics on stderr.
+(defstruct (quiet-http-sink BasicLogger) () final: #t)
+
+(defmethod {log quiet-http-sink}
+  (lambda (self record)
+    (when (<= (Record-level record) ERROR)
+      (displayln "[kontinuum-http ERROR] " (Record-msg record) (current-error-port))))
+  interface: Logger)
+(defmethod {start! quiet-http-sink} void interface: LogSink)
+(defmethod {stop! quiet-http-sink} void interface: LogSink)
+(@implement Logger quiet-http-sink)
+(@implement LogSink quiet-http-sink)
+
+(def (make-quiet-http-log-sink)
+  => LogSink
+  (LogSink (make-quiet-http-sink "/kontinuum/httpd" ERROR)))
+
+;;; Extract plain text from either a string or an OpenAI content-part list
+;;; (`[{"type": "text", "text": "..."}, ...]`).
+(def (%message-content->string c)
+  => :string
+  (cond
+   ((string? c) c)
+   ((list? c)
+    (:- (call-with-output-string
+          (lambda (p)
+            (for-each
+              (lambda (part)
+                (cond
+                 ((string? part) (display part p))
+                 ((hash-table? part)
+                  (let ((txt (json-get part "text")))
+                    (when (string? txt) (display txt p))))))
+              c)))
+        :string))
+   (else "")))
+
+(def (%normalize-chat-role r)
+  => :string
+  (cond
+   ((not (string? r)) "user")
+   ((string=? r "developer") "system")
+   (else r)))
+
+;;; ADR-0021 (Quint Spec #29 `invZeroHardcodedDialectBranch`):
+;;; Typed data-driven Chat-Template Dialect descriptor replacing hardcoded `llama3?` branches.
+(defstruct chat-dialect
+  ((name            : :string)
+   (bos             : :string)
+   (role-prefix     : :string)
+   (role-suffix     : :string)
+   (turn-end        : :string)
+   (tool-role       : :string)
+   (tool-resp-open  : :string)
+   (tool-resp-close : :string))
+  final: #t)
+
+(def +chat-dialect-chatml+
+  (make-chat-dialect "chatml" "" "<|im_start|>" "\n" "<|im_end|>\n" "user" "<tool_response>\n" "\n</tool_response>"))
+
+(def +chat-dialect-qwen35+
+  (make-chat-dialect "qwen35" "" "<|im_start|>" "\n" "<|im_end|>\n" "user" "<tool_response>\n" "\n</tool_response>"))
+
+(def +chat-dialect-llama3+
+  (make-chat-dialect "llama3" "<|begin_of_text|>" "<|start_header_id|>" "<|end_header_id|>\n\n" "<|eot_id|>" "ipython" "<tool_response>\n" "\n</tool_response>"))
+
+;; Optional per-dialect assistant generation prefix (data-driven, zero hardcoded branches).
+;; Qwen3.5 / Bonsai GGUF `tokenizer.chat_template` requires `<think>\n\n</think>\n\n`
+;; (or `<think>\n` for reasoning mode) right after `<|im_start|>assistant\n`; omitting it
+;; causes Qwen3.5 to emit `<|im_end|>` immediately on turn 1.
+(def *chat-dialect-gen-suffix*
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "qwen35" "<think>\n\n</think>\n\n")
+    ht))
+
+(def *chat-dialect-registry*
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "chatml"    +chat-dialect-chatml+)
+    (hash-put! ht "qwen2"     +chat-dialect-chatml+)
+    (hash-put! ht "qwen3"     +chat-dialect-chatml+)
+    (hash-put! ht "qwen35"    +chat-dialect-qwen35+)
+    (hash-put! ht "deepseek2" +chat-dialect-chatml+)
+    (hash-put! ht "llama"     +chat-dialect-llama3+)
+    (hash-put! ht "llama3"    +chat-dialect-llama3+)
+    ht))
+
+(def (register-chat-dialect! (arch-key : :string) (dialect : chat-dialect))
+  => :void
+  (hash-put! *chat-dialect-registry* arch-key dialect)
+  (void))
+
+(def (resolve-chat-dialect arch-name)
+  => chat-dialect
+  (let ((found (and (string? arch-name) (hash-get *chat-dialect-registry* arch-name))))
+    (if (chat-dialect? found) found +chat-dialect-chatml+)))
+
+(def (format-chat-prompt messages (tools-block #f) (arch-name "qwen2"))
+  => :string
+  (let ((d (resolve-chat-dialect arch-name)))
+    (using (dl d :- chat-dialect)
+      (:- (call-with-output-string
+            (lambda (p)
+              (def (emit-hdr! (role : :string))
+                (display dl.role-prefix p)
+                (display role p)
+                (display dl.role-suffix p))
+              (def (emit-end!)
+                (display dl.turn-end p))
+              (when (fx> (string-length dl.bos) 0)
+                (display dl.bos p))
+              (let* ((msgs (if (list? messages) messages '()))
+                     (has-sys? (and (pair? msgs)
+                                    (string=? (%normalize-chat-role (json-get (car msgs) "role")) "system"))))
+                (when (and (string? tools-block) (fx> (string-length tools-block) 0) (not has-sys?))
+                  (emit-hdr! "system")
+                  (display tools-block p)
+                  (emit-end!))
+                (let lp ((xs msgs) (first? #t))
+                  (when (pair? xs)
+                    (let* ((m (car xs))
+                           (role (%normalize-chat-role (json-get m "role")))
+                           (content (%message-content->string (json-get m "content")))
+                           (tcalls (json-get m "tool_calls")))
+                      (cond
+                       ((and first? has-sys? (string? tools-block) (fx> (string-length tools-block) 0))
+                        (emit-hdr! "system")
+                        (display content p)
+                        (display "\n\n" p)
+                        (display tools-block p)
+                        (emit-end!))
+                       ((string=? role "tool")
+                        (emit-hdr! dl.tool-role)
+                        (display dl.tool-resp-open p)
+                        (display content p)
+                        (display dl.tool-resp-close p)
+                        (emit-end!))
+                       ((and (string=? role "assistant") (list? tcalls) (pair? tcalls))
+                        (emit-hdr! "assistant")
+                        (let ()
+                          (def (emit-one-tc tc)
+                            (let* ((fn (and (hash-table? tc) (json-get tc "function")))
+                                   (fname (and (hash-table? fn) (json-get fn "name")))
+                                   (fargs (and (hash-table? fn) (json-get fn "arguments"))))
+                              (if (and (string? fname) (string? fargs))
+                                (begin
+                                  (display "{\"name\":\"" p)
+                                  (display fname p)
+                                  (display "\",\"arguments\":" p)
+                                  (display fargs p)
+                                  (display "}" p)
+                                  #t)
+                                #f)))
+                          (if (pair? (cdr tcalls))
+                            (begin
+                              (display "[" p)
+                              (let tlp ((ts tcalls) (first-tc? #t))
+                                (when (pair? ts)
+                                  (unless first-tc? (display "," p))
+                                  (emit-one-tc (car ts))
+                                  (tlp (cdr ts) #f)))
+                              (display "]" p))
+                            (unless (emit-one-tc (car tcalls))
+                              (display content p))))
+                        (emit-end!))
+                       (else
+                        (emit-hdr! role)
+                        (display content p)
+                        (emit-end!))))
+                    (lp (cdr xs) #f))))
+              (emit-hdr! "assistant")
+              (let ((sfx (hash-get *chat-dialect-gen-suffix* dl.name)))
+                (when (and (string? sfx) (fx> (string-length sfx) 0))
+                  (display sfx p)))))
+          :string))))

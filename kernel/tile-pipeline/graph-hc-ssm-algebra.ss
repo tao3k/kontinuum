@@ -1,0 +1,16 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;; Pure homoiconic c-ast facade for Metal 3 Batched HC/PLE & FP32 AMX Chunkwise WY GDN (ZERO raw MSL strings).
+
+(import :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/hc-ssm-pre
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/hc-ssm-gdn-wy
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/hc-ssm-gdn-ser)
+
+(export emit-graph-hc-ssm-ast)
+
+(def (emit-graph-hc-ssm-ast (_hc-down-bn 16) (gdn-mode "chunkwise-wy"))
+  (append (emit-hc-ssm-pre-ast)
+          (if (string=? gdn-mode "chunkwise-wy")
+            (emit-hc-ssm-gdn-wy-ast)
+            (emit-hc-ssm-gdn-ser-ast))))

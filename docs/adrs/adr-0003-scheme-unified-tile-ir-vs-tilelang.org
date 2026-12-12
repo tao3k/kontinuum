@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0003 — Unified Scheme Tile Programming System vs. TileLang Core Dependency
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0003 — Unified Scheme Tile Programming System vs. TileLang Core Dependency :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0003
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+*Accepted* (symmetric companion to [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002]]).
+
+** Context
+
+In earlier architectural sketches, =TileLang= (a Python-embedded GPU kernel DSL
+built on Apache TVM TensorIR) was considered as the default kernel authoring
+layer, while Scheme would handle higher-level scheduling and orchestration.
+However, completing our six-layer engineering-grade decoupling and empirically
+sealing ADR-0002 (pure Actor-Fanout Gerbil/Gambit-C -> audited C11/C++ ABI) reveals
+a fundamental architectural contradiction in taking =TileLang= as a core layer:
+
+1. *Toolchain & Dependency Regression*: TileLang embeds a Python AST frontend
+   (=T.Kernel=, =T.alloc_shared=) tightly coupled to a monolithic TVM TensorIR
+   and C++ codegen stack. Pulling it into Kontinuum's core reintroduces Python
+   runtime and TVM build-graph coupling right after eliminating Python/ZMQ and
+   Rust/Tokio middleware.
+2. *Semantic Fracture Between Device Kernels and Cross-Device Tile Tasks*:
+   TileLang models only intra-CTA tile execution (register fragments and
+   shared-memory swizzling). It has no first-class representation of
+   cross-device Tile Task pipelines (=TileRT=-style compute/transfer overlap),
+   NIXL/RDMA ownership, COW KV/MLA/SSM refcounts, or SRFI-226 continuation
+   effect linearity. Splitting Kernel IR (Python/TileLang) from Host Task IR
+   (Scheme) destroys our primary differentiation: *sharing one unified semantic
+   model, POO type/extension system, and Ascent constraint engine across both
+   kernel lowering and cross-device runtime scheduling*.
+3. *Heterogeneous Extensibility via Scheme Metaprogramming + POO*:
+   Serving real inference across diverse hardware (Apple AMX/Metal, NVIDIA
+   Hopper/Blackwell CUDA, AMD ROCm, multi-node RDMA) requires dynamically
+   adapting interfaces, lowering strategies, and execution schedules. Gerbil
+   Scheme macros + Gerbil-POO open prototypes allow adding new typed IR ops,
+   memory layouts, and lowering backends *without modifying core IR code* —
+   something rigid Python DSL frontends cannot express cleanly.
+
+** Symmetry Between Rust (ADR-0002) and TileLang (ADR-0003)
+
+| External Technology | Why Initially Considered | Why Removed From Core Engine | Exact Post-Decoupling Boundary |
+|---------------------+--------------------------+------------------------------+--------------------------------|
+| *Rust (Tokio / Resource Layer)* | Async runtime + GPU memory safety | Replaced by Actor-Fanout Gambit Fibers/Actors (162.49 M ops/s C11 FFI), audited C11 atomic arenas, and POO/Quint/Lean proofs (ADR-0002) | 0% core dependency; optional external edge gateway or external C-ABI plugin |
+| *TileLang (Python / TVM DSL)* | Tile-level GPU kernel authoring + layout inference | Reintroduces Python+TVM monolith; fractures Device Kernel IR from Host Task/Continuation IR; redundant against Tier-1 C-ABI libraries + Tier-2 Scheme Unified Tile IR | 0% core dependency; optional offline kernel authoring tool whose compiled =.cubin=/=.so= enters Layer 4 strictly as an opaque C-ABI artifact with a POO =CompilerExtensionManifest= + =EvidenceReceipt= |
+
+** Decision
+
+1. *Do not depend on TileLang, Python, or monolithic TVM inside Kontinuum's
+   core compiler or runtime layers.*
+2. *Adopt a Unified Scheme Tile Programming System (=Kernel.tile-pipeline=)*:
+   - One declarative Gerbil Scheme DSL (=def-tile-pipeline=) generates *both*
+     Device Tile IR (for C11/AMX, Metal, CUDA/MLIR lowering) and Host
+     Cross-Device Tile Task IR (async dependencies, RDMA/copy overlap, device
+     affinity, and memory ownership).
+   - Heterogeneous targets extend the Typed IR via *Gerbil-POO prototype
+     composition* without editing core definitions.
+   - *Gerbil-Ascent* derives transitive barriers, compute/transfer overlap
+     waves, and rejects illegal optimization or replay patterns.
+3. *Enforce Strict Continuation Effect Linearity (One-Shot vs. Multi-Shot)*:
+   - Pure COW search branches allow SRFI-226 =resume-multishot=.
+   - Side-effecting device/RDMA tasks (=gpu.launch=, =nixl.rdma_write=) are
+     typed as ='linear-one-shot= and guarded by SRFI-226 atomic one-shot
+     consumption and formal Quint verification
+     ([[file:../../dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt][tile_task_effect_safety.qnt]]).
+4. *Leverage Existing Engines & Kernels Through C-ABI Contracts + Reproducible
+   Comparison*:
+   - Existing mature kernel libraries (FlashInfer, CUTLASS, Apple Accelerate,
+     Metal, NIXL, or offline-compiled artifacts from external DSLs) enter Layer
+     4 solely via stable C ABI wrapped in =CompilerExtensionManifest=, gated by
+     formal invariants and side-by-side quantitative comparisons against
+     baseline execution strategies.

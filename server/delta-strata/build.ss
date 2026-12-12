@@ -1,0 +1,24 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Server.delta-strata`.
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("timeline-binding"
+        "ascent-policy-cone"
+        "proof-audit"
+        "incremental-witness"
+        "cartridge-plane"
+        "subspace-wavefront"
+        "trap-syscall"
+        "lookahead-plane"
+        "lookahead-http"
+        "epistemic-microkernel"
+        "async-wave-frame"
+        "async-microkernel-wave"
+        "http-framing"
+        "rest"
+        "microkernel-serving"
+        "unified-http-listener")))

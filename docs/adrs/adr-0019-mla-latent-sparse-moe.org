@@ -1,0 +1,94 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0019 — Orthogonal Frontier Primitives: MLA / Sparse-MLA (DSA) Latent KV & 0-ULP Sparse MoE
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0019 — Orthogonal Frontier Primitives: MLA / Sparse-MLA (DSA) Latent KV & 0-ULP Sparse MoE :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0019
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted and implemented (pure inference-engine compute & KV state-layout
+capability matrix; strictly scoped inside Kontinuum per
+[[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+
+** Context
+
+Modern frontier LLM architectures evolve rapidly across generations, but they
+converge on two *orthogonal* inference-engine capability axes rather than
+fixed model-generation presets:
+
+1. *Attention & KV State Axis* (=GQA (+ QK-Norm)= | =MLA= | =Sparse-MLA / DSA=):
+   - Standard Paged GQA (=KONT_STATE_PAGED_KV=), optionally with per-head
+     QK-RMSNorm.
+   - Multi-Head Latent Attention (=KONT_STATE_MLA_LATENT=): caches one
+     low-rank compressed KV latent $c_{\text{KV}} \in \mathbb{R}^{r_{\text{kv}}}$
+     plus decoupled RoPE key $k_{\text{pe}} \in \mathbb{R}^{d_{\text{rope}}}$
+     and executes weight-absorbed attention directly in compressed latent space.
+   - *Sparse-MLA (DSA-style Top-K Latent Block Selection)*: for ultra-long
+     contexts, scores KV blocks in compressed latent space, unconditionally
+     retains the attention-sink block ($0$) and active tail block, canonically
+     selects Top-$K_{\text{blk}}$ blocks, and executes sub-quadratic attention
+     strictly over the selected blocks.
+2. *FFN Axis* (=Dense SwiGLU= | =Sparse MoE=):
+   - Dense SwiGLU FFN.
+   - Sparse Mixture-of-Experts with both *Softmax Top-K* and *Sigmoid + Aux-Free
+     Expert-Bias Top-K* routing (=sel[e] = sigmoid(r[e]) + bias[e]=, gate weight
+     normalized from unbiased =sigmoid(r[e])=), canonical tie-broken selection,
+     rank-ordered SwiGLU accumulation, and optional always-on shared experts.
+
+Hardcoding legacy model-version presets into an inference engine creates dead
+weight. Kontinuum instead exposes these axes as composable, version-agnostic
+engine primitives that cleanly cover =GQA + Sparse MoE=, =MLA + Dense=,
+=MLA + Sparse MoE=, and =Sparse-MLA (DSA) + Sparse MoE= across =F32=, =F16=,
+and [[file:adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]] Split-SoA =Q8_0= KV slabs and
+[[file:adr-0017-tier3-disk-kv-store.org][ADR-0017]] Tier-3 persistent Disk KV.
+
+** Decision
+
+1. *Orthogonal Attention x FFN C11 Core & Metal Substrate*
+   ([[file:../../csrc/core/mla_moe.c][mla_moe.c]], [[file:../../csrc/backends/metal/shaders_mla_moe.h][shaders_mla_moe.h]], [[file:../../csrc/backends/metal/metal_mla_moe.m][metal_mla_moe.m]]):
+   - Version-agnostic constructors and setters in [[file:../../csrc/include/kont_abi.h][kont_abi.h]]:
+     =kont_model_create_mla_moe=, =kont_model_create_gqa_moe=,
+     =kont_model_set_mla_sparse_topk_blocks=, and
+     =kont_model_set_moe_routing_kind= (=KONT_MOE_ROUTE_SOFTMAX=0=,
+     =KONT_MOE_ROUTE_SIGMOID_BIAS=1=).
+   - Weight-absorbed MLA (=F32=/=F16=/=Q8_0=), DSA Top-K latent block sparse
+     attention (sink block 0 + active tail block pinned, canonical tie-broken
+     Top-$K_{\text{blk}}$ selection), and both Softmax and Sigmoid+Bias Sparse
+     MoE execute with strict row-independent FP32 reductions guaranteeing
+     bit-exact =B=1 == B=8= 0-ULP batch invariance on CPU and Apple Metal.
+
+2. *Version-Agnostic Declarative POO Capability Specs*
+   ([[file:../../models/mla-moe/objects.ss][models/mla-moe/objects.ss]]):
+   - Mounts =Models.mla-moe= exporting strictly architectural prototypes
+     (=MLASpec.=, =SparseMoESpec.=, =MLAMoESpec.=, =SparseMLAMoESpec.=,
+     =GQASparseMoESpec.=) parameterized by geometry & capability flags rather
+     than legacy model-version names.
+
+** Formal Verification & Acceptance Criteria
+
+- *Lean 4* ([[file:../../dev/proofs/lean/MlaLatentSparseMoe.lean][MlaLatentSparseMoe.lean]], Theorems 90--95): weight-absorption
+  exact algebraic equivalence, MLA + =Q8_0= =17/32= orthogonal compression,
+  canonical Top-$K$ tie-break strict total order, sparse MoE active-parameter
+  reduction, =KONT_STATE_MLA_LATENT= vs =KONT_STATE_PAGED_KV= domain separation,
+  and DSA Top-$K_{\text{blk}}$ sub-quadratic bound with sink/tail retention.
+- *Quint* ([[file:../../dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe.qnt][Spec #26]] + 6 adversarial mutants): state-kind aliasing,
+  truncated latent slab, Top-$K$ overflow, duplicate expert routing,
+  non-canonical batch accumulation, and COW slab leak.
+- *Multi-Backend 0-ULP Oracle* ([[file:../../csrc/verify/verify_mla_moe.c][verify_mla_moe.c]]): verifies on BOTH CPU and
+  Apple Metal: Weight-Absorbed == Decompressed equivalence, =B=1 == B=8=
+  =memcmp == 0= across =F32/F16/Q8_0= MLA+MoE (Softmax & Sigmoid+Bias),
+  DSA Sparse-MLA Top-$K$ block attention, orthogonal =GQA + QK-Norm + Sparse MoE=,
+  and COW fork + HBM<->DRAM + Tier-3 Disk warm-boot parity with 0 slab leaks.

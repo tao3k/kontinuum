@@ -1,0 +1,80 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified Single-Binary Entrypoint for Kontinuum (`bin: "kontinuum"`).
+;;; Declared via `(exe: "kontinuum" bin: "kontinuum")` inside `server/http-plane/build.ss`
+;;; — the SOLE `exe:` slot in the repository (zero top-level `bin/` directory,
+;;; zero separate `kontinuum-serve` binary).
+;;;
+;;; Subcommands:
+;;;   kontinuum serve [flags]         Actor-Fanout OpenAI HTTP/1.1 + SSE inference server
+;;;   kontinuum gateway [http-port]   0-MB-GPU Delimited-Continuation SSE gateway
+;;;   kontinuum mesh [flags]          Co-resident IDWR Mesh EMMU serving daemon
+;;;   kontinuum router [flags]        Multi-node EMMU cluster router / K8s GIE EPP coordinator
+;;;   kontinuum desktop [worker-port] Interactive Cognitive DAG control-plane CLI
+;;;   kontinuum help | -h | --help    Print this help message
+;;;   kontinuum version | --version   Print version banner
+
+(import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/server/http-plane/serve-boot-config
+        (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
+        (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main)))
+
+(export parse-kontinuum-cli-command
+        apply-serve-cli-flags!
+        kontinuum-usage-string
+        main)
+
+(def (main . args)
+  (let ((model-env (getenv "KONTINUUM_MODEL_DIR" #f)))
+    (let-values (((mode rest)
+                  (parse-kontinuum-cli-command
+                    args
+                    (and (string? model-env) (fx> (string-length model-env) 0)))))
+      (case mode
+        ((help)
+         (display (kontinuum-usage-string))
+         (force-output))
+        ((version)
+         (displayln "kontinuum (unified Actor-Fanout binary)")
+         (force-output))
+        ((serve)
+         (let-values (((ok? err) (apply-serve-cli-flags! rest)))
+           (cond
+            ((eq? ok? 'help)
+             (display (kontinuum-usage-string))
+             (force-output))
+            ((not ok?)
+             (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
+             (exit 2))
+            (else
+             (if (serve-boot-truthy-string? (getenv "KONTINUUM_DRY_RUN_BOOT" #f))
+               (let ((rc (run-serve-dry-run-boot!)))
+                 (unless (fx= rc 0) (exit rc)))
+               (begin
+                 (let ((cdir   (getenv "KONTINUUM_CONFIG_DIR" #f))
+                       (preset (getenv "KONTINUUM_PRESET" #f)))
+                   (when (or (and (string? cdir) (fx> (string-length cdir) 0))
+                             (and (string? preset) (fx> (string-length preset) 0)))
+                     (bootstrap-serve-dynamic-config! cdir preset: preset)))
+                 (serve-main)))))))
+        ((config)
+         (let ((rc (run-kontinuum-config-subcommand! rest)))
+           (unless (fx= rc 0) (exit rc))))
+        ((gateway)
+         (apply desktop-main (cons "serve" rest)))
+        ((mesh)
+         (apply mesh-main rest))
+        ((router)
+         (apply router-main rest))
+        ((desktop)
+         (apply desktop-main rest))
+        (else
+         (display (string-append "Unknown subcommand: " (car rest) "\n\n"
+                                 (kontinuum-usage-string))
+                  (current-error-port))
+         (exit 2))))))

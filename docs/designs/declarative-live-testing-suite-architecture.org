@@ -1,0 +1,71 @@
+#+TITLE: Ceiling XXXVI: Declarative Live-Server Testing Suite, Zero-Restart Fixture Runner & Real-LLM Temporal Causality Qualification
+#+AUTHOR: tao3k Kontinuum Team
+#+PROPERTY: KONTINUUM_SPEC_VERSION kontinuum.sdd.design.v1
+#+PROPERTY: REQUIREMENTS REQ-DLTS-1 REQ-DLTS-2 REQ-DLTS-3 REQ-DLTS-4 REQ-DLTS-5
+
+* 1. Problem Statement & Motivation
+
+Evaluating neuro-symbolic features such as *bi-temporal Temporal Causality*
+(fact assertion, lock-free L0 epistemic collapse, surgical retraction, disjoint
+cone preservation, dynamic serving-config evolution, and L1->L2 autoregressive
+explanation) against a real LLM requires:
+
+1. Communicating declaratively via structured schemas with an *already-running*
+   OpenAI-compatible server (~kontinuum-serve~ or any OpenAI-compatible host)
+   over the sealed 5-route HTTP/SSE boundary (~/health~, ~/v1/models~,
+   ~/metrics~, ~/v1/chat/completions~, ~/v1/completions~).
+2. Maintaining each benchmark / qualification workload as a self-contained
+   *Fixture directory* holding:
+   - ~suite.json~: declarative suite manifest (target model, OpenAI protocol,
+     natural-language description, ordered case references ~Test1~, ~Test2~, ...).
+   - ~dynamic-config.json~: live dynamic configuration overlay synced atomically
+     into the running server's ~--config-dir~ (~interface.ss~ + case JSON) with
+     *zero server restarts* and *zero weight reloads*.
+   - ~cases/test-*.json~: declarative per-case natural-language prompts,
+     objectives, target model overrides, bi-temporal ~fact_updates~,
+     ~decision_request~ payloads, per-case ~dynamic_config~ hot-swaps, and
+     declarative assertions.
+3. Producing crisp per-case qualification reports showing:
+   - Case ID (~Test1~, ~Test2~, ...), Title, and Objective (what is tested)
+   - Target Model & Protocol (e.g. OpenAI ~/v1/chat/completions~ on ~openjev-4b~)
+   - Prompt summary & observed response / decision tier / epistemic telemetry
+   - Pass/Fail verdict, latency, ~world_epoch~, ~policy_epoch~, ~stale_serves~,
+     ~weight_reloads~, and ~server_restarts~.
+
+* 2. Architectural Contracts (`REQ-DLTS-1..5`)
+
+- *REQ-DLTS-1 (Sealed 5-Route OpenAI Declarative Client)*:
+  The ~Std.Testing~ live suite runner MUST communicate exclusively over the 5
+  admitted OpenAI routes (~/health~, ~/v1/models~, ~/metrics~,
+  ~/v1/chat/completions~, ~/v1/completions~), rejecting any un-admitted route
+  or malformed fixture schema fail-closed before issuing network I/O.
+- *REQ-DLTS-2 (Zero-Restart Dynamic Config JSON Hot-Sync & Restore)*:
+  Modifying a fixture's ~dynamic-config.json~ or per-case ~dynamic_config~
+  overlay MUST sync into the running server's ~--config-dir~ atomically via
+  ~interface.ss~ ~(case "...")~ binding, trigger live hot-reload on the running
+  server (~server_restarts == 0~, ~weight_reloads == 0~), and restore the
+  original server ~interface.ss~ snapshot on suite teardown (zero config leak).
+- *REQ-DLTS-3 (Structured Fixture Directory & Natural-Language Case Schema)*:
+  Each fixture directory organizes ~suite.json~, ~dynamic-config.json~, and
+  deterministically ordered ~cases/*.json~ (~Test1~, ~Test2~, ...) declaring
+  ~model~, ~objective~, natural-language ~prompt~/~messages~, ~decision_request~,
+  ~fact_updates~, optional per-case ~dynamic_config~, and typed assertions.
+- *REQ-DLTS-4 (Bi-Temporal Temporal Causality Live Qualification)*:
+  Live HTTP/SSE execution of bi-temporal ~fact_updates~ (retract, causal mutate,
+  reverify) MUST advance ~world_epoch~ monotonically, serve strictly zero stale
+  L0 entries (~stale_serves == 0~), preserve disjoint causal cones, bump
+  ~policy_epoch~ on live dynamic config hot-swap, and support streaming L1->L2
+  autoregressive causal explanation over SSE.
+- *REQ-DLTS-5 (Sealed `:clan/poo/type` `Std.Testing` & Yuanxu `Benchmarks` Mount)*:
+  All new ~Std.Testing~ live-suite contracts and ~Benchmarks.temporal-causality~
+  owners MUST use native ~:clan/poo/type~ ~Record~ + ~.mix~ + ~Function.~ +
+  ~sealed: #t~ (zero ~Any~, zero C/FFI, zero ASCII digits in exported ~Std.*~
+  identifiers), keeping ~StdTestingScopeType~ 100% sealed and excluding
+  ~Benchmarks.temporal-causality~ from default top-level ~build.ss~ via
+  ~.make-spec-without~.
+
+* 3. Formal Anchors
+
+- SysML v2: ~dev/sysml/compiler/structural-context/declarative-testing-suite.sysml~
+- Lean 4: ~dev/proofs/lean/DeclarativeTestingSuiteSafety.lean~
+- Quint: ~dev/proofs/quint/declarative_testing_suite_spec.qnt~

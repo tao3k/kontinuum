@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Shared-Expert Bubble-Fill Overlap, AMX GDN Gram, ATTN-1 FWHT 1-Bit Short-Circuit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Shared-Expert Bubble-Fill Overlap, AMX GDN Gram, ATTN-1 FWHT 1-Bit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-ws256-fwht-lmhead
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-oopp-epistemic-attn][Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Epistemic Attention & B<=512 Fused Coalescer]]
+:SYSML_PACKAGE: KontinuumEmmuWs256FwhtLmhead
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Aligned with [[id:kont-adr-0097][ADR-0097]] (=ATTN-1=, =EXEC-5=) and desktop unified-memory
+fluidity discipline, this specification lands four high-leverage improvements:
+
+1. *=REQ-EMMU-54= (Shared-Expert Idle-Core Bubble-Fill Overlap, Half-Core FP32 AMX GDN Stage-A Gram & Zero-Extra-SRAM WS256 Multi-Tile Primitives)*:
+   - *Idle-Core Bubble-Fill Schedule* ([[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]]):
+     reorders Stage 2 into =Router Logits || Shared Expert GU= (disjoint buffers)
+     followed by =1-TG B<=512 Fused DynK-ExFold-Coalescer || Shared Expert DN=
+     (filling all 15 previously idle GPU cores on 16-core M2 Pro with Shared
+     Expert work, zero approximation, =cos = 1.0000000=).
+   - *Half-Core FP32 AMX GDN Stage-A Gram* ([[file:../../csrc/backends/metal/metal_vpt_msl_ws256_fwht.h][metal_vpt_msl_ws256_fwht.h]]):
+     replaces 528 scalar re-reads of =K= with tiled FP32 AMX =K*K^T= and
+     =Q*K^T= in exact =12,288 B <= 16,384 B= half-core SRAM (=0.483 ms/L=,
+     =cos = 1.0000000, max_abs = 0.000000=).
+   - *Zero-Extra-SRAM WS256 Multi-Tile AMX Primitives* (=15,360 B <= 16,384 B=):
+     compiled and formally verified; empirical Apple8 M2 Pro profiling showed
+     32-accumulator register pressure favors zero-spill =WS128-2Bar= on Apple8
+     while retaining =WS256= for higher-register-file GPUs.
+2. *=REQ-EMMU-55= (ATTN-1 FWHT 1-Bit d=256 Short-Circuit, EXEC-5 Grammar-Pruned Sparse LM-Head & Single-Primary >=25% OS-Headroom Guardrail)*:
+   - *ATTN-1 FWHT 1-Bit Sign-Sketch Short-Circuit*: 4x =popcount= over 256-bit
+     (32 B) Hadamard sketches skips 96.8% (8K ctx) to 99.2% (32K ctx) of =d=256=
+     K/V HBM reads with =0= NaNs and provably zero false negatives.
+   - *EXEC-5 Grammar-Pruned Sparse LM-Head*: projects strictly =|V_valid| <= 2,048=
+     rows out of =152,064= vocab, cutting =98.65%..99.95%= bandwidth in
+     =0.017..0.090 ms= with exact constrained =argmax=.
+   - *Single-Primary Mutual Exclusion & >=25% OS-Headroom Guardrail*
+     ([[file:../../csrc/include/kont_emmu_ws256_fwht_lmhead.h][kont_emmu_ws256_fwht_lmhead.h]] &
+     standalone [[file:../../runtime/residency-guard/interface.ss][runtime/residency-guard/]]):
+     forbids loading two primary generator models simultaneously
+     (=active_primaries <= 1=), adapts physical RAM reserve per platform
+     (=DesktopUnifiedMemoryPolicy.= reserves >= 31% / >= 8..10 GiB on 32 GiB
+     macOS desktops; =DedicatedVramServerPolicy.= & =EdgeConstrainedMemoryPolicy.=),
+     enforces live OS pressure circuit-breaking (=nominal | warn | critical=),
+     and permits at most one bounded small decision auxiliary (=<= aux_cap_bytes=)
+     in Easy mode.
+
+*** Architectural Diagram
+
+#+begin_src mermaid
+flowchart LR
+  subgraph GUARD["REQ-EMMU-55: Single-Primary & >=25% OS-Headroom Guardrail"]
+    P2G["Plane-2: runtime/residency-guard/ (ResidencyGuard)\n(Platform Policies + Single-Primary Mutex + OS Pressure Breaker)"]
+    P3G["Plane-3: kont_residency_guard_admit()\n(Fail-Closed BEFORE Metal / mmap wiring!)"]
+    P2G --> P3G
+  end
+
+  subgraph STAGE["REQ-EMMU-54: Zero-Bubble Concurrent Single-CB Schedule"]
+    S0["Stage 0: ATTN-1/3/4 (or FWHT 1-Bit) | AMX-Gram 4-SG GDN (0.483 ms/L)"]
+    S2A["Stage 2A (Concurrent): Router Logits || Shared Expert GU"]
+    S2B["Stage 2B (Concurrent): 1-TG B<=512 Coalescer || Shared Expert DN (Fills 15 Idle Cores!)"]
+    S34["Stage 3 & 4: Full 16-Core Sparse MoE (WS16/32/64/128-2Bar)"]
+    S5["Stage 5: Fused Residual + EXEC-5 Sparse LM-Head (0.017..0.090 ms)"]
+    S0 --> S2A --> S2B --> S34 --> S5
+  end
+
+  P3G --> S0
+#+end_src
+
+** 2. Normative Requirements & Acceptance Scenarios
+
+*** Requirement: Shared-Expert Bubble-Fill Overlap, Half-Core AMX GDN Gram & WS256 Primitives
+:PROPERTIES:
+:ID: kont-req-emmu-54
+:SYSML_REQ: REQ-EMMU-54
+:REQ_MODALITY: MUST
+:END:
+The Metal 3 hybrid actuator MUST schedule =Router Logits || Shared Expert GU=
+and =1-TG Coalescer || Shared Expert DN= across strictly disjoint buffers with
+exact bit-parity (=cos = 1.0000000=), MUST compute Stage-A GDN Gram via tiled
+FP32 AMX inside =12,288 B <= 16,384 B= half-core SRAM, and MUST verify
+=WS256= multi-tile primitives within =15,360 B <= 16,384 B= SRAM while keeping
+zero-spill =WS128-2Bar= as the empirically faster Apple8 default.
+
+**** Scenario: Bubble-Fill Overlap and AMX Gram Push Full 40L E2E to 2,917.6 tok/s
+- Given real 40-layer Qwen4-35B-A3B and 30-layer Gemma-4-26B-A4B weights
+  (tested strictly one primary model at a time!).
+- When dispatched via =kont_metal_vpt_dispatch_oopp_epistemic_cb=.
+- Then 40L Qwen4 achieves =2,003.9 tok/s= Lossless 100% E2E, =2,917.6 tok/s=
+  OOPP Full 40L E2E, and =3,258.0 tok/s= Full-FFN; 30L Gemma-4 reaches
+  =2,039.6 tok/s= Full-FFN and =1,768.3 tok/s= Full 30L E2E.
+
+*** Requirement: ATTN-1 FWHT 1-Bit Short-Circuit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail
+:PROPERTIES:
+:ID: kont-req-emmu-55
+:SYSML_REQ: REQ-EMMU-55
+:REQ_MODALITY: MUST
+:END:
+The runtime MUST enforce:
+- =ATTN-1= FWHT 1-bit =d=256= skip strictly iff =s_true <= s_upper= and
+  =s_upper + theta_ulp < m_running= (0 false negatives, 0 NaNs).
+- =EXEC-5= Sparse =LM_HEAD= strictly over =1 <= n_valid <= 2,048= with exact
+  constrained =argmax=.
+- Single-Primary Mutual Exclusion (=active_primaries <= 1=) and mandatory
+  =>= 25%= physical RAM OS headroom reserve (e.g., >= 8..10 GiB reserved on
+  32 GiB macOS desktops), allowing at most one small auxiliary decision model
+  (<= =aux_cap_bytes=) in Easy mode and rejecting any second primary model
+  fail-closed before Metal/mmap allocation.
+
+**** Scenario: Second Primary Model Admission and OS-Headroom Breach Fail Closed
+- Given a 32 GiB host with 10 GiB OS headroom reserve (=budget = 22 GiB=) and
+  one active 18 GiB primary generator model.
+- When a caller attempts to admit a second primary model or exceed 22 GiB wired.
+- Then both =kont_residency_guard_admit= (Plane-3) and
+  =PlatformResidencyGuard.= in standalone =runtime/residency-guard/= (Plane-2)
+  fail closed immediately, whereas a 3 GiB Easy-mode decision auxiliary
+  (18 + 3 = 21 <= 22 GiB) is admitted cleanly under =nominal= OS pressure.
+
+** 3. Gate-1 4-Layer Formal Proof & 10/10 Adversarial Red-Team Failure-Mode Evidence
+
+| Verification Layer | Artifact | Bound / Scope | Observed Result |
+|--------------------+----------+---------------+-----------------|
+| SysML v2 (=-strict -validate -calc=) | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-ws256-fwht-lmhead.sysml][epistemic-mmu-ws256-fwht-lmhead.sysml]] | =KontinuumEmmuWs256FwhtLmhead::Audit()= | =true= (0 errors) |
+| Lean 4 (=-DwarningAsError=true=) | [[file:../../dev/proofs/lean/EmmuWs256FwhtLmheadSafety.lean][EmmuWs256FwhtLmheadSafety.lean]] | 9 theorems (WS256 SRAM, AMX Gram, 0-FN FWHT, Sparse LM-Head, Single-Primary Mutex, >=25% OS Headroom) | =9/9= proved, 0 warnings |
+| Quint Model Checking | [[file:../../dev/proofs/quint/epistemic-mmu-ws256-fwht-lmhead/epistemic_mmu_ws256_fwht_lmhead.qnt][epistemic_mmu_ws256_fwht_lmhead.qnt]] | =100,000= traces x =102= steps, =inv_all= | =[ok] No violation found= |
+| CBMC Exhaustive C11 + 10 Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-ws256-fwht-lmhead-c11/harness.c][harness.c]] | =--bounds-check --pointer-check --signed/unsigned-overflow-check= | =0/217= failed, *10/10* KILLED (=rc=10=) |
+
+Adversarial Red-Team Mutants Verified Killed (=rc=10=):
+1. =MUTANT_1_ALLOW_BAD_GROUP_CAP= — invalid multi-tile group cap rejected.
+2. =MUTANT_2_ALLOW_UNALIGNED_FFN= — unaligned FFN dim rejected.
+3. =MUTANT_3_ALLOW_T1_IN_TILED_GRAM= — =T = 1= misrouted to tiled Gram rejected.
+4. =MUTANT_4_ALLOW_WRONG_SKETCH_BYTES= — non-32-byte FWHT sketch rejected.
+5. =MUTANT_5_ALLOW_UNVERIFIED_MARGIN_SKIP= — skipping without conservative margin rejected.
+6. =MUTANT_6_ALLOW_ZERO_THETA_SKIP= — zero =theta_ulp= skip rejected.
+7. =MUTANT_7_ALLOW_ZERO_VALID_VOCAB= — empty =V_valid= rejected.
+8. =MUTANT_8_ALLOW_VALID_GT_2048= — =|V_valid| > 2,048= rejected.
+9. =MUTANT_9_ALLOW_SECOND_PRIMARY= — concurrent second primary model rejected.
+10. =MUTANT_10_ALLOW_OS_HEADROOM_BREACH= — breaching >=25% OS reserve rejected.
+
+** 4. Live Apple M2 Pro (32 GiB) Real-Weight Empirical Qualification
+
+All heavy model runs execute strictly ONE primary model at a time inside ONE
+Metal 3 Command Buffer (=0= host syncs):
+
+| Benchmark & Mode | Configuration | Accuracy / Safety | GPU Latency | Throughput / Cut |
+|------------------+---------------+-------------------+-------------+------------------|
+| AMX GDN Stage-A Gram + 4-SG Sweep | =32H x 128x128, T=32= | =cos=1.0000000, max_abs=0= | =0.483 ms/L= | =2,210.1 tok/s= (30L) |
+| Real 40L Qwen4 Lossless 100% E2E | =B=512, tau=6500, 10A+30G+40F= | =cos=1.0000000, nans=0= | =255.50 ms= | *=2,003.9 tok/s=* |
+| Real 40L Qwen4 OOPP Aggr Exact =K=8= E2E | =B=512, K=8, 10A+30G+40F= | GDN-safe, 48 Spine immune | =231.72 ms= | *=2,209.6 tok/s=* |
+| Real 40L Qwen4 OOPP Aggr Full 40L E2E | =B=512, tau=6500, 10A+30G+40F= | GDN-safe, 48 Spine immune | =175.49 ms= | *=2,917.6 tok/s=* |
+| Real 40L Qwen4 OOPP Aggr Full-FFN | =B=512, tau=6500= | 48 Spine immune | =157.15 ms= | *=3,258.0 tok/s=* |
+| Real 40L Qwen4 51%-Active Multi-Doc E2E | =B=512, uniq/L=105.7= | GDN-safe | =248.73 ms= | *=2,058.5 tok/s=* |
+| Real 40L Qwen4 74%-Active Random ExFold | =B=256, uniq/L 188.9->119.6= | 48 Spine immune | =215.97 ms= | *=1,185.4 tok/s=* (+32.7%) |
+| Real 30L Gemma-4 OOPP Aggr Full-FFN | =B=512, tau=6500= | =nans=0= | =251.03 ms= | *=2,039.6 tok/s=* |
+| Real 30L Gemma-4 OOPP Aggr Full 30L E2E | =B=512, 30A d=256 8K + 30F= | =ATTN-3= HR3 | =289.55 ms= | *=1,768.3 tok/s=* |
+| =ATTN-1= FWHT 1-Bit =d=256= (8K / 32K ctx) | =16Q/8KV, 4x popcnt= | NaN-poisoned =nans=0= | =0.376 / 0.622 ms/L= | *96.8% / 99.2% HBM skip* |
+| =EXEC-5= Sparse =LM_HEAD= (=152,064= Q4_0) | =V_valid = 64 / 512 / 2,048= | Exact =argmax= (=err=1e-6=) | =0.017 / 0.032 / 0.090 ms= | *99.95% / 99.66% / 98.65% cut* |
+| Single-Primary & >=25% OS Headroom Guard | 32 GiB host, 10 GiB OS reserve | 2nd primary & >22 GiB denied | =< 1 us= check | *Zero desktop VM thrash* |
+
+** 5. Implementation Traceability Matrix
+
+| Requirement | Plane-2 Policy | Platform-Neutral C11 | Apple Silicon Platform & Metal 3 | Formal Proofs |
+|-------------+----------------+----------------------+----------------------------------+---------------|
+| =REQ-EMMU-54= | [[file:../../runtime/oopp-prefill/interface.ss][runtime/oopp-prefill/]] | [[file:../../csrc/include/kont_emmu_ws256_fwht_lmhead.h][kont_emmu_ws256_fwht_lmhead.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_ws256_fwht.h][metal_vpt_msl_ws256_fwht.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML, Lean 4 (Thm 1..3), Quint, CBMC (M1..M3) |
+| =REQ-EMMU-55= | [[file:../../runtime/residency-guard/interface.ss][runtime/residency-guard/]] | [[file:../../csrc/include/kont_emmu_ws256_fwht_lmhead.h][kont_emmu_ws256_fwht_lmhead.h]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]] | [[file:../../csrc/backends/metal/metal_vpt_msl_ws256_fwht.h][metal_vpt_msl_ws256_fwht.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_oopp_cb.h][metal_vpt_moe_oopp_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML, Lean 4 (Thm 4..9), Quint, CBMC (M4..M10) |

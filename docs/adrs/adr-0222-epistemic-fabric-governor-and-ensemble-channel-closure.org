@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0222: Epistemic Fabric Governor & Ensemble Channel Closure
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* Status
+Accepted
+
+* Context
+Distributed speculative tree grafting (284-byte authenticated capsules) and Sink-Tail long-context KV paging require Actor-Fanout atomic burn-lease conservation, frame-epoch binding against causal rewinds and DRed supersessions, anti-replay digest deduplication, exception-safe ensemble TX channel locking without close-vs-enqueue slab leaks, and exact-once atomic coordinator teardown.
+
+* Decision
+1. Add =std/algorithms/epistemic-fabric-governor.ss= (=EpistemicFabricGovernorEngine.=, =+epistemic-fabric-governor=) backed by 128-byte =##still-copy= slabs with ARM64 acquire-release seqlocks, atomic conserved burn-lease debits, monotonic rewind-epoch flooring, bounded 64-bit replay-digest deduplication, exact integer Sink-Tail paging certification (`>= 3.95x`), SRFI-226 pipeline stage, =Std.Telemetry= collector, and tracked CLOS-MOP specialization over canonical serving regimes.
+2. Harden =server/actor-protocol/ensemble-peer-tx.ss= with zero-closure =unwind-protect= condvar locking, atomic inflight/post-enqueue closed recheck with immediate TX slab recycle, exact-once CAS close, and authenticated 284-byte graft enqueue (`enqueue-epistemic-graft-284b!`).
+3. Harden =server/actor-protocol/epistemic-mmu-coordinator.ss= with exact-once atomic =closed-b= fences blocking concurrent post-close UAF on =admit-and-checkpoint!= and =restore-and-prune=.
+4. Embed =efg-store= into =server/epistemic-plane/epistemic-execution-backbone.ss= as the twelfth verified Still-Slab engine, coupling DRed supersessions, ESA drift repairs, and causal rewinds to immediate fabric rewind-epoch advancement.
+
+* Verification Anchors
+- Lean 4: =dev/proofs/lean/EpistemicFabricGovernorSafety.lean= (zero-import standalone, =-DwarningAsError=true=)
+- Quint: =dev/proofs/quint/epistemic_fabric_governor_spec.qnt= (unit runs + 100,000 x 60 Rust simulation =invAll=)
+- SysML v2: =dev/sysml/compiler/structural-context/epistemic-fabric-governor.sysml= (=-validate -strict=)
+- Design Spec: =docs/designs/epistemic-fabric-governor-architecture.org=
+- PBT & Actor-Fanout Suite: =t/yanxu/Server/epistemic-fabric-governor-pbt-test.ss=

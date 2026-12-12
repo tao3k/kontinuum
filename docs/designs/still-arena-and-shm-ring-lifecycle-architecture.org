@@ -1,0 +1,42 @@
+#+TITLE: Wave-22 (Ceiling XL): Pin-Safe Zero-FFI Still-Arena Lifecycle, Exception-Safe Lock/FD Reclamation, 32-Bit Address Isolation & Checked SHM Slab-Ring Transactions
+#+AUTHOR: Kontinuum Architecture Team
+#+DATE: 2026-12-09
+#+OPTIONS: toc:2 num:t
+
+* 1. Architectural Context & Problem Statement
+
+ADR-0207 replaced all five ~c-kont-mmap-*~ FFI primitives from deleted ~csrc/ffi-shm.ss~ with pure-Scheme ~runtime/emmu-kv/still-arena-ops.ss~, which backs ~runtime/emmu-kv/shm-slab-engine.ss~, ~runtime/emmu-kv/emmu-slab-arena.ss~, ~server/actor-protocol/shm-slab-lane.ss~, ~server/actor-protocol/offheap-data-lane.ss~, and ~runtime/residency/stratum-lazy-loader.ss~.
+
+Adversarial Red-Team inspection of ~still-arena-ops.ss~ and ~shm-slab-engine.ss~ exposed five critical concurrency, resource-safety, isolation, and transaction defects (*Defects M39a-M39e*):
+
+- *M39a (Closed-Slot UAF & Double-Close FD-Reuse Race)*: ~%lookup-addr~ releases ~%reg-mu~ before the caller acquires ~arena-slot-mu~, while ~still-arena-close~ removes the slot and closes ~dev~ without any atomic ~closed-b~ CAS fence or ~'mem~ mutex drain. Concurrent Actors can read/write/flock a closed or OS-recycled FD or invoke ~device-close~ twice.
+- *M39b (Non-Exception-Safe Mutex, POSIX ~flock~ & FD Leaks + Ignored Truncated-Write)*: ~still-arena-atomic-u64~ releases ~LOCK_EX~ without ~unwind-protect~ (any I/O exception permanently leaks the file lock); ~%reg-mu~ and ~arena-slot-mu~ (including two-lock ~memcpy-addr~) lack ~unwind-protect~; mode-1 create ignores ~#f~ from ~%dev-write-exact!~ and leaks ~dev~ on throw.
+- *M39c (32-Bit Synthetic Address Wraparound Cross-Arena Corruption)*: Synthetic addresses encode ~(id << 32) | off~, yet ~still-arena-open~ never bounded ~size <= +arena-max-bytes+~ (~#xFFFFC000 < 2^32~), allowing interior offsets ~>= 2^32~ to carry into ~id + 1~ and corrupt an adjacent arena. Unknown ~mode~ values also fell through silently to mode ~0~.
+- *M39d (Unfenced File ~copy-u8~ vs ~atomic-u64~ & Unchecked SHM Ring Operations)*: File-backed ~still-arena-copy-u8~ omitted ~flock/block~ (~LOCK_SH~/~LOCK_EX~); ~shm-slab-engine.ss~ never checked ~closed-b~ after ~shm-engine-close!~, ignored ~copy-u8~/~memcpy~ failures before sealing or returning read lengths (causing silent corrupted seals), leaked unsealed ~WRITING~ slots on partial batch failure, and never validated attach-mode header ~doff~ disjointness/bounds.
+- *M39e (Unobservable Registry & Missing ADR-0203 CLOS-MOP Integration)*: ~still-arena-ops.ss~ lacked typed Zero-~Any~ slot contracts, liveness diagnostics, and ~defmethod/tracked~ regime specialization (~StillArenaEngine.~).
+
+* 2. Blue-Team Verified Architecture
+
+1. *Exact-Once CAS Close & Post-Lock Open Verification (M39a)*:
+   - ~arena-slot~ carries atomic ~closed-b~ (~atomic-fxbox~, ~0 = open~, ~1 = closed~).
+   - ~still-arena-close~ executes ~(atomic-fxbox-compare-and-swap! closed-b 0 1 (memory-order acquire-release))~ first. Only the exact-once winner removes ~id~ from ~%reg-tbl~ under ~%with-mutex~ and acquires ~sl.mu~ under ~%with-mutex~ to close ~dev~ exact-once and clear ~dev~ to ~#f~ (and drains in-flight ~'mem~ ops).
+   - Every arena operation fast-rejects closed slots and re-checks ~closed-b == 0~ (acquire) *after* acquiring ~sl.mu~ (or both ordered slot mutexes in ~still-arena-memcpy-addr~).
+2. *Unwind-Protected Lock, Flock & Create-Rollback Hygiene (M39b)*:
+   - ~%with-mutex~, ~%with-two-mutexes~ (ordered by ascending slot ~id~), and ~%with-flock~ (~LOCK_SH~ / ~LOCK_EX~ -> ~LOCK_UN~) all use ~unwind-protect~.
+   - Mode-1 file create tracks ~committed?~ inside ~unwind-protect~ and validates ~%dev-write-exact!~ returning ~#t~; on any short write or exception, ~dev~ is closed exact-once and the partial file is unlinked before returning ~0~.
+3. *Strict 32-Bit Address Isolation & Input Validation (M39c)*:
+   - ~+arena-max-bytes+ = #xFFFFC000~ (~4 GiB - 16 KiB~, strictly ~< 2^32~) enforced for all modes; only modes ~0~, ~1~, ~2~ are accepted; all offsets/lengths/sizes are strictly range-checked.
+4. *Cross-Process Flocked ~copy-u8~ & Hardened ~shm-slab-engine.ss~ (M39d)*:
+   - File-backed ~still-arena-copy-u8~ uses ~LOCK_SH~ for reads (~dir=1~) and ~LOCK_EX~ for writes/memset (~dir=0, 2~); ~still-arena-memcpy-addr~ returns ~1 | 0~.
+   - Every ~shm-slab-engine.ss~ entry point checks ~%handle-open?~ (~closed-b == 0~ acquire), verifies payload transfer status before sealing or returning read byte counts, rolls back remaining unsealed slots in ~shm-engine-seal-raw-batch!~ and ~shm-engine-fill-batch!~, and validates attach-mode ~doff >= hdr + nSlots * meta~ and ~doff + nSlots * slotBytes <= mapped~.
+5. *ADR-0203 ~defmethod/tracked~ CLOS-MOP & Diagnostics (M39e)*:
+   - Export ~+arena-max-bytes+~, ~still-arena-live-count~, ~still-arena-slot-open?~, and ~StillArenaEngine.~ with ~defmethod/tracked~ for ~engine-contract-admissible?~, ~engine-capabilities~, and ~engine-specialize~.
+
+* 3. Formal Verification & Gate Evidence
+
+- *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/StillArenaAndShmRingLifecycleSafety.lean][StillArenaAndShmRingLifecycleSafety.lean]] — 15/15 theorems (6 Red-Team counterexamples + 9 Blue-Team inductive & address-isolation proofs), ~-DwarningAsError=true~, 0 ~sorry~, 0 custom axioms.
+- *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/still_arena_shm_ring_lifecycle_spec.qnt][still_arena_shm_ring_lifecycle_spec.qnt]] — 5/5 adversarial scenario tests + 100,000 Rust-backend steps (~2,000 x 50~, ~--invariant=invAll~), 0 violations.
+- *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/still-arena-and-shm-ring-lifecycle.sysml][still-arena-and-shm-ring-lifecycle.sysml]] — ~REQ-SASR-1..5~, ~sysml -strict -no-record-cache -validate~ 0 errors.
+- *Gate 4 (Pure-Scheme AOT + PBT + fan-out Stress + Boundary)*:
+  - [[file:../../runtime/emmu-kv/still-arena-ops.ss][still-arena-ops.ss]] & [[file:../../runtime/emmu-kv/shm-slab-engine.ss][shm-slab-engine.ss]] compiled via ~gxc -O~ to native ~.o1/.o2~ with 0 warnings, ~< 800L~, Zero-~Any~, Zero-FFI.
+  - [[file:../../t/yanxu/Runtime/runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss][runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss]] + ~GAMBOPT=p4~ Actor-Fanout stress + ADR-0207 Actuator Boundary v8.

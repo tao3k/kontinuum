@@ -1,0 +1,48 @@
+#+TITLE: ADR-0204: Wave-Thirteen Zero C Tokenizer, Legacy Non-Actuator C Backend Excision, POO/MOP Std.Ops Convergence, and Thirty-Seven Hardware-Only FFI Bindings
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+#+DECISION_CLASS: Architectural Convergence & Hardware-Only Sidecar Boundary
+
+* Context
+
+Following ADR-0198 (Wave-12), `csrc/core/` (31 -> 0), `csrc/formats/` (20 -> 0), `csrc/backends/cpu/` (9 -> 0), `csrc/backends/linear/` (2 -> 0), and 44 model-bound Metal executors had been eliminated, bringing explicit FFI bindings down to `48`. However, 46 non-actuator files remained under `csrc/`:
+
+1. `csrc/tokenizers/` (4 C files: `bpe_internal.h`, `gguf_vocab.c`, `hf_bpe_encode.c`, `hf_bpe_loader.c`, 1,533 LOC), `csrc/ffi-engine.ss` (11 explicit FFI bindings), and `csrc/include/kont_abi.h` (65 LOC).
+2. Broken legacy C/C++/CUDA backends (`csrc/backends/cuda/` 19 files, `csrc/backends/ascend/` 1 file, `csrc/backends/rocm/` 1 file, `csrc/backends/vulkan/` 1 file) and legacy C test harnesses/stubs (`csrc/tools/` 16 files, `csrc/verify/` 2 files) that still `#include` headers retired in ADR-0198 and broke `just verify-portable-c11`.
+3. Duplicated GPT-2 byte-level tables, FNV-32 slice/pair hashing, open-addressed still-object vocab/merge hash tables, and `O(N^2)` BPE merging between `server/idwr-mesh/gguf-tokenizer.ss` and the inference tokenizer layer.
+
+* Decision
+
+We execute Wave-13 with *zero new C/H/ObjC files* (`NEW_C = 0`):
+
+1. *Promote Canonical Byte, UTF-8, Hex, Binary-Cursor, GGUF-Scanner & Min-Heap Primitives into `Std.Ops` via POO + MOP*:
+   - Author `std/ops/byte-codec-ops.ss` and `std/ops/binary-cursor-ops.ss`, both admitted into `Std.Ops` (`std/ops/objects.ss`, `std/ops/interface.ss`).
+   - Delegate RFC 3629 UTF-8 validation/decoding directly to `:std/encoding/utf8`, hex encoding/decoding directly to `:std/encoding/hex`, Little-Endian scalar/float packing directly to `:std/vector/u8vector` (`little`), and buffered prefix/whole-file reads directly to `:std/io`.
+   - Define `:clan/poo/mop` receiver generics (`codec-encode`, `codec-decode`, `codec-hash`, `cursor-read-u16`, `cursor-read-u32`, `cursor-read-u64`, `cursor-read-f32`, `cursor-skip`, `parity-equal?`) across 9 POO prototypes (`ByteCodecOps.` -> `Utf8CodecOps.`, `HexCodecOps.`, `ByteLevelCodecOps.`, `StillIndexOps.`, `BinaryMinHeapOps.`; `BinaryCursorOps.` -> `GgufCursorOps.`, `FloatParityOps.`).
+2. *Unify Tokenizers, Loaders, Evaluators & Multi-Backend Engine Prototypes onto `Std.Ops` + POO/MOP*:
+   - Author `runtime/inference-engine/bpe-tokenizer.ss` admitted into `Runtime.inference-engine` (`types.ss`, `interface.ss`) with POO + MOP receiver generics (`tok-load-tables`, `tok-encode-span!`) across `BpeTokenizerProto.` -> `GgufBpeTokenizerProto.`, `HfJsonBpeTokenizerProto.` (using `:std/encoding/json`), `SyntheticBpeTokenizerProto.`, and `SpmBpeTokenizerProto.` (`<0xNN>` SentencePiece fallback via `HexCodecOps.`).
+   - Refactor 6 consumers (`bpe-tokenizer.ss`, `model-formats.ss`, `metal-evaluator.ss`, `plan-policy.ss`, `dtype-bridge.ss`, `server/idwr-mesh/gguf-tokenizer.ss`) to delegate all LE binary packing, GGUF metadata scanning (`gguf-scan-kv!`), IEEE-754 parity/FNV-64, byte-level tables, and `O(N log N)` min-heap BPE merging directly to `Std.Ops` (`gguf-tokenizer.ss` shrunk `648 -> 436` LOC, `-33%`, upgraded `O(N^2) -> O(N log N)`).
+   - Export all 17 `c-kont-tok-*` and `c-kont-utf8-*` bindings from `runtime/substrate-bridge/engine-runtime.ss`, rewire `runtime/substrate-bridge/emmu-arena-runtime.ss` directly onto `bpe-tokenizer.ss`, and eliminate the C bitset hook shim.
+   - Extend `runtime/inference-engine/execution-engine.ss` with MOP generics (`engine-backend-ready?`, `engine-actuator-placeholder?`, `engine-actuator-dir`) and 6 POO engine prototypes (`CpuExecutionEngineProto.`, `MetalExecutionEngineProto.`, `CudaExecutionEngineProto.`, `AscendExecutionEngineProto.`, `RocmExecutionEngineProto.`, `VulkanExecutionEngineProto.`) linking each backend slot directly to `csrc/backends/<id>/` and `runtime/decode/platform-profile.ss`.
+3. *Physically Excise All 46 Obsolete `csrc/` Native Files & Reserve Non-C Future Backend Actuator Slots*:
+   - Delete `csrc/tokenizers/` (4), `csrc/ffi-engine.ss` (1), `csrc/include/kont_abi.h` (1), legacy C/C++/CUDA files under `csrc/backends/{cuda,ascend,rocm,vulkan}/` (22), `csrc/tools/` (16), and `csrc/verify/` (2).
+   - Preserve 4 non-C architectural blind-256B-tape actuator slot placeholders (`csrc/backends/{cuda,ascend,rocm,vulkan}/README.org`, strictly `0` `.c`/`.h`/`.cu`/`.cuh` files) so NVIDIA CUDA, Huawei Ascend, AMD ROCm, and Vulkan Compute backends land cleanly as model-blind 256B tape drivers in future waves.
+   - Shrink `csrc/` to strictly 18 native/Scheme files + 4 non-C backend slot `README.org` placeholders (22 files total: `6` `.ss`, `4` blind Metal hardware actuator files, `5` top-level C11 ABI/bounds headers + `3` `platform/` headers + `4` non-C placeholder `README.org`), `0` `.c` files, `0` `kont_abi*.h` headers, and *37 explicit hardware/OS FFI bindings* (`27` blind GPU device/tape + `9` POSIX mmap/sysctl + `1` OS process RSS; cumulative `502 -> 37 = -92.6%`).
+4. *Tighten Positive-Allowlist Boundary v6 & Portable C11 CI*:
+   - Upgrade `runtime/emmu-kv/actuator-boundary.json`, `runtime/emmu-kv/contract.ss`, and `dev/check-actuator-boundary.ss` to version 6 with strictly positive allowlists (`allowed-csrc-subdirs: ["backends", "include"]`, `allowed-csrc-backends-subdirs: ["metal", "cuda", "ascend", "rocm", "vulkan"]`, `allowed-csrc-backend-placeholders: ["README.org"]`, `allowed-csrc-ss` 6 files, `allowed-csrc-include` 5 headers, `allowed-csrc-metal` 4 files, `max-explicit-ffi-bindings: 37`) — recording zero deleted filenames or deleted directories and enforcing `0` native files inside all 4 placeholder slots.
+   - Modernize `dev/just/build.just` so `build-native-lib` compiles strictly the 2 blind Metal `.m` files on macOS (`0` `.c` files) and `verify-portable-c11` enforces strict `-O3 -std=c11 -Wall -Wextra -Werror` header self-containment, 256-byte GPU dispatch tape `_Static_assert`, container/BPE bounds checks, and zero `.c` files in `csrc/`.
+   - Close post-rebase regressions: zero-alloc `string-prefix?`/`string-suffix?` sweep (`REQ-JPROTO-55`), 64-bit `lkey` contract in `server/speculative-plane/draft-provider.ss`, `residual_rmsnorm_f32` baseline MSL prelude concatenation in `runtime/inference-engine/device-evaluator.ss`, and looped-core coda slice guard in `runtime/inference-engine/forward-kernels.ss`.
+
+* Formal Verification Trinity
+
+- SysML v2: `dev/sysml/compiler/structural-context/wave-thirteen-hardware-only-ffi-protocols.sysml` (`sysml -validate -strict`, `Audit() = true`)
+- Quint: `dev/proofs/quint/wave-thirteen-hardware-only-ffi/wave_thirteen_hardware_only_ffi.qnt` (Rust backend `50,000 x 60`, `--invariant=invAll`, 0 violations)
+- Lean 4: `dev/proofs/lean/WaveThirteenHardwareOnlyFfiSafety.lean` (standalone zero-import, `lean -DwarningAsError=true`, 0 warnings, 0 `sorry`/`axiom`/`admit`/`private`/digits)
+
+* Consequences
+
+- `csrc/` contains strictly `0` `.c` source files and `37` explicit hardware/OS FFI bindings (`-92.6%` from the Wave-9 `502` baseline).
+- All UTF-8, Hex, LE binary cursor, GGUF metadata scanner, IEEE-754 parity, GPT-2 byte-level, still-object hash-table, and `O(N log N)` binary min-heap BPE algorithms live in POO/MOP-admitted `Std.Ops` single sources (`std/ops/byte-codec-ops.ss`, `std/ops/binary-cursor-ops.ss`).
+- Future NVIDIA CUDA, Huawei Ascend, AMD ROCm, and Vulkan Compute hardware actuator slots are cleanly preserved as zero-C-bloat placeholders (`csrc/backends/{cuda,ascend,rocm,vulkan}/README.org`) wired to POO/MOP `ExecutionEngineProto.` prototypes.
+- Live 248K Qwen4-35B and 262K Gemma-4-26B GGUF tokenization, HF `tokenizer.json`, synthetic BPE, Byte-DFA, live Apple Silicon Metal 0-ULP 10/10 PSO staging, and portable POSIX C11 CI all pass without legacy C tokenizer or C backend code.

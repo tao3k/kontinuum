@@ -1,0 +1,102 @@
+#+TITLE: ADR-0238: Single-Authority EMMU Serving Lifecycle Governor & Zero-Raw-Mutex HTTP-Plane Closure
+#+DATE: 2026-12-10
+#+STATUS: Accepted
+:PROPERTIES:
+:ADR_ID: ADR-0238
+:SYSML_REQ: REQ-DELC-42, REQ-HTTP-PLANE-SERVING-SYNC-SINGLE-AUTHORITY
+:END:
+
+* Context
+
+Following single-authority synchronization closure across all seven non-server
+trees (`std/`, `profiles/`, `runtime/`, `reasoning/`, `compiler/`, `models/`,
+`kernel/`) and nine of eleven `server/` planes, an audit of the remaining
+twelve raw-mutex modules in `server/http-plane/` (`27` raw `mutex-lock!` sites)
+identified seven concrete concurrency, lifecycle, security, and atomicity defects:
+
+1. **Continuation-Escape Lock Leaks & Hot-Path Global Mutex Serialization**:
+   Seven EMMU HTTP serving adapters (`emmu-audit-policy-serving.ss`,
+   `emmu-distributed-handoff-serving.ss`, `emmu-distributed-protocol-serving.ss`,
+   `emmu-durable-checkpoint-serving.ss`, `emmu-observability-quota-serving.ss`,
+   `emmu-resumable-silicon-serving.ss`, `emmu-streaming-silicon-serving.ss`)
+   used raw `mutex-lock!` paired with `with-catch` (which leaks mutexes on
+   SRFI-226 delimited continuation aborts), while all ten EMMU HTTP serving
+   adapters acquired a global mutex on every warm request lookup.
+2. **Torn Paired-State Resets & In-Lock Hardware Drain Blocking**:
+   `emmu-distributed-protocol-serving.ss` and `emmu-resumable-silicon-serving.ss`
+   mutated two separate top-level globals sequentially during reset, and
+   `emmu-resumable-silicon-serving.ss` executed `dual-silicon-bank-drain!` while
+   holding the global serving mutex.
+3. **Unlocked Shared Directory State Read**:
+   `emmu-durable-checkpoint-serving.ss` mutated `*dsc-serving-dir*` under a
+   mutex during reset but read it unlocked in
+   `simulate-durable-checkpoint-restart!`, and lacked path-traversal validation.
+4. **Symlink-Following & TOCTOU Unlink Race**:
+   `emmu-audit-policy-serving.ss` checked `(file-exists? p)` before calling
+   `(delete-file p)` during reset, following symlinks and risking concurrent
+   unlink exceptions.
+5. **Nested Cross-Adapter Lock Acquisition During Reset**:
+   Higher-rank adapters (`emmu-federated-reconciler-serving.ss`,
+   `emmu-topology-governor-serving.ss`, `emmu-federated-bloom-serving.ss`)
+   resolved downstream controllers while holding their own global serving mutex.
+6. **Unprotected Sequence Lock, Torn Lineage Summary & Decimal Overflow**:
+   `causal-abduction-bridge.ss` incremented `qdig-seq` between raw
+   `mutex-lock!`/`mutex-unlock!` without any unwind guard, ran
+   `causal-lineage-step-and-seal!` and `causal-lineage-session-summary` in
+   separate critical sections (enabling torn epoch/summary reads across
+   concurrent actors), and multiplied decimal digits unboundedly in
+   `%extract-signed-int` (fixnum overflow under adversarial model outputs).
+7. **Closed-Observer Lock Traffic**:
+   `decision-collapse-coordinator.ss` acquired the caller mutex on every fact
+   event even after the observer had transitioned to the terminal closed state.
+
+* Decision
+
+1. **Single-Authority Runtime Governor (`runtime/emmu/serving-lifecycle-governor.ss`)**:
+   Converge all HTTP serving lifecycle synchronization onto a single pure-Scheme,
+   zero-FFI, zero-`Any` governor under `Runtime.emmu`, mounted explicitly as
+   Yuanxu DI Feature `(emmu +serving-lifecycle-governor)`
+   (`ServingLifecycleGovernorCoordinator.`, `EmmuServingLifecycleContract`,
+   optional `serving-lifecycle-governor` slot on `EmmuScopeType`, strict
+   `RUNTIME_IMPORTS_SERVER = 0`), built directly on native Gerbil Actor and
+   `:std/sync` (`atomic`, `mutex-guard`):
+   - Wait-free acquire/release resettable service cells (`serving-singleton-cell`,
+     `serving-cell-peek`, `serving-cell-epoch`, `serving-cell-get-or-init!`,
+     `serving-cell-swap!`, `serving-cell-reset-with!`, `serving-cell-clear!`)
+     enforcing release-before-epoch ordering, escape-safe cold-start
+     double-check, acyclic DAG rank metadata, and off-lock disposal of distinct
+     replaced handles.
+   - Atomic paired-state snapshots (`(bridge . registry)`, `(bank . reg)`,
+     `(dir . store)`) paired with traversal/NUL-rejecting
+     `serving-valid-dir-path?` and `lstat` no-follow
+     `serving-safe-unlink-regular!`.
+   - Fast-path closed-guard owned-mutex observer dispatch
+     (`serving-guarded-observer-dispatch!`) and nine-digit saturated
+     `serving-bounded-signed-decimal`.
+2. **Modular SysML v2 Backbone Package (`REQ-DELC-42`)**:
+   Author `dev/sysml/compiler/structural-context/delc-backbone/http-plane-serving-sync.sysml`
+   (`KontinuumDelcHttpPlaneServingSync`, `p42SingleAuthorityHttpPlaneServingSync`,
+   `n87..n89`) imported into `delc-graph-kv-epistemic-backbone.sysml`, plus
+   positive `REQ-HTTP-PLANE-SERVING-SYNC-SINGLE-AUTHORITY` in `project.sysml`
+   and `dev/sysml/system-requirements.sysml`.
+3. **Total `server/http-plane/` Zero-Raw-Mutex Closure (`27 -> 0`)**:
+   Converge all twelve remaining raw-mutex modules in `server/http-plane/` onto
+   `serving-lifecycle-governor.ss` and `:std/sync/mutex-guard`, bringing ten of
+   eleven serving planes and 100% of non-server trees to zero raw mutexes.
+
+* Formal Verification & Evidence
+
+- **SysML v2**: Strict `KontinuumDelcGraphKvEpistemicBackbone::Audit() = true`
+  and `KontinuumDelcHttpPlaneServingSync::Audit() = true`.
+- **Lean 4**: `dev/proofs/lean/HttpPlaneServingSyncSafety.lean` (`81/81`
+  standalone zero-import theorems under `-DwarningAsError=true`, `720 LOC`,
+  zero `sorry`/`axiom`/`admit`/`private`, zero digits in public identifiers).
+- **Quint**: `dev/proofs/quint/http_plane_serving_sync_spec.qnt` (`3/3` unit
+  tests + `100,000 x 60` Rust simulation under `--invariant=invAll`, `0`
+  violations).
+- **Runtime PBT, Stress & Live E2E**:
+  `t/yanxu/Runtime/emmu/http-plane-serving-sync-single-authority-convergence-pbt-test.ss`
+  (PBT, `O-const` complexity law, microbenchmark, 6-actor storms, symlink
+  preservation, closed-observer non-blocking dispatch), full isolated CAS
+  regression across existing EMMU HTTP serving suites, and triple real Apple
+  Silicon Metal (`OpenJEV-4B Q4_0`) live E2E verification.

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Live 8-core True-SMP verification driver for Kontinuum's unified
+;;; Live 8-core Actor-Fanout verification driver for Kontinuum's unified
 ;;; `Runtime.concurrency` (`atomic.ss`, `control.ss`, `nursery.ss`),
 ;;; `:std/actor` (`with-actor-nursery`, `DirectReplyPeer` `actor-call` /
 ;;; `actor-call-async`, `completion-try-abandon!`, `with-actor-context`,
@@ -10,7 +10,8 @@
 ;;; `resume-multishot`, `call/1cc`, `call-with-continuation-barrier`),
 ;;; and off-heap C11 COW KV arena slabs.
 
-(import :std/error
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/error
         :std/actor
         :std/sync/atomic
         :std/sync/completion
@@ -18,7 +19,6 @@
         :std/sync/threads
         :gerbil/runtime/thread
         (prefix-in :std/control ctrl.)
-        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/concurrency/objects)
 (export main)
 
@@ -84,12 +84,12 @@
       ;;    paired with C11 COW KV slabs
       (let* ((eff-tail (ctrl.make-effect 'kont-tail))
              (eff-fork (ctrl.make-effect 'kont-fork))
-             (arena (c-kont-arena-create (+ (* cow-branches 4) 32) 256))
-             (root (c-kont-seq-create arena 16)))
-        (c-kont-seq-append-new-block root)
-        (c-kont-seq-append-new-block root)
+             (arena (emmu-arena-create (+ (* cow-branches 4) 32) 256))
+             (root (emmu-seq-create arena 16)))
+        (emmu-seq-append-new-block! root)
+        (emmu-seq-append-new-block! root)
         (with-cleanup
-         (lambda () (c-kont-seq-release-all root))
+         (lambda () (emmu-seq-release-all! root))
          (lambda ()
            (ctrl.with-handler
              ((tail: (eff-tail x)
@@ -97,11 +97,11 @@
                 (fx* x 2))
               ((eff-fork k branches)
                (map (lambda (b)
-                      (let ((child (c-kont-seq-fork root)))
+                      (let ((child (emmu-seq-fork root)))
                         (with-cleanup
-                         (lambda () (c-kont-seq-release-all child))
+                         (lambda () (emmu-seq-release-all! child))
                          (lambda ()
-                           (c-kont-seq-append-new-block child)
+                           (emmu-seq-append-new-block! child)
                            (set! expanded-cow (fx+ expanded-cow 1))
                            (ctrl.resume-multishot k b)))))
                     branches)))
@@ -110,8 +110,8 @@
                     (s1 (ctrl.perform eff-tail (fx+ bid 1)))
                     (s2 (ctrl.perform eff-tail (fx+ bid 2))))
                (fx+ s1 s2)))))
-        (let ((live-after (c-kont-arena-live-blocks arena)))
-          (c-kont-arena-destroy arena)
+        (let ((live-after (emmu-arena-live-blocks arena)))
+          (emmu-arena-destroy! arena)
           (assert-true 'cow-branches-expanded (fx= expanded-cow cow-branches))
           (assert-true 'tail-effects-exact (fx= tail-count (fx* cow-branches 2)))
           (assert-true 'cow-effects-zero-leak (fx= live-after 0))
@@ -124,8 +124,8 @@
                      " | live_slabs=" live-after))))))
 
 (def (verify-actor-nursery-storm num-actors rpc-count)
-  (let* ((arena (c-kont-arena-create (+ (* num-actors 2) 32) 4096))
-         (root (c-kont-seq-create arena 16))
+  (let* ((arena (emmu-arena-create (+ (* num-actors 2) 32) 4096))
+         (root (emmu-seq-create arena 16))
          (seqs (make-vector num-actors #f))
          (sync-ok (make-atomic-fxbox 0))
          (async-ok (make-atomic-fxbox 0))
@@ -133,19 +133,19 @@
          (ctx-ok (make-atomic-fxbox 1))
          (ready (make-atomic-fxbox 0))
          (captured-tg #f))
-    (c-kont-seq-append-new-block root)
+    (emmu-seq-append-new-block! root)
     (let init ((i 0))
       (when (fx< i num-actors)
-        (vector-set! seqs i (c-kont-seq-fork root))
+        (vector-set! seqs i (emmu-seq-fork root))
         (init (fx+ i 1))))
     (with-cleanup
      (lambda ()
        (let rel ((i 0))
          (when (fx< i num-actors)
            (let ((s (vector-ref seqs i)))
-             (when s (vector-set! seqs i #f) (c-kont-seq-release-all s)))
+             (when s (vector-set! seqs i #f) (emmu-seq-release-all! s)))
            (rel (fx+ i 1))))
-       (c-kont-seq-release-all root))
+       (emmu-seq-release-all! root))
      (lambda ()
        (with-actor-context '((tenant . "kontinuum") (policy . "zero-leak"))
          (lambda ()
@@ -170,7 +170,7 @@
                      (let ((branch (vector-ref seqs i)) (aid i))
                        (nursery-spawn-actor/name an (list 'kont-cow-worker aid)
                          (lambda ()
-                           (c-kont-seq-append-new-block branch)
+                           (emmu-seq-append-new-block! branch)
                            (unless (equal? (actor-context-ref 'policy) "zero-leak")
                              (atomic-fxbox-set! ctx-ok 0 (memory-order release)))
                            (atomic-fxbox-fetch-add! ready 1 (memory-order release))
@@ -234,12 +234,12 @@
                         (filter (lambda (t) (not (thread-dead? t)))
                                 (thread-group->thread-list* captured-tg))
                         '()))
-           (live-after (c-kont-arena-live-blocks arena))
+           (live-after (emmu-arena-live-blocks arena))
            (s-ok (atomic-fxbox-ref sync-ok (memory-order acquire)))
            (a-ok (atomic-fxbox-ref async-ok (memory-order acquire)))
            (aban (atomic-fxbox-ref abandoned (memory-order acquire)))
            (c-ok (fx= (atomic-fxbox-ref ctx-ok (memory-order acquire)) 1)))
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (assert-true 'actor-sync-rpcs (fx= s-ok rpc-count))
       (assert-true 'actor-async-rpcs (fx= a-ok rpc-count))
       (assert-true 'actor-abandoned (fx= aban 8))
@@ -253,34 +253,34 @@
                  " | live_slabs=" live-after))))
 
 (def (verify-parallel-cow-scoring num-tasks)
-  (let* ((arena (c-kont-arena-create (+ (* num-tasks 2) 16) 4096))
-         (root (c-kont-seq-create arena 16))
+  (let* ((arena (emmu-arena-create (+ (* num-tasks 2) 16) 4096))
+         (root (emmu-seq-create arena 16))
          (seqs (make-vector num-tasks #f))
          (done (make-fx-counter 0))
          (sum (make-fx-counter 0)))
-    (c-kont-seq-append-new-block root)
+    (emmu-seq-append-new-block! root)
     (let lp ((i 0))
       (when (fx< i num-tasks)
-        (vector-set! seqs i (c-kont-seq-fork root))
+        (vector-set! seqs i (emmu-seq-fork root))
         (lp (fx+ i 1))))
     (with-cleanup
      (lambda ()
        (let rel ((i 0))
          (when (fx< i num-tasks)
-           (c-kont-seq-release-all (vector-ref seqs i))
+           (emmu-seq-release-all! (vector-ref seqs i))
            (rel (fx+ i 1))))
-       (c-kont-seq-release-all root))
+       (emmu-seq-release-all! root))
      (lambda ()
        (parallel-range 0 num-tasks
          (lambda (idx)
-           (c-kont-seq-append-new-block (vector-ref seqs idx))
+           (emmu-seq-append-new-block! (vector-ref seqs idx))
            (fx-counter-add! sum (fx+ idx 1))
            (fx-counter-add! done 1)))))
-    (let ((live-after (c-kont-arena-live-blocks arena))
+    (let ((live-after (emmu-arena-live-blocks arena))
           (d (fx-counter-ref done))
           (s (fx-counter-ref sum))
           (expected (fxquotient (fx* num-tasks (fx+ num-tasks 1)) 2)))
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (assert-true 'parallel-done (fx= d num-tasks))
       (assert-true 'parallel-sum (fx= s expected))
       (assert-true 'parallel-zero-leak (fx= live-after 0))

@@ -1,0 +1,102 @@
+#+TITLE: Compiler & Middle-Server Control Planes Zero-Raw-Mutex Convergence Architecture
+#+AUTHOR: Kontinuum Engineering
+
+- Namespace: compiler/server-control-planes
+- Feature: compiler-control-plane-sync-convergence
+
+* 1. Problem Statement & Exposed Concurrency Defects
+
+Following zero-raw-mutex convergence across `kernel/`, `models/`, `profiles/`,
+`reasoning/`, `runtime/`, `sdk/`, `std/`, and `server/actor-protocol/`, static
+audit across the remaining compiler and middle-server planes (`compiler/`,
+`server/continuation-plane/`, `server/delimited-control/`,
+`server/epistemic-plane/`, and `server/scheduler-plane/`) exposed 53 raw
+`mutex-lock!`/`mutex-unlock!` operations across 15 modules harboring seven
+concrete fan-out concurrency and continuation-safety defects:
+
+1. *Live-Evolution Admission Lock Leak & Handle Publication Race* (`compiler/live-evolution/objects.ss`):
+   `admit-candidate-envelope!` held `s.publish-mutex` across
+   `kv-prefix-reusable?` and `dusa-solve-evolution-routes` with no unwind guard
+   (permanently deadlocking the epoch store on exception or escape), and CAS-
+   advanced `s.epoch-counter` before mutating plain slot `s.current-handle`
+   (allowing wait-free `epoch-store-current` readers to observe an advanced epoch
+   with a stale handle).
+2. *Continuation-Plane `with-catch` Escape Deadlock & Four Unsynchronized DCL Caches*
+   (`compiler/stratum-graph-kv/ascent-live.ss`,
+   `server/continuation-plane/continuation-demand-ascent.ss`,
+   `server/delimited-control/ascent-workflow-planner.ss`):
+   All four lazily compiled Ascent Datalog programs (`%live-c4-datalog-prog`,
+   `%cont-ascent-prog`, `%wf-sched-prog`, `%wf-front-prog`) used bare-`set!`
+   double-checked locking; `continuation-demand-ascent.ss` additionally unlocked
+   via `with-catch`, leaking `%cont-ascent-mu` permanently on delimited
+   continuation (`shift`/`call/cc`) escape.
+3. *Symbolic Fast-Weight Lost-Update Bitmask Race & Plain Box Publication*
+   (`server/epistemic-plane/symbolic-fastweight-store.ss`):
+   `invalidate-cone!` executed a non-atomic `acquire` load followed by `fxior`
+   and `release` store on `inv-cone-box`, allowing concurrent cone invalidators
+   to overwrite each other's invalidation bits; `rules-box` published immutable
+   vectors via plain `box`/`set-box!` without acquire/release ordering.
+4. *Mode-Selector Unlocked Hash-Table Mutation Race* (`server/scheduler-plane/mode-selector.ss`):
+   `cleanup-req-mode-state!` and `reset-mode-selector-stats!` acquired raw
+   `*mode-mu*` (without unwind protection) while `get-req-mode-state!` read and
+   mutated `*req-mode-tbl*` completely unlocked.
+5. *Unguarded Queue/Condvar Wakeups, DFA Cache Locks & Admission Serialization*
+   (`server/epistemic-plane/multi-choice.ss`, `server/scheduler-plane/serve-types.ss`,
+   `server/epistemic-plane/dfa-tools.ss`, `server/delimited-control/http-sse.ss`):
+   Raw `mutex-lock!`/`condition-variable-{signal,broadcast}!`/`mutex-unlock!`
+   blocks lacked unified continuation-safe ownership guards.
+6. *Mutex-Locked Temp-File Nonce Counters & Custom Lock Wrappers*
+   (`server/delimited-control/{dag-auto-merge,checkpoint}.ss`,
+   `server/scheduler-plane/{pareto-kdt-governor,post-bandwidth-bridge-state}.ss`,
+   `server/epistemic-plane/epistemic-execution-backbone.ss`):
+   Three sequence nonces acquired raw mutexes for scalar increments and three
+   modules defined custom raw lock wrapper macros.
+
+* 2. Native `:std/sync/*` Convergence Design
+
+All 15 modules converge directly onto native Gerbil-Actor `:std/sync/{atomic,mutex-guard,completion}`
+with zero custom fan-out wrapper layer:
+
+- `compiler/live-evolution/objects.ss`: `current-handle-box` becomes a wait-free
+  `atomic-box` published with `(memory-order release)` before advancing
+  `epoch-counter` and read wait-free with `(memory-order acquire)`;
+  `admit-candidate-envelope!` and `epoch-store-recreate-worker!` execute inside
+  `with-owned-mutex-wait`.
+- `ascent-live.ss`, `continuation-demand-ascent.ss`, `ascent-workflow-planner.ss`:
+  all four Datalog program caches become `atomic-box` (`acquire`/`release`) +
+  `with-owned-mutex-wait`; `%live-c4-memo-tbl` operations execute inside
+  `with-owned-mutex-wait`.
+- `symbolic-fastweight-store.ss`: `inv-cone-box` uses an atomic CAS-OR retry
+  loop (`atomic-fxbox-compare-and-swap!` `acquire-release`) eliminating lost
+  invalidation bits; `rules-box` uses `atomic-box` (`acquire`/`release`);
+  `st.write-mu` uses `with-owned-mutex-wait`.
+- `mode-selector.ss`, `multi-choice.ss`, `serve-types.ss`, `dfa-tools.ss`,
+  `http-sse.ss`: all table, queue, condvar (`%cv-signal!`, `%cv-broadcast!`),
+  DFA cache, and admission critical sections converge onto `with-owned-mutex-wait`.
+- `dag-auto-merge.ss`, `checkpoint.ss`, `pareto-kdt-governor.ss`,
+  `epistemic-execution-backbone.ss`, `post-bandwidth-bridge-state.ss`: all
+  temp-file nonces use wait-free `(fx+ 1 (atomic-fxbox+/fetch! box 1 (memory-order acquire-release)))`
+  and all lock scopes delegate directly to native `with-owned-mutex-wait`.
+
+* 3. Formal Verification Split (Zero Duplicated Obligations)
+
+- *Unbounded Universal Proofs (`tao3k/lean-poo`, Lean 4 v4.34.0)*:
+  [[file:../../dev/proofs/lean/CompilerControlPlaneSyncSafety.lean][CompilerControlPlaneSyncSafety.lean]]
+  deeply imports `LeanPoo.Prototype.{SlotSpec,C3,RecordDescription,SharedCellRefinement}`,
+  `LeanPoo.Proof.{Patch,Invalidation}`, and `LeanPoo.Functional.ComponentPublication`
+  to prove 4-tier C3 sync precedence, typed record frames, arbitrary-length hot-slot
+  patch invariance, unbounded `SharedCellRefinement` DCL single-build refinement,
+  release-before-epoch ordering & workspace/Peer-B conservation, irreversible
+  `ComponentPublication.installChecked` permanence, unbounded CAS-OR cone-mask
+  lattice losslessness, exact-once DFA ownership partitioning, global nonce
+  injectivity, and five-tree zero-raw-mutex closure.
+- *Bounded Multi-Actor Interleavings (Quint)*:
+  [[file:../../dev/proofs/quint/compiler_control_plane_sync_spec.qnt][compiler_control_plane_sync_spec.qnt]]
+  models live-evolution solver escape unwind + concurrent wait-free readers,
+  continuation-plane delimited escape unwind + racing DCL initializers,
+  fine-grained concurrent CAS-OR cone invalidators, serialized mode-selector
+  table mutations, and condvar/completion release wakeups (4 adversarial tests +
+  2,000 x 50 random traces, 0 violations).
+- *SysML v2 Contract*:
+  [[file:../../dev/sysml/compiler/structural-context/compiler-control-plane-sync-convergence.sysml][compiler-control-plane-sync-convergence.sysml]]
+  (`REQ-CCMS-1..6`, strict validation `0` errors).

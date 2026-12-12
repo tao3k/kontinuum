@@ -1,0 +1,519 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Single-Backbone IDWR (Inline Decision-Wave Router) Scheme Runtime & Cascade
+;;; Bridge (`server/actor-protocol/idwr-inline-router.ss`, REQ-IDWR-1..5).
+;;;
+;;; Unifies Stage 0 (Ascent/H17/Byte-DFA/H19) -> Stage 1 (OpenJev-4B
+;;; `OP_SET_INTERACT_DECIDE` + thermodynamic silicon utility + `opt_0` escape +
+;;; dual-threshold hysteresis + SRFI-226 clause lock + 8 B `Audit0ULP` witness)
+;;; -> Stage 2 (`3B <-> 35B` trap/graft) with zero foreign second tokenizer.
+
+(import (prefix-in :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops %)
+        :std/crypto/digest
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
+        :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
+        :tao3k/kontinuum/profiles/inference/openjev-compact
+        :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
+        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
+
+(export +idwr-profile-stage0-symbolic+
+        +idwr-profile-spec-3b+
+        +idwr-profile-openjev-4b+
+        +idwr-profile-base-35b+
+        +idwr-flag-audit-0ulp+
+        +idwr-flag-escaped-abductive+
+        +idwr-flag-clause-locked+
+        +idwr-flag-replay-witness+
+        +idwr-ee-status-exit-done+
+        +idwr-ee-status-continue-slice+
+        +idwr-ee-status-escape-full+
+        idwr-policy-admitted?
+        idwr-set-interact-decide!
+        idwr-route-wave!
+        idwr-witness-pack
+        idwr-witness-unpack
+        idwr-eval-early-exit
+        idwr-plan-prefetch
+        idwr-build-option-tree
+        idwr-eval-parasitic-halt
+        idwr-eval-brier-delta-milli
+        idwr-eval-top1-agree-milli
+        idwr-openjev-head-open
+        idwr-openjev-head-close!
+        idwr-openjev-head-eval!
+        idwr-metal-openjev-head-open
+        idwr-metal-openjev-head-close!
+        idwr-metal-openjev-head-eval!
+        idwr-govern-5lane!
+        idwr-fold-wv-head
+        idwr-fused-gather-decide!
+        idwr-cascade-decide!
+        idwr-decide-triple-overlap!
+        ;; Phase 11-13 EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+        idwr-emmu-rt-open
+        idwr-emmu-rt-close!
+        idwr-emmu-scope-open
+        idwr-emmu-scope-fork
+        idwr-emmu-scope-publish!
+        idwr-emmu-scope-decide!
+        idwr-emmu-scope-decide-multi!
+        idwr-emmu-scope-adapt-payload-plan
+        idwr-emmu-scope-len
+        idwr-emmu-scope-h-spine
+        idwr-emmu-scope-decide-hier!
+        idwr-emmu-search-step-fork!
+        idwr-emmu-scope-park-cartridge!
+        idwr-emmu-scope-repark-symbolic!
+        idwr-emmu-scope-recall-cartridge!
+        idwr-emmu-memtree-recall!
+        idwr-hier-level-admitted?
+        idwr-memtree-leaf-admitted?
+        idwr-backtrack-budget-admitted?
+        idwr-symbolic-prune-admitted?
+        idwr-fanout-amb-admitted?
+        idwr-actor-coalesce-admitted?
+        idwr-multi-oracle-consolidate-admitted?
+        idwr-triplane-tx-admitted?
+        idwr-residency-nested-coevo-admitted?
+        idwr-sparse-pager-budget-admitted?
+        idwr-process-phys-footprint-kb
+        idwr-sparse-pager-open
+        idwr-sparse-pager-close!
+        idwr-sparse-pager-stats
+        idwr-sparse-pager-prefetch!
+        idwr-sparse-pager-touch-expert!
+        idwr-sparse-pager-evict-cold!
+        idwr-packstore-open
+        idwr-packstore-close!
+        idwr-emmu-scope-park-pack!
+        idwr-emmu-scope-recall-pack!
+        idwr-emmu-scope-pack-retract-compact!
+        idwr-emmu-scope-generate-tokens!
+        idwr-emmu-scope-close!)
+
+(def +idwr-profile-stage0-symbolic+  0)
+(def +idwr-profile-spec-3b+          1)
+(def +idwr-profile-openjev-4b+       2)
+(def +idwr-profile-base-35b+         3)
+
+(def +idwr-flag-audit-0ulp+          1)
+(def +idwr-flag-escaped-abductive+   2)
+(def +idwr-flag-clause-locked+       4)
+(def +idwr-flag-replay-witness+      8)
+
+(def +idwr-ee-status-exit-done+      1)
+(def +idwr-ee-status-continue-slice+ 2)
+(def +idwr-ee-status-escape-full+    3)
+
+;; REQ-IDWR-5 fail-closed admission check on a POO transport policy + observed Brier delta.
+(def (idwr-policy-admitted? (policy : :t := DecisionRouterTransportPolicy.)
+                            (brier-delta-milli : :fixnum := 0)) => :boolean
+  (fx= (%idwr-profile-admitted
+         (if (.@ policy shared-tokenizer?) 1 0)
+         (:- (.@ policy extra-encoder-stacks) :fixnum)
+         brier-delta-milli
+         (:- (.@ policy max-brier-delta-milli) :fixnum))
+       1))
+
+;; REQ-IDWR-1: Execute permutation-equivariant `OP_SET_INTERACT_DECIDE` (0 B persistent KV,
+;; 96 B <= 128 B result). Returns `(values out-probs21 out-meta3)`.
+(def (idwr-set-interact-decide! opt-h-f32 wq-f32 wk-f32 wv-f32 head-w-f32
+                                (head-b : :real) (num-options : :fixnum) (dim : :fixnum)
+                                out-probs21: (op-opt :? :t := #f)
+                                out-meta3:   (om-opt :? :t := #f))
+  (let ((op (or op-opt (make-f32vector 21 0.0)))
+        (om (or om-opt (make-u32vector 3 0))))
+    (unless (fx= (%idwr-interact-f32! opt-h-f32 wq-f32 wk-f32 wv-f32 head-w-f32
+                                           (exact->inexact head-b) num-options dim op om)
+                 1)
+      (error "kont_idwr_set_interact_decide_f32 failed" num-options dim))
+    (values op om)))
+
+;; REQ-IDWR-2..4: Thermodynamic utility + opt_0 escape + hysteresis + clause lock + 8 B witness.
+(def (idwr-route-wave! probs21-f32 meta3-u32 fault-costs-f32 burn-costs-f32 action-profiles-u8
+                       policy:           (pol : :t := DecisionRouterTransportPolicy.)
+                       clause-open?:     (clause-open? : :boolean := #f)
+                       cur-profile:      (cur-profile : :fixnum := +idwr-profile-spec-3b+)
+                       range-offset:     (range-offset : :fixnum := 0)
+                       audit-0ulp?:      (audit-0ulp? : :boolean := #t)
+                       replay-mode?:     (replay-mode? : :boolean := #f)
+                       recorded-witness: (rec-w 0)
+                       out3:             (out3-opt :? :t := #f))
+  (let ((out3 (or out3-opt (make-u64vector 3 0))))
+    (unless (fx= (%idwr-route-wave!
+                   probs21-f32 meta3-u32 fault-costs-f32 burn-costs-f32 action-profiles-u8
+                   (exact->inexact (.@ pol lambda-fault))
+                   (exact->inexact (.@ pol lambda-burn))
+                   (:- (.@ pol tau-escape-milli) :fixnum)
+                   (:- (.@ pol tau-up-milli) :fixnum)
+                   (:- (.@ pol tau-down-milli) :fixnum)
+                   (if clause-open? 1 0)
+                   cur-profile
+                   range-offset
+                   (if audit-0ulp? 1 0)
+                   (if replay-mode? 1 0)
+                   rec-w
+                   out3)
+                 1)
+      (error "kont_idwr_route_wave failed" cur-profile range-offset))
+    (values (:- (u64vector-ref out3 0) :fixnum)
+            (:- (u64vector-ref out3 1) :fixnum)
+            (u64vector-ref out3 2))))
+
+(def (idwr-witness-pack (range-offset : :fixnum) (profile-slot : :fixnum)
+                        (confidence-u8 : :fixnum) (trigger-tag : :fixnum) (flags : :fixnum))
+  (%idwr-witness-pack range-offset profile-slot confidence-u8 trigger-tag flags))
+
+(def (idwr-witness-unpack witness-u64) => :list
+  (let ((out5 (make-u32vector 5 0)))
+    (unless (fx= (%idwr-witness-unpack! witness-u64 out5) 1)
+      (error "kont_idwr_witness_unpack failed"))
+    `((range-offset  . ,(:- (u32vector-ref out5 0) :fixnum))
+      (profile-slot  . ,(:- (u32vector-ref out5 1) :fixnum))
+      (confidence-u8 . ,(:- (u32vector-ref out5 2) :fixnum))
+      (trigger-tag   . ,(:- (u32vector-ref out5 3) :fixnum))
+      (flags         . ,(:- (u32vector-ref out5 4) :fixnum)))))
+
+;; Unified 3-stage IDWR cascade entry:
+;;   Stage 0: H17 SingleFlight / H19 MemoGraft (0 neural FLOPs)
+;;   Stage 1: Single-backbone OpenJev-4B inline decision wave + 8 B Audit0ULP witness
+;;   Stage 2: Escalated 35B abductive or specialist execution profile.
+(def (idwr-cascade-decide! sf-eligible?: (sfe? : :boolean := #f)
+                           sf-hit?: (sfh? : :boolean := #f)
+                           memo-avail: (ma : :fixnum := 0)
+                           probs21: (probs21 #f)
+                           meta3: (meta3 #f)
+                           fault-costs: (fc #f)
+                           burn-costs: (bc #f)
+                           action-profiles: (ap #f)
+                           policy: (pol : :t := DecisionRouterTransportPolicy.)
+                           clause-open?: (co? : :boolean := #f)
+                           cur-profile: (cp : :fixnum := +idwr-profile-spec-3b+)
+                           range-offset: (ro : :fixnum := 0)
+                           audit-0ulp?: (a0? : :boolean := #t)
+                           replay-mode?: (rm? : :boolean := #f)
+                           recorded-witness: (rw 0))
+  (let ((stage0 (select-cluster-cascade-stage sf-eligible?: sfe? sf-hit?: sfh? memo-avail: ma)))
+    (cond
+      ((or (eq? stage0 'single-flight) (eq? stage0 'memo-graft))
+       (values stage0 +idwr-profile-stage0-symbolic+ 0))
+      ((and probs21 meta3 fc bc ap)
+       (let-values (((act prof wit)
+                     (idwr-route-wave! probs21 meta3 fc bc ap
+                                       policy: pol clause-open?: co?
+                                       cur-profile: cp range-offset: ro
+                                       audit-0ulp?: a0? replay-mode?: rm?
+                                       recorded-witness: rw)))
+         (values (if (fx= prof +idwr-profile-base-35b+) 'idwr-stage2-escalate 'idwr-stage1-inline)
+                 prof wit)))
+      (else
+       (values 'local-exec cp 0)))))
+
+;; REQ-IDWR-6: Evaluate zero-recompute split-depth early-exit probe (`kont_slice_plan_t`).
+(def (idwr-eval-early-exit probs21-f32 meta3-u32
+                           probe-layer:       (pl : :fixnum := 12)
+                           total-layers:      (tl : :fixnum := 36)
+                           policy:            (pol : :t := DecisionRouterTransportPolicy.)
+                           brier-delta-milli: (bd : :fixnum := 8)) => :list
+  (let ((out6 (make-u32vector 6 0)))
+    (unless (fx= (%idwr-eval-early-exit!
+                   probs21-f32 meta3-u32 pl tl
+                   (:- (.@ pol early-exit-tau-milli) :fixnum)
+                   (:- (.@ pol early-exit-margin-milli) :fixnum)
+                   bd out6)
+                 1)
+      (error "kont_idwr_eval_early_exit failed" pl tl))
+    `((status         . ,(:- (u32vector-ref out6 0) :fixnum))
+      (probe-layer    . ,(:- (u32vector-ref out6 1) :fixnum))
+      (next-ls        . ,(:- (u32vector-ref out6 2) :fixnum))
+      (next-le        . ,(:- (u32vector-ref out6 3) :fixnum))
+      (layers-skipped . ,(:- (u32vector-ref out6 4) :fixnum))
+      (margin-milli   . ,(:- (u32vector-ref out6 5) :fixnum)))))
+
+;; REQ-IDWR-6: Plan bounded asynchronous E-core `F_RDADVISE` cold-expert slab prefetch.
+(def (idwr-plan-prefetch probs21-f32 meta3-u32
+                         stage0-short-circuit?: (s0? : :boolean := #f)
+                         slab-already-warm?:    (sw? : :boolean := #f)
+                         risk-score-milli:      (rk : :fixnum := 0)
+                         target-profile:        (tp : :fixnum := +idwr-profile-base-35b+)
+                         requested-mb:          (rmb : :fixnum := 256)
+                         policy:                (pol : :t := DecisionRouterTransportPolicy.)) => :list
+  (let ((out4 (make-u32vector 4 0)))
+    (unless (fx= (%idwr-plan-prefetch!
+                   probs21-f32 meta3-u32
+                   (if s0? 1 0) (if sw? 1 0)
+                   rk
+                   (:- (.@ pol prefetch-risk-tau-milli) :fixnum)
+                   (:- (.@ pol tau-escape-milli) :fixnum)
+                   tp rmb out4)
+                 1)
+      (error "kont_idwr_plan_prefetch failed" rk rmb))
+    `((issue-prefetch? . ,(fx= (u32vector-ref out4 0) 1))
+      (target-profile  . ,(:- (u32vector-ref out4 1) :fixnum))
+      (prefetch-mb     . ,(:- (u32vector-ref out4 2) :fixnum))
+      (reason-tag      . ,(:- (u32vector-ref out4 3) :fixnum)))))
+
+;; Closed-loop IDWR x M8/M11 Apple Silicon Triple-Overlap wave execution:
+;;   - Lane 0 (GPU/AMX): `OpenJev-4B` early-exit probe + fused `OP_SET_INTERACT_DECIDE`
+;;   - Lane 1 (P-Core SPSC 16 KiB ring): next-wave candidate staging / Seqlock telemetry
+;;   - Lane 2 (E-Core BG): bounded asynchronous `F_RDADVISE` cold-expert prefetch planner
+(def (idwr-decide-triple-overlap! (coord : triple-overlap-coordinator)
+                                  gpu-decision-thunk
+                                  pcore-stage-next-fn
+                                  ecore-prefetch-thunk)
+  (triple-overlap-run-wave! coord gpu-decision-thunk pcore-stage-next-fn ecore-prefetch-thunk))
+
+;; REQ-IDWR-7: Build zero-clone shared-prefix `B = K` Option-Tree (`SpecTree`, <= 64 nodes).
+(def (idwr-build-option-tree opt-lens-u32 (num-options : :fixnum)) => :list
+  (let ((meta5 (make-u32vector 5 0))
+        (terms (make-u32vector num-options 0))
+        (masks (make-u64vector 64 0)))
+    (unless (fx= (%idwr-build-option-tree! opt-lens-u32 num-options meta5 terms masks) 1)
+      (error "kont_idwr_build_option_tree failed" num-options))
+    `((num-options           . ,(:- (u32vector-ref meta5 0) :fixnum))
+      (total-nodes           . ,(:- (u32vector-ref meta5 1) :fixnum))
+      (max-depth             . ,(:- (u32vector-ref meta5 2) :fixnum))
+      (weight-reads-per-wave . ,(:- (u32vector-ref meta5 3) :fixnum))
+      (extra-prefix-kv-bytes . ,(:- (u32vector-ref meta5 4) :fixnum))
+      (terminal-nodes        . ,terms)
+      (ancestor-masks        . ,masks))))
+
+;; REQ-IDWR-8: Zero-extra-backbone parasitic mid-generation `Q_halt` `<think>` cutoff probe.
+(def (idwr-eval-parasitic-halt live-hidden-f32 probe-w-f32 (probe-b : :real) (dim : :fixnum)
+                               tap-layer:         (tap : :fixnum := 12)
+                               total-layers:      (tl : :fixnum := 36)
+                               tau-halt-milli:    (th : :fixnum := 850)
+                               brier-delta-milli: (bd : :fixnum := 7)) => :list
+  (let ((out2 (make-u32vector 2 0)))
+    (unless (fx= (%idwr-eval-parasitic-halt!
+                   live-hidden-f32 probe-w-f32 (exact->inexact probe-b) dim tap tl th bd out2)
+                 1)
+      (error "kont_idwr_eval_parasitic_halt_f32 failed" dim tap))
+    `((halt-fire?      . ,(fx= (u32vector-ref out2 0) 1))
+      (halt-prob-milli . ,(:- (u32vector-ref out2 1) :fixnum)))))
+
+;; REQ-IDWR-5/8: Empirical Brier calibration delta (milli-Brier) for quantized decision heads.
+(def (idwr-eval-brier-delta-milli ref-probs-f32 quant-probs-f32 labels-u32
+                                  (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
+  (:- (%idwr-eval-brier-delta ref-probs-f32 quant-probs-f32 labels-u32 n-samples num-options)
+      :fixnum))
+
+;; REQ-IDWR-5: Empirical top-1 argmax agreement rate (milli, [0..1000]).
+(def (idwr-eval-top1-agree-milli ref-probs-f32 quant-probs-f32
+                                 (n-samples : :fixnum) (num-options : :fixnum)) => :fixnum
+  (:- (%idwr-eval-top1-agree ref-probs-f32 quant-probs-f32 n-samples num-options)
+      :fixnum))
+
+;; Real `decision_head.safetensors` zero-copy mmap loader + folded bilinear AMX evaluator.
+(def (idwr-openjev-head-open (path : :string))
+  (let ((h (openjev-head-open path)))
+    (unless h (error "kont_openjev_head_open failed" path))
+    h))
+
+(def (idwr-openjev-head-close! head)
+  (when head (openjev-head-close! head))
+  (void))
+
+(def (idwr-openjev-head-eval! head question-h-f32 option-h-f32 (num-options : :fixnum)
+                              temperature: (temp : :real := 1.0)
+                              quant-bits:  (qbits : :fixnum := 32))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0)))
+    (unless (fx= (openjev-head-eval! head question-h-f32 option-h-f32
+                                           num-options (exact->inexact temp) qbits op om)
+                 1)
+      (error "kont_openjev_head_eval failed" num-options qbits))
+    (values op om)))
+
+;; Apple Silicon Metal GPU FP16 (`18.9 MB`, M_TILE=4) single-CB evaluator for real `decision_head.safetensors`.
+(def (idwr-metal-openjev-head-open (path : :string))
+  (let ((mh (openjev-head-open path)))
+    (unless mh (error "kont_metal_openjev_head_open failed" path))
+    mh))
+
+(def (idwr-metal-openjev-head-close! mhead)
+  (when mhead (openjev-head-close! mhead))
+  (void))
+
+(def (idwr-metal-openjev-head-eval! mhead question-h-f32 option-h-f32 (num-options : :fixnum)
+                                    temperature: (temp : :real := 1.0)
+                                    bench-waves: (nwaves : :fixnum := 1))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0))
+        (hw (make-f64vector 1 0.0)))
+    (unless (fx= (openjev-head-eval! mhead question-h-f32 option-h-f32
+                                                 num-options (exact->inexact temp) nwaves op om hw)
+                 1)
+      (error "kont_metal_openjev_head_eval failed" num-options nwaves))
+    (values op om (f64vector-ref hw 0))))
+
+;; REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor.
+;; Couples IDWR telemetry (Q_risk, C_mmap_fault, host_pressure, B=K option-tree nodes)
+;; directly with `'spec-tree`, `'lookahead-ring`, and 5th-lane `'amx-pretrans` prefill chunk.
+(def (idwr-govern-5lane! host-pressure:         (hp : :fixnum := 0)
+                         risk-score-milli:      (rk : :fixnum := 0)
+                         mmap-fault-milli:      (mf : :fixnum := 0)
+                         option-tree-nodes:     (otn : :fixnum := 48)
+                         stage0-short-circuit?: (s0? : :boolean := #f)
+                         slab-already-warm?:    (sw? : :boolean := #f)
+                         amx-lane-cap:          (ac : :fixnum := 256)
+                         lookahead-mb-cap:      (lmb : :fixnum := 256)) => :list
+  (let ((out5 (make-u32vector 5 0)))
+    (unless (fx= (%idwr-govern-5lane!
+                   hp rk mf otn (if s0? 1 0) (if sw? 1 0) ac lmb out5)
+                 1)
+      (error "kont_idwr_govern_5lane failed" hp rk))
+    `((amx-prefill-chunk . ,(:- (u32vector-ref out5 0) :fixnum))
+      (spec-tree-cap     . ,(:- (u32vector-ref out5 1) :fixnum))
+      (prefetch-mb       . ,(:- (u32vector-ref out5 2) :fixnum))
+      (collapsed?        . ,(fx= (u32vector-ref out5 3) 1))
+      (target-profile    . ,(:- (u32vector-ref out5 4) :fixnum)))))
+
+;; REQ-IDWR-10: Exact load-time algebraic weight fold `w_v_eff = W_v^T * head_w`
+;; (eliminates 100% of W_v matrix multiplies & v_buf DRAM traffic at wave time).
+(def (idwr-fold-wv-head wv-f32 head-w-f32 (dim : :fixnum))
+  (let ((out (make-f32vector dim 0.0)))
+    (unless (fx= (%idwr-fold-wv-head! wv-f32 head-w-f32 dim out) 1)
+      (error "kont_idwr_fold_wv_head_f32 failed" dim))
+    out))
+
+;; REQ-IDWR-10: Zero-intermediate fused `buf_X[terminal_nodes]` gather + `w_v_eff` decision.
+(def (idwr-fused-gather-decide! buf-x-f32 (batch-rows : :fixnum) terminal-nodes-u32
+                                wqt-f32 wkt-f32 head-w-f32 wv-eff-f32
+                                (head-b : :real) (num-options : :fixnum)
+                                (dim : :fixnum) (proj-dim : :fixnum))
+  (let ((op (make-f32vector 21 0.0))
+        (om (make-u32vector 3 0)))
+    (unless (fx= (%idwr-fused-gather-decide!
+                   buf-x-f32 batch-rows terminal-nodes-u32 wqt-f32 wkt-f32
+                   head-w-f32 wv-eff-f32 (exact->inexact head-b)
+                   num-options dim proj-dim op om)
+                 1)
+      (error "kont_idwr_fused_gather_decide_f32 failed" num-options dim proj-dim))
+    (values op om)))
+
+;; ============================================================================
+;; Phase 11-13: EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+;; ============================================================================
+
+(def (%unpack-emmu-wave-stats (st9 : :f64vector)) => :list
+  `((path-kind        . ,(inexact->exact (f64vector-ref st9 0)))
+    (layers-ran       . ,(inexact->exact (f64vector-ref st9 1)))
+    (early-exited     . ,(inexact->exact (f64vector-ref st9 2)))
+    (escalated-clean  . ,(inexact->exact (f64vector-ref st9 3)))
+    (ssm-clones-saved . ,(inexact->exact (f64vector-ref st9 4)))
+    (ssm-bytes-saved  . ,(inexact->exact (f64vector-ref st9 5)))
+    (backbone-us      . ,(f64vector-ref st9 6))
+    (head-gpu-us      . ,(f64vector-ref st9 7))
+    (total-us         . ,(f64vector-ref st9 8))))
+
+;; REQ-IDWR-110: Pure-Scheme EMMU Runtime, CoW Scope, MemTree & PackStore imported
+;; from `:tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope` (0 C EMMU FFI!).
+
+(def (idwr-hier-level-admitted? (num-children : :fixnum) (depth : :fixnum)
+                                (tau-esc : :fixnum) (tau-beam : :fixnum)
+                                (beam-w : :fixnum) (prior-sum : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-hier-level-admitted num-children depth tau-esc tau-beam beam-w prior-sum) 1))
+
+(def (idwr-memtree-leaf-admitted? (req-dom : :fixnum) (leaf-dom : :fixnum)
+                                  (dred-alive : :fixnum) (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-memtree-leaf-admitted req-dom leaf-dom dred-alive spine-ok) 1))
+
+(def (idwr-backtrack-budget-admitted? (peak-ssm : :fixnum) (max-ssm : :fixnum)
+                                      (used-bt : :fixnum) (max-bt : :fixnum)
+                                      (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-backtrack-budget-admitted peak-ssm max-ssm used-bt max-bt spine-ok) 1))
+
+(def (idwr-symbolic-prune-admitted? (k-raw : :fixnum) (k-surv : :fixnum)
+                                    (n-elim : :fixnum) (n-tainted : :fixnum)
+                                    (forced-ok : :fixnum) (gpu-skip : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-symbolic-prune-admitted k-raw k-surv n-elim n-tainted forced-ok gpu-skip) 1))
+
+(def (idwr-fanout-amb-admitted? (n-workers : :fixnum) (ordered-merge : :fixnum)
+                             (amb-depth : :fixnum) (live-ssm : :fixnum)
+                             (max-ssm : :fixnum) (spine-ok : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-fanout-amb-admitted n-workers ordered-merge amb-depth live-ssm max-ssm spine-ok) 1))
+
+(def (idwr-actor-coalesce-admitted? (batch-m : :fixnum) (same-scope : :fixnum)
+                                    (same-dom : :fixnum) (max-m : :fixnum)
+                                    (replies : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-actor-coalesce-admitted batch-m same-scope same-dom max-m replies) 1))
+
+(def (idwr-multi-oracle-consolidate-admitted? (n-oracles : :fixnum) (all-pass : :fixnum)
+                                              (req-dom : :fixnum) (tgt-dom : :fixnum)
+                                              (sealed : :fixnum) (atomic : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-consolidate-admitted n-oracles all-pass req-dom tgt-dom sealed atomic) 1))
+
+(def (idwr-triplane-tx-admitted? (tx-committed : :fixnum) (all-oracles : :fixnum)
+                                 (pack-syscalls : :fixnum) (pack-dom-ok : :fixnum)
+                                 (pack-retracted : :fixnum) (files-mutated : :fixnum)
+                                 (files-exact : :fixnum) (cdcl-before : :fixnum)
+                                 (cdcl-after : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-triplane-tx-admitted tx-committed all-oracles pack-syscalls
+                                         pack-dom-ok pack-retracted files-mutated
+                                         files-exact cdcl-before cdcl-after)
+       1))
+
+(def (idwr-residency-nested-coevo-admitted? (metal-ws-mb : :fixnum) (os-floor-mb : :fixnum)
+                                            (active-mb : :fixnum) (nested-depth : :fixnum)
+                                            (sp-after : :fixnum) (files-exact : :fixnum)
+                                            (files-mutated : :fixnum) (remote-iso : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-residency-coevo-admitted metal-ws-mb os-floor-mb active-mb
+                                             nested-depth sp-after files-exact
+                                             files-mutated remote-iso)
+       1))
+
+(def (idwr-sparse-pager-budget-admitted? (active-big : :fixnum)
+                                         (vm-mb : :fixnum) (spine-mb : :fixnum)
+                                         (hot-mb : :fixnum) (ple-mb : :fixnum)
+                                         (rss-mb : :fixnum) (cap-mb : :fixnum)
+                                         (reclaim-en : :fixnum)) => :boolean
+  (fx= (c-kont-idwr-sparse-pager-admitted active-big vm-mb spine-mb hot-mb ple-mb rss-mb cap-mb reclaim-en) 1))
+
+(def (idwr-process-phys-footprint-kb)
+  (c-kont-idwr-phys-footprint-kb))
+
+(def (idwr-sparse-pager-open (gguf-path : :string)
+                             hot-expert-cap-mb: (hot-mb 2048)
+                             ple-cap-mb: (ple-mb 256))
+  (let-values (((p _us _hit) (gguf-open-sparse-pager-cached gguf-path "" hot-mb ple-mb))) p))
+
+(def (idwr-sparse-pager-close! pager)
+  (when pager
+    (gguf-sparse-pager-unregister! pager)
+    (idwr-pager-close! pager)))
+
+(def (idwr-sparse-pager-stats pager)
+  (gguf-sparse-pager-stats pager))
+
+(def (idwr-sparse-pager-prefetch! pager (layer-idx : :fixnum) (expert-ids : :u32vector)) => :boolean
+  (let ((n (u32vector-length expert-ids)) (sp (make-u64vector 7 0)) (ok 0))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (when (fx= (idwr-os-span-mmap! pager layer-idx (u32vector-ref expert-ids i) sp) 1)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+                                  (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 1)
+          (idwr-os-span-op! (u64vector-ref sp 0) (u64vector-ref sp 1) (u64vector-ref sp 2)
+                                  (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 5)
+          (set! ok (fx+ ok 1)))
+        (lp (fx+ i 1))))
+    (fx> ok 0)))
+
+(def (idwr-sparse-pager-touch-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
+  (let ((t0 (* (time->seconds (current-time)) 1e6))
+        (sp (make-u64vector 7 0)))
+    (unless (fx= (idwr-os-span-mmap! pager layer-idx expert-id sp) 1)
+      (error "os-span-mmap touch expert failed" layer-idx expert-id))
+    (let* ((fd (u64vector-ref sp 0)) (ptr (u64vector-ref sp 1)) (ml (u64vector-ref sp 2))
+           (fo (u64vector-ref sp 3)) (bl  (u64vector-ref sp 4)) (ps (u64vector-ref sp 5))
+           (cs (idwr-os-span-op! fd ptr ml fo bl ps 2)))
+      (idwr-os-span-op! fd ptr ml fo bl ps 4)
+      (idwr-os-span-op! fd ptr ml fo bl ps 5)
+      `((checksum . ,cs) (bytes . ,bl)
+        (us . ,(- (* (time->seconds (current-time)) 1e6) t0))))))
+
+(def (idwr-sparse-pager-evict-cold! pager) => :boolean #t)

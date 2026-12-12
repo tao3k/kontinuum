@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0079 — First-Byte CSR + 16B Inline-Suffix Byte-DFA Mask Compilation (M15a), Exact Estrin ARM64 NEON FP64 Exp Pass-2 Logprobs (M15b) & Wait-Free SPSC Multi-State DFA Compilation (M15c)
+#+STATUS: Accepted & Implemented (Round 19; docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0079 — First-Byte CSR + 16B Inline-Suffix Byte-DFA Mask Compilation (M15a), Exact Estrin ARM64 NEON FP64 Exp Pass-2 Logprobs (M15b) & Wait-Free SPSC Multi-State DFA Compilation (M15c) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0079
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0078][ADR-0078 Sparse-Delta NEON Sampler & Zero-Waste Logprobs Gate]]
+:SYSML_PACKAGE: KontinuumSingleHostHotpathKernelsProtocols
+:END:
+
+** 1. Context & Production Hot-Path Audit
+
+Following =ADR-0078= (=M14a--M14d=), a repository-wide lock, pointer-chase, and
+scalar-transcendental audit of =csrc/core/= exposed two remaining order-of-magnitude
+single-host bottlenecks across *=Qwen4-35B-A3B=* (`V=151,665`) and
+*=Gemma-4-26B/31B=* (`V=262,144`):
+
+1. *Byte-DFA Cold Mask Compilation (=csrc/core/dfa.c:261=, =M15a=)*:
+   Every live structured-output, JSON Schema, Jump-Forward, Tree-Repair,
+   Semantic-Repair, and speculative co-execution caller invokes
+   =kont_dfa_get_state_mask=. For every cold DFA state, it scanned *all*
+   `151,665--262,144` tokens via random heap pointer dereferences
+   (=tok->id_to_utf8[id]=), even though 95%+ of grammar states admit only
+   `1--16` valid first bytes (`row0[b] >= 0`).
+2. *Calibrated Logprobs Pass-2 Scalar =libm exp()= (=csrc/core/sampler.c=, =M15b=)*:
+   When =logprobs=true= (`top_n >= 0`), Pass 2 executed `151,665--262,144` scalar
+   =libm exp(double)= calls per row (`4.2M` calls per `R=16` step), lagging
+   =M14b= non-logprobs sampling by `10x--18x`.
+
+** 2. Architectural Decision
+
+Mechanized in companion executable SysML v2 package
+[[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]]
+(=package KontinuumSingleHostHotpathKernelsProtocols=, =REQ-SHHK-7..8=,
+*44 executable witnesses: 16 admitted + 28 rejected*, =Audit() = true=, 0 errors,
+`614L < 800L`), bringing total strict SysML v2 witnesses across all 4 packages
+to *144*.
+
+*** 2.1 =M15a=: Immutable First-Byte CSR + 16B Inline-Suffix Vocab Index (=csrc/core/dfa.c=, =REQ-SHHK-7=)
+
+- Lazily constructs and lock-free CAS-publishes an immutable First-Byte CSR index
+  (=kont_dfa_vocab_csr_t=) onto heap-managed =kont_tokenizer_t->dfa_csr= (freed
+  deterministically in =hf_bpe_destroy=; stack-allocated mock tokenizers with
+  =ops == NULL= never attach CSR, guaranteeing zero leaks).
+- Each =kont_dfa_csr_entry_t= is strictly *16 bytes* (`_Static_assert`, 8 entries
+  per `128 B` Apple Silicon cacheline): =tok_id= (`4B`), =suf_len= (`1B`),
+  =inline_b[7]= (`7B` inline suffix covering ~96%+ of BPE tokens with zero pointer
+  chases), and =ext_off= (`4B` into contiguous =ext_bytes= for `8 <= suf_len <= 254`;
+  `255` sentinel falls back safely to raw pointer for ultra-long tokens).
+- On every cold state, dead first-byte buckets (`!kont_m15_dfa_bucket_active(row0[b])`)
+  are skipped in 1 cycle, eliminating 95%--99.6% of vocabulary work with *100%
+  bit-exact* =kont_bitset_t= parity across all 10 live callers (zero API change).
+
+*** 2.2 =M15b=: Exact `< 0.5 ULP` Estrin ARM64 NEON FP64 =vexpq_f64= & `-52.0` Tail Block-Skip (=REQ-SHHK-8=)
+
+- Dedicated header [[file:../../csrc/include/kont_sampler_neon_exp.h][kont_sampler_neon_exp.h]] (`128L < 800L`):
+  - *Exact Sub-ULP Tail Skip*: skips finite 16-lane blocks strictly below
+    `max_adj - 52.0` (=kont_m15_pass2_can_skip_tail_block=), where all `262,144`
+    tokens combined contribute `< 2^-57 < 0.0625 ULP` of `sum_exp >= 1.0`.
+  - *4-Deep Parallel Estrin FMA Tree*: Cody-Waite range reduction with 96-bit
+    split `LN2_HI = 0x1.62e42fefa3800p-1` (exact `k * LN2_HI` for `|k| <= 2047`),
+    `k in [-76, 0]` (strictly normal `1023 + k in [947, 1023]`, zero subnormals),
+    and degree-13 Estrin tree (`|r|^14 / 14! < 4e-18 < 0.04 ULP`) across 4
+    independent `float64x2_t` accumulators.
+
+*** 2.3 =M15c=: Wait-Free =16 KiB= SPSC Multi-State Cold Byte-DFA Compilation (=REQ-SHHK-7=)
+
+- Added =KONT_SPSC_OP_DFA_COMPILE_STATES = 8u= and
+  =kont_spsc_dispatch_dfa_compile_states= (=csrc/include/kont_spsc_worker_ring.h=,
+  =csrc/core/spsc_worker_ring.c=) wired to =fanout-spsc-compile-dfa-states!= in
+  =server/fanout-prep.ss= with =M10= vocab-scaled active-worker selection
+  (`est_ns = vocab_size / 16`) and fail-closed state bounds
+  (=kont_m15_dfa_state_valid=).
+
+** 3. Formal Verification Matrix
+
+| Artifact | Engine | Scope | Result |
+|----------+--------+-------+--------|
+| [[file:../../dev/sysml/compiler/structural-context/single-host-hotpath-kernels-protocols.sysml][single-host-hotpath-kernels-protocols.sysml]] | SysML v2 =-strict= | =REQ-SHHK-7..8=, 16 admitted + 28 rejected | =Audit() = true= (0 errors; *144* combined) |
+| [[file:../../dev/proofs/lean/SingleHostCsrDfaAndVectorExpLogprobsSafety.lean][SingleHostCsrDfaAndVectorExpLogprobsSafety.lean]] | Lean 4 =-DwarningAsError=true= | =M15a= CSR partition/16B line/clip, =M15b= tail bound/normal `k`, =M15c= SPSC | =10/10= (=0 sorryAx=; *152/152* cumulative) |
+| [[file:../../dev/proofs/cbmc/csr-dfa-and-vector-exp-c11/harness.c][csr-dfa-and-vector-exp-c11/harness.c]] | CBMC =6.11.0 --z3= | =kont_hotpath_kernels.h= =M15a--c= contracts | =BASE rc=0=, =8/8= mutants (*109/109* cumulative) |
+
+** 4. Empirical Verification (=Apple M2 Pro, Native O3 / AOT, 5 trials, bit_exact=1, gc=0=)
+
+Note: measurements were collected under concurrent host load
+(=OTHER_QUINT_PROCS=31=, =OTHER_HOST_GSC=10=) with zero dropped parity checks:
+
+| Benchmark | Legacy / Baseline | Round 19 =M15= Median (Min--Max) | Speedup / BW | Parity & GC |
+|-----------+-------------------+----------------------------------+--------------+-------------|
+| =M15a= =Qwen4= (`151,665`) Narrow(2B)   | `250.1 us/state`  | *=7.3 us/state=* (`6.5--10.1`)   | *=34.20x=*   | =bit_exact=1= |
+| =M15a= =Qwen4= (`151,665`) Numeric(11B) | `431.2 us/state`  | *=55.0 us/state=* (`54.5--60.2`) | *=7.84x=*    | =bit_exact=1= |
+| =M15a= =Qwen4= (`151,665`) Ident(27B)   | `1,498.7 us/state`| *=469.3 us/state=* (`346--1514`) | *=3.19x=*    | =bit_exact=1= |
+| =M15a= =Gemma-4= (`262,144`) Narrow(2B) | `836.8 us/state`  | *=12.2 us/state=* (`11.3--31.1`) | *=68.49x=*   | =bit_exact=1= |
+| =M15a= =Gemma-4= (`262,144`) Numeric(11B)|`1,214.7 us/state`| *=106.0 us/state=* (`101--1359`) | *=11.46x=*   | =bit_exact=1= |
+| =M15a= =Gemma-4= (`262,144`) Ident(27B) | `3,507.6 us/state`| *=1,131.8 us/state=* (`614--1975`)| *=3.10x=*   | =bit_exact=1= |
+| =M15b= =Qwen4= (`151,665`) Dense LP     | Horner `8,048 us` | Estrin *=3,886 us=* (`3,646 peak`)| *2.2x* vs Horner (`2.66 GB/s`) | =err<=1e-12, gc=0= |
+| =M15b= =Qwen4= (`151,665`) Peaked LP    | Dense `3,886 us`  | *=1,270.5 us=* (`1,137.9 peak`)  | *=8.53 GB/s=* (`1.51x` vs no-LP)| =exact=#t, gc=0= |
+| =M15b= =Gemma-4= (`262,144`) Peaked LP  | Dense `7,178 us`  | *=1,836.8 us=* (`1,403.1 peak`)  | *=11.96 GB/s=* (`1.36x` vs no-LP)| =exact=#t, gc=0= |
+
+** Requirements & Scenarios
+
+*** Requirement: Bit-Exact First-Byte CSR Byte-DFA & Sub-ULP NEON FP64 Logprobs
+:PROPERTIES:
+:ID: kont-adr-0079-req-1
+:END:
+
+Byte-DFA mask compilation SHALL skip dead first-byte buckets using a cacheline-aligned 16B CSR entry layout producing bit-identical bitsets to =kont_dfa_step_token=, and Pass-2 NEON FP64 =exp()= SHALL match scalar =libm exp()= within `1e-12` across dense, peaked, and non-finite vocabularies.
+
+**** Scenario: Full-Vocab CSR Mask Compilation and Peaked Logprobs Parity
+- WHEN cold JSON Byte-DFA states are compiled on `151,665` and `262,144` vocabularies and `top_n >= 0` logprobs are computed on dense/peaked logits with =NaN/Inf= lanes
+- THEN CSR bitsets match direct scans on 100% of bits, SPSC workers agree across =w=1/4/8/auto=, and NEON FP64 logprobs agree with scalar =libm exp()= within `1e-12` with =gc=0=.

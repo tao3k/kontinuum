@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: What does an inference system deliver, and who decides its next step?
+#+language: en
+#+date: 2026-12-04
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* What does an inference system deliver, and who decides its next step? :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-inference-design-space
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Research goal
+
+Given a user task, a set of available models and tools, and a budget for time and resources, compare how systems choose their next action and what they deliver. Identify designs that outperform a simple implementation on an outcome the user can observe, and find the conditions under which the alternative wins. Cache behavior, token count and GPU utilization can explain a result. An architectural benefit requires a corresponding improvement in task outcomes.
+
+Three cases set the scope. A developer investigating a slowdown may learn more from running one controlled test than from another pass over the same logs. An editor needs a change it can apply to the current file. A phone assistant may need to stop playing an obsolete answer immediately when the caller interrupts. The number of words generated tells us little about what reached the playback device. [[https://github.com/gradle/gradle/blob/master/testing/performance/docs/performance-bisect.md][Gradle performance regression investigation]] · [[https://github.com/Aider-AI/aider/issues/3651][Aider patch application report]] · [[https://github.com/livekit/agents/issues/5038][LiveKit interruption and playback report]]
+
+The null hypothesis gives each domain its established implementation, whether a bisection script, a fixed-depth model, a proof assistant, a patch editor, a speech pipeline, a database or a static cluster. The first six designs change the object of inference, the unit of execution or the completion criterion. The seventh changes the ownership and availability of compute and can be evaluated alongside any of the others. Each section distinguishes user observations, published mechanisms and hypotheses for Kontinuum. The source revision is =936bd96eba81b052de81f454aaae4d7696966a5e=.
+
+** Seven architectural choices
+
+*** 1. Choose the next experiment
+
+A published Gradle investigation used 140 ms as its regression threshold. Three revisions ran 3.8, 170.4 and 155.4 ms slower than the reference. The team also recommends inspecting the cause of a test failure and reverting the suspected commit to check attribution. SciTools describes a related difficulty. Small benchmarks produce false alarms, while a slowdown in a realistic workload may give little indication of which component caused it. Probabilistic bisection treats the location of the next measurement as part of inference. [[https://github.com/gradle/gradle/blob/master/testing/performance/docs/performance-bisect.md][Gradle measurements]] · [[https://github.com/SciTools/iris/blob/main/benchmarks/README.md][SciTools Iris benchmarking experience]] · [[https://epubs.siam.org/doi/10.1137/120861898][Bisection Search with Noisy Responses]]
+
+The proposed system tracks candidate causes, the observations that distinguish them and the cost of each observation. It can test a revision, rerun a control, request missing input or return the remaining candidates when its budget expires. The user receives a conclusion, its evidence and the unresolved alternatives. One design uses sequential experiments with a known noise model. A more conservative design reports the set of causes still consistent with the evidence. The application owns the tests and the authority to observe. Scheme can express the selection policy, and an Actor can return the observation and its elapsed time.
+
+Compare ordinary bisection, stratified repeat measurements and adaptive experiments on known regressions and no-regression controls. Give every strategy the same permission to probe. Under a noiseless, monotone response, ordinary bisection should win or tie. With multiple regressions, unbuildable revisions or warm-machine drift, measure false attribution, abstention, calibration and total time. Treating a build failure as a performance regression invalidates the posterior.
+
+*** 2. Allocate more computation before emitting an answer
+
+A llama.cpp user requested support for Huginn's recurrent computation. Huginn studies how a model trained with recurrent depth can use additional computation in latent space. Coconut feeds a hidden state back as input to a subsequent step. Both suggest scheduling an internal iteration separately from publishing an answer, although the models implement different operations. [[https://github.com/ggml-org/llama.cpp/issues/12486][Huginn support request]] · [[https://arxiv.org/abs/2502.05171][Recurrent Depth]] · [[https://arxiv.org/abs/2412.06769][Coconut]]
+
+Kontinuum's LoopedDepthModel already exposes an admission check for depth escalation, and its C implementation can switch passes. The new question is whether a fixed device budget is best spent deepening one candidate, generating independent candidates in parallel, or answering now and freeing the device. A ModelSpec could expose a calibrated stopping signal. A simpler scheduler could compare fixed-depth policies at task boundaries. Additional iterations cannot reveal an external fact withheld from every input. [[file:../../models/looped-depth/interface.ss][LoopedDepthModel interface]] · [[file:../../csrc/core/looped_depth.c][Pass switching in the C backend]]
+
+Stratify the test set into arithmetic problems solvable from the prompt, questions with deliberately missing evidence and easy controls. Within each model, match arithmetic mode, output length, device time and offered load. Compare fixed depth, dynamic depth and multiple samples at equal compute. Report training differences separately for cross-model comparisons. Retain fixed depth if the stopping rule gives the hardest cases too little compute, or if the queueing penalty from serial passes outweighs the accuracy gain. A stationary hidden state alone provides no certificate of correctness.
+
+*** 3. Give the verifier control of the search
+
+AlphaGeometry uses symbolic deduction to advance a proof and calls a learned model when it needs an auxiliary construction. LeanDojo supports generating and checking an entire proof or trying tactics one at a time against a live proof state. After the first mistake, those two control strategies have different information available for the next attempt. [[https://deepmind.google/blog/alphageometry-an-olympiad-level-ai-system-for-geometry/][AlphaGeometry system description]] · [[https://www.nature.com/articles/s41586-023-06747-5][AlphaGeometry paper]] · [[https://github.com/lean-dojo/LeanDojo-v2][LeanDojo proving workflows]]
+
+A proof obligation or checkable constraint becomes the unit of work. A solver selects an open goal, a model proposes a step, and a checker accepts the successor state or returns a failure the search can use. One implementation prioritizes symbolic search and invokes a model at gaps. Another races complete candidates and returns the first checked witness within budget. The application chooses the proposition and the permitted axioms. Program IR already offers verifier races and rewind strategies, and the fan-out verifier can process candidates. The proof assistant defines acceptance for its own logic. [[file:../../compiler/program-ir/core.ss][Program IR strategies and verifier kinds]] · [[file:../../server/program-verifiers.ss][Parallel verifier entry point]]
+
+On identical propositions with pinned dependencies and equal budgets, compare symbolic automation, whole-proof generation with checking, and tactic-by-tactic interaction. Charge failed branches and checker CPU time. Measure the share of problems accepted by the kernel before the deadline, time to first witness and additional trusted assumptions. Record a timeout as unresolved. Passing a finite test suite establishes the behavior it actually tested. An expensive verifier or a property that resists formalization may favor a conventional assistant.
+
+*** 4. Generate a revision to an artifact
+
+An Aider user reported that the model identified the intended change but produced a SEARCH block that failed to match the file. Insertion Transformer demonstrates generation at multiple insertion sites and in different orders. The 2026 DELA preprint gives an editing controller explicit insert, delete, remask and stop actions. The papers study different tasks and operators. A better patch interface is also a plausible solution to the user's immediate problem. [[https://github.com/Aider-AI/aider/issues/3651][Aider user report]] · [[https://proceedings.mlr.press/v97/stern19a.html][Insertion Transformer]] · [[https://arxiv.org/abs/2610.32096v1][DELA preprint]]
+
+A candidate editor reads a specific file revision, preserves protected regions, and delivers an atomic edit against that revision together with its validation result. One implementation gives an autoregressive model anchored, writable regions. Another refines several open regions through insertion or bidirectional generation. Renaming a symbol can change references far away in the same file, so physical distance alone cannot establish independence. A concurrent user edit requires the editor to recheck the target revision. A token stream may show a preview while the applicable patch has its own commit point.
+
+Compare syntax-tree rewrites, anchored autoregressive patches, fill-in-the-middle generation and iterative editing on the same tasks. Match visible context. Measure applicability, test outcomes, changes to protected regions, end-to-end latency and device time. If structured autoregressive patches already fix the mismatch, attribute that improvement to the interface. Credit the new model only for an additional gain under the same interface. The repository sample below measures how often this workload includes multiple edit sites.
+
+*** 5. Let an external clock drive inference
+
+LiveKit #5038 describes a short interruption near the first audio frame. The model and speech synthesizer finished, but the message disappeared from conversation history. A maintainer distinguished completion of forwarding from completion of playback. The issue closed through #5039. Moshi models the caller's and system's speech as parallel streams. This gives us two substantially different systems to compare. One uses a repaired cascade. The other uses a full-duplex model that can listen and speak continuously. [[https://github.com/livekit/agents/issues/5038][LiveKit resolution]] · [[https://arxiv.org/abs/2410.00037][Moshi]]
+
+Each execution consumes timestamped input frames and produces output that remains cancellable until it reaches the appropriate device boundary. The playback endpoint owns the progress it can acknowledge. Device acknowledgment still leaves open whether a person heard the sound clearly. New input can preempt a Scheme continuation. The model, output device and conversation history each advance on their own clock. Live captions offer a related experiment because a provisional caption can still be revised after it appears.
+
+With the same recordings, interruption times, device buffers and compute limits, compare the repaired cascade, a preemptible cascade and the full-duplex model. Measure residual playback after interruption, loss of initial caller frames, false interruptions, divergence between playback and the confirmed transcript, and conversation task completion. Vary device acknowledgment independently of model class so a player fix receives its own credit. Low-overlap, turn-taking dialogue is a control on which the simpler cascade can win.
+
+*** 6. Compile a batch of questions into a query
+
+LOTUS studies how to combine semantic filters, joins and rankings for tasks including bulk fact-checking and search. DocETL's entity-resolution workflow can narrow candidate pairs before selecting comparisons for a model. UniBays, a preprint dated 2026-12-02, investigates early relational pruning and allocating a quality budget across a complete query. The expensive decision is often which pair of records deserves a model call. [[https://www.vldb.org/pvldb/vol18/p4171-patel.pdf][LOTUS, VLDB]] · [[https://github.com/ucbepic/docetl/blob/main/docs/operators/resolve.md][DocETL entity resolution]] · [[https://arxiv.org/abs/2612.02918v1][UniBays preprint]]
+
+A candidate system takes a dataset, query and quality target. It applies deterministic constraints first, then schedules cheap classifiers, audit samples and expensive model judgments. One design permits only equivalence-preserving relational rewrites. Another permits approximate execution under a declared error budget. ASCENT can handle proven relational restrictions. The data owner supplies score calibration and task labels. An inference engine can participate by scoring batches. Moving a well-informed external query optimizer into the engine needs a separate benefit.
+
+Compare batched per-row inference after exact database filtering and a tuned LOTUS-style cascade. Hold out rare cross-document matches, lexically similar pairs with opposite labels, and shifted data distributions. Report precision and recall for the whole result table and minority groups, cost per correct result and time to finish the batch. Measure agreement with a reference model separately from agreement with human labels. An expensive downstream model cannot recover a class of pairs that the first stage discarded.
+
+*** 7. Assemble one logical machine from devices that can leave
+
+Petals studies serving different layers of one large model on machines contributed by multiple participants. In issue #587, a user ran a ten-card 2080 Ti private swarm with at least two servers holding every block. Disconnecting one server still triggered an assertion during recovery. A maintainer confirmed the fault. Replicated weights identify a place to compute, while resumption also requires an agreed execution position. [[https://aclanthology.org/2023.acl-demo.54/][Petals]] · [[https://github.com/bigscience-workshop/petals/issues/587][Ten-GPU private cluster failure report]]
+
+A stable low-latency network can use fixed layer assignments and hot standbys. With intermittent devices, Actors could advertise runnable layer ranges, versions and availability periods, allowing execution to cross devices and replay from a confirmed boundary after disconnect. Charge weight replicas, activation traffic and recovery work. Serving a smaller model on one machine changes the quality contract and deserves a separate degraded-service comparison. The current cluster router checks workers, epochs and execution eligibility. Layer migration would also need numerical and commit validation. [[file:../../server/actor-protocol/cluster-router.ss][Existing cluster router]]
+
+For the same model, compare static pipelines with standbys, dynamic routes and whole-request restart. Include a single-machine baseline whenever the model fits. Disconnect a peer on receipt, during computation and after reply. Measure requests completed by deadline, duplicate publications, replayed device time, supported model size and network bytes. A stable network with no failures is the negative control. A trusted private-network experiment establishes results only within that trust boundary.
+
+** Two local experiments
+
+*** How common are edits to distant regions in this repository?
+
+Take the 64 most recent first-parent commits ending at the pinned revision and compare each with its first parent. Include previously existing Scheme files in server, compiler and runtime, and C, header and C++ files in csrc. Exclude additions, deletions and renames. Use a zero-context Myers diff with the indent heuristic disabled. Count each (commit, file) pair once and measure hunk separation in unchanged lines of the old file.
+
+| Commits | Commits with an eligible change | Modified file pairs | Pairs with at least two hunks | Pairs with at least 20 unchanged lines between adjacent hunks |
+|--------+------------------+--------------+--------------------------+--------------------------------------------|
+| 64 | 51 | 315 | 213 | 166 |
+
+In 47 commits, at least one file met the 20-line separation criterion. For example, =csrc/core/hybrid_ssm.c= had 12 hunks at =2620e2e0a7=. Multi-region edits occur in this project. One commit can combine several tasks, and history does not record the prompt, failed attempts or dependencies between regions. The 166 qualifying pairs are potential evaluation material. To test the architectural claim, compare applicability for ordinary anchored patches and multi-region generation on the same original tasks and regions.
+
+#+begin_src python :results output
+from collections import Counter
+import re
+import subprocess
+
+root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"],
+                               text=True).strip()
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", root, *args], text=True)
+
+head = "936bd96eba81b052de81f454aaae4d7696966a5e"
+paths = [":(glob)" + path for path in
+         ("server/**/*.ss", "compiler/**/*.ss", "runtime/**/*.ss",
+          "csrc/**/*.c", "csrc/**/*.h", "csrc/**/*.cpp")]
+counts = Counter()
+for revision in git("rev-list", "--first-parent", "-n", "64", head).splitlines():
+    patch = git("diff", "--no-ext-diff", "--no-color", "--no-renames",
+                "--diff-algorithm=myers", "--no-indent-heuristic", "--diff-filter=M",
+                "-U0", revision + "^1", revision, "--", *paths)
+    files = []
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            files.append([])
+        elif match := re.match(r"^@@ -(\d+)(?:,(\d+))? \+", line):
+            count = int(match[2] or 1)
+            start = int(match[1]) - int(count > 0)
+            files[-1].append((start, start + count))
+    wide = sum(any(b[0] - a[1] >= 20 for a, b in zip(hunks, hunks[1:]))
+               for hunks in files)
+    counts.update(commits=1, active=int(bool(files)), pairs=len(files),
+                  multi=sum(len(hunks) > 1 for hunks in files),
+                  wide=wide, wide_commits=int(wide > 0))
+assert dict(counts) == dict(commits=64, active=51, pairs=315, multi=213,
+                            wide=166, wide_commits=47)
+print(dict(counts))
+#+end_src
+
+*** What does the ability to choose the next observation buy?
+
+Construct eight equally likely locations for the first regression. Each probe asks whether the location is at or before a chosen cut. It returns the correct answer independently with known probability. Use exact integer enumeration over all fixed probe plans and adaptive decision trees, allowing repeated probes. A fixed plan still makes the optimal final guess given all its results. The score is the probability that the top choice is correct when the budget runs out. With zero observations, both score 1/8. The table gives exact values for this finite model.
+
+| Probability a probe is correct | Probes | Best fixed plan | Best adaptive plan |
+|------------------+--------+--------------+----------------|
+| 1 | 3 | 1/2 | 1 |
+| 3/4 | 3 | 9/32 | 27/64 |
+| 3/4 | 4 | 333/1024 | 27/64 |
+| 3/4 | 5 | 189/512 | 243/512 |
+| 1/2 | 3 | 1/8 | 1/8 |
+
+The adaptive policy's top-choice accuracy stays flat between three and four probes, then rises at five. A loss function that permits abstention would require a new valuation of the fourth probe. Ordinary bisection already attains the noiseless optimum. Repeated measurements on the same hot machine can be correlated, violating the independent-noise assumption. This experiment isolates the value of choosing observations. It contains no device or LLM performance measurements.
+
+#+begin_src python :results output
+from fractions import Fraction
+from functools import lru_cache
+from itertools import combinations_with_replacement
+
+def compare(hit, miss, budget):
+    cuts = range(1, 8)
+    def outcomes(weights, cut):
+        for answer in (False, True):
+            yield tuple(w * (hit if ((i <= cut) == answer) else miss)
+                        for i, w in enumerate(weights, 1))
+
+    @lru_cache(None)
+    def adaptive(weights, left):
+        if left == 0:
+            return max(weights)
+        return max(sum(adaptive(w, left - 1) for w in outcomes(weights, cut))
+                   for cut in cuts)
+
+    def fixed(weights, plan):
+        if not plan:
+            return max(weights)
+        return sum(fixed(w, plan[1:]) for w in outcomes(weights, plan[0]))
+
+    prior = (1,) * 8
+    scale = 8 * (hit + miss) ** budget
+    planned = max(fixed(prior, plan)
+                  for plan in combinations_with_replacement(cuts, budget))
+    return Fraction(planned, scale), Fraction(adaptive(prior, budget), scale)
+
+for args, expected in [
+    ((1, 0, 3), ("1/2", "1")), ((3, 1, 3), ("9/32", "27/64")),
+    ((3, 1, 4), ("333/1024", "27/64")), ((3, 1, 5), ("189/512", "243/512")),
+    ((1, 1, 3), ("1/8", "1/8")),
+]:
+    result = tuple(map(str, compare(*args)))
+    assert result == expected
+    print(args, result)
+#+end_src
+
+** Architectural implications for Kontinuum
+
+The first competition worth running asks *whether to spend the next unit of budget on deeper calculation, new evidence or checking an existing candidate*. Each can improve task success, but they use different information. A concealed revision number needs an observation. A derivation with complete premises may benefit from more internal computation. A correct candidate in hand may need only a cheap check. A policy that always samples spends unnecessarily on the third case. A policy that always probes adds avoidable delay to the second.
+
+An initial qualification experiment isolates the hidden-observation case. Thirteen pairs of historical runs agree on greedy output. Ten pairs disagree on bitwise logit equality. A decision based on the common inputs can be right on at most 16 of the 26 records. One unequal pair of words certifies each of the ten failures. Changing the criterion to a maximum absolute error of 0.01 leaves the same ten failures, but none of those stored word pairs certifies one. This makes the application's acceptance criterion an input to the choice of what the producer measures and retains. [[file:../../dev/evidence/qualification-evidence.org][Paired qualification experiment, native model scores and the cost of reading evidence]]
+
+Suppose a user asks why a parser slowed down after an update and requests a fix they can apply. Three systems could take that request. In a model-led system the model reads existing evidence, deepens or branches as needed, sends an edit to the editor, then runs acceptance checks. In an experiment-led system the policy first separates input effects, revision changes and machine noise. It calls the model for a minimal repair after distinguishing causes, or returns the unresolved alternatives when the budget expires. In a checker-led system the failing input, performance constraint and permitted edit regions define the search. It tries mechanical and model-generated changes and returns one that passes the declared checks. A useful patch may leave the cause unexplained. A correct attribution may arrive without a patch. Score causal attribution, patch correctness and performance recovery on the real workload separately. All three systems can share a conventional inference backend, allowing a later experiment to isolate Graph KV's marginal effect.
+
+Build three paired task families from the same revision histories. Give the first family complete premises and a derivable property. In the second, hide the actual performance outcome until an authorized control run reveals it. In the third, provide candidate changes and a fixed checker. Include cases favoring simple algorithms, unknown outcomes and varied tool prices. Hold out tasks and repositories to prevent revision or answer leakage. Compare fixed policies, an application-side selector with the same signals, and a joint policy with access to device queues and work already paid for. Fix budget curves, probe permissions, visibility and acceptance criteria in advance. Report correct completions, false commits, abstentions, end-to-end latency and resource use by task. Use paired differences. Since tool experiments can overlap with device work, account for wall-clock savings on the measured critical path.
+
+The experiment can also establish ownership. Marlin or the application owns intent, domain priors, tool permissions and acceptance criteria. The gateway owns provider and shared-budget policy. Kontinuum already has Scheme continuations, fan-out execution, Actor ownership, POO model interfaces and ASCENT scheduling relations. An initial split lets the engine report available actions, costs and completions while the application chooses the next step. Extending the engine's decision authority needs evidence that finer model suspension points or engine-only queue information improve the task outcome. POPO's independent implementation and interface remain unidentified, so this study attributes no measured capability to it. [[file:competitive-leverage-audit.org][Current architectural boundaries]] · [[file:../../compiler/ascent-scheduler/interface.ss][ASCENT and POO interface]] · [[file:../../runtime/concurrency/control.ss][Continuations]] · [[file:../../server/actor-executor.ss][fan-out executor]]
+
+Two further comparisons can proceed independently. With a common editing interface, compare autoregressive generation and multi-region refinement to separate delivery-format gains from model gains. With one speech model and one interruption trace, vary only playback acknowledgment and preemption to see whether the model itself needs to change. Evaluate multi-device deployment separately over failure rates and bandwidth. Each experiment has its own completion criterion. Tokens per second alone cannot rank these choices.

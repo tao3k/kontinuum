@@ -1,0 +1,524 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: Runtime.Config
+;;; Feature:   DynamicConfigCliBridge
+;;;
+;;; Unified `kontinuum` CLI & Server Bridge for `Runtime.config`:
+;;; connects `serve --config-dir <DIR>` and `config sync|show|check` to
+;;; `Runtime.config`'s declarative `<DIR>/interface.ss` loader with lock-free
+;;; `:std/sync/atomic` hot-path caches for both `serving` and `models` domains.
+;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
+
+(import :std/encoding/json
+        (only-in :std/misc/ports read-file-string)
+        :std/sync/atomic
+        :tao3k/kontinuum/profiles/config/objects
+        "dynamic-config.ss")
+
+(export
+  *active-serve-dynamic-config*
+  bootstrap-serve-dynamic-config!
+  refresh-serve-dynamic-config-cache!
+  poll-serve-dynamic-config!
+  poll-serve-dynamic-config-throttled!
+  set-serve-dynamic-config-poll-stride!
+  active-serve-config-snapshot
+  active-serve-dynamic-config-runtime
+  active-serve-preset-id
+  set-active-serve-preset-id!
+  active-serve-config-proto
+  active-serve-config-desc
+  active-serve-models-desc
+  active-serve-grammars-desc
+  active-grammar-max-lr-states
+  active-grammar-max-productions
+  active-grammar-max-compile-ms
+  active-grammar-min-seen-for-auto-synthesis
+  active-grammar-cached-lr-step-max-us
+  active-grammar-meta-synthesis-enabled?
+  active-serve-default-model-id
+  active-serve-model-profile-ids
+  active-serve-default-max-tokens
+  active-serve-enable-thinking?
+  active-serve-thinking-mode
+  active-serve-think-min-budget
+  active-serve-think-stable-convergence-k
+  active-serve-thinking-max-tokens
+  active-serve-answer-max-tokens
+  active-serve-fact-projection-mode
+  active-serve-rewind-role-boundary?
+  active-serve-gdn-snapshot-slots
+  run-kontinuum-config-subcommand!)
+
+;; Immutable tear-free single-snapshot bundle published via one acquire/release atomic box.
+(defstruct serve-config-snapshot (rt gen proto desc) final: #t)
+
+;; Retained box reference for downstream `(unbox *active-serve-dynamic-config*)` callers.
+(def *active-serve-dynamic-config* (box #f))
+
+;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
+(def *active-serving-snapshot-ab*  (make-atomic-box #f))
+(def *active-models-snapshot-ab*   (make-atomic-box #f))
+(def *active-grammars-snapshot-ab* (make-atomic-box #f))
+(def *active-serve-preset-ab*      (make-atomic-box #f))
+(def *serve-config-ticks-af*      (make-atomic-fxbox 0))
+(def *serve-config-stride-af*     (make-atomic-fxbox 64))
+
+(def (active-serve-dynamic-config-runtime)
+  (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+    (or (and snap (serve-config-snapshot-rt snap))
+        (unbox *active-serve-dynamic-config*))))
+
+(def (active-serve-preset-id)
+  (atomic-box-ref *active-serve-preset-ab* (memory-order acquire)))
+
+(def (set-active-serve-preset-id! preset-id)
+  (atomic-box-set! *active-serve-preset-ab*
+                   (and (string? preset-id) (fx> (string-length preset-id) 0) preset-id)
+                   (memory-order release))
+  #t)
+
+(def (%refresh-serve-hot-caches! rt)
+  (if rt
+    (let ((dids (dynamic-config-domain-ids rt)))
+      (when (memq 'serving dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'serving))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-serving-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'models dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'models))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-models-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'grammars dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'grammars))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-grammars-snapshot-ab* bundle (memory-order release))))
+      #t)
+    (begin
+      (atomic-box-set! *active-serving-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-models-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
+      #f)))
+
+(def (refresh-serve-dynamic-config-cache! (rt-override #f))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (rt   (or rt-override
+                   (and snap (serve-config-snapshot-rt snap))
+                   (unbox *active-serve-dynamic-config*))))
+    (when rt
+      (set-box! *active-serve-dynamic-config* rt)
+      (%refresh-serve-hot-caches! rt))
+    #t))
+
+(def (set-serve-dynamic-config-poll-stride! stride)
+  (atomic-fxbox-set! *serve-config-stride-af*
+                     (if (and (fixnum? stride) (fx> stride 0)) stride 1)
+                     (memory-order release))
+  (atomic-fxbox-set! *serve-config-ticks-af* 0 (memory-order release))
+  #t)
+
+(def (bootstrap-serve-dynamic-config! config-dir
+                                      (iface DefaultConfigInterface.)
+                                      preset: (preset-id #f))
+  (let ((has-dir?    (and (string? config-dir) (fx> (string-length config-dir) 0)))
+        (has-preset? (and (string? preset-id)  (fx> (string-length preset-id) 0))))
+    (if (or has-dir? has-preset?)
+      (let ((rt (make-dynamic-config-runtime iface config-dir: (and has-dir? config-dir)))
+            (n  0))
+        (when has-preset?
+          (let-values (((ok? res) (dynamic-config-apply-preset! rt preset-id)))
+            (unless ok?
+              (error "Runtime.config: failed to apply startup workload preset"
+                     preset-id (hash-get res "error")))
+            (set-active-serve-preset-id! preset-id)
+            (set! n (fx+ n 1))))
+        (when has-dir?
+          (dynamic-config-sync-dir! rt config-dir)
+          (set! n (fx+ n (dynamic-config-load-dir! rt config-dir)))
+          (dynamic-config-watch-dir! rt config-dir))
+        (set-box! *active-serve-dynamic-config* rt)
+        (%refresh-serve-hot-caches! rt)
+        (values rt n))
+      (values #f 0))))
+
+(def (%serve-snapshot-stale? rt)
+  (let ((dids (dynamic-config-domain-ids rt)))
+    (or (and (memq 'serving dids)
+             (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'serving)
+                              (serve-config-snapshot-gen snap))))))
+        (and (memq 'models dids)
+             (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'models)
+                              (serve-config-snapshot-gen snap)))))))))
+
+(def (poll-serve-dynamic-config!)
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (rt   (or (unbox *active-serve-dynamic-config*)
+                   (and snap (serve-config-snapshot-rt snap)))))
+    (if rt
+      (let ((n (dynamic-config-poll-watched! rt)))
+        (when (or (fx> n 0) (%serve-snapshot-stale? rt))
+          (%refresh-serve-hot-caches! rt))
+        n)
+      0)))
+
+(def (poll-serve-dynamic-config-throttled!)
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (rt   (or (unbox *active-serve-dynamic-config*)
+                   (and snap (serve-config-snapshot-rt snap)))))
+    (if (not rt)
+      0
+      (let* ((ticks  (fx+ (atomic-fxbox-fetch-add! *serve-config-ticks-af* 1 (memory-order acquire-release)) 1))
+             (stride (atomic-fxbox-ref *serve-config-stride-af* (memory-order acquire))))
+        (if (fx< ticks stride)
+          0
+          (begin
+            (atomic-fxbox-set! *serve-config-ticks-af* 0 (memory-order release))
+            (let ((n (dynamic-config-poll-watched! rt)))
+              (when (or (fx> n 0) (%serve-snapshot-stale? rt))
+                (%refresh-serve-hot-caches! rt))
+              n)))))))
+
+;; Tear-free O(1) snapshot reader returning `(values gen proto desc)`.
+(def (active-serve-config-snapshot (domain-id 'serving))
+  (cond
+   ((eq? domain-id 'serving)
+    (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
+   ((eq? domain-id 'models)
+    (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
+   (else
+    (let ((rt (unbox *active-serve-dynamic-config*)))
+      (if rt
+        (let ((s (dynamic-config-active-snapshot rt domain-id)))
+          (values (vector-ref s 0) (vector-ref s 1) (vector-ref s 2)))
+        (values -1 #f #f))))))
+
+;; Lock-free O(1) read of the active immutable POO prototype / lowered struct.
+(def (active-serve-config-proto (domain-id 'serving))
+  (cond
+   ((eq? domain-id 'serving)
+    (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
+   ((eq? domain-id 'models)
+    (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
+   ((eq? domain-id 'grammars)
+    (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
+   (else
+    (let ((rt (unbox *active-serve-dynamic-config*)))
+      (and rt (dynamic-config-active-proto rt domain-id))))))
+
+(def (active-serve-config-desc (domain-id 'serving))
+  (cond
+   ((eq? domain-id 'serving)
+    (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
+   ((eq? domain-id 'models)
+    (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
+   ((eq? domain-id 'grammars)
+    (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
+   (else
+    (let ((rt (unbox *active-serve-dynamic-config*)))
+      (and rt (dynamic-config-active-desc rt domain-id))))))
+
+(def (active-serve-models-desc)
+  (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-grammars-desc)
+  (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-grammar-max-lr-states (fallback 4096))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-lr-states d)
+      fallback)))
+
+(def (active-grammar-max-productions (fallback 1024))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-productions d)
+      fallback)))
+
+(def (active-grammar-max-compile-ms (fallback 50))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-compile-ms d)
+      fallback)))
+
+(def (active-grammar-min-seen-for-auto-synthesis (fallback 2))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-min-seen-for-auto-synthesis d)
+      fallback)))
+
+(def (active-grammar-cached-lr-step-max-us (fallback 50))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-cached-lr-step-max-us d)
+      fallback)))
+
+(def (active-grammar-meta-synthesis-enabled? (fallback #t))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-allow-meta-grammar-synthesis d)
+      fallback)))
+
+(def (active-serve-default-model-id (fallback "qwen4-35b-a3b-moe"))
+  (let* ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (model-catalog-desc? d)
+      (model-catalog-desc-default-model-id d)
+      fallback)))
+
+(def (active-serve-model-profile-ids (fallback '(qwen4-35b-a3b-moe)))
+  (let* ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (model-catalog-desc? d)
+      (model-catalog-desc-active-profile-ids d)
+      fallback)))
+
+(def (active-serve-default-max-tokens (fallback 32))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-max-gen-tokens d)
+      fallback)))
+
+(def (active-serve-enable-thinking? (fallback #t))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-enable-thinking d)
+      fallback)))
+
+(def (active-serve-thinking-mode (fallback 'exact-lossless))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-thinking-mode d)
+      fallback)))
+
+(def (active-serve-think-min-budget (fallback 32))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-think-min-budget d)
+      fallback)))
+
+(def (active-serve-think-stable-convergence-k (fallback 3))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-think-stable-convergence-k d)
+      fallback)))
+
+(def (active-serve-thinking-max-tokens (fallback 256))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-thinking-max-tokens d)
+      fallback)))
+
+(def (active-serve-answer-max-tokens (fallback 128))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-answer-max-tokens d)
+      fallback)))
+
+(def (active-serve-fact-projection-mode (fallback 'dfa-constrained))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-fact-projection-mode d)
+      fallback)))
+
+(def (active-serve-rewind-role-boundary? (fallback #t))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-rewind-role-boundary d)
+      fallback)))
+
+(def (active-serve-gdn-snapshot-slots (fallback 4))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-gdn-snapshot-slots d)
+      fallback)))
+
+(def (%parse-config-dir-arg args)
+  (let lp ((xs args) (dir #f) (dom #f) (patch-json #f) (patch-file #f) (preset #f))
+    (cond
+     ((null? xs) (values dir dom patch-json patch-file preset))
+     ((and (or (string=? (car xs) "--config-dir") (string=? (car xs) "-c"))
+           (pair? (cdr xs)))
+      (lp (cddr xs) (cadr xs) dom patch-json patch-file preset))
+     ((and (string=? (car xs) "--domain") (pair? (cdr xs)))
+      (lp (cddr xs) dir (string->symbol (cadr xs)) patch-json patch-file preset))
+     ((and (string=? (car xs) "--patch-json") (pair? (cdr xs)))
+      (lp (cddr xs) dir dom (cadr xs) patch-file preset))
+     ((and (string=? (car xs) "--patch-file") (pair? (cdr xs)))
+      (lp (cddr xs) dir dom patch-json (cadr xs) preset))
+     ((and (string=? (car xs) "--preset") (pair? (cdr xs)))
+      (lp (cddr xs) dir dom patch-json patch-file (cadr xs)))
+     ((not dir)
+      (lp (cdr xs) (car xs) dom patch-json patch-file preset))
+     (else
+      (lp (cdr xs) dir dom patch-json patch-file preset)))))
+
+(def (run-kontinuum-config-subcommand! args (iface DefaultConfigInterface.))
+  (if (or (null? args)
+          (string=? (car args) "help")
+          (string=? (car args) "--help")
+          (string=? (car args) "-h"))
+    (begin
+      (displayln "Usage:")
+      (displayln "  kontinuum config sync        --config-dir <DIR>")
+      (displayln "  kontinuum config show        --config-dir <DIR> [--domain <id>]")
+      (displayln "  kontinuum config check       --config-dir <DIR>")
+      (displayln "  kontinuum config domains     --config-dir <DIR>")
+      (displayln "  kontinuum config doctor      --config-dir <DIR>")
+      (displayln "  kontinuum config export      --config-dir <DIR>")
+      (displayln "  kontinuum config presets     --config-dir <DIR>")
+      (displayln "  kontinuum config plan-preset --config-dir <DIR> --preset <id>")
+      (displayln "  kontinuum config schema      --config-dir <DIR> [--domain <id>]")
+      (displayln "  kontinuum config explain     --config-dir <DIR> [--domain <id>]")
+      (displayln "  kontinuum config history     --config-dir <DIR> [--domain <id>]")
+      (displayln "  kontinuum config plan        --config-dir <DIR> [--domain <id>] (--patch-json <JSON> | --patch-file <FILE>)")
+      0)
+    (let ((action (car args)))
+      (let-values (((dir dom patch-json patch-file preset) (%parse-config-dir-arg (cdr args))))
+        (if (not (and (string? dir) (fx> (string-length dir) 0)))
+          (begin
+            (displayln "ERROR: missing --config-dir <DIR>")
+            2)
+          (let ((rt (make-dynamic-config-runtime iface config-dir: dir)))
+            (cond
+             ((string=? action "sync")
+              (dynamic-config-sync-dir! rt dir)
+              (displayln "CONFIG_SYNC_OK dir=" dir " domains=" (dynamic-config-domain-ids rt))
+              0)
+             ((string=? action "show")
+              (dynamic-config-load-dir! rt dir)
+              (let ((dids (if dom (list dom) (dynamic-config-domain-ids rt))))
+                (for-each
+                  (lambda (d)
+                    (displayln "[" d "] " (dynamic-config-export-json-string rt d)))
+                  dids))
+              0)
+             ((string=? action "domains")
+              (dynamic-config-load-dir! rt dir)
+              (displayln (json->string (dynamic-config-domains-manifest-hash rt)))
+              0)
+             ((string=? action "doctor")
+              (dynamic-config-load-dir! rt dir)
+              (let* ((res (dynamic-config-doctor-hash rt))
+                     (ok? (hash-get res "ok")))
+                (displayln (json->string res))
+                (if ok? 0 2)))
+             ((string=? action "export")
+              (dynamic-config-load-dir! rt dir)
+              (displayln (json->string (dynamic-config-bundle-export-hash rt)))
+              0)
+             ((string=? action "presets")
+              (displayln (json->string (dynamic-config-presets-catalog-hash)))
+              0)
+             ((string=? action "plan-preset")
+              (dynamic-config-load-dir! rt dir)
+              (if (not (and (string? preset) (fx> (string-length preset) 0)))
+                (begin
+                  (displayln "ERROR: plan-preset requires --preset <id>")
+                  2)
+                (let* ((res (dynamic-config-plan-preset-hash rt preset))
+                       (ok? (hash-get res "ok")))
+                  (displayln (json->string res))
+                  (if ok? 0 2))))
+             ((string=? action "schema")
+              (dynamic-config-load-dir! rt dir)
+              (let ((dids (if dom (list dom) (dynamic-config-domain-ids rt))))
+                (for-each
+                  (lambda (d)
+                    (displayln "[" d "] " (json->string (dynamic-config-domain-schema-hash rt d))))
+                  dids))
+              0)
+             ((string=? action "explain")
+              (dynamic-config-load-dir! rt dir)
+              (let ((dids (if dom (list dom) (dynamic-config-domain-ids rt))))
+                (for-each
+                  (lambda (d)
+                    (displayln "[" d "] " (json->string (dynamic-config-explain-domain-hash rt d))))
+                  dids))
+              0)
+             ((string=? action "history")
+              (dynamic-config-load-dir! rt dir)
+              (let ((dids (if dom (list dom) (dynamic-config-domain-ids rt))))
+                (for-each
+                  (lambda (d)
+                    (displayln "[" d "] " (json->string (dynamic-config-history-hash rt d))))
+                  dids))
+              0)
+             ((string=? action "plan")
+              (dynamic-config-load-dir! rt dir)
+              (let ((payload (cond
+                              ((string? patch-json) patch-json)
+                              ((and (string? patch-file) (file-exists? patch-file))
+                               (read-file-string patch-file))
+                              (else #f))))
+                (if (not payload)
+                  (begin
+                    (displayln "ERROR: plan requires --patch-json <JSON> or --patch-file <FILE>")
+                    2)
+                  (let* ((res (if dom
+                                (dynamic-config-plan-json-hash rt dom payload)
+                                (dynamic-config-plan-bundle-hash rt payload)))
+                         (ok? (hash-get res "ok")))
+                    (displayln (json->string res))
+                    (if ok? 0 2)))))
+             ((string=? action "check")
+              (with-catch
+                (lambda (e)
+                  (displayln "CONFIG_CHECK_FAIL: "
+                             (call-with-output-string (lambda (p) (display-exception e p))))
+                  2)
+                (lambda ()
+                  (let* ((entries (dynamic-config-parse-dir-interface dir))
+                         (loaded  (dynamic-config-load-dir! rt dir)))
+                    (displayln "CONFIG_CHECK_OK dir=" dir
+                               " declared_domains=" (length entries)
+                               " loaded_leaves=" loaded)
+                    0))))
+             (else
+              (displayln "ERROR: unknown config action: " action)
+              2))))))))

@@ -1,0 +1,57 @@
+#+TITLE: ADR-0175: Wave-4 Complete Zero-Legacy FFI Excision (-53 FFI: 771 -> 718): Native Scheme Radix Prefix-Cache, Epoch Continuation Ring, Single-Flight/Merkle-KV Transport, IDWR Control-Plane & Platform Catalog
+#+SDD_SCHEMA: kontinuum.adr.v1
+
+* ADR-0175: Complete Zero-Legacy Wave-4 FFI Excision (-53 FFI -> 718)
+:PROPERTIES:
+:ID: kont-adr-0175
+:SDD_PARENT: kont-adr-0174
+:STATUS: Accepted
+:DATE: 2026-12-08
+:END:
+
+** Context
+
+Following =ADR-0174= (pushed as =1ef78f9f=, renumbered from duplicate =ADR-0167= after
+upstream =ADR-0167..0172=) and sibling =REQ-IDWR-114= (=939e864d=), the repository
+retained =771= exact =c-kont-*= FFI bindings across 17 =csrc/ffi-*.ss= modules. Five
+major pure control-plane and static-catalog subsystems still crossed the C FFI boundary:
+the linear-scan C Radix prefix-cache (=csrc/core/scheduler.c=, 8 FFI), the epoch-pinned
+continuation command ring (=csrc/core/arena.c=, 7 FFI), the Merkle-KV SHA-256 chain /
+composite single-flight key / pluggable transport selector (=csrc/core/merkle_kv_chain.c=,
+=csrc/core/single_flight_and_transport.c=, 6 FFI), 14 IDWR control-plane routing /
+option-tree / early-exit / prefetch / 5-lane governor bindings (=csrc/ffi-shm.ss= +
+=csrc/core/idwr_router.c=), and 18 static host/backend catalog, format/backend parser,
+DAG digest, KV/MLA slot geometry, host page-size, and microbench bindings.
+
+In addition, all Scheme-native modules adopt clean domain names with zero redundant
+=pure-= filename or namespace prefixes, reflecting that Gerbil-Scheme is the primary
+native architecture rather than an exception.
+
+** Decision
+
+Execute a **complete, zero-legacy** Wave-4 excision (**-53 FFI: 771 -> 718**,
+cumulative **-301 FFI** from =1019=, with =0= duplicates, =0= new FFI, =0= legacy shims,
+and =0= =pure-= prefixed filenames):
+
+1. **Physically Delete 8 Legacy C/H/CBMC Files (Zero Legacy — Zero C Scheduler & Zero C Router)**:
+   - =csrc/core/scheduler.c= (=397L=) + =dev/proofs/cbmc/radix-ttl-lru-c11/harness.c= + =dev/proofs/cbmc/plas-scheduler-c11/harness.c= (-8 FFI -> =runtime/emmu-kv/radix-prefix-cache.ss=, upgrading lookup/insert/pin/release from C's O(N) linear scan to O(1) native =make-hash-table= while preserving exact slab refcounts)
+   - =csrc/core/idwr_router.c= (=700L=) + 418L dead benchmarks excised from =csrc/backends/metal/metal_idwr.m= (-14 FFI + 14 static C shims -> =runtime/emmu-kv/idwr-router-ops.ss=)
+   - =csrc/core/single_flight_and_transport.c= (=115L=), =csrc/include/kont_single_flight.h= (=219L=), =csrc/core/merkle_kv_chain.c= (=47L=), + =dev/proofs/cbmc/single-flight-and-transport-abi-c11/harness.c= (-6 FFI -> =runtime/emmu-kv/transport-single-flight.ss= using Gerbil =:std/crypto/digest=, =:std/crypto/hmac=, =:std/vector/u8vector=)
+2. **Excise Dead Control-Plane C Implementations & Shims**:
+   - Delete all 7 =kont_ring_*= functions & =kont_arena_bench_cow_ops= from =csrc/core/arena.c= (-8 FFI -> =runtime/emmu-kv/epoch-continuation-ring.ss= & =runtime/emmu-kv/radix-prefix-cache.ss=).
+   - Delete =kont_bitset_bench_152k= from =csrc/core/arena_bitset.c= (-1 FFI).
+   - Replace 16 static platform/backend/format/DAG-digest/KV-MLA-slot/OS-page-bytes FFI across =csrc/ffi-platform.ss= (-8), =csrc/ffi-engine.ss= (-7), and =csrc/ffi-emmu.ss= (-1) with =runtime/emmu-kv/platform-catalog.ss= using Gambit =cond-expand= and =(system-type)=.
+3. **Permanent Boundary Lock & ADR ID Hygiene**:
+   - Register all 5 newly deleted C/H files (=csrc/core/scheduler.c=, =csrc/core/idwr_router.c=, =csrc/core/single_flight_and_transport.c=, =csrc/include/kont_single_flight.h=, =csrc/core/merkle_kv_chain.c=) in =dev/check-actuator-boundary.ss= and =runtime/emmu-kv/actuator-boundary.json=.
+   - Renumber Wave-3 ADR from duplicate =adr-0167= to unique =adr-0174= (=kont-adr-0174=).
+
+** Verification
+
+- **Gate 1 (Formal)**:
+  - Lean 4: =dev/proofs/lean/RadixRingIdwrTransportFfiExcisionSafety.lean=
+    (standalone zero-import, 24/24 theorems, =-DwarningAsError=true=, =0 sorry=, =0= ASCII digits in code).
+  - Strict SysML v2 (56th session package):
+    =dev/sysml/compiler/structural-context/radix-ring-idwr-transport-ffi-protocols.sysml=
+    (=KontinuumZeroLegacyRadixRingIdwrTransportFfiProtocols::Audit() = true=, =0= errors).
+- **Gate 2 (Real Apple M2 Pro)**:
+  - Clean =libkontinuum_substrate.dylib= relink without the 3 deleted =.c= files (=nm -gU= zero excised symbols, =otool -L= zero crypto/SSL) + Actor-Fanout =just build-serve= + =dev/check-actuator-boundary.ss= + comprehensive =--no-cache= Actor-Fanout & official =:clan/poo/testing/property= PBT suites + live M2 Pro microbenchmarks.

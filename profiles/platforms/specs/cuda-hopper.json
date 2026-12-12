@@ -1,0 +1,27 @@
+{
+  "profile-id": "cuda-sm90",
+  "extends": "cuda-ada",
+  "silicon-target": "cuda-sm90",
+  "hardware": {
+    "id": "cuda-sm90-h100-80gb",
+    "silicon-target": "cuda-sm90",
+    "ram-mib": 81920,
+    "ssm-pool-mib": 16384,
+    "ssm-ring-max-mib": 2048,
+    "tier-disk-mib": 65536,
+    "host-workers": 16
+  },
+  "dispatch-rules": [
+    { "op": "linear",       "dtype": "q2t",    "regime": "fast",  "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": false, "kernel-slot-id": 201, "kernel-name": "cuda_sm90_q2t_gemm_bm8" },
+    { "op": "linear",       "dtype": "q2t",    "regime": "audit", "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 202, "kernel-name": "cuda_sm90_q2t_gemm_bm8_0ulp" },
+    { "op": "fused-swiglu", "dtype": "q2t",    "regime": "fast",  "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": false, "kernel-slot-id": 203, "kernel-name": "cuda_sm90_q2t_swiglu_bm8" },
+    { "op": "fused-swiglu", "dtype": "q2t",    "regime": "audit", "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 204, "kernel-name": "cuda_sm90_q2t_swiglu_bm8_0ulp" },
+    { "op": "linear",       "dtype": "ptq1_0", "regime": "any",   "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 206, "kernel-name": "cuda_sm90_ptq1_alg_0ulp" },
+    { "op": "linear",       "dtype": "any",    "regime": "fast",  "min-b": 4, "max-b": 65536, "min-n": 256, "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": false, "kernel-slot-id": 205, "kernel-name": "cuda_sm90_ext_cublaslt_fp8" },
+    { "op": "flash-gqa",    "dtype": "any",    "regime": "fast",  "min-b": 4, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 24576, "audit-zero-ulp-ok": false, "kernel-slot-id": 207, "kernel-name": "cuda_sm90_ext_flashinfer_fa3" },
+    { "op": "flash-gqa",    "dtype": "any",    "regime": "any",   "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 24576, "audit-zero-ulp-ok": true,  "kernel-slot-id": 208, "kernel-name": "cuda_sm90_flash_gqa_split8_0ulp" },
+    { "op": "lineage-gqa",  "dtype": "any",    "regime": "any",   "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 24576, "audit-zero-ulp-ok": true,  "kernel-slot-id": 209, "kernel-name": "cuda_sm90_lineage_gqa_cow_0ulp" },
+    { "op": "deltanet-ssm", "dtype": "any",    "regime": "fast",  "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 24576, "audit-zero-ulp-ok": false, "kernel-slot-id": 211, "kernel-name": "cuda_sm90_ssm_gdn_f16_fast" },
+    { "op": "deltanet-ssm", "dtype": "any",    "regime": "audit", "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 24576, "audit-zero-ulp-ok": true,  "kernel-slot-id": 212, "kernel-name": "cuda_sm90_ssm_gdn_f32_0ulp" }
+  ]
+}

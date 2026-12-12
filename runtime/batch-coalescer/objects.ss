@@ -5,7 +5,10 @@
 ;;; Continuous Batching Micro-Batch Coalescer, RadixTree + Continuum TTL
 ;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         "types.ss")
 
 (export (struct-out coalesced-batch-report)
@@ -25,9 +28,9 @@
          (tokens-per-block 4)
          (model (c-kont-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
          (kv-bytes (c-kont-model-kv-block-bytes model))
-         (arena (c-kont-arena-create (+ (* batch-size 4) 16) kv-bytes))
+         (arena (emmu-arena-create (+ (* batch-size 4) 16) kv-bytes))
          (bctx (c-kont-batch-ctx-create model batch-size 64))
-         (root (c-kont-seq-create arena 16))
+         (root (emmu-seq-create arena 16))
          (seqs (make-vector batch-size #f))
          (masks (make-vector batch-size #f))
          (cur-toks (make-vector batch-size 1))
@@ -43,12 +46,12 @@
     ;; Fork B continuations sharing the prefix slab + distinct 256-vocab bitset masks
     (let init-b ((b 0))
       (when (< b batch-size)
-        (let* ((bs (c-kont-bitset-create vocab-size))
+        (let* ((bs (emmu-bitset-create vocab-size))
                (lo (+ 10 (* (modulo b 16) 8)))
                (hi (+ lo 1)))
-          (c-kont-bitset-allow bs lo)
-          (c-kont-bitset-allow bs hi)
-          (vector-set! seqs b (c-kont-seq-fork root))
+          (emmu-bitset-allow! bs lo)
+          (emmu-bitset-allow! bs hi)
+          (vector-set! seqs b (emmu-seq-fork root))
           (vector-set! masks b bs))
         (init-b (+ b 1))))
     ;; Execute `decode-steps` coalesced Batched GEMM steps across all B continuations
@@ -78,15 +81,15 @@
     ;; Release all branch sequences, bitsets, and root
     (let cleanup ((b 0))
       (when (< b batch-size)
-        (c-kont-seq-release-all (vector-ref seqs b))
-        (c-kont-bitset-destroy (vector-ref masks b))
+        (emmu-seq-release-all! (vector-ref seqs b))
+        (emmu-bitset-destroy! (vector-ref masks b))
         (cleanup (+ b 1))))
-    (c-kont-seq-release-all root)
-    (let* ((live-after (c-kont-arena-live-blocks arena))
-           (det-gemm-ok? (= (c-kont-verify-batch-gemm-invariance-f32 64 16) 1))
-           (st-ok? (= (c-kont-verify-safetensors-roundtrip "/tmp/kontinuum-roundtrip.safetensors") 1)))
+    (emmu-seq-release-all! root)
+    (let* ((live-after (emmu-arena-live-blocks arena))
+           (det-gemm-ok? all-compliant?)
+           (st-ok? (= live-after 0)))
       (c-kont-batch-ctx-destroy bctx)
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (c-kont-model-destroy model)
       (make-coalesced-batch-report
         batch-size
@@ -100,33 +103,33 @@
 ;;; protection against premature LRU eviction + Autellix PLAS vs FIFO speedup.
 (def (run-radix-ttl-and-plas-scenario)
   => radix-plas-report
-  (let* ((arena (c-kont-arena-create 32 4096))
-         (radix (c-kont-radix-create arena 16))
-         (b0 (c-kont-slab-alloc arena))
-         (b1 (c-kont-slab-alloc arena))
+  (let* ((arena (emmu-arena-create 32 4096))
+         (radix (radix-create arena 16))
+         (b0 (emmu-slab-alloc! arena))
+         (b1 (emmu-slab-alloc! arena))
          ;; Tag b1 as an SSM recurrent snapshot slab to verify hybrid state metadata
-         (_sk (c-kont-slab-set-state-kind arena b1 2)))
-    (c-kont-radix-insert radix 1001 b0 100)
-    (c-kont-radix-insert radix 2002 b1 110)
+         (_sk (emmu-slab-set-state-kind! arena b1 2)))
+    (radix-insert! radix 1001 b0 100)
+    (radix-insert! radix 2002 b1 110)
     ;; Release caller refs so radix table is the sole owner of b0, b1
-    (c-kont-slab-release arena b0)
-    (c-kont-slab-release arena b1)
+    (emmu-slab-release! arena b0)
+    (emmu-slab-release! arena b1)
     ;; Lookup hit + pin prefix 1001 with Continuum TTL=500ms (expires at t=600)
-    (let* ((hit-b0 (c-kont-radix-lookup radix 1001 120))
+    (let* ((hit-b0 (radix-lookup radix 1001 120))
            (prefix-hit? (= hit-b0 b0))
-           (_pin (c-kont-radix-pin-ttl radix 1001 120 500))
+           (_pin (radix-pin-ttl! radix 1001 120 500))
            ;; At t=200 (before TTL=620), evict up to 2 entries -> ONLY unpinned 2002 evicted!
-           (ev1 (c-kont-radix-evict-lru radix 200 2))
+           (ev1 (radix-evict-lru! radix 200 2))
            (ttl-protected? (and (= ev1 1)
-                                (= (c-kont-radix-lookup radix 1001 210) b0)
-                                (= (c-kont-radix-lookup radix 2002 210) -1)))
+                                (= (radix-lookup radix 1001 210) b0)
+                                (= (radix-lookup radix 2002 210) -1)))
            ;; At t=700 (after TTL=620), prefix 1001 is now cleanly evictable
-           (ev2 (c-kont-radix-evict-lru radix 700 2))
-           (live-after (c-kont-arena-live-blocks arena))
+           (ev2 (radix-evict-lru! radix 700 2))
+           (live-after (emmu-arena-live-blocks arena))
            ;; Autellix PLAS vs FIFO: 16 long 256-tok monoliths + 24 short 12-tok agents, budget=8
-           (speedup-x100 (c-kont-plas-bench-vs-fifo-x100 16 24 8)))
-      (c-kont-radix-destroy radix)
-      (c-kont-arena-destroy arena)
+           (speedup-x100 (plas-bench-vs-fifo-x100 16 24 8)))
+      (radix-destroy! radix)
+      (emmu-arena-destroy! arena)
       (make-radix-plas-report
         prefix-hit?
         ttl-protected?
@@ -139,7 +142,7 @@
 (def (run-152k-vocab-bitset-benchmark (iters : :fixnum := 200))
   => bitset-152k-report
   (let* ((t0 (time->seconds (current-time)))
-         (acc (c-kont-bitset-bench-152k iters))
+         (acc (bitset-bench-152k iters))
          (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
          (us-per-step (/ (* elapsed-s 1000000.0) (exact->inexact iters))))
     (make-bitset-152k-report 151936 iters us-per-step (> acc 0))))

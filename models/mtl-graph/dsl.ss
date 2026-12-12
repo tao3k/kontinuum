@@ -1,0 +1,800 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Declarative Gerbil Scheme Platform Model DSL & Architecture Registry
+;;; (`models/mtl-graph/dsl.ss`).
+;;;
+;;; Adding any new LLM architecture requires ONLY writing a Scheme Top-Level
+;;; Model Module (`models/<arch>/module.ss`) that calls `register-model-arch!`
+;;; with:
+;;;   - `build-graph!`: reads GGUF metadata, allocates buffers, binds tensors,
+;;;     and emits generic Metal ops ONCE at model load time;
+;;;   - `encode-turns`: turns structured `(role . content)` list into token IDs;
+;;;   - `eos-ids`: list of stop token IDs;
+;;;   - `clean-raw-piece`: optional byte-level cleanup (e.g. SentencePiece `<0xNN>`/U+2581).
+;;; Zero per-model C/ObjC code is needed!
+
+(import (only-in :clan/poo/object .call)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
+                 hex-decode-byte utf8-trailing-incomplete-bytes)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+                 c-kont-tok-load
+                 c-kont-tok-destroy
+                 c-kont-tok-encode-into-s32
+                 c-kont-tok-decode-piece-into-u8)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+                 active-graph-pipeline-profile)
+        :tao3k/kontinuum/runtime/decode/gguf-mmap-store
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+                 oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
+        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+                 plan-optimal-prefill-chunks)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/emmu-kv/shortlist)
+
+(export
+  ;; Constants matching `kont_mg_op_kind_t`
+  +mg-none-buf+
+  +mg-none-w+
+  +mg-op-embed+
+  +mg-op-rmsnorm+
+  +mg-op-rmsnorm-add+
+  +mg-op-merge-norm-scale+
+  +mg-op-linear+
+  +mg-op-glu-linear+
+  +mg-op-qkv-prep+
+  +mg-op-gqa-attn+
+  +mg-op-router-topk+
+  +mg-op-moe-gu+
+  +mg-op-moe-down-acc+
+  +mg-op-shexp-down-add+
+  +mg-op-hc-group-rmsnorm+
+  +mg-op-hc-down-inject+
+  +mg-op-hc-up-mix+
+  +mg-op-hc-post-inject+
+  +mg-op-ple-gate-conv+
+  +mg-op-gdn-conv-silu+
+  +mg-op-gdn-l2norm-qk+
+  +mg-op-gdn-recurrence+
+  +mg-op-lm-head-argmax+
+  +mg-op-residual-add+
+  +mg-op-broadcast-concat+
+  ;; Store metadata & tensor discovery helpers
+  mg-meta-str
+  mg-meta-u32
+  mg-meta-f32
+  mg-meta-u64-vec
+  mg-has-tensor?
+  mg-tensor-info
+  ;; Graph builder primitives
+  mg-alloc-scratch!
+  mg-alloc-state!
+  mg-alloc-kv!
+  mg-bind-w!
+  mg-bind-w-opt!
+  mg-bind-ple!
+  mg-emit!
+  mg-set-output!
+  mg-copy-buf!
+  mg-register-graph-mtp!
+  ;; Tokenizer & wire-turn helpers for Scheme model modules
+  mg-tok-encode-list
+  mg-parse-turns-wire
+  mg-clean-spm-bytes
+  ;; Architecture Registry & Session Lifecycle
+  register-model-arch!
+  registered-model-arches
+  open-model-session
+  model-session-close!
+  model-session-reset!
+  model-session-vocab-size
+  model-session-op-count
+  model-session-arch
+  model-session-graph
+  model-session-eos-ids
+  model-session-mtp-draft-fn
+  model-session-mtp-advance!
+  model-session-ranked-shortlist-core
+  model-session-next-input-tok
+  model-session-last-prompt-ids
+  model-session-decode-token->utf8!
+  model-session-decode-tokens->string
+  model-session-hidden-size
+  model-session-read-hidden-f32!
+  model-session-encode-text
+  model-session-encode-chat-tokens
+  model-session-forward-hidden!
+  model-session-copy-hidden-to-buf!
+  model-session-blit-hidden-to-buf-async!
+  current-enable-thinking?
+  model-session-begin-chat!
+  model-session-begin-chat-ex!
+  model-session-begin-chat-with-encoded-tokens!
+  model-session-begin-chat-with-prefix!
+  model-session-begin-chat-with-encoded-prefix!
+  model-session-continue-encoded-from-lcp!
+  model-session-ephemeral-tail-len
+  model-session-turn-boundary-tokens
+  model-session-continue-encoded-with-anchor!
+  model-session-prefill-delta!
+  model-session-inject-tokens!
+  model-session-attach-gdn-pool!
+  model-session-gdn-pool
+  model-session-snapshot-slot!
+  model-session-rewind-slot-with-role-update!
+  model-session-next-piece!)
+
+(def current-enable-thinking? (make-parameter #t))
+(def +session-gdn-pools+ (make-hash-table-eq))
+
+(def (mg-meta-str store key (default-val ""))
+  (gguf-mmap-store-meta-str store key default-val))
+
+(def (mg-meta-u32 store key default-val)
+  (gguf-mmap-store-meta-u32 store key default-val))
+
+(def (mg-meta-f32 store key default-val)
+  (gguf-mmap-store-meta-f32 store key default-val))
+
+(def (mg-meta-u64-vec store key (max-n 64))
+  (gguf-mmap-store-meta-u64-vec store key max-n))
+
+(def (mg-has-tensor? store name)
+  (gguf-mmap-store-has-tensor? store name))
+
+(def (mg-tensor-info store name)
+  ;; Returns #(ggml_type ne0 ne1 ne2 n_elems) or #f.
+  (gguf-mmap-store-tensor-info store name))
+
+(def (mg-alloc-scratch! g n-bytes) (gpu-prog-alloc-buf! g n-bytes 0))
+(def (mg-alloc-state! g n-bytes)   (gpu-prog-alloc-buf! g n-bytes 1))
+(def (mg-alloc-kv! g n-bytes)      (gpu-prog-alloc-buf! g n-bytes 2))
+
+(def (mg-bind-w! g name)
+  (let ((id (gpu-prog-bind-weight! g name)))
+    (when (< id 0) (error "mg-bind-w!: missing GGUF tensor" name))
+    id))
+
+(def (mg-bind-w-opt! g name) (gpu-prog-bind-weight! g name))
+
+(def (mg-bind-ple! g name target-buf n-heads head-dim eos-id params-u64)
+  (gpu-prog-bind-ple! g name target-buf n-heads head-dim eos-id params-u64))
+
+(def (mg-emit! g op-kind bufs weights (u-params '()) (f-params '()))
+  (let ((rc (gpu-prog-append-op! g op-kind bufs weights u-params f-params)))
+    (unless (= rc 0) (error "mg-emit! failed" op-kind rc))
+    rc))
+
+(def (mg-set-output! g logits-buf out-tok-buf out-val-buf vocab-size)
+  (gpu-prog-set-output! g logits-buf out-tok-buf out-val-buf vocab-size))
+
+;; -------------------------------------------------------------------------
+;; Tokenizer & Wire Format Utilities (100% Scheme-owned)
+;; -------------------------------------------------------------------------
+;; Pure-Scheme streaming UTF-8 multi-byte prefix buffer flush.
+(def (%mg-utf8-flush! (pend : :u8vector) (plen : :u32vector) (raw : :u8vector) (rlen : :fixnum) (is-eos : :fixnum) (out : :u8vector)) => :fixnum
+  (let* ((pl (fxmin 7 (u32vector-ref plen 0))) (tot (fx+ pl rlen)) (cap (u8vector-length out)) (tmp (make-u8vector tot 0)))
+    (let c1 ((i 0)) (when (fx< i pl) (u8vector-set! tmp i (u8vector-ref pend i)) (c1 (fx+ i 1))))
+    (let c2 ((i 0)) (when (fx< i rlen) (u8vector-set! tmp (fx+ pl i) (u8vector-ref raw i)) (c2 (fx+ i 1))))
+    (let* ((tail (if (or (not (fx= is-eos 0)) (fx= tot 0)) 0 (utf8-trailing-incomplete-bytes tmp tot)))
+           (emit (fxmin cap (fx- tot tail))))
+      (let ce ((i 0)) (when (fx< i emit) (u8vector-set! out i (u8vector-ref tmp i)) (ce (fx+ i 1))))
+      (let cp ((i 0)) (when (fx< i tail) (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail) i))) (cp (fx+ i 1))))
+      (u32vector-set! plen 0 tail)
+      emit)))
+
+(def (mg-tok-encode-list tok text)
+  (if (or (not (string? text)) (= (string-length text) 0)) '()
+    (let* ((cap (max 64 (+ (* 4 (string-length text)) 32))) (buf (make-s32vector cap 0))
+           (n (c-kont-tok-encode-into-s32 tok text buf cap)))
+      (if (<= n 0) '()
+        (let lp ((i 0) (acc '())) (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref buf i) acc))))))))
+
+(def (mg-parse-turns-wire turns-wire)
+  ;; Parses `\x01<role>\x02<content>...` into list of `(role . content)` pairs.
+  (let ((len (string-length turns-wire)))
+    (if (and (> len 0) (= (char->integer (string-ref turns-wire 0)) 1))
+      (let lp ((i 0) (acc '()))
+        (if (or (>= i len) (not (= (char->integer (string-ref turns-wire i)) 1)))
+          (reverse acc)
+          (let ((sep (let f ((j (+ i 1)))
+                       (cond ((>= j len) #f)
+                             ((= (char->integer (string-ref turns-wire j)) 2) j)
+                             (else (f (+ j 1)))))))
+            (if (not sep)
+              (reverse acc)
+              (let* ((role (substring turns-wire (+ i 1) sep))
+                     (nxt  (let f ((j (+ sep 1)))
+                             (cond ((>= j len) len)
+                                   ((= (char->integer (string-ref turns-wire j)) 1) j)
+                                   (else (f (+ j 1))))))
+                     (content (substring turns-wire (+ sep 1) nxt)))
+                (lp nxt (cons (cons role content) acc)))))))
+      (list (cons "user" turns-wire)))))
+
+(def (mg-clean-spm-bytes raw-u8 raw-len)
+  ;; Decodes SentencePiece `<0xNN>` byte fallback via `Std.Ops` (`hex-decode-byte`) and maps U+2581 -> space.
+  (if (and (= raw-len 6)
+           (= (u8vector-ref raw-u8 0) 60)  ;; '<'
+           (= (u8vector-ref raw-u8 1) 48)  ;; '0'
+           (= (u8vector-ref raw-u8 2) 120) ;; 'x'
+           (= (u8vector-ref raw-u8 5) 62)) ;; '>'
+    (let ((bv (with-catch (lambda (_) #f)
+                          (lambda ()
+                            (hex-decode-byte
+                              (string (integer->char (u8vector-ref raw-u8 3))
+                                      (integer->char (u8vector-ref raw-u8 4)))
+                              0)))))
+      (if bv
+        (values (u8vector bv) 1)
+        (values raw-u8 raw-len)))
+    (let ((out (make-u8vector raw-len 0)))
+      (let lp ((i 0) (o 0))
+        (cond
+         ((>= i raw-len) (values out o))
+         ((and (<= (+ i 3) raw-len)
+               (= (u8vector-ref raw-u8 i) #xE2)
+               (= (u8vector-ref raw-u8 (+ i 1)) #x96)
+               (= (u8vector-ref raw-u8 (+ i 2)) #x81))
+          (u8vector-set! out o 32)
+          (lp (+ i 3) (+ o 1)))
+         (else
+          (u8vector-set! out o (u8vector-ref raw-u8 i))
+          (lp (+ i 1) (+ o 1))))))))
+
+;; -------------------------------------------------------------------------
+;; Model Architecture Registry & Runtime Session
+;; -------------------------------------------------------------------------
+(def +model-arch-registry+ (make-hash-table))
+
+(def (register-model-arch! arch-name builder-fn)
+  (hash-put! +model-arch-registry+ arch-name builder-fn))
+
+(def (registered-model-arches)
+  (hash-keys +model-arch-registry+))
+
+;; Session layout (mutable vector):
+;;   0: arch-name (string)
+;;   1: store (kont_mtl_store_t*)
+;;   2: graph (kont_mtl_graph_t*)
+;;   3: tok   (kont_tokenizer_t*)
+;;   4: encode-turns-fn (tok turns-list -> list of int32 token ids)
+;;   5: eos-ids (list of int32)
+;;   6: clean-bytes-fn (raw-u8 raw-len -> (values clean-u8 clean-len))
+;;   7: next-input-tok (int32)
+;;   8: has-pending? (bool)
+;;   9: finished? (bool)
+;;  10: utf8-pend-u8 (u8vector len 8)
+;;  11: utf8-pend-len (u32vector len 1)
+(def +graph-mtp-hooks+ (make-hash-table-eq))
+
+(def (mg-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes)
+  (gpu-prog-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes))
+
+;; Register optional native MTP hooks
+;; `(vector draft-fn advance-fn reset-fn close-fn [seed-tok-fn] [prefill-chunk-fn])` for `g`.
+(def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn
+                             (seed-tok-fn #f) (prefill-chunk-fn #f))
+  (hash-put! +graph-mtp-hooks+ g
+             (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn)))
+
+(def (%make-raw-piece-decoder tok clean-bytes-fn)
+  (let ((raw-tmp (make-u8vector 256 0)))
+    (lambda (tid out-u8)
+      (let ((rlen (c-kont-tok-decode-piece-into-u8 tok tid raw-tmp)))
+        (if (<= rlen 0)
+          0
+          (if clean-bytes-fn
+            (let-values (((cb cl) (clean-bytes-fn raw-tmp rlen)))
+              (let ((n (min cl (u8vector-length out-u8))))
+                (when (> n 0) (subu8vector-move! cb 0 n out-u8 0))
+                n))
+            (let ((n (min rlen (u8vector-length out-u8))))
+              (subu8vector-move! raw-tmp 0 n out-u8 0)
+              n)))))))
+
+(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
+  (let ((store (gguf-mmap-store-open gguf-path)))
+    (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
+    (let* ((arch    (mg-meta-str store "general.architecture" ""))
+           (builder (or (and resolve-builder (resolve-builder arch))
+                        (hash-get +model-arch-registry+ arch))))
+      (unless builder
+        (gguf-mmap-store-close! store)
+        (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
+      (let ((tok (c-kont-tok-load (or tok-gguf-path gguf-path)))
+            (g   (gpu-prog-create store max-seq-len)))
+        (unless (and tok g)
+          (when tok (c-kont-tok-destroy tok))
+          (when g (gpu-prog-close! g))
+          (gguf-mmap-store-close! store)
+          (error "open-model-session: failed to create tokenizer or device program" gguf-path arch))
+        (.call (active-graph-pipeline-profile) .stage-libraries! g)
+        (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
+          (gpu-prog-reset! g)
+          (let ((mtp (hash-get +graph-mtp-hooks+ g))
+                (tenc (make-metal-tape-encoder g DispatchPolicy.)))
+            (when mtp
+              (hash-remove! +graph-mtp-hooks+ g)
+              (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
+                ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
+            ;; slots 14..16: cached tape-encoder, lazy ranked-core box, reusable step scratch
+            (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
+                    0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
+                    tenc (box #f)
+                    (vector (make-u32vector 4 0) (make-s32vector 1 0)
+                            (make-s32vector 1 -1) (make-u32vector 4 0)
+                            (make-u8vector 256 0)))))))))
+
+(def (model-session-close! sess)
+  (when (vector? sess)
+    (let ((pool (hash-get +session-gdn-pools+ sess)))
+      (when pool
+        (gdn-pool-drain-tickets! pool)
+        (hash-remove! +session-gdn-pools+ sess)))
+    (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+      (when mtp
+        ((vector-ref mtp 3))
+        (vector-set! sess 13 #f)))
+    (when (vector-ref sess 3) (c-kont-tok-destroy (vector-ref sess 3)) (vector-set! sess 3 #f))
+    (when (vector-ref sess 2) (gpu-prog-close! (vector-ref sess 2)) (vector-set! sess 2 #f))
+    (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))))
+
+(def (model-session-reset! sess)
+  (let ((pool (hash-get +session-gdn-pools+ sess)))
+    (when pool (gdn-pool-drain-tickets! pool)))
+  (gpu-prog-reset! (vector-ref sess 2))
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (when mtp ((vector-ref mtp 2))))
+  (vector-set! sess 7 0)
+  (vector-set! sess 8 #f)
+  (vector-set! sess 9 #f)
+  (u32vector-set! (vector-ref sess 11) 0 0))
+
+(def (model-session-vocab-size sess)      (gpu-prog-vocab-size (vector-ref sess 2)))
+(def (model-session-op-count sess)        (gpu-prog-op-count (vector-ref sess 2)))
+(def (model-session-arch sess)            (vector-ref sess 0))
+(def (model-session-graph sess)           (vector-ref sess 2))
+(def (model-session-eos-ids sess)         (vector-ref sess 5))
+(def (model-session-mtp-draft-fn sess)
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (and mtp (vector-ref mtp 0))))
+(def (model-session-mtp-advance! sess n-acc last-slot . rest)
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (when mtp (apply (vector-ref mtp 1) n-acc last-slot rest))))
+
+(def (model-session-ranked-shortlist-core sess (cap 8192))
+  (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15))))
+    (or (and b (unbox b))
+        (let* ((vocab (model-session-vocab-size sess))
+               (core  (emmu-shortlist-build-ranked-core
+                        vocab (min vocab cap)
+                        (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
+                        0.58 0.28 (model-session-eos-ids sess))))
+          (when b (set-box! b core))
+          core))))
+(def (model-session-next-input-tok sess)  (vector-ref sess 7))
+(def (model-session-last-prompt-ids sess) (vector-ref sess 12))
+
+;; Decode a single verified token ID into sanitized UTF-8 bytes (`out-u8`), buffering
+;; incomplete trailing multi-byte UTF-8 prefixes across BPE/SentencePiece CJK tokens.
+(def (model-session-decode-token->utf8! sess tok-id is-eos? out-u8)
+  (let ((tok   (vector-ref sess 3))
+        (clean (vector-ref sess 6))
+        (pend  (vector-ref sess 10))
+        (plen  (vector-ref sess 11)))
+    (if is-eos?
+      (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
+      (let* ((raw-buf (make-u8vector 256 0))
+             (raw-len (c-kont-tok-decode-piece-into-u8 tok tok-id raw-buf)))
+        (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
+          (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
+
+;; Stateless token-list -> UTF-8 string decoder (does not touch session stream buffers).
+(def (model-session-decode-tokens->string sess toks)
+  (let* ((dec (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6)))
+         (buf (make-u8vector 256 0)))
+    (let lp ((xs toks) (chunks '()) (tot 0))
+      (if (null? xs)
+        (let ((all (make-u8vector tot 0)))
+          (let cp ((cs (reverse chunks)) (off 0))
+            (when (pair? cs)
+              (let* ((c (car cs)) (n (u8vector-length c)))
+                (subu8vector-move! c 0 n all off)
+                (cp (cdr cs) (+ off n)))))
+          (with-catch (lambda (_) "") (lambda () (utf8->string all))))
+        (let ((n (dec (car xs) buf)))
+          (if (<= n 0)
+            (lp (cdr xs) chunks tot)
+            (let ((cp (make-u8vector n 0)))
+              (subu8vector-move! buf 0 n cp 0)
+              (lp (cdr xs) (cons cp chunks) (+ tot n)))))))))
+
+(def (model-session-begin-chat-with-encoded-tokens! sess ids-list)
+  (model-session-reset! sess)
+  (let* ((g        (vector-ref sess 2))
+         (max-seq  (gpu-prog-max-seq g))
+         (cap      (max 64 (- max-seq 64)))
+         (n        (min cap (if (list? ids-list) (length ids-list) 0))))
+    (if (<= n 0)
+      -3
+      (let ((s32 (make-s32vector n 0)))
+        (let lp ((xs ids-list) (i 0))
+          (when (< i n)
+            (s32vector-set! s32 i (car xs))
+            (lp (cdr xs) (+ i 1))))
+        (let* ((pids (let cp ((i 0) (acc '()))
+                       (if (>= i n) (reverse acc)
+                           (cp (+ i 1) (cons (s32vector-ref s32 i) acc)))))
+               (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
+               (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
+               (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
+               (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
+               (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
+               (n-pf (- n 1)))
+          (vector-set! sess 12 pids)
+          (when mtp ((vector-ref mtp 2) pids))
+          (let ((rc (if (<= n-pf 0)
+                      0
+                      (let ((chunks (plan-optimal-prefill-chunks n-pf chunk-sz)))
+                        (if (not mtp-pf)
+                          (oopp-run-prefill-chunks-async! g tenc s32 0 chunks n-pf piece-fn)
+                          (let* ((nops (gpu-prog-op-count g))
+                                 (cin  (make-s32vector chunk-sz 0))
+                                 (min2 (make-s32vector chunk-sz 0))
+                                 (cout (make-s32vector chunk-sz -1))
+                                 (st4  (make-u32vector 4 0)))
+                            (let lp ((cs chunks) (c0 0))
+                              (if (null? cs)
+                                0
+                                (let* ((cb (car cs)) (last-chunk? (null? (cdr cs))))
+                                  (do ((j 0 (+ j 1))) ((= j cb))
+                                    (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+                                  (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                                         (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
+                                         (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                                         (wrc (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -4)))
+                                    (if (not (= wrc 0))
+                                      -4
+                                      (let ((mc (min cb (max 0 (- (- n 2) c0)))))
+                                        (when (> mc 0)
+                                          (do ((j 0 (+ j 1))) ((= j mc))
+                                            (s32vector-set! min2 j (s32vector-ref s32 (+ c0 j 1)))))
+                                        (mtp-pf min2 mc c0 (if last-chunk? (- cb 1) -1))
+                                        (lp (cdr cs) (+ c0 cb))))))))))))))
+            (if (= rc 0)
+              (begin
+                (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
+                (vector-set! sess 8 #t)
+                (vector-set! sess 9 #f)
+                n)
+              -4)))))))
+
+(def (%mg-replace-space-spm s)
+  (let* ((u (string->utf8 s)) (n (u8vector-length u)))
+    (let lp ((i 0) (acc '()))
+      (if (>= i n) (utf8->string (list->u8vector (reverse acc)))
+        (let ((b (u8vector-ref u i)))
+          (lp (+ i 1) (if (= b 32) (cons #x81 (cons #x96 (cons #xE2 acc))) (cons b acc))))))))
+(def (model-session-encode-text sess text)
+  (let ((tok (vector-ref sess 3)))
+    (if (and tok (string? text)) (mg-tok-encode-list tok (if (vector-ref sess 6) (%mg-replace-space-spm text) text)) '())))
+
+(def (model-session-begin-chat! sess turns-wire)
+  (let* ((tok      (vector-ref sess 3))
+         (enc-fn   (vector-ref sess 4))
+         (turns    (mg-parse-turns-wire turns-wire))
+         (ids-list (enc-fn tok turns)))
+    (model-session-begin-chat-with-encoded-tokens! sess ids-list)))
+
+;; Locate the final post-RMSNorm hidden-state buffer (`b-h`) feeding `+mg-op-lm-head-argmax+`.
+(def (%session-lmhead-hidden-info sess)
+  (let* ((g    (vector-ref sess 2))
+         (nops (gpu-prog-op-count g))
+         (op   (make-u32vector 40 0)))
+    (let lp ((i (- nops 1)))
+      (if (< i 0)
+        (values -1 0)
+        (begin
+          (gpu-prog-read-op g i op)
+          (if (= (u32vector-ref op 0) +mg-op-lm-head-argmax+)
+            (values (u32vector-ref op 1) (u32vector-ref op 26))
+            (lp (- i 1))))))))
+
+(def (model-session-hidden-size sess)
+  (let-values (((_buf hdim) (%session-lmhead-hidden-info sess)))
+    hdim))
+
+;; Read the live post-RMSNorm backbone hidden state (`H` floats, row 0) directly off Metal UMA!
+;; Returns the number of floats read (`H`), or `-1` if unavailable.
+(def (model-session-read-hidden-f32! sess out-f32 (row-idx 0))
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< (f32vector-length out-f32) hdim))
+      -1
+      (let ((g (vector-ref sess 2)))
+        (gpu-prog-read-f32! g hbuf (* row-idx hdim 4) out-f32 hdim)
+        hdim))))
+
+;; Encode a ChatML turns-wire string into the model's exact prompt token ID list
+;; without mutating GPU state (used by M23 prefix-anchor matching).
+(def (model-session-encode-chat-tokens sess turns-wire (enable-thinking? #f))
+  (parameterize ((current-enable-thinking? enable-thinking?))
+    (let* ((tok    (vector-ref sess 3))
+           (enc-fn (vector-ref sess 4))
+           (turns  (mg-parse-turns-wire turns-wire)))
+      (enc-fn tok turns))))
+
+;; M22: Pure backbone forward pass (`run-lmhead = 0`) over `tok-ids` leaving `b-h[last-row]` intact.
+(def (model-session-forward-hidden! sess tok-ids (chunk-sz 64))
+  (let* ((g (vector-ref sess 2)) (tenc (vector-ref sess 14)) (nops (gpu-prog-op-count g))
+         (s32 (cond ((s32vector? tok-ids) tok-ids)
+                    ((list? tok-ids)
+                     (let* ((len (length tok-ids)) (v (make-s32vector len 0)))
+                       (let lp ((xs tok-ids) (i 0)) (when (< i len) (s32vector-set! v i (car xs)) (lp (cdr xs) (+ i 1)))) v))
+                    (else (error "model-session-forward-hidden!: expected list or s32vector" tok-ids))))
+         (n (s32vector-length s32)))
+    (if (<= n 0) (values -1 0 0)
+      (let* ((chunk (max 1 (min 64 chunk-sz))) (chunks (plan-optimal-prefill-chunks n chunk))
+             (cin (make-s32vector chunk 0)) (cout (make-s32vector chunk -1)) (st4 (make-u32vector 4 0)) (last-cb 1))
+        (let lp ((cs chunks) (c0 0))
+          (when (pair? cs)
+            (let ((cb (car cs)) (pos0 (gpu-prog-pos g)))
+              (set! last-cb cb)
+              (do ((j 0 (+ j 1))) ((= j cb)) (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+              (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                     (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb pos0 0 0) -1))
+                     (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                     (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
+                (unless (= r2 0) (error "model-session-forward-hidden!: GPU wave failed" r0 tk r1 r2)))
+              (lp (cdr cs) (+ c0 cb)))))
+        (vector-set! sess 8 #t) (vector-set! sess 9 #f)
+        (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess))) (values hbuf (- last-cb 1) hdim))))))
+
+;; M22: Zero-copy GPU-to-GPU UMA hidden-state handoff directly from backbone `b-h[row-idx]`
+;; into `dst-buf` at `dst-byte-off` on the same `MTLDevice` (0 host f32vector round-trips!).
+(def (model-session-copy-hidden-to-buf! sess row-idx dst-buf dst-byte-off)
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< dst-buf 0))
+      -1
+      (let* ((g      (vector-ref sess 2))
+             (nb     (* hdim 4))
+             (src-off (* row-idx nb)))
+        (gpu-prog-copy-buf! g hbuf src-off g dst-buf dst-byte-off nb)))))
+
+;; M30: Queue-ordered async GPU-to-GPU hidden-state handoff (`KONT_GPU_DISP_BLIT_COPY`)
+;; directly on the session's serial `MTLCommandQueue` (0 host roundtrips, 0 CPU wait!).
+(def (model-session-blit-hidden-to-buf-async! sess row-idx dst-buf dst-byte-off)
+  (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
+    (if (or (< hbuf 0) (<= hdim 0) (< dst-buf 0))
+      -1
+      (let* ((pool    (model-session-gdn-pool sess))
+             (nb      (* hdim 4))
+             (src-off (* row-idx nb)))
+        (gdn-pool-blit-copy-async! pool hbuf src-off dst-buf dst-byte-off nb)))))
+
+(def (model-session-begin-chat-ex! sess turns-wire (enable-thinking? #t))
+  (parameterize ((current-enable-thinking? enable-thinking?))
+    (model-session-begin-chat! sess turns-wire)))
+
+;; Unified 2-phase prefill/continuation supporting pre-think monotonic multi-turn
+;; GDN+KV anchor snapshotting (`start-pos <= anchor-len <= n - 1`).
+;; Model-agnostic chat-template boundary probe: returns `(values eph-tail-len close-toks bos-len)`
+;; with ZERO hardcoded token IDs (works identically across Qwen35/Qwen4, Gemma-4, and ChatML).
+(def (model-session-turn-boundary-tokens sess (enable-thinking? #f))
+  (let* ((a    (model-session-encode-chat-tokens sess "" enable-thinking?))
+         (b    (model-session-encode-chat-tokens sess "\x01;assistant\x02;" enable-thinking?))
+         (u    (model-session-encode-chat-tokens sess "\x01;user\x02;x" enable-thinking?))
+         (la   (length a))
+         (lb   (length b))
+         (bos? (and (> la 0) (> lb la) (pair? u) (= (car a) (car u))
+                    (not (= (car a) (list-ref b (- lb la))))))
+         (blen (if bos? 1 0))
+         (lcp  (let lp ((xs a) (ys b) (k 0))
+                 (if (or (null? xs) (null? ys) (not (= (car xs) (car ys))))
+                   k (lp (cdr xs) (cdr ys) (+ k 1)))))
+         (eph  (max 0 (- la lcp)))
+         (cend (max lcp (- lb (- la blen))))
+         (ctok (let drop ((xs b) (i 0))
+                 (if (or (>= i lcp) (null? xs))
+                   (let tk ((c xs) (k (- cend lcp)) (acc '()))
+                     (if (or (<= k 0) (null? c)) (reverse acc) (tk (cdr c) (- k 1) (cons (car c) acc))))
+                   (drop (cdr xs) (+ i 1))))))
+    (values eph ctok blen)))
+
+(def (model-session-ephemeral-tail-len sess (enable-thinking? #f))
+  (let-values (((eph _ct _bl) (model-session-turn-boundary-tokens sess enable-thinking?)))
+    eph))
+
+;; OOPP async mega-wave delta prefill starting at current `gpu-prog-pos`.
+;; Prefills `s32-vec[start-off .. start-off + len)` (or a list of token IDs)
+;; up to `total-pf` using the N=2 async OOPP ticket ring without resetting state.
+(def (model-session-prefill-delta! sess tok-seq (total-pf-opt #f))
+  (let* ((g    (vector-ref sess 2))
+         (tenc (vector-ref sess 14))
+         (s32  (cond
+                 ((s32vector? tok-seq) tok-seq)
+                 ((list? tok-seq)
+                  (let* ((len (length tok-seq)) (v (make-s32vector len 0)))
+                    (let lp ((xs tok-seq) (i 0))
+                      (when (< i len) (s32vector-set! v i (car xs)) (lp (cdr xs) (+ i 1))))
+                    v))
+                 (else '#s32())))
+         (n    (s32vector-length s32)))
+    (if (<= n 0)
+      0
+      (let* ((chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
+             (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
+             (chunks    (plan-optimal-prefill-chunks n chunk-sz))
+             (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
+             (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))
+             (rc        (oopp-run-prefill-chunks-async! g tenc s32 0 chunks tot-pf piece-fn)))
+        (unless (= rc 0) (error "model-session-prefill-delta!: GPU wave failed" rc))
+        (vector-set! sess 8 #t)
+        (vector-set! sess 9 #f)
+        n))))
+
+(def (model-session-continue-encoded-with-anchor! sess pids start-pos anchor-len (snap-hook #f))
+  (let* ((g (vector-ref sess 2))
+         (n (if (list? pids) (length pids) 0)))
+    (if (<= n 0)
+      (values -3 0)
+      (let* ((st  (if (and (> start-pos 0) (< start-pos n) (= (gpu-prog-pos g) start-pos))
+                    start-pos 0))
+             (anc (max st (min (- n 1) anchor-len)))
+             (tot (- n 1))
+             (take-range
+               (lambda (xs lo hi)
+                 (let drop ((cur xs) (i 0))
+                   (if (or (>= i lo) (null? cur))
+                     (let tk ((c cur) (k (- hi lo)) (acc '()))
+                       (if (or (<= k 0) (null? c)) (reverse acc) (tk (cdr c) (- k 1) (cons (car c) acc))))
+                     (drop (cdr cur) (+ i 1)))))))
+        (when (= st 0)
+          (model-session-reset! sess)
+          (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+            (when mtp ((vector-ref mtp 2) pids))))
+        (when (> anc st)
+          (model-session-prefill-delta! sess (take-range pids st anc) tot))
+        (when (and snap-hook (= (gpu-prog-pos g) anc))
+          (snap-hook))
+        (when (> tot anc)
+          (model-session-prefill-delta! sess (take-range pids anc tot) tot))
+        (vector-set! sess 12 pids)
+        (vector-set! sess 7 (list-ref pids (- n 1)))
+        (vector-set! sess 8 #t)
+        (vector-set! sess 9 #f)
+        (u32vector-set! (vector-ref sess 11) 0 0)
+        (values n st)))))
+
+(def (model-session-continue-encoded-from-lcp! sess pids lcp)
+  (let ((n (if (list? pids) (length pids) 0)))
+    (model-session-continue-encoded-with-anchor! sess pids lcp (max 0 (- n 1)) #f)))
+
+(def (model-session-begin-chat-with-encoded-prefix! sess prefix-toks pids)
+  (let* ((n     (if (list? pids) (length pids) 0))
+         (clen  (if (list? prefix-toks) (length prefix-toks) 0))
+         (match?
+          (and (> clen 0) (< clen n)
+               (let lp ((a prefix-toks) (b pids))
+                 (cond ((null? a) #t) ((null? b) #f)
+                       ((= (car a) (car b)) (lp (cdr a) (cdr b)))
+                       (else #f))))))
+    (model-session-continue-encoded-with-anchor!
+      sess pids (if match? clen 0) (max 0 (- n 1)) #f)))
+
+(def (model-session-begin-chat-with-prefix! sess prefix-toks turns-wire (enable-thinking? #t))
+  (let ((pids (model-session-encode-chat-tokens sess turns-wire enable-thinking?)))
+    (model-session-begin-chat-with-encoded-prefix! sess prefix-toks pids)))
+
+;; Append forced tokens (e.g., clean `</think>\n\n` or ChatML role-boundary delta)
+;; directly into live Metal KV+GDN state WITHOUT resetting prefix memory!
+(def (model-session-inject-tokens! sess forced-toks)
+  (if (or (null? forced-toks) (not (vector-ref sess 8)))
+    0
+    (let* ((g     (vector-ref sess 2))
+           (tenc  (vector-ref sess 14))
+           (cur   (vector-ref sess 7))
+           (seq   (cons cur forced-toks))
+           (n     (length seq))
+           (n-pf  (- n 1))
+           (nops  (gpu-prog-op-count g))
+           (pos0  (gpu-prog-pos g))
+           (chunk 64)
+           (s32   (make-s32vector n 0)))
+      (let lp ((xs seq) (i 0))
+        (when (< i n)
+          (s32vector-set! s32 i (car xs))
+          (lp (cdr xs) (+ i 1))))
+      (let ((cin  (make-s32vector chunk 0))
+            (cout (make-s32vector chunk -1))
+            (st4  (make-u32vector 4 0)))
+        (let lp ((c0 0))
+          (when (< c0 n-pf)
+            (let ((cb (min chunk (- n-pf c0))))
+              (do ((j 0 (+ j 1))) ((= j cb))
+                (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+              (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                     (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb (+ pos0 c0) 0 0) -1))
+                     (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                     (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
+                (unless (= r2 0)
+                  (error "model-session-inject-tokens!: GPU wave failed" r0 tk r1 r2)))
+              (lp (+ c0 cb))))))
+      (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
+      (vector-set! sess 8 #t)
+      (vector-set! sess 9 #f)
+      (length forced-toks))))
+
+(def (model-session-attach-gdn-pool! sess (slot-cap 4))
+  (let ((pool (make-gdn-lineage-pool (vector-ref sess 2) slot-cap)))
+    (hash-put! +session-gdn-pools+ sess pool)
+    pool))
+
+(def (model-session-gdn-pool sess)
+  (or (hash-get +session-gdn-pools+ sess)
+      (model-session-attach-gdn-pool! sess 4)))
+
+(def (model-session-snapshot-slot! sess (parent-id -1) (epoch 1))
+  (let ((pool (model-session-gdn-pool sess)))
+    (gdn-pool-alloc-and-snapshot! pool parent-id epoch (vector-ref sess 7))))
+
+;; M14 + M15: Atomic multi-slot Metal GDN restore + GQA position rewind +
+;; ChatML role-boundary external update injection (`</think><|im_end|>\n<|im_start|>user\n...`).
+;; Returns `(values rc injected-toks restored-pos restored-epoch)`.
+(def (model-session-rewind-slot-with-role-update!
+       sess slot-id unified-floor update-text (open-think-after? #f))
+  (let ((pool (model-session-gdn-pool sess))
+        (tok  (vector-ref sess 3)))
+    (let-values (((rc rpos rep rtok) (gdn-pool-restore-slot! pool slot-id unified-floor)))
+      (if (not (= rc 0))
+        (values rc 0 rpos rep)
+        (begin
+          (vector-set! sess 7 rtok)
+          (vector-set! sess 8 #t)
+          (vector-set! sess 9 #f)
+          ;; Enforce M14 ChatML role boundary (qwen35/qwen4 special token IDs)
+          (let* ((im-s 248045) (im-e 248046) (th-s 248068) (th-e 248069)
+                 (nl (mg-tok-encode-list tok "\n")) (nl2 (mg-tok-encode-list tok "\n\n"))
+                 (role-ids
+                  (append (list th-e im-e) nl (list im-s) (mg-tok-encode-list tok "user\n")
+                          (mg-tok-encode-list tok update-text) (list im-e) nl
+                          (list im-s) (mg-tok-encode-list tok "assistant\n") (list th-s)
+                          (if open-think-after? nl (append nl2 (list th-e) nl2))))
+                 (ninj (model-session-inject-tokens! sess role-ids)))
+            (values 0 ninj rpos rep)))))))
+
+(def (model-session-next-piece! sess temperature rng-seed out-u8 out-u32-4)
+  (cond
+   ((not (vector-ref sess 8)) -1)
+   ((vector-ref sess 9)
+    (u32vector-set! out-u32-4 0 0) (u32vector-set! out-u32-4 1 1)
+    (u32vector-set! out-u32-4 2 0) (u32vector-set! out-u32-4 3 0)
+    0)
+   (else
+    (let* ((g (vector-ref sess 2)) (tok (vector-ref sess 3)) (eos-ids (vector-ref sess 5))
+           (clean (vector-ref sess 6)) (in-tok (vector-ref sess 7))
+           (pend (vector-ref sess 10)) (plen (vector-ref sess 11)) (tenc (vector-ref sess 14))
+           (sc  (and (> (vector-length sess) 16) (vector-ref sess 16)))
+           (st4 (if sc (vector-ref sc 0) (make-u32vector 4 0)))
+           (rc  (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4 #f
+                                    (and sc (vector-ref sc 1))
+                                    (and sc (vector-ref sc 2))
+                                    (and sc (vector-ref sc 3)))))
+      (if (not (= rc 0))
+        -2
+        (let* ((next-tok (u32vector-ref st4 0)) (nan-inf (u32vector-ref st4 1))
+               (step-us (u32vector-ref st4 2)) (is-eos? (not (not (memv next-tok eos-ids)))))
+          (vector-set! sess 7 next-tok) (when is-eos? (vector-set! sess 9 #t))
+          (u32vector-set! out-u32-4 0 next-tok) (u32vector-set! out-u32-4 1 (if is-eos? 1 0))
+          (u32vector-set! out-u32-4 2 nan-inf) (u32vector-set! out-u32-4 3 step-us)
+          (if is-eos?
+            (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
+            (let* ((raw-buf (if sc (vector-ref sc 4) (make-u8vector 256 0)))
+                   (raw-len (c-kont-tok-decode-piece-into-u8 tok next-tok raw-buf)))
+              (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
+                (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))))))

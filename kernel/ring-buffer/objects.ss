@@ -11,8 +11,7 @@
 
 (import :clan/poo/object
         (only-in :clan/poo/type define-type Type. Or Exactly)
-        (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+        (only-in :clan/poo/number Integer))
 
 (export +op-decode-step+
         +op-cow-fork+

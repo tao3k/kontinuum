@@ -1,0 +1,319 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Idiomatic Gerbil-POO & :clan/poo/mop Coding Style Guide
+#+OPTIONS: toc:3
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Idiomatic Gerbil-POO & :clan/poo/mop Coding Style Guide :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-poo-mop-coding-style
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** 1. Purpose & Relationship to ADR-0005
+
+This document is the *binding coding style specification* for writing Gerbil-POO
+prototypes, contracts, and =:clan/poo/mop= generic dispatch across Kontinuum
+(Layer B of [[file:../adrs/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]]).
+
+Kontinuum is a *POO-first* architecture: Gerbil-POO (=:clan/poo/object=,
+=:clan/poo/mop=, =ObjectContract.=) is the primary modeling, composition,
+extensibility, and verification substrate across the entire system (including
+the Actor-Fanout server toolchain, which ships =:clan/poo/*= in =.gerbil/smp-home/lib=).
+To combine full POO meta-programming power with zero per-token runtime overhead,
+Kontinuum separates *declarative POO composition* from *POO-lowered compiled
+execution snapshots*:
+
+| Plane | Scope | Recommended Mechanism | Anti-Patterns to Avoid |
+|-------+-------+-----------------------+------------------------|
+| *Plane 1 — Single-Source ABI & Limits* | =compiler/abi/*-tables.ss=, =dev/codegen/*-gen.ss=, =csrc/include/*_gen.h= | Declarative Scheme tables generating both C11 =_Static_assert= headers and Scheme =defsyntax= constants | Duplicating numeric constants by hand across C11 and Scheme |
+| *Plane 2 — First-Class POO Prototypes, Contracts & MOP* | =profiles/=, =models/*/=, =compiler/=, =kernel/tile-*/=, =server/= controllers, =interface.ss=, =types.ss= | Native POO =(.def (Name @ Proto.) ...)=, self-bound method slots, memoized computed slots, =:clan/poo/mop= =.defgeneric= / =.defmethod= / =.new/checked=, =ObjectContract.= | Redundant =def*-*= wrapper macros, ad-hoc external =if/cond= dispatch tables over POO fields, =Any= / untyped slots, or artificially avoiding POO where dynamic extensibility helps |
+| *Plane 3 — POO-Lowered Compiled Execution Snapshots & C11/Metal ABI* | Per-wave/per-token inner loops in =server/*.ss= & =csrc/= | Gerbil v0.19 =defstruct ... final: #t= compiled snapshots lowered once from POO prototypes (or generation-checked O(1) CLOS caches), =using=, checked =:= / =:~= / ===>=, flat C11 atomic policy structs (=kont_spec_policy_t=) | Uncached dynamic slot lookup or allocation inside tight per-token/per-wave inner loops (lower once via =.lower= or cache by CLOS generation instead) |
+
+** 2. Core Rule 1: Native POO Prototypes — No Redundant Wrapper Macros
+
+Always declare domain prototypes directly with native =(.def ...)= from
+=:clan/poo/object= instead of inventing domain-specific wrapper macros
+(=defsandbox-*=, =defspec-profile-*=, =defconfig-*=).
+
+*** 2.1 Self-Binding Base Prototypes with Method Slots
+
+Bind =self= in the base prototype head so method slots (=.validate=, =.lower=,
+=.admit=, =.freeze=, =.explain=) participate in *open recursion*: any child
+prototype that overrides a data slot automatically inherits the full method
+protocol without copying glue code.
+
+#+begin_src scheme
+;; GOOD: Native POO base prototype with self-bound method slots
+(.def (SpeculationProfile. self [])
+  profile-id: 'spec-gqa-code-edit
+  max-w: +spec-alloc-max-w+
+  max-ngram: +spec-alloc-max-ngram+
+  min-ngram: 2
+  ssm-stride-low: 1
+  ssm-stride-high: 1
+  ssm-stride-thresh: 32
+  ssm-ring-max-mib: 512
+  cohort-gate-pct: 0
+  allow-hetero-hijack?: #t
+  w-candidates: '(2 4 6 10 15 24 32 48 63)
+
+  ;; First-class prototype methods (open recursion through `self`)
+  .validate: (lambda ()
+               (unless (element? SpeculationProfileContract self)
+                 (error "SpeculationProfileContract violation"
+                        (diagnose SpeculationProfileContract self)))
+               self)
+  .lower:    (lambda ()
+               (.call self .validate)
+               (lower-spec-profile-slots self))
+  .admit:    (lambda (ssm-slot-bytes)
+               (let ((pol (.call self .lower)))
+                 (validate-spec-policy! pol ssm-slot-bytes)
+                 pol)))
+#+end_src
+
+*** 2.2 Multi-Layer Inheritance & Slot Refinement
+
+Derived profiles inherit directly via =(.def (Child. @ Parent.) ...)= (or
+multiple parents =(.def (Child. @ [ParentA. ParentB.]) ...)=) and may refine
+inherited slots with ===>= or reference sibling slots directly:
+
+#+begin_src scheme
+;; GOOD: Native inheritance + sibling slot reference + `=>` slot refinement
+(.def (HybridSsmSpecProfile. @ SpeculationProfile.)
+  profile-id: 'spec-hybrid-ssm-27b
+  ssm-stride-low: 4
+  ssm-stride-high: 8
+  ssm-stride-thresh: 32
+  cohort-gate-pct: 50
+  allow-hetero-hijack?: #f)
+
+(.def (TightMem4GBSpecProfile. @ HybridSsmSpecProfile.)
+  profile-id: 'spec-tight-4gb
+  max-w: 15
+  ssm-ring-max-mib: 256
+  ;; Refine inherited candidate ladder rather than duplicating it by hand:
+  w-candidates: => (lambda (ws) (filter (lambda (w) (<= w max-w)) ws)))
+#+end_src
+
+*** 2.3 Anti-Patterns to Avoid
+
+#+begin_src scheme
+;; BAD: Do NOT invent wrapper macros that hide POO inheritance (`@`, `=>`, `:: @`)
+(defrule (defspec-profile name base-slots ...) ...)
+
+;; BAD: Do NOT define passive data bags and push all behavior into external `cond` chains
+(.def MyConfig. max-w: 63)
+(def (lower-config c)
+  (cond ((eq? (.@ c kind) 'ssm) ...)
+        ((eq? (.@ c kind) 'gqa) ...)))
+
+;; BAD: `.mix` precedence mistake — in `:clan/poo/object`, LEFT overrides RIGHT!
+;; WRONG: (.mix Base. (.o max-w: 32))   ; Base. wins, max-w stays untouched!
+;; RIGHT: (.mix (.o max-w: 32) Base.)   ; override is on the LEFT
+#+end_src
+
+*When is a hygienic syntax macro allowed?*
+Only for genuine domain-specific structural sugar that cannot be expressed as
+keyword-slot inheritance (for example, keybinding tables like =defui-hydra= or
+declarative ABI tables that emit C11 headers + compile-time =defsyntax= constants).
+
+** 3. Core Rule 2: Unified =:clan/poo/mop= Dispatch
+
+Import =:clan/poo/mop= whenever you need polymorphic dispatch or checked
+instantiation. =:clan/poo/mop= unifies *receiver-slot generics* and *CLOS
+multi-argument generics* under one =.defgeneric= syntax (distinguished by the
+syntactic shape of the head):
+
+*** 3.1 Single-Receiver Polymorphism: Receiver-Slot =.defgeneric=
+
+When dispatch depends solely on one receiver prototype, declare a receiver-slot
+generic pointing at the prototype's dot-prefixed method slot (=slot: .method=):
+
+#+begin_src scheme
+(import (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?))
+
+;; Single-receiver slot dispatch (inline receiver head: `(gf self arg ...)`)
+(.defgeneric (spec-profile-validate profile) slot: .validate)
+(.defgeneric (spec-profile-lower profile) slot: .lower)
+(.defgeneric (spec-profile-admit profile ssm-slot-bytes) slot: .admit)
+
+;; Callers may use either the generic function or direct `.call`:
+(spec-profile-lower HybridSsmSpecProfile.)
+(.call HybridSsmSpecProfile. .lower)
+#+end_src
+
+*Important (=mop/prototype.ss:122=)*:
+- When a receiver-slot =.defgeneric= has *zero extra formals*, i.e.
+  =(.defgeneric (spec-profile-lower profile) slot: .lower)=, the macro returns
+  the slot value directly (not invoking it!). Therefore:
+  - If the slot holds a *computed value* (thunkless slot, e.g. =.label: "foo"=),
+    use zero extra formals: =(.defgeneric (label widget) slot: .label)=.
+  - If the slot holds a *callable procedure* taking arguments (including 0-arg
+    thunks invoked via =(.call obj .lower)=), either give the method slot a
+    formal parameter or bind a 0-arg wrapper / computed slot consistently!
+  - Best practice in Kontinuum: make zero-arg operations either *computed slots*
+    (lazy, cached on the prototype, invoked as =(.@ obj .lowered)=) or *methods*
+    called with =(.call obj .lower)= and exposed via a 1-arg or explicit
+    =spec-profile-lower= generic. Verify with =gxi= before committing!
+
+*** 3.2 Multi-Argument Polymorphism: CLOS =.defgeneric= + =.defmethod=
+
+When behavior depends on *multiple arguments* — such as =(arch-kind, profile)=,
+=(schedule-mode, plan)=, or =(regime, profile, ssm-slot-bytes)= — use CLOS
+multi-method dispatch (separate generic name and lambda list):
+
+#+begin_src scheme
+;; Multi-argument CLOS generic (separate name and lambda list)
+(.defgeneric admit-spec-for-regime (regime profile ssm-slot-bytes))
+
+;; Specialize with `(eql 'sym)` and `(prototype Proto.)`
+(.defmethod (admit-spec-for-regime (regime (eql 'audit-0ulp))
+                                   (profile (prototype SpeculationProfile.))
+                                   ssm-slot-bytes)
+  (let ((pol (.call profile .admit ssm-slot-bytes)))
+    pol))
+
+(.defmethod (admit-spec-for-regime (regime (eql 'fast-commodity))
+                                   (profile (prototype SpeculationProfile.))
+                                   ssm-slot-bytes)
+  (.call profile .admit ssm-slot-bytes))
+#+end_src
+
+Key CLOS rules from =gerbil-poo/doc/clos.md=:
+- Supported specializers: =(arg Class)=, =(arg (prototype Proto.))=,
+  =(arg (eql expr))=, or unspecialized =arg=.
+- Use =prototype-instance?= for ancestry checks without forcing business slots.
+- Use =(qualifier before)= / =(qualifier after)= / =(qualifier around)= and
+  =(call-next-method)= for composable cross-cutting checks (e.g., logging or
+  monotonic governance-floor tightening).
+- Use =.defmethod-bundle= + =clos-compose-method-bundle= when extending a
+  generic from an external module.
+
+** 4. Core Rule 3: Construction-Time Contract Enforcement with =.new/checked=
+
+Never wait until deep runtime lowering to discover an invalid configuration.
+Pair every domain prototype with:
+1. A strict =ObjectContract.= (zero =Any= types; explicit =responsibilities:=
+   and =constraints:= predicates encoding the Lean 4 / Quint invariants).
+2. A checked class/type descriptor carrying =proto: Proto.= and =.validate:= so
+   callers instantiate via =.new/checked= (or =make-instance=):
+
+#+begin_src scheme
+;; 1. Contract with domain safety invariants (mirroring Lean 4 theorems)
+(def SpeculationProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.speculation-profile-config
+       extra-fields: 'delegate
+       constraints: (list SpeculationSafetyConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           max-w: Integer
+           max-ngram: Integer
+           min-ngram: Integer
+           ...)))
+
+;; 2. Checked class descriptor binding prototype + fail-closed validator
+(define-type (SpeculationProfileClass @ Type.)
+  proto: SpeculationProfile.
+  .element?: (lambda (x) (element? SpeculationProfileContract x))
+  .validate: (lambda (x)
+               (if (element? SpeculationProfileContract x)
+                 x
+                 (error "SpeculationProfileContract violation"
+                        (diagnose SpeculationProfileContract x)))))
+
+;; 3. Callers construct checked instances directly — invalid overrides fail immediately!
+(def MySafeSpec.
+  (.new/checked SpeculationProfileClass
+    profile-id: 'custom-w32
+    max-w: 32))
+
+;; Fails CLOSED at construction time (max-w > +spec-alloc-max-w+):
+;; (.new/checked SpeculationProfileClass profile-id: 'bad max-w: 128)
+#+end_src
+
+*Note on =.new= vs =.new/checked= & =ObjectContract.=*:
+- =.new= / =instance= / =(.def (Child. @ Parent.) ...)= are *lazy* constructors
+  (suitable for prototype hierarchies and mixins).
+- =.new/checked= / =make-instance= are *eagerly contract-validated* constructors
+  (validation runs *before* any =.instantiate= hook, and again on its result).
+  Use =.new/checked= at every caller/configuration admission boundary!
+- In =:clan/poo/types/object-contract=, setting =extra-fields: 'delegate= (which
+  allows prototypes to host method slots like =.validate= / =.lower= / =.derive=)
+  *requires* a non-empty =constraints:= list (enforced by =.diagnose-shape=).
+  Every open-world prototype contract must therefore declare real domain
+  invariant constraints rather than empty structural bags.
+
+** 5. Core Rule 4: POO-Lowered Compiled Snapshots & Formal Contract Alignment
+
+Every Plane-2 POO prototype that governs tight inner-loop or native C11/Metal
+execution *should* provide a deterministic =.lower= method producing a flat
+Gerbil v0.19 =defstruct ... final: #t= compiled snapshot (and, where C11 reads
+the policy, an FNV-64 signed fixed-size C11 struct installed via atomic
+generation swap). Where open CLOS extensibility is also needed on a warm path,
+use a generation-checked O(1) CLOS dispatch cache (checking
+=clos-generic-generation=) so unspecialized paths run at direct speed while
+=.defmethod= extensions take effect automatically:
+
+#+begin_example
+  Plane 1: compiler/abi/spec-tables.ss (+spec-limit-specs+)
+               |                              |
+       [spec-gen.ss]                  [defsyntax]
+               v                              v
+     kont_spec_limits_gen.h        spec-profile.ss (Compiled AOT Record)
+               ^                              ^
+               |         Plane 2              | (.lower / .admit)
+               |   SpeculationProfile.        |
+               |   + ObjectContract.          |
+               |   + :clan/poo/mop            |
+               |   + .new/checked             |
+               |                              v
+               +------> [kont_spec_policy_t] <- runtime-profile.ss
+                 Plane 3 (POO-Lowered Compiled Snapshot & C11 ABI)
+#+end_example
+
+** 5.5 Core Rule 5: GPU Tile Operator Prototypes — Native =.mix=/=.cc=, =Record= Contracts & Hygienic =defrules= Tile-IR (ADR-0245)
+
+GPU compute kernels (=kernel/tile-pipeline/=) follow the exact same POO-first discipline
+without introducing CLOS-MOP into kernel codegen or duplicating static descriptor tables
+in =kernel/tile-schedule/tile-dispatch-solver.ss=:
+
+1. Declare operator bases and orthogonal mixins (quantizer, epilogue, hardware schedule
+   profile, accumulator precision) directly with native =(.def ...)= and compose them
+   with native C3-MRO =(.mix ...)= and =(.cc ...)= (zero prototype wrapper macros).
+2. Validate every operator prototype and external synthesis result against composable
+   =:clan/poo/type= =Record= contracts (=TileOpContract=, =TileOpLimitsContract=,
+   =TileOpResultContract= — ZERO =Any=).
+3. Author portable 5-backend kernel bodies with the hygienic =defrules= + table-driven
+   =tile-ir= DSL (=kernel/tile-lang/syntax.ss=), which expands at compile time
+   to =TileLoweringBase.= calls and statically rejects raw vendor GPU syntax tokens.
+4. Keep external/LLM declarative specs (=dsl/tile-op-spec-v1=, =:std/encoding/json= +
+   =gerbil-parser= =R1= JSON Schema) strictly at the 4-gate synthesis frontend
+   (=kernel/tile-pipeline/tile-op-spec-frontend.ss=) with zero =eval=.
+
+** 6. Checklist Before Submitting Any POO/MOP Change
+
+1. [ ] Are prototypes declared natively with =(.def (Name @ Parent.) ...)=
+       (zero redundant =def*-*= wrapper macros)?
+2. [ ] Do base prototypes bind =self= and host their own method slots
+       (=.validate=, =.lower=, =.admit=, etc.)?
+3. [ ] Is single-receiver dispatch expressed with receiver-slot =.defgeneric=
+       and multi-argument dispatch with CLOS =.defgeneric= + =.defmethod=?
+4. [ ] Does construction-time admission use =ObjectContract.= + =.new/checked=
+       (with both positive and fail-closed negative tests)?
+5. [ ] Do per-token/per-wave inner loops consume POO-lowered compiled snapshots
+       (or generation-checked O(1) CLOS caches) instead of uncached per-token
+       slot allocation, without banning POO from setup, control, or codegen?
+6. [ ] Are all ABI bounds generated from a single Scheme table in
+       =compiler/abi/*-tables.ss=?
+7. [ ] Have all positive and fail-closed negative contract/MOP assertions been
+       executed under =gxi= (or =just test-*=)?

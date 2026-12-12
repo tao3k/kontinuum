@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Unified Native Loader, Hot/Cold Expert Reload & OS-Page-Aligned KEXB1 Sidecar Fusion
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Unified Native Loader, Hot/Cold Expert Reload & KEXB1 Fusion :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-expert-bundle
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-expert-vm][EMMU Zero-Copy mmap Expert VM Governor & Adaptive Residency]]
+:SYSML_PACKAGE: KontinuumEmmuExpertBundle
+:END:
+
+** 1. Scope, Module Boundaries & Native Loader / Expert Consolidation
+
+Raw GGUF checkpoints for large MoE models on 32 GiB Apple Silicon Unified Memory
+exhibit two structural physical-layout penalties:
+
+1. *Disjoint Multi-GB Tensor Fragmentation*: In =Qwen4-35B-A3B-UD-IQ4_XS=
+   (=29.84 GiB=, 2 shards), =blk.L.ffn_gate_exps=, =blk.L.ffn_up_exps=, and
+   =blk.L.ffn_down_exps= are separated by up to =10.62 GiB= and misaligned to
+   Apple Silicon =16 KiB= OS pages (=mod 16 KiB = 1120 B=). In =Gemma-4-26B-A4B=
+   (=13.45 GiB= QAT =Q4_0=), =blk.L.ffn_gate_up_exps=, =blk.L.ffn_down_exps=,
+   and =blk.L.ffn_down_exps.scale= are separated by =141 MiB= and misaligned
+   (=mod 16 KiB = 7744 / 9792 B=).
+2. *Anonymous Heap Duplication in Tier-1 Hot-Expert Promotion*: Previously,
+   [[file:../../csrc/core/lazy_expert_model.c::kont_model_lazy_sync_hot_pool][lazy_expert_model.c]]
+   had to =posix_memalign= anonymous RAM and =memcpy= 3 disjoint GGUF segments
+   to assemble a contiguous =16 KiB=-aligned Metal =newBufferWithBytesNoCopy=
+   slab — doubling physical DRAM usage and risking macOS swap writeback.
+
+Rather than mounting expert virtual memory on Scheme, this architecture fuses
+the =KEXB1= OS-Page-Aligned Interleaved Expert-Bundle Sidecar (=REQ-EMMU-19=)
+and the Lock-Free Async Cross-Layer E-Core Prefetch Pipeline (=REQ-EMMU-20=)
+*directly into the native C11 Loader and C4 Lazy Expert Overclock hot path*
+([[file:../../csrc/include/kont_lazy_expert_overclock.h::kont_lazy_overclock_t][kont_lazy_expert_overclock.h]],
+[[file:../../csrc/core/lazy_expert_model.c::kont_model_lazy_wave_enter][lazy_expert_model.c]],
+[[file:../../csrc/core/lazy_expert_slab_xfer.c::kont_model_lazy_resolve_expert_slab][lazy_expert_slab_xfer.c]],
+called live by [[file:../../csrc/core/mla_moe.c::kont_model_lazy_resolve_expert_slab][mla_moe.c]]).
+Gerbil-POO remains strictly a declarative startup policy layer with zero Scheme
+on the expert paging hot path.
+
+| Module | Responsibility | Ceiling |
+|--------+----------------+---------|
+| [[file:../../csrc/include/kont_emmu_expert_bundle.h][csrc/include/kont_emmu_expert_bundle.h]] | Single-source =KEXB1= ABI, Metal alignment & SPSC predicates | =< 250L= |
+| [[file:../../csrc/core/emmu_expert_bundle.c][csrc/core/emmu_expert_bundle.c]] | Streaming =KEXB1= writer, ARMv8 =__crc32cd=, E-core SPSC worker | =< 740L= |
+| [[file:../../csrc/core/lazy_expert_model.c][csrc/core/lazy_expert_model.c]] | Native =wave_enter= lookahead, zero-copy hot-pool, exact QSBR reclaim | =< 700L= |
+| [[file:../../csrc/core/lazy_expert_slab_xfer.c][csrc/core/lazy_expert_slab_xfer.c]] | =O(1)= zero-copy =resolve_expert_slab=, ARMv8 CRC32C, =materialize= / =attach= | =< 350L= |
+| [[file:../../csrc/ffi-engine.ss][csrc/ffi-engine.ss]] | Declarative lifecycle control-plane hooks only (zero hot-path Scheme) | =< 570L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: OS-Page-Aligned Interleaved Expert-Bundle Sidecar
+:PROPERTIES:
+:ID: kont-design-emmu-req-19
+:SYSML_REQ: REQ-EMMU-19
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_emmu_expert_bundle.h::kont_emmu_bundle_t][kont_emmu_expert_bundle.h]]
+and [[file:../../csrc/core/emmu_expert_bundle.c::kont_emmu_bundle_open][emmu_expert_bundle.c]]
+MUST coalesce every disjoint GGUF expert tensor set (=gate=, =up=, =down=, optional
+=aux= scale) into one contiguous OS-page-aligned (=sysconf(_SC_PAGESIZE)=) immutable
+=mmap= bundle verified by hardware ARMv8 =__crc32cd=, guaranteeing 1 contiguous DMA
+burst per expert (=3.00x= fewer IOPS), strict cross-expert OS page disjointness
+(=100.00%= page-exact =MADV_DONTNEED= reclamation with =0 B= leakage), and exact
+Apple Silicon Metal =newBufferWithBytesNoCopy= alignment on every bundle pointer.
+
+**** Scenario: Real Qwen4-35B-A3B and Gemma-4-26B-A4B KEXB1 Materialization and 0-ULP Verification
+- WHEN [[file:../../csrc/core/emmu_expert_bundle.c::kont_emmu_bundle_writer_add_expert][kont_emmu_bundle_writer_add_expert]]
+  packs =blk.0..3 x 16E= from official =Qwen4-35B-A3B-UD-IQ4_XS= (=29.84 GiB=,
+  =10.62 GiB= tensor stride) and =Gemma-4-26B-A4B= (=13.45 GiB= QAT =Q4_0=)
+- THEN =64/64 (100%)= bundles pass =metal_nocopy_aligned == 1=, ARMv8 =__crc32cd=,
+  and =memcmp == 0=; =MADV_DONTNEED= efficiency rises from =97.12%= / =99.02%= to
+  =100.00%= (=0 B= leaked); and cold =F_NOCACHE= I/O drops from =96= seeks to =32=
+  contiguous bursts (=3.00x= fewer IOPS, =11.61 -> 12.84 GiB/s= on Qwen4 and
+  =11.36 -> 12.59 GiB/s= on Gemma-4).
+
+*** Requirement: Lock-Free Async Cross-Layer Lookahead & Native Loader Fusion
+:PROPERTIES:
+:ID: kont-design-emmu-req-20
+:SYSML_REQ: REQ-EMMU-20
+:REQ_MODALITY: MUST
+:END:
+
+When attached to =kont_lazy_overclock_t=, the native C11 Loader and C4 Lazy Expert
+engine MUST overlap Layer =L+1..L+depth= expert DMA (=F_RDADVISE= + =MADV_WILLNEED=)
+with Layer =L= compute over a wait-free bounded SPSC ring drained by a
+=QOS_CLASS_UTILITY= Efficiency-Core worker thread (=0 <= head - tail <= cap=,
+non-blocking drop on saturation, worker join strictly before =munmap=), MUST
+resolve experts directly to zero-copy =KEXB1= pointers inside
+=kont_model_lazy_resolve_expert_slab= with =0= anonymous heap copies during
+=kont_model_lazy_sync_hot_pool=, and MUST issue 100% page-exact =MADV_DONTNEED=
+only after strict tri-domain QSBR completion.
+
+**** Scenario: Live kont_model_t and kont_lazy_overclock_t Zero-Copy Hot-Pool Fusion
+- WHEN [[file:../../csrc/core/lazy_expert_model.c::kont_model_lazy_wave_enter][kont_model_lazy_wave_enter]],
+  [[file:../../csrc/core/lazy_expert_slab_xfer.c::kont_model_lazy_resolve_expert_slab][kont_model_lazy_resolve_expert_slab]],
+  [[file:../../csrc/core/lazy_expert_model.c::kont_model_lazy_sync_hot_pool][kont_model_lazy_sync_hot_pool]],
+  and [[file:../../csrc/core/lazy_expert_model.c::kont_model_lazy_complete_drain_qsbr][kont_model_lazy_complete_drain_qsbr]]
+  execute over a live =KEXB1=-attached =kont_model_t=
+- THEN =bundle_zero_copy_hits = 16/16=, =bundle_async_lookahead_issued = 20=,
+  =bundle_exact_reclaims = 1=, =bundle_saved_heap_bytes = 6.00 MiB= with =0=
+  anonymous =posix_memalign= slabs allocated, and =kont_model_lazy_hot_pool_verify_0ulp=
+  passes =100%= bit-exact parity.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Bundle length under-aligned | =MUTANT_BUNDLE_ALIGN_DOWN= | =epistemic-mmu-expert-bundle-c11= | CBMC =rc=10=; =align_up >= payload= |
+| Unaligned bundle offset/length | =MUTANT_BUNDLE_SKIP_ADDR_ALIGN= / =LEN_ALIGN= | =epistemic-mmu-expert-bundle-c11= | CBMC =rc=10=; Metal NoCopy rejected |
+| Overlapping expert OS pages | =MUTANT_BUNDLE_ALLOW_OVERLAP= | =epistemic-mmu-expert-bundle-c11= | CBMC =rc=10=; =open()= fails closed |
+| SPSC ring overflow / zero cap | =MUTANT_SPSC_OVERFLOW_ALLOW= / =ZERO_CAP_ALLOW= | =epistemic-mmu-expert-bundle-c11= | CBMC =rc=10=; drop hint non-blocking |
+| =munmap= while E-core active | =MUTANT_BUNDLE_UNMAP_WHILE_RUNNING= | =epistemic-mmu-expert-bundle-c11= | CBMC =rc=10=; =pthread_join= precedes =munmap= |
+| Corrupt bundle payload / header | CRC32C mismatch | =kont_emmu_bundle_open= / =view_expert= | Fail-closed =-1= / =-2= |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: =KontinuumEmmuExpertBundle::Audit() = true= (=-strict -validate= pass).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuExpertBundleSafety.lean][EmmuExpertBundleSafety.lean]] (6 theorems, 0 =sorry=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-expert-bundle/epistemic_mmu_expert_bundle.qnt][epistemic_mmu_expert_bundle.qnt]] (=100,000 x 101= Rust backend, 0 violations).
+- *CBMC =--z3=*: [[file:../../dev/proofs/cbmc/epistemic-mmu-expert-bundle-c11/harness.c][epistemic-mmu-expert-bundle-c11/harness.c]] (=0/35= failed, =8/8= mutants killed =rc=10=);
+  existing [[file:../../dev/proofs/cbmc/c4-lazy-expert-overclock-c11/harness.c][c4-lazy-expert-overclock-c11/harness.c]] (=0/2616= failed).

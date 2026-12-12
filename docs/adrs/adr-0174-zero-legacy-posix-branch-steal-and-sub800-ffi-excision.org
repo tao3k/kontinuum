@@ -1,0 +1,63 @@
+#+TITLE: ADR-0174: Wave-3 Complete Zero-Legacy FFI Excision (-57 FFI: 851 -> 794, Sub-800 Milestone): Native :std/os/* Signal/Flock Migration, Pure-Scheme Branch-Steal Table & Container/Lineage/PLAS/FWHT/CRC32C/Epoch-Ledger
+#+SDD_SCHEMA: kontinuum.adr.v1
+
+* ADR-0174: Complete Zero-Legacy Wave-3 FFI Excision (-57 FFI -> 794)
+:PROPERTIES:
+:ID: kont-adr-0174
+:SDD_PARENT: kont-adr-0162
+:STATUS: Accepted
+:DATE: 2026-12-08
+:END:
+
+** Context
+
+Following =ADR-0162= (pushed as =8df8e1f6=) and upstream =REQ-IDWR-113= (=dd454c64=),
+the repository retained =851= exact =c-kont-*= FFI bindings across 20 =csrc/ffi-*.ss=
+modules. Three entire legacy POSIX signal/flock FFI subsystems (=14= FFI, 9 files)
+duplicated native Gerbil Standard Library modules (=:std/os/signal=,
+=:std/os/signal-handler=, =:std/os/pid=, =:std/os/flock=, =:std/os/device=),
+while the C branch-steal lease table (=12= FFI, =branch_steal_ops.c= +
+=kont_branch_steal.h=), pure-algorithmic container/lineage/PLAS/FWHT/CRC32C/epoch-ledger
+logic (=23= FFI), dead zero-caller =c-kont-mtl-graph-read-buf-u32= (=1= FFI), and
+static per-wave capability constants (=7= FFI) still crossed the C FFI boundary.
+
+** Decision
+
+Execute a **complete, zero-legacy** Wave-3 excision (**-57 FFI: 851 -> 794**,
+breaking below the 800-FFI milestone with =0= duplicates, =0= new FFI, and =0=
+legacy compatibility shims):
+
+1. **Physically Delete 12 Legacy Files (Zero Legacy)**:
+   - =csrc/ffi-observability-quota-drain.ss=, =csrc/core/substrate_observability_quota_drain.c=, =csrc/include/kont_emmu_observability_quota_drain.h= (-6 FFI -> =:std/os/signal=, =:std/os/signal-handler=, =:std/os/pid=)
+   - =csrc/ffi-audit-chain-policy-reload.ss=, =csrc/core/substrate_audit_chain_policy_reload.c=, =csrc/include/kont_emmu_audit_chain_policy_reload.h= (-5 FFI -> =:std/os/signal=, =:std/os/signal-handler=, =:std/os/pid=)
+   - =csrc/ffi-graceful-drain-checkpoint.ss=, =csrc/core/substrate_graceful_drain_checkpoint.c=, =csrc/include/kont_emmu_graceful_drain_checkpoint.h= (-3 FFI -> =:std/os/flock=, =:std/os/device=, =:std/os/pid=, =:std/error=)
+   - =csrc/core/branch_steal_ops.c=, =csrc/include/kont_branch_steal.h=, =dev/proofs/cbmc/branch-steal-and-prefix-handoff-c11/harness.c= (-12 FFI -> =runtime/emmu-kv/branch-steal-table.ss=)
+2. **Replace Pure-Algorithmic Subsystems with 2 Zero-FFI Pure-Scheme Modules**:
+   - =runtime/emmu-kv/branch-steal-table.ss=: exact 64-bit packed lease word
+     =[state:3 | dirty:1 | gen:16 | race_epoch:44]=, single-winner transitions,
+     and local QSBR pin accounting.
+   - =runtime/emmu-kv/container-lineage-ops.ss=: 8 fail-closed Safetensors/GGUF/FP8/MXFP4
+     validators, FNV-1a prefix block hashing (full + slice), COW prefix-lineage
+     cluster planner, stateless & stateful PLAS/FIFO scheduler + simulator, signed
+     blockwise FWHT Hadamard rotation, Castagnoli CRC32C lookup table, atomic
+     monotonic epoch ledger (=:std/vector/u8vector= + =:std/os/pid=), and 7
+     static per-wave capability bitmasks.
+3. **Eliminate Redundant & Dead FFI**:
+   - Excise duplicate =c-kont-emmu-host-phys-mem= (routed to existing =c-kont-hw-ram-bytes=)
+     and dead zero-caller =c-kont-mtl-graph-read-buf-u32= (+ its static C shim).
+4. **Permanent Boundary Lock**:
+   - Register all 11 deleted C/H/FFI files in =runtime/emmu-kv/actuator-boundary.json=
+     and =dev/check-actuator-boundary.ss= so re-introduction fails the build immediately.
+
+** Verification
+
+- **Gate 1 (Formal)**:
+  - Lean 4: =dev/proofs/lean/PosixBranchStealAndSubEightHundredFfiSafety.lean=
+    (standalone zero-import, =-DwarningAsError=true=, =0 sorry=, =0= ASCII digits in code).
+  - Strict SysML v2 (55th session package):
+    =dev/sysml/compiler/structural-context/posix-branch-steal-sub800-ffi-protocols.sysml=
+    (=KontinuumZeroLegacyPosixBranchStealSub800FfiProtocols::Audit() = true=, =0= errors).
+- **Gate 2 (Real Apple M2 Pro)**:
+  - Clean =libkontinuum_substrate.dylib= rebuild (without the 4 deleted =.c= files) +
+    Actor-Fanout =just build-serve= + =dev/check-actuator-boundary.ss= + =otool -L= zero
+    crypto/SSL + =--no-cache= Actor-Fanout & official =:clan/poo/testing/property= PBT suites.

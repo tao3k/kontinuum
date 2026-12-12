@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0109 — Whole-Layer EMMU Super-Wave Unification: Exact 0-ULP Radix Merkle Compaction, Live C11 ATTN-3 Head-Role Split & TDP E-Core Paced Runtime DI
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0109 — Whole-Layer EMMU Super-Wave Unification (Runtime.emmu +superwave-unify) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0109
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0108][ADR 0108 — 8-Query SMMLA Shared-KV Speculative Tree GQA & Multi-Request Batched Q8_0 GDN (Runtime.emmu +batched-tree-emmu)]]
+:SYSML_PACKAGE: KontinuumEmmuSuperwaveUnifyProtocols
+:END:
+
+** Context
+
+Rebasing onto =origin/feat/inward-convergence-v2= showed that Kontinuum's Plane-3 Metal 3 VPT
+Super-Wave engine (=REQ-EMMU-58..61=) already reaches =5,681.7 tok/s= Full 40-Layer End-to-End
+on real =Qwen4-35B-A3B= using =4 E-Cores (~1.2 W)= for Stage-0 and a 2-bank async CB ring for
+GPU MoE FFN, while Plane-2 policies (=runtime/residency-guard=, =runtime/oopp-prefill=,
+=runtime/epistemic-attention=) and =Runtime.emmu= (=ADR-0100..0108=) were not yet unified into
+one whole-layer multiplicative execution stack.
+
+** Decision
+
+1. *Whole-Layer Exact 0-ULP Subgroup/Tree Radix Merkle Super-Wave Compaction*:
+   - [[file:../../csrc/include/kont_simd_emmu_superwave_unify.h][kont_simd_emmu_superwave_unify.h]]
+     collapses =B_logical <= 1,024= logical tokens across multi-tenant and multi-LoRA cohorts into
+     =B_unique= deduplicated compute rows in one stack-only pass (zero heap, fail-closed tenant +
+     64-bit policy-seal + exact token-prefix verification), with bit-exact =0-ULP= gather/scatter
+     (=memcmp == 0=), compounding multiplicatively on top of the =5,681.7 tok/s= 40L GPU super-wave.
+2. *Live C11 ATTN-3 Head-Role Physical Split (=retrieval_head_mask=)*:
+   - Retrieval heads execute full Plane-A pruned 2D SMMLA Mixed-KV while local-induction heads
+     skip Plane-A interior scans and interior blocks completely, attending strictly to
+     =O(sink + local)= =Q8_0= Hot anchors so 4 E-Core (~1.2 W) Stage-0 remains hidden even behind
+     a 4x Merkle-compacted GPU super-wave.
+3. *Explicit Yuanxu Runtime DI Unification & TDP-Paced Wave Pipeline*:
+   - Exposes =(emmu ... +superwave-unify)= in [[file:../../init.ss][init.ss]], adds isolated Lever-E
+     domain FFI [[file:../../csrc/ffi-superwave.ss][ffi-superwave.ss]], and adds
+     =dynamic-wave-execute-tdp-paced-fanout!= in
+     [[file:../../runtime/wave-pipeline/dynamic-pipeline.ss][dynamic-pipeline.ss]].
+
+** Requirements & Scenarios
+
+*** Requirement: Whole-Layer 0-ULP Merkle Super-Wave Compaction, ATTN-3 Split & TDP E-Core Pacing
+:PROPERTIES:
+:ID: kont-adr-0109-req-1
+:REQ_ID: REQ-EMMUSW-1
+:SYSML_REQ: REQ-EMMUSW-1
+:END:
+
+Whole-layer super-wave execution SHALL isolate cross-tenant and cross-LoRA prefixes fail-closed,
+preserve bit-exact =0-ULP= gather/scatter parity, execute local-induction heads with zero
+interior reads, and enforce live available-RAM admission and TDP E-Core pacing with
+=policy_bits == 0=.
+
+**** Scenario: Multi-Cohort Super-Wave Compaction and 4 E-Core ATTN-3 Co-Execution
+- WHEN 16 requests x 64 tokens (=1,024= logical tokens) spanning multiple tenants and LoRA
+  policies run through =compact-emmu-merkle-superwave!= and =execute-emmu-attn3-head-role-fanout!=
+  under =efficiency-background= (4 E-Cores) and =interactive-performance= (8 P-Cores).
+- THEN cross-tenant/cross-LoRA cohorts never alias, gather/scatter output matches uncompacted
+  execution bit-for-bit (=0-ULP=), local heads suffer zero NaN leakage, and 4 E-Core output
+  matches 8 P-Core output bit-for-bit (=0-ULP=).
+
+** Verification & Evidence
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuWholeLayerSuperwaveUnifySafety.lean][EmmuWholeLayerSuperwaveUnifySafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-superwave-unify-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-superwave-unify-protocols.sysml][emmu-superwave-unify-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/superwave-unify.ss][superwave-unify.ss]], [[file:../../t/integration/server/emmu-whole-layer-superwave-redteam-test.ss][emmu-whole-layer-superwave-redteam-test.ss]], [[file:../../benchmarks/emmu-whole-layer-superwave-bench.ss][emmu-whole-layer-superwave-bench.ss]].

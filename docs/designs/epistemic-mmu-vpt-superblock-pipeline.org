@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Per-Tensor Open Strata, Native IQ4_XS/Q4_K Super-Blocks & Single-CB Multi-Layer AMX Pipeline
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Per-Tensor Open Strata, Native IQ4_XS/Q4_K & Single-CB Multi-Layer Pipeline :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-vpt-superblock-pipeline
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-vpt-amx-mixed-dtype][Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX MoE Platform Specialization]]
+:SYSML_PACKAGE: KontinuumEmmuVptSuperblockPipeline
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Dataflow
+
+Official multi-shard frontier MoE weights such as =Qwen4-35B-A3B-UD-IQ4_XS=
+(=29.84 GiB=, =40 layers x 256 experts = 10,240 experts=) store =gate/up= in
+=IQ4_XS= (=136 B / 256 weights=) inside Shard-1 Window 0 and =down= in =Q4_K=
+(=144 B / 256 weights=) inside Shard-1 Window 1 (exceeding Apple Silicon's
+=18.72 GiB= hardware =maxBufferLength=). To execute all =40= layers zero-copy
+directly from official GGUF windows without transcoding a single byte and
+without inter-layer CPU-GPU sync stalls, this specification extends the
+platform-neutral GPU VPT with independent per-tensor open strata and 256-weight
+super-block dtypes, paired with an Apple Silicon platform-scoped Pareto-adaptive
+M8/M32 single-command-buffer multi-layer AMX pipeline:
+
+#+begin_src mermaid
+flowchart LR
+  subgraph PlaneTwo["Plane 2: Open Composable Strata & Apple Platform Profile"]
+    MESH["ComposedStrataMesh. (Q4_0=0, Q2_0_EMMU=1, IQ4_XS=2, Q4_K=3)"]
+    APROF["macos-apple-silicon.ss (M8 B<=16 + M32 B>16 Pareto AMX)"]
+    MESH --> APROF
+  end
+
+  subgraph CoreNeutral["Plane 3 Platform-Neutral Core (csrc/include/ + csrc/core/)"]
+    VPT["kont_emmu_gpu_vpt_t (64B PTE: gate_sid, up_sid, down_sid + 256-w super-blocks)"]
+    MASK["kont_emmu_gpu_vpt_collect_strata_for_mask (Union Wave Residency Mask)"]
+    VPT --> MASK
+  end
+
+  subgraph AppleMetal["Apple Silicon Platform Backend (csrc/include/platform/apple_silicon.h + csrc/backends/metal/)"]
+    CB["1x Metal 3 Command Buffer (40L Qwen4 / 30L Gemma-4, 0 Inter-Layer Sync)"]
+    AMX["metal_vpt_q4_moe.m (On-Chip IQ4_XS + Q4_K + Q4_0 + Q2_0_EMMU, Adaptive M8/M32)"]
+    W0["Window 0 (IQ4_XS gate/up)"]
+    W1["Window 1 (Q4_K down)"]
+    GM["Gemma-4 Window (Q4_0, 13.45 GiB co-resident)"]
+    MASK --> CB
+    CB --> AMX
+    AMX -.-> W0
+    AMX -.-> W1
+    AMX -.-> GM
+  end
+#+end_src
+
+- **Platform-Neutral Core** ([[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_strata][kont_emmu_gpu_vpt.h]], [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_stage_pte][emmu_gpu_vpt.c]]):
+  Zero Apple/AMX symbols (=ZERO_AMX_IN_NEUTRAL_CORE_OK=). Supports independent
+  =(gate_stratum_id, up_stratum_id, down_stratum_id)= inside the 64-byte PTE,
+  cross-bank refcounting across all three tensors, and 256-weight super-block
+  byte coverage for =IQ4_XS= (=136 B/256=) and =Q4_K= (=144 B/256=).
+- **Apple Silicon Platform Layer** ([[file:../../csrc/include/platform/apple_silicon.h::KONT_APPLE_AMX_WAVE_GROUP_MAX][apple_silicon.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss::+macos-apple-silicon-vpt-amx-specs+][macos-apple-silicon.ss]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_multilayer_amx][metal_vpt_q4_moe.m]]):
+  Strictly scoped to macOS Apple Silicon. Encodes =L= consecutive MoE layers
+  into ONE Metal command buffer with adaptive Pareto selection (=M8= for
+  =B <= 16=, =M32= 4-strip single-weight-load for =B > 16=).
+- **Plane 2 Mesh** ([[file:../../runtime/residency/composable-residency-mesh.ss::Iq4xsZeroCopyStratum.][composable-residency-mesh.ss]]):
+  Exports =Iq4xsZeroCopyStratum.= (=gpu-dtype-code: 2=) and =Q4kZeroCopyStratum.=
+  (=gpu-dtype-code: 3=).
+
+** 2. Requirements & Scenarios
+
+*** Requirement: Per-Tensor Independent Open Strata & Native IQ4_XS/Q4_K Super-Block VPT Support
+:PROPERTIES:
+:ID: kont-design-emmu-req-32
+:SYSML_REQ: REQ-EMMU-32
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_strata][kont_emmu_gpu_vpt.h]]
+and [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_stage_pte][emmu_gpu_vpt.c]]
+MUST preserve the 64-byte =kont_gpu_expert_pte_t= layout while validating
+independent =(gate, up, down)= physical strata bounds and cross-bank refcounts,
+and MUST validate exact 256-weight super-block byte coverage for native =IQ4_XS=
+(=136 B / 256 weights=) and =Q4_K= (=144 B / 256 weights=) with zero weight
+transcoding.
+
+**** Scenario: Zero-Copy Bit-Exact 0-ULP Qwen4-35B-A3B Execution Across Split GGUF Windows
+- WHEN [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_mixed_amx][kont_metal_vpt_moe_dispatch_mixed_amx]]
+  executes real =Qwen4-35B-A3B-UD-IQ4_XS= Layer 0 Expert 0 (=H=2048, F_exp=512, SiLU=)
+  reading =gate/up= (=IQ4_XS=) from Window 0 and =down= (=Q4_K=) from Window 1
+  against an independent CPU GGML reference dequantizer
+- THEN GPU output matches CPU reference with =cos = 1.0000000= and
+  =max_abs_diff = 0.000000= (bit-exact 0-ULP) with zero weight transcoding.
+
+*** Requirement: Zero-Sync Single-Command-Buffer Multi-Layer Pipelined AMX Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-req-33
+:SYSML_REQ: REQ-EMMU-33
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_metal_vpt_moe.h::kont_metal_vpt_moe_dispatch_multilayer_amx][kont_metal_vpt_moe.h]]
+and [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_multilayer_amx][metal_vpt_q4_moe.m]]
+MUST encode =L >= 1= consecutive MoE layers into ONE single Metal 3 command
+buffer with ONE union =useResources:= residency mask and zero inter-layer
+CPU-GPU sync barriers, automatically selecting Pareto-optimal =M8= (=B <= 16=)
+or =M32= (=B > 16=) Apple Silicon AMX kernels.
+
+**** Scenario: Co-Resident 43.28 GiB Full 40L Qwen4 & Full 30L Gemma-4 Single-CB Qualification
+- WHEN [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_multilayer_amx][kont_metal_vpt_moe_dispatch_multilayer_amx]]
+  executes all 40 layers (=10,240= experts) of real =Qwen4-35B-A3B= (=29.84 GiB=)
+  and all 30 layers (=3,840= experts) of co-mapped =Gemma-4-26B-A4B= (=13.45 GiB=)
+  in one single command buffer on 32 GiB Apple M2 Pro
+- THEN full 40L =Qwen4-35B-A3B= executes =B=8= in =20.68 ms= (=386.8 MoE tok/s=),
+  =B=16= in =34.96 ms= (=457.7 MoE tok/s=), and =B=32= via =M32= in =49.70 ms=
+  (*=643.9 MoE tok/s=*) at =phys_fp = 15.39 MiB= (0.047% of 32 GiB RAM), and
+  full 30L =Gemma-4-26B-A4B= executes =B=8= in =24.61 ms= (=325.1 MoE tok/s=)
+  and =B=32= in =72.77 ms= (*=439.7 MoE tok/s=*) at =phys_fp = 22.47 MiB=.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Unknown super-block dtype / non-256 aligned cols | =MUTANT=1..2= | =epistemic-mmu-vpt-superblock-pipeline-c11= | CBMC =rc=10=; =kont_gpu_vpt_dtype_tensor_bytes= returns =0= |
+| Inactive or OOB per-tensor up/down stratum | =MUTANT=3..5= | =epistemic-mmu-vpt-superblock-pipeline-c11= | CBMC =rc=10=; =kont_gpu_vpt_pte_valid= rejects (=-1=) |
+| Truncated IQ4_XS / Q4_K PTE byte length | =MUTANT=6..8= | =epistemic-mmu-vpt-superblock-pipeline-c11= | CBMC =rc=10=; multi-layer dispatch fails closed (=-7=) |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-vpt-superblock-pipeline.sysml][epistemic-mmu-vpt-superblock-pipeline.sysml]] (=KontinuumEmmuVptSuperblockPipeline::Audit() = true=, 0 errors).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuVptSuperblockPipelineSafety.lean][EmmuVptSuperblockPipelineSafety.lean]] (=LEAN4_VPT_SUPERBLOCK_PIPELINE_OK=, 6/6 theorems, 0 =sorry=, =-DwarningAsError=true=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-vpt-superblock-pipeline/epistemic_mmu_vpt_superblock_pipeline.qnt][epistemic_mmu_vpt_superblock_pipeline.qnt]] (=100,000 x 101= Rust backend, =10.2M= states, 0 violations).
+- *CBMC*: [[file:../../dev/proofs/cbmc/epistemic-mmu-vpt-superblock-pipeline-c11/harness.c][epistemic-mmu-vpt-superblock-pipeline-c11/harness.c]] (Nominal =0/245= failed, =8/8= red-team mutants killed =rc=10=).
+- *Plane-3 Purity & Neutral Core*: =ZERO_AMX_IN_NEUTRAL_CORE_OK= + 12/12 Plane-3 native source purity verified.

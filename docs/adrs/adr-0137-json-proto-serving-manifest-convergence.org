@@ -1,0 +1,146 @@
+#+TITLE: ADR-0137: Canonical Plane-2 json-proto Serving Plane & CLI Migration, ADR-0134/0136 & REQ-IDWR-93..94 Convergence, Audit F22 Seal & Build Dirty-Closure Tracking
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
+#+DATE: 2026-12-07
+#+STATUS: Accepted
+#+SCHEMA: kontinuum.sdd.adr.v1
+#+PHASE: 86
+#+REQUIREMENTS: REQ-JPROTO-1, REQ-JPROTO-2, REQ-JPROTO-3, REQ-JPROTO-4, REQ-JPROTO-5
+
+* Context
+
+After pushing =ADR-0135= (=24fa8dc9=, parent =97f76bd4=, 28th rebase on
+=feat/inward-convergence-v2=), an audit of the repository's three existing
+=json-proto= pillars (=models/mtl-graph/json-proto.ss=,
+=runtime/decode/strategies/*.json=, and =REQ-IDWR-94=
+=server/idwr-mesh/protocol-json-proto.ss= + =server/idwr-mesh/protocols/*.json=)
+and the newest upstream commits (=6cf9e6fd=, =700b137b=, =97f76bd4=, =77495f56=) revealed
+five concrete convergence gaps:
+
+1. *Duplicated hardcoded Scheme route & CLI tables across 8 modules*: Every time
+   upstream landed a new serving endpoint (=ADR-0132=, =ADR-0133=, =ADR-0134=,
+   =REQ-IDWR-93=, =REQ-IDWR-94=), route lists and integer counts had to be
+   manually synchronized across 6 Plane-2 policy modules in
+   =runtime/residency/=, linear =string=?= dispatch chains in
+   =server/delta-strata/microkernel-serving.ss=, and help text / flag maps in
+   =server/http-plane/kontinuum.ss=.
+2. *No shared Plane-2 lightweight =json-proto= codec*:
+   =server/idwr-mesh/protocol-json-proto.ss= lives in Plane 3 (=server/=), and
+   =models/mtl-graph/json-proto.ss= depends on =:clan/poo/mop= /
+   =:clan/poo/type=. Neither supported =(ProtoList (ProtoRecord ...))= nested
+   prototype arrays with recursive =proto->json-hash= projection.
+3. *Incremental build bug for all embedded =json-proto= files*:
+   =dev/build-fanout-serve.ss='s =walk-form!= tracked =(include "...")= but did NOT
+   track =(json-proto Contract "./rel.json")=, so editing any embedded L1 JSON
+   prototype across =models/=, =runtime/=, or =server/= could be skipped by the
+   incremental dirty-closure filter.
+4. *Silent =404= drops on unified gateway for =ADR-0134= & =REQ-IDWR-93..94=*:
+   - =97f76bd4= (=ADR-0134=) added 5 Island-2 EMMU routes (=GET /v1/emmu/{healthz,readyz,metrics}=,
+     =POST /v1/emmu/sessions/{quota/admit,signal/trigger}=), and =77495f56= (=ADR-0136=)
+     added 4 Island-2 EMMU audit/policy routes (=GET /v1/emmu/{audit/verify,policy/telemetry}=,
+     =POST /v1/emmu/{audit/append,policy/reload}=).
+   - =6cf9e6fd= (=REQ-IDWR-93=) & =700b137b= (=REQ-IDWR-94=) added 17 Island-3
+     standard serving, distributed protocol-registry, and zero-8D admin manifest
+     entries (18 live =(method, path)= routes including =GET/DELETE /v1/responses/{id}=,
+     =POST /v1/responses=, vLLM =/sleep=, =/wake_up=, =/is_sleeping=,
+     =/reset_prefix_cache=, SGLang =/flush_cache=, =/get_model_info=,
+     =/get_server_info=, =/v1/routing/cache-affinity=, K8s GIE/EPP
+     =/v1/protocols{,/{id}}=, and =/admin/{tenants,protocols/load,reload-policy,audit/tail,audit/verify}=),
+     plus 2 =kontinuum mesh= CLI flags (=--protocol-spec-file=, =--node-id=).
+   - All 17 Island-3 manifest entries silently returned =404= on
+     =dispatch-unified-microkernel-serving-route=, and query parameters such as
+     =POST /sleep?level=2= or =GET /admin/audit/tail?limit=10= failed exact
+     =string=?= matching when =dispatch-target= carried =?query=.
+5. *Security Audit Findings =F22= (closed live) & =F23= (read-only)*:
+   - *F22 (CLOSED LIVE on unified gateway)*: Both =POST /v1/responses=
+     (=standard-serving-protocol.ss:233-235=) and =POST /v1/routing/cache-affinity=
+     (=distributed-cache-affinity.ss:241-243=) read optional =tenant_domain= via
+     =http-json-extract-int ... 1001=, silently falling back to tenant =1001= if
+     a caller supplies an invalid explicit value (=0=, =-1=, ="bad"=, =null=,
+     =1.5=, =false=, or =4294967296=).
+   - *F23 (Read-only, neutralized on unified gateway)*:
+     =packstore-tenant-auth-policy.ss:286= and =packstore-ratelimit-audit.ss:366,382=
+     match =/admin/reload-policy=, =/admin/audit/tail=, and =/admin/audit/verify=
+     using substring =http-str-find-sub=. Direct calls to =mesh-gateway= remain
+     exposed; calls through =unified-http-listener.ss= and
+     =microkernel-serving.ss= are protected by exact =string=?= + method gates.
+
+* Decision
+
+Adopt =ADR-0137= with strictly zero C/Metal/CUDA edits (=C=0=), zero edits to
+=server/idwr-mesh/*= or =docs/README.org=, zero =server/= imports inside
+=runtime/= (=RUNTIME_IMPORTS_SERVER=0=), and strictly zero ASCII digits =[0-9]=
+in all new non-ADR filenames (including all =.json= prototypes!), namespaces,
+and Lean 4 theorem names:
+
+- *REQ-JPROTO-1*: Introduce =runtime/residency/json-proto-codec.ss= importing
+  ONLY =:std/encoding/json= and =:clan/poo/object=, exporting =ProtoString=,
+  =ProtoNonEmptyString=, =ProtoBool=, =ProtoInteger=, =ProtoReal=, =ProtoEnum=,
+  =ProtoList= (supporting nested =ProtoRecord= prototype arrays), =ProtoRecord=,
+  =json-proto=, =json-proto-at=, =json-proto-datum=, =json-proto-text=,
+  =proto-compose=, and recursive =proto->json-hash=. Update
+  =dev/build-fanout-serve.ss= =walk-form!= to record =(json-proto ... "<path>")=
+  files as tracked build inputs.
+- *REQ-JPROTO-2*: Author 8 zero-digit L1 JSON prototypes under
+  =runtime/residency/manifests/=:
+  - =island-microkernel.json= (7 prefix routes; order =/v1/microkernel/async/= before =/v1/microkernel/=)
+  - =island-emmu-core.json= (23 routes: =ADR-0114..0119=, =ADR-0132..0133=)
+  - =island-emmu-observability.json= (POO-extends =IslandEmmuCoreProfile.= with +5 =ADR-0134= + 4 =ADR-0136= routes -> 32 total)
+  - =island-mesh-core.json= (8 top-level routes + 25 legacy =/v1/8d/*= & =/v1/mesh/*= exact =sub-routes= with RFC 8594 deprecation metadata; order =/healthz= before =/health=)
+  - =island-mesh-standard.json= (POO-extends =IslandMeshCoreProfile.= with +17 =REQ-IDWR-93..94= routes -> 25 total; orders =/v1/responses/= before =/v1/responses= and =/v1/protocols/= before =/v1/protocols=)
+  - =cli-mesh-flags.json= (13 canonical + 4 asset = 17 flags)
+  - =cli-serve-flags.json= (9 flag -> env mappings)
+  - =governance-defaults.json= (canonical LOC, single-exe, tenant-domain, and target-length bounds)
+  Load and compose them in =runtime/residency/serving-manifest-proto.ss= with
+  pre-compiled O(1) hash lookup tables, single-segment =prefix-item= validation,
+  fail-closed runtime extension validator =validate-island-manifest-extension=,
+  and =serving-manifest-protos-json= discovery serializer.
+- *REQ-JPROTO-3*: Migrate all 6 Plane-2 policy modules
+  (=microkernel-serving-governor.ss=, =subspace-head-bank-policy.ss=,
+  =head-bank-budget-policy.ss=, =tail-effect-wave-policy.ss=,
+  =explicit-frame-wave-policy.ss=, =split-limb-seal-and-route-policy.ss=,
+  =multi-island-route-and-fingerprint-policy.ss=) to derive every route list and
+  cardinality dynamically from =serving-manifest-proto.ss=.
+- *REQ-JPROTO-4*: Switch =server/delta-strata/microkernel-serving.ss= (shrinking
+  489L -> 464L) to O(1) table-driven dispatch via =proto-island-two-route-lookup=
+  and =proto-island-three-route-lookup=, add =GET /v1/serving/protos= discovery,
+  preserve full =?query= forwarding on Island 3 (=POST /sleep?level=2=,
+  =GET /admin/audit/tail?limit=10=), sanitize =text/event-stream= SSE payloads on
+  Island 3 (=REQ-IDWR-94=), close *Audit F22* via =optional-u32= sealing on
+  =POST /v1/responses= and =POST /v1/routing/cache-affinity=, and drive
+  =server/http-plane/kontinuum.ss= usage & =serve= flag parsing directly from
+  the L1 JSON-proto CLI prototypes.
+- *REQ-JPROTO-5*: Verify via SysML v2, pure-integer Quint (50k x 60, Rust backend),
+  Lean 4 (30 public / 0 private / 0 digits in theorem names), live loopback TCP
+  E2E tests (including cross-parity against =server/idwr-mesh/protocols/*.json=),
+  and permanent zero-digit modularity gates.
+
+* Exact Cardinalities
+
+| Surface | Formula | Count |
+|---|---|---|
+| Total 3-island manifest | =7 (microkernel) + 32 (emmu) + 25 (idwr)= | =64= |
+| Island-2 POST | =20 (required-u32) + 2 (operator-reaper)= | =22= |
+| Island-2 GET | =6 (core) + 3 (ADR-0134 probes) + 2 (ADR-0136 audit/policy)= | =11= |
+| Island-2 live surface | =22 POST + 11 GET = 32 + 1 (exact+stream)= | =33= |
+| Island-2 SSE POST | =unified-wave/stream=, =resumable-wave/{,resume/}stream=, =durable-stream/{start,resume}= | =5= |
+| Island-3 POST | =20 (prefix) + 1 (chat) + 8 (standard)= | =29= |
+| Island-3 POST seal partition | =18 (required-u32) + 2 (optional-u32) + 7 (admin-bearer) + 1 (operator) + 1 (openai)= | =29= |
+| Island-3 GET | =5 (prefix) + 5 (probe/models) + 9 (standard)= | =19= |
+| Island-3 DELETE | =/v1/responses/{id}= | =1= |
+| Island-3 live surface | =29 POST + 19 GET + 1 DELETE= | =49= |
+| Intra-island order constraints | =async < micro=, =healthz < health=, =responses/ < responses=, =protocols/ < protocols= | =4= |
+| =kontinuum mesh= CLI flags | =13 (canonical) + 4 (asset)= | =17= |
+| =kontinuum serve= CLI flags | =8 (canonical) + 1 (alias)= | =9= |
+
+* Audit Ledger Status
+
+- =F12=, =F13..F13-ext4=, =F16=, =F20=: CLOSED LIVE on unified gateway (now table-driven via L1 JSON-proto).
+- =F22=: *CLOSED LIVE* on unified gateway via =optional-u32= guard (=adr-0137-f22-optional-u32-seal=).
+- =F19= (=emmu-streaming-silicon-serving.ss:151-153=), =F21= (=mesh-gateway.ss:451-457=), =F23= (=packstore-tenant-auth-policy.ss:286=, =packstore-ratelimit-audit.ss:366,382=): read-only sibling-file findings; =F21= and =F23= are neutralized for all traffic traversing the unified HTTP listener/gateway.
+
+* Verification Artifacts
+
+- SysML v2: =dev/sysml/compiler/structural-context/json-proto-serving-manifest-convergence.sysml=
+- Quint: =dev/proofs/quint/json-proto-serving-manifest-convergence/json_proto_serving_manifest_convergence.qnt=
+- Lean 4: =dev/proofs/lean/JsonProtoServingManifestConvergenceSafety.lean=
+- E2E Test: =t/integration/server/json-proto-serving-manifest-convergence-test.ss=

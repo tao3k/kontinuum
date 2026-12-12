@@ -1,0 +1,208 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Split-Stage Half-Core GPU Chunked-WY GDN, Single-TG Fused DynK-Coalescer & Quarter-Core WS16-2Bar AMX
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Split-Stage Half-Core GPU Chunked-WY GDN, Fused DynK-Coalescer & Quarter-Core WS16-2Bar AMX :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-gpu-gdn-fused-ws16
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-gpu-gdn-ws64][Independent OOPP Prefill & Epistemic Attention Modules, GPU Chunked-WY GDN & WS32/WS64 Overlap]]
+:SYSML_PACKAGE: KontinuumEmmuGpuGdnFusedWs16
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+This specification defines two orthogonal hardware-efficiency breakthroughs
+that extend the Single-CB Hybrid Transformer actuator (=REQ-EMMU-48..49=)
+beyond the *2,000+ tok/s* real-weight throughput threshold on Apple Silicon
+unified memory while maintaining bit-exact numerical fidelity and zero-rollback
+speculative state semantics:
+
+1. *=REQ-EMMU-50= — Split-Stage Half-Core GPU Chunked-WY GDN & Zero-Barrier T=1 Fast Path*:
+   Decomposes Chunked-WY GDN recurrence (=ADR-0094=) into a zero-SRAM,
+   zero-barrier single-token fast path (=T = 1=) and a split-stage chunk path
+   (=T in [2..32]=) consisting of a once-per-head L2-resident Gram precompute
+   (=2,116 floats = 8,464 B/head=, =270,848 B= for 32 heads) followed by a
+   strict half-core SRAM (=12,800 B <= 16,384 B=) state sweep enabling =2+=
+   concurrent threadgroups per GPU core with 4-simdgroup parallel output
+   projection and single-sweep FP32 AMX prefix commit.
+2. *=REQ-EMMU-51= — Single-TG Fused DynK-Softmax + Parallel 6-Bucket Coalescer & Quarter-Core WS16-2Bar AMX*:
+   Fuses per-token mass-preserving Dynamic Top-K softmax selection directly into
+   the single-threadgroup 256-thread parallel 6-bucket indirect coalescer
+   (eliminating 40 full GPU pipeline barriers and intermediate expert-ID DRAM
+   round-trips across 40-layer models) and introduces a quarter-core
+   =WS16-2Bar= AMX kernel (=6,400 B <= 16,384 B= SRAM, =4= threadgroups/core)
+   consuming FP16 =x_norm_h= directly for Bucket 2 (=[9..16]= tokens/expert).
+
+*** Architectural Diagram
+
+#+begin_src mermaid
+flowchart LR
+  subgraph GDN["REQ-EMMU-50: Split-Stage Half-Core GDN (ADR-0094)"]
+    T1["T=1 Fast Path\n0 B SRAM, 0 Barriers\n128 thr/head"]
+    GA["Stage-A: Shared L2 Gram\n1 TG/head -> 8,464 B/head\n(270 KiB for 32H)"]
+    GB["Stage-B: Half-Core Sweep\n12,800 B <= 16 KiB SRAM\n2+ TGs/core, 4-SG O_out\nRO=0-byte mutation"]
+    GA --> GB
+  end
+
+  subgraph FFN["REQ-EMMU-51: Fused DynK-Coalescer + WS16-2Bar AMX"]
+    RMS["RMSNorm + ShGate\n-> FP32 x_norm + FP16 x_norm_h"]
+    RL["Router Logits\n(SW8 / AMX)"]
+    FC["Single-TG 256-thr Fused\nDynK-Softmax + 6-Bucket Coalescer\n(-40 GPU Barriers)"]
+    WS["Concurrent Shared || 6-Bucket Sparse\nBkt2: WS16-2Bar (6,400 B, 4 TG/core)\nBkt3: WS32-2Bar | Bkt4: WS64-2Bar | Bkt5: WS128-2Bar"]
+    RMS --> RL --> FC --> WS
+  end
+
+  GDN --> RMS
+  T1 --> RMS
+#+end_src
+
+** 2. Normative Requirements & Verification Scenarios
+
+*** Requirement: Split-Stage Half-Core GPU Chunked-WY GDN & Zero-Barrier T=1 Fast Path
+:PROPERTIES:
+:ID: kont-req-emmu-50
+:SYSML_REQ: REQ-EMMU-50
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 platform-neutral contract (=csrc/include/kont_emmu_gpu_gdn_fused.h=)
+and Apple Silicon platform specialization (=csrc/include/platform/apple_silicon.h=,
+=csrc/backends/metal/metal_vpt_msl_gdn_fused_ws16.h=) MUST enforce:
+- Zero-rollback read-only speculative evaluation: whenever =read_only_eval != 0=,
+  =commit_len= MUST be =0= and parent state =S_state= MUST observe =0= mutated bytes.
+- L2-resident Gram workspace sizing: for =chunk_tokens > 1=, allocated Gram
+  scratch MUST satisfy =scratch_bytes >= n_heads * 8464= bytes.
+- Half-core SRAM residency on Apple Silicon: Stage-B sweep threadgroup memory
+  MUST satisfy =4096 + 4096 + 4608 = 12800 B <= 16384 B= (=<= 50%= of the
+  32 KiB per-core threadgroup pool), guaranteeing =2+= resident threadgroups
+  per GPU core.
+- Single-token decode (=T = 1=) MUST route to the zero-barrier, zero-SRAM fast
+  kernel (=kont_gpu_gdn_use_t1_fast=).
+
+**** Scenario: Read-Only Speculative GDN Evaluation Preserves Parent State Bit-for-Bit
+- Given a 32-head =128 x 128= GDN recurrence state =S_state= and a 32-token
+  speculative wave with =flags = 1= (=read_only_eval=) and =commit_len = 0=.
+- When =kont_metal_vpt_dispatch_gdn_wy= executes Stage-A Gram and Stage-B
+  half-core sweep on Metal 3.
+- Then =S_state= has exactly =0= mutated bytes (=memcmp == 0=) and =O_out=
+  matches the serial FP64/FP32 reference with =cos = 1.0000000=, =max_abs = 0.000000=.
+
+**** Scenario: Partial Prefix Commit Matches Serial Reference on Both Output and State
+- Given =T = 32= and =commit_len = 16= with =flags = 0=.
+- When the split-stage half-core kernel runs on Metal 3.
+- Then both =O_out= (all 32 tokens) and the updated =S_state= (after 16 committed
+  tokens) match the exact serial reference with =cos = 1.0000000=, =max_abs = 0.000000=.
+
+*** Requirement: Single-TG Fused DynK-Softmax + 6-Bucket Coalescer & Quarter-Core WS16-2Bar AMX
+:PROPERTIES:
+:ID: kont-req-emmu-51
+:SYSML_REQ: REQ-EMMU-51
+:REQ_MODALITY: MUST
+:END:
+The Plane-3 fused routing-coalescing contract (=kont_gpu_fused_dynk_coalesce_ok=)
+and Apple Silicon quarter-core AMX contract (=kont_apple_vpt_ws16_2bar_ok=) MUST enforce:
+- For =1 <= batch_tokens <= 256=, =n_experts <= 512=, =1 <= k_min <= top_k <= 16=,
+  =5000 <= thresh_bps <= 10000=, and =tg_threads == 256=, DynK softmax selection
+  and parallel 6-bucket histogram/prefix-sum/scatter execute in a single
+  256-thread threadgroup without an intervening GPU pipeline barrier or
+  intermediate =ids= DRAM round-trip.
+- For =batch_tokens > 256= (e.g., =384= and =512= OOPP chunk waves), the
+  dispatcher MUST transparently fall back to the multi-TG DynK-Softmax +
+  256-thread parallel 6-bucket coalescer while retaining =WS16-2Bar= for Bucket 2.
+- =WS16-2Bar= threadgroup SRAM MUST satisfy =3072 + 1280 + 2048 = 6400 B <= 16384 B=
+  with exactly =2= barriers per =K=32= iteration, reading FP16 =x_norm_h= directly
+  for Bucket 2 (=[9..16]= tokens/expert).
+
+**** Scenario: Fused DynK-Coalescer and WS16-2Bar Preserve Exact Output Equivalence
+- Given real 40-layer Qwen4-35B-A3B and 30-layer Gemma-4-26B-A4B weights at
+  =B = 128=, =tau = 10000 bps=.
+- When dispatched through =kont_metal_vpt_dispatch_hybrid_transformer_cb=.
+- Then Layer-0 outputs match the prior unified pipeline with =0= NaNs and
+  =cos = 1.0000000= (=max_abs = 0.000000=) on Qwen4 and =cos = 0.9999999= on Gemma-4.
+
+** 3. Formal Verification & Adversarial Red-Team Evidence (Gate-1)
+
+All four formal layers passed with zero errors and zero warnings prior to
+kernel compilation:
+
+| Verification Layer | Artifact | Scope & Result |
+|--------------------+----------+----------------|
+| SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-gpu-gdn-fused-ws16.sysml][epistemic-mmu-gpu-gdn-fused-ws16.sysml]] | =sysml2 -strict -validate -calc=: =Audit() = true=, 0 errors |
+| Lean 4 | [[file:../../dev/proofs/lean/EmmuGpuGdnFusedWs16Safety.lean][EmmuGpuGdnFusedWs16Safety.lean]] | 6/6 theorems proved, =-DwarningAsError=, 0 =sorry= |
+| Quint TLA+ | [[file:../../dev/proofs/quint/epistemic-mmu-gpu-gdn-fused-ws16/epistemic_mmu_gpu_gdn_fused_ws16.qnt][epistemic_mmu_gpu_gdn_fused_ws16.qnt]] | 100,000 traces x 102 steps, =[ok] No violation found= |
+| CBMC C11 | [[file:../../dev/proofs/cbmc/epistemic-mmu-gpu-gdn-fused-ws16-c11/harness.c][harness.c]] | 0/23 assertions failed; *8/8* red-team mutants KILLED (=rc=10=) |
+
+*** Red-Team Adversarial Mutants Killed by CBMC (=8/8=)
+
+| Mutant | Injected Defect | Outcome |
+|--------+-----------------+---------|
+| =M1= | Allow =read_only_eval = 1= with =commit_len > 0= | KILLED (=rc=10=) |
+| =M2= | Under-allocate L2 Gram scratch below =n_heads * 8464 B= | KILLED (=rc=10=) |
+| =M3= | Exceed half-core GDN SRAM budget (=> 16,384 B=) | KILLED (=rc=10=) |
+| =M4= | Allow =T = 1= fast path when =chunk_tokens != 1= | KILLED (=rc=10=) |
+| =M5= | Exceed 256-thread fused coalescer batch bound (=> 256=) | KILLED (=rc=10=) |
+| =M6= | Allow fused coalescer with =k_min > top_k= | KILLED (=rc=10=) |
+| =M7= | Violate quarter-core =WS16-2Bar= SRAM bound (=> 16,384 B=) | KILLED (=rc=10=) |
+| =M8= | Allow =WS16-2Bar= with =barriers != 2= | KILLED (=rc=10=) |
+
+** 4. Empirical Real-Weight Qualification (Apple M2 Pro, 32 GiB Unified Memory)
+
+Measured directly on official real model GGUF weights mapped zero-copy via
+=newBufferWithBytesNoCopy= inside a single Metal 3 Command Buffer (=0= host
+syncs), using 100%-real model router weights:
+
+*** 1. Standalone GPU Split-Stage Half-Core Chunked-WY GDN (=32H x 128x128=)
+
+| Mode | =T= | Commit | Latency/Layer | 30L Total | 30L Throughput | Accuracy vs Serial Ref |
+|------+-----+--------+---------------+-----------+----------------+------------------------|
+| RO Speculative | 32 | 0 | — | — | — | =0= mutated bytes, =cos = 1.0000000= |
+| Partial Commit | 32 | 16 | — | — | — | =O_out= & =S_state= =cos = 1.0000000= |
+| =T=1= Fast Path | 1 | 1 | =0.192 ms/L= | =5.77 ms= | =173.2 tok/s= | exact |
+| Half-Core Split | 16 | 16 | =0.453 ms/L= | =13.59 ms= | =1,177.3 tok/s= | exact |
+| Half-Core Split | 32 | 32 | =0.553 ms/L= | =16.60 ms= | =1,927.1 tok/s= | *3.09x* vs prior =1.709 ms/L= |
+
+*** 2. Real 40-Layer Qwen4-35B-A3B (=29.84 GiB=, IQ4_XS + Q4_K + Q8_0 Shared, =cos = 1.0000000=)
+
+| Batch (=B=) | DynK =tau= | =avg_k= | Full-FFN (40L) | Full-FFN tok/s | Full E2E (=10A+30G+40F=) | Full E2E tok/s |
+|-------------+------------+---------+----------------+----------------+--------------------------+----------------|
+| 1 | 10000 bps | 8.00 | =12.14 ms= | =82.4 tok/s= | =15.73 ms= | =63.6 tok/s= |
+| 64 | 10000 bps | 8.00 | =68.65 ms= | =932.2 tok/s= | =85.63 ms= | =747.4 tok/s= |
+| 64 | 6500 bps | 4.56 | =58.04 ms= | =1,102.8 tok/s= | =74.92 ms= | =854.3 tok/s= |
+| 128 | 10000 bps | 8.00 | =105.09 ms= | =1,218.0 tok/s= | =125.27 ms= | =1,021.8 tok/s= |
+| 128 | 6500 bps | 4.56 | =85.12 ms= | =1,503.7 tok/s= | =105.64 ms= | =1,211.7 tok/s= |
+| 256 | 10000 bps | 8.00 | =174.30 ms= | =1,468.7 tok/s= | =200.62 ms= | =1,276.1 tok/s= |
+| 256 | 8500 bps | 6.42 | =156.99 ms= | =1,630.7 tok/s= | =183.14 ms= | =1,397.8 tok/s= |
+| 256 | 6500 bps | 4.56 | =129.42 ms= | =1,978.1 tok/s= | =155.46 ms= | =1,646.7 tok/s= |
+| 384 (OOPP) | 10000 bps | 8.00 | =246.53 ms= | =1,557.6 tok/s= | =279.35 ms= | =1,374.6 tok/s= |
+| 384 (OOPP) | 6500 bps | 4.56 | =176.18 ms= | *=2,179.6 tok/s=* | =208.48 ms= | =1,841.9 tok/s= |
+| 512 (OOPP) | 10000 bps | 8.00 | =319.98 ms= | *=1,600.1 tok/s=* | =358.26 ms= | =1,429.1 tok/s= |
+| 512 (OOPP) | 8500 bps | 6.42 | =280.20 ms= | =1,827.3 tok/s= | =317.57 ms= | =1,612.3 tok/s= |
+| 512 (OOPP) | 6500 bps | 4.56 | =225.53 ms= | *=2,270.2 tok/s=* | =264.35 ms= | *=1,936.8 tok/s=* |
+
+*** 3. Real 30-Layer Gemma-4-26B-A4B (=13.45 GiB=, Q4_0, =cos = 0.9999999=)
+
+| Batch (=B=) | DynK =tau= | =avg_k= | Full-FFN (30L) | Full-FFN tok/s | Full E2E (=30A+30F=, 8K ctx =d=256=) | Full E2E tok/s |
+|-------------+------------+---------+----------------+----------------+--------------------------------------+----------------|
+| 1 | 10000 bps | 8.00 | =10.38 ms= | =96.3 tok/s= | =15.51 ms= | =64.5 tok/s= |
+| 128 | 6500 bps | 4.69 | =111.73 ms= | =1,145.6 tok/s= | =149.85 ms= | =854.2 tok/s= |
+| 256 | 10000 bps | 8.00 | =267.85 ms= | =955.7 tok/s= | =343.23 ms= | =745.8 tok/s= |
+| 256 | 6500 bps | 4.69 | =190.69 ms= | =1,342.5 tok/s= | =263.83 ms= | =970.3 tok/s= |
+| 384 (OOPP) | 6500 bps | 4.70 | =273.73 ms= | =1,402.8 tok/s= | =381.50 ms= | *=1,006.5 tok/s=* |
+| 512 (OOPP) | 10000 bps | 8.00 | =498.80 ms= | =1,026.5 tok/s= | =684.73 ms= | =747.7 tok/s= |
+| 512 (OOPP) | 6500 bps | 4.70 | =356.94 ms= | *=1,434.4 tok/s=* | =481.20 ms= | *=1,064.0 tok/s=* |
+
+** 5. Implementation Traceability Matrix
+
+| Requirement | Platform-Neutral Core | Apple Silicon Platform & Metal 3 | Formal Proofs |
+|-------------+-----------------------+----------------------------------+---------------|
+| =REQ-EMMU-50= | [[file:../../csrc/include/kont_emmu_gpu_gdn_fused.h][kont_emmu_gpu_gdn_fused.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_fused_ws16.h][metal_vpt_msl_gdn_fused_ws16.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hybrid_cb.h][metal_vpt_moe_hybrid_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML v2, Lean 4 (=6/6=), Quint (=100k x 102=), CBMC (=8/8= killed) |
+| =REQ-EMMU-51= | [[file:../../csrc/include/kont_emmu_gpu_gdn_fused.h][kont_emmu_gpu_gdn_fused.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_gdn_fused_ws16.h][metal_vpt_msl_gdn_fused_ws16.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hybrid_cb.h][metal_vpt_moe_hybrid_cb.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML v2, Lean 4 (=6/6=), Quint (=100k x 102=), CBMC (=8/8= killed) |

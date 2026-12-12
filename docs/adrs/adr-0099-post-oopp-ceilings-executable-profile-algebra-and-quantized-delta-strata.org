@@ -1,0 +1,199 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0099 — Breaking Post-OOPP Ceilings: Executable C4 Profile Algebra, Zero-C Basis Completeness & Unified Quantized Delta-Strata
+#+DATE: 2026-12-06
+#+STATUS: Accepted Formal Architecture & Theory Foundation (SysML v2 + Lean 4 12/12 + Quint 200k + 6/6 Adversarial Mutants Killed)
+#+OPTIONS: toc:3
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0099 — Breaking Post-OOPP Ceilings: Executable C4 Profile Algebra, Zero-C Basis Completeness & Unified Quantized Delta-Strata :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0099
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-adr-0098][ADR-0098 De-KV-ified EMMU Unified Inference OS]]
+:SYSML_PACKAGE: KontinuumExecutableProfileAndDeltaStrata
+:END:
+
+** 1. Context: Shattering the Hidden Ceilings Inside OOPP, Epistemic Attention, Persistent VM & Hot-Loaded LoRA
+
+=ADR-0097= and =ADR-0098= break mainstream static-tensor batch schedulers, yet
+every breakthrough introduces its own second-order ceiling if treated as a
+final destination:
+
+1. *OOPP's Hidden Ceiling*: even with pyramidal truncation, =ExFold=, and
+   streaming tool-shadow prefill, OOPP still treats fresh corpora as raw 1D
+   tokens that must be forward-propagated ($O(\text{tokens})$).
+2. *Epistemic Attention's Hidden Ceiling*: even with FWHT 1-bit =popcnt=
+   short-circuiting and 15%/85% head-role splitting, linear sketch scanning
+   over 1M–10M frames remains $O(N)$ per retrieval head.
+3. *Persistent Megakernel VM's Hidden Ceiling*: even a Seqlock single-GPU
+   Megakernel still treats the host CPU as master and one GPU as slave running
+   a fixed layer-0..L schedule.
+4. *Hot-Loaded LoRA's Hidden Ceiling inside Quantized EMMU*: in vLLM/SGLang
+   (S-LoRA / Punica), LoRA is bolted on as an auxiliary sidecar kernel
+   (=y = W x + (alpha/r) B(A x)=) with a separate loader and allocator pool.
+   Inside a quantized EMMU world (=Q4_0 / Q4_K / Q6_K / Q2_0_EMMU / ptq1=),
+   keeping LoRA as a separate sidecar misses a profound algebraic unification.
+
+** 2. Decision: Three Post-OOPP Ceiling-Breakers, Executable Profile Algebra & Quantized =Delta-Stratum=
+
+#+begin_src mermaid
+flowchart TB
+  subgraph Ceil["Three Post-OOPP Second-Order Ceiling-Breakers"]
+    C1["CEIL-1: Compiled EMMU Cartridges + Incremental Fixpoint Diff-Prefill O(blast_radius)"]
+    C2["CEIL-2: Hierarchical Hadamard Cone-Tree O(log N) 0-FN Retrieval + 0-FLOP Symbolic Bypass"]
+    C3["CEIL-3: Symmetric Multi-Silicon Dataflow VM (CPU-I8MM || GPU-AMX || NVMe-GDS || RDMA)"]
+  end
+
+  subgraph Prof["Executable C4 Profile Algebra (Zero-C BasisOps Functor)"]
+    F["Profile(model, hw_caps, phase, scoped_pressure) -> LayerWaveIR (c_lines == 0)"]
+    ISO["Per-Domain Scoped Atomic Feedback Slot (zero cross-model bleed)"]
+  end
+
+  subgraph Delta["Unified Quantized Delta-Stratum Morphism (Replaces Sidecar LoRA)"]
+    DQ["Delta_quant: ptq1/Q2 quantization error SVD recovery"]
+    DT["Delta_task: domain skill hot-swap (Rust / Lean / Security)"]
+    DE["Delta_ttt: episodic context-to-weight fast-weights"]
+    DR["Delta_rlvr: live Actor vs Reference policy diff"]
+    DQ & DT & DE & DR --> SUM["W_eff(x) = Q(W_base)x + sum_{k in C4} gamma_k B_k(A_k x)"]
+  end
+
+  Prof --> Ceil
+  Prof --> Delta
+#+end_src
+
+*** 2.1 Breaking the Three Post-OOPP Ceilings (=REQ-CEIL-1..3=)
+1. *CEIL-1 (Beyond OOPP -> Compiled EMMU Cartridges & Incremental Diff-Prefill)*:
+   Static repositories, headers, and specs are compiled once into portable,
+   content-addressed EMMU Cartridges (=H_spine= signatures, 15% retrieval
+   =attn_kv= anchors, 18%–26% slow =gdn_state= Scope-Headers, =Super32= keys,
+   and =symbolic_fact= predicates). Small edits trigger *incremental fixpoint
+   propagation* along the dependency graph, stopping once
+   $\|\Delta S_t\| < \epsilon_{\text{ulp}}$ — collapsing Prefill from
+   $O(\text{tokens})$ to $O(\text{semantic\_blast\_radius})$.
+2. *CEIL-2 (Beyond Epistemic Attention -> $O(\log N)$ Cone-Tree Join + 0-FLOP Symbolic Short-Circuit)*:
+   Organize EMMU =attn_kv= frames into a hierarchical Hadamard-rotated cone
+   tree (cluster super-cones -> chunk centroids -> =d256= exact frames) with
+   conservative Cauchy-Schwarz / cone upper bounds preserving *0-FN* exactness
+   at $O(\log N)$ cost. Whenever the Ascent =symbolic_fact= stratum resolves a
+   deterministic query directly, bypass the neural read at *0 FLOPs*.
+3. *CEIL-3 (Beyond Single-GPU Megakernel -> Symmetric Multi-Silicon Dataflow Fabric)*:
+   Elevate ARM64 I8MM P-core clusters, Metal/CUDA GPU threadgroup clusters,
+   NVMe-GDS DMA engines, and RDMA NICs into *symmetric execution islands*
+   stealing typed 64-byte =Plan Bytecode= continuations from one shared
+   lock-free Seqlock/Chase-Lev work-stealing fabric — morphing depth,
+   precision stratum, and silicon island mid-wave per token.
+
+*** 2.2 Executable C4 Profile Algebra & Zero-C =BasisOps= Completeness (=REQ-PROF-1..3=)
+Elevate =Profile= from a static load-time dictionary to a pure deterministic
+executable functor:
+$$\text{Profile}(\text{model}, \text{hw\_caps}, \text{phase}, \text{scoped\_pressure}) \to \text{LayerWaveIR}$$
+- Every loaded model domain owns a *scoped atomic spillover feedback slot*
+  (eliminating process-global cross-model bleed between e.g. a resident 4B
+  router and a pressured 35B MoE).
+- Any frontier model whose layer graph lies inside the closed-checked finite
+  inductive operator basis =BasisOps= compiles directly to =Plan Bytecode=
+  with strictly *0 new C/Metal/CUDA lines* (=c_lines_added == 0=), verified
+  across hardware targets by subprocess 0-ULP C4-Tile shader synthesis.
+
+*** 2.3 Why Hot-Loading Matters & How LoRA Transforms Inside Quantized EMMU (=REQ-DELTA-1..4=)
+Hot-loading is essential for three first-principles reasons: (a) amortizing an
+immutable 30 GiB COW base across specialized skills via 0.3% deltas; (b)
+*Context-to-Weight Distillation* (turning repeated 50K system/repo manuals into
+tiny fast-weight deltas instead of paying $O(N)$ reads every turn); and (c)
+zero-downtime atomic online RLVR / self-evolution policy updates.
+
+Inside Kontinuum's quantized EMMU (=QANT= / =VPT=), LoRA *ceases to be a
+sidecar adapter file* and transforms into a *Unified Quantized Residual-Stratum
+Morphism (=Delta-Stratum=)* $\Delta W = B A$ unifying four distinct roles under
+one mathematical and hardware abstraction:
+1. *Quantization-Error Residual (=Delta_quant=)*: recovers low-rank truncation
+   error $W_{\text{fp16}} - \mathcal{Q}(W) \approx B_q A_q$ directly atop
+   =ptq1= (1.75-bpw) or =Q2_0_EMMU= (2-bit) strata in the same Hadamard domain.
+2. *Domain Skill Adapter (=Delta_task=)*: hot-swapped specialist competencies.
+3. *Episodic Fast-Weights (=Delta_ttt=)*: test-time / document-compiled memory.
+4. *Live RLVR Policy Diff (=Delta_rlvr=)*: atomic Actor vs Reference shift.
+
+Four structural guarantees govern every =Delta-Stratum=:
+- *C4 Diamond Superposition + Norm Clipping*: multiple orthogonal deltas
+  compose via native C4 linearization (deduplicating shared diamond parents
+  exactly once), gated by total spectral/scale sum $\sum_k |\gamma_k| \cdot \|B_k A_k\| \le \text{norm\_cap}$
+  to prevent FP16 AMX accumulator overflow.
+- *Exact Zero-Scale Base Parity*: when $\gamma_k = 0$, output is bit-identical
+  (=0-ULP=) to base $\mathcal{Q}(W_{\text{base}}) x$.
+- *Strict Tenant Isolation & Atomic QSBR Lifecycle*: every delta binds to an
+  =emmu_domain_tag= (zero cross-tenant leakage), activates via shadow VPT bank
+  flip without mutating =W_base=, and reclaims strictly after
+  =gpu_fence > retire_epoch=.
+- *Quant-Native In-Register Fusion*: reads prepacked =Q8_K= activation $x$ once
+  and folds $B(Ax)$ straight into the FP32 accumulator before the epilogue
+  (or executes heterogeneous per-tenant low-rank deltas concurrently on CPU
+  I8MM / indirect VPT while sharing a single coalesced =W_base= GEMM).
+
+** 3. Decision & Requirements (Org-SDD Binding)
+
+*** Requirement: Post-OOPP Second-Order Ceiling-Breakers
+:PROPERTIES:
+:ID: kont-adr-0099-req-1
+:END:
+
+EMMU diff-prefill SHALL bound work by semantic blast radius, hierarchical
+cone-tree retrieval SHALL guarantee zero false-negative pruning, and symmetric
+multi-silicon work-stealing SHALL conserve total wave task count exactly.
+
+**** Scenario: Cone-Tree Super-Cone Prunes Subtree Without Dropping Any True Peak
+- WHEN every child key inside a cluster satisfies =s_child <= s_cone_upper= and =s_cone_upper + theta < m_running=
+- THEN pruning the entire cluster skips zero tokens with =s_child + theta >= m_running=.
+
+*** Requirement: Executable Profile Functor & Zero-C Basis Completeness
+:PROPERTIES:
+:ID: kont-adr-0099-req-2
+:END:
+
+Every model composed inductively over =BasisOps= SHALL compile with
+=c_lines_added == 0=, and each model domain SHALL isolate its spillover
+feedback word from sibling co-resident models.
+
+**** Scenario: Pressured 35B MoE Does Not Bleed Spillover Into Co-Resident 4B Router
+- WHEN domain =moe-35b= publishes =host_pressure = 2= into its scoped slot
+- THEN domain =router-4b='s scoped slot remains =0= (exact GPU fast path).
+
+*** Requirement: Unified Quantized Delta-Stratum Safety & QSBR Lifecycle
+:PROPERTIES:
+:ID: kont-adr-0099-req-3
+:END:
+
+Stacked =Delta-Strata= SHALL strictly obey total norm cap, bit-exact base
+parity at zero scale, =emmu_domain_tag= tenant isolation, strict compression
+=2 * r * (d_in + d_out) < d_in * d_out=, and GPU QSBR reclaim =gpu_fence > retire_epoch=.
+
+**** Scenario: Evicted Delta-Stratum Waits for In-Flight GPU Fence Completion
+- WHEN a hot-unloaded =Delta-Stratum= retires at epoch =E= while =gpu_fence <= E=
+- THEN physical memory reclamation fails closed until =gpu_fence > E=.
+
+** 4. Verification & Evidence Links
+
+- Deep SRS & Theoretical Specification:
+  [[file:../designs/post-oopp-ceilings-executable-profile-and-delta-strata.org][docs/designs/post-oopp-ceilings-executable-profile-and-delta-strata.org]]
+- Executable SysML v2 Package:
+  [[file:../../dev/sysml/compiler/structural-context/executable-profile-and-delta-strata.sysml][executable-profile-and-delta-strata.sysml]]
+  (=KontinuumExecutableProfileAndDeltaStrata::Audit() = true=)
+- Standalone Lean 4 Proof Suite (incl. Unbounded `Nat` Induction):
+  [[file:../../dev/proofs/lean/ExecutableProfileAndDeltaStrataSafety.lean][ExecutableProfileAndDeltaStrataSafety.lean]]
+  (=12/12= Theorems, =-DwarningAsError=true=, =0 sorry=)
+- Quint Positive Model + 6/6 Adversarial Red-Team Mutant Killers:
+  [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata.qnt][executable_profile_delta_strata.qnt]] &
+  [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata_adversarial.qnt][executable_profile_delta_strata_adversarial.qnt]]
+- Native SRFI-226 Algebraic Effects (=ADR-0066=) & Zero-C First-Knife Prototype (=c_lines_added == 0=):
+  [[file:../../runtime/residency/quantized-delta-strata.ss][quantized-delta-strata.ss]],
+  [[file:../../runtime/residency/delta-strata-safetensors.ss][delta-strata-safetensors.ss]] (PEFT/HuggingFace =F32=/=F16= =.safetensors= hot-loader & live =Q4_K_M= I8MM execution),
+  [[file:../../runtime/residency/moe-exfold-tripath.ss][moe-exfold-tripath.ss]],
+  [[file:../../server/oopp-effect-handlers.ss][oopp-effect-handlers.ss]], and
+  [[file:../../t/integration/server/oopp-exfold-and-zero-c-delta-strata-e2e-test.ss][oopp-exfold-and-zero-c-delta-strata-e2e-test.ss]]

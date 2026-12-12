@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ascent Semi-Naive Monotonic Fixpoint & Stratified Long-Horizon Subgoal Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Ascent Semi-Naive Monotonic Fixpoint & Stratified Long-Horizon Subgoal Closure :design:sdd:
+:PROPERTIES:
+:ID: kont-design-ascent-monotonic-long-horizon-fixpoint
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: AscentMonotonicLongHorizonFixpoint
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/AscentMonotonicLongHorizonFixpointSafety.lean
+:QUINT_SPEC: dev/proofs/quint/ascent_monotonic_long_horizon_fixpoint_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Long-horizon planning creates deep subgoal dependency graphs with cycles, negated readiness conditions, and mid-task retractions. Unstratified non-monotonic loops oscillate indefinitely (`period 2` non-termination), while naive re-evaluation wastes $O(H^2)$ work re-deriving already-proven subgoals. Moreover, Cross-Plane Red-Team Defect *M6* exposes a subtle coupling hazard: if =Reasoning.ascent-think= admits a fact from a retracted stale Lineage epoch without an epoch/liveness fence, Ascent derives a permanent phantom subgoal that poisons downstream milestones. Kontinuum's stratified semi-naive Ascent engine eliminates all three failure modes by bounding each finite Herbrand domain (`domainCap <= 64`), admitting strictly new delta tuples (`redundantDerivations == 0`), enforcing bitwise-OR lattice confluence across fan-out workers, and gating every admission with `factEpoch == lineageEpoch and branchAlive == true` (`phantomDerivations == 0`).
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Reasoning.ascent-think= & =Compiler.ascent-scheduler= | Stratified semi-naive Datalog fixpoint, finite Herbrand domain progress Lyapunov bound, and confluent lattice join | `knownFacts <= 64`, `epochProductiveSteps <= 64`, `redundantDerivations == 0`, monotonic `stratumId` | [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]], [[file:../../compiler/ascent-scheduler/admission.ss][admission.ss]] |
+| =Runtime.evolution= & =Std.algorithms= | Cross-plane Defect M6 epoch/liveness admission fence and dirty-cone retraction cleanup on Lineage backtrack | `phantomDerivations == 0`, stale/dead facts strictly rejected with zero state mutation | [[file:../../runtime/evolution/ascent-lineage-oracle.ss][ascent-lineage-oracle.ss]], [[file:../../std/algorithms/epistemic-governor.ss][epistemic-governor.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Finite Herbrand Semi-Naive Termination
+:PROPERTIES:
+:ID: kont-design-amlh-req-1
+:SYSML_REQ: REQ-AMLH-1
+:REQ_MODALITY: MUST
+:END:
+
+Stratified semi-naive Ascent fixpoint evaluation over a finite Herbrand domain (`domainCap <= 64`) MUST strictly decrease remaining capacity on every productive delta step and terminate in `<= 64` productive steps per Lineage epoch.
+
+**** Scenario: Finite Herbrand Fixpoint Saturates Cleanly Without Divergence
+- WHEN `8` productive deltas of `8` unique facts fill `domainCap == 64` and a 9th delta arrives
+- THEN `knownFacts == 64`, `epochProductiveSteps == 8 <= 64`, and the excess delta is rejected cleanly.
+
+*** Requirement: Zero Redundant Subgoal Re-Derivation
+:PROPERTIES:
+:ID: kont-design-amlh-req-2
+:SYSML_REQ: REQ-AMLH-2
+:REQ_MODALITY: MUST
+:END:
+
+Semi-naive delta admission MUST admit only strictly new tuples disjoint from previously derived facts (`redundantDerivations == 0`) across multi-stratum long-horizon plans.
+
+**** Scenario: Multi-Stratum Subgoal Closure Incurs Zero Redundant Re-Derivations
+- WHEN `3` strata each admit `4` strictly new unique subgoal facts
+- THEN `knownFacts == 12`, `stratumId == 2`, and `redundantDerivations == 0`.
+
+*** Requirement: Defect M6 Epoch-Fenced Retraction Defense
+:PROPERTIES:
+:ID: kont-design-amlh-req-3
+:SYSML_REQ: REQ-AMLH-3
+:REQ_MODALITY: MUST
+:END:
+
+Every Ascent tuple admission MUST enforce `factEpoch == lineageEpoch and branchAlive == true`; any Lineage retraction MUST increment `lineageEpoch` and evict the dirty cone so `phantomDerivations == 0`.
+
+**** Scenario: Stale Retracted Epoch Tuple Rejected With Zero Phantom Derivations
+- WHEN `lineageRetract(2)` advances `lineageEpoch` from `1` to `2` and a stale epoch-`1` fact arrives
+- THEN admission rejects the stale fact (`knownFacts == 2`, `rejectedStaleFacts == 1`, `phantomDerivations == 0`).
+
+*** Requirement: Confluent Stratified Order Independence
+:PROPERTIES:
+:ID: kont-design-amlh-req-4
+:SYSML_REQ: REQ-AMLH-4
+:REQ_MODALITY: MUST
+:END:
+
+Lattice joins over finite fact bitsets MUST be commutative, associative, and idempotent while `stratumId` advances monotonically so concurrent fan-out workers converge to the exact same fixpoint.
+
+**** Scenario: Non-Monotonic Stratum Regression Is Refused
+- WHEN `stratumId` advances to `3`, receives a regressive request for stratum `1`, and then advances to `5`
+- THEN stratum `1` is ignored and `stratumId == 5`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/AscentMonotonicLongHorizonFixpointSafety.lean][AscentMonotonicLongHorizonFixpointSafety.lean]] (10/10 unstratified oscillation no-go, Defect M6 witness & epoch-fenced defense, Lyapunov termination bound, and lattice confluence theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/ascent_monotonic_long_horizon_fixpoint_spec.qnt][ascent_monotonic_long_horizon_fixpoint_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations, `seed=0x65cb39bb736463d7`).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/ascent-monotonic-long-horizon-fixpoint.sysml][ascent-monotonic-long-horizon-fixpoint.sysml]] (`AscentMonotonicLongHorizonFixpoint`, `REQ-AMLH-1..4`, `Audit() = true`).

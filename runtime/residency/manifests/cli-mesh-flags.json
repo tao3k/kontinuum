@@ -1,0 +1,23 @@
+{
+  "subcommand": "mesh",
+  "description": "Co-resident IDWR Mesh EMMU serving daemon (REQ-IDWR-86..94)",
+  "flags": [
+    { "flag": "--port",                               "arg-hint": "19480", "group": "canonical", "adr": "REQ-IDWR-86", "summary": "TCP bind port" },
+    { "flag": "--self-check",                         "arg-hint": "",      "group": "canonical", "adr": "REQ-IDWR-86", "summary": "Boot daemon, run self-check, exit" },
+    { "flag": "--max-seconds",                        "arg-hint": "N",     "group": "canonical", "adr": "REQ-IDWR-86", "summary": "Auto-stop timer in seconds" },
+    { "flag": "--auto-rehydrate",                     "arg-hint": "",      "group": "canonical", "adr": "REQ-IDWR-86", "summary": "Verify and rehydrate sealed PackStore manifest on startup" },
+    { "flag": "--checkpoint-on-exit",                 "arg-hint": "",      "group": "canonical", "adr": "REQ-IDWR-87", "summary": "Park hot clusters and seal manifest on clean exit" },
+    { "flag": "--checkpoint-interval-sec",            "arg-hint": "N",     "group": "canonical", "adr": "REQ-IDWR-87", "summary": "Periodic background checkpoint interval" },
+    { "flag": "--auto-compact-retracted-threshold",   "arg-hint": "N",     "group": "canonical", "adr": "REQ-IDWR-88", "summary": "Auto-compact once retracted tombstones reach threshold" },
+    { "flag": "--max-clusters-per-tenant",            "arg-hint": "N",     "group": "canonical", "adr": "REQ-IDWR-89", "summary": "Per-tenant PackStore cluster quota cap" },
+    { "flag": "--tenant-policy-file",                 "arg-hint": "PATH",  "group": "canonical", "adr": "REQ-IDWR-90", "summary": "Multi-tenant Bearer auth and quota JSON policy file" },
+    { "flag": "--audit-log-path",                     "arg-hint": "PATH",  "group": "canonical", "adr": "REQ-IDWR-91", "summary": "Append-only hash-chained JSONL audit log" },
+    { "flag": "--audit-max-bytes",                    "arg-hint": "N",     "group": "canonical", "adr": "REQ-IDWR-92", "summary": "Atomic rotation threshold for audit log" },
+    { "flag": "--protocol-spec-file",                 "arg-hint": "PATH",  "group": "canonical", "adr": "REQ-IDWR-94", "summary": "External JSON protocol prototype extension loaded via json-proto" },
+    { "flag": "--node-id",                            "arg-hint": "ID",    "group": "canonical", "adr": "REQ-IDWR-94", "summary": "Distributed cache-affinity node identifier" },
+    { "flag": "--qwen-gguf",                          "arg-hint": "PATH",  "group": "asset",     "adr": "REQ-IDWR-86", "summary": "Qwen GGUF checkpoint path" },
+    { "flag": "--gemma-gguf",                         "arg-hint": "PATH",  "group": "asset",     "adr": "REQ-IDWR-86", "summary": "Gemma GGUF checkpoint path" },
+    { "flag": "--pack-path",                          "arg-hint": "PATH",  "group": "asset",     "adr": "REQ-IDWR-86", "summary": "EMMU Tier-3 PackStore path" },
+    { "flag": "--manifest-path",                      "arg-hint": "PATH",  "group": "asset",     "adr": "REQ-IDWR-86", "summary": "Durable sealed manifest JSON path" }
+  ]
+}

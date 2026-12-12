@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Live Evolution — Core Principles & Marlin Agent CORE Boundary
+#+options: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Live Evolution — Core Principles & Marlin Agent CORE Boundary :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-live-evolution-overview
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Namespace & Modularity Rule
+
+This directory (=dev/architecture/live-evolution/=) is the modular namespace
+for Kontinuum's four-plane Live Evolution architecture, keeping each Org
+document concise (strictly under 1,000 lines) and decoupled by concern:
+
+- [[file:overview.org][overview.org]] — Core principles, Trust Domains, =marlin-agent-core= RSI delivery envelope, and adversarial boundaries.
+- [[file:components.org][components.org]] — Engineering amplification of Graph-KV, POO, ASCENT, ASCENT Dusa, Gambit-Multicore (SRFI-230/226) → Gerbil Actor, and Scheme metaprogramming/types.
+- [[file:marlin-kernel-moat.org][marlin-kernel-moat.org]] — Marlin-class specialization (QueryLang linear lineage, bi-temporal causality, Zero-Thinking bypass) and Kernel Moat Tracks A/B/C co-design.
+- [[file:self-evolution-eval.org][self-evolution-eval.org]] — Context-Graph-grounded ground-truth evaluation and anti-hallucination calibration for Self-Evolution.
+- [[file:verification.org][verification.org]] — Machine-checked Lean 4, Quint 0.33.0, and SysML v2 verification matrix and reproducible commands.
+
+** Why Not Mainstream =model.forward= Monkey-Patching?
+
+Mainstream Python inference engines (such as SGLang's WIP forward hot-reload
+prototype, PR #53817) couple weight residency, control flow, static CUDA/HIP
+Graph capture, and implicit global PyTorch process state (=tf32=,
+=deterministic_algorithms=, =default_dtype=, =sys.path=) in one process.
+Consequently, hot-reloading a candidate kernel forces:
+
+1. Global stop-the-world idle drain (=is_fully_idle()=);
+2. Full KV cache eviction (=flush_cache()=);
+3. Arbitrary Python =exec()= over =model.forward= + full decode graph recapture (7–10 s);
+4. Post-hoc global-state fingerprinting (=ProcessStateGuard=) and process suicide on drift.
+
+Kontinuum replaces monolithic function monkey-patching with *versioned,
+contract-gated, four-plane Live Evolution*.
+
+** Four Core Principles
+
+1. *Atomic =EngineRevision= Head (Zero-Tax Hot Path)*:
+   Hot evolution never mutates serving closures in place. POO publishes an
+   immutable =EngineRevision= head spanning four planes:
+   - *Semantic & Grammar plane*: =gerbil-parser= LR tables + POO contracts + world facts (=Q → Q'=);
+   - *Policy & Scheduling plane*: =gerbil-ascent= Datalog & Dusa choice rules (lineage packing, C3/C4 context order, KV tiering, admission budgets);
+   - *Graph & Kernel plane*: =Compiler.graph-ir= dirty-cut nodes + =ServicePlanKey= + C-ABI / Metal PSO / CUDA region handles;
+   - *Concurrency & State plane*: Graph-KV independent leases + Gambit-Multicore (SRFI-230/226) → Gerbil Actor safe-point handoff.
+   Steady-state per-token execution reads a single frozen =EpochHandle= via
+   SRFI-230 atomic pair semantics with zero per-token Datalog/POO overhead (ADR-0005).
+
+2. *Producer-Digest-Gated Graph-KV Reuse (No Blind Flush, No Blind Reuse)*:
+   Whether a Graph-KV prefix =RootVersion= survives a revision change is not a
+   manual toggle. Every root carries a =ProducerDigest=
+   =(weightsId, prefixLayer, numericMode, kvLayout)=. ASCENT proves prefix reuse
+   legal iff the root is readable, nonempty, and matches the target revision's
+   =ProducerDigest=. Any change affecting prefix-producing operators or numeric
+   contracts invalidates reuse and forces exact local recomputation, preventing
+   hybrid prefix/suffix contamination.
+
+3. *Dual Trust Domains & Fail-Closed Hardware Latch*:
+   - =managedLogic=: Parser grammars, ASCENT/Dusa policies, POO contracts, and
+     certified region compositions execute safely in-process with live concurrent
+     rollout and zero restart.
+   - =nativeProd=: Only native artifacts carrying a verified Qualification
+     Receipt (SHA-256 source/binary digest + 0-ULP/bounded-error differential
+     witness + hardware/ABI match) may bind into the production =EpochHandle=.
+   - =nativeEval=: Unverified native GPU/C-ABI candidates (=*.metal=, =*.so=,
+     =*.cubin=) NEVER enter the production serving process. They execute strictly
+     in an isolated evaluation worker sharing weights via read-only =mmap= /
+     read-only GPU buffer views, guarded by a fail-closed =workerBroken= latch
+     (hardware fault or weight mutation freezes the worker until destroyed and
+     recreated).
+
+4. *External RSI Core Contract (=marlin-agent-core=)*:
+   Self-improvement (RSI) is owned by =marlin-agent-core= as the outer typed
+   agent substrate (Org work records, typed graph-loop, query/patch/view
+   protocols, sandbox orchestration, and POO policy plane), NOT embedded as
+   ad-hoc scripts inside the inference server. Kontinuum exposes a minimal,
+   content-addressed =CandidateEnvelope= so =marlin-agent-core= can evolve:
+   - Kontinuum's native kernels (Metal PSO / C-ABI / CUDA regions),
+   - Kontinuum's declarative ASCENT/Dusa scheduling & packing policies,
+   - Kontinuum's =gerbil-parser= grammars and semantic repair contracts, and
+   - =marlin-agent-core='s own POO recovery/routing profiles
+   without coupling to Gambit-C/Gerbil internal struct layouts.
+
+** =marlin-agent-core= Delivery Envelope & Closed-Loop Receipt
+
+#+begin_src text
+  marlin-agent-core (Typed Graph Loop + Org Evidence + Sandbox Orchestrator)
+       |
+       |  CandidateEnvelope:
+       |    { artifact_sha256, target_plane, trust_domain,
+       |      producer_digest, workspace_cells, payload (.metal/.so/.cubin
+       |      | ascent-dusa-pack | parser-grammar-pack | poo-policy-pack) }
+       v
+  Kontinuum Admission Gate (POO KeyIndex + ASCENT Invalidation + Dusa Choice)
+       |
+       +--> [managedLogic / certified nativeProd]
+       |        SRFI-230 pair-CAS EpochHandle -> Live Rollout or Quiescent Eval
+       |        (independent Graph-KV ticket drain + ClauseCut migration guard)
+       |
+       +--> [nativeEval (unverified native binary)]
+                Isolated Eval Worker (read-only mmap weights + COW 0-ULP diff
+                fork against certified baseline + fail-closed broken latch)
+       |
+       v
+  QualificationReceipt -> returned as typed Org evidence to marlin-agent-core:
+    { artifact_sha256, 0ulp_or_err_bound, c_token_delta, kv_reuse_ratio,
+      peer_b_deadline_ok, worker_healthy }
+#+end_src
+
+** Five Adversarial Boundaries (Formalized & Tested)
+
+1. *Resource & Peer-B Surge (Adversary 1)*: Dual-revision workspace overhead
+   must never violate protected peer =B='s reserve (=LiveRolloutFitsPeerB=).
+   When tight, Dusa declines live rollout or routes to quiescent evaluation.
+2. *Hybrid Prefix/Suffix Contamination (Adversary 2)*: Reusing a Graph-KV root
+   from an incompatible =ProducerDigest= is statically forbidden across all
+   saturated Dusa models (=dusa_forbids_contaminated_kv_reuse=).
+3. *Hardware Fault Beyond Formal Proofs (Adversary 3)*: Unverified native code
+   is banished from production (=dusa_forbids_unverified_native_in_prod=), and
+   any hardware fault trips an absorbing fail-closed latch
+   (=broken_latch_fail_closed=, =dusa_faulted_worker_fail_closed=).
+4. *Cross-Layer Version Skew & Hot-Path Tax (Adversary 4)*: Replies from a
+   different epoch/parser revision without an explicit ASCENT =cutMigratable=
+   certificate are rejected without consuming the SRFI-226 one-shot cell
+   (=skew_without_migration_rejected=).
+5. *Hardware & Static Graph Boundary (Adversary 5)*: If a future CUDA target
+   relies on static CUDA Graphs, full-graph recapture cost remains a hardware
+   cost; Kontinuum's long-term advantage on CUDA comes from combining data-driven
+   region descriptors with persistent megakernel / ring-buffer dispatch
+   ([[file:../../rfcs/kernel-moat-roadmap.org][kernel-moat-roadmap.org]]).

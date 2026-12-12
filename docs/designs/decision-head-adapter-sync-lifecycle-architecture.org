@@ -1,0 +1,29 @@
+#+TITLE: Modular Decision-Head HTTP Adapter: Native Atomic/Mutex-Guard Sync, Closed-Guarded Lifecycle, Fail-Closed Firewall & VSync Chat Pacing
+#+STARTUP: overview
+
+Namespace: Kontinuum.Server.HttpPlane.DecisionHeadAdapter
+Feature: Modular Decision-Head HTTP Adapter Atomic Counter Conservation, Exact-Once Policy CAS, Closed-Guarded Fault-Isolated Lifecycle, Fail-Closed Threshold/Bounds Firewall & VSync Chat Pacing
+
+* 1. Problem & Architectural Convergence
+
+The legacy monolithic =server/http-plane/decision-head-adapter.ss= (798 lines) coupled runtime lifecycle, bounded LRU prefix caching, lock-free Tier-Zero wire-ring lookup, Tier-One/Tier-Two Metal evaluation, autoregressive chat SSE streaming, and the 5-route HTTP server into a single file and exhibited six live concurrency and Post-Bandwidth defects:
+
+1. Unsynchronized mutable counter updates (=req-count=, =total-ms-sum=) on the lock-free Tier-Zero fast path plus full runtime-mutex acquisition on HTTP 400 rejections.
+2. Unsynchronized policy-epoch synchronization outside =rt.mu=, allowing racing fan-out actors to double-bump =policy-epoch=.
+3. Missing =closed?= / null-session guards across chat generation, PackStore persist/hydrate, and fact-fence mutations, plus unisolated intermediate exceptions during =live-decision-head-runtime-shutdown!=.
+4. Seven raw =(mutex-lock! mu)= sites instead of Gerbil native =:std/sync/mutex-guard= (=with-owned-mutex-wait=).
+5. Unvalidated =decision_request= fields (empty options, non-finite =min_confidence=/=seal_threshold=, OOB =best-idx=) and late validation after opening SSE headers.
+6. Unpaced autoregressive chat decoding holding =rt.mu= across unbounded token loops without 120Hz VSync =[800, 1500] us= micro-quantum clamping or mid-loop shutdown interruption.
+
+* 2. Modular Pure-Scheme Decomposition
+
+- =server/http-plane/decision-head-runtime.ss=: Native =:std/sync/atomic= lock-free counters, exact-once CAS policy-state sync, native =:std/sync/mutex-guard= (=with-owned-mutex-wait=) lifecycle, fault-isolated teardown, bounded LRU session cache, closed-guarded PackStore persist/hydrate & fact fences, and telemetry snapshot.
+- =server/http-plane/decision-head-eval.ss=: Pure fail-closed request/threshold/bounds firewall (=decision-head-validate-request=, =decision-head-score-bounds-valid?=), lock-free Tier-Zero wire-ring encoder, double-checked Tier-One/Tier-Two evaluator, and 120Hz VSync-paced + shutdown-interruptible chat generator.
+- =server/http-plane/decision-head-adapter.ss=: 100% backwards-compatible re-export facade, pre-SSE validated HTTP/SSE request router, sealed 5-route HTTP mux/server, POO / tracked CLOS-MOP =DecisionHeadAdapterEngine.= (=defmethod/tracked=), =DecisionHeadTelemetryCollector.=, and =DecisionHeadServingPipeline.= (=Std.Pipelines=).
+
+* 3. Four-Gate Verification Anchors
+
+- Gate 1 (Lean 4): [[file:../../dev/proofs/lean/DecisionHeadAdapterSyncAndLifecycleSafety.lean][DecisionHeadAdapterSyncAndLifecycleSafety.lean]]
+- Gate 2 (Quint): [[file:../../dev/proofs/quint/decision_head_adapter_sync_lifecycle_spec.qnt][decision_head_adapter_sync_lifecycle_spec.qnt]]
+- Gate 3 (SysML v2): [[file:../../dev/sysml/compiler/structural-context/decision-head-adapter-sync-lifecycle.sysml][decision-head-adapter-sync-lifecycle.sysml]]
+- Gate 4 (Declarative PBT + fan-out Stress): [[file:../../t/yanxu/Server/decision-head-adapter-sync-lifecycle-pbt-test.ss][decision-head-adapter-sync-lifecycle-pbt-test.ss]]

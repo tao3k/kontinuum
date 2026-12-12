@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXIX — Model-Profile-Driven Metal UMA Decision-Head Acceleration, Post-Close </think> De-Echo Hygiene & Closed-Loop Multi-Turn Collapse + Pareto Evolution
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXIX: Model-Profile-Driven Metal UMA Decision-Head, Post-Close De-Echo & Compositional Multi-Turn Collapse + Pareto Evolution :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-metal-decision-head-closed-loop-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-thinking-control-lineage-rewind][Ceiling XXVIII: Role-Clean Thinking Control, Certified Fact Projection, Multi-Slot GDN Lineage Rewind & Closed-Think Milestone Closure]]
+:SYSML_PACKAGE: MetalDecisionHeadClosedLoopEvolution
+:END:
+
+** 1. Scope, Adversarial Failure Modes & Model-Profile Generalization
+
+Ceiling XXVIII proved real end-to-end hardware acceleration on Apple M2 Pro Metal
+(`OpenJEV-4B Q4_0`) across three individual pillars (`4.79x` non-autoregressive
+`decision_head.safetensors` collapse, `2.95x--3.62x` M15 multi-slot GDN surgical
+rewind, and `2.34x` multi-turn Lineage Excision prompt reduction), while surfacing
+four concrete next-stage failure modes (**M18--M21**):
+
+1. *Failure Mode M18 (Scalar CPU Head Latency `181 ms` & Model-Specific Hardcoding)*:
+   Hardcoding model dimensions (`2560/512/2/8/64/2048`) prevents reuse across
+   model families and sizes, while scalar flonum GEMM loops took `~181 ms` per
+   decision. [[file:../../models/profile/decision-head-profile.ss][decision-head-profile.ss]]
+   and [[file:../../reasoning/temporal-causality/decision-head.ss][decision-head.ss]]
+   introduce a composable POO `DecisionHeadProfile.` that dynamically resolves
+   all dimensions from `<model-dir>/config.json` + `safetensors` header shapes.
+   [[file:../../reasoning/temporal-causality/decision-head-metal.ss][decision-head-metal.ss]]
+   mounts all FP32 tensors into one reset-immune Metal UMA buffer (`kind = 0`)
+   and dispatches the dimension-agnostic `L`-layer Option Set Interactor + Bilinear
+   head in ONE blind command tape via `gpu-prog-compile-pso!` and `gpu-prog-submit-tape!`.
+2. *Failure Mode M19 (Post-Close `</think>` Echo)*:
+   Forcing a clean `</think>\n` boundary at `thinking-max-tokens` caused
+   `OpenJEV-4B` to occasionally echo an extra `</think>` token as its first
+   answer token, polluting answer text unless filtered at the role boundary.
+3. *Failure Mode M20 (Domain Coupling & Weight Reload Hazard)*:
+   A bundled `decision_head.safetensors` is an optional model readout head
+   governed by `Models.profile` (`DecisionHeadProfile.`), NOT an out-of-process
+   service. Hot-switching `fact-projection-mode` via `.data/config/interface.ss`
+   must gate collapse authority without reloading pinned Metal weights.
+4. *Failure Mode M21 (Decode-Bound Multi-Turn Ceiling & Unverified Pareto Jitter)*:
+   Evaluating Lineage Excision alone yields `2.34x` prefill reduction but only
+   `1.03x` total wall-clock because autoregressive `<think>` decode dominates.
+   Composing Lineage Excision + Metal `decision_head` collapse + M15 GDN rewind
+   alongside live `.data/config` Pareto Evolution unlocks strong combined multi-turn
+   end-to-end speedup while enforcing host smoothness (`jitter <= 15%`) and M7 parity.
+
+** 2. Interface, Module Architecture & Requirements (REQ-MDHE-1..4)
+
+All four requirements bind cleanly across `Models.profile` -> `Reasoning.temporal-causality`
+-> `Runtime.config` (zero `server/` imports inside `Models` or `Reasoning`):
+
+*** Requirement: Metal Decision-Head Reset Immunity, Parity & Bounded Scratch (M18)
+:PROPERTIES:
+:ID: kont-design-mdhe-req-1
+:SYSML_REQ: REQ-MDHE-1
+:REQ_MODALITY: MUST
+:END:
+
+Mounted Metal UMA decision-head weights MUST reside in `sharedResident` (`kind = 0`)
+buffers immune from `gpu-prog-reset!`, execute in ONE dimension-agnostic blind
+command tape with bounded scratch (`K <= maxOptions`, safe CPU fallback otherwise),
+and preserve exact argmax parity and permutation equivariance against the
+pure-Scheme reference (`weightResetClobbers == 0`, `parityArgmaxFlips == 0`,
+`unboundedScratchLeaks == 0`).
+
+**** Scenario: Metal Decision Head Survives Session Reset With Exact Parity
+- WHEN `gpu-prog-reset!` zeroes recurrent GDN/attention state between turns
+- THEN the mounted `sharedResident` decision-head weight buffer remains untouched and produces identical logits (`max_logit_diff < 1e-3`) and permutation-equivariant probabilities.
+
+*** Requirement: Post-Close `</think>` De-Echo Answer Hygiene (M19)
+:PROPERTIES:
+:ID: kont-design-mdhe-req-2
+:SYSML_REQ: REQ-MDHE-2
+:REQ_MODALITY: MUST
+:END:
+
+Once `</think>` closes the thinking phase (naturally, via certified decision-head
+collapse, or via forced `thinking-max-tokens` budget closure), any echoed
+`</think>` token MUST be suppressed cleanly before SSE streaming or M16 milestone
+sealing (`duplicateCloseTagLeaks == 0`).
+
+**** Scenario: Forced Think Budget Closure Suppresses Redundant Close Tag Echo
+- WHEN `decode-from-session-m19!` forces `</think>` closure and the model emits an immediate `</think>` echo token
+- THEN `ascent-think-post-close-echo-token?` suppresses it cleanly and `ascent-think-sanitize-post-close-answer` guarantees zero `</think>` substrings in sealed answers.
+
+*** Requirement: Model-Bundled Head Policy Authority & Zero Weight Reload (M20)
+:PROPERTIES:
+:ID: kont-design-mdhe-req-3
+:SYSML_REQ: REQ-MDHE-3
+:REQ_MODALITY: MUST
+:END:
+
+Optional discovery of model-bundled `decision_head.safetensors` via
+`DecisionHeadProfile.` MUST gate non-autoregressive collapse strictly on
+hot-reloaded `Profiles.Config` `fact-projection-mode` and confidence threshold
+while preserving pinned backbone and Metal decision-head handles across hot
+config patches (`unauthorizedHeadExec == 0`, `headWeightReloads == 0`).
+
+**** Scenario: Hot-Switching Projection Mode Gates Head Without Reloading Metal Weights
+- WHEN `.data/config/interface.ss` switches `fact-projection-mode` from `'dfa-constrained` to `'decision-head`
+- THEN `LeanPoo.Proof.Patch.frame` guarantees `headWeightReloads == 0` while policy admission flips cleanly at `0.0 B/op`.
+
+*** Requirement: Compositional Multi-Turn Collapse & `.data/config` Pareto Safety (M21)
+:PROPERTIES:
+:ID: kont-design-mdhe-req-4
+:SYSML_REQ: REQ-MDHE-4
+:REQ_MODALITY: MUST
+:END:
+
+Composing Lineage Excision, Metal decision-head non-autoregressive `<think>`
+collapse, and M15 multi-slot GDN rewind MUST maintain valid decoupled thinking
+budgets while single-model `.data/config` Pareto Evolution promotes ONLY
+candidates satisfying host jitter (`<= 15%`) and M7 quality bounds
+(`paretoJitterViolations == 0`, `unverifiedPromotions == 0`).
+
+**** Scenario: Single-Model Pareto Evolution Rejects High-Jitter Candidate and Promotes Smooth Winner
+- WHEN a Pareto trial proposes `host-share-pct: 100` exhibiting `18%` host jitter
+- THEN Evolution rejects it cleanly and promotes the smooth `85%`-host-share candidate (`jitter <= 15%`) with zero weight reloads.
+
+** 3. Budget, Latency & Invariant Guarantees
+
+| Metric / Invariant | Defect Guard | Target Budget / Bound | Formal & Empirical Evidence |
+|--------------------+--------------+-----------------------+-----------------------------|
+| Metal Decision-Head Eval Latency | M18 | `<= 5 ms` (`>= 50x` vs scalar CPU) | Single 20-dispatch blind Metal UMA tape |
+| Metal vs CPU Parity & Perm Equivariance | M18 | `max_logit_diff <= 1e-3`, `0` argmax flips | Lean `eval_decision_head_preserves_inv`, Quint `InvParityAndBoundedScratch` |
+| `gpu-prog-reset!` Weight Immunity | M18 | `0` clobbers (`storage-kind = 0`) | Lean `gpu_reset_never_clobbers_decision_head`, Quint `InvResetImmunity` |
+| Post-Close `</think>` De-Echo Leaks | M19 | `0` duplicate `</think>` leaks | Lean `m19_post_close_echo_is_suppressed`, Quint `InvPostCloseDeEcho` |
+| Policy Hot-Switch Weight Reloads | M20 | `0` reloads (`LeanPoo.Proof.Patch.frame`) | Lean `pareto_patch_preserves_head_weight_handle` |
+| Combined 5-Turn Multi-Turn E2E Speedup | M21 | `>= 2.5x` real wall-clock vs flat baseline | Live Apple M2 Pro Metal `OpenJEV-4B Q4_0` E2E bench |
+| Single-Model Pareto Jitter Violations | M21 | `0` promotions with `jitter > 15%` | Lean `m21_high_jitter_rejected_smooth_promoted`, Quint `InvParetoSmoothnessAndQuality` |
+
+** 4. Formal Artifacts & Verification Evidence
+
+- Lean 4 (`tao3k/lean-poo`, 10 theorems, 0 `sorry`, `-DwarningAsError=true`):
+  [[file:../../dev/proofs/lean/MetalDecisionHeadClosedLoopEvolutionSafety.lean][MetalDecisionHeadClosedLoopEvolutionSafety.lean]]
+- Quint adversarial model-check (`6/6` invariants + `500,000` random trace steps):
+  [[file:../../dev/proofs/quint/metal_decision_head_closed_loop_evolution_spec.qnt][metal_decision_head_closed_loop_evolution_spec.qnt]]
+- SysML v2 strict requirements model (`REQ-MDHE-1..4`):
+  [[file:../../dev/sysml/compiler/structural-context/metal-decision-head-closed-loop-evolution.sysml][metal-decision-head-closed-loop-evolution.sysml]]
+- Model-Profile & Generic Decision-Head Implementation:
+  [[file:../../models/profile/decision-head-profile.ss][decision-head-profile.ss]],
+  [[file:../../reasoning/temporal-causality/decision-head.ss][decision-head.ss]],
+  [[file:../../reasoning/temporal-causality/decision-head-metal.ss][decision-head-metal.ss]],
+  [[file:../../benchmarks/openjev-ceiling29-metal-decision-head-evo-bench.ss][openjev-ceiling29-metal-decision-head-evo-bench.ss]]

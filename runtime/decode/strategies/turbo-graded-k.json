@@ -1,0 +1,17 @@
+{
+  "name": "turbo-graded-k",
+  "mode": "turbo-graded-k",
+  "lossless?": false,
+  "max-batch": 64,
+  "max-gamma": 63,
+  "init-gamma": 32,
+  "enable-suffix?": true,
+  "enable-mtp?": true,
+  "enable-tree?": true,
+  "tree-branch": 3,
+  "graded-topk": 4,
+  "expert-budget": 16,
+  "use-ascent-causal?": true,
+  "use-scheme-amx?": true,
+  "description": "Opt-in Graded-K (top-4) + Temporal-Causality ASCENT expert-budget (U<=16) + EMMU-KV tree + Scheme BM=64 AMX for 400-600+ tok/s verify"
+}

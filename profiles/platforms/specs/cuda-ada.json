@@ -1,0 +1,47 @@
+{
+  "profile-id": "cuda-sm89",
+  "backend": "cuda",
+  "silicon-target": "cuda-sm89",
+  "state-kind": -1,
+  "weight-dtype": "any",
+  "require-audit-zero-ulp": false,
+  "max-sram-bytes": 49152,
+  "append-genesis-rule": true,
+  "hardware": {
+    "id": "cuda-sm89-rtx4090-24gb",
+    "backend": "cuda",
+    "silicon-target": "cuda-sm89",
+    "max-sram-bytes": 49152,
+    "ram-mib": 24576,
+    "ssm-pool-mib": 3072,
+    "ssm-ring-max-mib": 512,
+    "tier-disk-mib": 16384,
+    "host-workers": 8
+  },
+  "dispatch-rules": [
+    { "op": "linear",       "dtype": "q2t",    "regime": "fast",  "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": false, "kernel-slot-id": 201, "kernel-name": "cuda_q2t_gemm_bm8_float4" },
+    { "op": "linear",       "dtype": "q2t",    "regime": "audit", "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 202, "kernel-name": "cuda_q2t_gemm_bm8_0ulp" },
+    { "op": "fused-swiglu", "dtype": "q2t",    "regime": "fast",  "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": false, "kernel-slot-id": 203, "kernel-name": "cuda_q2t_swiglu_bm8" },
+    { "op": "fused-swiglu", "dtype": "q2t",    "regime": "audit", "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 204, "kernel-name": "cuda_q2t_swiglu_bm8_0ulp" },
+    { "op": "linear",       "dtype": "ptq1_0", "regime": "any",   "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 4096,  "audit-zero-ulp-ok": true,  "kernel-slot-id": 206, "kernel-name": "cuda_ptq1_alg_collapse_0ulp" },
+    { "op": "linear",       "dtype": "any",    "regime": "fast",  "min-b": 8, "max-b": 65536, "min-n": 256, "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": false, "kernel-slot-id": 205, "kernel-name": "cuda_ext_cublaslt_linear" },
+    { "op": "flash-gqa",    "dtype": "any",    "regime": "fast",  "min-b": 8, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": false, "kernel-slot-id": 207, "kernel-name": "cuda_ext_flashinfer_attn" },
+    { "op": "flash-gqa",    "dtype": "any",    "regime": "any",   "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": true,  "kernel-slot-id": 208, "kernel-name": "cuda_flash_gqa_split8_0ulp" },
+    { "op": "lineage-gqa",  "dtype": "any",    "regime": "any",   "min-b": 2, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": true,  "kernel-slot-id": 209, "kernel-name": "cuda_lineage_gqa_cow_0ulp" },
+    { "op": "deltanet-ssm", "dtype": "any",    "regime": "fast",  "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": false, "kernel-slot-id": 210, "kernel-name": "cuda_ssm_gdn_q8_fast" },
+    { "op": "deltanet-ssm", "dtype": "any",    "regime": "audit", "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 16384, "audit-zero-ulp-ok": true,  "kernel-slot-id": 212, "kernel-name": "cuda_ssm_gdn_f32_0ulp" }
+  ],
+  "staged-specs": [
+    { "op-key": "rmsnorm-f32",               "dim-role": "hidden", "dim-align": 4,   "min-dim": 4,   "bm": 8, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "residual-rmsnorm-f32",      "dim-role": "hidden", "dim-align": 4,   "min-dim": 4,   "bm": 8, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "head-rmsnorm-f32",          "dim-role": "head",   "dim-align": 32,  "min-dim": 32,  "bm": 8, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "ptq1-gemm-bm-0ulp",         "dim-role": "hidden", "dim-align": 128, "min-dim": 128, "bm": 4, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "ptq1-fused-swiglu-bm-0ulp", "dim-role": "hidden", "dim-align": 128, "min-dim": 128, "bm": 4, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "ptq1-fused-multi-bm-0ulp",  "dim-role": "hidden", "dim-align": 128, "min-dim": 128, "bm": 4, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "q2t-gemm-bm-0ulp",          "dim-role": "hidden", "dim-align": 128, "min-dim": 128, "bm": 8, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "q2t-fused-swiglu-bm-0ulp",  "dim-role": "hidden", "dim-align": 128, "min-dim": 128, "bm": 8, "promotable": false, "audit-zero-ulp": true },
+    { "op-key": "qwen35-split-qg-0ulp",      "dim-role": "head",   "dim-align": 32,  "min-dim": 32,  "bm": 8, "promotable": true,  "audit-zero-ulp": true },
+    { "op-key": "qwen35-sigmoid-gate-0ulp",  "dim-role": "hidden", "dim-align": 4,   "min-dim": 4,   "bm": 8, "promotable": true,  "audit-zero-ulp": true },
+    { "op-key": "qwen35-gdn-v-perm-0ulp",    "dim-role": "hidden", "dim-align": 4,   "min-dim": 4,   "bm": 8, "promotable": true,  "audit-zero-ulp": true }
+  ]
+}

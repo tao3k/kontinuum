@@ -1,0 +1,27 @@
+#+TITLE: Modular Session Timeline DAG Store: Native =:std/sync= Convergence, Optimistic Head-CAS, Field-Bound Seals & Atomic Nonce Persistence
+#+OPTIONS: toc:nil num:nil
+
+- Namespace: =Server.delimited-control.session-timeline=
+- Feature: Modular Delimited-Control Session Timeline DAG Store onto Native Gerbil =:std/sync/mutex-guard= & =:std/sync/atomic=, Optimistic Head-Signature CAS TOCTOU Firewall, Field-Bound Continuation Cut Seals, Contiguous Turn & Unique-Branch Integrity, Atomic Nonce Persistence, Exact-Once Closed Lifecycle & Tracked POO/CLOS-MOP Engine
+
+* Problem Statement (Red-Team Findings on Monolithic =session-timeline.ss=)
+
+1. *Twenty-one unguarded raw =mutex-lock!= / =mutex-unlock!= sites*: Every critical section in =server/delimited-control/session-timeline.ss= (`769L`) — twenty on =store.mtx= plus one global =%st-tmp-mu= — acquired raw locks without exception unwinding, permanently deadlocking the store on any fault.
+2. *TOCTOU blind commits across =step!=, =rewind!=, =branch!=, and =merge!=*: All four operations unlocked =store.mtx= across decode and committed blindly on re-entry, allowing duplicate =turn-idx= histories, silent sibling-branch clobbering, erased concurrent turns on rewind, and stale dual-parent merge seals.
+3. *Unbound continuation cut seal tamper bypass*: =%verify-cut-seal= hashed =fields= without verifying that =fields= matched the top-level entry alist values (=slot=, =cursor-tok=, =tokens=, =turn-idx=, =ple-lookups=, =seed=), letting top-level field mutations pass seal checks.
+4. *Unchecked turn ordering, duplicate branch names, and unfenced store lifecycle*: Disk load/save and branch replacement never verified strictly descending contiguous =turn-idx= (=n..1=) or branch-name uniqueness, and the store had no atomic close fence.
+5. *Monolithic `769L` structure*: Pure DAG algebra, atomic disk persistence, and concurrent store lifecycle were tangled in one file without POO/CLOS-MOP tracked engine or =Std.Pipelines= contracts.
+
+* Blue-Team Modular Architecture (Four Single-Responsibility Modules `<= 579L`)
+
+1. =server/delimited-control/session-timeline-dag.ss=: Pure immutable DAG algebra, field-bound FNV-1a Continuation Cut construction & verification (=timeline-cut-fields-bound?=, =timeline-verify-cut-seal=), contiguous descending turn-index & unique-branch validators (=timeline-entries-contiguous?=, =timeline-branches-unique?=, =timeline-dag-valid?=), optimistic head-signature CAS helpers, LCA computation, and branch telemetry.
+2. =server/delimited-control/session-timeline-persistence.ss=: Wait-free Gerbil native =:std/sync/atomic= temp-file nonce generator (zero mutexes), atomic =.tmp -> rename-file= writer with fail-safe cleanup, whole-DAG FNV-1a envelope sealing, and fail-closed v1/v2 save/load with full structural and field-bound seal verification.
+3. =server/delimited-control/session-timeline-store.ss=: Concurrent =SessionTimelineStore.= lifecycle on native Gerbil =:std/sync/mutex-guard= (=with-owned-mutex-wait=) & =:std/sync/atomic= wait-free counters, exact-once CAS =timeline-store-close!=, and optimistic head-signature CAS commit firewall across =step!=, =rewind!=, =branch!=, =merge!=, and =install-branch-cut!=.
+4. =server/delimited-control/session-timeline.ss=: Backwards-compatible public facade re-exporting every historical symbol plus new helpers, admission predicates, and tracked POO/CLOS-MOP =SessionTimelineEngine.= (=[AlgorithmEngineBase.]=), =SessionTimelineTelemetryCollector.=, and =SessionTimelinePipeline.=.
+
+* Formal Verification Anchors
+
+- Lean 4: [[file:../../dev/proofs/lean/SessionTimelineSyncAndSealSafety.lean][SessionTimelineSyncAndSealSafety.lean]]
+- Quint: [[file:../../dev/proofs/quint/session_timeline_sync_seal_spec.qnt][session_timeline_sync_seal_spec.qnt]]
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/session-timeline-sync-seal.sysml][session-timeline-sync-seal.sysml]]
+- Verification Suite: [[file:../../t/yanxu/Server/session-timeline-sync-seal-pbt-test.ss][session-timeline-sync-seal-pbt-test.ss]]

@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0083 — Register-Only Branchless NEON PTQ1_0 Ternary Unpack, 16-Wide Exact Bitset Argmax & Zero-Alloc Speculative Wave Verification
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0083 — Register-Only Branchless NEON PTQ1_0 Ternary Unpack, 16-Wide Exact Bitset Argmax & Zero-Alloc Speculative Wave Verification :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0083
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0082][ADR-0082 Live Decode Wave Chaining, Single-Pass 16-Wide NEON N-Gram Scanner & O(1) Zero-Alloc Stop-Sequence Tail Matcher]]
+:SYSML_PACKAGE: KontinuumSingleHostNeonPtq1BitsetWaveProtocols
+:END:
+
+** 1. Context & Architectural Ceiling Audit
+
+On the five-tier =1,200+ TKS= single-host roadmap targeting *=Qwen4-35B-A3B=*
+(`V=151,665`) and *=Gemma-4-26B/31B=* (`V=262,144`) on Apple Silicon (M2 Pro),
+profiling the live native kernels after =ADR-0082= exposed three high-leverage
+single-host ceilings across both L1/L5 quantized GEMV/GEMM and L1--L4
+every-token verification:
+
+1. *Scalar Stack-Spill Unpacking in L5 =PTQ1_0= (1.75 bpw) (=csrc/backends/cpu/cpu_simd_ptq1.h=)*:
+   Every 28-byte ternary block (`128` weights) executed `128` scalar byte
+   multiplies, `128` LUT reads, and `512 B` of stack stores (`w128[128]`)
+   immediately followed by `512 B` of NEON stack reloads.
+2. *Scalar `V=151K--262K` Logit Argmax & Redundant 32 KiB Bitset Scans (=csrc/core/arena_bitset.c=)*:
+   Called on every token across five backends (`metal_prim_plan_exec.m`,
+   `prim_graph_exec.c`, `hybrid_ssm_cpu.c`, `mla_moe.c`, `cpu_gqa_vm.h`),
+   =kont_bitset_apply_and_argmax_f32= ran a scalar loop taking `~0.86--1.45 ms`
+   per token (`45--90 ms` per `W=32..64` wave on =Gemma-4=), and dense
+   `mask == ~0ULL` words executed `64` dependent =__builtin_ctzll= bit-peels.
+   Simultaneously, Byte-DFA mask pruning called full-32 KiB
+   =kont_bitset_popcount= solely to test non-emptiness.
+3. *Per-Wave Bitset `malloc/free` & `O(W * H)` Step-History Copy (=csrc/core/spec_frontier_wave.c=)*:
+   Pass 1 allocated and freed temporary `32 KiB` bitsets on every Byte-DFA +
+   base-mask intersection, while Pass 3 copied up to `2 KiB` of `hist_ids` on
+   every speculative step `i = 0..eff_w` when repetition/frequency penalties
+   were active.
+
+** 2. Decision
+
+1. *Register-Only Branchless ARM64 NEON =PTQ1_0= Ternary Unpack (`REQ-SHNP-1`)*:
+   Exploit the exact 256-byte algebraic identity
+   `((q * 3) >> 8) - 1 == (q >= 171) - (q < 86)` to decode all `128` ternary
+   trits as `8 x 16`-lane NEON register groups (`vcltq_u8`, `vcgeq_u8`,
+   `vsubq_s8`, widening + `vcvtq_f32_s32`) with zero `w128[128]` stack buffer
+   and zero LUT traffic. In `4B x 4N` coalesced tiles, each decoded 16-weight
+   register group is reused directly across all four batch rows in registers,
+   preserving exact 4-lane `(s0..s3)` reduction order (`memcmp == 0`, 0-ULP).
+2. *16-Wide NEON Finite-Guarded Lowest-Index Argmax & 512-Bit Bitset Primitives (`REQ-SHNP-2`)*:
+   Implement =csrc/include/kont_bitset_neon.h= (with portable C11 fallback
+   under =-DKONT_FORCE_SCALAR_SIMD=) providing:
+   - 16-wide NEON unmasked and live-accumulator full-word (`mask == ~0ULL`)
+     masked argmax with 2-instruction finite guard (`vabsq_f32(v) < +Inf`) and
+     strict lowest-index tie-breaking.
+   - 512-bit NEON =kont_bitset_intersect=, =kont_bitset_popcount=, early-exit
+     =kont_bitset_has_any=, and single-pass fused =kont_bitset_intersect_nonempty=.
+   - Wire =c-kont-bitset-has-any= and =c-kont-bitset-intersect-nonempty= into
+     both =csrc/core/spec_frontier_wave.c= and =server/fanout-spec-verify-lanes.ss=.
+3. *Zero-Alloc Wave Bitset Slab & `O(1)` Step-History Prepend (`REQ-SHNP-3`)*:
+   Embed a reusable scratch bitset slab inside =struct kont_spec_wave= (strictly
+   bounded by `slab_used < KONT_SPEC_TMP_MASK_CAP`, cleaned up in
+   =kont_spec_wave_destroy=) and replace Pass-3 `O(W * H)` =memcpy= with a
+   single upfront copy plus `O(1)` prepend at `max_w - step_i` with length
+   `min(hist_cap, step_i + base_hist_len)`.
+
+** 3. Formal Model-First Verification
+
+- *Lean 4 (=dev/proofs/lean/SingleHostNeonPtq1BitsetAndWaveZeroAllocSafety.lean=)*:
+  `10/10` theorems proved with `0 sorryAx` under `-DwarningAsError=true`
+  (exhaustive 256-byte trit equivalence, 8x16 partition, associative lowest-index
+  argmax merge, non-finite identity, bitset `hasAny` and fused intersection
+  equivalence, slab bound, and `O(1)` prepend history bounds & ordering).
+- *CBMC `6.11.0 --z3` (=dev/proofs/cbmc/neon-ptq1-bitset-wave-c11/harness.c=)*:
+  BASE `rc=0` and `8/8` domain-named red-team mutants caught (`rc=10`).
+- *Strict Executable SysML v2 (=dev/sysml/compiler/structural-context/single-host-neon-ptq1-bitset-wave-protocols.sysml=)*:
+  Package =KontinuumSingleHostNeonPtq1BitsetWaveProtocols=, `REQ-SHNP-1..3`,
+  `12` witnesses (`4 admitted + 8 rejected`), `Audit() = true`, `0 errors`.
+
+** 4. Empirical M2 Pro Benchmarks (Same-Binary A/B, Idle Host)
+
+- *=PTQ1_0= (`K=4096, N=1024`, `memcmp == 0` 0-ULP)*:
+  - `1-row` (cold `B=1`): `2,130.9 us -> 514.6 us` (*`4.14x`*)
+  - `4B x 4N` (coalesced): `2,738.9 us -> 867.5 us` (*`3.16x`*)
+- *16-Wide NEON Argmax & Bitset (`500/500` adversarial fuzz `EXACT_OK`)*:
+  - =Qwen4-35B-A3B= (`V=151,665`): unmasked `863.88 -> 28.36 us` (*`30.47x`*),
+    dense-masked `893.25 -> 29.03 us` (*`30.77x`*), `has_any` `0.78 -> 0.003 us` (*`311.8x`*),
+    fused `intersect_nonempty` `0.78 -> 0.44 us` (*`1.78x`*).
+  - =Gemma-4= (`V=262,144`): unmasked `1,447.96 -> 44.28 us` (*`32.70x`*),
+    dense-masked `1,413.65 -> 46.02 us` (*`30.71x`*), `has_any` `0.56 -> 0.003 us` (*`222.9x`*),
+    fused `intersect_nonempty` `1.33 -> 0.76 us` (*`1.76x`*).
+
+** 5. Traceability
+
+- SysML v2: =KontinuumSingleHostNeonPtq1BitsetWaveProtocols= (`REQ-SHNP-1..3`)
+- C11 / NEON: =csrc/backends/cpu/cpu_simd_ptq1.h=, =csrc/include/kont_bitset_neon.h=,
+  =csrc/core/arena_bitset.c=, =csrc/core/spec_frontier_wave.c=, =csrc/include/kont_hotpath_kernels.h=,
+  =csrc/include/kont_abi.h=
+- Scheme / FFI: =csrc/ffi-arena.ss=, =server/fanout-spec-verify-lanes.ss=
+- Tests & Benchmarks: =t/integration/server/neon-ptq1-bitset-and-wave-zero-alloc-test.ss=,
+  =benchmarks/neon-ptq1-bitset-and-wave-zero-alloc-bench.c=

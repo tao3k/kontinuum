@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum RFC Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum RFC Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.rfc.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: rfc
+:END:
+
+Applies automatically to every RFC subtree (=:ARTIFACT_KIND: rfc=). Requires
+closed-enum capability SDD metadata, semantic =:SDD_PARENT:= edge, structured
+child sections, and at least one behavior-facing =Requirement:= + =Scenario:= pair.
+
+#+name: kontinuum-rfc-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "rfc.id-prefix" error
+  (bindings)
+  (org-elements headline (property-contains property:ID "kont-rfc-") (at scope))
+  (expect exactly 1)
+  (message "RFC root :ID: must use the kont-rfc- prefix")
+  (fix "set :ID: kont-rfc-NNNN on the RFC root headline"))
+(assert-org-element "rfc.sdd-kind-capability" error
+  (bindings)
+  (org-elements headline (property property:SDD_KIND "capability") (at scope))
+  (expect exactly 1)
+  (message "RFC root must declare :SDD_KIND: capability")
+  (fix "set :SDD_KIND: capability in the RFC root :PROPERTIES: drawer"))
+(assert-org-element "rfc.sdd-status-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_STATUS "draft")
+            (property property:SDD_STATUS "review")
+            (property property:SDD_STATUS "accepted")
+            (property property:SDD_STATUS "superseded"))
+    (at scope))
+  (expect exactly 1)
+  (message "RFC :SDD_STATUS: must be one of draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to a closed-enum lifecycle value"))
+(assert-org-element "rfc.sdd-viewpoint-enum" error
+  (bindings)
+  (org-elements headline
+    (any-of (property property:SDD_VIEWPOINT "runtime")
+            (property property:SDD_VIEWPOINT "kernel")
+            (property property:SDD_VIEWPOINT "compiler")
+            (property property:SDD_VIEWPOINT "memory")
+            (property property:SDD_VIEWPOINT "protocol")
+            (property property:SDD_VIEWPOINT "verification")
+            (property property:SDD_VIEWPOINT "governance"))
+    (at scope))
+  (expect exactly 1)
+  (message "RFC :SDD_VIEWPOINT: must belong to the controlled 7-viewpoint taxonomy")
+  (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+(assert-org-element "rfc.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (property-contains property:SDD_PARENT "[[id:") (at scope))
+  (expect exactly 1)
+  (message "RFC :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]"))
+(assert-org-element "rfc.has-structured-sections" error
+  (bindings)
+  (org-elements headline (child-of scope))
+  (expect at-least 2)
+  (message "RFC must contain at least 2 direct structured child sections")
+  (fix "organize the RFC into Motivation, Design, Requirements, and Verification"))
+(assert-org-element "rfc.has-requirement-and-scenario" error
+  (bindings
+   (bind req
+     (org-elements headline (property-contains source-title "Requirement:")
+                   (descendant-of scope))))
+  (org-elements headline (property-contains source-title "Scenario:")
+                (descendant-of req))
+  (expect at-least 1)
+  (message "RFC must specify at least one Requirement: heading with a nested Scenario:")
+  (fix "add a Requirement: <capability> heading containing at least one Scenario: child"))
+#+end_src

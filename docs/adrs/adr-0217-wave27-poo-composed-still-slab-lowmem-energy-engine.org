@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0217: Wave-27 POO-Composed Immortal Still-Slab Single-Node Low-RAM & Energy-Optimal Engine (Ceilings XVI-XVIII, Defects M4 & M5)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0217: Wave-27 POO-Composed Immortal Still-Slab Single-Node Low-RAM & Energy-Optimal Engine (Ceilings XVI-XVIII) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0217-wave27-poo-composed-still-slab-lowmem-energy-engine
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: SingleNodeLowmemEnergyStillSlab
+:LEAN_PROOF: dev/proofs/lean/SingleNodeLowmemEnergyStillSlabSafety.lean
+:END:
+
+** 1. Context & Architectural Decision
+
+Launching **Tier C (Ceilings XVI-XXVI)** of the Post-Bandwidth Scheme implementation roadmap, this ADR upgrades Engine #20 (`+single-node-lowmem-energy-engine`) from its monolithic Wave-10C movable-vector baseline (`368L`, `still=0`, `atomic=0`, `codec=0`, `mop=0`, `sealed=0`) into a **structurally decomposed, `:clan/poo`-composed Immortal Still-Slab engine** with zero new C/FFI (`METAL_FILES=1`), zero raw JSON strings, zero `Any`, and 100% backward compatibility across all 40 legacy exports and live callers (`server/scheduler-plane/post-bandwidth-live-bridge.ss`).
+
+Rather than bloating a single `>1000L` module, the engine is decomposed along orthogonal domain pillars so every pillar is independently extensible via `:clan/poo` `.mix` composition and `sealed: #t` `Record` + `Function.` contracts:
+
+| Module | Lines | Responsibility & POO Mixin | Hard Invariant / Envelope |
+|---|---|---|---|
+| [[file:../../std/algorithms/lowmem-keyless-folding.ss][lowmem-keyless-folding.ss]] | 185L | Ceiling XVI Pillar (`KeylessFoldingPillar.`, `KeylessFoldingPillarContract`, CLOS-MOP `keyless-fold-policy`) | Immortal `##still-copy` slabs, `<= 32` anchors, `<= 2048 MiB` RAM, `2*err < margin`, `>= 8x` smaller than FP16 |
+| [[file:../../std/algorithms/lowmem-asymmetric-silicon.ss][lowmem-asymmetric-silicon.ss]] | 162L | Ceiling XVII + Defect M4 Pillar (`AsymmetricSiliconPillar.`, `AsymmetricSiliconPillarContract`, CLOS-MOP `silicon-island-policy`) | L1D immortal 15-slot `J/VCA` break-even router, `readBank != writeBank`, `ub <= 256 KiB`, `power <= 35000 mW`, 3-backend zero drift |
+| [[file:../../std/algorithms/lowmem-pingpong-stream.ss][lowmem-pingpong-stream.ss]] | 143L | Ceiling XVIII + Defect M5 Pillar (`PingPongStreamPillar.`, `PingPongStreamPillarContract`, CLOS-MOP `pingpong-stream-policy`) | Immortal 2-slot ping-pong ring, `readSlot != writeSlot`, `writeGen > readGen`, `ws <= 512 MiB`, `wallUs == computeUs`, `0` FP16 DRAM spills |
+| [[file:../../std/algorithms/lowmem-energy-store.ss][lowmem-energy-store.ss]] | 360L | Unified Still-Slab Store (`lowmem-energy-store`) + 128B `lowmem-audit-cell` + SRFI-230 `LDADD` + even-odd seqlock + `(SpinLock)` | Wait-free `0.00 B/op` probes & routing (`0` atomic writes), lock-free rejection invariance, `totalEnergyUj <= vecBaselineUj` |
+| [[file:../../std/algorithms/single-node-lowmem-energy-engine.ss][single-node-lowmem-energy-engine.ss]] | 368L | `.mix` Composed Facade (`SingleNodeLowmemEnergyEngine.`), 3 Live Bridges (MCDE #41, ESJS #40, SRT #39), `Std.Codec`, CLOS-MOP 3-arg cache, `EpistemicStage`, `Std.Telemetry` | Sealed `.mix` `LowmemEnergyEngineContract`, `0` raw JSON, `0` `Any`, `0` new FFI |
+
+** 2. Formal Verification & Silicon Evidence
+
+- *Lean 4 Proof*: [[file:../../dev/proofs/lean/SingleNodeLowmemEnergyStillSlabSafety.lean][SingleNodeLowmemEnergyStillSlabSafety.lean]] — standalone zero-import, `55/55` theorems verified under `lean -DwarningAsError=true` (`0 sorry`, `0 axioms`, `0` digit-bearing identifiers), proving Ceilings XVI-XVIII, Defects M4 & M5, seqlock even-odd parity, lock-free rejection invariance, inductive energy dominance, and all 3 cross-engine bridges.
+- *SysML v2 Model (#78)*: [[file:../../dev/sysml/compiler/structural-context/single-node-lowmem-energy-still-slab.sysml][single-node-lowmem-energy-still-slab.sysml]] — `sysml -validate -strict`, `0 errors`, 5 requirements (`REQ-LMSS-1..5`) satisfied by `lowmemStillSlabWitness`.
+- *Actor-Fanout Test Suites*: [[file:../../t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss][std-wave-twentyseven-lowmem-energy-still-slab-test.ss]], [[file:../../t/yanxu/Std/std-single-node-lowmem-energy-pbt-test.ss][std-single-node-lowmem-energy-pbt-test.ss]], and [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]] (`41/41` engines).

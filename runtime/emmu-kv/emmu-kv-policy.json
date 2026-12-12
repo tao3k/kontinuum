@@ -1,0 +1,10 @@
+{
+  "name": "emmu-kv-policy-base",
+  "max-nodes": 64,
+  "default-max-seq": 2048,
+  "force-linear-chain": false,
+  "enable-ascent-cert": true,
+  "enable-causal-experts": false,
+  "default-expert-budget": 0,
+  "self-draft-topk": 1
+}

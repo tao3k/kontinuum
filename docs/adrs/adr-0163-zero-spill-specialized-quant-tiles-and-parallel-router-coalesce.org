@@ -1,0 +1,40 @@
+#+TITLE: ADR-0163: Zero-Spill Multi-Backend Specialized Quant-Tiles, 1-Warp SIMD Router Top-K, TG-SRAM Coalescer & Direct B=1 MoE Bypass
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-08
+#+STATUS: Proposed (Verified Locally — Pending Commit Authorization)
+
+* ADR-0163 — Zero-Spill Specialized Quant-Tiles, 1-Warp SIMD Router & TG-SRAM Coalescer :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0163
+:SDD_TYPE: adr
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0160
+:END:
+
+** Context
+Live per-kernel GPU profiling on Apple M2 Pro (`200 GB/s` UMA) after [[file:adr-0160-mtp-prompt-kv-ranked-shortlist-c4-salvage-q6k-nr2.org][ADR-0160]] uncovered the root causes pinning production decode at `19–37 tok/s` (`24–35%` of bus bandwidth):
+
+1. *Single-threaded serial router & DRAM-spilling MoE coalescer (`4.37 ms` Gemma-4 / `10.36 ms` Qwen4)*: `mg_router_sel_b` executed 4 sequential global-memory passes on 1 thread (`2.18–4.68 ms`), while `mg_moe_coalesce_buckets` allocated 6.5 KiB of thread-private DRAM stack arrays on 1 thread (`2.19–6.36 ms`) and ran even at `B=1`.
+2. *Unspecialized megakernel register spilling (`mg_dot4_mv_tt`) & double weight reads (`mv4-2d`)*: Switching across 7 quant formats with `thread float4 out[4]` caused `B=4/8` linear ops (`mg_qmm_sb`/`mg_qmm_mv4_2d`) to drop to `16–27 GB/s` (`3.1x–5.1x` slower than `B=1`), while `mg_hc_down_inject_b_q8_0` at `B=8` launched only `N/16` TGs (`20.63 ms`, `8.8 GB/s`).
+3. *`NR=1` MoE `c1` X-reload & unhoisted `Q5_K`/`IQ4_XS` loads*: `mg_moe_gu_c1_{q4_0,iq4xs}` (`37.66 ms` / `25.98 ms` at `B=8`) and `mg_moe_dn_c1[tt=12]` (`28.95 ms`) reloaded activations `4x–8x` per row and lacked back-to-back row-load hoisting.
+
+** Decision
+Zero C/ObjC edits, zero new FFI (`metal_files = 67`, `kernel_void = 0`, `policy_bits == 0`):
+
+1. *5-Backend Portable POO Specialized Zero-Spill Quant-Tile Algebra (`kernel/tile-pipeline/graph-ast/{spec-quant-formats,spec-quant-tiles}.ss`)*:
+   - Added 6 backend-neutral hoisted POO quant prototypes (`SpecQ4Zero.`, `SpecQ8Zero.`, `SpecQ4K.`, `SpecQ5K.`, `SpecIQ4XS.`, `SpecQ6K.`) using 32-bit aligned `Q4_K`/`Q5_K` scale unpack, pre-shifted `Q5_K` `qh`, 8B `uint2` `IQ4_XS` headers, and streaming L1 `X_m` for `M >= 4` (`<= 16` scalar accumulators, zero `switch(tt)`, 1-pass `W` read).
+   - Emits 36 specialized kernels (`QMM M=1,2,4,8`, fused single-X-load `GLU M=2,4,8`, high-occupancy `NR=1` `HC_DOWN` `65` TGs, `HC_UP_MIX`, `SHEXP_DOWN`, fused hoisted `MoE GU/Down`, and `Q6_K` `LM_HEAD`) lowering cleanly across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`) through `kernel/tile-lang/lowering.ss` with ZERO raw vendor tokens (permanently enforced by `dev/check-actuator-boundary.ss` Rule 3).
+2. *1-Warp 32-Lane SIMD Cooperative `mg_router_sel_b` (`batch-router-select.ss`)*:
+   - Cooperative register/2 KiB TG-SRAM softmax (`simd_max` + `simd_sum`, 0 global logit writes) and exact lowest-index tie-breaking Top-K (`simd_max` + `simd_min`), bit-identical to sequential insertion sort.
+3. *On-Chip 8 KiB TG-SRAM `mg_moe_coalesce_buckets` + Direct `B=1` MoE Bypass (`moe-buckets-and-small.ss`, `graph-dispatch-spec.ss`, `graph-dispatch-encoder.ss`)*:
+   - Eliminates 6.5 KiB thread-private DRAM stack spill via `tg-array` + 32-lane parallel clear and zero-budget fast path; bypasses bucket coalescing and `mg_moe_down_reduce` completely at `B=1` when `expert_budget == 0`.
+   - Empirical silicon policy: `lm-spec-max-batch: 4` (uses hoisted `mg_lmhead_spec_q6_k` for `B <= 4` and hardware AMX `BM=16` for `B >= 5`, saving `12 ms` on both models at `B=8`).
+
+** Verification
+- *Lean 4*: [[file:../../dev/proofs/lean/RooflineZeroSpillParallelSafety.lean][RooflineZeroSpillParallelSafety.lean]] (`lean -DwarningAsError=true`, 17 theorems, 0 warnings/sorry/axiom — proves zero-spill `M*NR <= 16`, 1-pass optimality, in-bounds clamps, grid coverage, SRAM budgets, `Q5_K` shift commutativity, and commutativity/associativity of 1-warp SIMD lowest-index argmax).
+- *Quint*: [[file:../../dev/proofs/quint/roofline_zero_spill_spec.qnt][roofline_zero_spill_spec.qnt]] (`quint run` 2,000 samples / 40,000 states, 0 violations; `quint test` 3/3 incl. adversarial spill & illegal-bypass mutants).
+- *Anti-C-Escape & Multi-Platform Gate*: `dev/check-actuator-boundary.ss` enforces 0 vendor tokens in `spec-quant-formats.ss` & `spec-quant-tiles.ss`, `metal_files=67`, `kernel_void=0`, all files `<= 800L`; `gxtest` `37/37 CASE-OK` (Case 17 verifies 36 kernels x 5 GPU backends + PSO cross-check).
+- *Live Apple M2 Pro Silicon (`0ULP_EXACT=#t` on 8/8 runs across Gemma-4 & Qwen4 `B=1,2,4,8`)*:
+  - *Gemma-4-26B-A4B* (`14.42 GB`): `B=1` `29.89 -> 23.95 ms` (`41.8 tok/s`), `B=2` `41.16 -> 32.05 ms` (`1.28x`), `B=4` `67.50 -> 46.24 ms` (`1.46x`, oracle `86.5 tok/s`), `B=8` `117.95 -> 90.25 ms` (`1.31x`, `mg_moe_gu_fast_q4_0` `3.57x` faster: `37.66 -> 10.56 ms`; total MoE `33.4 ms = 144 GB/s = 90%` of sustained M2 Pro bus!).
+  - *Qwen4-35B-A3B* (`32.03 GB`): `B=1` `52.83 -> 32.29 ms` (`1.64x`, `18.9 -> 31.0 tok/s`!), `B=2` `63.30 -> 44.50 ms` (`1.42x`), `B=4` `87.61 -> 68.85 ms` (`1.27x`), `B=8` `151.25 -> 113.68 ms` (`1.33x`, `mg_moe_gu_fast_iq4xs` `3.64x`, `mg_moe_dn_fast_q4_k` `4.00x`, `mg_router_sel_b` `7.9x` faster!).

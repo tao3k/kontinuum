@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: SW8-BLK32 Bit-Twiddle GEMV, Fused On-GPU Router & Open Async Ring :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-sw8-router-async-ring
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-bucketed-gemv-rss-guard][5-Bucket Heterogeneous Indirect GEMV (M1..4) & Active-RSS / Wired-Stratum Residency Circuit-Breaker]]
+:SYSML_PACKAGE: KontinuumEmmuSw8RouterAsyncRing
+:END:
+
+** 1. Scope, Micro-Architectural Leverage, Contracts & Mermaid Architecture
+
+Following the empirical 3-dimension physical-boundary audit of =REQ-EMMU-38..39=,
+micro-ablation on Apple M2 Pro exposed two final high-leverage architectural wins:
+1. **=REQ-EMMU-40= (Sub-Warp 8-Lane 1-Full-32w-Block-Per-Lane IEEE-754 Bit-Twiddle Streaming GEMV — =SW8-BLK32=)**:
+   - Quarter-block streaming GEMV redundantly decoded every quantization block
+     header (=d=, =dmin=, =sc=, =m=, =ls=) =4x= across 4 lanes and spent scalar
+     int-to-half casts on every nibble/crumb.
+   - Assigning **1 full 32-weight quantization sub-block per lane** across an
+     **8-lane sub-warp** (=8 x 32 = 256= weights = 1 exact super-block; 4 SGs x
+     4 sub-warps = =16= output rows/TG; =64 B= SRAM) eliminates =4x= redundant
+     header decoding, replaces scalar casts with IEEE-754 binary16 bit-twiddles
+     (=0x6400 - 1032.0h= for =Q4_0=, =0x6800 - 2051.0h= for =Q2_0_EMMU=,
+     =0x6400 - 1024.0h= for =Q4_K=), streams 16 weights at a time to halve
+     register pressure, and reduces via 3-step =simd_shuffle_xor=.
+   - Empirically reaches **=178.6 GB/s=** on =Q4_0= (=89.3%= of M2 Pro's 200 GB/s
+     peak), **=157.1 GB/s=** on =IQ4_XS=, and pushes full-model =B=1= down to
+     **=5.56 ms=** (40L Qwen4, =2.35x= vs AMX baseline) and **=5.80 ms=** (30L
+     Gemma-4, =138.4 GB/s=), while slashing worst-case =B=64 Uniform-MAX= scatter
+     by **=5.20x..5.25x=** (=1,205.65 -> 229.48 ms= Qwen4; =939.49 -> 180.81 ms=
+     Gemma-4) and allowing =Q2_0_EMMU= to outperform =Q4_0= in wall latency while
+     saving =1.80x= memory!
+2. **=REQ-EMMU-41= (Fused On-GPU Router-TopK-Softmax + Open =N=-Slot Async Ring-Buffered Command Queue)**:
+   - [[file:../../csrc/backends/metal/metal_vpt_msl_router.h][metal_vpt_msl_router.h]] fuses linear router projection
+     (=X @ W_router^T=), deterministic ascending-ID Top-K selection (=K <= 16=),
+     and max-shifted Softmax directly on GPU ahead of the 5-bucket coalescer in
+     ONE command buffer (0/512 ID mismatches, =max_wt_diff = 1e-7=, =cos = 1.0000000=).
+   - [[file:../../csrc/include/kont_emmu_async_ring.h][kont_emmu_async_ring.h]] (platform-neutral) and
+     [[file:../../csrc/backends/metal/metal_vpt_moe_async.h][metal_vpt_moe_async.h]] (Metal 3) implement an open
+     power-of-two =N=-slot (=N in {2, 4, 8, 16}=, zero closed-cardinality locks)
+     async ticket ring with isolated per-slot scratch buffers, strict FIFO
+     retirement, zero slot aliasing, and QSBR VPT-bank epoch pinning.
+
+#+begin_src mermaid
+flowchart LR
+    HOST["Caller / Plane-2 Wave Scheduler"]
+    RING["Platform-Neutral Async Ring: kont_emmu_async_ring.h (N in {2,4,8,16}, FIFO + QSBR Epoch Pin)"]
+    RTR["GPU Fused Router-TopK-Softmax: metal_vpt_msl_router.h (0 CPU Routing)"]
+    COAL["GPU 5-Bucket Coalescer: metal_vpt_msl_gemv_m4.h"]
+    SW8["Bucket 0 (1..4 toks): SW8-BLK32 16-Row IEEE-754 Bit-Twiddle GEMV"]
+    AMX["Buckets 1..4 (5..64 toks): FP16-K64 AMX M8 / M16 / M32 / 256t M64"]
+    RED["Canonical FP32 Reduce (vec4)"]
+
+    HOST -->|"submit_routed_async / submit_bucketed_async"| RING
+    RING -->|"Isolated Slot s = (ticket-1) mod N"| RTR
+    RTR --> COAL
+    COAL --> SW8
+    COAL --> AMX
+    SW8 --> RED
+    AMX --> RED
+    RED -->|"wait_ticket (FIFO retire + release QSBR epoch)"| HOST
+#+end_src
+
+** 2. Requirements & Acceptance Scenarios
+
+*** Requirement: SW8-BLK32 Sub-Warp 8-Lane IEEE-754 Bit-Twiddle Streaming GEMV
+:PROPERTIES:
+:ID: req-emmu-40
+:SYSML_REQ: REQ-EMMU-40
+:REQ_MODALITY: MUST
+:END:
+
+The Apple Silicon platform contract ([[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]],
+[[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]) MUST enforce
+=kont_apple_vpt_sw8_blk32_ok= (=subwarp_lanes == 8=, =block_weights == 32=,
+=tg_rows == 16=, =sram <= 64 B=), and [[file:../../csrc/backends/metal/metal_vpt_msl_gemv_m4.h][metal_vpt_msl_gemv_m4.h]]
+MUST execute 1 full 32-weight block per lane with IEEE-754 binary16 bit-twiddle
+dequantization across =Q4_0=, =Q2_0_EMMU=, =IQ4_XS=, and =Q4_K=.
+
+**** Scenario: Live Roofline Qualification Across B=1, B=64 Clustered & B=64 Uniform-MAX
+- GIVEN real full 40L =Qwen4-35B-A3B= and 30L =Gemma-4-26B-A4B= GGUF weights on Apple M2 Pro
+- WHEN executing =kont_metal_vpt_moe_dispatch_multilayer_bucketed_indirect=
+- THEN =B=1= executes in =5.56 ms= (Qwen4, =98.0 GB/s=) and =5.80 ms= (Gemma-4, =138.4 GB/s=), =B=64 Clustered= reaches =1,481.1 MoE tok/s= (=43.21 ms=), =B=64 Uniform-MAX= reaches =229.48 ms= (Qwen4, =5.25x= vs baseline) and =180.81 ms= (Gemma-4, =5.20x=), and =Q2_0_EMMU= achieves 0-ULP equivalence (=cos = 1.0000000=) while beating =Q4_0= latency at =B=1= and =B=64 Uniform-MAX=.
+
+*** Requirement: Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring-Buffered Command Queue
+:PROPERTIES:
+:ID: req-emmu-41
+:SYSML_REQ: REQ-EMMU-41
+:REQ_MODALITY: MUST
+:END:
+
+The platform-neutral core ([[file:../../csrc/include/kont_emmu_async_ring.h][kont_emmu_async_ring.h]]) MUST enforce
+open power-of-two ring depths (=N in {2, 4, 8, 16}=), zero slot aliasing, strict
+FIFO ticket retirement, QSBR minimum pinned epoch tracking, and Router-TopK-Softmax
+bounds (=1 <= top_k <= n_experts <= 512=, =top_k <= 16=). The Metal 3 actuator
+([[file:../../csrc/backends/metal/metal_vpt_msl_router.h][metal_vpt_msl_router.h]],
+[[file:../../csrc/backends/metal/metal_vpt_moe_async.h][metal_vpt_moe_async.h]]) MUST execute fused GPU
+Router-TopK-Softmax -> 5-Bucket Coalescer -> MoE asynchronously with zero host CPU
+routing.
+
+**** Scenario: Bit-Exact Fused GPU Router & Autonomous 40-Layer Async Ring Execution
+- GIVEN 40L =Qwen4-35B-A3B= weights and FP32 router weights at =B=64, K=8=
+- WHEN submitting via =kont_metal_vpt_moe_submit_routed_async= and awaiting via =kont_metal_vpt_moe_wait_ticket=
+- THEN GPU router outputs match CPU FP32 reference with =0/512= ID mismatches and =max_wt_diff = 0.0000001=, end-to-end MoE output matches with =cos = 1.0000000=, and 8 consecutive autonomous 40L waves sustain =1,001.1 wall tok/s= with zero CPU routing.
+
+** 3. Adversarial Failure Modes & Red-Team Mutants
+
+All eight adversarial failure modes are proven and killed (=rc=10=) by
+[[file:../../dev/proofs/cbmc/epistemic-mmu-sw8-router-async-ring-c11/harness.c][harness.c]]:
+1. =MUTANT_1_ALLOW_WRONG_SUBWARP_LANES=: Admitting 16 lanes instead of 8 in =SW8-BLK32=.
+2. =MUTANT_2_ALLOW_NON_POW2_RING=: Admitting non-power-of-two ring depth (=3=) breaking bitmask wrap.
+3. =MUTANT_3_ALLOW_FULL_RING_OVERWRITE=: Acquiring a 5th ticket into a full depth-4 ring (aliases busy slot 0).
+4. =MUTANT_4_WRONG_MIN_PINNED_EPOCH=: Reporting newest instead of oldest pinned QSBR epoch (causes UAF on bank flip).
+5. =MUTANT_5_ALLOW_OOO_RETIRE=: Retiring ticket 2 before ticket 1 (violates FIFO completion order).
+6. =MUTANT_6_ALLOW_DUPLICATE_RETIRE=: Double-retiring an already completed ticket.
+7. =MUTANT_7_ALLOW_TOPK_GT_EXPERTS=: Admitting =top_k > n_experts= in fused GPU router.
+8. =MUTANT_8_ALLOW_EXPERTS_OVER_512=: Exceeding threadgroup shared-memory =tg_logits[512]= bound.
+
+** 4. Traceability Matrix (Formal Proofs, Modular Implementation & Live Evidence)
+
+| Layer | Artifact | Verification Evidence |
+|---|---|---|
+| Executable SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-sw8-router-async-ring.sysml][epistemic-mmu-sw8-router-async-ring.sysml]] | =KontinuumEmmuSw8RouterAsyncRing::Audit() = true= |
+| Lean 4 Theorem Prover | [[file:../../dev/proofs/lean/EmmuSw8RouterAsyncRingSafety.lean][EmmuSw8RouterAsyncRingSafety.lean]] | 6/6 theorems (=LEAN4_SW8_ROUTER_ASYNC_RING_OK=, =-DwarningAsError=true=, 0 =sorry=) |
+| Quint State Machine | [[file:../../dev/proofs/quint/epistemic-mmu-sw8-router-async-ring/epistemic_mmu_sw8_router_async_ring.qnt][epistemic_mmu_sw8_router_async_ring.qnt]] | =100,000 x 102 = 10.2M= states explored, 0 violations |
+| CBMC C11 + Red-Team Mutants | [[file:../../dev/proofs/cbmc/epistemic-mmu-sw8-router-async-ring-c11/harness.c][harness.c]] | Nominal =0 of 309 failed= + =8/8= red-team mutants killed (=rc=10=) |
+| Platform-Neutral Async Ring & Router Contract | [[file:../../csrc/include/kont_emmu_async_ring.h][kont_emmu_async_ring.h]] | Pure C11 open N-slot ring & router bounds (=ZERO_AMX_IN_NEUTRAL_CORE_OK=) |
+| Apple Silicon Platform Layer | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | =kont_apple_vpt_sw8_blk32_ok=, 22 Apple8 VPT specs |
+| Modular Metal 3 Actuator (11 files <= 657 lines) | [[file:../../csrc/backends/metal/metal_vpt_msl_gemv_m4.h][metal_vpt_msl_gemv_m4.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_router.h][metal_vpt_msl_router.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_async.h][metal_vpt_moe_async.h]] | =178.6 GB/s= Q4_0; =5.56 ms= 40L Qwen4 B=1; =1,481.1 MoE tok/s= B=64; =5.25x= Uniform-MAX; =0/512= GPU router mismatch |

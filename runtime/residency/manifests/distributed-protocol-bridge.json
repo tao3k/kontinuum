@@ -1,0 +1,28 @@
+{
+  "island-id": "distributed-protocol-bridge",
+  "island-name": "emmu",
+  "plane": "plane-three-http-plane",
+  "description": "ADR-0139 + ADR-0141 Unified Distributed json-proto Protocol Bridge & Multi-Node Handoff Mesh across Island 2 and Island 3: primary routes always execute on Island 2 (with required-u32 seal on POST), fallback routes execute on Island 2 only when Island 3 idwr-dispatcher is absent",
+  "default-tenant-seal": "none",
+  "strict-allowlist": true,
+  "order-constraints": [
+    { "before": "/v1/protocols/telemetry",           "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/handoff/telemetry",   "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/handoff/export",      "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/handoff/accept",      "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/handoff/select-peer", "after": "/v1/protocols/" },
+    { "before": "/v1/protocols/",                    "after": "/v1/protocols" }
+  ],
+  "routes": [
+    { "path": "/v1/protocols/telemetry",           "match": "exact",       "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-get",          "adr": "ADR-0139" },
+    { "path": "/v1/protocols/load",                "match": "exact",       "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-post",         "adr": "ADR-0139" },
+    { "path": "/v1/protocols/negotiate",           "match": "exact",       "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-post",         "adr": "ADR-0139" },
+    { "path": "/v1/protocols/handoff/telemetry",   "match": "exact",       "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-primary-handoff-get",  "adr": "ADR-0141" },
+    { "path": "/v1/protocols/handoff/export",      "match": "exact",       "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-handoff-post", "adr": "ADR-0141" },
+    { "path": "/v1/protocols/handoff/accept",      "match": "exact",       "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-handoff-post", "adr": "ADR-0141" },
+    { "path": "/v1/protocols/handoff/select-peer", "match": "exact",       "methods": ["POST"], "tenant-seal": "required-u32", "sse": false, "role": "bridge-primary-handoff-post", "adr": "ADR-0141" },
+    { "path": "/v1/protocols/",                    "match": "prefix-item", "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-fallback-get",         "adr": "ADR-0139" },
+    { "path": "/v1/protocols",                     "match": "exact",       "methods": ["GET"],  "tenant-seal": "none",         "sse": false, "role": "bridge-fallback-get",         "adr": "ADR-0139" },
+    { "path": "/v1/routing/cache-affinity",        "match": "exact",       "methods": ["POST"], "tenant-seal": "none",         "sse": false, "role": "bridge-fallback-post",        "adr": "ADR-0139" }
+  ]
+}

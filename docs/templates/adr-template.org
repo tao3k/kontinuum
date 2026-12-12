@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-NNNN: <Concise Decision Title>
+#+PROPERTY: ARTIFACT_CLASS template
+#+OPTIONS: toc:3
+
+* ADR-NNNN: <Concise Decision Title> :template:adr:sdd:
+:PROPERTIES:
+:ID: kont-template-adr
+:ARTIFACT_KIND: template
+:SDD_KIND: decision
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+Copy this template into =docs/adrs/adr-NNNN-<slug>.org=, change
+=:ARTIFACT_KIND: adr=, =:ID: kont-adr-NNNN=, add
+=:CONTRACT_REF: kontinuum.adr-strict.v1= and =:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1=,
+and validate with =just verify-docs=.
+
+Optional formal-scope properties (neither =:LEAN_PROOF:= nor =:QUINT_SPEC:= is
+mandatory): set =:FORMAL_SCOPE:= to =algebraic-lean= (Lean 4 only; =:QUINT_SPEC:=
+forbidden), =protocol-quint= (Quint only; =:LEAN_PROOF:= forbidden),
+=structural-sysml= (SysML v2 only; omit both), or =hybrid-disjoint= (both
+optional strictly for orthogonal algebraic vs. stateful-protocol layers).
+
+** Context
+
+State the measured hardware/algorithmic bottleneck, existing invariants, and
+explicit non-goals.
+
+** Decision
+
+State the architectural decision, POO/MOP ownership boundaries, and rejected
+alternatives with quantitative rationale.
+
+** Requirements & Scenarios
+
+*** Requirement: <Observable Invariant Name>
+:PROPERTIES:
+:ID: kont-template-adr-req-1
+:REQ_ID: REQ-NNNN-1
+:END:
+
+The system SHALL satisfy <formal or measurable invariant>.
+
+**** Scenario: <Normal / Adversarial Case>
+- WHEN <trigger condition>
+- THEN the runtime SHALL <observable outcome with exact bound>.
+
+** Verification & Evidence
+
+Link concrete formal proofs, adversarial negative mutants, and live silicon
+benchmarks (never host-local paths):
+
+- Formal model: [[file:../../project.sysml][SysML v2 System Model]]
+- Contract gate: [[file:../contracts/adr-strict-contract.org][Strict ADR Org-SDD Contract]]

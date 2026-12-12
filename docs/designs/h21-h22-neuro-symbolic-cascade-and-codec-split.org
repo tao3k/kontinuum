@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: H21 + H22 Neuro-Symbolic Byte-DFA x H19 Graft Cascade & fast-rpc-codec.ss < 800L Split
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: H21 + H22 Neuro-Symbolic Byte-DFA x H19 Graft Cascade & fast-rpc-codec.ss < 800L Split :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-h21-h22
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-adr-0075][ADR 0075: Zero-Copy Off-Heap Actor Transport Fabric & Session Security]]
+:SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols
+:END:
+
+** 1. Scope, Owning Decisions & Non-Goals
+
+This engineering delivery specification defines the unified neuro-symbolic
+bypass and 4-stage actor request cascade plus the mandatory =< 800L= codec
+decomposition required before admitting =opcode 16= (IDWR remote decision RPC):
+
+- *=H21= Proof-Carrying =Byte-DFA x H19= Single-Wave Compaction*: fuses
+  contiguous =|legal| == 1= Byte-DFA forced spans with =H19= algebraic
+  speculative memo-tree grafted tokens into one =W <= 63= =SpecFrontier= wave
+  with =0.0000%= accuracy decay under =Audit0ULP=.
+- *=H22= Unified 4-Stage Actor Request Cascade*: enforces strict
+  cost-elimination precedence in [[file:../../server/actor-protocol/cluster-request-cascade.ss::select-cluster-cascade-stage][cluster-request-cascade.ss]]:
+  =1=H17 SingleFlight > 2=H19 MemoGraft > 3=H14b/H20a PrefixRoute (>=512 tok) > 4=H15 BranchSteal (victimQueue>=2) > 0=LocalExec=.
+- *Mandatory =fast-rpc-codec.ss= =< 800L= Split*: [[file:../../server/actor-protocol/fast-rpc-wire.ss::+frpc-op-draft-graft+][server/actor-protocol/fast-rpc-wire.ss]]
+  (split from 766L into =fast-rpc-{wire,encode,decode}.ss= + thin facade [[file:../../server/actor-protocol/fast-rpc-codec.ss][fast-rpc-codec.ss]])
+  currently sits at =766L= (only =34L= below the hard =SERVER_GE_800L == 0=
+  ceiling). Before adding =opcode 16= (=IDWR_DECIDE=), split it into three
+  domain-pure modules plus a thin backward-compatible re-export facade.
+
+Owning decisions:
+- [[file:../adrs/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075]] (Actor fabric rounds 5--12, H19 opcode 15, H22 closeout)
+- [[file:../adrs/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076]] (M1/M2/M9a single-host seqlock batch grafting & H21 compaction)
+- [[file:../adrs/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073]] (Plane A Byte-DFA jump-forward + Plane B/C Ascent co-processor)
+
+Explicit non-goals:
+- No speculative bypass of =Audit0ULP= greedy verification on grafted tokens.
+- No wire format change to sealed opcodes =1..15= (bit-exact wire compatibility).
+
+** 2. Architecture, Module Decomposition & =< 800L= Split Plan
+
+*** 2.1 =H21= Single-Wave Compaction & Batched =M9a= Seqlock Grafting
+
+1. *Zero-Box Hot Path*: [[file:../../server/actor-protocol/silicon-concurrency.ss::h21-compact-draft-wave][h21-compact-draft-wave]] and
+   [[file:../../server/actor-protocol/offheap-data-lane.ss::h21-compact-into!][h21-compact-into!]] write directly into caller-owned =u32vector(>=63)= and
+   =u64vector(>=4)= buffers (zero =##values= boxing, zero per-wave heap alloc).
+2. *Batched Multi-Anchor Seqlock (=M9a=)*: for =B= concurrent requests,
+   =kont_smt_graft_batch= reads all =B= memo traces inside a *single* Boehm C11
+   seqlock bracket =(s0, s1)= (=s0= even and =s0 == s1=), amortizing ARM64
+   acquire barriers and FFI crossings by exact factor =B=.
+3. *Forced-Prefix Non-Rejection*: =waveLen == forcedCount + memoCount <= 63=;
+   any valid Byte-DFA singleton prefix guarantees =accepted >= forcedCount=.
+
+*** 2.2 =fast-rpc-codec.ss= =< 800L= Decomposition (Pre-Opcode 16)
+
+| Module | Current Lines | Target Budget | Exact Ownership |
+|--------+---------------+---------------+-----------------|
+| =server/actor-protocol/fast-rpc-wire.ss= (split) | 0L (from =fast-rpc-codec.ss=) | <= 240L | Opcode constants (=1..15= + reserved =16=), 40 B SHM descriptor & Bit-30 header builder |
+| =server/actor-protocol/fast-rpc-encode.ss= (split) | 0L (from =fast-rpc-codec.ss=) | <= 340L | Pre-framed zero-copy Bit-30 encoders (`encode-*` for opcodes =1..15=) |
+| =server/actor-protocol/fast-rpc-decode.ss= (split) | 0L (from =fast-rpc-codec.ss=) | <= 240L | Direct zero-serde RX-scratch Bit-30 decoders (`decode-*` for opcodes =1..15=) |
+| [[file:../../server/actor-protocol/fast-rpc-codec.ss][server/actor-protocol/fast-rpc-codec.ss]] | 766L | <= 90L | Thin re-export facade preserving 100% caller compatibility |
+| [[file:../../server/actor-protocol/cluster-request-cascade.ss][server/actor-protocol/cluster-request-cascade.ss]] | 123L | <= 220L | 4-stage cascade dispatcher + future Stage 1/2 IDWR policy hook |
+| [[file:../../server/actor-protocol/spec-memo-tree.ss][server/actor-protocol/spec-memo-tree.ss]] | 175L | <= 260L | =H19= =opcode-15= (=32..284 B=) memo-tree actor & batch graft bridge |
+| [[file:../../server/actor-protocol/branch-steal-mesh.ss][server/actor-protocol/branch-steal-mesh.ss]] | 289L | <= 350L | =H15= work-stealing mesh (=victimQueueDepth >= 2= guard) |
+
+** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Proof-Carrying =Byte-DFA x H19= Single-Wave Compaction (H21)
+:PROPERTIES:
+:ID: kont-design-h21-h22-req-1
+:SYSML_REQ: REQ-SHSC-3
+:REQ_MODALITY: MUST
+:END:
+
+Single-wave =Byte-DFA x H19= compaction MUST enforce
+=waveLen == forcedCount + memoCount <= 63=, accept at least =forcedCount=
+tokens on valid deterministic DFA spans, and preserve exact greedy =0-ULP=
+equivalence (=verifyAccepted == firstMismatch=).
+
+**** Scenario: Compact 19 Forced JSON Tokens + 44 H19 Graft Tokens Under Audit0ULP
+- WHEN Byte-DFA emits 19 singleton JSON syntax tokens and =H19= supplies 50
+  cached continuation tokens under =maxW = 63=
+- THEN =h21-compact-into!= emits exactly 19 forced + 44 memo = 63 tokens,
+  never rejects any forced token, and matches greedy target verification bit-for-bit.
+
+*** Requirement: Unified 4-Stage Actor Request Cascade Precedence (H22)
+:PROPERTIES:
+:ID: kont-design-h21-h22-req-2
+:SYSML_REQ: REQ-SHSC-4
+:REQ_MODALITY: MUST
+:END:
+
+Request cascade admission MUST evaluate stages in strict cost-elimination order:
+=1=H17 SingleFlight > 2=H19 MemoGraft > 3=H14b/H20a PrefixRoute (>=512 tok) > 4=H15 BranchSteal (victimQueue>=2) > 0=LocalExec=.
+
+**** Scenario: Single-Flight Hit Short-Circuits Prefix Routing & Branch Stealing
+- WHEN an incoming request matches both an active =H17= single-flight leader
+  and a peer with >= 512 matching prefix blocks
+- THEN =select-cluster-cascade-stage= returns stage =1= (=H17=) with zero
+  redundant remote execution.
+
+*** Requirement: Batched Single-Seqlock Multi-Anchor Grafting (M9a)
+:PROPERTIES:
+:ID: kont-design-h21-h22-req-3
+:SYSML_REQ: REQ-SHSC-7
+:REQ_MODALITY: MUST
+:END:
+
+Batched grafting of =B= concurrent anchors MUST execute within one Boehm C11
+seqlock bracket =(s0, s1)= (=s0= even and =s0 == s1=), clamp every item to
+=<= 63= tokens, and reject torn snapshots all-or-nothing.
+
+**** Scenario: Concurrent Writer Torn Seqlock Triggers All-Or-Nothing Rejection
+- WHEN a writer increments the memo-tree sequence counter mid-batch (=s0 != s1=)
+- THEN the batch graft discards all partial slots and returns 0 grafted tokens
+  with zero corrupted tokens exposed to =SpecFrontier=.
+
+*** Requirement: Sealed Bit-30 Opcode-15 =DRAFT_GRAFT= 284 B Wire Bound (H19)
+:PROPERTIES:
+:ID: kont-design-h21-h22-req-4
+:SYSML_REQ: REQ-AOFP-15
+:REQ_MODALITY: MUST
+:END:
+
+Cross-node =H19= =DRAFT_GRAFT= replies (=opcode 15=) MUST remain bounded to
+=32 + 4 * n_toks <= 284 B= (=n_toks <= 63=) fitting 14x inside a =4 KiB= RX
+scratch buffer, with zero wire breakage across the =fast-rpc-codec.ss= split.
+
+**** Scenario: Opcode-15 Wire Roundtrip Parity After Codec Split
+- WHEN =fast-rpc-codec.ss= is decomposed into =wire/encode/decode= modules
+- THEN all existing =opcode 1..15= frames encode/decode byte-identically and
+  every module stays strictly =< 800L=.
+
+** 4. Failure Modes & Adversarial Negative Mutants
+
+| Failure Mode | Adversarial Mutant | Detection Gate | Fail-Closed Behavior |
+|--------------+--------------------+----------------+----------------------|
+| Wave exceeds 63-token wire/mask cap | Compact =forced + memo = 64= (=rejectedH21WaveOver63=) | SysML =REQ-SHSC-3= + Lean =h21_compact_draft_zero_decay_and_forced_no_reject= | Clamped/rejected before dispatch |
+| Inverted cascade precedence | Pick =H15= steal ahead of =H17= single-flight (=rejectedH22InvertedPrecedence=) | SysML =REQ-SHSC-4= + Lean =h22_cascade_stage_precedence_and_short_circuit= | Cascade audit fails closed |
+| Torn batch seqlock accepted | Return partial tokens when =s0 != s1= (=rejectedBatchTornSnapshot=) | SysML =REQ-SHSC-7= + Lean =batch_graft_single_seqlock_all_or_nothing= | Entire batch rejected (0 tokens) |
+| Opcode-15 reply exceeds 284 B | Encode =n_toks = 64= (=288 B=) | SysML =REQ-AOFP-15= + =fast-rpc-codec= bounds check | Encoder fails closed |
+| Monolith cliff violation (>= 800L) | Add =opcode 16= directly into 766L =fast-rpc-codec.ss= | Repo gate =SERVER_GE_800L == 0= | Blocked until 3-way split lands |
+
+** 5. Verification, Cross-Asset Traceability & Exit Criteria
+
+- SysML v2 Contracts:
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-3'> byteDfaMemoDraftCompaction][REQ-SHSC-3 (H21 Byte-DFA x H19 Compaction)]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-4'> unifiedFourStageRequestCascade][REQ-SHSC-4 (H22 4-Stage Cascade)]]
+  - [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::requirement <'REQ-SHSC-7'> batchedSingleSeqlockGraft][REQ-SHSC-7 (M9a Batched Seqlock Graft)]]
+  - [[file:../../dev/sysml/compiler/structural-context/actor-branch-steal-and-prefix-protocols.sysml::REQ-AOFP-15][REQ-AOFP-15 (H19 Opcode-15 284 B Wire Bound)]]
+- Machine-Checked Lean 4 Theorems:
+  - [[file:../../dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean::theorem h21_compact_draft_zero_decay_and_forced_no_reject][h21_compact_draft_zero_decay_and_forced_no_reject]]
+  - [[file:../../dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean::theorem h22_cascade_stage_precedence_and_short_circuit][h22_cascade_stage_precedence_and_short_circuit]]
+  - [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean::theorem batch_graft_single_seqlock_all_or_nothing][batch_graft_single_seqlock_all_or_nothing]]
+- Live Exit Gates:
+  - =sysml -strict -no-record-cache -validate -calc 'KontinuumSingleHostSiliconConcurrencyProtocols::Audit()' project.sysml dev/sysml= (=true=)
+  - =SERVER_GE_800L == 0= across =server/actor-protocol/*.ss= after codec split
+  - =H21= compaction median =<= 200 ns= (`153.72 ns` observed baseline) with =0-ULP= parity.

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0215: Wave-25 Unified Namespace-Provenanced Collapse, Seqlock Skill Cartridges, Non-Laundering PackStore & Zero-Any Std Convergence
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* Status
+Accepted (Implemented & Verified on Actor-Fanout Apple Silicon + Formal Trinity).
+
+* Context
+Following ADR-0206 (Proof-Carrying Skill Cartridges #32), Ceiling XXXV–XLI
+(bi-temporal zombie-free seqlock `epistemic-decision-collapse`, zero-alloc
+`lookup-fast`, seqlock-consistent A/B PackStore `hydrate-slots-atomic!`, and
+`yuanxu@fd864bb1` static S-exp `source-closure`), a deep cross-plane red-team
+audit uncovered five concrete safety, concurrency, and architectural convergence
+gaps (M41a–M41e):
+
+1. *M41a (Foreign-Cartridge Revocation Escape & PackStore Laundering)*:
+   Foreign cartridges seeded via `skill-cartridge-bank-seed-collapse!` lost their
+   `(namespace, foreign-rev-epoch)` provenance inside `epistemic-decision-collapse`
+   and inside `epistemic-decision-packstore`, allowing revoked foreign verdicts to
+   keep serving at Tier-0 and laundering foreign slots into host-native slots across
+   cold restarts.
+2. *M41b (Bridge Mutated-Reverify Zombie & Semantic Policy Split-Brain)*:
+   `post-bandwidth-reverify-cone!` dropped `mutated?` on observer notifications, and
+   `post-bandwidth-hot-reload-config!` did not broadcast semantic `policy-epoch` bumps
+   to attached `DecisionCollapseCoordinator` observers.
+3. *M41c (Movable Heap Arrays & Missing Seqlock in `skill-cartridge-bank`)*:
+   `skill-cartridge-bank` used 8 GC-movable `s64vector`s without writer `SpinLock` or
+   per-slot SRFI-230 atomic seqlocks under Actor-Fanout `-:p8`.
+4. *M41d (Cross-Mount Yuanxu Cycles, `#<CyclicSlot>` Latent Bugs & Hygiene Debt)*:
+   `Runtime.decode <-> Reasoning.temporal-causality`,
+   `Runtime.emmu-kv <-> Runtime.inference-engine`, and
+   `Runtime.continuation -> substrate-bridge -> inference-engine` carried reverse
+   cycle edges blocking full `yuanxu@fd864bb1` graph admission (`decode-test.ss`);
+   16 `std/algorithms/features/*/objects.ss` modules had self-shadowing `#<CyclicSlot>`
+   slots under `gerbil-poo@bec01433`; `StdAlgorithmsScopeType` and
+   `TileScheduleScopeType` lacked optional feature slots; `reasoning/temporal-causality/store.ss`
+   exceeded 800 LOC; `server/epistemic-plane/dfa-tools.ss` allocated substrings;
+   `+canonical-inference-owners+` omitted `profiles/config/objects.ss` (`61 vs 60`);
+   and `build-fanout-upstream` used a hardcoded stale Yuanxu module list.
+
+* Decision
+1. *Namespace-Provenanced Bi-Temporal Collapse (`epistemic-decision-collapse.ss`)*:
+   Store `slot-namespace` (`+EDC-OFF-NAMESPACE+ = 6`) and `slot-rev-epoch`
+   (`+EDC-OFF-REV-EPOCH+ = 7`) inside the existing 128B Gambit `still` `u64vector`
+   cache line (0 extra bytes, covered by the existing per-slot SRFI-230 seqlock),
+   paired with a lock-free `foreign-rev-epoch-box` and O(1) `revoke-foreign!` /
+   `sync-foreign-rev-epoch!`. Reject revoked foreign slots (`'foreign-revoked`) with
+   zero collateral eviction of host-native (`ns == 0`) slots.
+2. *Seqlock-Hardened Still-Slab `skill-cartridge-bank` (`proof-carrying-skill-cartridge.ss`)*:
+   Consolidate all numeric slot metadata into a monolithic 8B-padded 128B Gambit
+   `still` `u64vector` (`StillSlabIface`), guarded by writer `SpinLock` + per-slot
+   SRFI-230 atomic seqlocks + attached `epistemic-decision-collapse` coupling so a
+   single `skill-cartridge-bank-revoke-foreign!` atomically fences both `bank` and
+   all attached L0 slabs in O(1).
+3. *Non-Laundering Durable A/B PackStore (`epistemic-decision-packstore.ss`)*:
+   Pack `(active=1, ns, rev-epoch)` bit-exactly into `words[base + 7]`, refuse to
+   persist revoked foreign slots on commit, and validate `(ns, rev-epoch)` against
+   `dc`'s current `foreign-rev-epoch` on hydrate without ever laundering `ns > 0`
+   into `ns = 0`.
+4. *Coherent Live Bridge & Coordinator (`post-bandwidth-live-bridge.ss`, `decision-collapse-coordinator.ss`, `decision-head-adapter.ss`)*:
+   Propagate `'reverify-mutated` and `'policy-bump` events across observers, and
+   expose unified live cartridge bank coupling in `DecisionCollapseCoordinator.`.
+5. *Acyclic `yuanxu@fd864bb1` Graph Admission, `#<CyclicSlot>` Fixes, `<= 800` LOC & Build Convergence*:
+   Maintain 100% Zero-`Any` across all `std/` contracts; decouple all 3 cross-mount
+   cycles via DI hooks (`register-causal-expert-analyzer!`,
+   `register-profile-bundle-kdt-installer!`) and direct `emmu-slab-arena` import;
+   fix all 16 `#<CyclicSlot>` bindings in `std/algorithms/features/*/objects.ss` and
+   declare optional feature slots on sealed `StdAlgorithmsScopeType` & `TileScheduleScopeType`;
+   split `reasoning/temporal-causality/store.ss` under 800 LOC; eliminate substring
+   allocations in `server/epistemic-plane/dfa-tools.ss`; register
+   `profiles/config/objects.ss` in `manifest-contract-test-kit.ss`; and drive
+   `build-fanout-upstream` directly from `$lab/core/core-spec.ss`.
+
+* Formal Verification Trinity
+- *Lean 4*: =dev/proofs/lean/CartridgeRevocationCoherencySafety.lean=
+  (=lean -DwarningAsError=true=, 14 zero-import theorems including 3 Red-Team
+  counterexamples + 11 Blue-Team closures, 0 warnings, 0 =sorry=/=axiom=/digit IDs).
+- *Quint*: =dev/proofs/quint/cartridge_revocation_coherency_spec.qnt=
+  (=quint test= + Rust =100,000 x 60= =--invariant=invAll=, 0 violations).
+- *SysML v2*: =dev/sysml/compiler/structural-context/cartridge-revocation-and-bitemporal-coherency.sysml=
+  (=sysml -validate -strict=, 0 errors, =REQ-LCRC-1..5=).
+
+* Consequences
+- Zero stale foreign Tier-0 serves, zero PackStore foreign laundering, zero bridge
+  zombie resurrections, zero policy-epoch split-brain, and zero seqlock torn reads.
+- 100% Zero-=Any= sealed =Std.*= scope contracts while monotonically preserving
+  the 13-FFI GPU-only hardware floor and 1-file Metal actuator ceiling.

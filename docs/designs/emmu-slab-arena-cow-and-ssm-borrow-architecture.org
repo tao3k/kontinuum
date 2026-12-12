@@ -1,0 +1,75 @@
+#+TITLE: Ceiling XLI (Wave-23): Atomic EMMU Slab Arena Lifecycle, Persistent pt-seg COW Conservation & Race-Free SSM Sole-Owner Borrow
+#+AUTHOR: tao3k / Kontinuum Architecture
+#+DATE: 2026-12-09
+#+OPTIONS: toc:2 num:nil
+
+* 1. Context & Red-Team Defects Exposed (M40a-M40e)
+
+Following Wave-22 (Ceiling XL) hardening of =still-arena-ops.ss= and =shm-slab-engine.ss=,
+a Red-Team adversarial audit of the immediately layered pure-Scheme COW KV/MLA/SSM slab
+arena (=runtime/emmu-kv/emmu-slab-arena.ss=, ADR-0191, 756 lines) exposed five structural
+concurrency, lifecycle, and refcount conservation defects under Actor-Fanout multi-core execution:
+
+- *M40a (Non-Atomic Destroy, Closed-Arena UAF & Unchecked Zero-Fill Leak)*:
+  =emmu-slab-arena-closed?= was a plain non-atomic boolean mutated outside =arena.mu=,
+  allowing concurrent =emmu-arena-destroy!= calls to double-free =c-view=, child =ssm-pool=,
+  and backing =still-arena-ops= handles. Slab I/O (=read-bytes!=, =write-bytes!=,
+  =copy-block!=) and alloc/retain/release/seq-create never checked arena liveness or
+  buffer slice bounds; =emmu-slab-alloc!= allocated a fresh =bpb=-byte =u8vector= per call
+  and ignored zero-fill write failure, leaking an allocated =rc=1= block.
+- *M40b (Double-Release, Self/Released-Seq Adopt Leak & Unlocked Fork TOCTOU)*:
+  =emmu-seq-release-all!= checked/mutated =released?= outside =arena.mu= without an atomic
+  CAS, enabling double-release refcount underflow. =emmu-seq-adopt!= permitted self-adoption
+  (=dst == src=, destroying =dst= while returning =1=), adopting from a released =src=
+  (permanently leaking =dst='s live blocks), and adopting into a released =dst=.
+  =emmu-seq-fork= and =emmu-seq-fork-prefix= read =parent.released?= and =parent.num-blocks=
+  outside =arena.mu= and ignored =(emmu-slab-retain! sp sid)= failure.
+- *M40c (Unlocked COW Check-Then-Write Race & Unchecked Copy Failure)*:
+  =emmu-seq-ensure-writable-block!= and =emmu-seq-ensure-writable-ssm-slot!= detached
+  prefixes and checked =refcount <= 1= outside =arena.mu=, allowing a concurrent =fork= to
+  share a block between check and write (corrupting siblings). Both functions ignored
+  =emmu-slab-copy-block!= failures and left partial growth blocks leaked on mid-grow OOM.
+- *M40d (Decoupled SSM Sole-Owner Borrow TOCTOU, Self-Destruction & Cross-Arena Mismatch)*:
+  =emmu-seq-take-sole-ssm-slot!= and =emmu-seq-restore-ssm-slot!= lacked =dst == src=
+  guards (freeing and wiping the slot on self-transfer), lacked cross-arena equality checks
+  (releasing =dst='s slot in =src='s SSM pool!), lacked =released?= guards, and checked
+  =rc == 1= outside locks (two Actors simultaneously stealing a sole-owned slot).
+  =emmu-arena-attach-ssm-pool!= checked and destroyed the prior pool unlocked.
+- *M40e (Unvalidated =assemble-from-blocks=, Missing =s32= Retain Cap, Lock Closure Churn & Modularity)*:
+  =emmu-seq-assemble-from-blocks= accepted out-of-range or dead (=rc=0=) block IDs without
+  liveness verification; =%slab-retain-locked!= lacked an =s32= overflow cap; 20+ =with-lock=
+  sites allocated closures on hot paths; =emmu-slab-arena.ss= stood at 756 lines with no
+  ADR-0203 =defmethod/tracked= engine prototype (=EmmuSlabArenaEngine.=).
+
+* 2. Blue-Team Verified Architecture
+
+1. *Clean Two-Module Split (< 800L each, 100% API Backward-Compatible)*:
+   - =runtime/emmu-kv/emmu-slab-storage.ss=: Typed =final: #t= structs (=emmu-slab-arena=,
+     =emmu-pt-seg=, =emmu-seq=), zero-closure =with-arena-lock= (=unwind-protect=), atomic
+     =closed-b= exact-once =emmu-arena-destroy!= (draining =arena.mu= and invoking teardown
+     callbacks outside the lock), pre-allocated =zero-u8= slab zero-fill buffer with rollback
+     on write failure, bounds-checked slab I/O, =+max-slab-refcount+= cap, locked
+     =emmu-arena-attach-ssm-pool!=, and ADR-0203 =defmethod/tracked= =EmmuSlabArenaEngine.=
+     inheriting =[AlgorithmEngineBase.]=.
+   - =runtime/emmu-kv/emmu-slab-arena.ss=: Re-exports all storage symbols and implements
+     lock-consistent =emmu-seq-fork= / =fork-prefix=, exact-once atomic =emmu-seq-release-all!=,
+     atomic =emmu-seq-adopt!=, lock-atomic COW =ensure-writable-block!= / =ensure-writable-ssm-slot!=
+     with checked copy rollback, atomic sole-owner SSM borrow (=take= / =restore=), and
+     liveness-validated =emmu-seq-assemble-from-blocks=.
+2. *Strict Lock Hierarchy*:
+   - Always acquire =parent-arena.mu= strictly before =ssm-pool.mu=, and never invoke external
+     user/C teardown callbacks (=c-view-free-fn=, =c-free-fn=, =qwen4-free-fn=) while holding
+     any arena mutex.
+
+* 3. Formal Verification & Machine-Checked Anchors
+
+- *Gate 1 — Lean 4* (=-DwarningAsError=true=, 0 sorry, 0 custom axioms):
+  [[file:../../dev/proofs/lean/EmmuSlabArenaCowAndSsmBorrowSafety.lean][EmmuSlabArenaCowAndSsmBorrowSafety.lean]]
+- *Gate 2 — Quint* (5 adversarial tests + 100,000 Rust-backend steps, =invAll=, 0 violations):
+  [[file:../../dev/proofs/quint/emmu_slab_arena_cow_ssm_spec.qnt][emmu_slab_arena_cow_ssm_spec.qnt]]
+- *Gate 3 — SysML v2* (=sysml -strict -no-record-cache -validate=, 0 errors):
+  [[file:../../dev/sysml/compiler/structural-context/emmu-slab-arena-cow-and-ssm-borrow.sysml][emmu-slab-arena-cow-and-ssm-borrow.sysml]] (=REQ-ESAC-1..5=)
+- *Gate 4 — Pure-Scheme AOT + Std.Testing PBT/Complexity/Bench + GAMBOPT=p4 Stress*:
+  [[file:../../runtime/emmu-kv/emmu-slab-storage.ss][emmu-slab-storage.ss]],
+  [[file:../../runtime/emmu-kv/emmu-slab-arena.ss][emmu-slab-arena.ss]],
+  [[file:../../t/yanxu/Runtime/runtime-wave-twentythree-emmu-slab-arena-cow-pbt-test.ss][runtime-wave-twentythree-emmu-slab-arena-cow-pbt-test.ss]]

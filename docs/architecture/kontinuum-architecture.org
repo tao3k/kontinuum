@@ -1,0 +1,196 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Forward-Looking Architecture Review (Post-vLLM Design)
+#+startup: overview
+#+options: toc:3
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Kontinuum Forward-Looking Architecture Review (Post-vLLM Design) :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-kontinuum-architecture
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: system
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Executive Summary
+
+=Kontinuum= is a *Continuation-Native, POO-Typed, Ascent-Scheduled* inference
+engine built on actor-fanout Gambit/Gerbil Scheme and the =tao3k/agentic-ai-lab=
+modular ecosystem.
+
+Rather than rewriting vLLM in another language, Kontinuum targets the
+structural bottlenecks that first-generation serving engines (vLLM, SGLang)
+cannot cleanly escape in the era of *Test-Time Compute (MCTS/reasoning)*,
+*Long-Horizon Agentic Workflows*, and *RLVR/GRPO Post-Training Rollouts*.
+
+Companion artifacts:
+- SysML v2 System Model: [[file:../../project.sysml][project.sysml]]
+- ADR-0002 (Sealed Direct Native C11/Accelerate/CUDA Substrate — Zero Rust Sidecar): [[file:../adrs/adr-0002-native-c-cuda-vs-rust-sidecar.org][adr-0002-native-c-cuda-vs-rust-sidecar.org]]
+- Phase-0.5 / Phase-1 Evidence Report: [[file:../../dev/evidence/phase0-value-report.org][dev/evidence/phase0-value-report.org]]
+- Phase-1B Actor-Fanout Fiber & Accelerate Evidence Report: [[file:../../dev/evidence/phase1b-fiber-native-report.org][dev/evidence/phase1b-fiber-native-report.org]]
+- Kernel Moat Roadmap: [[file:../rfcs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]]
+- Formal Verification Plane: [[file:../../dev/proofs/README.org][dev/proofs/README.org]]
+
+** 1. Why vLLM / SGLang Are Hitting a Structural Ceiling
+
+1. *Control-Plane vs. Execution-Plane Impedance Mismatch (Python GIL & IPC Tax)*:
+   vLLM V1 splits API server, tokenizer, scheduler, and workers across OS
+   processes connected by ZeroMQ purely to escape the Python GIL. Because
+   Python cannot suspend/fork 100k native execution contexts in-process,
+   inference is flattened into passive state structs (=SequenceGroup=,
+   =BlockTable=). Non-linear reasoning (MCTS, backtracking, multi-agent
+   branching) is pushed outside the engine over HTTP round-trips.
+2. *KV Cache Treated as a Page Table, Not a Continuation Environment*:
+   PagedAttention solves fragmentation and RadixAttention reuses prefixes, but
+   the engine remains blind to control-flow semantics: it does not know when
+   a suspended agent's tool will return (ETA), which reasoning branch is being
+   pruned, or which prefix must be pre-warmed back into HBM before resume.
+3. *Dense Paged-KV Lock-In vs. Hybrid Model States*:
+   Modern architectures mix Dense KV, *MLA* (compressed latent KV), *Mamba/SSM*
+   (fixed-size recurrent state requiring COW snapshots rather than append-only
+   pages), Sliding Window, Sparse Attention (NSA/DSA), and dynamic LoRA.
+4. *Offline Compilation Disconnected from Online Incremental Scheduling & Formal Correctness*:
+   KV leaks, use-after-free under P/D migration, and batch-size floating-point
+   drift (breaking RLVR/GRPO training) remain chronic production risks because
+   scheduling heuristics are unverified imperative code.
+
+** 2. Kontinuum's Six Architectural Paradigm Shifts
+
+#+begin_src mermaid
+flowchart TB
+    subgraph P1["1. Multi-Window Yuanxu & 3-Axis Profiles (init.ss + Profiles)"]
+        PROF["Profiles: exec.* / tiering.* / assurance.* + Band-5 Monotonic Governance Floor"]
+    end
+
+    subgraph P2["2. Compiler & Semantic Verification Plane (Compiler)"]
+        PARSER["Gerbil-Parser: Checkpointed LR Next-Token Masking + ParseArtifact v1"]
+        POO["Gerbil-POO: ObjectContract + Dependent Cross-Field Validation (Zero Any)"]
+        ASCENT["Gerbil-Ascent: Retained Incremental Datalog Scheduler & Proof-Carrying Planner"]
+    end
+
+    subgraph P3["3. Actor-Fanout Continuation, Thread-Nursery & Actor Runtime Plane (Runtime)"]
+        CONT["SRFI-226 Delimited Continuations & Lexa O(1) Caps: decode / fork / suspend / backtrack"]
+        FIBER["Unified N:M Thread Nurseries & ActorNursery (:std/sync/nursery, :std/sync/channel, :std/actor/nursery, SRFI-230)"]
+        STATE["POO RecurrentState.: PagedKV / MLA / HybridSSM with O(1) C11 Atomic COW Slabs"]
+    end
+
+    subgraph P4["4. Two-Tier Execution & Direct Audited C11 / Accelerate / CUDA Substrate (Kernel)"]
+        TIER1["Tier-1 Velocity: Direct Gambit-C -> Audited C11 + Apple Accelerate AMX / Metal / CUDA VMM / FlashInfer / NIXL (Zero Rust Sidecar)"]
+        TIER2["Tier-2 Moat: Ascent Persistent Megakernel + COW Tree Attention + 0-ULP Batch-Invariant Kernels"]
+    end
+
+    subgraph P5["5. Formal Verification & Evidence Plane (dev/proofs + InferLab)"]
+        QUINT["Quint Bounded Model Checking: NoUseAfterFree / ExactRefcount / ReadyInHBM / NurseryCancel"]
+        LEAN["Lean 4 Deductive Proofs: COW Refcount Conservation + Determinism Evidence Gates"]
+    end
+
+    P1 --> P2
+    P1 --> P3
+    P1 --> P4
+    PARSER --> CONT
+    POO --> CONT
+    CONT <--> FIBER
+    FIBER <--> STATE
+    CONT <--> ASCENT
+    FIBER --> TIER1
+    FIBER --> TIER2
+    ASCENT --> TIER2
+    P5 -. "formal invariants" .-> P3
+    P5 -. "determinism gate" .-> P4
+#+end_src
+
+*** Shift 1: Inference-as-Delimited-Continuations & KV-as-Environment
+- Every reasoning trace, agent session, or search branch is a first-class
+  delimited continuation (=reset=/=shift=) carrying algebraic effects:
+  =decode=, =fork= (multi-shot O(1) COW KV fork), =suspend= (tool-wait with
+  ETA), and =backtrack= (instant KV branch reclamation).
+- =RecurrentState.= is a Gerbil-POO prototype family (=PagedKVState.=,
+  =MLAState.=, =HybridSSMState.=) so KV pages, MLA latent caches, and Mamba/SSM
+  recurrent states share one uniform continuation-environment protocol.
+
+*** Shift 2: Typed Structural Parsing (=gerbil-parser=) + POO Semantic Contracts (=gerbil-poo=)
+- Existing constrained decoders (Outlines / xgrammar) stop at context-free
+  grammars / JSON Schema.
+- Kontinuum fuses =gerbil-parser='s live checkpointed LR states
+  (=lr-initial-checkpoint=, =lr-checkpoint-lexical-mode=,
+  =lr-lexical-mode-terminals=) with =gerbil-poo='s strict =ObjectContract.=
+  and cross-field dependent predicates inside the *same fan-out address space*:
+  1. Syntactically illegal tokens are masked *before* sampling via LR state;
+  2. At every structural boundary, parsed prefixes project into live POO
+     objects for incremental semantic validation (e.g. cumulative budget
+     conservation, unique symbol references);
+  3. On semantic failure, a delimited continuation rolls back *only* the
+     violating statement in O(1), reclaiming its KV blocks immediately.
+
+*** Shift 3: Dual-Role =gerbil-ascent= (Proof-Carrying Compiler + Online Incremental Scheduler)
+- *Online*: A retained =gerbil-ascent= Datalog session incrementally maintains
+  live continuation status, tool ETA, KV block tiers, and HBM pressure —
+  deriving HBM offload, *predictive prefetch* (pulling KV back into HBM when
+  tool ETA drops below 100ms), and pruned-branch reclamation in microseconds.
+- *Offline / JIT*: Synthesizes SM-level dependency barriers and fusion plans
+  with full derivation provenance.
+
+*** Shift 4: Actor-Fanout Single Address Space + Direct Audited C11 / Accelerate / CUDA Substrate
+- With true multi-core Gambit-Multicore (unified N:M native threads via
+  =:std/sync/nursery= + lock-free =:std/sync/channel=, =:std/control= SRFI-226,
+  =:std/sync/atomic= SRFI-230, =:std/actor/nursery=) and Gambit's native C
+  compilation target, API ingress, grammar/contract verification, Ascent
+  scheduling, and continuation/fiber execution live in one address space over
+  off-heap linear C11 arenas for large tensors/KV tables (keeping GC heaps tiny
+  and pause-free).
+- Hot-path compute submission talks directly from Gambit-C =c-lambda= to thin
+  audited C11 / Apple Accelerate AMX / Metal / CUDA VMM / NIXL ABIs and
+  lock-free SPSC command ring buffers — *zero* Python IPC tax and *zero*
+  Rust/Tokio sidecar middleware (empirically sealed at *162.49 M ops/sec*
+  across 8 P-cores; see [[file:../adrs/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] and
+  [[file:../../dev/evidence/phase1b-fiber-native-report.org][Phase-1B Evidence Report]]).
+
+*** Shift 5: Two-Tier GPU Execution (Engineering Velocity + Asymmetric Kernel Moat)
+- *Tier-1 (Avoid the 3–5 Year Trap)*: Lower schedules directly to CUDA Graphs +
+  FlashInfer / CUTLASS / CuTe-DSL / NVIDIA TileIR to achieve production
+  hardware utilization immediately.
+- *Tier-2 (Asymmetric Kernel Moat)*: Focus kernel research strictly on three
+  hardware-software co-design frontiers where standard engines are weak:
+  1. Ascent-synthesized *Persistent Megakernels* pulling micro-tasks from
+     Gambit-Multicore pinned ring buffers;
+  2. *DAG-Aware Continuation Tree Attention* & fused COW SSM state kernels;
+  3. *Batch-Invariant Deterministic Kernels* for RLVR/GRPO rollouts.
+
+*** Shift 6: Institutional Yuanxu Modularity + Co-Located Formal Proofs (=dev/proofs=)
+- Multi-window =yuanxu!= mounts (=Profiles=, =Runtime=, =Compiler=, =Kernel=,
+  =Scenarios=, =Proofs.Quint=) with strict zero-=Any= POO scope contracts,
+  3-axis orthogonal profiles (=exec.*=, =tiering.*=, =assurance.*=), and
+  dotted tag taxonomy.
+- Co-located Quint bounded model checking (=invNoUseAfterFree=,
+  =invExactRefcountConservation=, =invReadyResidentInHbm=) and Lean 4
+  conservation proofs under =dev/proofs/=.
+
+** 3. Three Workloads Where Kontinuum Creates a Generational Gap Over vLLM
+
+1. *Test-Time Compute & Neuro-Symbolic Search (MCTS / Proof Search / Code Repair)*:
+   O(1) COW continuation forks + in-process fan-out POO/Parser/Ascent verifiers +
+   immediate pruning reclamation eliminate HTTP orchestration and redundant KV
+   prefill.
+2. *Long-Horizon Agentic Serving (=agentic-ai-lab= / =marlin-agent-core=)*:
+   =suspend(tool, eta)= + Ascent predictive KV offload/prefetch keeps HBM
+   saturated during multi-second tool waits while delivering near-zero TTFT
+   upon tool resume.
+3. *RLVR / GRPO Online Post-Training Rollouts*:
+   Shared-prompt N-way branching, in-rollout tool suspension, POO prototype
+   weight overlays, and batch-invariant deterministic reductions absorb the
+   heavy distributed glue layers currently required around vLLM.
+
+** 4. Phased Delivery & Review Gates
+
+| Phase | Goal | Verification Gate |
+|-------+------+-------------------|
+| *Phase 0 (Complete)* | Prove all 4 paradigm pillars + Yuanxu 7-mount organization + Formal Quint/Lean baseline. | =just build && just test && just verify-phase0 && just verify-quint= |
+| *Phase 1* | Attach Tier-1 Native C/CUDA backend (FlashInfer / CUTLASS + CUDA Graphs + CUDA VMM slab pool) for a live 7B–8B model; benchmark all 3 killer workloads vs. vLLM. | End-to-end GPU token parity + vLLM head-to-head latency/memory report |
+| *Phase 2* | Multi-node P/D & AF disaggregation via native C UCX/NIXL KV fabric; full Quint/TLC + Lean proof expansion to distributed migration. | Distributed P/D fault-injection + Quint/TLC zero counterexamples |
+| *Phase 3* | Tier-2 Kernel Moat: Ascent-synthesized Persistent Megakernel + DAG Tree Attention + Batch-Invariant RLVR kernels gated by =InferLab + Lambda-Aitia=. | Roofline speedup + bitwise batch-invariance evidence receipts |

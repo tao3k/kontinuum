@@ -1,0 +1,77 @@
+#+TITLE: ADR-0195 — Wave-12 Unified Post-Bandwidth HTTP Short-Circuit Serving Plane, Coherent Invalidation Fence & M8 Spec-Tree Closure
+#+DATE: 2026-12-08
+#+AUTHOR: tao3k team
+
+* Metadata
+:PROPERTIES:
+:ID:         kont-adr-0195
+:SDD_TYPE:   ADR
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_PARENT: kont-adr-0193
+:SDD_DECISION_DATE: 2026-12-08
+:END:
+
+* Context
+Following Wave-10D (=ADR-0193=, =e90ea80a=) and upstream Wave-11 (=e57e9814=,
+=b49566ae=), Kontinuum possessed 26 zero-FFI =Std.Algorithms= engines, Ceilings
+I–XXVIII, a =2.58 Mops/s= SRFI-230 Seqlock =LineagePoolDrafter.=, a live
+=PostBandwidthLiveBridge= wired into =scheduler-core.ss= & =metrics-routes.ss=,
+and a zero-C11-FFI =EpistemicServingPlane= (=short-circuit-serving.ss= +
+=epistemic-boot-barrier.ss=).
+
+However, three serving islands remained unclosed:
+1. Incoming OpenAI requests on the sealed 5-route surface
+   (=/v1/chat/completions=, =/v1/completions=) still bypassed
+   =EpistemicServingPlane= and woke the GPU directly.
+2. =EpistemicServingPlane= was disconnected from =PostBandwidthLiveBridge=,
+   creating a split-brain invalidation hazard on bi-temporal =fact_updates=
+   mutations and hiding =REQ-EZPR-5= Boot Barrier readiness from =/health=.
+3. =server/speculative-plane/draft-provider.ss= still allocated fresh per-wave
+   =s32vector=/=u32vector= buffers via =lineage-pool-propose-tree!= without
+   Ceiling XXIII Defect M8 cross-branch isolation or strict 0-ULP
+   =+diamond-suffix-salvage= coupling.
+
+* Decision
+1. *Unify =PostBandwidthLiveBridge= + =EpistemicServingPlane=* inside
+   =server/scheduler-plane/post-bandwidth-live-bridge.ss= (574L <= 800L, 0 FFI):
+   - Enforce =REQ-EZPR-5= Cold-Start Boot Barrier
+     (=post-bandwidth-boot-serving-plane!=, =post-bandwidth-serving-online?=)
+     with durable alternating A/B =EpistemicSlabPackStore= warm hydration and
+     automatic slot cone-mask restoration across process restarts.
+   - Establish ONE Single Coherent Invalidation Fence inside
+     =post-bandwidth-on-fact-mutation!=: atomically invalidate matching cones
+     across =EpistemicFrameScheduler= L0 TLB, =EpistemicServingPlane= flat
+     =still= L0 slab (=subsumption-gc!=), Ceiling XXIV Defect M9 world-drift,
+     and Ceiling X Unsat-Core =LineagePoolDrafter.= quarantine, with zero
+     clean-cone waste (=clean-cone-wasted == 0=).
+   - Expose =post-bandwidth-seal-and-persist!=, =post-bandwidth-health-summary=,
+     and Ceiling XXIII Defect M8 =post-bandwidth-spec-branch-{fork,commit}!=.
+2. *Transparent Sealed 5-Route OpenAI Short-Circuit Adapter* via new
+   =server/http-plane/epistemic-short-circuit-adapter.ss= (187L <= 800L, 0 FFI),
+   wired into =server/http-plane/kontinuum-serve.ss= (769L <= 800L) and
+   =server/http-plane/metrics-routes.ss= (401L <= 800L):
+   - Strictly preserves the closed 5-route HTTP contract (=route-contract.ss=).
+   - Enforces Boot Barrier + =SpecComplete= 0-ULP determinism gate
+     (=temperature <= 0.0=, =n == 1=, uncontaminated) + Defect M9 dirty-cone
+     fence before answering directly in JSON or SSE at =0 B= DRAM and =0= GPU
+     wakeups.
+3. *Zero-Alloc M8-Sandboxed Speculative Tree Drafting + 0-ULP Hot Suffix Salvage*
+   in =server/speculative-plane/draft-provider.ss= (571L <= 800L, 0 new FFI):
+   - 8-slot lock-free CAS scratch pool feeding =lineage-pool-propose-tree-scratch!=
+     inside =propose-lineage-tree-frontier-scratch!= under Ceiling XXIII M8
+     cross-branch isolation (=0= cross-branch leaks).
+   - Export =salvage-rejected-spec-suffix-zero-ulp= backed by =+diamond-suffix-salvage=
+     with =strict-zero-ulp? = #t= (=reuse-shifted-state? == #f= unconditionally).
+
+* Verification
+- Gate 1 Formal Proofs:
+  - Lean 4: =dev/proofs/lean/UnifiedPostBandwidthHttpServingSafety.lean=
+    (24 theorems, =-DwarningAsError=true=, 0 sorry, 0 axioms, 0 digit idents).
+  - SysML v2: =dev/sysml/compiler/structural-context/unified-post-bandwidth-http-serving-protocols.sysml=
+    (=sysml -validate -strict=, 0 errors, =Audit() = true=, 5 witnesses).
+- Gate 2 Apple M2 Pro (=-:p8=) Silicon Verification:
+  - =t/integration/server/unified-post-bandwidth-http-serving-test.ss= + existing
+    Post-Bandwidth & Actor-Fanout integration suites (=--no-cache=).
+  - Live Apple M2 Pro dual benchmark (Cold Restart PackStore Hydration + 8-thread
+    OpenAI Short-Circuit throughput + 8-thread Zero-Alloc M8 Spec-Tree drafting).

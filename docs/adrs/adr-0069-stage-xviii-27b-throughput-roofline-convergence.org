@@ -1,0 +1,99 @@
+#+TITLE: ADR-0069: Stage XVIII — PolyStrata-Inspired 27B Throughput Roofline Convergence (2x-Occupancy CLUT AMX, B=1 NR=4, KDT Closure, Adaptive Lineage Escalation & Tail-Skip SSM Ring)
+#+DATE: 2026-12-04
+#+STATUS: Track XVIII-1 Implemented & Verified (Roofline Bounds, Slot 142 Retirement & Single-Source Shader Codegen Updated by ADR-0071)
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0069: Stage XVIII — PolyStrata-Inspired 27B Throughput Roofline Convergence (2x-Occupancy CLUT AMX, B=1 NR=4, KDT Closure, Adaptive Lineage Escalation & Tail-Skip SSM Ring) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0069
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+#+begin_note
+*Measured Roofline & Lifecycle Addendum ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*:
+1. Line 9 below originally cited datasheet peak figures (=200 GB/s= DRAM,
+   =6.8 TFLOPS= FP16 AMX). Direct standalone Metal microbenchmarks on this
+   19-core M2 Pro measure *=148.9 GB/s=* sustained streaming DRAM read and
+   *=3.48--3.56 TFLOPS=* sustained zero-unpack =simdgroup_matrix= (=16x32_clut=
+   achieves *=1.82 TFLOPS = 51.1%=* of peak, *=98.4%=* full-model GEMM efficiency).
+2. KDT slot =142= (=8x64_clut=) was retired in Stage XIX (=35308851=); active
+   CLUT AMX slots are =143..146=.
+3. Hand-written =csrc/backends/metal/shaders_ptq1_s18_roofline.h= is scheduled
+   for physical deletion once single-source build-time codegen from
+   =kernel/tile-pipeline/ptq1-s18-roofline-ast.ss= lands (*ADR-0071 Step 3*).
+#+end_note
+
+** Context & PolyStrata Roofline Audit
+
+Benchmarking Kontinuum against PolyStrata (=simplexai-labs/PolyStrata=, headline 50--80+ tok/s on sparse MoE 35B-A3B with 3-tier Hot-VRAM / Warm-RAM / Cold-NVMe caching + MTP/DFlash speculative decoding) exposed Kontinuum's single sharpest remaining gap: *per-token throughput on real dense 27B (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= + =Looped-Qwen3.8-27B T=3=, 96 effective layers, ZERO =.q2t= sidecars)*.
+
+An honest hardware roofline audit on Apple M2 Pro (200 GB/s unified DRAM, 6.8 TFLOPS FP16 AMX) + millisecond forensic profiling of =0aa85ef1= revealed **five concrete, empirically quantified bottlenecks**:
+
+1. *The =B in [5..32]= Raw =PTQ1_0= AMX Tile-Size & Occupancy Chasm (>90% of wave time)*:
+   - Base 64L (=T=1=) hit =56.87 tok/s= at =B=64= (=64x64= AMX, =1125.5 ms=), yet stalled at only =19.4--29.1 tok/s= across =B in [5..32]= (=B=8= =293.1 ms=, =B=10= =417.7 ms=, =B=16= =559.3 ms=, =B=24= =824.3 ms=, =B=32= =1100.6 ms=).
+   - Root causes measured via isolated Metal shootout on real random =0..242= bytes (=N=17408, K=5120=):
+     - =8x32= AMX ran =ceil(B/8)= Y-tiles (reading & unpacking ALL 5.58--7.0 GB of weights **2x--3x** at =B=10..24=), while =64x64= wasted 50% compute at =B=32=.
+     - Every =x3= kernel spent =2.5 KiB= TG SRAM on a per-TG LUT plus padded =sW[N][136]= (=19.5 KiB= total -> **1 TG/core** occupancy!) and loaded =Ah= from global memory inside the inner =kk= loop.
+     - Moving the LUT to a process-wide =2.5 KiB= =constant= buffer (0 B TG SRAM, 0 init barrier), staging =sA= in TG SRAM, and using stride-128 =sW= (=12.0 KiB= for =16x32=, =16.0 KiB= for =32x32= -> **2x GPU core occupancy**) cuts single-GEMM latency by **1.53x--1.73x** across =B=9..64= (e.g., =B=16= =4.14 -> 2.67 ms=, =B=64= =7.29 -> 4.21 ms=) with **0.0e+00 bit-exact parity**.
+2. *Live-Server POO KDT Hole at =B in [9..24]=*:
+   - =profiles/platforms/macos-apple-silicon.ss= defined raw =PTQ1_0= =fast= rules only for =B in [2..4]=, =[5..8]=, and =[25..65536]=. In live =kontinuum-serve=, coalesced =R=2, W=4= (=B=10=) fell through to =+genesis-0ulp-kernel-rule+= (=slot=0=), bypassing ALL =x3= kernels and fused SwiGLU!
+3. *=B = 1= Raw =PTQ1_0= Bandwidth Under-Utilization (36% of DRAM)*:
+   - =shaders_ptq1_b1_fast.h= used =NR=2= with 16 scalar =half= loads (=0.540 ms = 36.1 GB/s= on =17408x5120=), and =B=1= up-LoRA FFN layers fell back to strict FP32 =Audit0ULP=. Upgrading to =4SG NR=4= with =half2= vectorized loads + optional =UpBias= doubles raw =B=1= GEMV bandwidth (=0.540 -> 0.250 ms = 77.8 GB/s=, **2.16x**).
+4. *Under-Filled AMX Tiles During 0-ms Lineage Streaks + Sub-Block Cache Precedence*:
+   - Fixed =W=4= left 37.5% of =8x64= (=B=5= vs =8=) and =16x32= (=B=10= vs =16=) tiles idle during 100%-acceptance 0-ms Lineage streaks. Escalating 0-ms Lineage proposals up to =W=7= fills the exact AMX tile with +60% verified tokens per weight pass at zero cold-draft cost.
+   - Partial =plen-1= sub-block Radix seeding shadowed exact-prompt =lookup-subblock-prompt-prefix!= in =admit-req!=, forcing an unnecessary 96L 1-token prefill wave on every warm request.
+5. *Redundant Tail-Row =spec_ssm_ring= GPU Write*:
+   - Full acceptance (=acc == 1 + eff_w=) always adopts the scratch sequence's live SSM slot (=keep_blks == sc_blks= -> =need_ssm_rewind == false=). Skipping =spec_ssm_ring= capture on the final chain row (=spec_ssm_capture = 2=) saves =1 / (1 + W)= (=12.5%--20%=) of SSM ring write bandwidth.
+
+** Parallelizable Stage XVIII Execution Tracks
+
+| Track | Scope & Ownership | Status |
+|---+---+---|
+| *XVIII-1* | 2x-Occupancy CLUT + Staged-=sA= AMX (=8x64=, =16x32= 12 KiB, =32x32= 16 KiB GEMM; =16x32=, =32x32= 16 KiB Fused SwiGLU+UpBias), =B=1= =NR=4= =half2= GEMV/SwiGLU+UpBias/Multi (=78.0 GB/s= full-model), Pareto-Optimal POO KDT Slots =136..141= (closing =B=9..24= hole across =B=2..65536=), Adaptive 0-ms Lineage Escalation (=W -> 7=), =ring_capture=2= Tail-Skip, Exact-Prompt Cache Precedence, Lean 4 + Quint Apalache Formal Proofs | *Implemented & Verified* |
+| *XVIII-2* | PolyStrata-style 3-Tier Hot-VRAM / Warm-RAM / Cold-NVMe Adaptive MoE Expert Cache (=STRATA_RAM_ADAPT= equivalent) with =F_RDADVISE= lookahead for Qwen3-35B-A3B & DeepSeek MLA-MoE | Open (Parallelizable) |
+| *XVIII-3* | Tri-Backend CUDA Ampere/Hopper =16x32=/=32x32= Raw =PTQ1_0= Tensor-Core & =ring_capture=2= Parity + Async Dual-Slot Overlapped CPU Pass-3 / GPU Wave Pipelining | Open (Parallelizable) |
+
+** Formal Safety Contract (Track XVIII-1)
+
+- *Lean 4* (=dev/proofs/lean/RooflineAmxDispatchAndTailSkipSafety.lean=, =-DwarningAsError=true=, 0 =sorry=):
+  1. Every Stage XVIII KDT rule (=slots 136..141=) obeys =0 < sram_bytes <= 32768=.
+  2. Strict =Audit0ULP= custody: =require_0ulp = true= NEVER selects any Stage XVIII =FastCommodity= slot (=136..141=).
+  3. Complete =FastCommodity= raw =PTQ1_0= batch coverage across ALL =B >= 2= (zero =B in [9..24]= fallback hole).
+  4. =ring_capture = 2= tail-row skip soundness: whenever =acc = 1 + eff_w=, =keep_blks = sc_blks= and =need_ssm_rewind = false=, so the uncaptured tail row is never dereferenced.
+  5. =compute-adaptive-lineage-window= boundedness: output is strictly bounded by =min(7, rem_cap, per_req_row_cap - 1)= and never escalates cold (=T=1=) drafts.
+- *Quint Apalache* (=dev/proofs/quint/roofline-amx-dispatch-and-tail-skip/= + 5 adversarial mutants): 5/5 mutants killed, Apalache symbolic verification =NoError= (=invAll=, =--max-steps=6=), official FunFlow =FORMAL_SCOPE_OK (quint=1 lean=1 cbmc=0)=.
+
+** Empirically Verified Pareto Dispatch & Real 27B Results (Apple M2 Pro, ZERO =.q2t=)
+
+*** Pareto-Optimal Raw =PTQ1_0= =FastCommodity= Dispatch Envelope (=B = 1 .. 65536=)
+| Batch Regime | Linear Slot | Fused SwiGLU Slot | TG SRAM | Measured Full-27B =T=1= (64L) | Speedup vs =0aa85ef1= |
+|---+---+---+---+---+---|
+| =B = 1= | =b1_tglut_4sg_nr4= (=half2=) | =b1_swiglu_tglut_4sg_nr4= (+UpBias) | 2.5 KiB | =71.6 ms= (=13.98 tok/s=, =78.0 GB/s=) | *+6.2%* (=T=3=: =119.6 -> 112.3 ms=, *+6.5%*) |
+| =B in [2..4]= | =109= (=BM4 NR4=) | =111= (=BM4 NR2=) | 2.5 KiB | =160.9 ms= (=24.85 tok/s=) | Optimal (0% regression) |
+| =B in [5..8]= | =110= (=BM8 NR2=) | =112= (=BM8 NR1=) | 2.5 KiB | =257--293 ms= (=27.3 tok/s=) | Beats 18 KiB =8x64= by 15%--33% |
+| =B in [9..10]= | =109= (=BM4 NR4=) | =111= (=BM4 NR2=) | 2.5 KiB | =417.7 ms= (=23.94 tok/s=) | Closes live KDT hole (=slot 0 -> 109/111=) |
+| =B in [11..16]= | =143= (=16x32 CLUT s128=) | =145= (=16x32 CLUT DirA=) | 12--16 KiB (2x occ) | =B=16=: =454.9 ms= (*35.17 tok/s*) | *+22.9%* (=T=3=: =824.2 -> 674.7 ms=, *+22.2%*) |
+| =B in [17..48]= | =144= (=32x32 CLUT s128=) | =146= (=32x32 CLUT DirA=) | 16 KiB (2x occ) | =B=32=: =709.5 ms= (*45.10 tok/s*) | *+55.1%* (=T=3=: =1632.2 -> 1223.9 ms=, *+33.4%*) |
+| =B >= 49= | =114= (=64x64 AMX=) | =113= (=64x32 AMX=) | 19.5 KiB | =B=64=: =1125.5 ms= (*56.87 tok/s*) | 1x weight read (0% regression) |
+
+*** Live End-to-End =kontinuum-serve= Real 27B HTTP Benchmarks (ZERO =.q2t=, =exact_match=#t=, =SHUTDOWN_OK (0,0,0)=)
+| Workload & Budget | =0aa85ef1= Baseline | *Stage XVIII-1* | Gain & Safety |
+|---+---+---+---|
+| *Looped =T=3= (96L) — 4.5 GB (=4608 MiB=)* Warm Solo | =5.93 tok/s= (=hard=1, sb_hits=0=) | *10.49 tok/s* | *+76.9%* (=4162/4608 MiB, hard=0, crit=0, sb_hits=3=) |
+| *Looped =T=3= (96L) — 4.5 GB (=4608 MiB=)* Warm Coalesced =R=2= | =7.22 tok/s= | *12.02 tok/s* | *+66.5%* (=exact_match=#t, acc=73/73, hard=0=) |
+| *Looped =T=3= (96L) — 5.0 GB (=5120 MiB=)* Warm Coalesced =R=2= | =9.05 tok/s= | *14.28 tok/s* | *+57.8%* (=4479/5120 MiB, B=16 16x32 CLUT, hard=0=) |
+| *Looped =T=3= (96L) — Unbounded (=max_batch=32=)* Warm Solo / =R=2= / =R=4= | — | *11.74 / 14.53 / 19.55 tok/s* | =B=8/16/32= (=32x32 CLUT= at =R=4=, =exact_match=#t=) |
+| *Base =T=1= (64L) — Unbounded Pure Decode (ZERO Spec)* =R=1= / =R=4= / =R=16= | — | *12.50 / 23.03 / 35.24 tok/s* | *100.2%* of raw C-level GPU roofline (=35.17 tok/s= at =B=16=)! |
+
+*** Verification Gates
+- =just build-serve=: 0 errors, 0 warnings (=-Werror=), all modified files =< 900L=.
+- =just verify-portable-c11=: =PORTABLE_POSIX_C11_SUBSTRATE_OK= (NEON + scalar + CUDA =kernels=93= + Ascend/ROCm/Vulkan CI).
+- =just verify-formal-scope=: =FORMAL_SCOPE_OK (quint=1 lean=1 cbmc=0)= + Apalache =NoError= (=invAll=, =--max-steps=6=).
+- Server Unit Suites: *39/39* passing (=38/39= in parallel + =ascent-c4-live-test.ss= verified =HARNESS-OK= standalone).
+- Hygiene: =ZERO_GETENV_OK= in =csrc/{backends,core}/=, =ZERO_SLEEP_OK= in =server/=, =ZERO_Q2T_OK=.

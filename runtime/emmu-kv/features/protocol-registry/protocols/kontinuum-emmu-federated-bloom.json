@@ -1,0 +1,30 @@
+{
+  "protocol-id": "kontinuum-emmu-federated-bloom-v1",
+  "extends": "kontinuum-emmu-topology-governor-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols/inventory",
+  "routes": [
+    "GET /v1/protocols/inventory/telemetry",
+    "POST /v1/protocols/inventory/gossip",
+    "POST /v1/protocols/inventory/discover-peers",
+    "POST /v1/protocols/inventory/prewarm"
+  ],
+  "backpressure-status": 503,
+  "metrics-namespace": "kontinuum_emmu_federated_bloom_inventory",
+  "prometheus-metrics": [
+    "kontinuum_emmu_inventory_gossip_accepted_total",
+    "kontinuum_emmu_inventory_gossip_rejected_total",
+    "kontinuum_emmu_inventory_discover_queries_total",
+    "kontinuum_emmu_inventory_prewarm_admitted_total",
+    "kontinuum_emmu_inventory_prewarm_skipped_total",
+    "kontinuum_emmu_inventory_prewarm_rejected_total",
+    "kontinuum_emmu_inventory_prewarm_blocks_total"
+  ],
+  "extension-capabilities": [
+    "scheme-first-aot-fixnum-merkle-prefix-bloom",
+    "zero-new-c-files-zero-new-ffi-shims",
+    "fips-sha256-sealed-gossip-anti-entropy",
+    "zero-false-negative-hot-prefix-peer-discovery",
+    "bounded-headroom-safe-read-only-replica-prewarm"
+  ]
+}

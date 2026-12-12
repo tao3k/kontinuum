@@ -1,0 +1,330 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Native Scheme S-Expression (`.ss`) & JSON (`.json`) Fixture Loader and
+;;; Zero-Restart Dynamic Config Overlay Sync (`std/testing/live-suite-fixture.ss`).
+;;;
+;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, native S-expression
+;;; `read`/`pretty-print` for `interface.ss` and `.ss` schemas.
+
+(import :std/encoding/json
+        :std/format
+        :std/misc/ports
+        :std/os/pid
+        (only-in :clan/poo/type element?)
+        "live-suite-contract.ss")
+
+(export
+  %ls-json-opts
+  %hget
+  %hpath
+  %strip-trailing-slash
+  %atomic-write-proc!
+  %atomic-write-string!
+  %atomic-write-sexp!
+  %atomic-write-advancing-mtime!
+  %snapshot-config-dir
+  %normalize-dynamic-config-domains
+  %compose-interface-sexp
+  scaffold-live-fixture-suite!
+  load-live-fixture-suite)
+
+(def %ls-json-opts
+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (%hget h k (default #f))
+  (if (and (hash-table? h) (hash-key? h k))
+    (hash-get h k)
+    default))
+
+(def (%hpath h keys)
+  (let lp ((cur h) (ks keys))
+    (cond
+      ((null? ks) cur)
+      ((and (hash-table? cur) (string? (car ks)))
+       (if (hash-key? cur (car ks)) (lp (hash-get cur (car ks)) (cdr ks)) #f))
+      ((and (list? cur) (integer? (car ks)) (fx>= (car ks) 0) (fx< (car ks) (length cur)))
+       (lp (list-ref cur (car ks)) (cdr ks)))
+      (else #f))))
+
+(def (%strip-trailing-slash url)
+  (let ((n (string-length url)))
+    (if (and (fx> n 1) (char=? (string-ref url (fx- n 1)) #\/))
+      (substring url 0 (fx- n 1))
+      url)))
+
+(def (%file-mtime-sec path)
+  (if (file-exists? path)
+    (time->seconds (file-info-last-modification-time (file-info path #t)))
+    -1.0))
+
+(def (%atomic-write-proc! path writer)
+  (let ((tmp (format "%a.tmp.%a" path (getpid))))
+    (call-with-output-file
+      (list path: tmp create: 'maybe truncate: #t)
+      (lambda (p) (writer p) (force-output p)))
+    (rename-file tmp path)
+    path))
+
+(def (%atomic-write-string! path content)
+  (%atomic-write-proc! path (lambda (p) (display content p))))
+
+(def (%atomic-write-sexp! path form)
+  (%atomic-write-proc! path (lambda (p) (pretty-print form p))))
+
+;; Guarantee strictly advancing mtime when updating watched `interface.ss` / JSON overlays
+;; even on filesystems with coarse 1-second timestamp granularity.
+(def (%atomic-write-advancing-mtime! path writer)
+  (let ((prev (%file-mtime-sec path)))
+    (%atomic-write-proc! path writer)
+    (when (and (>= prev 0.0) (<= (%file-mtime-sec path) prev))
+      (let lp ((tries 0))
+        (when (and (fx< tries 22) (<= (%file-mtime-sec path) prev))
+          (thread-sleep! 0.05)
+          (%atomic-write-proc! path writer)
+          (lp (fx+ tries 1)))))
+    path))
+
+;; -------------------------------------------------------------------------
+;; 1. Native Scheme S-Expression `interface.ss` Composition (`REQ-DLTS-2`)
+;; -------------------------------------------------------------------------
+
+(def (%known-config-domains) '("serving" "scheduler" "decode" "memory" "routing" "telemetry"))
+
+(def (%normalize-dynamic-config-domains cfg-ht)
+  (if (not (hash-table? cfg-ht))
+    '()
+    (let* ((ks (hash-keys cfg-ht))
+           (has-dom? (ormap (lambda (k)
+                              (and (string? k)
+                                   (member k (%known-config-domains))
+                                   (hash-table? (hash-get cfg-ht k))))
+                            ks)))
+      (if has-dom?
+        (let lp ((rs ks) (acc '()))
+          (if (null? rs)
+            (reverse acc)
+            (let* ((k (car rs))
+                   (v (hash-get cfg-ht k)))
+              (if (and (string? k) (hash-table? v))
+                (lp (cdr rs) (cons (cons k v) acc))
+                (lp (cdr rs) acc)))))
+        (list (cons "serving" cfg-ht))))))
+
+(def (%compose-interface-sexp base-sexp dom-file-pairs)
+  (let* ((base-entries (if (and (pair? base-sexp) (eq? (car base-sexp) 'config-interface))
+                         (cdr base-sexp)
+                         '()))
+         (case-entries (map (lambda (p)
+                              `(domain ,(string->symbol (car p))
+                                       (case ,(format "./%a" (cdr p)))))
+                            dom-file-pairs)))
+    `(config-interface ,@base-entries ,@case-entries)))
+
+(def (%snapshot-config-dir config-dir)
+  (if (and (string? config-dir) (file-exists? config-dir))
+    (let ((ifile (path-expand "interface.ss" config-dir)))
+      (if (file-exists? ifile)
+        (let ((form (with-catch (lambda (_e) #f) (lambda () (call-with-input-file ifile read)))))
+          (cons #t form))
+        (cons #f #f)))
+    (cons #f #f)))
+
+;; -------------------------------------------------------------------------
+;; 2. Dual Native Scheme (`.ss`) & JSON (`.json`) Fixture Directory Loader (`REQ-DLTS-3`)
+;; -------------------------------------------------------------------------
+
+(def (%sym-key->str k)
+  (let* ((raw (if (symbol? k) (symbol->string k) (format "%a" k)))
+         (n   (string-length raw))
+         (out (make-string n)))
+    (let lp ((i 0))
+      (if (fx>= i n)
+        out
+        (let ((ch (string-ref raw i)))
+          (string-set! out i (if (char=? ch #\-) #\_ ch))
+          (lp (fx+ i 1)))))))
+
+(def (%sexp-val->datum v)
+  (cond
+    ((hash-table? v) v)
+    ((or (boolean? v) (number? v) (string? v)) v)
+    ((symbol? v) (symbol->string v))
+    ((null? v) '())
+    ((and (pair? v) (eq? (car v) 'obj))
+     (%sexp-clauses->hash (cdr v)))
+    ((and (pair? v) (eq? (car v) 'list))
+     (map %sexp-val->datum (cdr v)))
+    ((and (pair? v) (pair? (car v))
+          (andmap (lambda (e) (and (pair? e) (or (symbol? (car e)) (string? (car e))))) v))
+     (%sexp-clauses->hash v))
+    ((list? v) (map %sexp-val->datum v))
+    (else v)))
+
+(def (%sexp-clauses->hash clauses)
+  (let ((ht (make-hash-table)))
+    (for-each
+      (lambda (cl)
+        (when (and (pair? cl) (or (symbol? (car cl)) (string? (car cl))))
+          (let ((k   (if (string? (car cl)) (car cl) (%sym-key->str (car cl))))
+                (rhs (cdr cl)))
+            (hash-put! ht k
+              (cond
+                ((null? rhs) #t)
+                ((null? (cdr rhs)) (%sexp-val->datum (car rhs)))
+                (else (map %sexp-val->datum rhs)))))))
+      clauses)
+    ht))
+
+(def (%read-fixture-doc path)
+  (unless (file-exists? path)
+    (error "live fixture schema file not found" path))
+  (cond
+    ((or (string-suffix? ".ss" path) (string-suffix? ".scm" path))
+     (let ((form (call-with-input-file path read)))
+       (cond
+         ((and (pair? form) (memq (car form) '(live-suite test-case dynamic-config)))
+          (let* ((rest (cdr form))
+                 (has-id? (and (pair? rest) (string? (car rest))))
+                 (ht (%sexp-clauses->hash (if has-id? (cdr rest) rest))))
+            (when has-id?
+              (hash-put! ht (if (eq? (car form) 'live-suite) "suite_id" "id") (car rest)))
+            ht))
+         ((pair? form) (%sexp-clauses->hash form))
+         (else (error "invalid Scheme fixture document" path form)))))
+    (else
+     (let ((datum (string->json (read-file-string path) %ls-json-opts)))
+       (unless (hash-table? datum)
+         (error "live fixture JSON root must be an object" path))
+       datum))))
+
+(def (%parse-assertion-datum a)
+  (unless (hash-table? a)
+    (error "live assertion spec must be an object" a))
+  (let* ((kind-s (or (%hget a "kind") (%hget a "type") ""))
+         (kind   (if (and (string? kind-s) (fx> (string-length kind-s) 0))
+                   (string->symbol kind-s)
+                   (error "assertion missing kind" a)))
+         (path   (%hget a "path" #f))
+         (exp    (%hget a "expected" #f))
+         (ctr    (let ((v (or (%hget a "contrast" #f) (%hget a "contrast_hypothesis" #f))))
+                   (and (string? v) (fx> (string-length v) 0) v)))
+         (minv   (let ((v (%hget a "min" #f))) (and (real? v) (exact->inexact v))))
+         (maxv   (let ((v (or (%hget a "max" #f) (%hget a "min_margin" #f))))
+                   (and (real? v) (exact->inexact v))))
+         (desc   (or (%hget a "description")
+                     (if (list? path) (format "%a %a" kind-s (json->string path)) kind-s))))
+    (unless (element? AssertionKindSymbol kind)
+      (error "unsupported live assertion kind" kind))
+    (make-live-assertion-spec kind path exp ctr minv maxv desc)))
+
+(def (%parse-case-datum datum default-model fallback-id)
+  (let* ((cid      (or (%hget datum "id") (%hget datum "case_id") fallback-id))
+         (title    (or (%hget datum "title") (%hget datum "name") cid))
+         (obj      (or (%hget datum "objective") (%hget datum "description") title))
+         (model    (or (%hget datum "model") default-model))
+         (ep-str   (or (%hget datum "endpoint") "/v1/chat/completions"))
+         (ep-sym   (assert-admitted-live-route! ep-str))
+         (stream?  (eq? (%hget datum "stream") #t))
+         (prompt   (%hget datum "prompt" #f))
+         (sysp     (%hget datum "system_prompt" #f))
+         (msgs-raw (%hget datum "messages" #f))
+         (msgs     (cond ((list? msgs-raw) msgs-raw) ((hash-table? msgs-raw) (list msgs-raw)) (else #f)))
+         (conv-id  (let ((v (%hget datum "conversation_id" #f)))
+                     (and (string? v) (fx> (string-length v) 0) v)))
+         (dreq     (%hget datum "decision_request" #f))
+         (fupd-raw (%hget datum "fact_updates" #f))
+         (fupd     (cond ((list? fupd-raw) fupd-raw) ((hash-table? fupd-raw) (list fupd-raw)) (else #f)))
+         (dcfg     (%hget datum "dynamic_config" #f))
+         (extra    (%hget datum "extra_payload" #f))
+         (raw-as   (let ((a (%hget datum "assertions")))
+                     (cond ((list? a) a) ((hash-table? a) (list a)) (else '()))))
+         (asserts  (map %parse-assertion-datum raw-as))
+         (tags     (let ((ts (%hget datum "tags")))
+                     (cond ((list? ts) ts) ((string? ts) (list ts)) (else '())))))
+    (make-live-case-spec cid title obj model ep-sym stream?
+                         prompt sysp msgs conv-id dreq fupd dcfg extra asserts tags)))
+
+(def (%list-sorted-case-files dir)
+  (if (not (and (file-exists? dir) (eq? (file-type dir) 'directory)))
+    '()
+    (list-sort string<?
+               (filter (lambda (f)
+                         (or (string-suffix? ".ss" f)
+                             (string-suffix? ".scm" f)
+                             (string-suffix? ".json" f)))
+                       (directory-files dir)))))
+
+;; Dynamically load a fixture suite folder from disk (`suite.ss` or `suite.json`,
+;; `dynamic-config.json`, and ordered `cases/*.{ss,json}`) with ZERO caching across runs.
+(def (load-live-fixture-suite (fixture-dir : :string))
+  (let* ((fdir       (%strip-trailing-slash fixture-dir))
+         (ss-path    (path-expand "suite.ss" fdir))
+         (js-path    (path-expand "suite.json" fdir))
+         (suite-path (if (file-exists? ss-path) ss-path js-path))
+         (sdoc       (%read-fixture-doc suite-path))
+         (sid        (or (%hget sdoc "suite_id") (%hget sdoc "id") (path-strip-directory fdir)))
+         (title      (or (%hget sdoc "title") sid))
+         (desc       (or (%hget sdoc "description") ""))
+         (tmodel     (or (getenv "KONTINUUM_TEST_MODEL" #f)
+                         (%hget sdoc "model")
+                         (%hget sdoc "target_model")
+                         "openjev-4b"))
+         (proto-s    (or (%hget sdoc "protocol") "openai"))
+         (dcfg-rel   (or (%hget sdoc "dynamic_config_file") "dynamic-config.json"))
+         (dcfg-path  (let ((p (path-expand dcfg-rel fdir))) (and (file-exists? p) p)))
+         (dcfg       (cond
+                       ((hash-table? (%hget sdoc "dynamic_config")) (%hget sdoc "dynamic_config"))
+                       (dcfg-path (%read-fixture-doc dcfg-path))
+                       (else #f)))
+         (raw-cases  (%hget sdoc "cases"))
+         (cases
+           (cond
+             ((and (list? raw-cases) (pair? raw-cases))
+              (let lp ((xs raw-cases) (idx 1) (acc '()))
+                (if (null? xs)
+                  (reverse acc)
+                  (let* ((item (car xs))
+                         (fbid (format "Test%a" idx))
+                         (doc  (cond
+                                 ((string? item) (%read-fixture-doc (path-expand item fdir)))
+                                 ((hash-table? item) item)
+                                 (else (error "invalid suite case entry" item)))))
+                    (lp (cdr xs) (fx+ idx 1)
+                        (cons (%parse-case-datum doc tmodel fbid) acc))))))
+             (else
+              (let* ((cdir  (path-expand "cases" fdir))
+                     (files (%list-sorted-case-files cdir)))
+                (let lp ((fs files) (idx 1) (acc '()))
+                  (if (null? fs)
+                    (reverse acc)
+                    (let ((doc (%read-fixture-doc (path-expand (car fs) cdir))))
+                      (lp (cdr fs) (fx+ idx 1)
+                          (cons (%parse-case-datum doc tmodel (format "Test%a" idx)) acc))))))))))
+    (make-live-suite-manifest sid title desc tmodel (string->symbol proto-s)
+                              fdir dcfg-path dcfg cases)))
+
+;; Scaffold a new declarative fixture suite folder on disk (`suite.ss` or `suite.json`,
+;; `dynamic-config.json`, `cases/test-*.{ss,json}`).
+(def (scaffold-live-fixture-suite! (fixture-dir : :string)
+                                   suite-doc
+                                   dynamic-config-doc
+                                   case-file-alist)
+  (let ((cdir (path-expand "cases" fixture-dir)))
+    (create-directory* cdir)
+    (when (hash-table? dynamic-config-doc)
+      (%atomic-write-string! (path-expand "dynamic-config.json" fixture-dir)
+                             (json->string dynamic-config-doc)))
+    (for-each
+      (lambda (p)
+        (let ((fpath (path-expand (car p) cdir))
+              (val   (cdr p)))
+          (if (pair? val)
+            (%atomic-write-sexp! fpath val)
+            (%atomic-write-string! fpath (json->string val)))))
+      case-file-alist)
+    (if (pair? suite-doc)
+      (%atomic-write-sexp! (path-expand "suite.ss" fixture-dir) suite-doc)
+      (%atomic-write-string! (path-expand "suite.json" fixture-dir) (json->string suite-doc)))
+    fixture-dir))

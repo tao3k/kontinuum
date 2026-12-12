@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0068: Stage XVII — Coalesced Multi-Actor Looped T=3 Spec-Verify (8x32 AMX), 100% Prompt-Seam Lineage, Sub-Block COW Prefix Cache & Tri-Backend CUDA Parity
+#+STATUS: Implemented & Verified — Historical Baseline (Speculation Verifiers Scheduled for ADR-0071 Step 1 SpecFrontier Consolidation)
+#+DATE: 2026-12-04
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0068: Stage XVII — Coalesced Multi-Actor Looped T=3 Spec-Verify (8x32 AMX), 100% Prompt-Seam Lineage, Sub-Block COW Prefix Cache & Tri-Backend CUDA Parity :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0068
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+#+begin_note
+*Consolidation Note ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*: =server/self-spec-coalesced.ss= and
+=csrc/core/looped_self_spec_batch.c= remain retained Stage XVII--XX evidence;
+under *ADR-0071 Step 1*, all 6 C speculation verifiers consolidate into one
+unified =SpecFrontier= engine with compact =active_passes= SSM slots and
+Stride-=S= sparse SSM checkpointing.
+#+end_note
+
+** 1. Context: Post-Stage-XVI-3 Forensic Audit (=76c3b9de=)
+
+Stage XVI (ADR-0067, commits =df621422= / =3f1de925= / =76c3b9de=) closed all 3 tracks
+and proved live concurrent =R=2= serving of real official 27B =Looped-Qwen3.8-27B T=3=
+(96 effective layers, zero =.q2t=, raw =PTQ1_0= mmap, Apple M2 Pro 200 GB/s):
+- Strict 4.5 GB (=4608 MiB=): *=5.32 tok/s=* aggregate (48 tok / 9.02 s, *9.67x* faster
+  than pre-fix 0.55 tok/s, =4128--4347 / 4608 MiB=, 0 HTTP 503, 100% =51/51= acceptance,
+  =9.67x= wave Coda amortization, =SHUTDOWN_OK (0,0,0)=).
+- Strict 5.0 GB (=5120 MiB=): *=4.64 tok/s=* aggregate (48 tok / 10.35 s, Warm Req#2
+  =3.83 tok/s=, =4337--4610 / 5120 MiB=, =soft=, 0 HTTP 503).
+
+A forensic breakdown of the Stage XVI-3 live 27B telemetry exposed *four concrete
+roofline & parity gaps*:
+
+1. *Gap A (P0 — Per-Request Serial =B=5= Verify Instead of Coalesced =B=R*(1+W)= Verify on =8x32= AMX)*:
+   In =server/self-spec.ss= (=run-multi-actor-spec-batch!=), Phase 1 already fanned out
+   parallel =:std/actor= async Lineage proposals, yet Phase 2 looped over each request
+   calling =c-kont-engine-looped-self-spec-s32= sequentially (=R= separate =B=5= passes,
+   reading all 5.58 GB of 27B weights =R= times per wave!). Coalescing all =R= concurrent
+   requests into *ONE single* =actor-exec-coalesced-spec-wave!= (=B = sum(1 + dlen_i)=,
+   e.g. =B=10= for =R=2, W=4=) reads 27B weights *ONCE* across all =R= requests, hits the
+   vectorized raw =PTQ1_0= =8x32= AMX kernel (=B in [8..24]=), and runs through
+   =perform-wave-exec!= (SRFI-226 Layer-Slice Continuation + =KONT_SLICE_KEEP_GPU_X= +
+   exact Hybrid-SSM =spec_ssm_ring= rewind + persistent-pool Pass-3 verification).
+   For cold requests (=plen == 0=), a coalesced =B=M= =T=1= draft phase amortizes draft
+   weight reads =M=x before joining the single =T=3= verify wave, bounded analytically by
+   free Decoupled-SSM slots and =spec_ssm_ring= budget headroom.
+2. *Gap B (P0 — 50% Cold Seam Miss on Warm Follow-Up Requests)*:
+   =Warm Req#2= only hit 0-ms Lineage on 3/6 waves because =publish-recent-verified-slice!=
+   published generated tokens only (omitting the prompt-tail -> generation seam) and skipped
+   publication on final ='stop=/='length= waves. Publishing the 4-token prompt-to-generation
+   seam (=publish-prompt-gen-seam!=) and publishing on final waves lifts warm Lineage
+   coverage to ~100% from Token #1.
+3. *Gap C (P1 — Tri-Backend CUDA =Looped T=3= Plan VM Parity)*:
+   =csrc/backends/cuda/cuda_exec.cuh= still invokes =kont_plan_vm_exec_range= instead of
+   =kont_plan_vm_exec_looped_range= when =m->loop_adapter != NULL=. Wiring the 4 stateless
+   Looped Plan VM opcodes into =cuda_exec.cuh= closes full CPU/Metal/CUDA tri-backend
+   =Looped T=3= Plan VM parity.
+4. *Gap D (P1 — Formal Proofs for Coalesced Multi-Actor =Looped T=3= & Prelude Spillover)*:
+   Both Stage XVI-3's Prelude spillover eviction (=evict-rolling-cold-layers!=) and Stage
+   XVII-1's coalesced multi-actor =T=1 -> T=3= verify + budget-aware chunk sizing require
+   mechanized Lean 4 theorems and Quint Apalache + adversarial mutant verification through
+   official FunFlow CI (=just verify-formal-scope=).
+
+** 2. Stage XVII Execution Matrix
+
+| Track | Status / Owner | Scope & Deliverables | Target |
+|-------+----------------+----------------------+--------|
+| *Stage XVII-1* | *DONE (`5939667a`)* | 1. =server/self-spec-coalesced.ss= (=run-coalesced-multi-actor-spec-batch!=, =%coalesced-t1-batch-draft!=, analytic =compute-coalesced-chunk-limit=) wired into =server/spec-batch.ss= & =dev/build-fanout-serve.ss=;<br>2. =publish-prompt-gen-seam!= + 4-tuple salted =r.phash= Lineage key fallback on =tpb=64= short prompts in =server/lineage-pool.ss= + final-wave publication in =server/self-spec.ss=;<br>3. CUDA =kont_plan_vm_exec_looped_range= tri-backend parity in =csrc/backends/cuda/cuda_exec.cuh= (=cuda_loop_vm_exec_op=, lazy =d_loop_*= teardown in =cuda_exec_lifecycle.cuh=);<br>4. Lean 4 (=CoalescedMultiActorLoopedSafety.lean=, 6/6 thms) + Quint Apalache (=coalesced-multi-actor-looped=, 5/5 mutants) via FunFlow CI;<br>5. Real 27B =Looped T=3= strict 4.5 GB & 5.0 GB live HTTP proof (cold & warm =R=2= + warm solo). | Real 27B =Looped T=3= (zero =.q2t=): Warm coalesced =R=2= *5.90 tok/s* at =4474/5120 MiB= (*+27.2%* vs XVI-3, *10/10 100%* 0-ms Lineage, *53/53 100%* acceptance, =0= T=1 drafts, =hard=0/crit=0/rejects=0=) & *5.22 tok/s* at =4214/4608 MiB= (=10/10= 0-ms Lineage, =0= rejects); Warm solo *4.94 tok/s* (=5/5= 100% 0-ms Lineage); =FORMAL_SCOPE_OK=, =CUDA kernels=93=, =39/39= Actor-Fanout suites =OK=. |
+| *Stage XVII-2* | *DONE (Stage XVII-2/3)* | Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache (=server/prompt-prefix-cache.ss=): captures immutable post-prefill =kont_seq_fork= + exact 0-ULP =first-tok= right after J2 fused prefill for =plen < tpb= / unaligned tails; strictly keyed by =(scope, producer, phash, plen, loop_passes, det_gemm)= + exact token-by-token vector match, guarded by =ssm_free >= 3=, wired into =admit-req!=, =retire-coalesced-prefill-wave!=, =sweep-expired-sessions!=, and =/metrics= (="subblock_prefix_cache"=); Lean 4 (=SubblockPrefixCacheSafety.lean=, 5/5 thms) + Quint (=subblock-prefix-cache=, 5/5 mutants). | Eliminates 100% of redundant warm short-prompt prefill (=pf_waves=1=, =153= prefill tokens saved, =exact_match=#t=): Real 27B Warm Solo *10.67--11.01 tok/s* (*+2.23x*) & Warm Coalesced =R=2= *11.08--11.11 tok/s* (*+1.88x--2.12x*). |
+| *Stage XVII-3* | *DONE (Stage XVII-2/3)* | Proactive tight-budget =spec_ssm_ring= startup headroom (+240 MiB at =<= 4.5 GB=, +160 MiB at =<= 5.0 GB=) + high-water-mark fix in =memory-governor-record-reclaimable-cold-bytes!= (=server/memory-governor.ss=) preventing Coda-only slice evictions (=1940 MB=) from clobbering Prelude+Coda spillover accounting (=2264 MB=) and causing false =hard=1= cache wipes. | Zero 4.5 GB penalty: *11.08 tok/s* at *4.07 GiB* (=4164/4608 MiB=) vs *11.09--11.11 tok/s* at *4.30--4.38 GiB* (=4404--4483/5120 MiB=), *=hard=0, crit=0, rejects=0=* on BOTH budgets, =SHUTDOWN_OK (0,0,0)=. |
+
+** 3. Shared Non-Negotiable Verification Gates
+
+1. Official FunFlow Formal CI: =just verify-formal-scope CoalescedMultiActorLoopedSafety coalesced-multi-actor-looped layer-slice-bounds-c11 BatchedRooflineFiberActorSafety fiber-actor-spec-slice=.
+2. =just verify-portable-c11= (zero warnings, =arm64-neon= + =c11-scalar= + CUDA Looped Plan VM CI =OK=).
+3. Parallel =just build-serve= (NEVER =KONTINUUM_BUILD_PARALLEL=0=) + =just test-server-unit= (39/39 parallel Actor-Fanout suites =OK=).
+4. Real official 27B =Looped-Qwen3.8-27B T=3= (zero =.q2t=, strict 4.5 GB & 5.0 GB) live HTTP verification with =SHUTDOWN_OK (0,0,0)=.
+
+** 4. Stage XVII-1 Measured Silicon & Verification Results (Apple M2 Pro, ZERO =.q2t=)
+*** Status: =IMPLEMENTED & VERIFIED= (2026-12-04)
+
+| Workload / Strict Budget | Tokens / Wall | Aggregate Throughput | Coalesced Waves / Rows | 0-ms Lineage Hit Rate | T=1 Draft Steps | Acceptance | True Unified Mem | Governor / Shutdown |
+|--------------------------+---------------+----------------------+------------------------+-----------------------+-----------------+------------+------------------+---------------------|
+| Cold =R=2= (4.5 GB =4608 MiB=) | 48 tok / 9.84 s | *4.88 tok/s* (lockstep 9.83/9.83 s) | 5 waves / 48 rows (=9.6/wave=) | 8/10 (80%) | 4 (=B=2= batched) | 36/38 (94.7%) | *4132 / 4608 MiB* (4.04 GiB) | =rejects=0=, =SHUTDOWN_OK (0,0,0)= |
+| Warm =R=2= (4.5 GB =4608 MiB=) | 48 tok / 9.19 s | *5.22 tok/s* | 5 waves / 48 rows | *10/10 (100%)* | *0* | 53/55 (96.4%) | *4214 / 4608 MiB* (4.12 GiB) | =rejects=0=, =SHUTDOWN_OK (0,0,0)= |
+| Cold =R=2= (5.0 GB =5120 MiB=) | 48 tok / 8.83--9.73 s | *4.93--5.44 tok/s* | 5 waves / 48 rows | 8/10 (80%) | 4 (=B=2= batched) | 36/38 (94.7%) | *4450 / 5120 MiB* (4.35 GiB) | =hard=0, crit=0, rejects=0= |
+| Warm Solo Req#2 (5.0 GB =5120 MiB=) | 24 tok / 4.85 s | *4.94 tok/s* (*+29%* vs XVI-3 3.83) | 5 solo waves | *5/5 (100%)* | *0* | *18/18 (100%)* | *4473 / 5120 MiB* (4.37 GiB) | =hard=0, crit=0, rejects=0= |
+| Warm =R=2= (5.0 GB =5120 MiB=) | 48 tok / 8.13 s | *5.90 tok/s* (*+27.2%* vs XVI-3 4.64) | 5 waves / 46 rows (=9.6 tok/read=) | *10/10 (100%)* | *0* | *53/53 (100%)* | *4474 / 5120 MiB* (4.37 GiB) | =hard=0, crit=0, rejects=0=, =SHUTDOWN_OK (0,0,0)= |
+
+- *GPU-X Continuity & Lookahead*: =slice_gpu_resident_skips=36= (*4.5x* vs XVI-3's 8), =slice_lookahead_overlaps=25=, =live_sliced_spec_waves=5=, =live_sliced_spec_rows=48=.
+- *Official FunFlow Formal CI*: =FORMAL_SCOPE_OK (quint=2 lean=2 cbmc=1)= — Lean 4 =CoalescedMultiActorLoopedSafety.lean= (6/6 theorems, =-DwarningAsError=true=, 0 =sorry=), Quint =coalesced-multi-actor-looped= (5/5 adversarial mutants caught), CBMC =layer-slice-bounds-c11= (5/5 mutants caught).
+- *Native, CUDA & Scheme Gates*: =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=arm64-neon= + =c11-scalar= + =CUDA kernels=93= with =kont_plan_vm_exec_looped_range=), parallel =just build-serve=, =SERVER_UNIT_PARALLEL_OK (suites=39 workers=8)=.
+- *Hygiene*: every modified/created file strictly =< 850L= (=cuda_exec.cuh= 848L, =self-spec.ss= 724L, =self-spec-coalesced.ss= 360L), 0 =getenv()= in =csrc/{backends,core}/=, 0 =(thread-sleep!= in =server/=, 0 =_apalache-out=, 0 =.q2t= sidecars.
+
+** 5. Stage XVII-2 & XVII-3 Measured Silicon Results (Breaking 11+ tok/s at 4.07 GiB, ZERO =.q2t=)
+*** Status: =IMPLEMENTED & VERIFIED= (2026-12-04)
+
+| Workload / Strict Budget | Tokens / Wall | Throughput | Exact Match | Prefill Waves | Sub-Block Cache Hits | 0-ms Lineage / Acc | True Unified Mem | Governor / Shutdown |
+|--------------------------+---------------+------------+-------------+---------------+----------------------+--------------------+------------------+---------------------|
+| Cold Solo (4.5 GB =4608 MiB=) | 24 tok / 4.64 s | *5.17 tok/s* | baseline | 1 | store=1 | warm seed | *4106 / 4608 MiB* (4.01 GiB) | =hard=0, crit=0, rejects=0= |
+| Warm Solo (4.5 GB =4608 MiB=) | 24 tok / 2.25 s | *10.67 tok/s* | =#t= | *1* (0 prefill!) | 1 | *5/5 (100%)* | <= 4164 MiB | =hard=0, crit=0, rejects=0= |
+| Warm Coalesced =R=2= (4.5 GB =4608 MiB=) | 48 tok / 4.33 s | *11.08 tok/s* (*2.12x* vs XVII-1) | =#t= | *1* (0 prefill!) | *3* (=153= toks saved) | *10/10 (100%)*, *71/71 (100%)* | *4164 / 4608 MiB* (*4.07 GiB*) | =soft, hard=0, crit=0, rejects=0=, =SHUTDOWN_OK (0,0,0)= |
+| Warm Solo (5.0 GB =5120 MiB=) | 24 tok / 2.18 s | *11.01 tok/s* (*2.23x* vs XVII-1) | =#t= | *1* (0 prefill!) | 1 | *5/5 (100%)* | <= 4483 MiB | =hard=0, crit=0, rejects=0= |
+| Warm Coalesced =R=2= (5.0 GB =5120 MiB=) | 48 tok / 4.32--4.33 s | *11.09--11.11 tok/s* (*1.88x* vs XVII-1) | =#t= | *1* (0 prefill!) | *3* (=153= toks saved) | *10/10 (100%)*, *71/71 (100%)* | *4404--4483 / 5120 MiB* (*4.30--4.38 GiB*) | =soft, hard=0, crit=0, rejects=0=, =SHUTDOWN_OK (0,0,0)= |
+
+- *Zero 4.5 GB Memory Tax*: strict 4.5 GB (*11.08 tok/s* at *4.07 GiB*) matches strict 5.0 GB (*11.09--11.11 tok/s* at *4.30--4.38 GiB*) with =hard=0, crit=0, rejects=0= on both envelopes.
+- *Official FunFlow Formal CI*: =FORMAL_SCOPE_OK (quint=2 lean=2 cbmc=1)= — Lean 4 =SubblockPrefixCacheSafety.lean= (5/5 theorems, =-DwarningAsError=true=, 0 =sorry=), Quint =subblock-prefix-cache= (5/5 adversarial mutants caught), plus Stage XVII-1 & CBMC gates.
+- *Build & Test Gates*: parallel =just build-serve=, =SERVER_UNIT_PARALLEL_OK (suites=39 workers=8)=.

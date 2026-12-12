@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0121 — Active-Subspace Sparse LM-Head, In-Loop Relational Pruning & SRFI-226 Multi-Shot Continuation Wavefront
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0121 — Active-Subspace Sparse LM-Head & SRFI-226 Branching Wavefront :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0121
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0120][ADR-0120 Position-Independent Algebraic GDN State Cartridges]]
+:SYSML_PACKAGE: KontinuumSubspaceLmHeadWavefront
+:END:
+
+** 1. Context: Dismantling the Dense LM-Head Wall & Greedy B=1 Loop (Directions #1 & #5)
+
+Modern open-weight models carry vocabularies of =V = 151,665= (=Qwen4=, =H = 2048=, =254.8 MiB=
+in =Q6_K=) to =V = 262,144= (=Gemma-4=, =H = 3840=, =825.8 MiB= in =Q6_K=). Mainstream engines
+(=vLLM=, =SGLang=, =XGrammar=) pay two compounding taxes on every decode step:
+
+1. *Post-hoc masking over dense projection*: reading hundreds of MiB of =LM-Head= weights to compute
+   every logit, only to zero out =99.9%= of rows afterward via a CFG-only bitmask that cannot catch
+   unbound symbols, type mismatches, or tenant-policy violations.
+2. *Single-track =B=1= greedy decode*: forcing speculative verification and semantic branch
+   exploration into bolted-on patches that fight paged KV memory and waste the memory-bandwidth
+   headroom where =W = 4..16= simultaneous branches execute almost for free.
+
+** 2. Decision: Pure Zero-C Active-Subspace Wavefront Plane (=REQ-SUBW-1..5=)
+
+Numbering note: =ADR-0121= and =REQ-SUBW-1..5= occupy a collision-free namespace alongside
+=ADR-0120= (=REQ-CART-*=), with zero edits to =csrc/=, =runtime/emmu/=, =server/delimited-control/=,
+or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
+
+1. *=REQ-SUBW-1= Pre-GEMV Multi-Plane Active-Subspace Intersection*:
+   - Intersects syntax/DFA candidate IDs, AST scope/symbol IDs, deny-list/tenant ACL exclusions,
+     and arbitrary relational predicates *prior* to launching any =Q6_K= kernel.
+   - Canonical ascending deduplication (=0 <= id < V=); out-of-range IDs fail closed with =400=;
+     empty intersection fails closed with =422= (=empty-active-subspace=, =0= rows loaded).
+   - Cuts =Q6_K= weight reads by =(V - |C|) / V= (at =|C| = 128, V = 151,665, H = 2048=:
+     =254.8 MiB -> 215.0 KiB=, => 1,180x= reduction!).
+2. *=REQ-SUBW-2= Sparse =Q6_K= Projection + Candidate-Indexed Sparse LoRA Parity*:
+   - Executes real =ADR-0093= fused =RMSNorm -> Q8_0= (=execute-rmsnorm-to-q8-fanout!=) and indexed
+     =Q6_K= =I8MM/SMMLA= (=execute-vocab-sparse-rows-fanout!=) strictly on active rows (zero =[B, V]=
+     logit DRAM write-back).
+   - Overlays tenant-authenticated sparse =lm_head= PEFT deltas via
+     =apply-composed-sparse-vocab-deltas-batch-f32!= after exact 64-bit =(domain_tag, policy_seal)=
+     checks (=403= incl. =uint32_t= modular collision before any C11 call).
+   - Selects deterministic Top-K via =vocab-topk-better?= (higher score wins; exact tie breaks by
+     smaller =token_id=, ensuring =1W == NW= bit-exact =0-ULP=).
+3. *=REQ-SUBW-3= Native Width-=W= Union-Coalesced Branching Wavefront (=W in [1, 16]=)*:
+   - Coalesces all =W= concurrent branches' legal subsets into one ascending deduplicated union
+     =U = union_{b=0}^{W-1} C_b= (=|U| <= sum_b |C_b|= and =|U| <= V=), amortizing =Q6_K= weight
+     row loads across the whole wavefront while scattering strictly each branch's own legal subset.
+4. *=REQ-SUBW-4= SRFI-226 Multi-Shot Continuation Fork + Conjunctive In-Loop Oracle Pruning*:
+   - Captures the live delimited continuation =ek= via ='emmu/fork-wavefront-branches=, forks =W=
+     clones through Kontinuum's linearizable 60-bit atomic-header =fork-effect-k!=
+     (=server/effect-handlers.ss=), evaluates each branch against a conjunctive multi-oracle
+     relational/logic verifier (fail-closed on empty oracle list, false result, or raised error),
+     cleanly drops rejected branches, and selects the deterministic best surviving branch.
+   - Total prune (all =W= branches rejected) returns =422= (=all-wavefront-branches-pruned=).
+5. *=REQ-SUBW-5= Zero-Rollback =ADR-0094= GDN Coupling (=commit = 0= / =commit = k=)*:
+   - Evaluates speculative drafts against *immutable* =S_0= (=execute-gdn-wy-eval-fanout!=, zero
+     60 MiB COW rollback copy). On total prune, oracle rejection, =403=, or =commit?: #f=,
+     commits =0= tokens (literal =0-ULP= preservation of =S_0=). Commits =k in [1, T]= via
+     =execute-gdn-wy-commit-prefix-fanout!= strictly after a surviving branch clears every oracle.
+
+** 3. Formal Trinity & Runtime Artifacts
+
+- SysML v2 (=sysml v0.10.1=): [[file:../../dev/sysml/compiler/structural-context/subspace-lmhead-wavefront-protocols.sysml][subspace-lmhead-wavefront-protocols.sysml]] (=Audit() = true=).
+- Quint (=0.33.0=): [[file:../../dev/proofs/quint/subspace-lmhead-wavefront/subspace_lmhead_wavefront.qnt][subspace_lmhead_wavefront.qnt]] (=50,000 x 60=, =0= violations).
+- Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/SubspaceLmHeadAndWavefrontSafety.lean][SubspaceLmHeadAndWavefrontSafety.lean]] (=24= public theorems; crosses =300= cumulative public theorems!).
+- Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
+  - [[file:../../runtime/residency/subspace-vocab-wavefront.ss][subspace-vocab-wavefront.ss]] (Plane-2 pure, =RUNTIME_IMPORTS_SERVER=0=)
+  - [[file:../../server/delta-strata-subspace-wavefront.ss][delta-strata-subspace-wavefront.ss]] (Plane-3 SRFI-226 + =ADR-0094= + HTTP IoC)
+- Real-Hardware E2E Suite: [[file:../../t/integration/server/subspace-lmhead-and-wavefront-e2e-test.ss][subspace-lmhead-and-wavefront-e2e-test.ss]].

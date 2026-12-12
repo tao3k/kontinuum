@@ -1,0 +1,73 @@
+#+TITLE: ADR-0186: Wave-7 Aggressive Verifier, Dead-Zombie & Non-Hardware C/FFI Eradication (-82 Total FFI: 638 -> 559 Explicit) & `Std.Algorithms` `QuantCodecEngine.`
+#+OPTIONS: toc:nil num:nil
+
+* ADR-0186: Wave-7 Aggressive Verifier, Dead-Zombie & Non-Hardware C/FFI Eradication
+:PROPERTIES:
+:ID: kont-adr-0186
+:SDD_TYPE: architecture-decision-record
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: Accepted
+:SDD_DATE: 2026-12-08
+:SDD_PARENT: kont-adr-0185
+:END:
+
+** Context
+After Wave-6 (=ADR-0185=, pushed as =92d6c0a2=) eradicated =csrc/ffi-emmu.ss= and
+moved EMMU algorithms into top-level =Std.Algorithms= (=662 -> 638= explicit
+=c-kont-*= FFI), a full single-pass audit of the remaining 638 bindings and
+=csrc/= sources revealed a massive non-hardware footprint still linked into the
+production runtime =libkontinuum_substrate.dylib= and shackling Scheme:
+1. =csrc/ffi-verify.ss= exposed 66 bindings, of which only 5 were production
+   fan-out hot-path helpers (=sample-logits-ex=, =tok-encode-*-off=, =dtype-quant/dequant-rows=);
+   the other 61 were test-only C verifiers, microbenches, self-tests, synthetic
+   fixture emitters, and C-oracle duplicates.
+2. Production =build-native-lib= compiled all 15 =csrc/verify/*.c= files
+   (8,091 lines of C test code) directly into =libkontinuum_substrate.dylib=.
+3. Five dead/non-hardware C files remained in =csrc/core/=: a 3-file dead EMMU
+   zombie chain (=emmu_ephemeral_arena.c= 338L -> =emmu_gguf_kexb.c= 462L ->
+   =emmu_q2_codec.c= 249L), =program_budget.c= (143L checking 4 integer bounds),
+   and =offheap_session_kdf.c= (340L used solely for =kont_oh_random_bytes=).
+4. Nineteen additional non-production verifier, self-test, microbench, dead, and
+   scalar-hash/CSPRNG bindings remained scattered across =ffi-arena.ss= (8),
+   =ffi-looped.ss= (6), =ffi-platform.ss= (1), =ffi-gpu-device.ss= (1 dead),
+   =ffi-shm.ss= (2), and macro-expanded =ffi-model-props.ss= (3 custody checks).
+
+** Decision
+1. *Complete Physical Eradication of =csrc/ffi-verify.ss= (-61 net FFI)*:
+   Relocate the 5 production fan-out hot-path bindings cleanly to =csrc/ffi-engine.ss=
+   (=0= new FFI), physically delete =csrc/ffi-verify.ss=, and remove it from
+   =csrc/ffi.ss=.
+2. *Excise All 21 Remaining Non-Production & Non-Hardware FFI (-82 Total FFI)*:
+   Remove 8 verifier/bench bindings from =ffi-arena.ss=, 6 verifier/self-test
+   bindings from =ffi-looped.ss=, 1 verifier from =ffi-platform.ss=, 1 dead
+   binding from =ffi-gpu-device.ss=, 2 non-hardware shims from =ffi-shm.ss=
+   (=c-kont-oh-random-bytes= -> pure Gambit POSIX =/dev/urandom=;
+   =c-kont-shm-digest64-scalar-u8= -> pure Gambit 4-lane Castagnoli CRC32C +
+   SplitMix64 =fmix64= bit-exact with ARM64 HW CRC32C), and all 3 macro-expanded
+   =program_budget= custody FFI from =ffi-model-props.ss= / =spec-tables.ss=
+   (-> pure Scheme =program-budget-params-valid?=, =branch-rollback-valid?=,
+   =rollout-receipt-valid?= in =compiler/program-ir/core.ss=).
+   Explicit =c-kont-*= FFI drops =638 -> 559= (=-79= explicit, =-82= total;
+   cumulative =-460= explicit / =-463= total from =1,019=).
+3. *Delete 15 Obsolete Files & Strip =csrc/verify/= from Production Dylib (-9,623L C)*:
+   Physically delete =csrc/ffi-verify.ss=, 5 dead C files + 4 dead headers,
+   3 obsolete CBMC harnesses, and 2 pure C-verifier wrapper test files; split
+   =dev/just/build.just= so =build-native-lib= excludes =csrc/verify= completely
+   (=0= verify symbols in =libkontinuum_substrate.dylib=) while standalone
+   offline =verify-portable-c11= retains C11 hardware kernel CI cleanly.
+4. *Organize Pure-Scheme Codecs in Top-Level =Std.Algorithms= (+quant-codecs)*:
+   Author =std/algorithms/quant-codecs.ss= (=QuantCodecEngine.= inheriting
+   =AlgorithmEngineBase.=, zero FFI, zero =pure-= prefixes) implementing OCP
+   FP8 E4M3FN, FP8 2D block matvec, MXFP4 E2M1, Q8_0 KV, PTQ1_0 ternary,
+   deterministic CoreOps, and LoopCD-Hidden; mount in =init.ss= and migrate
+   all Yanxu codec/oracle PBT suites directly to =Std.Algorithms=.
+5. *Enforce Structural Module-Boundary Non-Overlap (Zero Graveyard Lists)*:
+   Extend =dev/check-actuator-boundary.ss= structurally so =std/= forbids
+   =csrc/ffi*=, all runtime/server/kernel/csrc planes forbid =csrc/ffi-emmu=
+   and =csrc/ffi-verify=, and =csrc/ffi*.ss= forbids non-production
+   =(c-kont-verify-*=, =(c-kont-bench-*=, =(c-kont-emit-*=, and =-self-test=.
+
+** Formal & Live Verification
+- Lean 4: [[file:../../dev/proofs/lean/VerifyAndNonHardwareExcisionSafety.lean][VerifyAndNonHardwareExcisionSafety.lean]] (=28/28=, =-DwarningAsError=true=, =0 sorry=).
+- SysML v2 (59th): [[file:../../dev/sysml/compiler/structural-context/verify-and-non-hardware-excision-protocols.sysml][verify-and-non-hardware-excision-protocols.sysml]] (=0 errors=, =Audit() = true=).
+- Live M2 Pro Actor-Fanout: clean =build-native-lib= (=0= excised/verify dylib symbols, =OTOOL_CRYPTO_SSL_HITS=0=), =dev/check-actuator-boundary.ss=, clean =build-fanout-ffi= & =build-serve-libs=, and =--no-cache= Actor-Fanout suites with hard 90s timeouts.

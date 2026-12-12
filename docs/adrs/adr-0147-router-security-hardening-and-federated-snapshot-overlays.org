@@ -1,0 +1,67 @@
+#+TITLE: ADR-0147: Cluster Router Security Hardening (Audit F24/F25), 3-Hop Lossless Child POO Delta Overlays (REQ-IDWR-101 / ADR-0145) & Historical Test Decoupling
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+STATUS: Proposed (Pending Git Authorization)
+#+REQUIREMENTS: REQ-JPROTO-31, REQ-JPROTO-32, REQ-JPROTO-33, REQ-JPROTO-34, REQ-JPROTO-35
+
+* Context
+
+Following the rebase and push of =ADR-0146= (=dfda6652=), two security audit findings remained open in the standalone Kubernetes GIE EPP cluster router (=server/idwr-mesh/cluster-router-epp.ss=, 796 LOC), and two newly landed upstream capabilities needed convergence onto our lossless multi-level POO overlay hierarchy:
+
+1. *Security Audit =F24= (prefix-item path traversal in =cluster-router-epp.ss=)*:
+   =/v1/responses/{id}= and =/v1/protocols/{id}= used raw =(and (> (string-length path) 14) (string=? (substring path 0 14) ...))= checks, admitting embedded =/= segments (e.g. =/v1/responses/a/b=, =/v1/protocols/../../admin/cluster/nodes=), dot segments (=.=, =..=), and encoded-slash / delimiter smuggling (=%2f=, =\=, =#=, =?=, control characters).
+2. *Security Audit =F25= (fail-open admin authorization in =cluster-router-epp.ss=)*:
+   =%admin-authorized?= returned =#t= whenever =admin-token= was =#f= or =""=, granting unauthenticated access to every =/admin/cluster/*= endpoint if =--admin-token= was omitted or blank.
+3. *Upstream =REQ-IDWR-101= (=ca8b118a=) & =ADR-0145= (=2c5a666d=)*:
+   - =REQ-IDWR-101= added 4 SHA-256 A/B control-plane state snapshot recovery admin endpoints (=/admin/cluster/state/{checkpoint,verify,restore,snapshot-load}=) and the =--state-file= CLI flag in =idwr-cluster-router.ss=.
+   - =ADR-0145= added 4 federated multi-session batch quorum evacuation / split-brain reconciliation / live SSE re-attach primary endpoints (=/v1/protocols/reconcile/{telemetry,evacuate-batch,split-brain,stream-reattach}=), temporarily hardcoded across 3 =server/= dispatch files during the 34th rebase.
+4. *Historical Integration Test Coupling*:
+   5 earlier integration tests (=ADR-0138=, =ADR-0140=, =ADR-0142=, =ADR-0144=, =ADR-0146=) hardcoded composed =cluster_router= / =protocol_bridge= / =m-js= totals, creating multi-file churn whenever a new child overlay JSON was layered.
+
+* Decision
+
+With explicit user authorization covering =server/idwr-mesh/cluster-router-epp.ss= (and zero edits to all other =server/idwr-mesh/*= files, C/Metal/CUDA sources, or =docs/README.org=), we implement =REQ-JPROTO-31..35=:
+
+** REQ-JPROTO-31: Close Security Audit =F24= via Hardened Single-Source =proto-prefix-item-match?=
+- Strengthen =proto-prefix-item-match?= in =runtime/residency/serving-manifest-proto.ss= to reject:
+  - empty item segments (=sn <= pn=),
+  - exact dot segments =.= and =..= (while preserving legitimate internal version dots such as =v1.0=),
+  - embedded =/=, =\=, =%=, =#=, =?=, ASCII whitespace/control (=<= 0x20=), and DEL (=0x7f=).
+- Import =(only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)= in =server/idwr-mesh/cluster-router-epp.ss= and replace both raw 14-byte substring prefix checks on =/v1/responses/= and =/v1/protocols/=.
+- Register =runtime/residency/json-proto-codec= and =runtime/residency/serving-manifest-proto= in =dev/build-kontinuum.ss= =+idwr-base-libs+= so standalone Yuanxu IDWR builds satisfy the =Server > Runtime= DAG.
+
+** REQ-JPROTO-32: Close Security Audit =F25= via Fail-Closed =%admin-authorized?=
+- Replace the fail-open branch in =server/idwr-mesh/cluster-router-epp.ss= with:
+  =(and (string? adm) (> (string-length adm) 0) (string? bearer-tok) (string=? bearer-tok adm))=.
+- Omitted (=#f=), non-string, or empty (=""=) =admin-token= denies all =/admin/cluster/*= requests with =403 Forbidden= (={"ok":false,"error":"admin_required"}=).
+- Net LOC change in =server/idwr-mesh/cluster-router-epp.ss= is =+5 / -5 = 0L= (stays at =796L < 800L=).
+
+** REQ-JPROTO-33: 3-Hop Lossless Child POO Delta Overlays & Hardcoded Route Deletion
+- Add zero-digit child delta overlay =runtime/residency/manifests/cluster-router-snapshot-overlay.json= (=REQ-IDWR-101=, 4 admin routes: 3 POST + 1 GET) stacked onto =ClusterRouterRolloutProfile.= via =compose-island-overlay=:
+  - =ClusterRouterBaseProfile.= (22 entries / 23 live, immutable)
+  - =ClusterRouterRolloutProfile.= (27 entries / 28 live, immutable)
+  - =ClusterRouterSurfaceProfile.= (31 entries / 32 live: 19 POST, 12 GET, 1 DELETE, 2 orders =#t=)
+- Add zero-digit child delta overlay =runtime/residency/manifests/protocol-bridge-reconcile-overlay.json= (=ADR-0145=, 4 primary routes: 3 POST + 1 GET, 4 order constraints before =/v1/protocols/=) stacked onto =DistributedProtocolBridgeQuorumProfile.= via =compose-island-overlay=:
+  - =DistributedProtocolBridgeBaseProfile.= (10 entries / 7 primary / 3 fallback / 6 orders, immutable)
+  - =DistributedProtocolBridgeQuorumProfile.= (15 entries / 12 primary / 3 fallback / 11 orders, immutable)
+  - =DistributedProtocolBridgeProfile.= (19 entries / 16 primary [4 handoff + 5 quorum + 4 reconcile + 3 base] / 3 fallback / 13 POST + 6 GET = 19 live / 15 orders =#t=)
+- Export =.reconcile-path?= and =proto-protocol-bridge-reconcile-path?= (plus =reconcile_count= in =%bridge-index-summary=), maintaining 4-way pairwise disjoint path classification across =handoff=, =quorum=, =reconcile=, and =protocol=.
+- Remove all temporary hardcoded =ADR-0145= route branches from =server/delta-strata/microkernel-serving.ss=, =server/delta-strata/unified-http-listener.ss=, and =server/http-plane/emmu-unified-serving-plane.ss=.
+- Sync =--state-file= (=REQ-IDWR-101=) into =runtime/residency/manifests/cli-router-flags.json= (6 canonical router flags, 32 total CLI flags).
+
+** REQ-JPROTO-34: Historical Integration Test Decoupling
+- Update the 5 historical ADR integration tests (=ADR-0138=, =0140=, =0142=, =0144=, =0146=) to assert immutable base counts exactly, composed counts monotonically with arithmetic conservation (=total = post + get + delete=, =total = primary + fallback=), relative =+1= checks on dynamic =.extend=, live =/v1/serving/protos= self-consistency, and exact manifest zero-orphan counts (=length m-js == on-disk manifests=), while =ADR-0147= checks exact global =canonical_jsons = 58 = on-disk= (0 orphans).
+
+** REQ-JPROTO-35: Zero-Digit Formal Trinity & Live TCP Actor-Fanout Verification
+- SysML v2: =dev/sysml/compiler/structural-context/router-security-and-federated-snapshot-overlays.sysml=
+- Quint (pure-integer, 50,000 traces x 60 steps, Rust backend): =dev/proofs/quint/router-security-and-federated-snapshot-overlays/router_security_and_federated_snapshot_overlays.qnt=
+- Lean 4 (pure core, =-DwarningAsError=true=, 30 public theorems / 0 private / 0 sorry / 0 digits in theorem names; cumulative authored total = 843): =dev/proofs/lean/RouterSecurityAndFederatedSnapshotOverlaysSafety.lean=
+- Actor-Fanout E2E test: =t/integration/server/router-security-and-federated-snapshot-overlays-test.ss=
+
+* Consequences
+
+- Security audit items =F24= and =F25= are closed live on TCP and proved fail-closed in Lean 4 and Quint.
+- Parent JSON manifests (=cluster-router-surface.json=, =cluster-router-rollout-overlay.json=, =distributed-protocol-bridge.json=, =protocol-bridge-quorum-overlay.json=) remain untouched; canonical zero-digit JSON count grows from 56 to 58 with 0 orphans.
+- Zero hardcoded =/v1/protocols/{negotiate,load,handoff/*,quorum/*,reconcile/*}= route branches remain across the 3 serving dispatch files.
+- Future child overlay additions will no longer cause cascading constant edits across historical ADR integration tests.
+- Open audit items remain =F19=, =F21=, and =F23= (outside this ADR's authorization boundary).

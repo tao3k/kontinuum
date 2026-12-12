@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXVII — Unified Plane-1 json-proto x Dynamic Scheme POO ($computed/super) Zero-Restart Hot-Reload & Closed-Loop Case-Adaptive Evolution
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXVII: Unified Plane-1 json-proto x Dynamic Scheme POO Zero-Restart Hot-Reload & Case-Adaptive Evolution :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-live-poo-json-profile-evolution
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-arch-init-post-bandwidth][Post-Bandwidth Component Matrix]]
+:SYSML_PACKAGE: LivePooJsonProfileEvolution
+:END:
+
+** 1. Scope, Adversarial Failure Modes & First-Principles Architecture
+
+Static CLI startup flags force operators and self-tuning agents to kill the
+running inference server, drop multi-GB pinned Metal/UMA weight slabs, and pay
+a 7--40 s cold boot on every JSON config tweak or workload-case shift. Naive
+hot-reload introduces three adversarial failure modes (Cross-Plane Defect M12):
+
+1. *Mid-Wave Prototype Tear*: mutating POO slots in-place while workers execute
+   causes torn reads across generations (`tornReads > 0`).
+2. *Unguarded Eval & Schema Drift*: parsing JSON outside `json-proto-codec.ss`
+   or applying unvalidated Scheme overlays activates typo keys or unsafe VSync
+   budgets (`slice-us > 1500`, `max-tree-width > 16`, `policy-bits != 0`).
+3. *Unchecked Self-Evolution Stutter / Goodhart Promotion*: letting Evolution
+   promote a candidate that spikes host UMA jitter (`> 15%`) or cheats quality
+   checks degrades both the host desktop and verified reasoning accuracy.
+
+** 2. Requirements, Scenarios & Orthogonal 4-Layer C3 POO Architecture
+
+Built directly on [[file:../../profiles/inference/json-proto-codec.ss][json-proto-codec.ss]],
+[[file:../../profiles/config/interface.ss][Profiles.Config]] (`profiles/config/`),
+and [[file:../../runtime/config/dynamic-config.ss][Runtime.config]] (`runtime/config/`),
+every open `ConfigDomain.` declared in `DefaultConfigInterface.` (including
+`ServingConfigDomain.`, `HeadroomConfigDomain.`, and `ConcurrencyConfigDomain.`)
+composes orthogonal C3-linearized POO layers with declarative value-based
+aliases (`ConfigDomainAlias.`, `slot-aliases`) and tombstones (`ConfigDomainRetired.`,
+`retired-slots`):
+
+#+begin_example
+EffectiveCaseConfig = UserCase > Evolution > Scheme(.ss) > DomainJson(.json) > BaseProfile
+  - Profiles.Config (`profiles/config/`): Declarative POO interface repository & migration values
+  - Runtime.config  (`runtime/config/`):  Dynamic Configuration Interface implementation + `--config-dir`
+  - kontinuum CLI   (`kontinuum serve --config-dir <DIR>`): Unified single-binary mount
+#+end_example
+
+*** Requirement: Zero Weight Reloads via `LeanPoo.Proof.Patch.frame`
+:PROPERTIES:
+:ID: kont-design-lppe-req-1
+:SYSML_REQ: REQ-LPPE-1
+:REQ_MODALITY: MUST
+:END:
+
+Every live JSON-Proto or Scheme POO overlay patch MUST exclude `.weightHandle`
+from its write footprint (`LeanPoo.Proof.Patch.frame`), guaranteeing
+`weightReloads == 0` across arbitrary hot-reload and Evolution trial traces.
+
+**** Scenario: Zero-Restart Orthogonal JSON Edit Preserves Pinned Weights
+- WHEN an operator or Evolution edits Layer 2 JSON (`host-share-pct: 55`)
+- THEN `json-proto-text` validates all keys and types fail-closed, `.weightHandle` remains untouched, and `weightReloads == 0`.
+
+*** Requirement: Single-Source `json-proto` & Orthogonal `$computed(self, super)` POO
+:PROPERTIES:
+:ID: kont-design-lppe-req-2
+:SYSML_REQ: REQ-LPPE-2
+:REQ_MODALITY: MUST
+:END:
+
+Live JSON hot-reloads MUST decode through the profile's canonical `ProtoRecord`
+contract (`json-proto-text` / `json-proto-file`), rejecting unknown keys and
+type violations fail-closed while preserving orthogonal Layer 3 Scheme
+`$computed(self, super)` slots.
+
+**** Scenario: Reactive Scheme `$computed` Slot Updates Automatically on JSON Reload
+- WHEN Layer 3 installs `($computed slice-us (lambda (self super) (if (< (.@ self host-share-pct) 65) 900 (super))))` and Layer 2 reloads `{"host-share-pct": 55}`
+- THEN `(.@ active slice-us) == 900` immediately without reloading Layer 3 or losing `super` advice.
+
+*** Requirement: Atomic `ComponentPublication` & In-Flight Wave Pinning
+:PROPERTIES:
+:ID: kont-design-lppe-req-3
+:SYSML_REQ: REQ-LPPE-3
+:REQ_MODALITY: MUST
+:END:
+
+Shadow-staged generations MUST publish via serialized head and contract
+revision verification (`LeanPoo.Functional.ComponentPublication.installChecked`)
+while in-flight waves pin immutable generation snapshots (`tornReads == 0`,
+`brokenActivations == 0`, `historyLen <= 8`).
+
+**** Scenario: Concurrent In-Flight Wave Sees Consistent Immutable Snapshot
+- WHEN a worker pins Gen 1 while a hot-reload flips active head to Gen 2
+- THEN the in-flight worker completes with consistent Gen 1 slots (`tornReads == 0`) while new requests observe Gen 2.
+
+*** Requirement: Closed-Loop Case-Adaptive Evolution M7 & Host-Jitter Firewall
+:PROPERTIES:
+:ID: kont-design-lppe-req-4
+:SYSML_REQ: REQ-LPPE-4
+:REQ_MODALITY: MUST
+:END:
+
+Closed-loop Evolution trials MUST promote ONLY candidates satisfying verified
+quality (M7), host smoothness (`hostJitterPct <= 15`), and strict Pareto gain
+for the target `(machine, case)`, automatically rolling back unsafe or
+stuttering candidates in `O(1)` without restart and exporting winning snapshots
+via canonical `proto->json-hash`.
+
+**** Scenario: Stuttering or Goodhart Trial Auto-Rolls Back to Prior Head
+- WHEN Evolution trials a candidate with `hostJitterPct == 24 > 15` or `verifiedOk == false`
+- THEN `ProfileEvolutionController` automatically restores the exact prior authoritative head in `~2 us` with `weightReloads == 0`.
+
+** 3. Budget, Latency & Invariant Guarantees
+
+| Dimension | Budget / Ceiling | Mechanism | Formal Proof / Gate |
+|---|---|---|---|
+| Model weight reloads on JSON/POO swap | `0` (strictly zero) | `LeanPoo.Proof.Patch.frame` excludes `.weightHandle` | `hot_reload_patch_preserves_pinned_weight_handle` |
+| VSync micro-quantum (`slice-us`) | `[100, 1500]` us | Fail-closed `HostSymbioticServingContract` + validator | `REQ-LPPE-2`, `REQ-LPPE-3` |
+| Speculative tree width (`max-tree-width`) | `[1, 16]` | Fail-closed POO contract gate | `snapshotContractValid` |
+| Host jitter ceiling (Evolution promotion) | `<= 15%` | `ProfileEvolutionController` auto-rollback | `evolution_unsafe_or_stuttering_trial_restores_exact_head` |
+| Rollback history ring (`historyLen`) | `<= 8` (`O(1)` RAM) | Fixed ring buffer in `LiveProfileCatalog` | `arbitrary_hot_reload_server_trace_safe` |
+| Live swap vs cold-boot latency | `< 4 ms` vs `~7,055 ms` | Atomic generation flip + pinned Metal weights | `zero_restart_iteration_dominance` |
+
+** 4. Verification & Evidence :verification:
+
+- *Lean 4 (`tao3k/lean-poo`, 15 theorems + `C3.linearize` `#guard`, 0 sorry)*:
+  [[file:../../dev/proofs/lean/JsonProfileHotReloadSafety.lean][JsonProfileHotReloadSafety.lean]]
+- *Quint Adversarial Spec (`6/6` tests + `500,000` steps `0` violations)*:
+  [[file:../../dev/proofs/quint/json_profile_hot_reload_spec.qnt][json_profile_hot_reload_spec.qnt]]
+- *SysML v2 Strict Package (`REQ-LPPE-1..4`, 0 errors)*:
+  [[file:../../dev/sysml/compiler/structural-context/json-profile-evolution.sysml][json-profile-evolution.sysml]]
+- *Pure Runtime Test (`gxtest`)*:
+  [[file:../../t/yanxu/Runtime/runtime-dynamic-config-test.ss][runtime-dynamic-config-test.ss]]
+- *Live Apple M2 Pro Metal Proof (`OpenJEV-4B Q4_0`)*:
+  [[file:../../benchmarks/openjev-dynamic-config-evolution-bench.ss][openjev-dynamic-config-evolution-bench.ss]]

@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Continuous Convergence-Modulated Graded-K Expert Budgeting & Same-Layer Activation-Energy Block-Sparse Down-Projection (1.40x-1.57x over REQ-76..77 / 1.89x-2.72x over Dense / Real Qwen4-35B-A3B Qualified)
+#+DATE: 2026-12-07
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Continuous Graded-K Budgeting & Activation-Energy Block-Sparse Down-Projection :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-graded-k-block-sparse
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-convergence-skip-compact-act][Online Residual-Convergence Depth-Skip & Unified Compact-Activation Pipeline]]
+:SYSML_PACKAGE: KontinuumEmmuGradedKBlockSparse
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
+
+Extending [[id:kont-design-epistemic-mmu-convergence-skip-compact-act][REQ-EMMU-76..77]], per-stage profiling on Apple M2 Pro (32 GiB) revealed that =Sparse GU + Sparse DN= accounts for =88.0%= of per-layer GPU time (=57.23 / 65.00 ms= at =B=4096, K=8, H=2048, F=512, E=256=) while already running at =92.7%= of raw FP16 AMX throughput (=3.96 / 4.27 TFLOPS=). Simultaneously, inspection of real =Qwen4-35B-A3B= weights showed =88.3%= SwiGLU element sparsity (=<10% max=) and =6.1x= natural =K64=-block energy skew (=32.7%= vs =5.4%=). Breaking past the compute roofline requires eliminating redundant sparse expert FLOPs along BOTH the =K= (expert fan-out) and =F= (intermediate channel-block) axes:
+
+1. *=REQ-EMMU-78= (Continuous Convergence-Modulated Graded-K Expert Budgeting)*:
+   - *Neutral C11 Contract* ([[file:../../csrc/include/kont_emmu_graded_k_block_sparse.h][kont_emmu_graded_k_block_sparse.h]]) & *Metal 3 Coalescer Kernel* ([[file:../../csrc/backends/metal/metal_vpt_msl_graded_k_block_sparse.h][metal_vpt_msl_graded_k_block_sparse.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_graded_sparse_dispatch.h][metal_vpt_moe_graded_sparse_dispatch.h]]):
+     Eliminates the binary =K = 0= vs =K = top_k= cliff of =REQ-EMMU-76= by smoothly modulating non-Spine token expert count =K_eff(t) in [graded_floor, top_k]= monotonically across the transition band =[conv_tau_bps, graded_ceil_bps)= and on mandatory streak-break refresh layers, with exact softmax weight renormalization over retained experts. Protected AST Spine tokens, warmup layers (=layer_local_idx < min_warmup_layers=), high-surprisal tokens (=rho_bps >= graded_ceil_bps=), and Audit-Exact mode unconditionally receive full =top_k=.
+
+2. *=REQ-EMMU-79= (Same-Layer Exact Activation-Energy Block-Sparse Down-Projection)*:
+   - *Inline GU Telemetry & Energy-Gated Sparse DN* ([[file:../../csrc/backends/metal/metal_vpt_msl_graded_k_block_sparse.h][metal_vpt_msl_graded_k_block_sparse.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_parallel_coalesce.h][metal_vpt_msl_parallel_coalesce.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_hetero_cb.h][metal_vpt_moe_hetero_cb.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_lifecycle.h][metal_vpt_moe_lifecycle.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m][metal_vpt_q4_moe.m]], [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]]):
+     Phase-1 coalescing clears per-group =K64= energy telemetry across all GPU cores in =<1 us= with zero extra dispatch; Spine-First Partitioned Phase-2/Phase-3 scatter (=kont_msl_vpt_par_coalesce_spine_emit= & =kont_msl_vpt_par_coalesce_spine_scatter=) packs Spine tokens into =[offsets[e], offsets[e]+prot_counts[e])= and tags ONLY Spine-bearing groups via =gd._pad = 1= so non-Spine groups remain 100% Spine-free; =kont_msl_vpt_zerospill_paired_gu_energy_h= emits exact same-layer =K64=-block squared-norm energy inline during the =mid= store (reusing =x_raw= SRAM so half-core =16,384 B= and =maxT = 1024= are preserved); =kont_msl_vpt_zerospill_paired_dn_sparse= deterministically selects the top-energy =K64= blocks covering =>= energy_mass_bps= (hard floor =>= min_active_blocks >= 1=), unconditionally forcing full dense execution for any Spine-protected group (=grp._pad != 0=) or Audit-Exact mode.
+   - *Plane-2 Dedicated POO Submodule & Apple8 Semantic Profile* ([[file:../../runtime/oopp-prefill/graded-k-block-sparse.ss][graded-k-block-sparse.ss]], [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]):
+     =GradedKBudgetPolicy.=, =BlockSparseDownProjPolicy.=, and =plan-graded-k-block-sparse= govern budget monotonicity, energy mass floors, and telemetry bounds, registered as =vpt-graded-k-block-sparse= (=17= semantic families, =69= Apple8 specs).
+
+*** Empirical Apple M2 Pro Silicon Qualification Summary
+
+Measured on Apple M2 Pro (32 GiB unified memory, 24 MiB SLC, =live_avail = 15.85-18.92 GiB=, =plvl = 0=, real =Qwen4-35B-A3B-UD-IQ4_XS= =blk.0..7= weights packed into =3.29 GiB=):
+
+| Benchmark / Configuration | REQ-EMMU-76..77 Baseline | REQ-EMMU-78..79 Graded-K + Spine-First Block-Sparse DN | Speedup / Metric | Verified Invariants |
+|---|---|---|---|---|
+| Isolated =Sparse DN= (=512= groups, =H=2048, F=512, Q4_K=) | `19.225 ms` (`8/8` blocks) | *`8.292 ms` (`4/8`)* / *`6.547 ms` (`3/8`)* | *`2.32x` - `2.94x`* superlinear | `maxT = 1024`, `16,384 B` SRAM |
+| 2L Audit Parity (Real =Qwen4-35B-A3B IQ4_XS+Q4_K=) | REQ-76..77 Audit baseline | REQ-78..79 Audit (`graded=0, mass=10000`) | *`cos = 1.0000000`* | `maxT = 1024`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) =REQ-78= Only | `454.573 ms` (`9,011 tok/s`) | *`351.926 ms` (`11,639 tok/s`)* (`avgK = 3.99/8`) | *`1.29x` vs 76..77 (`1.74x` vs 74..75)* | `cos_sp=0.999939`, `l0_d=0`, `sp_d=0`, `0` NaNs |
+| 8L Real =Qwen4-35B-A3B= (=B=4096, K=8=) =REQ-78..79= (`75%`) | `454.573 ms` (`9,011 tok/s`) | *`323.701 ms` (`12,654 tok/s`)* (`avgK = 3.99/8`) | *`1.40x` vs 76..77 (`1.89x` vs 74..75)* | `cos_sp=0.999898`, `l0_d=0`, `sp_d=0`, `0` NaNs |
+| 6-Wave =N=2= Ring 16L =K=4= (=24,576= tok, =Q4_K+Q8_0=) | `95.043 ms/w` (`43,096 tok/s`) | *`60.485 ms/w` (`67,719 tok/s`, best `57.393 ms`)* | *`1.57x` vs 76..77 (`2.59x-2.72x` vs 74..75)* | Spine-first partitioned scatter, `0` NaNs |
+
+** 2. Formal Requirements & Verifiable Acceptance Scenarios
+
+*** Requirement: Continuous Convergence-Modulated Graded-K Expert Budgeting
+:PROPERTIES:
+:ID: kont-req-emmu-78
+:SYSML_REQ: REQ-EMMU-78
+:REQ_MODALITY: MUST
+:END:
+
+Graded-K budgeting MUST reject ceilings above =9500 bps= or floors =>= top_k=, MUST guarantee full =top_k= for protected AST Spine tokens, warmup layers, high-surprisal tokens (=rho_bps >= graded_ceil_bps=), and Audit-Exact mode, MUST be monotone non-decreasing in =rho_bps= across =[conv_tau_bps, graded_ceil_bps)=, MUST respect =graded_floor= on streak-break refresh layers, and MUST renormalize retained expert weights.
+
+**** Scenario: Smooth Graded-K Throughput Scaling with Zero Spine Downgrade
+- *Given* an 8-layer =Qwen4-35B-A3B= Mega-Wave (=B=4096, K=8, E=256, H=2048, F=512=) with =conv_skip_tau_bps = 2500=, =graded_k_ceil_bps = 7500=, and =graded_k_floor = 2=.
+- *When* Phase-1 parallel coalescing executes across mixed low/mid/high-convergence tokens and protected AST Spine tokens.
+- *Then* protected Spine and Layer-0 tokens retain 100% full =K = 8=, partially converged tokens smoothly ramp =K_eff in [2..8]=, and invalid =graded_k_ceil_bps = 9800= is fail-closed rejected (=-1=).
+
+*** Requirement: Same-Layer Activation-Energy Block-Sparse Down-Projection
+:PROPERTIES:
+:ID: kont-req-emmu-79
+:SYSML_REQ: REQ-EMMU-79
+:REQ_MODALITY: MUST
+:END:
+
+Block-Sparse Down-Projection MUST measure same-layer =K64=-block squared-norm energy inline without offline tables or stale cross-wave predictions, MUST reject non-zero energy mass thresholds below =5000 bps=, MUST enforce a hard active-block floor (=>= min_active_blocks >= 1=), MUST execute 100% dense blocks whenever a group contains any AST Spine token (=grp._pad != 0=) or Audit-Exact mode is active, and MUST stay within half-core =16,384 B= SRAM (=maxT = 1024=).
+
+**** Scenario: Superlinear Sparse DN Acceleration & Bit-Exact Spine/Audit Parity
+- *Given* =dn_block_energy_mass_bps = 9000= and =dn_min_active_blocks = 2= on Apple M2 Pro plus SysML v2, Lean 4, Quint, and CBMC models.
+- *When* =Sparse GU= emits inline =K64= energy telemetry and =Sparse DN= gates inactive blocks.
+- *Then* Audit mode (=mass = 10000=) and Spine-containing groups match dense output bit-for-bit (=cos = 1.0000000, max_abs = 0.000000=), SysML returns =Audit() = true=, Lean 4 proves =14/14= theorems, Quint checks =100,000 x 103= traces (=0= violations), and CBMC kills =14/14= red-team mutants (=rc = 10=).
+
+** 3. Failure Modes, Adversarial Red-Team Boundary & Mitigation
+
+- *AST Spine Accuracy Degradation*: Blocked structurally at BOTH layers — Phase-1 unconditionally forces =K_eff = top_k= for =is_prot=, and Phase-2 tags =gd._pad = 1= so =Sparse DN= forces =active_mask = full_mask= (Lean Theorems 1 & 9, CBMC =MUTANT_3=, =MUTANT_10=).
+- *Audit-Exact Non-Determinism*: Audit mode (=graded_ceil = 0, mass = 10000=) bypasses all pruning deterministically (Lean Theorems 2 & 10, CBMC =MUTANT_4=, =MUTANT_11=).
+- *Silent Expert Zero-Out / Out-of-Bounds Bitmask*: Hard floor =min_active_blocks >= 1= and mask mask-off =(1u << n_blocks) - 1u= guarantee every active expert computes valid in-bounds blocks covering =>= energy_mass_bps= (Lean Theorems 11 & 13, CBMC =MUTANT_9=, =MUTANT_12=, =MUTANT_13=, =MUTANT_14=).
+- *Cross-Layer Stale Energy Contamination*: Phase-1 self-clears =buf_blk_energy= across all GPU cores before Phase-2/GU run, guaranteeing strictly zero stale cross-layer energy leakage.
+
+** 4. Formal Verification & Traceability Ledger
+
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-graded-k-block-sparse.sysml][epistemic-mmu-graded-k-block-sparse.sysml]] (=Audit() = true=)
+- Lean 4: [[file:../../dev/proofs/lean/EmmuGradedKBlockSparseSafety.lean][EmmuGradedKBlockSparseSafety.lean]] (=14/14= theorems, =-DwarningAsError=true=)
+- Quint: [[file:../../dev/proofs/quint/epistemic-mmu-graded-k-block-sparse/epistemic_mmu_graded_k_block_sparse.qnt][epistemic_mmu_graded_k_block_sparse.qnt]] (=100,000 x 103=, =0= violations)
+- CBMC: [[file:../../dev/proofs/cbmc/epistemic-mmu-graded-k-block-sparse-c11/harness.c][harness.c]] (Baseline PASS + =14/14= mutants KILLED =rc=10=)
+- Semantic Profile: [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] (=vpt-graded-k-block-sparse=, =17= semantic families, =69= Apple8 specs)

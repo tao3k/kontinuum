@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: Open-Strata Metal 3 GPU Expert Virtual Page Table :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-gpu-vpt-mesh
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-ephemeral-wave-mesh][QSBR Ephemeral Re-Expansion Arena & Speculative Wave Coalescer]]
+:SYSML_PACKAGE: KontinuumEmmuGpuVptMesh
+:END:
+
+** 1. Scope, Module Boundaries, Interface Contracts & Mermaid Dataflow
+
+To allow Apple Silicon Metal 3 compute shaders to resolve MoE expert weights
+transparently across ANY open set of =N >= 1= heterogeneous physical memory
+strata (windowed zero-copy GGUF =mmap= shards exceeding Apple Silicon's
+=18.72 GiB= =maxBufferLength=, contiguous OS-page-aligned =KEXB1= hot slabs,
+pre-faulted QSBR ephemeral re-expansion arenas, or future Plane-2 registered
+strata) inside ONE single command encoder pass without per-expert encoder
+re-binding or cross-expert copying, this specification introduces a
+bank-flipped hardware GPU Expert Virtual Page Table (=kont_emmu_gpu_vpt_t=)
+and a wave-coalesced Metal 3 (=MTLLanguageVersion3_0=) MoE actuator:
+
+#+begin_src mermaid
+flowchart LR
+  subgraph PlaneTwo["Plane 2: Gerbil-POO Policy Brain (runtime/residency/)"]
+    MESH["ComposedStrataMesh. (Open N >= 1 Strata)"]
+    VSTAGE["make-vpt-migration-stage (.migrate-batch!)"]
+    PORT["ActuatorPortProto. (IoC Contract Boundary)"]
+    MESH --> VSTAGE
+    VSTAGE -->|"kont_residency_cmd_t (plane_origin=2)"| PORT
+  end
+
+  subgraph PlaneThree["Plane 3: Zero-Copy C11 / Metal 3 Actuators (csrc/)"]
+    VPT["kont_emmu_gpu_vpt_t (Multi-Bank OS-Page-Aligned PTE Table)"]
+    BANK0["Active Bank (Immutable In-Flight GPU Binding)"]
+    BANK1["Staging Bank (QSBR-Fenced Atomic Flip)"]
+    GPU["metal_vpt_q4_moe.m (Metal 3 64-bit gpuAddress + Wave-Coalesced Q4_0)"]
+    S0["Stratum 0: KEXB1 Hot Slab"]
+    S1["Stratum 1: Resident Hot Pool"]
+    S2["Stratum 2: QSBR Ephemeral NEON Arena"]
+    SN["Strata 3..N-1: Windowed Zero-Copy GGUF mmap (43.28 GiB)"]
+    PORT -->|"stage_pte / publish_bank / retire_stratum"| VPT
+    VPT --> BANK0
+    VPT --> BANK1
+    BANK0 -->|"vpt[layer * E + e] (64 B cache-line PTE)"| GPU
+    GPU -.->|"1x useResources: across all active strata"| S0
+    GPU -.-> S1
+    GPU -.-> S2
+    GPU -.-> SN
+  end
+#+end_src
+
+- **Plane 2** ([[file:../../runtime/residency/composable-residency-mesh.ss::make-vpt-migration-stage][composable-residency-mesh.ss]]):
+  Pure Gerbil-POO policy brain (=ComposedStrataMesh.=, =ActuatorPortProto.=,
+  =make-vpt-migration-stage=). Owns open-world strata membership, promotion
+  decisions, and migration batch scheduling with zero direct =csrc/ffi-*= imports.
+- **Plane 3** ([[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_valid][kont_emmu_gpu_vpt.h]], [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_create][emmu_gpu_vpt.c]], [[file:../../csrc/include/kont_metal_vpt_moe.h::kont_metal_vpt_moe_dispatch_q4_0][kont_metal_vpt_moe.h]], [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_q4_0][metal_vpt_q4_moe.m]]):
+  Pure lock-free C11/Metal 3 physical actuators. Zero Scheme/Gambit headers or
+  hot-path callbacks, zero env-var overrides, zero hardcoded model names, zero
+  closed-cardinality stratum limits. Static purity enforced across all 11/11
+  Plane-3 source files by =ResidencyBoundaryContract. .assert-plane3-file-purity!=.
+
+** 2. Requirements & Scenarios
+
+*** Requirement: Open-Strata Metal 3 GPU Expert Virtual Page Table & Bank-Flipped QSBR Hot-Swap
+:PROPERTIES:
+:ID: kont-design-emmu-req-28
+:SYSML_REQ: REQ-EMMU-28
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_emmu_gpu_vpt.h::kont_gpu_vpt_pte_valid][kont_emmu_gpu_vpt.h]]
+and [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_stage_pte][emmu_gpu_vpt.c]]
+MUST validate the Plane-2 =kont_residency_cmd_t= contract, MUST allocate
+OS-page-aligned pre-faulted multi-bank 64-byte =kont_gpu_expert_pte_t= tables
+matching Metal 3 MSL layout, MUST verify every staged PTE lies strictly within
+an active open stratum span without 64-bit unsigned wrap, MUST publish updates
+via QSBR-fenced staging bank rotation (=staging_bank != active_bank= and
+=bank_in_flight_epoch[staging_bank] <= gpu_safe_epoch=), and MUST fail-closed
+(=-2=) on physical stratum retirement until cross-bank =refcount == 0= and
+=retire_epoch <= gpu_safe_epoch=.
+
+**** Scenario: Live O(1) Cross-Strata Hot-Swap & Adversarial QSBR Firewall on 43.28 GiB Co-Mapped Models
+- WHEN [[file:../../csrc/core/emmu_gpu_vpt.c::kont_emmu_gpu_vpt_publish_bank][kont_emmu_gpu_vpt_publish_bank]]
+  migrates 4 live =Gemma-4-26B-A4B= Layer 0 experts from Stratum 0 to Stratum 1
+  while 7 open strata hold =43.28 GiB= of simultaneously zero-copy mapped
+  =Gemma-4-26B-A4B= (=13.45 GiB=) and 2-shard =Qwen4-35B-A3B= (=29.84 GiB=)
+  inside 32 GiB Unified Memory on Apple M2 Pro
+- THEN zero-copy mapping completes in =6.03 ms= (=phys_footprint = 252.66 MiB=,
+  0.77% of 32 GiB), bank-flip hot-swap completes in =577 us=, out-of-bounds
+  PTE staging is rejected (=OOB_rejected = 1=), premature stratum retirement
+  is blocked (=QSBR_blocked = 1=), and post-migration quiescent retirement
+  succeeds (=retired = 1=).
+
+*** Requirement: Single-Pass Wave-Coalesced Multi-Strata Metal 3 MoE Dispatch & Plane-2/Plane-3 Mesh Binding
+:PROPERTIES:
+:ID: kont-design-emmu-req-29
+:SYSML_REQ: REQ-EMMU-29
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../csrc/include/kont_metal_vpt_moe.h::kont_metal_vpt_moe_dispatch_q4_0][kont_metal_vpt_moe.h]]
+and [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_q4_0][metal_vpt_q4_moe.m]]
+MUST bind every VPT bank zero-copy via =newBufferWithBytesNoCopy:=, declare all
+active open strata resident via ONE =useResources:count:usage:= call, coalesce
+=B * K= routed pairs into canonical unique-expert groups (streaming each Q4_0
+weight block once per group), perform canonical ascending =k=0..K-1= reduction
+for 0-ULP batch invariance, and be orchestrated by Plane-2
+[[file:../../runtime/residency/composable-residency-mesh.ss::make-vpt-migration-stage][make-vpt-migration-stage]]
+solely through =ActuatorPortProto.=.
+
+**** Scenario: Bit-Exact 0-ULP Migration and 3-Stratum Single-Pass Execution on Apple M2 Pro Metal 3
+- WHEN [[file:../../csrc/backends/metal/metal_vpt_q4_moe.m::kont_metal_vpt_moe_dispatch_q4_0][kont_metal_vpt_moe_dispatch_q4_0]]
+  dispatches =B=8 x K=8= real =Gemma-4-26B-A4B= Layer 0 (=H=2816, F_exp=704, GeGLU=)
+  across heterogeneous Stratum 0 + Stratum 1, and subsequently across Stratum 0
+  (=KEXB1=) + Stratum 1 (Hot Slab) + Stratum 2 (Pre-Faulted QSBR Ephemeral Arena
+  NEON-re-expanded from compact =Q2_0_EMMU=)
+- THEN heterogeneous Stratum 0+1 executes in =5.131 ms= vs homogeneous baseline
+  =5.135 ms= (zero indirection overhead, =2.07x= faster than uncoalesced
+  =10.597 ms=) with bit-exact =max_abs_diff = 0.000000= (0-ULP), and 3-stratum
+  single-pass executes in =5.461 ms= (=39.2 GB/s= effective).
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Inactive stratum / zero-len / OOB GPU VA | =MUTANT=1..4= | =epistemic-mmu-gpu-vpt-mesh-c11= | CBMC =rc=10=; returns =-1=, increments =rejected_bounds_errors= |
+| In-place active bank or in-flight bank mutation | =MUTANT=5..6= | =epistemic-mmu-gpu-vpt-mesh-c11= | CBMC =rc=10=; returns =-2= until =gpu_safe_epoch= advances |
+| Premature stratum reclaim (live refs or unfenced GPU) | =MUTANT=7..8= | =epistemic-mmu-gpu-vpt-mesh-c11= | CBMC =rc=10=; returns =-2=, increments =rejected_qsbr_busy= |
+| Plane-2/Plane-3 contract violation | Invalid =plane_origin= / callback bit | =kont_residency_contract.h= | =kont_residency_cmd_admitted= rejects (=-1=) |
+
+** 4. Verification Summary
+
+- *Executable SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-gpu-vpt-mesh.sysml][epistemic-mmu-gpu-vpt-mesh.sysml]] (=KontinuumEmmuGpuVptMesh::Audit() = true=, 0 errors).
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuGpuVptMeshSafety.lean][EmmuGpuVptMeshSafety.lean]] (=LEAN4_GPU_VPT_MESH_OK=, 7/7 theorems, 0 =sorry=, =-DwarningAsError=true=).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic-mmu-gpu-vpt-mesh/epistemic_mmu_gpu_vpt_mesh.qnt][epistemic_mmu_gpu_vpt_mesh.qnt]] (=100,000 x 101= Rust backend, =10.2M= states, 0 violations).
+- *CBMC*: [[file:../../dev/proofs/cbmc/epistemic-mmu-gpu-vpt-mesh-c11/harness.c][epistemic-mmu-gpu-vpt-mesh-c11/harness.c]] (Nominal =0/147= failed, =8/8= red-team mutants killed =rc=10=).
+- *Plane-3 Purity Contract*: =PLANE3_PURITY_11OF11_OK= (all 11/11 native Plane-3 files verified).

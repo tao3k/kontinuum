@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Object-Layer Guide: Four-Layer POO Tile Operators, Dual-Contract Machine Profiles & User Extension Protocol
+#+SUBTITLE: REQ-TILEOP-1..8 — Per-File Responsibilities, Native POO Composition, DynamicConfig & AI Self-Adaptation
+#+AUTHOR: Kontinuum Core Architecture
+#+DATE: 2026-12-11
+#+STARTUP: overview
+
+For architectural rationale and rejected alternatives, see
+[[file:../adrs/adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]].
+This document specifies the *user- and developer-facing object layer*: exact file
+responsibilities, contract schemas, and how to extend machines, models, and
+operators using native =:clan/poo/object= composition.
+
+* 1. Four-Layer Object Architecture
+
+#+begin_example
+  Layer 0 [Kernel Body IR]     kernel/tile-lang/syntax.ss
+                               Hygienic `defrules` for single-kernel GPU bodies ONLY.
+
+  Layer 1 [Composable Ops]     kernel/tile-pipeline/tile-op-{mixins,prototypes,spec-frontend}.ss
+                               Native POO `.mix` over Precision x Quantizer x Schedule x Epilogue.
+                               Strong Contract: `TileOpContract`.
+
+  Layer 2 [Model Topologies]   models/mtl-graph/contract.ss + models/{qwen,gemma}/profiles.ss
+                               Pure declarative model prototypes (zero compiler/runtime imports).
+                               Strong Contract: `ModelGraphContract`.
+
+  Layer 3 [Machine Profiles]   profiles/platforms/
+                               Binds Hardware x Models x Operators under `MachineProfileContract`.
+                               Runtime entrypoints: `load-machine-profile`, `active-machine-profile`,
+                               `open-model-session-for-platform`.
+#+end_example
+
+* 2. Strict File Ownership Matrix (=profiles/platforms/=)
+
+Every file inside =profiles/platforms/= owns *exactly one responsibility*:
+
+| File / Directory | Sole Responsibility | Must NOT Contain |
+|------------------+---------------------+------------------|
+| =specs/*-machine.json= | Declarative L1 =json-proto= machine parameters (platform ID, extension IDs, solver calibration factors, model defaults); zero digits in filenames | Scheme code or procedural rules |
+| =types.ss= | Algebraic =:clan/poo/type= & =json-proto= contracts (=MachineProfileSpecContract=, =PlatformModelsContract=, =PlatformOpsContract=, =MachineProfileContract=, sealed =PlatformKernelProfilesScopeType=) | Functions, registries, or concrete machine instances |
+| =funcs.ss= | Pure operational logic: dual-contract & SRAM/MMA validation, DynamicConfig overlay application, 4-Gate AI op synthesis, SpinLock registry, 3-tier =load-machine-profile= / =active-machine-profile= | Concrete machine definitions or hardcoded per-host constants |
+| =universal.ss= | Tier-3 universal base POO prototypes (=UniversalModels.=, =UniversalOps.=, =UniversalMachine.=) loaded from =./specs/universal-machine.json=; methods delegate to =funcs.ss= | Parsing, adaptation logic, or host-specific tuning |
+| =apple-silicon-pro.ss=, =cuda-tensor.ss= (and any new host file) | Minimal (~35–50L) pure native POO machine extension loaded from =./specs/<host>-machine.json=, composing multiple extension prototypes via =@ [Ext1. Ext2. ... UniversalMachine.]= and ===>= | Operational functions, registries, or inline magic numbers |
+| =objects.ss= | Aggregates all platform prototypes and registers maintained machines via =register-machine-profile!= | Validation or parsing implementations |
+| =interface.ss= | Pure Yuanxu module publication (=Profiles.platforms=) validated by =PlatformKernelProfilesScopeType= | Implementation code |
+
+* 3. Strong Contracts Enforced at Load Time
+
+1. *=MachineProfileSpecContract=* (=types.ss=): Validates every =specs/*-machine.json=
+   at compile time via =json-proto=.
+2. *=PlatformModelsContract=* (=types.ss=): Requires every =(arch . model-proto)=
+   entry in =models.catalog= to satisfy =ModelGraphContract=.
+3. *=PlatformOpsContract=* (=types.ss=): Requires every operator in =ops.ops= to
+   satisfy =TileOpContract= and finite calibration factors.
+4. *=MachineProfileContract=* (=types.ss=): Unites =hardware: [AcceleratorProfileContract]=,
+   =models: [PlatformModelsContract]=, and =ops: [PlatformOpsContract]=.
+   =validate-machine-profile!= additionally enforces physical safety for every
+   operator: =op.sram-bytes <= hardware.core-sram-bytes= and
+   =op.live-mmas <= hardware.max-live-mma-tiles=.
+
+* 4. User & Developer Extension Protocols (Pure Native POO)
+
+** 4.1 Adding a Maintained Machine Profile (C3-MRO Precedence List + ===>=)
+
+1. Add L1 tuning data in =profiles/platforms/specs/<host>-machine.json=.
+2. Add a pure POO extension module =profiles/platforms/<host>.ss= composing any
+   number of orthogonal extension prototypes in the native precedence list
+   =@ [ModelsExt. OpsExtA. OpsExtB. UniversalMachine.]=:
+
+#+begin_src scheme
+(def MyHostSpec
+  (json-proto MachineProfileSpecContract "./specs/my-host-machine.json"))
+
+(.def (MyHostModelsExt. self [])
+  models: => (lambda (base-models)
+               (.mix (.o extension-id: (.@ MyHostSpec models-ext-id)
+                         gemma4: => (lambda (m)
+                                      (.mix (.o default-softcap: (.@ MyHostSpec gemma-default-softcap)) m)))
+                     base-models)))
+
+(.def (MyHostOpsExt. self [])
+  ops: => (lambda (base-ops)
+            (.mix (.o extension-id:            (.@ MyHostSpec ops-ext-id)
+                      coalesced-narrow-factor: (.@ MyHostSpec coalesced-narrow-factor)
+                      ops: => (lambda (xs) (append +my-host-op-catalog+ xs)))
+                  base-ops)))
+
+(.def (MyHostMachine. @ [MyHostModelsExt. MyHostOpsExt. UniversalMachine.])
+  platform-id:     (.@ MyHostSpec platform-id)
+  adaptation-tier: (.@ MyHostSpec adaptation-tier)
+  hardware:        MyHostHardwareProfile.)
+#+end_src
+
+3. Export and register =MyHostMachine.= in =profiles/platforms/objects.ss=,
+   =types.ss= (=PlatformKernelProfilesScopeType=), and =interface.ss=.
+
+** 4.2 Composing Custom GPU Operators (Layer 1 Native =.mix=)
+
+Compose precision, quantizer, schedule, epilogue, and base operator natively
+(left overrides right; =sram-bytes=, =live-mmas=, =content-key=, =pso-name=,
+=.to-descriptor=, and 5-backend =.emit-ast= update automatically):
+
+#+begin_src scheme
+(def MyCustomVerifyOp.
+  (.mix Fp16HighThroughput.
+        QuantQ4_0.
+        NarrowVerify32Pad4Schedule.
+        LinearStoreEpilogue.
+        PairedKVerifyMatrixOp.))
+#+end_src
+
+** 4.3 Unmaintained Machines: 3-Tier Loading, DynamicConfig & AI Adaptation
+
+Call =load-machine-profile= (throwing) or =try-load-machine-profile= (non-throwing
+=(values ok? machine-or-reason)= for self-healing retry loops):
+
+- *Tier 1 (='profile-verified=)*: Known platform ID hits the registry
+  (e.g. =(load-machine-profile 'macos-apple-pro)=).
+- *Tier 2 (='dynamic-ai-adapted=)*: Unknown host with user =DynamicConfig= JSON/alist
+  overlay (=hardware=, =models=, =ops= sections) and/or AI-synthesized
+  =dsl/tile-op-spec-v1= operator specs. Every AI spec is statically checked against
+  the host's own =(tile-op-limits-from-hardware hw)= across 4 gates (closed alphabet,
+  SRAM ceiling, live-MMA zero-spill ceiling, =TileOpContract= + 5-backend lowering +
+  FNV-1a CAS):
+
+#+begin_src scheme
+(load-machine-profile 'unmaintained-host
+  dynamic-overlay: "{\"hardware\":{\"bandwidth-gbps\":420,\"core-sram-bytes\":65536,\"max-live-mma-tiles\":16},\"models\":{\"edge-moe\":{\"arch\":\"edge-moe\",\"family\":\"qwen\",\"ffn-mode\":\"moe-shexp-swiglu\"}},\"ops\":{\"coalesced-narrow-factor\":0.91}}"
+  ai-op-specs: (list "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-32-pad4\",\"accum_prec\":\"fp16-high-throughput\",\"overrides\":{\"custom_tag\":\"ai_fused\"}}"))
+#+end_src
+
+- *Tier 3 (='universal-fallback=)*: Unknown host with no overlay automatically runs
+  =UniversalMachine.=, filtering portable 5-backend operators to those admissible
+  under =hardware.core-sram-bytes= and =hardware.max-live-mma-tiles= and solving via
+  the first-principles Roofline/SRAM/Occupancy optimizer.
+
+** 4.4 Runtime Session Binding
+
+- Tile dispatch (=runtime/decode/graph-dispatch-spec.ss=) reads
+  =(active-machine-profile)= automatically (scoping overrides via
+  =(with-machine-profile mach thunk)=).
+- Model sessions bind both model resolution and tile dispatch through one call:
+  =(open-model-session-for-platform gguf-path max-seq-len tok-path mach)=.
+
+* 5. Verification Coverage (=REQ-TILEOP-1..8=)
+
+- =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: 5-backend
+  lowering, =Record= contracts, 4-gate AI op synthesis & CAS, CPU<->GPU =Std.Ops=
+  transform parity, =R1= closed-set masking, and Test Case 9 covering 3-tier
+  =Profiles.platforms= loading, C3-MRO multi-mixin stacking, and fail-closed
+  rejection of oversized AI ops, malformed =ModelGraphContract= overlays, and raw
+  unsafe mixins.
+- =t/yanxu/Profiles/platforms/platforms-test.ss=: Sealed =Profiles.platforms=
+  scope & kernel profile parity.
+- =dev/check-actuator-boundary.ss=: Positive C-actuator allowlist & zero raw vendor
+  tokens in portable IR.

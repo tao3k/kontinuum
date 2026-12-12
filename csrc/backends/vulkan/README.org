@@ -1,0 +1,29 @@
+#+TITLE: Vulkan Compute / SPIR-V Blind GPU Actuator Slot (Placeholder)
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:nil num:nil
+
+* Purpose
+
+This directory reserves Kontinuum's future portable Vulkan Compute / SPIR-V
+blind hardware actuator slot (ADR-0204). Legacy scaffold C files were excised in
+Wave-13 so that future Vulkan support lands strictly as a thin, model-blind
+256-byte dispatch-tape driver consuming Scheme-emitted SPIR-V compute pipelines.
+
+* Contract & Wiring
+
+- *Blind Device & Tape ABI*: `csrc/include/kont_gpu_device.h` and
+  `csrc/include/kont_gpu_dispatch.h` (`sizeof(kont_gpu_dispatch_t) == 256`).
+- *Scheme Hardware Profile*: `VulkanComputeProfile.` in
+  `runtime/decode/platform-profile.ss` (`runtime/decode/platforms/vulkan-compute.json`).
+- *Scheme Portable Tile Lowering*: `VulkanTileLowering.` in
+  `kernel/tile-pipeline/portable-tile-lowering.ss`.
+- *Scheme POO/MOP Engine Prototype*: `VulkanExecutionEngineProto.` in
+  `runtime/inference-engine/execution-engine.ss`.
+
+* Boundary Rules
+
+- Positive-Allowlist Boundary v6 permits strictly this `README.org` placeholder
+  (`0` `.c`/`.h`/`.cu`/`.cuh` files) until a blind Vulkan/SPIR-V tape driver is
+  admitted by a dedicated ADR.
+- Control-plane policy, BPE tokenization, WBT/KDT resolution, and scheduler logic
+  remain 100% in Gerbil Scheme.

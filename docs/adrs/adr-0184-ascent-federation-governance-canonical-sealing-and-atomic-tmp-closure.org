@@ -1,0 +1,49 @@
+#+title: ADR-0184: Ascent Disaggregated Federation Governance Oracle, Canonical PEFT/Checkpoint Whole-Document Sealing, Complete Atomic Static-Tmp Closure & Pure-Scheme Emmu-KV Hardening
+#+date: 2026-12-08
+#+status: Accepted
+#+requirements: REQ-JPROTO-111, REQ-JPROTO-112, REQ-JPROTO-113, REQ-JPROTO-114, REQ-JPROTO-115
+
+* Context
+
+Following ADR-0182 (which wired the 7th live `:gerbil-ascent` Stratified Semi-Naive Datalog engine into cluster traffic governance, closed whole-document canonical cartridge sealing, and eliminated all direct persistent file overwrites), an audit of the newly merged disaggregated evolution controllers (RT-6 `failover-migration.ss`, RT-7 `capacity-rebalance.ss`, RT-8 `prefix-directory.ss`, RT-9 `speculative-mesh.ss`), sealed hibernation manifests, remaining `.tmp` persistence paths, and pure-Scheme `runtime/emmu-kv/` numeric primitives uncovered four structural gaps:
+
+1. **Imperative Peer-Eligibility & UCAN Quota Duplication Across Disaggregated Evolution Controllers**: All four RT-6/RT-7/RT-8/RT-9 controllers (`failover-migration.ss`, `capacity-rebalance.ss`, `prefix-directory.ss`, `speculative-mesh.ss`) duplicated imperative conditionals for fencing, UCAN DID revocation, GossipSub quarantine, tenant isolation, bridge membership, and `defederated-sovereign` fallback, while `capacity-admit-tenant-stream!` and `%select-hotspot-replica-peer` / `speculative-mesh-select-pair` held mutexes without `try/finally` exception safety.
+2. **Whole-Document Sealing & Schema Gaps on PEFT Manifests and Durable Checkpoints**:
+   - `verify-peft-bundle-manifest` and `load-and-verify-sealed-peft-manifest` (`runtime/residency/peft-adapter-bundle.ss`) ignored injected unknown top-level or per-delta JSON keys and accepted non-canonical disk byte mutations outside hashed payload fields, while `save-sealed-peft-manifest!` wrote non-deterministic hash-table JSON ordering.
+   - `dsc-parse-checkpoint-json` (`runtime/emmu/durable-checkpoint-codec.ss`) lacked an exact top-level key allowlist and upper `u64`/`u32` range bounds.
+3. **Remaining Static `.tmp` Writers & Pre-Delete Crash Gap**: Seven persistence sites still used thread-racy static `.tmp` (or PID-only `.tmp.<pid>`) filenames without `force-output` or `finally` orphan cleanup (`durable-checkpoint-codec.ss`, `graceful-drain-checkpoint.ss`, `regime-champion-memory.ss`, `latent-thought-graft-bridge.ss`, `session-timeline.ss`, `checkpoint.ss`, `idwr-markov-moe-mesh.ss`). In particular, `dsc-write-atomic-string!` called `(delete-file dst)` before `(rename-file tmp dst)`, creating a crash window where the live durable checkpoint disappears completely. Additionally, `markov-predictor-load-journal!` lacked exception trapping and integer-seal validation on corrupt disk files.
+4. **Total-Function Numeric Gaps in Pure-Scheme `runtime/emmu-kv/`**: `dtype-cluster-sampler.ss` and `superwave-pure-ops.ss` allowed non-exact/NaN/Inf/negative inputs to crash bitwise/quotient operations or yield negative headroom / `+nan.0` shadow prices (`(fl* 0.0 +inf.0)`), lacked fixnum wraparound guards before `(fx* n-reqs seq-len)` in `emmu-merkle-compact-sw-pure!`, and omitted exact `u32` checks on `domain-tag` before `u8vector-u32-set!`.
+
+* Decision
+
+We resolve all four gaps strictly in pure Gerbil Scheme (`C=0`, `README=0`, `rt_srv=0`, `BUILD_SS_LOC=56`, all modified modules `< 800L`):
+
+** REQ-JPROTO-111: 8th Live Pure-Runtime `:gerbil-ascent` Federation Governance Oracle (`runtime/evolution/ascent-evolution-federation-oracle.ss`)
+- Introduce a compiled, mutex-cached, strictly stratified `:gerbil-ascent/program/api` Datalog engine in `runtime/evolution/ascent-evolution-federation-oracle.ss` with ZERO `:tao3k/kontinuum/server/` imports (`rt_srv == 0`) and ZERO C/FFI imports:
+  - `ascent-verify-federation-peer-eligibility`: 4-stratum Semi-Naive Datalog fixpoint deriving `hard_blocked`, `foreign_peer`, `cross_tenant_blocked`, `defederated_blocked`, `unbridged_blocked`, `any_blocked`, and `eligible_peer` via stratified negation, guaranteeing zero fenced, revoked, quarantined, excluded, role-mismatched, over-limit, cross-tenant, unbridged, or defederated-foreign peers ever pass eligibility.
+  - `ascent-verify-tenant-quota-admission`: stratified priority-ordered UCAN tenant admission kernel (`tenant-not-registered` > `tenant-ucan-revoked` > `tenant-ucan-subject-mismatch` > `tenant-subcluster-scope-blocked` > `tenant-quota-backpressure` > `admitted`).
+- Wire the oracle into all four disaggregated evolution controllers (`failover-migration.ss`, `capacity-rebalance.ss`, `prefix-directory.ss`, `speculative-mesh.ss`) with `try/finally` lock safety.
+
+** REQ-JPROTO-112: Whole-Document Canonical PEFT Sealing & Durable Checkpoint Schema Hardening
+- Add deterministic sorted-key canonical JSON emission (`%peft-canonical-manifest-json`), exact 8-key top-level and 10-key per-delta allowlists, and exact raw-byte disk parity `(string=? raw (%peft-canonical-manifest-json m))` to `runtime/residency/peft-adapter-bundle.ss`, sealing 100% of every byte offset `0..N-1` on disk.
+- Add exact 28-key top-level allowlist (`%dsc-json-keys`) and exact `u64`/`u32` upper bounds to `dsc-parse-checkpoint-json` (`runtime/emmu/durable-checkpoint-codec.ss`).
+
+** REQ-JPROTO-113: Complete Repo-Wide Closure of Static `.tmp` Writers (`STATIC_TMP_WRITERS == 0`)
+- Upgrade all seven remaining static/PID-only `.tmp` writers (`durable-checkpoint-codec.ss`, `graceful-drain-checkpoint.ss`, `regime-champion-memory.ss`, `latent-thought-graft-bridge.ss`, `session-timeline.ss`, `checkpoint.ss`, `idwr-markov-moe-mesh.ss`) to PID + mutex-atomic monotonic sequence temp files, `(force-output p)`, direct POSIX `(rename-file tmp dst)` with ZERO pre-delete crash gap, and `try/finally` orphan `.tmp` cleanup.
+- Harden `markov-predictor-load-journal!` (`server/actor-protocol/idwr-markov-moe-mesh.ss`) to fail closed (`(values #f 'malformed)`) on truncated/corrupt S-expressions and non-integer seals.
+
+** REQ-JPROTO-114: Total-Function Numeric Hardening in `runtime/emmu-kv/`
+- Guard `runtime/emmu-kv/dtype-cluster-sampler.ss` and `runtime/emmu-kv/superwave-pure-ops.ss` with exact non-negative `u64`/`u32` and finite-flonum checks, preventing negative headroom, `+nan.0`/`+inf.0` shadow prices, fixnum multiplication wraparound, and out-of-range `domain-tag` crashes.
+
+** REQ-JPROTO-115: Formal Verification Trinity & Live Red-Team Suite
+- Model and verify all invariants across:
+  - SysML v2: `dev/sysml/compiler/structural-context/ascent-federation-governance-canonical-sealing-and-atomic-tmp-closure.sysml`
+  - Quint (`50,000 x 60`, `--backend=rust`, `invAll`): `dev/proofs/quint/ascent-federation-governance-canonical-sealing-and-atomic-tmp-closure/ascent_federation_governance_canonical_sealing_and_atomic_tmp_closure.qnt`
+  - Lean 4 (`30` public theorems, `0` private, `0` axioms/sorries, `0` theorem-name digits -> `1,323` cumulative authored public Lean 4 theorems): `dev/proofs/lean/AscentFederationGovernanceCanonicalSealingAndAtomicTmpClosureSafety.lean`
+  - Live `--no-cache` integration & red-team suite (including exhaustive every-byte `0..N-1` tamper sweep on sealed PEFT manifests): `t/integration/server/ascent-federation-governance-canonical-sealing-and-atomic-tmp-closure-test.ss`.
+
+* Consequences
+
+- Disaggregated failover, capacity rebalancing, prefix-directory replica pre-staging, and speculative draft/verify pairing share one formally verified, pure-runtime `:gerbil-ascent` Stratified Semi-Naive Datalog decision oracle (`rt_srv == 0`, `C == 0`).
+- Zero static `.tmp` writers and zero pre-delete rename gaps remain anywhere across `compiler/`, `profiles/`, `runtime/`, and `server/`.
+- Sealed PEFT hibernation manifests join timelines (ADR-0181) and GDN cartridges (ADR-0182) with 100% whole-document canonical raw-byte tamper detection.

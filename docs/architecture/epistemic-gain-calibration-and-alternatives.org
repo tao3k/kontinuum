@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architecture Audit: Formal Gain Calibration, Negative-ROI Counterexamples & Superior Alternatives
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+OPTIONS: toc:2
+
+* Architecture Audit: Formal Gain Calibration, Negative-ROI Counterexamples & Superior Alternatives :architecture:audit:sdd:
+:PROPERTIES:
+:ID: kont-arch-epistemic-gain-calibration
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: audit
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicGainCalibration
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicGainCalibrationAndRegimeOptimality.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_regime_calibration_and_bandit_spec.qnt
+:END:
+
+** 1. Scientific Method: Prove Where Every Mechanism Loses Before Building It
+
+Safety proofs alone do not guarantee net engineering gain. Every proposed post-bandwidth mechanism has an *exact negative-ROI regime* where naive deployment performs *strictly worse* than direct execution. This audit formally proves the exact break-even threshold and counterexample for each naive scheme, then calibrates five strictly stronger alternatives.
+
+** 2. Falsification & Calibration Ledger (Naive Scheme vs. Proven Calibrated Alternative)
+
+| Naive Scheme | Proven Negative-ROI Regime / Counterexample | Calibrated / Superior Alternative | Formal Proof |
+|---|---|---|---|
+| *P1: Eager Guarded-JIT* | Synthesizing general guards costs $c_{\text{compile}} \approx 2\text{-}4 \times c_{\text{direct}}$; at $k=3, d=1, c_{\text{compile}}=200, c_{\text{direct}}=100, c_{\text{sym}}=10$, JIT costs `330 > 300` (strict loss!) | *V8-Style Tiered Hotness-Gated JIT + Deopt Circuit-Breaker*: never compile below $k_{\min} = 3$; trip breaker and disable rule if live deopt ratio exceeds `35%` | Lean Thm 1 & Thm 2 + Quint `oneOffTasksNeverPayJitCompileTaxTest`, `highDeoptStormTripsJitCircuitBreakerTest` |
+| *P2: Unbounded Shadow Decision Panel* | Dependent bifurcations of depth $D \ge 4$ with branching $b=2$ explode exponentially ($2^D > 3D$), wasting CPU L2/RAM on dead worlds; waiting for siblings hurts TTFT | *Independence-Graph Bounded Frontier*: fold `(q1, q2)` iff `writeSet` / `readSet` disjoint; cap dependent depth at $D \le 1$; flush immediately on empty runnable frontier | Lean Thm 4 + Quint `dependentBifurcationCappedAtDepthOneTest` |
+| *P3: General `12 MiB` SLC Mini-LLM* | ADR-0183 measured `0/72` alignment even on a `1.1 GiB` 1-bit `4B` drafter on novel prose; whenever $p_{\text{hit}} \le (c_{\text{slc}} + c_{\text{ver}}) / c_{\text{L3}}$ (e.g. `10% <= 20%` -> `1100 > 1000`), SLC causes a pure *Double-Tax* | *AST/DFA Bidirectional Type Narrowing + Narrow Closed-Set Ranker + Online Break-Even Bypass*: collapse `248,320` vocab to `2-16` type-legal choices first; auto-bypass SLC whenever `hits * cL3 <= tries * cSlcVer` | Lean Thm 3 & Thm 5 + Quint `unalignedColdProseTriggersSlcBypassTest` |
+| *P4: Whole-File Proof-Carrying Morphisms* | Hashing an entire file/repo flips `causalConeDirty = true` on any unrelated comment or distant function edit -> hit rate collapses to `~0%` | *Minimal Symbol-Footprint Morphisms*: hash only the minimal AST `readSet` symbols the proof depended on; any edit with `writeSet ∩ readSet = ∅` keeps the morphism valid & reusable | Lean Thm 6 + Quint `disjointEditPreservesSymbolFootprintMorphismTest`, `overlappingEditInvalidatesMorphismFailClosedTest` |
+| *P5: "Slice As Small As Possible" VSync* | Fixed GPU submission/barrier overhead $t_{\text{ovh}} \approx 80\ \mu\text{s}$; slicing to `200 us` wastes `40%` GPU time in dispatch overhead, while `2000 us` breaches VSync margin | *Two-Sided Pareto Micro-Quantum Window (`[800 us, 1500 us]`)*: simultaneously guarantees dispatch overhead `<= 10%` (`100 * 80 <= 10 * 800`) AND `2 * 1500 + 5333 <= 8333 us` 120Hz VSync margin | Lean Thm 7 (`microquantum_two_sided_pareto_window`) |
+
+** 3. Exact Mathematical Gain Conditions (Quick Retrieval)
+
+1. *Tiered Guarded-JIT Gain*:
+   $$\text{Positive ROI} \iff k \ge k_{\min} \ \land\ c_{\text{compile}} + k \cdot c_{\text{sym}} < (k - d) \cdot c_{\text{direct}}$$
+2. *Closed-Set SLC Cascade Gain*:
+   $$\text{Positive ROI} \iff \text{hits} \cdot c_{\text{L3}} > \text{tries} \cdot (c_{\text{slc}} + c_{\text{ver}})$$
+3. *Two-Sided VSync Micro-Quantum Admissibility*:
+   $$\frac{100 \cdot t_{\text{ovh}}}{\text{maxOvhPct}} \le T_{\text{slice}} \le \frac{T_{\text{VSync}} - T_{\text{margin}}}{\text{MaxInFlight}} \implies 800\ \mu\text{s} \le T_{\text{slice}} \le 1500\ \mu\text{s}$$
+4. *Adaptive Regime Non-Regression Guarantee (Lean Thm 8)*: Selecting `min(directCost, altCost)` via online break-even gates guarantees `cost <= baseline` in *every* regime (zero catastrophic negative-ROI regressions).
+
+** 4. Evidence-Ranked Engineering Priority (Highest Verified Gain First)
+
+Ranked strictly by *certainty of positive ROI* and *implementation leverage* (NOT hype):
+1. *Rank 1 (Guaranteed Immediate ROI, Zero Distillation Risk)*: **AST/DFA Bidirectional Choice Narrowing (`|C| = 1` zero-DRAM closure) + Disjoint-Footprint `Structural Decision Panel` (`D <= 1`) + Minimal Symbol-Footprint Proof-Carrying Morphisms** — 100% deterministic, zero neural alignment uncertainty, directly elevates `NSR` and `VCV`.
+2. *Rank 2 (Guaranteed Immediate Host Smoothness, Bounded `<= 10%` Tax)*: **Two-Sided `[800 us, 1500 us]` Micro-Quantum Window + `MaxInFlight <= 2` + Streaming `No-Allocate` SLC Bypass + `> 15%` Jitter Auto-Yield** — eliminates 120Hz UI stutter on rare `L3-ECM` misses with mathematically capped overhead.
+3. *Rank 3 (High ROI on Repetitive Multi-File Agent Workloads)*: **V8-Style Tiered Hotness-Gated Guarded-JIT (`k >= 3`) + SRFI-226 `DeoptTrap` + `35%` Deopt Circuit-Breaker** — unlocks steep `EAS` amortization without burning compile tax on one-off tasks.
+4. *Rank 4 (Conditional ROI — Strictly Behind Online Break-Even Bypass Gate)*: **Closed-Set SLC Ranker (`2-16` legal candidates) & Top-Stratum =Runtime.residency.synaptic-adapter=** — valuable ONLY where target-aligned `p_hit > (c_slc + c_ver)/c_L3` is empirically proven; never deployed as an unaligned free-form `12 MiB` generator.
+
+** 5. Formal Verification Anchors
+
+- *Lean 4 Quantitative Gain & Counterexample Proofs (8 theorems)*: [[file:../../dev/proofs/lean/EpistemicGainCalibrationAndRegimeOptimality.lean::namespace Kontinuum.EpistemicGainCalibrationAndRegimeOptimality][EpistemicGainCalibrationAndRegimeOptimality.lean]]
+- *Quint Regime-Drift & Circuit-Breaker Traces (6 tests)*: [[file:../../dev/proofs/quint/epistemic_regime_calibration_and_bandit_spec.qnt::module epistemic_regime_calibration_and_bandit_spec][epistemic_regime_calibration_and_bandit_spec.qnt]]
+- *SysML v2 Calibration Contract*: [[file:../../dev/sysml/compiler/structural-context/epistemic-gain-calibration.sysml::package KontinuumEpistemicGainCalibration][KontinuumEpistemicGainCalibration]] (`Audit() = true`)
+- *Parent Paradigm Design Spec*: [[file:../designs/post-bandwidth-epistemic-convergence-architecture.org][post-bandwidth-epistemic-convergence-architecture.org]]
+- *Empirical Alignment Falsification Baseline*: [[file:../adrs/adr-0183-zero-shift-hoisted-tiles-coalesced-narrow-mma-and-adaptive-bitplane-pruning.org][ADR-0183]]

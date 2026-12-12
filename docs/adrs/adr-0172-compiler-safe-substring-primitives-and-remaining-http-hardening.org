@@ -1,0 +1,88 @@
+#+TITLE: ADR-0172: Compiler-Safe Zero-Alloc Substring Primitives, Tool-Call Miscompilation Fix & Remaining HTTP/Timeline Fail-Closed Hardening
+#+DATE: 2026-12-08
+#+STATUS: Accepted
+#+REQUIREMENTS: REQ-JPROTO-76, REQ-JPROTO-77, REQ-JPROTO-78, REQ-JPROTO-79, REQ-JPROTO-80
+
+* Context & Problem Statement
+
+Following ~ADR-0170~ (which hardened 10 ~server/delta-strata/~ HTTP dispatchers and
+replaced permissive ~%json-float~ on ~/v1/chat/completions~), a full-repository audit
+across ~compiler/~, ~profiles/~, ~runtime/~, and ~server/~ uncovered three classes of
+live defects:
+
+1. *Live ~optimize: #t~ Miscompilation in ~compiler/contract-decoder/tool-call-compiler.ss~* (~REQ-JPROTO-76~):
+   Upstream Gerbil's ~gerbil/builtin.ssxi.ss:1465-1469~ erroneously declares the
+   return type of ~string-contains~ (for all 2..6 arities) as ~boolean::t~ even though
+   the runtime procedure returns a fixnum match index or ~#f~. Under ~optimize: #t~,
+   Gerbil's type-directed dead-code eliminator proves that ~(fixnum? pos)~ in
+   ~tool-call-compiler.ss:180-181~ (~(let ((pos (string-contains hay needle from))) (and (fixnum? pos) pos))~)
+   is statically unreachable and emits ~(let ((pos (string-contains ...))) '#f)~.
+   Consequently, live ~extract-openai-tool-calls~ silently returned ~#f~ on every
+   ~<tool_call>...</tool_call>~ output! In total, 10 production files across ~compiler/~
+   and ~server/~ still invoked bare ~(string-contains ...)~.
+
+2. *Tenant-Filter Bypass & Type-Confusion Crash on Remaining ~server/delta-strata/~ Proof Routes* (~REQ-JPROTO-79~):
+   - ~server/delta-strata/proof-audit.ss~ (~POST /v1/timelines/dirty-cone~) and
+     ~server/delta-strata/incremental-witness.ss~ (~POST /v1/timelines/diff-snapshots~)
+     forwarded raw ~(hash-get j "domain_tag")~ directly into core functions whose guard
+     ~(and dtag (not (and (integer? dtag) (> dtag 0))))~ treated JSON ~"domain_tag": false~
+     as ~#f~ (silently widening tenant-scoped audits to ~"all"~ tenants!) and accepted
+     inexact flonums like ~101.0~.
+   - In ~incremental-witness.ss~, passing a non-string ~"left_path": 123~ bypassed
+     ~(string? src)~ and ~(not src)~, falling into the live-timeline object branch and
+     crashing instead of returning HTTP ~400~.
+
+3. *Unanchored Routing, Unanchored ~session_id=~ Query Scanning & Permissive JSON Fallbacks in ~server/delimited-control/http-*.ss~* (~REQ-JPROTO-77~, ~REQ-JPROTO-78~, ~REQ-JPROTO-80~):
+   - ~server/delimited-control/http-sse.ss~ dispatched all 25 HTTP endpoints via
+     unanchored ~(http-str-contains? rl "GET /...")~ / ~(http-str-contains? rl "POST /...")~,
+     allowing query-string smuggling (e.g. ~GET /evil?q=GET /health~) and path-suffix
+     hijacking (e.g. ~POST /v1/chat/completions-evil~).
+   - ~http-session-routes.ss~ (~GET /v1/sessions/tree~) and ~http-proof-routes.ss~
+     (~GET /v1/sessions/audit~) scanned ~req-line~ for bare ~"session_id="~ without
+     anchoring to ~?~ or ~&~, allowing ~?not_session_id=evil~ to hijack ~session_id~.
+   - ~http-parse-json~ in ~http-agent-routes.ss~ swallowed malformed non-empty JSON
+     bodies (~"{bad"~) and non-object JSON (~"[]"~) into an empty hash table, while
+     handlers used permissive ~http-json-int~, ~http-json-string~, and
+     ~(not (eq? (hash-get req "require_verified_tail") #f))~ / ~(eq? ... #t)~ after
+     locking the big-MoE admission mutex.
+
+* Decision
+
+1. *Canonical Pure-Leaf Substring & Anchored HTTP Primitives (~server/http-plane/route-contract.ss~)*:
+   - Export ~rc-string-contains-at~ (exact fixnum index or ~#f~), ~rc-string-contains?~
+     (strict boolean), ~rc-query-string~ (URI-bounded, ~?~/~&~-anchored query string
+     extractor), and ~rc-http-request-line-match?~ (zero-alloc anchored ~METHOD SP EXACT_PATH~
+     matcher terminated strictly by ~?~, ~SP~, or end-of-string).
+   - Keep ~route-contract.ss~ a pure leaf importing only ~:tao3k/kontinuum/compiler/program-ir/core~
+     (zero circular imports).
+
+2. *100% Repo-Wide Purge of Bare ~(string-contains ...)~ in ~compiler/~ and ~server/~*:
+   - Fix ~compiler/contract-decoder/tool-call-compiler.ss~ (~%find-substr~) and
+     ~compiler/contract-decoder/plan-validator.ss~ (~%pv-str-contains?~) with pure
+     zero-alloc ~char=?~ loops (no dependency on ~server/~).
+   - Migrate all 8 remaining ~server/~ modules (~idwr-formal-oracles.ss~, ~idwr-mesh-actor.ss~,
+     ~idwr-triplane-tx.ss~, ~dag-auto-merge.ss~, ~workflow-engine.ss~, ~mesh-predictive-stress.ss~,
+     ~mesh-wormhole-attractor.ss~, ~sidecar-capabilities.ss~) onto ~rc-string-contains?~.
+
+3. *Fail-Closed Tenant & Parameter Validation on Remaining ~server/delta-strata/~ Proof Routes*:
+   - Harden ~proof-audit.ss~ (~compute-policy-swap-dirty-cone~ & ~dispatch-policy-proof-audit-route~)
+     and ~incremental-witness.ss~ (~diff-policy-timeline-snapshots~ & ~dispatch-policy-incremental-proof-route~)
+     via ~rc-opt-exact-int~ (~[1, +rc-max-u32+]~) and ~rc-opt-string~, closing ~domain_tag: false~
+     widening, ~101.0~ flonums, and non-string path crashes with fail-closed HTTP ~400~.
+
+4. *Complete Anchored Dispatch & Pre-Admission Strict JSON Hardening on ~server/delimited-control/http-*.ss~*:
+   - Introduce ~http-parse-json-strict~ (empty/whitespace body -> empty hash; valid JSON
+     object -> hash; malformed or non-object non-empty body -> ~#f~) and wire all handlers
+     in ~http-agent-routes.ss~, ~http-session-routes.ss~, ~http-proof-routes.ss~, and
+     ~http-sse.ss~ to validate body + all typed integer, string, strict boolean, finite float,
+     ~tasks~, ~seed_keys~, and ~messages~ fields *before* entering ~with-admission!~.
+   - Anchor all 25 routes in ~http-sse.ss~ via ~rc-http-request-line-match?~ and anchor
+     ~session_id~ query extraction in ~http-session-routes.ss~ and ~http-proof-routes.ss~
+     via ~rc-query-string~.
+
+* Verification & Formal Proof Trinity
+
+- *SysML v2*: ~dev/sysml/compiler/structural-context/compiler-safe-substring-primitives-and-remaining-http-hardening.sysml~ (~KontinuumCompilerSafeSubstringPrimitivesAndRemainingHttpHardening::Audit() = true~).
+- *Quint*: ~dev/proofs/quint/compiler-safe-substring-primitives-and-remaining-http-hardening/compiler_safe_substring_primitives_and_remaining_http_hardening.qnt~ (50,000 traces x 60 steps, 0 violations).
+- *Lean 4*: ~dev/proofs/lean/CompilerSafeSubstringPrimitivesAndRemainingHttpHardeningSafety.lean~ (30 public theorems, 0 private, ~-DwarningAsError=true~, bringing cumulative public Lean 4 theorems to 1,113).
+- *Live Integration & Red-Team Suite*: ~t/integration/server/compiler-safe-substring-primitives-and-remaining-http-hardening-test.ss~ executed via ~gerbil test --no-cache~ alongside existing contract-decoder, delta-strata proof-audit, incremental-witness, and security suites.

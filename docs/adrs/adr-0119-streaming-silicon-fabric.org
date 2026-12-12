@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0119 — Live Streaming Pressure-Resumable Byte-Governed Dual-Substrate Silicon Fabric (Runtime.emmu +streaming-silicon-fabric)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR 0119 — Live Streaming Pressure-Resumable Byte-Governed Dual-Substrate Silicon Fabric (Runtime.emmu +streaming-silicon-fabric) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0119
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0118][ADR 0118 — Pressure-Resumable Resident Dual-Substrate Silicon Bank (Runtime.emmu +resumable-silicon-bank)]]
+:SYSML_PACKAGE: KontinuumEmmuStreamingSiliconFabricProtocols
+:END:
+
+** Context
+
+With =ADR-0118= (=5238d4ad=), =DualSiliconBank= pooled both live Metal 3 MoE Ring handles and
+ARM64 =I8MM Q6_K= Sparse LM-Head handles with zero-pin =WATCH-ONLY= UMA pressure auto-park and
+cross-thread resume, delivering an =8.97x= wall-time speedup and =48.09x= effective speedup over
+cold open+exec+close. Concurrently, =ADR-0127= and =ADR-0128= (=a43ca8b3=) introduced a hardened
+live loopback TCP/HTTP1.1 + JSON-string-aware SSE listener (=unified-http-listener.ss=) and
+live Mach UMA byte-budget governance for the single-substrate head bank. Three whole-layer
+serving gaps remained:
+1. =ADR-0118= exposed non-streaming JSON endpoints only; clients could not receive incremental
+   SSE token chunks over a live HTTP/1.1 TCP socket with commit-barrier =Last-Event-ID= /
+   =resume_cursor= continuity when UMA pressure or Causal Firewall quarantine intervened
+   mid-stream.
+2. =DualSiliconBank= bounded residency by slot count (=max_slots <= 64=) rather than joint
+   dual-substrate byte footprint (=Q6_K= head weights + mutable scratch + =Q4_K= MoE ring weights)
+   clamped against live Mach VM UMA headroom.
+3. No formal proof jointly guaranteed zero-duplicate / zero-gap SSE cursor partitioning across
+   arbitrary mid-stream UMA pressure parks, idle-only byte eviction, and mid-park Causal
+   Firewall quarantine downgrades (=event: quarantine-rollback=).
+
+** Decision
+
+1. *Single-Source Pure-C11 Streaming Silicon Fabric Contract (=policy_bits == 0=)*:
+   - [[file:../../csrc/include/kont_emmu_streaming_silicon_fabric.h][kont_emmu_streaming_silicon_fabric.h]]
+     composes =kont_emmu_resumable_silicon_bank.h= with exact dual-substrate byte estimation
+     (=kont_ssf_estimate_dual_slot_bytes=), live Mach UMA headroom byte-budget clamping
+     (=kont_ssf_effective_byte_budget=), idle-only byte eviction conservation
+     (=kont_ssf_plan_byte_eviction=), commit-barrier monotonic cursor validation
+     (=kont_ssf_validate_cursor=), and unified start/resume segment planners
+     (=kont_ssf_plan_stream_start=, =kont_ssf_plan_stream_resume=).
+   - [[file:../../csrc/core/substrate_streaming_silicon_fabric.c][substrate_streaming_silicon_fabric.c]]
+     binds live Mach VM UMA probes (=kont_substrate_probe_uma_headroom=) directly into
+     =kont_substrate_ssf_caps= (=31=), =kont_substrate_ssf_estimate_slot_bytes=,
+     =kont_substrate_ssf_plan_start=, and =kont_substrate_ssf_plan_resume= with zero new
+     =.m= files or Metal shader edits.
+2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +streaming-silicon-fabric=) with Explicit Sealed POO Types*:
+   - Dedicated Lever-E FFI [[file:../../csrc/ffi-streaming-silicon-fabric.ss][ffi-streaming-silicon-fabric.ss]]
+     registered in =dev/build-fanout-serve.ss=; hexagonal runtime module
+     [[file:../../runtime/emmu/streaming-silicon-fabric.ss][streaming-silicon-fabric.ss]]
+     mounted under
+     [[file:../../runtime/emmu/features/streaming-silicon-fabric/types.ss][types.ss]],
+     [[file:../../runtime/emmu/features/streaming-silicon-fabric/objects.ss][objects.ss]], and
+     [[file:../../runtime/emmu/features/streaming-silicon-fabric/interface.ss][interface.ss]]
+     with strictly explicit sealed POO types (zero =Any=, explicit enums
+     =StreamSegmentActionType=, =StreamCursorStatusType=, =StreamEventKindType=), zero digits
+     in namespaces/filenames, and zero sibling static imports.
+3. *Plane-3 Live Loopback TCP/HTTP1.1 + Strict SSE Modular IoC Adapter*:
+   - [[file:../../server/http-plane/emmu-streaming-silicon-serving.ss][emmu-streaming-silicon-serving.ss]]
+     (registered in =server/http-plane/build.ss=, wired into
+     [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]]
+     and Island-2 of [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]])
+     exposes 4 routes over the live loopback TCP/HTTP1.1 + strict JSON-string-aware SSE
+     listener ([[file:../../server/delta-strata/unified-http-listener.ss][unified-http-listener.ss]]):
+     - =POST /v1/emmu/sessions/resumable-wave/stream= (=200 text/event-stream=: =token-chunk=,
+       =pressure-parked=, =quarantine-rollback=, =wave-complete=, =[DONE]=)
+     - =POST /v1/emmu/sessions/resumable-wave/resume/stream= (=200 text/event-stream= on exact
+       cursor; fail-closed =403= tenant seal, =404= missing, =409= replay/ahead cursor or active
+       double-resume, =410 Gone= TTL expired)
+     - =POST /v1/emmu/sessions/streaming-fabric/reap=
+     - =GET  /v1/emmu/sessions/streaming-fabric/telemetry=
+
+** Formal Verification & Real Silicon Evidence
+
+- *Lean 4 (=0 sorry=, =-DwarningAsError=true=)*:
+  [[file:../../dev/proofs/lean/EmmuStreamingSiliconFabricSafety.lean][EmmuStreamingSiliconFabricSafety.lean]]
+  proves 14 standalone zero-import theorems covering UMA byte-budget fail-closed bounds,
+  idle-only byte eviction conservation, replay/ahead cursor blocking, contiguous disjoint
+  chunk partitioning, cross-tenant rejection, TTL expiry, mid-park Causal Firewall quarantine
+  rollback, and zero-pin pressure park with zero cursor drift.
+- *CBMC (Native C11 =proc_pidinfo= x FunFlow OOM Guard)*:
+  [[file:../../dev/proofs/cbmc/emmu-streaming-silicon-fabric/harness.c][harness.c]]
+  verifies baseline + 10/10 Red-Team mutants killed under =cbmc_cap=2, rss_cap=1536MB=.
+- *SysML v2 Strict #39*:
+  [[file:../../dev/sysml/compiler/structural-context/emmu-streaming-silicon-fabric-protocols.sysml][emmu-streaming-silicon-fabric-protocols.sysml]]
+  proves =KontinuumEmmuStreamingSiliconFabricProtocols::Audit() = true= (=REQ-SSF-01..06=,
+  12 witnesses).
+- *Live Apple M2 Pro Silicon Proof*:
+  [[file:../../t/integration/server/emmu-streaming-silicon-fabric-test.ss][emmu-streaming-silicon-fabric-test.ss]]
+  and [[file:../../benchmarks/emmu-streaming-silicon-fabric-bench.ss][emmu-streaming-silicon-fabric-bench.ss]]
+  verify live loopback TCP/HTTP1.1 + strict SSE streaming over resident Metal 3 MoE Ring +
+  ARM64 =I8MM Q6_K= Sparse LM-Head, 8-thread Actor-Fanout contention, mid-stream UMA park/resume,
+  mid-park Causal Firewall downgrade, and exact handle conservation (=opened == closed=).
+
+** Consequences
+
+- Clients receive deterministic, cursor-monotonic, zero-duplicate SSE streams backed directly by
+  resident Metal 3 + ARM64 =I8MM= silicon handles without ever risking OOM under macOS UMA
+  pressure or silent acceleration bypass under Causal Firewall quarantine.
+- All files remain strictly under 800 lines with zero digits in new namespaces/filenames and
+  zero =Any= in POO type contracts.

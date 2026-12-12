@@ -1,0 +1,78 @@
+#+TITLE: Std-Wide Zero-Raw-Mutex Convergence, Lock-Free Overlap Channel/Completion & Atomic Protocol Bundle Snapshot
+#+AUTHOR: tao3k team
+#+OPTIONS: toc:2 num:nil
+
+* Identity & Scope
+
+- Namespace: Std.SyncChannelConvergence
+- Feature: StdSyncChannelConvergence
+- Formal Unbounded Proof (Lean 4 on =tao3k/lean-poo=): [[file:../../dev/proofs/lean/StdSyncChannelConvergenceSafety.lean][StdSyncChannelConvergenceSafety.lean]]
+- Formal Bounded Multi-Actor Interleaving Model (Quint): [[file:../../dev/proofs/quint/std_sync_channel_convergence_spec.qnt][std_sync_channel_convergence_spec.qnt]]
+- Structural Contract (SysML v2): [[file:../../dev/sysml/compiler/structural-context/std-sync-channel-convergence.sysml][std-sync-channel-convergence.sysml]] (=REQ-SSCC-1..6=)
+- Verification Harness: [[file:../../t/yanxu/Std/std-sync-channel-convergence-pbt-test.ss][std-sync-channel-convergence-pbt-test.ss]]
+
+* Problem Diagnosis
+
+After converging =engine/=, =profiles/=, and =runtime/= to strictly zero raw
+=mutex-lock!= / =mutex-unlock!= calls, nine files in =std/= still retained
+=43= raw mutex operations harboring real Actor-Fanout concurrency hazards:
+
+1. =std/algorithms/latent-micro-propagator.ss= (=15= raw mutex calls + =2=
+   manual condition variables):
+   - A raised exception or continuation escape inside =latent-propagator-propose=
+     terminated the persistent worker Actor without advancing =ov-done-seq= or
+     broadcasting =ov-done-cv=, permanently deadlocking =latent-propagator-join-overlap!=.
+   - Pipelined =latent-propagator-launch-overlap!= calls overwrote shared
+     =(ov-max-k, ov-temp, ov-seed, ov-result)= slots, risking parameter clobbering
+     and cross-handle result aliasing.
+   - All six critical sections lacked escape-safe unwind protection.
+2. =std/contracts/protocols.ss= (=6= raw mutex calls):
+   - =activate-contract-bundle-once!= unlocked =%bundle-registry-mu= via
+     continuation-unsafe =with-catch= (leaking the lock permanently on =call/cc=
+     escape inside =clos-compose-method-bundle=).
+   - =contract-bundle-activated?= acquired =%bundle-registry-mu= on every read.
+3. =std/algorithms/epistemic-tlb-slab.ss= (=6= raw mutex calls):
+   - Retained a dead legacy =%FallbackSeqCell= raw-mutex fallback instead of
+     importing native =:std/sync/atomic= unconditionally.
+4. =std/algorithms/epistemic-slab-packstore.ss= (=2=) and
+   =std/algorithms/content-packstore.ss= (=4=):
+   - Serialized temp-file nonce allocation behind raw =*slab-tmp-mtx*= and
+     =*tmp-mtx*= mutexes without unwind guards, and wrapped store locks in raw
+     =mutex-lock!= / =try finally=.
+5. =std/algorithms/epistemic-decision-packstore.ss= (=4=),
+   =std/algorithms/residency-vm.ss= (=2=),
+   =std/algorithms/epistemic-state-algebra.ss= (=2=), and
+   =std/algorithms/epistemic-fabric-governor.ss= (=2=):
+   - Hand-rolled raw =mutex-lock!= / =unwind-protect= / =try finally= wrappers
+     instead of using native =:std/sync/mutex-guard=.
+
+* Post-Bandwidth Native Scheme Convergence Design
+
+Every synchronized site across =std/= converges directly onto Gerbil-Actor's native
+=:std/sync/*= primitives with zero custom fan-out wrapper layer:
+
+| Module | Native Primitive Convergence | Hazard Eliminated |
+|---|---|---|
+| =std/algorithms/latent-micro-propagator.ss= | =:std/sync/channel= (FIFO Vyukov lock-free queue) + per-handle =:std/sync/completion= (4-state atomic one-shot) + =with-owned-mutex-wait= lifecycle guard | Worker fault/escape join deadlock, pipelined parameter clobbering & result aliasing, unguarded mutex blocks |
+| =std/contracts/protocols.ss= | Wait-free =:std/sync/atomic= =atomic-box= immutable snapshot (=acquire=/=release=) + =with-owned-mutex-wait= write serialization | Continuation-escape registry deadlock, contended read-path locking |
+| =std/algorithms/epistemic-tlb-slab.ss= | Unconditional =:std/sync/atomic= =atomic-fxbox= seqlock | Dead legacy =%FallbackSeqCell= raw-mutex fallback |
+| =std/algorithms/epistemic-slab-packstore.ss= | Wait-free =atomic-fxbox+/fetch!= (=acquire-release=) | Mutex-serialized temp-file nonce allocation |
+| =std/algorithms/content-packstore.ss= | Wait-free =atomic-fxbox+/fetch!= + =with-owned-mutex-wait= | Raw temp-nonce mutex & raw store lock macro |
+| =std/algorithms/epistemic-decision-packstore.ss= | =with-owned-mutex-wait= on directory registry & per-directory commit guard | Raw directory registry & commit mutexes |
+| =std/algorithms/residency-vm.ss= | =with-owned-mutex-wait= in =%with-vm-lock= | Raw =mutex-lock!= / =try finally= |
+| =std/algorithms/epistemic-state-algebra.ss= | =with-owned-mutex-wait= in =%with-esa-lock= | Raw =mutex-lock!= / =unwind-protect= |
+| =std/algorithms/epistemic-fabric-governor.ss= | =with-owned-mutex-wait= in =%with-efg-lock= | Raw =mutex-lock!= / =unwind-protect= |
+
+* Strict Formal Verification Separation
+
+- *Lean 4 on =tao3k/lean-poo= (Unbounded Universal Theorems)*:
+  - Four-tier C3 synchronization precedence (=wait-free-atomic < lock-free-channel-completion < owned-mutex-guard < base-std-sync=) and =SlotSpec= method composition.
+  - Typed =RecordDescription= frame preservation (=set_preserves_accepts=, =set_lookup_other=).
+  - Arbitrary-length hot-slot =Patch.frame= invariance and selective =Obligation.stable= preservation.
+  - Unbounded protocol-bundle snapshot monotonicity, fail-closed purity, universal =List.Nodup= at-most-once publication, and =ComponentPublication.installChecked= permanence.
+  - Unbounded FIFO overlap-channel drain conservation and global =Nat= non-aliasing bijection across arbitrary pipeline depths.
+  - Compositional foundational-stack zero-raw-mutex closure across arbitrary =engine ++ profiles ++ runtime ++ std= registries.
+- *Quint (Bounded Fine-Grained Multi-Actor Interleavings)*:
+  - Racing pipelined launchers + worker exception / =call/cc= escape completion wakeup + concurrent close-while-queued FIFO drain + per-handle join verification.
+  - Racing bundle activators with mid-composition escape/fault + concurrent wait-free ='acquire= snapshot reader + racing store-directory writers under escape-safe guards.
+  - Verified with four deterministic adversarial traces and =2,000 x 50= state-machine random simulation (=0= violations).

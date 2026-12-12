@@ -6,7 +6,8 @@
 ;;; `actor-call-async`, `completion-try-abandon!`, `with-actor-context`,
 ;;; `actor-nursery-cancel!`) stress scenario over C11 COW KV slabs.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import
+ :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
         "../../runtime/concurrency/objects.ss"
         "./types.ss")
 (export run-actor-nursery-cow-storm)
@@ -17,9 +18,9 @@
       (let ((s (vector-ref seqs i)))
         (when s
           (vector-set! seqs i #f)
-          (c-kont-seq-release-all s)))
+          (emmu-seq-release-all! s)))
       (rel (fx+ i 1))))
-  (c-kont-seq-release-all root))
+  (emmu-seq-release-all! root))
 
 (cond-expand
  (,(with-catch (lambda (_) #f)
@@ -42,8 +43,8 @@
   (def (run-actor-nursery-cow-storm (num-actors : :fixnum := 16)
                                     (rpc-count : :fixnum := 64))
     => actor-nursery-report
-    (let* ((arena (c-kont-arena-create (+ (* num-actors 2) 32) 4096))
-           (root (c-kont-seq-create arena 16))
+    (let* ((arena (emmu-arena-create (+ (* num-actors 2) 32) 4096))
+           (root (emmu-seq-create arena 16))
            (seqs (make-vector num-actors #f))
            (sync-ok (make-atomic-fxbox 0))
            (async-ok (make-atomic-fxbox 0))
@@ -51,10 +52,10 @@
            (ctx-ok (make-atomic-fxbox 1))
            (ready (make-atomic-fxbox 0))
            (captured-tg #f))
-      (c-kont-seq-append-new-block root)
+      (emmu-seq-append-new-block! root)
       (let init ((i 0))
         (when (fx< i num-actors)
-          (vector-set! seqs i (c-kont-seq-fork root))
+          (vector-set! seqs i (emmu-seq-fork root))
           (init (fx+ i 1))))
       (with-cleanup
        (lambda () (%release-cow-seqs! seqs root))
@@ -82,7 +83,7 @@
                        (let ((branch (vector-ref seqs i)) (aid i))
                          (nursery-spawn-actor/name an (list 'kont-cow-worker aid)
                            (lambda ()
-                             (c-kont-seq-append-new-block branch)
+                             (emmu-seq-append-new-block! branch)
                              (unless (equal? (actor-context-ref 'policy) "zero-leak")
                                (atomic-fxbox-set! ctx-ok 0 (memory-order release)))
                              (atomic-fxbox-fetch-add! ready 1 (memory-order release))
@@ -147,8 +148,8 @@
                           (filter (lambda (t) (not (thread-dead? t)))
                                   (thread-group->thread-list* captured-tg))
                           '()))
-             (live-after (c-kont-arena-live-blocks arena)))
-        (c-kont-arena-destroy arena)
+             (live-after (emmu-arena-live-blocks arena)))
+        (emmu-arena-destroy! arena)
         (make-actor-nursery-report
           num-actors
           (atomic-fxbox-ref sync-ok (memory-order acquire))
@@ -163,16 +164,16 @@
   (def (run-actor-nursery-cow-storm (num-actors : :fixnum := 16)
                                     (rpc-count : :fixnum := 64))
     => actor-nursery-report
-    (let* ((arena (c-kont-arena-create (+ (* num-actors 2) 32) 4096))
-           (root (c-kont-seq-create arena 16))
+    (let* ((arena (emmu-arena-create (+ (* num-actors 2) 32) 4096))
+           (root (emmu-seq-create arena 16))
            (seqs (make-vector num-actors #f))
            (sync-ok (make-fx-counter 0))
            (async-ok (make-fx-counter 0))
            (req-ch (make-msg-channel (max 64 (* rpc-count 2)))))
-      (c-kont-seq-append-new-block root)
+      (emmu-seq-append-new-block! root)
       (let init ((i 0))
         (when (fx< i num-actors)
-          (vector-set! seqs i (c-kont-seq-fork root))
+          (vector-set! seqs i (emmu-seq-fork root))
           (init (fx+ i 1))))
       (with-cleanup
        (lambda () (%release-cow-seqs! seqs root))
@@ -190,7 +191,7 @@
              (let spawn-w ((i 0))
                (when (fx< i num-actors)
                  (let ((branch (vector-ref seqs i)))
-                   (spawn-in-nursery n (lambda () (c-kont-seq-append-new-block branch))))
+                   (spawn-in-nursery n (lambda () (emmu-seq-append-new-block! branch))))
                  (spawn-w (fx+ i 1))))
              (let lp ((i 0))
                (when (fx< i rpc-count)
@@ -205,8 +206,8 @@
                  (lp (fx+ i 1))))
              (cancel-nursery! n)))))
       (msg-channel-close req-ch)
-      (let ((live-after (c-kont-arena-live-blocks arena)))
-        (c-kont-arena-destroy arena)
+      (let ((live-after (emmu-arena-live-blocks arena)))
+        (emmu-arena-destroy! arena)
         (make-actor-nursery-report
           num-actors
           (fx-counter-ref sync-ok)

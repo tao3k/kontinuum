@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU Tier-3 Single-mmap Content-Addressed Pack-Store & Unified Session Coordinator
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU Tier-3 Pack-Store & Unified Session Coordinator :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-packstore
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-super32-and-frame][EMMU Super32 & Canonical Frame]]
+:SYSML_PACKAGE: KontinuumEmmuPackStore
+:END:
+
+** 1. Scope, Module Boundaries & Interface Contracts
+
+When multi-agent swarms or speculative tree rollouts spawn dozens of diverging
+branches from a shared CST prefix, storing one Tier-3 file per checkpoint
+incurs per-restore VFS syscall overhead (=open/fstat/mmap/munmap/close=) and
+duplicates identical slow-head GDN blobs across sibling branches. This
+specification delivers:
+
+1. *Tier-3 Unified Single-=mmap= Content-Addressed Pack-Store (=REQ-EMMU-12=)*:
+   [[file:../../csrc/include/kont_emmu_packstore.h::kont_emmu_pack_hdr_t][kont_emmu_packstore.h]]
+   and [[file:../../csrc/core/emmu_packstore.c::kont_emmu_pack_restore][emmu_packstore.c]]
+   serve all checkpoints from a single persistent 4 KiB-aligned =mmap= with
+   *zero per-restore syscalls*, hardware ARMv8 CRC32C 64-bit content digests,
+   tenant-scoped exact head-blob deduplication (verified byte-for-byte),
+   write-once directory immutability, 2-bit DRed retraction tombstones, and
+   crash-atomic generational compaction (=fsync= + atomic =rename=).
+2. *Unified EMMU Session Coordinator (=REQ-EMMU-13=)*:
+   [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss::emmu-coordinator-restore-and-prune][epistemic-mmu-coordinator.ss]]
+   composes canonical 6-field frame admission (=REQ-EMMU-11=), Anti-Trap
+   quarantine checks (=REQ-TRAP-1..5=), universal POO =EmmuBasePolicy.=
+   projection, Tier-1 Plane-A publication, Tier-3 Pack-Store zero-syscall
+   restore, and columnar =Super32= NEON exact attention pruning (=REQ-EMMU-10=)
+   under strict fail-closed semantics.
+
+| Module | Role | Line Budget |
+|--------+------+-------------|
+| [[file:../../csrc/include/kont_emmu_packstore.h][csrc/include/kont_emmu_packstore.h]] | Single-source C11 Pack-Store ABI, directory layout & CBMC predicates | =< 250L= |
+| [[file:../../csrc/core/emmu_packstore.c][csrc/core/emmu_packstore.c]] | Single-=mmap= Pack-Store, ARMv8 CRC32C dedup & crash-atomic compaction | =< 780L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss][server/actor-protocol/epistemic-mmu-coordinator.ss]] | Actor-Fanout Pack-Store wrappers & unified fail-closed session coordinator | =< 260L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Unified Single-mmap Content-Addressed Epistemic Pack-Store
+:PROPERTIES:
+:ID: kont-design-emmu-req-12
+:SYSML_REQ: REQ-EMMU-12
+:REQ_MODALITY: MUST
+:END:
+
+The Tier-3 Epistemic Pack-Store MUST serve hot restores directly from a single
+persistent 4 KiB-aligned =mmap= with zero per-restore syscalls
+(=restore_syscalls == 0=), MUST enforce write-once immutability on live
+=(weaver_domain_tag, h_spine)= keys, MUST scope head-blob deduplication
+strictly within a single Weaver tenant with exact byte verification (zero
+cross-tenant deduplication side channels, zero hash-collision drift), MUST fail
+closed on DRed-retracted entries and CRC32C mismatches, and MUST eliminate all
+DRed tombstones while preserving all live entries across crash-atomic
+generational compaction.
+
+**** Scenario: 32-Branch Real Qwen3.5-4B Deduplication, Zero-Syscall Restore & Atomic Compaction
+- WHEN 32 diverging agent branches (768 real trained =Qwen3.5-4B= GDN heads per
+  branch, 90% shared prefix heads) are committed via
+  [[file:../../csrc/core/emmu_packstore.c::kont_emmu_pack_put][kont_emmu_pack_put]],
+  hot-restored via [[file:../../csrc/core/emmu_packstore.c::kont_emmu_pack_restore][kont_emmu_pack_restore]],
+  and 16/32 branches are DRed-retracted and compacted via
+  [[file:../../csrc/core/emmu_packstore.c::kont_emmu_pack_compact_atomic][kont_emmu_pack_compact_atomic]]
+- THEN tenant-scoped deduplication achieves =12,476= exact blob hits saving
+  =372.68 MiB= (shrinking 32-branch storage from =1,536.00 MiB= FP32 /
+  =427.49 MiB= cartridges to =55.42 MiB=, =7.71x= vs cartridges and =27.72x= vs
+  FP32), hot restore runs with =0= syscalls in =2.86 ms= (=1.39x= faster than
+  single-file cartridge =3.96 ms=), and atomic compaction increments generation
+  =1 -> 2= with =0= remaining tombstones and =-39.0%= arena reclamation.
+
+*** Requirement: Unified Fail-Closed EMMU Session Coordinator
+:PROPERTIES:
+:ID: kont-design-emmu-req-13
+:SYSML_REQ: REQ-EMMU-13
+:REQ_MODALITY: MUST
+:END:
+
+The unified EMMU Session Coordinator MUST compose inbound 6-field frame
+validation, Anti-Trap quarantine checks, universal POO policy dispatch,
+Tier-1 Plane-A publication, Tier-3 Pack-Store zero-syscall restore, and
+columnar =Super32= NEON exact attention pruning. Any invalid frame, quarantined
+arena, cross-tenant mismatch, or DRed-retracted checkpoint MUST fail closed
+without mutating Plane-A or Pack-Store state.
+
+**** Scenario: Quarantined Arena and Cross-Tenant Requests Rejected Fail-Closed
+- WHEN [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss::emmu-coordinator-restore-and-prune][emmu-coordinator-restore-and-prune]]
+  receives a cross-tenant frame, a DRed-retracted spine, or executes against an
+  Anti-Trap quarantined arena
+- THEN admission returns =admitted? = #f= with an explicit rejection reason
+  (=packstore-restore-rejected= or =firewall-quarantined=), leaving Plane-A and
+  Pack-Store unmodified.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| DRed-retracted entry restored | =MUTANT_PACK_RESTORE_RETRACTED= | =REQ-EMMU-12= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Cross-tenant checkpoint restored | =MUTANT_PACK_CROSS_TENANT_RESTORE= | =REQ-EMMU-12= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Corrupt manifest CRC admitted | =MUTANT_PACK_SKIP_CRC= | =REQ-EMMU-12= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Missing causal conv1d seam admitted | =MUTANT_PACK_SKIP_SEAM= | =REQ-EMMU-12= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Cross-tenant blob deduplication leak | =MUTANT_PACK_CROSS_TENANT_DEDUP= | =REQ-EMMU-12= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Hash-collision dedup without byte compare | =MUTANT_PACK_SKIP_EXACT_BYTES= | =REQ-EMMU-12= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Live checkpoint overwritten in place | =MUTANT_PACK_OVERWRITE_LIVE= | =REQ-EMMU-12= | Killed by Lean 4, Quint & CBMC (=rc=10=) |
+| Compaction leaks DRed tombstone | =MUTANT_PACK_COMPACT_LEAKS_TOMBSTONE= | =REQ-EMMU-12= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+
+** 4. Verification & Real-Weight Apple M2 Pro Qualification
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-packstore.sysml::package KontinuumEmmuPackStore][epistemic-mmu-packstore.sysml]] (=REQ-EMMU-12..13=, 4 positive + 6 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuPackStoreSafety.lean::theorem compact_eliminates_all_retracted][EmmuPackStoreSafety.lean]] (6 unbounded theorems proving restore soundness, tenant-scoped collision-free dedup, write-once immutability, compaction live-preservation & tombstone elimination, and coordinator fail-closed guard; 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-packstore/epistemic_mmu_packstore.qnt::module epistemic_mmu_packstore][epistemic_mmu_packstore.qnt]] + [[file:../../dev/proofs/quint/epistemic-mmu-packstore/epistemic_mmu_packstore_adversarial.qnt::module epistemic_mmu_packstore_adversarial][adversarial.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invPackStoreAll= zero violations + 7/7 deterministic adversarial tests)
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-packstore-c11/harness.c][epistemic-mmu-packstore-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_packstore.h::kont_emmu_pack_restore_admitted][kont_emmu_packstore.h]] (=8/8= mutants killed =rc=10=)
+- *Real-Weight Apple M2 Pro Qualification (=Qwen3.5-4B=, =backbone-q4_0.gguf=, 32L = 24 GDN + 8 GQA)*:
+  - *GDN 768 Real Trained Heads*: =405= slow FP16, =42= mid Q8_0, =321= fast-elided (=41.8%= naturally elidable). Pack-Store 32-branch footprint =55.42 MiB= vs =427.49 MiB= cartridges (=7.71x= dedup) and =1,536.00 MiB= FP32 (=27.72x=). Hardware ARMv8 CRC32C sped =pack_put= by =11.28x= (=106.58 ms -> 9.45 ms=) and exact-range =msync= sped atomic compaction by =6.55x= (=913.64 ms -> 139.42 ms=). Hot restore =2.86 ms= (=0= syscalls) vs =3.96 ms= cartridge (=1.39x=). Max abs error: slow FP16 =6.1e-5=, mid Q8_0 =9.95e-4=.
+  - *Attention =blk.3= Real Trained Weights (=d=256=, 16K context / 512 blocks)*: =kont_emmu_super32_prune_neon= runs in =26.44 us= vs =118.19 us= scalar (=4.47x=, bit-exact), pruning =7,867/8,192= (=96.03%=) cold blocks with =0= false negatives across 262,144 real projected keys and exact softmax =avg_KL = 2.08e-5= (=max_KL = 9.88e-5 < 1e-4=).
+  - *Actor-Fanout Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.

@@ -1,0 +1,59 @@
+#+TITLE: ADR-0192: Wave-10C Live Post-Bandwidth Server Execution Spine, Frontier Governance Bridge & Lock-Sharded VSync LineagePoolDrafter
+#+AUTHOR: tao3k / Kontinuum Architecture
+#+DATE: 2026-12-08
+#+PROPERTY: ID kont-adr-0192
+#+PROPERTY: STATUS Accepted
+
+* Context
+Following the Post-Bandwidth Epistemic Convergence paradigm shift (Ceilings I-XV,
+Wave-10A =+epistemic-tlb-slab=/=+epistemic-governor=, Wave-10B =+epistemic-frontier-kernels=,
+and =ADR-0190= pushed =e6259bb9= at =455= explicit FFI), two high-leverage execution gaps remained:
+1. *Live Server Wiring Gap (`ZERO_LIVE_WIRING`)*:
+   All 20 zero-FFI =Std.Algorithms= Post-Bandwidth engines existed as pure library units,
+   yet =Server.scheduler-plane=, =Server.epistemic-plane=, and =Server.speculative-plane=
+   did not yet route live requests through Symbolic-First P-core closure, Pure-Gambit L0
+   =EpistemicTlbSlab=, 120Hz =FrameQuantumBank= (`fg + bg <= 4000 us`), 3-Trigger Fault
+   Elevator, or Ceilings VII-XV frontier governance.
+2. *Single-Mutex Contention & Unsat-Core Isolation in =LineagePoolDrafter.=*:
+   =std/algorithms/lineage-pool.ss= serialized multi-Actor probes behind one pool-global
+   mutex (causing =w=8= throughput to regress from =488.2 kops/s= at =w=1= down to
+   =293 kops/s=) and lacked direct automatic quarantine integration with Ceiling X
+   witness-verified Unsat-Core refutation and 120Hz VSync width clamping (`W <= 16`).
+
+* Decision
+1. *Live Post-Bandwidth Epistemic Frame Scheduler (=server/scheduler-plane/epistemic-frame-scheduler.ss=, 0 FFI)*:
+   - Wire =+epistemic-tlb-slab=, =+epistemic-governor=, =+smooth-roofline=, and
+     =+residency-vm= directly into =Server.scheduler-plane= with lock-free atomic
+     =VCV / NSR / DRAM-bytes-avoided= telemetry.
+   - Enforce the 4-stage pipeline: Stage 0 Symbolic-First P-core (`|O(C)| <= 1`, `0 B` DRAM)
+     -> Stage 1 L0 SRFI-230 Seqlock TLB (`~250 ns`, Dual-Anchor + `SpecComplete` vs
+     `IntentOpen` firewall) -> Stage 2 Red-Blue R1 Cold-Novelty Fast-Bypass / AST-Narrowed
+     Closed-Set Ranker -> Stage 3 120Hz =FrameQuantumBank= (`[800, 1500] us`, `fg + bg <= 4000 us`,
+     `>= 4333 us` WindowServer headroom, `No-Allocate` SLC bypass) + 3-Trigger Fault Elevator.
+2. *Live Epistemic Frontier Governance Coordinator (=server/epistemic-plane/frontier-governance.ss=, 0 FFI)*:
+   - Wire =+epistemic-frontier-kernels=, =+lineage-pool=, and =+interval-pruner= directly
+     into =Server.epistemic-plane= covering Ceilings VII-XIV:
+     confluent disjoint-cone Graph-Diff waves + zero-recompute reversible time-travel rewind,
+     Ceiling X witness-verified Unsat-Core refutation automatically calling
+     =lineage-pool-quarantine!= (closing Defect M1 censorship while preventing dead-cone
+     drafts and retry amnesia), Ceiling VIII/XI/XII portable cartridge confinement,
+     Super-Byzantine CRDT merge (`<= 500 us` E-core anti-DoS cap), inductively sound
+     verifier refinement + Sovereign Godelian epoch gate, and Ceiling IX depth-adaptive exit.
+3. *Lock-Sharded Actor-Fanout =LineagePoolDrafter.= & =Server.speculative-plane= VSync Clamp*:
+   - Upgrade =std/algorithms/lineage-pool.ss= to a strict 2-level deadlock-free lock DAG
+     (`pool.mu -> slot.mu`), O(1) =key->slot= lookup table, lock-free =:std/sync/atomic=
+     counters (`hits`, `appends`, `clock`), and =lineage-pool-propose-vsync!= (Tier-0
+     forced-singleton skip, quarantined dead-cone zero-read guard, `W <= 16` VSync clamp).
+   - Wire =draft-provider-vsync-width-cap= into =server/speculative-plane/draft-provider.ss=
+     and sync =docs/architecture/init-components-post-bandwidth-rethink.org= (`Server.compute-plane`).
+
+* Verification
+- *Lean 4*: =dev/proofs/lean/PostBandwidthServerSpineAndShardedLineageSafety.lean=
+  (zero imports, =-DwarningAsError=true=, zero axioms, zero digit identifiers).
+- *SysML v2*: =dev/sysml/compiler/structural-context/post-bandwidth-server-spine-protocols.sysml=
+  (=sysml -validate -strict=, 0 errors, =Audit() = true=).
+- *Actor-Fanout Silicon (=:p8=)*: =EXACT_CKONT_FFI_TOTAL=455= (`0` new FFI),
+  =PROD_FANOUT_FILENAMES=0=, =CHECK_ACTUATOR_BOUNDARY_RC=0=,
+  =t/integration/server/post-bandwidth-server-spine-test.ss= + full regression suites
+  =--no-cache HARNESS-OK=, live M2 Pro `:p8` sharded `w=1..w=8` positive multi-core scaling
+  and live `VCV / NSR / UI-headroom` telemetry verified.

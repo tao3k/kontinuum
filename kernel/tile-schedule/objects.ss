@@ -12,9 +12,8 @@
 ;;;      execution plan lowering.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool Symbol Or Exactly element?)
+        (only-in :clan/poo/type Type. Record define-type String Bool Symbol Or Exactly element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         :gerbil-ascent/program/api
         "./funcs.ss")
 
@@ -58,9 +57,11 @@
         sched-select-tile
         sched-set-dispatch-width
         compose-schedules
-        ;; Independent Ascent legality verifier, joint solver & lowering
+        ;; Independent Ascent legality verifier, joint solver & portable device lowering
         verify-schedule-legality
         solve-joint-schedule
+        device-exec-plan?
+        lower-schedule-to-device-plan
         lower-schedule-to-metal-plan)
 
 ;;; -------------------------------------------------------------------------
@@ -68,8 +69,8 @@
 ;;; -------------------------------------------------------------------------
 
 (define-type KernelBackendTier
-  (Or (Exactly 'tier1-cuda-graph)
-      (Exactly 'tier2-persistent-megakernel)))
+  (Or (Exactly 'graph-capture)
+      (Exactly 'persistent-megakernel)))
 
 (define-type DeterminismFlag Bool)
 
@@ -87,15 +88,13 @@
       (Exactly 'mma-consumer)
       (Exactly 'reduction-epilogue)))
 
-(def TileTaskContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.tile-task
-       responsibilities:
-       (.o task-id: Integer
-           op-kind: TileOpKind
-           warp-role: WarpRoleKind
-           depends-on: Integer
-           batch-invariant?: Bool)))
+(define-type TileTaskContract
+  (.cc (Record task-id: [Integer]
+               op-kind: [TileOpKind]
+               warp-role: [WarpRoleKind]
+               depends-on: [Integer]
+               batch-invariant?: [Bool])
+       identity: 'kontinuum.kernel.tile-task))
 
 (.def TileTaskDescriptor.
   task-id: 1
@@ -184,7 +183,7 @@
          (cycles (relational-program-query res 'cycle_node))
          (waves (relational-program-query res 'task_wave))
          (all-det? (andmap (lambda (t) (.@ t batch-invariant?)) tasks)))
-    (.o backend-tier: 'tier2-persistent-megakernel
+    (.o backend-tier: 'persistent-megakernel
         deterministic-reduction?: all-det?
         acyclic?: (null? cycles)
         task-count: (length tasks)
@@ -743,6 +742,14 @@
   (let ((tbl (make-table)))
     (for-each (lambda ((op :- sched-op)) (table-set! tbl op.region-id #t)) ops)
     (:- (table-length tbl) :fixnum)))
+
+(def (device-exec-plan? x) => :boolean
+  (metal-exec-plan? x))
+
+(def (lower-schedule-to-device-plan (prog : sched-program)
+                                    (decision : joint-schedule-decision))
+  => metal-exec-plan
+  (lower-schedule-to-metal-plan prog decision))
 
 (def (lower-schedule-to-metal-plan (prog : sched-program)
                                    (decision : joint-schedule-decision))

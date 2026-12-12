@@ -1,0 +1,33 @@
+#+TITLE: ADR-0165: Bank-Conflict-Free `sX[8][264]` 256-Thread 5-Backend Quant-Tiles, 2-Barrier SIMD `RMSNorm` & 32-Lane SIMD MoE Coalescer
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4, Quint, Anti-C-Escape Boundary, gxtest 38/38, Live M2 Pro Silicon)
+
+* ADR-0165 — Bank-Free `sX[8][264]` 256t Quant-Tiles, 2-Barrier SIMD `RMSNorm` & 32-Lane Coalescer :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0165
+:END:
+
+** Context
+After ADR-0163, live Apple M2 Pro kernel profiling exposed four remaining hardware bottlenecks:
+1. Scalar `M=8` kernels reloaded `X[0..7]` inside the row loop (`24–28 GB/s` on Gemma-4 `Q4_0` and Qwen4 `Q5_K`/`Q8_0`/`HC_DN`/`HC_UP`), while wide `BM=16, BN=64` AMX exceeded the `32 KiB`/core TG SRAM occupancy cliff and re-decoded `256`-elem K-quant/IQ4_XS headers `8x`.
+2. Seven `RMSNorm`/`MergeNormScale`/`HC_GroupRMSNorm` kernels executed `9` serial `tg-barrier` tree steps on scalar `float` loads (`~3.1 ms` on Gemma-4 `B=1`, `~4.0 ms` on `B=8`).
+3. `mg_moe_coalesce_buckets` ran `O(expert_budget * E)` on `tid == 0`, stalling `eb=16` for `11.95 ms` on Gemma-4 and `~20 ms` on Qwen4.
+4. `spec-quant-tiles.ss` streamed `X` redundantly for `M=4`.
+
+** Decision (100% Pure Scheme + 5-Backend Portable Tile IR, ZERO C/ObjC Edits)
+1. **Bank-Conflict-Free `sX[8][264]` (`4,224 B` Local SRAM) 256-Thread 5-Backend Quant-Tiles** (`kernel/tile-pipeline/graph-ast/sxhalf-quant-formats.ss`, `sxhalf-quant-tiles.ss`):
+   - Extend `TileLoweringBase.` (`kernel/tile-lang/lowering.ss`) across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`) with portable local-memory vector loads/stores and `f32<->f16` conversion combinators.
+   - Emit 16 zero-spill (`<= 16` FP32 accs) 256-thread (`8`-warp) kernels for `5 <= B <= 8` across `Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, IQ4_XS, BF16` covering `LINEAR`, `GLU`, `HC_DOWN`, `HC_UP` (`NR=1`), `SHEXP_DOWN`, `LM_HEAD`, and MoE hot buckets (`cnt > 4`), keeping weight scale/min unpack and dot products in FP32 to prevent FP16 subnormal underflow while keeping `sX` in `4.2 KiB` local SRAM (`>= 7` TGs/core residency) and supporting partial `K % 256 != 0` tails.
+   - Cap `sxhalf` routing at `5 <= B <= 8` in `runtime/decode/graph-dispatch-spec.ss` so `B > 8` uses single-pass `BM=16` AMX (`weightPasses == 1` for all `B in 1..16`).
+2. **2-Barrier `float4`-Vectorized SIMD `RMSNorm`** (`base-transformer-ops.ss`, `batch-embed-attn.ss`, `hc-ssm-pre.ss`): replaces 9-barrier scalar trees across all 7 norm kernels (`151` Gemma-4 norms: `~4.0 ms -> 0.74 ms`).
+3. **32-Lane 1-Warp SIMD Top-`expert_budget` Coalescer** (`moe-buckets-and-small.ss`): parallelizes expert selection and per-token weight renormalization with exact lowest-index deterministic tie-breaking (`11.95 ms -> ~0.4 ms`).
+4. **Hoisted FP32 `M=4` Zero-Reload** (`spec-quant-tiles.ss`): fixes `stream-x?` to `>= 8` so `M=4` loads `X` once outside the row loop (`80.4 GB/s` FP32).
+
+** Formal Verification & Silicon Proof
+- **Lean 4**: `dev/proofs/lean/TileCoalHalfXSafety.lean` (`-DwarningAsError=true`, `0 sorry`, `0 axiom`).
+- **Quint**: `dev/proofs/quint/tile_coal_halfx_spec.qnt` (`quint run` 2,000 samples / 40,000 states + `quint test` 3/3 including adversarial mutants).
+- **Anti-C-Escape Boundary Gate**: `dev/check-actuator-boundary.ss` enforces 0 raw vendor tokens across all 5 governed portable Tile IR modules; `0` C/ObjC edits.
+- **Live Apple M2 Pro Silicon**:
+  - Gemma-4-26B: `B=1` `23.95 -> 20.09 ms` (`49.8 tok/s` pure `B=1`, `0-ULP=#t`), `B=8` `90.25 -> 64.69 ms` (`1.40x`, `123.7` oracle tok/s, `0-ULP=#t`), `B=16 eb=16` `124.56 -> 108.14 ms` (`148` oracle tok/s, `0-ULP=#t`).
+  - Qwen4-35B: `B=8` `113.97 -> 83.21 ms` (`1.37x`, `96.1` oracle tok/s), `B=8 eb=16` `120.24 -> 84.47 ms`, `B=16 eb=16` `159.28 -> 137.77 ms`.

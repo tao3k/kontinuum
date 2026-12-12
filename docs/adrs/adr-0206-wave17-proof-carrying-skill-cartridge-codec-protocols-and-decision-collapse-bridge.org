@@ -1,0 +1,63 @@
+#+TITLE: ADR-0206: Wave-17 Zero-Trust Cross-Repo Proof-Carrying Skill Cartridges (`Std.Algorithms` #32), Staged Wire Codec & Ceiling XXXIV Decision-Collapse Bridge
+#+AUTHOR: Kontinuum Engineering Team
+#+DATE: 2026-12-09
+#+SDD_SCHEMA: kontinuum.adr.v1
+#+SDD_ID: kont-adr-0206
+#+SDD_STATUS: Accepted
+#+SDD_PARENT: kont-adr-0203
+
+* Context
+
+Following =ADR-0203= (=401768c4=) and Ceiling XXXIV (=b580af01=,
+=docs/designs/epistemic-decision-collapse-and-yuanxu-bench-architecture.org=),
+Kontinuum landed a live 3-tier =EpistemicDecisionCollapseEngine.= slab and unified
+all 9/9 top-level =Std.*= domains under strict =sealed: #t= =:clan/poo/type=
+=Record= + =.mix= + =Function.= contracts. However, Ceiling VIII
+(=docs/designs/cross-repo-proof-carrying-cartridge-architecture.org=, =REQ-CRPC-1..4=)
+only existed as stateless helper predicates in =epistemic-frontier-kernels.ss`:
+fresh repositories still suffered turn-1 cold-start amnesia with no stateful
+zero-trust cartridge bank, no portable RFC-8259 =Std.Codec= wire manifest, no
+O(1) lock-free foreign-namespace revocation bank, and no verified bridge seeding
+Ceiling XXXIV's L0 decision-collapse slab.
+
+* Decision
+
+1. *Top-Level =Std.Algorithms= #32 Engine (=std/algorithms/proof-carrying-skill-cartridge.ss= & =+proof-carrying-skill-cartridge=)*:
+   - Implemented flat unboxed =s64vector= slab + SRFI-230 =atomic-fxbox= lock-free
+     O(1) =skill-cartridge-bank= enforcing =REQ-CRPC-1..4=:
+     - Strict capability subset confinement (=cartridge-cap-subset?=, 0 privilege escalations).
+     - Repo-root-decoupled portable structural provenance seal (=cartridge-portable-seal-valid?=).
+     - Mandatory =ImportedProbation -> L0Active= deterministic local verification gate
+       (=local-proof-passes >= 1=) regardless of remote =origin-hits=.
+     - O(1) lock-free =acquire-release= atomic =foreign-revocation-epoch= bump invalidating
+       100% of older foreign cartridges (=namespace > 0=) while leaving 100% of host-native
+       cartridges (=namespace == 0=) active (=native-collateral-evictions == 0=).
+2. *Direct Ceiling VIII x Ceiling XXXIV Bridge (=skill-cartridge-bank-seed-collapse!=)*:
+   - Seeds =EpistemicDecisionCollapseEngine.= Tier-0 L0 slab strictly from active, locally
+     verified, unrevoked cartridges, rejecting probation/revoked entries fail-closed so
+     turn-1 cold-start GPU wakeups collapse with =stale_serves == 0=.
+3. *Full Pure-Scheme POO/MOP + =Std.Codec= + =Std.Protocols= + =Std.Telemetry= Convergence*:
+   - Declared =skill-cartridge-wire= via =Std.Codec= =defstaged-json-codec= (=0= raw JSON
+     strings, exact RFC-8259 round-trip, fail-closed overflow =-1=).
+   - Added multi-arg CLOS generic =cartridge-regime-gate= + =defmethod/tracked= +
+     lock-free =clos-gen-cache-call-fast!= and native =EpistemicStage=
+     (=cartridge-admission-stage=) bridged directly to =Std.Telemetry='s lock-free
+     =still-telemetry-sink=.
+   - Enforced strict =sealed: #t= native =Record= + =.mix= + =Function.= contracts
+     (=SkillCartridgeManifestContract=, =HostCartridgePolicyContract=,
+     =ProofCarryingSkillCartridgeEngineContract=, and 32/32 =StdAlgorithmsScopeType=).
+
+* Verification
+
+- *Gate 1 Formal*:
+  - Lean 4: =dev/proofs/lean/ProofCarryingCartridgeCollapseBridgeSafety.lean=
+    (24 theorems, =-DwarningAsError=true=, zero unfinished obligations, zero axioms,
+    zero digit identifiers).
+  - SysML v2 #69th package:
+    =dev/sysml/compiler/structural-context/proof-carrying-cartridge-collapse-bridge.sysml=
+    (=sysml -validate -strict=, 0 errors, 5 witnesses =REQ-PCCB-1..5=).
+- *Gate 2 Silicon (=GAMBOPT=p8= Apple M2 Pro)*:
+  - =INIT_OK= + =--no-cache= Actor-Fanout suites including hygienic =Std.Testing= PBT + O(1)
+    complexity + hot bench + 8-worker concurrent revocation in
+    =t/yanxu/Std/std-wave-seventeen-proof-carrying-cartridge-test.ss=.
+  - Zero new FFI, zero C/Metal changes, zero raw JSON strings, all files =<= 800= lines.

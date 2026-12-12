@@ -1,0 +1,137 @@
+#+TITLE: ADR 0066: Stage XV — SRFI-226 Deep Algebraic Effect Handlers & Zero-If-Else Control-Flow Dispatch
+#+STATUS: Implemented & Verified
+#+DATE: 2026-12-03
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0066: Stage XV — SRFI-226 Deep Algebraic Effect Handlers & Zero-If-Else Control-Flow Dispatch :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0066
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** 1. Context
+
+Although Stages X--XIV introduced SRFI-226 Delimited Continuations in Lane C
+(=server/actor-executor.ss=) and declarative layer-slice continuations
+(=server/layer-slice-continuation.ss=), six imperative hardcoded =if/else= and
+=cond= dispatch anti-patterns still persisted across the server control plane:
+
+1. *Manual reason-switch trampoline loops*: Both =run-sliced-fiber-step!= and
+   =run-cooperative-hot-cold-wave!= in =server/layer-slice-continuation.ss=
+   duplicated imperative =let lp ((st st0) (val val0)) (cond ((eq? st 'done) ...)
+   ((eq? st 'suspended) (cond ((eq? fb.reason 'layer-slice) ...) ((eq? fb.reason
+   'mem-pressure) ...) ...)))= loops around =actor-exec-run-fiber!=.
+2. *Hardcoded 2-branch fiber queue split*: =server/actor-executor.ss= branched
+   =(if (eq? fb.reason 'mem-pressure) sc.mem-queue sc.io-queue)=.
+3. *Hardcoded 3-way execution-mode branching*: =server/fanout-spec-verify.ss=
+   embedded =(cond ((pair? slice-cuts) ...) ((and await-fn ...) ...) (else ...))=,
+   while =server/layer-slice-continuation.ss= branched on =(cond ((eq? wave-kind ...) ...))=
+   and =(or (string=? bn "metal") (string=? bn "cpu") (string=? bn "cuda"))=.
+4. *Duplicated speculative strategy boolean mazes*: =server/spec-batch.ss=
+   repeated =sliced-active?=, =use-sliced-spec?=, =solo-plain?=, and
+   =use-single-fast?= guards across 3 dispatch functions.
+5. *Coupled sentinel flags in scheduler wave retirement*: =server/scheduler-core.ss=
+   maintained 3 coupled mutable flags (=dec-ticket=, =dec-sliced-ran=,
+   =dec-submit-failed?=) branched across 4 sites.
+6. *Six-way duplicated =case regime= trees*: =server/online-profile-tuner.ss=
+   repeated six consecutive =(case regime ...)= / =(cond ((eq? regime ...) ...))=
+   blocks to derive slot patches.
+
+** 2. Decision
+
+*** 2.1 First-Class SRFI-226 Deep Algebraic Effect Handler Substrate (=server/effect-handlers.ss=)
+
+Introduce a POO-lowered AOT, zero-=:t=, lock-free one-shot CAS-guarded deep algebraic
+effect handler runtime built directly on =call-with-control-prompt= and
+=shift-to-control-prompt= (=runtime/concurrency/control.ss=):
+
+- =with-effect-handlers=: installs a delimited prompt bound to an O(1) =eq?=
+  symbol->handler table on a dynamic continuation-mark stack
+  (=%active-effect-stack=).
+- =perform!= / =try-perform!=: captures the delimited continuation up to the
+  nearest enclosing frame handling =tag= and invokes =(handler payload ek)= in
+  the outer dynamic scope (preventing handler self-recursion and enabling
+  transparent upward delegation across nested handler stacks).
+- =resume-effect-k!= / =abort-effect-k!=: enforces atomic 3-state one-shot CAS
+  (=0=pending -> 1=resumed | 2=aborted=), failing closed with ='already-settled=
+  on duplicate resume or post-abort resurrection, with live telemetry exported
+  under =actor_executor.effect_handlers= in =/metrics=.
+
+*** 2.2 Six-Module Zero-If-Else Control-Flow Convergence
+
+1. =server/actor-executor.ss= (=555L=): Replaced hardcoded =mem-queue=/=io-queue=
+   =if/else= with an extensible O(1) reason->queue table (=queues=); exported
+   =actor-exec-with-effect-handlers=, =actor-exec-perform-effect!=, and
+   =actor-exec-resume-effect!=; routed =actor-exec-maybe-preempt-on-pressure!=
+   through ='mem-pressure= algebraic effects when an effect handler is installed.
+2. =server/layer-slice-continuation.ss= (=553L=):
+   - Replaced both duplicated =cond eq? reason= trampoline loops in
+     =run-sliced-fiber-step!= and =run-cooperative-hot-cold-wave!= with
+     declarative 2-entry Effect Handler Tables (='layer-slice= and ='mem-pressure=).
+   - Replaced =(or (string=? bn ...))= with extensible =%layer-slice-capable-backends=
+     registry (=register-layer-slice-backend!=).
+   - Replaced =(cond ((eq? wave-kind ...) ...))= with O(1) =%wave-kind-counters=.
+   - Added declarative ='exec-batch= effect handler constructor
+     =make-wave-exec-handler-table= and uniform =perform-wave-exec!= entry point.
+3. =server/fanout-spec-verify.ss= (=687L=): Replaced Pass 2's 3-way =cond= dispatch
+   with a single =(perform-wave-exec! model eng bctx ... 'spec-verify await-fn)= call.
+4. =server/spec-batch.ss= (=697L=): Replaced duplicated boolean strategy guards
+   with O(1) =%spec-subwave-exec-table= (='scheme-effect= / ='c11-fast=) and
+   single-source =%select-spec-subwave-mode= / =%allow-c11-solo-spec-fast?=.
+5. =server/scheduler-core.ss= (=644L=): Replaced coupled sentinel flags
+   (=dec-ticket=, =dec-sliced-ran=, =dec-submit-failed?=) with a single first-class
+   decode retirement continuation thunk (=dec-retire-thunk=).
+6. =server/online-profile-tuner.ss= (=448L=): Replaced all 6 duplicated
+   =case regime= / =cond= blocks with a single O(1) declarative
+   =%regime-policy-table=.
+
+*** 2.3 Full Server Control-Plane Prompt Convergence (Stage XV-2)
+
+Eliminated every remaining standalone =call-with-continuation-prompt= and
+=abort-current-continuation= call site across the entire =server/= tree by
+converging all four remaining modules onto =server/effect-handlers.ss=:
+
+1. =server/checkpoint-protocol.ss= (=525L=): Routed =with-unified-checkpoint-prompt=
+   and =abort-unified-checkpoint-prompt= through =with-effect-handlers=
+   (='checkpoint-abort=) + =(perform! 'checkpoint-abort payload)=, automatically
+   converging =server/actor-protocol/semantic-repair-actor.ss= and
+   =server/actor-protocol/portable-checkpoint-actor.ss= while preserving
+   transparent outer effect delegation across nested prompts.
+2. =server/continuation-vm-branches.ss= (=329L=): Converted
+   =vm-rewind-with-constraint!= onto =with-effect-handlers= (='vm-rewind=) +
+   =(perform! 'vm-rewind ...)= with atomic one-shot =abort-effect-k!=.
+3. =server/continuation-vm-spec.ss= (=608L=): Removed raw =:std/control= prompt
+   handling and converted =vm-continuation-fork-plan= onto =with-effect-handlers=
+   (='vm-uncertainty-fork=) + =(perform! 'vm-uncertainty-fork ...)=.
+4. =server/actor-protocol/tree-repair-actor.ss= (=571L=): Converted per-branch
+   isolated evaluation and all 4 abort triggers (='engine-error=, ='dfa-dead=,
+   ='forbidden-substr=, ='live-fact-retraction=) onto =with-effect-handlers=
+   (='tree-branch-repair=) + =(perform! 'tree-branch-repair ...)=.
+
+Result: =grep -rn "call-with-continuation-prompt\|abort-current-continuation" server/=
+returns **0 matches** (=ZERO_RAW_PROMPTS=).
+
+** 3. Verification Evidence
+
+| Gate | Suite / Proof | Observed Result |
+|------+---------------+-----------------|
+| Static Raw-Prompt Audit | =grep -rn "call-with-continuation-prompt\|abort-current-continuation" server/= | =ZERO_RAW_PROMPTS= (0 matches across all of =server/=) |
+| Lean 4 Formal Proof | =dev/proofs/lean/EffectHandlerZeroIfElseSafety.lean= (5 theorems, 0 =sorry=) | =LEAN_EFFECT_HANDLER_OK= (=-DwarningAsError=true=) |
+| Algebraic Effect & Stage XV-1/2 Suite | =t/integration/server/algebraic-effect-continuation-test.ss= (4 cases) | =MODULE-OK= (nested delegation, one-shot CAS rejection, abort safety, 0-ULP Metal ='exec-batch= switching, cooperative hot-cold wave, unified checkpoint prompt delegation/abort, and ='vm-uncertainty-fork= metrics) |
+| 11 Actor-Fanout Server Suites | =algebraic-effect-continuation=, =checkpoint-protocol=, =continuation-vm=, =continuation-vm-spec-and-fork=, =plan-repair-dfa=, =unified-actor-executor-and-continuation=, =layer-slice-continuation=, =stage12-closed-loop-slice-tuner=, =stage13-27b-5lever-audit=, =stage14-spec-slice-amortization=, =spec-coexec-fanout= | 11/11 =HARNESS-OK= |
+| Live Dual-Backend HTTP/SSE E2E | =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= | =HARNESS-OK= (Apple Metal + CPU live =speculative_w=4 == greedy=, =live_sliced_spec_waves > 0=, =live_cow_slabs == 0=, =SIGTERM rc == 0=) |
+
+** 4. Consequences
+
+- Server wave orchestration, cooperative hot+cold GPU interleaving, 92% memory
+  preemption, speculative batch dispatch, and online regime tuning now follow
+  one uniform **Delimited-Continuation Algebraic Effect + Declarative Table**
+  architecture with zero ad-hoc reason-switch trampoline loops.
+- Adding a new effect (e.g., distributed peer offload or custom telemetry hook),
+  backend, or tuner regime requires only registering a handler/table entry with
+  zero edits to existing control-flow loops.

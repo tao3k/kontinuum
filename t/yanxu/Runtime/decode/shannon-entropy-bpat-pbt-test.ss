@@ -1,0 +1,279 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Uncached Property-Based Tests for ADR-0246 Shannon Predictive Entropy Law,
+;;; BPAT Governor, Q4_0_GPU Contiguous 5-Backend Tiles, and EAGLE-3 + 72 KiB
+;;; 18K FR-Spec Tree Engine (`t/yanxu/Runtime/decode/shannon-entropy-bpat-pbt-test.ss`).
+
+(import :std/test
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
+        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
+
+(export shannon-entropy-bpat-pbt-test)
+
+(def (%sexp-contains-sym? form syms)
+  (cond
+    ((pair? form) (or (%sexp-contains-sym? (car form) syms)
+                      (%sexp-contains-sym? (cdr form) syms)))
+    ((symbol? form) (and (memq form syms) #t))
+    (else #f)))
+
+(def +forbidden-vendor-syms+
+  '(threadgroup threadgroup_barrier simd_sum simd_max simd_min simd_shuffle_xor
+    simdgroup_float8x8 simdgroup_half8x8 __syncthreads __shared__))
+
+(def shannon-entropy-bpat-pbt-test
+  (test-suite "ADR-0246 Shannon Predictive Entropy Law, Q4_0_GPU & EAGLE-3 FR-Spec PBTs"
+
+    (test-case "1. Shannon entropy bounds, 4-tier classification, and exact E[L(T)]"
+      (let ((h-det (shannon-entropy-bits-from-probs '#f32(1.0 0.0 0.0 0.0)))
+            (h-unif4 (shannon-entropy-bits-from-probs '#f32(0.25 0.25 0.25 0.25)))
+            (h-logits (shannon-entropy-bits-from-logits '#f32(10.0 10.0 10.0 10.0))))
+        (check (< (abs h-det) 1e-5) => #t)
+        (check (< (abs (- h-unif4 2.0)) 1e-4) => #t)
+        (check (< (abs (- h-logits 2.0)) 1e-4) => #t)
+        (check (classify-entropy-tier 0.05) => 'tier0-deterministic)
+        (check (classify-entropy-tier 0.65) => 'tier1-low-entropy-copy)
+        (check (classify-entropy-tier 2.10) => 'tier2-prose-manifold)
+        (check (classify-entropy-tier 4.20) => 'tier3-high-surprisal)
+        ;; Exact E[L(T)] = 1 + sum_{v>=1} pi_v
+        (let ((el (entropy-tree-expected-length '#f32(1.0 0.8 0.6 0.4) 4)))
+          (check (< (abs (- el 2.8)) 1e-4) => #t))))
+
+    (test-case "2. High-surprisal cold-probe blocker & Maxwell's Demon observer guard (RB-8A/8G)"
+      (let ((gov (create-entropy-tree-governor 2380000000.0 #f #t)))
+        ;; Cold low-confidence (`sx-ml <= 2`) probe on B=8 must be blocked (`w14` anti-speedup!)
+        (check (entropy-governor-admit-cold-probe? gov 1 8 #f #f) => #f)
+        ;; Hot high-confidence suffix hit (`sx-ml = 6, hot? = #t`) must be admitted
+        (check (entropy-governor-admit-cold-probe? gov 6 8 #t #f) => #t)
+        ;; Maxwell's Demon guard: 0.03 observer ratio (< 3% of full step) for E[L]=3.5 passes;
+        ;; heavy 0.80 full-depth self-draft observer is rejected!
+        (check (entropy-observer-admissible? 0.03 3.5 2.0 0.15) => #t)
+        (check (entropy-observer-admissible? 0.80 3.5 2.0 0.15) => #f)
+        ;; BPAT accounting: R1 0-DRAM wave (`wave-bytes-override = 0.0`) strictly reduces BPAT!
+        (entropy-governor-observe-wave! gov 1 1 16.0 0.0 2380000000.0)
+        (entropy-governor-observe-wave! gov 8 8 0.0 0.0 0.0)
+        (let* ((st  (entropy-governor-stats gov))
+               (red (cdr (assq 'bpat-reduction-x st))))
+          (check (> red 5.0) => #t))))
+
+    (test-case "3. MoE marginal-expert penalty & optimal tree construction (RB-8B/8E)"
+      (let* ((toks (make-s32vector 8 0))
+             (pars (make-s32vector 8 -1))
+             (pis  (make-f32vector 8 0.0))
+             ;; Two sibling candidates with equal prob 0.60: tok 10 adds 0 experts, tok 20 adds 6 experts
+             (cands '((-1 20 0.60 6) (-1 10 0.60 0) (1 30 0.80 0))))
+        (let-values (((n el _br) (entropy-build-optimal-tree! 5 cands 4 1.0 0.08 toks pars pis)))
+          (check (= n 4) => #t)
+          ;; Zero-marginal-expert candidate `10` MUST be prioritized over `20`!
+          (check (= (s32vector-ref toks 1) 10) => #t)
+          ;; Topological ordering: every non-root slot has parent < slot
+          (do ((i 1 (+ i 1))) ((>= i n))
+            (check (and (>= (s32vector-ref pars i) 0)
+                        (< (s32vector-ref pars i) i)) => #t))
+          (check (> el 2.0) => #t))))
+
+    (test-case "4. Q4_0_GPU 1,152 B zero-bloat geometry & 5-backend portable lowering"
+      (check (= +q4gpu-tile-total-bytes+ (+ +q4gpu-tile-q-bytes+ +q4gpu-tile-s-bytes+)) => #t)
+      (check (= (modulo +q4gpu-tile-total-bytes+ 128) 0) => #t)
+      (check (= +q4gpu-tile-total-bytes+ (* (/ (* +q4gpu-tile-n+ +q4gpu-tile-k+) 32) 18)) => #t)
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-gpu-native-quant-tiles-ast L)))
+            (check (> (length ast) 6) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      ;; Portable base lowering MUST emit zero vendor GPU tokens!
+      (let ((base-ast (emit-gpu-native-quant-tiles-ast TileLoweringBase.)))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
+
+    (test-case "5. EAGLE-3 + 72 KiB 18K FR-Spec 5-backend lowering, budget guard & dedup (REQ-SEB-7/8)"
+      (check (= (* +eagle-frspec-max-entries+ 4) 73728) => #t)
+      ;; 60 MB 1-layer EAGLE-3 is admissible; 400 MB external 0.8B model is REJECTED!
+      (check (eagle-budget-admissible? (* 60 1048576)) => #t)
+      (check (eagle-budget-admissible? (* 400 1048576)) => #f)
+      ;; FR-Spec 18K builder preserves recent unique context tokens & frequency-ranked high-ID tokens!
+      (let-values (((ids cnt) (eagle-build-frspec-ids-u32
+                                248320 '#s32(99001 42 99001 120005) 18432
+                                '#u32(79475 135000 42 88888))))
+        (check (= cnt 18432) => #t)
+        (check (= (u32vector-ref ids 0) 120005) => #t)
+        (check (= (u32vector-ref ids 1) 99001) => #t)
+        (check (= (u32vector-ref ids 2) 42) => #t)
+        ;; Frequency-ranked high-ID tokens follow live context with dedup of `42`!
+        (check (= (u32vector-ref ids 3) 79475) => #t)
+        (check (= (u32vector-ref ids 4) 135000) => #t)
+        (check (= (u32vector-ref ids 5) 88888) => #t))
+      ;; All 5 backends lower all 13 `eagle-draft-tiles.ss` kernels cleanly with zero vendor leaks in base!
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-eagle-draft-tiles-ast L)))
+            (check (= (length ast) 13) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (let ((base-ast (emit-eagle-draft-tiles-ast TileLoweringBase.)))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
+
+    (test-case "6. KEG3 1-Layer GQA Attention + SwiGLU codec, Draft KV & 110 MiB guard (REQ-SEB-8)"
+      ;; OpenJEV-4B (`H=2560, I_d=1024, n_q=8, n_kv=2, hd=128`) in Q8_0 (~47.9 MiB) and Q4_0 (~25.4 MiB)
+      (let ((sz-q8  (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q8-0+ 8 2 128))
+            (sz-q4  (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q4-0+ 8 2 128))
+            (sz-g4  (eagle-keg3-payload-bytes 2816 1024 +eagle-dt-q8-0+ 8 2 128))
+            (sz-big (eagle-keg3-payload-bytes 4096 8192 +eagle-dt-q8-0+ 8 2 128))
+            (kv-sz  (eagle-draft-kv-bytes 2 128 4096)))
+        (check (= kv-sz (* 2 4112 256 4)) => #t)
+        (check (> sz-q8 48000000) => #t)
+        (check (< sz-q8 52000000) => #t)
+        (check (> sz-q4 25000000) => #t)
+        (check (< sz-q4 28000000) => #t)
+        (check (eagle-budget-admissible? sz-q8 (+ kv-sz 2500000)) => #t)
+        (check (eagle-budget-admissible? sz-q4 (+ kv-sz 2500000)) => #t)
+        (check (eagle-budget-admissible? sz-g4 (+ kv-sz 2500000)) => #t)
+        ;; Oversized draft layer (`> 110 MiB`) MUST be rejected!
+        (check (eagle-budget-admissible? sz-big kv-sz) => #f)
+        ;; Invalid non-32-aligned dims, bad GQA ratio, or unsupported quant type return 0
+        (check (= (eagle-keg3-payload-bytes 2561 1024 +eagle-dt-q8-0+ 8 2 128) 0) => #t)
+        (check (= (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q8-0+ 7 2 128) 0) => #t)
+        (check (= (eagle-keg3-payload-bytes 2560 1024 99 8 2 128) 0) => #t)
+        ;; File size includes 48 B header + payload + trailing 16K FR-Spec table
+        (check (= (eagle-keg3-file-bytes 2560 1024 +eagle-dt-q4-0+ 8 2 128 16384)
+                  (+ 48 sz-q4 65536)) => #t)))
+
+    (test-case "7. Q4_0 narrow-batch LM-Head enforces FP32 0-ULP & Pareto B=4/8/16 dispatch"
+      (check (plan-name (spec-lmhead-q6k-plan 2 4  #t 248320 2560)) => "mg_lmhead_spec_q4_0_m4")
+      (check (plan-name (spec-lmhead-q6k-plan 2 8  #t 248320 2560)) => "mg_lmhead_pk_v8_f32_q4_0")
+      (check (plan-name (spec-lmhead-q6k-plan 2 16 #t 248320 2560)) => "mg_lmhead_pk_v16_f32_q4_0"))
+
+    (test-case "8. Pure-Scheme Safetensors EAGLE-3 loader, IEEE-754 codecs, d2t FR-Spec & direct-2H fold"
+      ;; 8A. IEEE-754 F16 / BF16 / F32 bit codecs
+      (check (< (abs (- (ieee754-f16-u16->flonum (ieee754-flonum->f16-u16 -2.5)) -2.5)) 1e-4) => #t)
+      (check (< (abs (- (ieee754-f16-u16->flonum (ieee754-flonum->f16-u16 0.125)) 0.125)) 1e-5) => #t)
+      (check (< (abs (- (ieee754-bf16-u16->flonum #x3F80) 1.0)) 1e-6) => #t)
+      (check (< (abs (- (ieee754-bf16-u16->flonum #xC020) -2.5)) 1e-5) => #t)
+      (check (< (abs (- (ieee754-f32-u32->flonum #x3FC00000) 1.5)) 1e-6) => #t)
+      ;; 8B. Synthetic official HuggingFace direct-2H `.safetensors` + `I64 d2t` -> canonical `KEG3`
+      (let* ((join-comma (lambda (xs) (if (null? xs) "" (let lp ((r (cdr xs)) (acc (car xs)))
+                                                          (if (null? r) acc (lp (cdr r) (string-append acc "," (car r))))))))
+             (mk-st
+               (lambda (specs)
+                 (let* ((off 0)
+                        (parts '())
+                        (jparts
+                          (map (lambda (sp)
+                                 (let* ((nm (car sp)) (dt (cadr sp)) (sh (caddr sp)) (bs (cadddr sp))
+                                        (nb (u8vector-length bs)) (s0 off) (s1 (+ off nb)))
+                                   (set! off s1)
+                                   (set! parts (cons bs parts))
+                                   (string-append
+                                     "\"" nm "\":{\"dtype\":\"" dt "\",\"shape\":["
+                                     (join-comma (map number->string sh))
+                                     "],\"data_offsets\":[" (number->string s0) "," (number->string s1) "]}")))
+                               specs))
+                        (hdr-u8 (string->bytes (string-append "{" (join-comma jparts) "}")))
+                        (hlen   (u8vector-length hdr-u8))
+                        (out    (make-u8vector (+ 8 hlen off) 0)))
+                   (u8vector-set! out 0 (fxand hlen #xFF))
+                   (u8vector-set! out 1 (fxand (fxarithmetic-shift-right hlen 8) #xFF))
+                   (u8vector-set! out 2 (fxand (fxarithmetic-shift-right hlen 16) #xFF))
+                   (u8vector-set! out 3 (fxand (fxarithmetic-shift-right hlen 24) #xFF))
+                   (subu8vector-move! hdr-u8 0 hlen out 8)
+                   (let ((p (+ 8 hlen)))
+                     (for-each (lambda (b)
+                                 (let ((n (u8vector-length b)))
+                                   (subu8vector-move! b 0 n out p)
+                                   (set! p (+ p n))))
+                               (reverse parts)))
+                   out)))
+             (mk-f16 (lambda (cnt val)
+                       (let ((u (make-u8vector (* cnt 2) 0)) (b (ieee754-flonum->f16-u16 val)))
+                         (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                           (u8vector-set! u (* i 2) (fxand b #xFF))
+                           (u8vector-set! u (+ (* i 2) 1) (fxand (fxarithmetic-shift-right b 8) #xFF))))))
+             (mk-bf16 (lambda (cnt bits)
+                        (let ((u (make-u8vector (* cnt 2) 0)))
+                          (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                            (u8vector-set! u (* i 2) (fxand bits #xFF))
+                            (u8vector-set! u (+ (* i 2) 1) (fxand (fxarithmetic-shift-right bits 8) #xFF))))))
+             (mk-f32-one (lambda (cnt)
+                           (let ((u (make-u8vector (* cnt 4) 0)))
+                             (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                               (u8vector-set! u (+ (* i 4) 2) #x80)
+                               (u8vector-set! u (+ (* i 4) 3) #x3F)))))
+             (mk-i64 (lambda (vals)
+                       (let* ((n (length vals)) (u (make-u8vector (* n 8) 0)))
+                         (let lp ((xs vals) (i 0))
+                           (if (null? xs) u
+                             (let ((v (car xs)))
+                               (u8vector-set! u (* i 8) (fxand v #xFF))
+                               (u8vector-set! u (+ (* i 8) 1) (fxand (fxarithmetic-shift-right v 8) #xFF))
+                               (lp (cdr xs) (+ i 1))))))))
+             ;; Direct-2H official EAGLE-3: H=64, I_d=64, n_q=2, n_kv=1, hd=32 -> q_dim=64, kv_dim=32
+             (st-dir2h
+               (mk-st (list
+                        (list "fc.weight"                          "F16"  '(64 192) (mk-f16 (* 64 192) 0.5))
+                        (list "midlayer.input_layernorm.weight"    "F32"  '(64)     (mk-f32-one 64))
+                        (list "midlayer.hidden_norm.weight"        "F32"  '(64)     (mk-f32-one 64))
+                        (list "midlayer.self_attn.q_proj.weight"   "F16"  '(64 128) (mk-f16 (* 64 128) 0.25))
+                        (list "midlayer.self_attn.k_proj.weight"   "F16"  '(32 128) (mk-f16 (* 32 128) -0.25))
+                        (list "midlayer.self_attn.v_proj.weight"   "F16"  '(32 128) (mk-f16 (* 32 128) 0.5))
+                        (list "midlayer.self_attn.o_proj.weight"   "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.post_attention_layernorm.weight" "F32" '(64) (mk-f32-one 64))
+                        (list "midlayer.mlp.gate_proj.weight"      "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.mlp.up_proj.weight"        "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.mlp.down_proj.weight"      "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "norm.weight"                        "F32"  '(64)     (mk-f32-one 64))
+                        ;; d2t offsets: tid[i] = i + d2t[i] -> [100, 200, 300, 500]
+                        (list "d2t"                                "I64"  '(4)      (mk-i64 '(100 199 298 497))))))
+             (keg (eagle-safetensors->keg3-u8vector st-dir2h 64 2048 +eagle-dt-q4-0+ 2 1 32 1000000.0))
+             (hdr (and keg (eagle-keg3-parse-header keg 64))))
+        (check (safetensors-buffer? st-dir2h) => #t)
+        (check (u8vector? keg) => #t)
+        (check (safetensors-buffer? keg) => #f)
+        (check (eagle-keg3-header? hdr) => #t)
+        (check (eagle-keg3-header-flags hdr) => +eagle-flag-direct-2h-qkv+)
+        (check (eagle-keg3-header-frspec-cnt hdr) => 4)
+        (let ((fr (eagle-keg3-extract-frspec-u32 keg (+ +eagle-keg3-header-bytes+ (eagle-keg3-header-weight-bytes hdr)) 4)))
+          (check (u32vector-ref fr 0) => 100)
+          (check (u32vector-ref fr 1) => 200)
+          (check (u32vector-ref fr 2) => 300)
+          (check (u32vector-ref fr 3) => 500))
+        ;; Wrong expected hidden dimension MUST fail closed (`#f`)
+        (check (eagle-safetensors->keg3-u8vector st-dir2h 128 2048 +eagle-dt-q4-0+ 2 1 32 1000000.0) => #f)))
+
+    (test-case "9. Grouped Verify GQA (`T_BLK=8`, `8x` KV reuse) 5-backend lowering"
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-grouped-verify-attn-tiles-ast L)))
+            (check (= (length ast) 3) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (let ((base-ast (emit-grouped-verify-attn-tiles-ast TileLoweringBase.)))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
+
+    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorem 16): Dead & Refuted Kernels Absent"
+      (let* ((all-ast (emit-graph-batch-core-ast))
+             (knames  (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) all-ast)))
+        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, and silicon-refuted FFN/Q2 kernels MUST be absent!
+        (for-each
+          (lambda (dead-k)
+            (check (memq dead-k knames) => #f))
+          '(mg_qmm_mv4_2d mg_glu_mv4_2d mg_qmm_mv8_nr1 mg_glu_mv8_nr1 mg_lmhead_mv4_2d
+            mg_qmm_sb mg_glu_sb mg_lmhead_sb mg_router_sel_b1
+            mg_qmm_coal_amx_q4_0 mg_ffn_gate_screen_exact_q4_0 mg_pack_q2_lm64_from_q4_0))
+        ;; Active Shannon-entropy-first kernels MUST be present!
+        (for-each
+          (lambda (live-k)
+            (check (and (memq live-k knames) #t) => #t))
+          '(mg_pack_q4_gpu_tile mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16
+            mg_gqa_vgrp_d128_b mg_gqa_vgrp_d256_b mg_gqa_vgrp_d512_b
+            mg_eagle_draft_gqa_attn_b1 mg_lmhead_shortlist))))))

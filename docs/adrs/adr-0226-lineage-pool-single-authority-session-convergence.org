@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0226: Single-Authority Lineage Pool & Speculative Trajectory Session Convergence
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0226: Single-Authority Lineage Pool & Speculative Trajectory Session Convergence :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0226
+:ARTIFACT_KIND: adr
+:STATUS: accepted
+:SYSML_REQ: REQ-DELC-16, REQ-LINEAGE-POOL-SINGLE-AUTHORITY
+:LEAN_PROOF: dev/proofs/lean/LineagePoolCoherencySafety.lean
+:QUINT_SPEC: dev/proofs/quint/lineage_pool_coherency_spec.qnt
+:END:
+
+** Context
+Following the convergence of KV tiering/Graph-KV planning and sparse MoE strata residency onto `runtime/emmu-kv/`, `server/emmu-kv-tiering-plane/lineage-pool.ss` (410 LOC) remained the final module in `server/emmu-kv-tiering-plane/` holding raw unguarded `mutex-lock!` calls (8 sites) and parallel mutable server-global tables (`*spec-ctrl-tbl*`, `*no-lineage-draft-tbl*`, `*req-hist-tbl*`, an unsynchronized `*pool-pub-cursor-tbl*`, and an unsynchronized lazy `*lineage-pool*` singleton). Concurrently, an audit of `std/algorithms/lineage-pool-core.ss` (14 raw `mutex-lock!`) and `std/algorithms/lineage-pool.ss` (2 raw `mutex-lock!`) uncovered six concurrency and graph-safety flaws:
+1. Lock-free Seqlock reads checked quarantine/parent counts only at entry, allowing a concurrent `lineage-pool-quarantine!` to slip past Seqlock commit without bumping slot sequence or policy epoch.
+2. Parent-link cycle detection and transitive quarantine checks truncated ancestor walks at fixed depth 16, allowing deep cycles and transitive quarantine bypasses.
+3. Unguarded raw `mutex-lock!` and unbracketed Seqlock write pairs could leak locks or leave `seq-box` odd on exception/abort, permanently livelocking lock-free readers.
+4. No exact-once atomic close fence existed to reject post-shutdown mutations and drafts cleanly.
+5. Directory snapshots were not scrubbed prior to slot teardown or LRU victim reassignment, and concurrent slot reassignment during `lineage-pool-append!` silently dropped verified tokens.
+6. `server/emmu-kv-tiering-plane/lineage-pool.ss` mutated `*pool-pub-cursor-tbl*` without synchronization and updated `req-hist-buf` outside its lock.
+
+** Decision
+1. Encode positive SysML v2 single-authority requirement `REQ-LINEAGE-POOL-SINGLE-AUTHORITY` in `project.sysml` and `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-16` (`SingleAuthorityLineagePoolSafe`, positive witness `p16SingleAuthorityLineagePool`, and adversarial negative witnesses `n30..n32`) in `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml` (`Audit() = true`).
+2. Converge all per-request trajectory session state (`lineage-session-ledger`, `spec-phase-ctrl`, `req-hist-buf`, serialized monotonic bigram-seam streaming cursor, opt-out registry, producer-salted key derivation, and structural triggers) into authoritative `std/algorithms/lineage-pool-session.ss`, re-exported by `std/algorithms/lineage-pool.ss` and mounted under Yuanxu Feature `(algorithms +lineage-pool)` (`LineagePoolDrafter.`, `StdLineagePoolFeatureContract`).
+3. Harden `std/algorithms/lineage-pool-core.ss` and `std/algorithms/lineage-pool.ss` with `:std/sync/mutex-guard` (`with-owned-mutex-wait`, zero raw `mutex-lock!`), unwind-safe `%with-slot-seqlock-write!`, dual-fenced Seqlock policy-epoch/quarantine/parent/close validation, full-graph finite ancestor traversal (`%lp-ancestors-full-locked`), pre-teardown directory scrubbing, bounded append retry on concurrent slot reassignment, exact-once CAS `lineage-pool-close!`, and tracked CLOS-MOP specialization on `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`.
+4. Shrink `server/emmu-kv-tiering-plane/lineage-pool.ss` from 410 LOC into a stateless thin leaf adapter over one eagerly initialized `lineage-session-ledger`, bringing the entire `server/emmu-kv-tiering-plane/` directory and `std/algorithms/lineage-pool*.ss` to zero raw `mutex-lock!`.
+
+** Formal & Empirical Verification
+- SysML v2: strict validation across `project.sysml`, `dev/sysml/system-requirements.sysml`, and `delc-graph-kv-epistemic-backbone.sysml` (`Audit() = true`).
+- Lean 4: `dev/proofs/lean/LineagePoolCoherencySafety.lean` (`lean -DwarningAsError=true`, 21 standalone theorems: 6 Red-Team + 15 Blue-Team, zero `sorry`/`axiom`/`admit`/`private`/digits).
+- Quint: `dev/proofs/quint/lineage_pool_coherency_spec.qnt` (`quint test` 3/3 + Rust `100,000 x 60` `--invariant=invAll`, zero violations).
+- Runtime/CAS/Metal: targeted AOT `gxc -O` compilation, `Std.Testing` `define-algorithm-spec` PBT/`O-const`/benchmark + Actor-Fanout `-:p4` concurrency tests, parallel isolated CAS regression suite, and triple live Apple Silicon Metal (`OpenJEV-4B Q4_0`) E2E verification.

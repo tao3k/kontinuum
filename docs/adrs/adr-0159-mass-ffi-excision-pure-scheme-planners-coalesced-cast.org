@@ -1,0 +1,110 @@
+#+TITLE: ADR-0159: Mass Per-Component FFI Excision (-72 FFI), Pure-Scheme Silicon Bank & Streaming Fabric Planners, and 128B-Coalesced Pure-Scheme c-ast Roofline Lift
+#+DATE: 2026-12-07
+#+STARTUP: showall
+
+* ADR-0159: Mass FFI Excision, Pure-Scheme Planner Migration, and Coalesced c-ast Roofline Lift
+:PROPERTIES:
+:ID: kont-adr-0159
+:SDD_KIND: adr
+:SDD_SCHEMA: kontinuum.adr.v1
+:SDD_STATUS: accepted
+:SDD_PARENT: kont-adr-0158
+:END:
+
+** Context
+
+Following =ADR-0157= (which established the 5-primitive domain-blind
+=metal-objc-gpu= native sidecar and pure-Scheme =c-ast= lossless GEMV
+foundation) and upstream =REQ-IDWR-109= (which converged =csrc/ffi-idwr-emmu.ss=
+from 217 to 109 bindings), an exhaustive repository-wide audit of all 24
+=csrc/ffi-*.ss= modules (1,085 total bindings) revealed three major sources of
+legacy per-component FFI bloat violating the Extreme Separation of Gerbil-Scheme
+and C Frameworks:
+
+1. Two entire pure-logic planner stacks (=csrc/ffi-resumable-silicon-bank.ss= +
+   =substrate_resumable_silicon_bank.c= + =kont_emmu_resumable_silicon_bank.h=,
+   709L; and =csrc/ffi-streaming-silicon-fabric.ss= +
+   =substrate_streaming_silicon_fabric.c= +
+   =kont_emmu_streaming_silicon_fabric.h=, 897L) contained zero OS or Metal
+   syscalls of their own—only pure integer wave-lifecycle, byte-budget, and
+   cursor-monotonicity decision logic plus a forwarded call to the already-bound
+   =darwin-mach-vm= primitive =c-kont-probe-uma-headroom=.
+2. Fifteen per-operator =c-kont-metal-eval-*-candidate-0ulp= FFI bindings in
+   =csrc/ffi-platform.ss= (and 15 matching C/ObjC wrapper functions and stubs
+   across =kont_abi_eval_slice.h=, =metal_eval_pso.m=, =metal_eval_fwht.h=,
+   =metal_eval_q2t.h=, =metal_eval_ptq1.h=, and =topology.c=) duplicated the
+   single generic =kont_metal_eval_candidate_0ulp= dispatcher.
+3. Fifty verified-dead FFI bindings (and 6 dead static C shims) across
+   =ffi-engine.ss= (31), =ffi-verify.ss= (7), =ffi-shm.ss= (6), =ffi-arena.ss=
+   (3), =ffi-looped.ss= (2), and =ffi-escape-residency-wave.ss= (1) had zero
+   call sites anywhere in the repository.
+4. Meanwhile, our pure-Scheme =c-ast= =Q6_K= and =IQ4_XS= GEMV kernels from
+   =ADR-0157= still had untapped Apple M2 Pro Metal 3 bandwidth headroom due to
+   emulated 64-bit variable shifts on =Q6_K= scales, sequential per-row loads,
+   and 16-bit uncoalesced =ql= reads.
+
+** Decision
+
+1. *Excise 2 Pure-Logic Per-Component C/H/FFI/CBMC Stacks (-7 FFI, -1,606L C/H/FFI)*:
+   - Physically delete =csrc/ffi-resumable-silicon-bank.ss=,
+     =csrc/core/substrate_resumable_silicon_bank.c=,
+     =csrc/include/kont_emmu_resumable_silicon_bank.h=,
+     =dev/proofs/cbmc/emmu-resumable-silicon-bank/=,
+     =csrc/ffi-streaming-silicon-fabric.ss=,
+     =csrc/core/substrate_streaming_silicon_fabric.c=,
+     =csrc/include/kont_emmu_streaming_silicon_fabric.h=, and
+     =dev/proofs/cbmc/emmu-streaming-silicon-fabric/=.
+   - Implement 100% pure-Scheme exact-integer planners in
+     =runtime/emmu-kv/silicon-bank-planner.ss= (0 FFI imports), invoked by
+     =runtime/emmu/resumable-silicon-bank.ss= and
+     =runtime/emmu/streaming-silicon-fabric.ss= with live Mach VM UMA headroom
+     supplied strictly by the existing =darwin-mach-vm= sidecar primitive
+     =c-kont-probe-uma-headroom=.
+   - Lock all four excised files into =dev/check-actuator-boundary.ss= and
+     =runtime/emmu-kv/actuator-boundary.json= so they can never regress.
+2. *Excise All 15 Per-Operator =kont_metal_eval_*= Wrappers (-15 FFI)*:
+   - Route the only two live specific callers (=rmsnorm_f32=, =gemm_q4_0=) in
+     =compiler/live-evolution/objects.ss=, =t/integration/server/poo-msl-tile-staging-test.ss=,
+     and =benchmarks/bench-poo-msl-tile-staging.ss= through the generic
+     =c-kont-metal-eval-candidate-0ulp=.
+   - Delete all 15 per-operator FFI bindings, header declarations, Objective-C
+     wrappers, and non-Metal stubs.
+3. *Excise 50 Verified-Dead FFI Bindings & 6 Dead C Shims (-50 FFI)*:
+   - Remove all 50 zero-caller FFI bindings and 6 dead static C shims across
+     =ffi-engine.ss=, =ffi-verify.ss=, =ffi-shm.ss=, =ffi-arena.ss=,
+     =ffi-looped.ss=, and =ffi-escape-residency-wave.ss=.
+   - Total FFI reduction: =1,085 -> 1,013= (=-72= FFI, =-6.6%=, =0= new FFI,
+     =24 -> 22= FFI files).
+4. *Pure-Scheme =c-ast= Roofline Optimization (0 C Edits)*:
+   - In =kernel/tile-pipeline/lossless-gemv-cegar-ast.ss=: hoist =NR= row loads
+     back-to-back and replace 64-bit emulated variable shifts with 32-bit
+     =uint2= scales in strict =0-ULP= =Q6_K= and =IQ4_XS= kernels; add the
+     128B-coalesced =uint= + =as_type<uchar4>= =Q6_K= SoA kernel family
+     (=kont_msl_q6k_soa_coal_m{1,2,4,8}=, =NR=2, NSG=8=, 256 threads/TG,
+     =0-ULP= batch-invariant across =B=1,2,4,8=).
+
+** Verification & Empirical Evidence
+
+- *Gate 1 (Formal Models)*:
+  - Lean 4: [[file:../../dev/proofs/lean/MassFfiExcisionSidecarConvergenceSafety.lean][MassFfiExcisionSidecarConvergenceSafety.lean]] (26 standalone
+    zero-import theorems, =-DwarningAsError=true=, 0 =sorry=, 0 ASCII digits).
+  - SysML v2 Strict (53rd session package):
+    [[file:../../dev/sysml/compiler/structural-context/mass-ffi-excision-sidecar-convergence-protocols.sysml][mass-ffi-excision-sidecar-convergence-protocols.sysml]]
+    (=Audit() = true=, 12 witnesses, 0 validation errors).
+- *Gate 2 (Real Apple Silicon M2 Pro Metal 3)*:
+  - Pure-Scheme planners: =rsb-plan-wave-lifecycle-pure= =1.52 us/op=
+    (=659.8k ops/s=), =ssf-plan-stream-start-pure= =2.27 us/op= (=440.7k ops/s=),
+    zero FFI marshaling allocation; =emmu-resumable-silicon-bank-test.ss=,
+    =emmu-streaming-silicon-fabric-test.ss=, =poo-msl-tile-staging-test.ss=,
+    =t/yanxu/Runtime/emmu/emmu-test.ss=, and =lossless-gemv-cegar-test.ss= all
+    pass =--no-cache= (=HARNESS-OK=).
+  - Real Metal 3 LPDDR5 silicon (=benchmarks/lossless-gemv-cegar-bench.ss=):
+    - =Q6_K= 128B-coalesced =NR=2/NSG=8= (=29.4 MiB > 24 MiB SLC=): =B=1=
+      =181.4 us= (=161.8 GB/s=, =80.9%= of 200 GB/s spec, =B=1 == B=2 == B=4 == B=8=
+      =0-ULP= batch-invariant); at =58.7 MiB= (=2.45x SLC=), =B=4= sustains
+      =608.5 us= (=96.5 GB/s= = =70.2%= of measured =137.5 GB/s= raw GPU ceiling).
+    - =Q6_K= strict =0-ULP= (=memcmp == 0= vs baseline): =B=1= =298.1 us=
+      (=98.5 GB/s=, =2.79x=), =B=8= =657.9 us= (=4.53x=).
+    - =IQ4_XS= hoisted strict =0-ULP= (=35.6 MiB > 24 MiB SLC=): =B=1=
+      =253.4 us= (=148.9 GB/s=, =74.5%= of 200 GB/s spec), =B=8= =1,045.7 us=
+      (=3.82x=).

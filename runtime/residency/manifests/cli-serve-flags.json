@@ -1,0 +1,18 @@
+{
+  "subcommand": "serve",
+  "description": "Actor-Fanout OpenAI HTTP/1.1 + SSE inference server",
+  "flags": [
+    { "flag": "--port",        "arg-hint": "N",    "env-var": "KONTINUUM_PORT",        "group": "canonical", "adr": "ADR-0128", "summary": "HTTP bind port" },
+    { "flag": "--model-dir",   "arg-hint": "PATH", "env-var": "KONTINUUM_MODEL_DIR",   "group": "canonical", "adr": "ADR-0128", "summary": "Model checkpoint directory" },
+    { "flag": "--model",       "arg-hint": "PATH", "env-var": "KONTINUUM_MODEL_DIR",   "group": "alias",     "adr": "ADR-0128", "summary": "Alias for --model-dir" },
+    { "flag": "--dtype",       "arg-hint": "D",    "env-var": "KONTINUUM_DTYPE",       "group": "canonical", "adr": "ADR-0128", "summary": "Compute weight dtype" },
+    { "flag": "--backend",     "arg-hint": "B",    "env-var": "KONTINUUM_BACKEND",     "group": "canonical", "adr": "ADR-0128", "summary": "Execution backend selector" },
+    { "flag": "--format",      "arg-hint": "F",    "env-var": "KONTINUUM_FORMAT",      "group": "canonical", "adr": "ADR-0128", "summary": "Checkpoint serialization format" },
+    { "flag": "--linear-mode", "arg-hint": "M",    "env-var": "KONTINUUM_LINEAR_MODE", "group": "canonical", "adr": "ADR-0128", "summary": "Linear kernel dispatch mode" },
+    { "flag": "--kv-dtype",    "arg-hint": "K",    "env-var": "KONTINUUM_KV_DTYPE",    "group": "canonical", "adr": "ADR-0128", "summary": "KV cache precision dtype" },
+    { "flag": "--max-seq-len",  "arg-hint": "N",    "env-var": "KONTINUUM_MAX_SEQ_LEN",  "group": "canonical", "adr": "ADR-0128", "summary": "Maximum context sequence length" },
+    { "flag": "--config-dir",   "arg-hint": "DIR",  "env-var": "KONTINUUM_CONFIG_DIR",   "group": "canonical", "adr": "ADR-0191", "summary": "Declarative Dynamic Configuration Interface directory (interface.ss)" },
+    { "flag": "--preset",       "arg-hint": "ID",   "env-var": "KONTINUUM_PRESET",       "group": "canonical", "adr": "ADR-0191", "summary": "Composable POO WorkloadPreset id (interactive-low-latency, deep-reasoning-verified, dense-high-throughput, host-symbiotic-quiet)" },
+    { "flag": "--dry-run-boot", "arg-hint": "BOOL", "env-var": "KONTINUUM_DRY_RUN_BOOT", "group": "canonical", "adr": "ADR-0191", "summary": "Resolve four-layer boot plan, coupled doctor preflight, and SHA-256 digest without allocating GPU memory" }
+  ]
+}

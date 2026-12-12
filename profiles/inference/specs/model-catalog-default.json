@@ -1,0 +1,14 @@
+{
+  "profile-id": "model-catalog-default",
+  "default-model-id": "qwen4-35b-a3b-moe",
+  "active-profile-ids": [
+    "qwen4-35b-a3b-moe"
+  ],
+  "fallback-profile-id": "qwen4-35b-a3b-moe",
+  "max-active-models": 4,
+  "allow-dynamic-profile-load": true,
+  "routing-policy": "profile-match",
+  "pinned-weight-dtype": "q4-k-m",
+  "weight-arena-mode": "uma-pinned",
+  "kv-page-layout": "emmu-paged"
+}

@@ -15,8 +15,9 @@
 ;;;      nesting scaling, branch isolation, and zero-leak check
 ;;;   D. Mid-flight cancellation & COW slab reclamation
 
-(import :std/control
-        :tao3k/kontinuum/csrc/ffi
+(import
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
         :tao3k/kontinuum/benchmarks/lib/common)
 (export main)
 
@@ -152,8 +153,8 @@
           (lp (fx+ i 1)))))))
 
 (def (make-ban-paris-bitset tok V)
-  (let ((bs (c-kont-bitset-create V)))
-    (c-kont-bitset-set-all bs)
+  (let ((bs (emmu-bitset-create V)))
+    (emmu-bitset-set-all! bs)
     (c-kont-tok-filter-bitset-ban-substr tok bs "paris")
     (c-kont-tok-filter-bitset-ban-substr tok bs "Paris")
     (c-kont-tok-filter-bitset-ban-substr tok bs "PARIS")
@@ -185,7 +186,7 @@
     (let loop ()
       (case state
         ((init)
-         (set! seq (c-kont-seq-fork cached-seq))
+         (set! seq (emmu-seq-fork cached-seq))
          (c-kont-batch-reset bctx)
          (c-kont-batch-push-unmasked bctx seq (fx- plen 1) (vector-ref pvec (fx- plen 1)))
          (c-kont-metal-batch-exec-ex mctx bctx 1 1)
@@ -194,7 +195,7 @@
                          (decode-span! mctx bctx seq plen first-tok cut-step #f eos)))
              ;; Save explicit FSM checkpoint frame at cut-step
              (set! cut-frame
-               (make-fsm-cut-frame (c-kont-seq-fork seq)
+               (make-fsm-cut-frame (emmu-seq-fork seq)
                                    (fx+ plen p-used)
                                    last-tok p-vec p-used))
              (set! state 'clause2-first)
@@ -226,9 +227,9 @@
                    (set! state 'rollback-restore)
                    (loop)))))))
         ((rollback-restore)
-         (c-kont-seq-release-all seq)
+         (emmu-seq-release-all! seq)
          (let ((tr0 (now-s)))
-           (set! seq (c-kont-seq-fork (fsm-cut-frame-seq cut-frame)))
+           (set! seq (emmu-seq-fork (fsm-cut-frame-seq cut-frame)))
            (set! restore-us (* (- (now-s) tr0) 1e6)))
          (set! state 'clause2-repair)
          (loop))
@@ -251,9 +252,9 @@
                (set! state 'done)
                (loop)))))
         ((done)
-         (when seq (c-kont-seq-release-all seq))
-         (when cut-frame (c-kont-seq-release-all (fsm-cut-frame-seq cut-frame)))
-         (when bs (c-kont-bitset-destroy bs))
+         (when seq (emmu-seq-release-all! seq))
+         (when cut-frame (emmu-seq-release-all! (fsm-cut-frame-seq cut-frame)))
+         (when bs (emmu-bitset-destroy! bs))
          (let ((total-ms (* (- (now-s) t0) 1000.0)))
            (vector ok? rolled-back? total-ms restore-us verify-us recomp-toks final-text)))))))
 
@@ -261,7 +262,7 @@
 ;;; Arm B: Native SRFI-226 Delimited Continuation captured at original cut
 ;;; -------------------------------------------------------------------------
 
-(def (run-clause-episode-srfi226 model tok arena mctx bctx cached-seq pvec cut-step total-gen natural-fail?)
+(def (run-clause-episode-continuation model tok arena mctx bctx cached-seq pvec cut-step total-gen natural-fail?)
   (let* ((V (c-kont-model-vocab-size model))
          (eos (c-kont-tok-eos-id tok))
          (plen (vector-length pvec))
@@ -270,7 +271,7 @@
          (verify-us 0.0)
          (recomp-toks 0)
          (rolled-back? #f))
-    (let* ((seq0 (c-kont-seq-fork cached-seq))
+    (let* ((seq0 (emmu-seq-fork cached-seq))
            (first-tok (begin
                         (c-kont-batch-reset bctx)
                         (c-kont-batch-push-unmasked bctx seq0 (fx- plen 1) (vector-ref pvec (fx- plen 1)))
@@ -278,20 +279,20 @@
                         (c-kont-batch-result-token bctx 0))))
       (let-values (((p-vec p-used last-tok)
                     (decode-span! mctx bctx seq0 plen first-tok cut-step #f eos)))
-        (let ((ckpt-seq (c-kont-seq-fork seq0))
+        (let ((ckpt-seq (emmu-seq-fork seq0))
               (cut-pos (fx+ plen p-used))
               (rem (max 1 (fx- total-gen p-used)))
               (p-txt (vec->text tok p-vec p-used)))
-          (c-kont-seq-release-all seq0)
+          (emmu-seq-release-all! seq0)
           ;; Capture the true delimited continuation `k` AT THE ORIGINAL CLAUSE EXTENT!
           (let ((res
                  (with-handler
                    (((%eff-clause-cut k _tag)
                      ;; First attempt: run suffix without repair mask
-                     (let* ((s1 (c-kont-seq-fork ckpt-seq))
+                     (let* ((s1 (emmu-seq-fork ckpt-seq))
                             (r1 (resume-multishot k (vector s1 #f #f)))
                             (ok1? (vector-ref r1 0)))
-                       (c-kont-seq-release-all s1)
+                       (emmu-seq-release-all! s1)
                        (if ok1?
                          r1
                          ;; Validation failed: build repair bitset & resume SAME delimited suffix `k`
@@ -300,10 +301,10 @@
                                 (_ (set! verify-us (+ verify-us (* (- (now-s) tv1) 1e6))))
                                 (_ (set! rolled-back? #t))
                                 (tr0 (now-s))
-                                (s2 (c-kont-seq-fork ckpt-seq))
+                                (s2 (emmu-seq-fork ckpt-seq))
                                 (r2 (resume-multishot k (vector s2 bs tr0))))
-                           (c-kont-seq-release-all s2)
-                           (c-kont-bitset-destroy bs)
+                           (emmu-seq-release-all! s2)
+                           (emmu-bitset-destroy! bs)
                            r2))))
                     (return: (v) v))
                    ;; Original clause program body (single linear expression, zero FSM state table)
@@ -321,7 +322,7 @@
                               (good? (if natural-fail? (not (string-contains-ci? txt "paris")) #t)))
                          (set! verify-us (+ verify-us (* (- (now-s) tv0) 1e6)))
                          (vector good? txt)))))))
-            (c-kont-seq-release-all ckpt-seq)
+            (emmu-seq-release-all! ckpt-seq)
             (let ((total-ms (* (- (now-s) t0) 1000.0)))
               (vector (vector-ref res 0) rolled-back? total-ms restore-us verify-us
                       recomp-toks (vector-ref res 1)))))))))
@@ -338,7 +339,7 @@
     (let itloop ((it 0))
       (when (fx< it iters)
         ;; Explicit manual DFS stack of (level seq branch-tag pending-children)
-        (let ((stack (list (vector 0 (c-kont-seq-fork root) 0))))
+        (let ((stack (list (vector 0 (emmu-seq-fork root) 0))))
           (let dfs ()
             (when (pair? stack)
               (let* ((frame (car stack))
@@ -350,58 +351,58 @@
                 (if (fx= lv depth)
                   (begin
                     (set! total-leaves (fx+ total-leaves 1))
-                    (c-kont-seq-release-all sq)
+                    (emmu-seq-release-all! sq)
                     (dfs))
                   (let* ((tr0 (now-s))
-                         (c1 (c-kont-seq-fork sq))
-                         (c2 (c-kont-seq-fork sq))
+                         (c1 (emmu-seq-fork sq))
+                         (c2 (emmu-seq-fork sq))
                          (dt (* (- (now-s) tr0) 1e6)))
                     (set! restore-samples (cons dt restore-samples))
-                    (c-kont-seq-append-new-block c1)
-                    (c-kont-seq-append-new-block c2)
-                    (c-kont-seq-release-all sq)
+                    (emmu-seq-append-new-block! c1)
+                    (emmu-seq-append-new-block! c2)
+                    (emmu-seq-release-all! sq)
                     (if (and cancel-half? (fx= lv (fxquotient depth 2)))
                       (begin
                         ;; Cancel right sibling mid-flight
                         (set! total-cancelled (fx+ total-cancelled 1))
-                        (c-kont-seq-release-all c2)
+                        (emmu-seq-release-all! c2)
                         (set! stack (cons (vector (fx+ lv 1) c1 (fx+ (* tag 2) 1)) stack)))
                       (set! stack (cons (vector (fx+ lv 1) c1 (fx+ (* tag 2) 1))
                                         (cons (vector (fx+ lv 1) c2 (fx+ (* tag 2) 2)) stack))))
                     (dfs)))))))
         (itloop (fx+ it 1))))
     (let ((wall-ms (* (- (now-s) t0) 1000.0))
-          (live (c-kont-arena-live-blocks arena)))
+          (live (emmu-arena-live-blocks arena)))
       (vector wall-ms
               (percentile-us restore-samples 50.0)
               (percentile-us restore-samples 99.0)
               total-leaves total-cancelled live))))
 
-(def (bench-nested-depth-srfi226 arena root depth iters cancel-half?)
+(def (bench-nested-depth-continuation arena root depth iters cancel-half?)
   (let ((restore-samples '())
         (total-leaves 0)
         (total-cancelled 0)
         (t0 (now-s)))
     (let itloop ((it 0))
       (when (fx< it iters)
-        (let explore ((lv 0) (sq (c-kont-seq-fork root)) (tag 0))
+        (let explore ((lv 0) (sq (emmu-seq-fork root)) (tag 0))
           (if (fx= lv depth)
             (begin
               (set! total-leaves (fx+ total-leaves 1))
-              (c-kont-seq-release-all sq))
+              (emmu-seq-release-all! sq))
             (with-handler
               (((%eff-nested-fork k cur-sq)
                 (let* ((tr0 (now-s))
-                       (c1 (c-kont-seq-fork cur-sq))
-                       (c2 (c-kont-seq-fork cur-sq)))
-                  (c-kont-seq-append-new-block c1)
-                  (c-kont-seq-append-new-block c2)
-                  (c-kont-seq-release-all cur-sq)
+                       (c1 (emmu-seq-fork cur-sq))
+                       (c2 (emmu-seq-fork cur-sq)))
+                  (emmu-seq-append-new-block! c1)
+                  (emmu-seq-append-new-block! c2)
+                  (emmu-seq-release-all! cur-sq)
                   (resume-multishot k (vector c1 (fx+ (* tag 2) 1) tr0))
                   (if (and cancel-half? (fx= lv (fxquotient depth 2)))
                     (begin
                       (set! total-cancelled (fx+ total-cancelled 1))
-                      (c-kont-seq-release-all c2))
+                      (emmu-seq-release-all! c2))
                     (resume-multishot k (vector c2 (fx+ (* tag 2) 2) #f)))))
                (return: (v) v))
               (let* ((child (perform %eff-nested-fork sq))
@@ -413,7 +414,7 @@
                 (explore (fx+ lv 1) c-sq c-tag)))))
         (itloop (fx+ it 1))))
     (let ((wall-ms (* (- (now-s) t0) 1000.0))
-          (live (c-kont-arena-live-blocks arena)))
+          (live (emmu-arena-live-blocks arena)))
       (vector wall-ms
               (percentile-us restore-samples 50.0)
               (percentile-us restore-samples 99.0)
@@ -423,14 +424,14 @@
   (let* ((plen (vector-length pvec))
          (tpb (c-kont-model-tokens-per-block model))
          (max-blks (fx+ (fxquotient (fx+ plen total-gen 64) tpb) 4))
-         (cached (c-kont-seq-create arena max-blks)))
+         (cached (emmu-seq-create arena max-blks)))
     (prefill-prompt! mctx bctx cached pvec 64)
     (let ((fsm-tot 0.0) (fsm-rst '()) (fsm-ver 0.0) (fsm-rec 0) (fsm-ok 0) (fsm-txt "")
           (k-tot 0.0)   (k-rst '())   (k-ver 0.0)   (k-rec 0)   (k-ok 0)   (k-txt ""))
       (let lp ((i 0))
         (when (fx< i trials)
           (let ((rf (run-clause-episode-fsm model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?))
-                (rk (run-clause-episode-srfi226 model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?)))
+                (rk (run-clause-episode-continuation model tok arena mctx bctx cached pvec cut-step total-gen natural-fail?)))
             (when (vector-ref rf 0) (set! fsm-ok (fx+ fsm-ok 1)))
             (set! fsm-tot (+ fsm-tot (vector-ref rf 2)))
             (set! fsm-rst (cons (vector-ref rf 3) fsm-rst))
@@ -444,8 +445,8 @@
             (set! k-rec (fx+ k-rec (vector-ref rk 5)))
             (set! k-txt (vector-ref rk 6))
             (lp (fx+ i 1)))))
-      (c-kont-seq-release-all cached)
-      (let ((live (c-kont-arena-live-blocks arena))
+      (emmu-seq-release-all! cached)
+      (let ((live (emmu-arena-live-blocks arena))
             (parity? (string=? fsm-txt k-txt))
             (n (exact->inexact trials)))
         (displayln "H2_CLAUSE | regime=" label
@@ -469,7 +470,7 @@
                    " | live_slabs=" live)))))
 
 (def (main . _args)
-  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
          (quant (getenv "KONTINUUM_QUANT" "q4"))
          (use-q4? (string=? quant "q4"))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
@@ -487,7 +488,7 @@
                     (c-kont-model-load-hf-dir-q4 model-dir tpb)
                     (c-kont-model-load-hf-dir model-dir tpb)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create 1024 kv-bytes))
+           (arena (emmu-arena-create 1024 kv-bytes))
            (mctx (c-kont-metal-ctx-create model arena 64 2048))
            (bctx (c-kont-batch-ctx-create model 64 2048)))
       ;; Regime A: Clean (zero-failure) path
@@ -498,16 +499,16 @@
         (run-clause-regime model tok arena mctx bctx p-nat "B1-natural-fail-early-cut" 8 gen-len trials #t)
         (run-clause-regime model tok arena mctx bctx p-nat "B2-natural-fail-late-cut" 20 gen-len trials #t))
       ;; Regime C & D: Nested multi-depth fork/backtrack & mid-flight cancellation over COW slab arena
-      (let* ((root (c-kont-seq-create arena 64)))
-        (c-kont-seq-append-new-block root)
-        (c-kont-seq-append-new-block root)
+      (let* ((root (emmu-seq-create arena 64)))
+        (emmu-seq-append-new-block! root)
+        (emmu-seq-append-new-block! root)
         (for-each
           (lambda (depth)
             (let ((iters (if (fx>= depth 8) (max 4 (quotient nest-iters 8)) nest-iters)))
               (let ((rf (bench-nested-depth-fsm arena root depth iters #f))
-                    (rk (bench-nested-depth-srfi226 arena root depth iters #f))
+                    (rk (bench-nested-depth-continuation arena root depth iters #f))
                     (rfc (bench-nested-depth-fsm arena root depth iters #t))
-                    (rkc (bench-nested-depth-srfi226 arena root depth iters #t)))
+                    (rkc (bench-nested-depth-continuation arena root depth iters #t)))
                 (displayln "H2_NESTED | depth=" depth " | mode=full-tree | iters=" iters
                            " | FSM_wall_ms=" (fmt2 (vector-ref rf 0))
                            " | FSM_p50_us=" (fmt2 (vector-ref rf 1))
@@ -525,10 +526,10 @@
                            " | cancelled=" (vector-ref rkc 4)
                            " | live_after=" (vector-ref rkc 5)))))
           '(1 2 4 8))
-        (c-kont-seq-release-all root))
-      (displayln "H2_COMPLEXITY | FSM_states=5 | FSM_frame_structs=1 | FSM_explicit_stack_ops=4 | SRFI226_handlers=1 | SRFI226_manual_stacks=0 | live_slabs_final=" (c-kont-arena-live-blocks arena))
+        (emmu-seq-release-all! root))
+      (displayln "H2_COMPLEXITY | FSM_states=5 | FSM_frame_structs=1 | FSM_explicit_stack_ops=4 | SRFI226_handlers=1 | SRFI226_manual_stacks=0 | live_slabs_final=" (emmu-arena-live-blocks arena))
       (c-kont-batch-ctx-destroy bctx)
       (c-kont-metal-ctx-destroy mctx)
-      (c-kont-arena-destroy arena)
+      (emmu-arena-destroy! arena)
       (c-kont-model-destroy model)
       (c-kont-tok-destroy tok))))

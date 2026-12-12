@@ -1,0 +1,106 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0023 — Frontier 3D Stacked GGUF Experts, Lossless Merged attn_kv_b Adaptation & NVIDIA CUDA 8-Dtype MLA/DSA/MoE Kernel Parity
+#+AUTHOR: tao3k team
+#+DATE: 2026-12-01
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0023 — Frontier 3D Stacked GGUF Experts, Lossless Merged attn_kv_b Adaptation & NVIDIA CUDA 8-Dtype MLA/DSA/MoE Kernel Parity :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0023
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Accepted & Implemented (2026-12-01). Builds directly on
+[[file:adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]],
+[[file:adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]], and
+[[file:adr-0019-mla-latent-sparse-moe.org][ADR-0019]]. Strictly upholds
+=REQ-GATEWAY-ENGINE-SEPARATION= (ADR-0015) and
+=REQ-ORTHOGONAL-CAPABILITY-AXES= (zero hardcoded model-version presets, zero
+fixed thread stack limits, pure frontier standard adaptation).
+
+** Context
+
+Following ADR-0022's Apple Silicon Grouped AMX Sparse MoE, Split-8 Flash-MLA,
+and 8-thread Portable C11 SIMD MLA/MoE convergence, two cross-ecosystem gaps
+remained for frontier MLA/DSA/MoE deployments:
+
+1. *Frontier GGUF v3 Tensor Shapes*: Modern frontier MoE exports emit routed
+   experts as 3D stacked tensors =[K, N, E]=
+   (=blk.L.ffn_{gate,up,down}_exps.weight=), and frontier MLA exports may supply
+   either split (=attn_k_b= + =attn_v_b=) or merged (=attn_kv_b=) up-projection
+   tensors. Previously, =gguf.c= / =gguf_writer.c= only handled flat 2D expert
+   tensors without fail-closed shape verification and rejected merged
+   =attn_kv_b.weight= checkpoints.
+2. *NVIDIA CUDA Backend MLA / DSA Sparse-MLA & 8-Dtype Sparse MoE Parity*:
+   While Portable C11 CPU SIMD and Apple Silicon Metal executed all 8 weight
+   dtypes for MLA/DSA/MoE, =csrc/backends/cuda/cuda_backend.cu= only provided
+   dense GQA kernels and 4 registered 6-tuple entries, leaving CUDA without
+   MLA, DSA, or Sparse MoE device kernels.
+
+** Decision
+
+*** 1. Frontier 3D Stacked =[K, N, E]= Expert & Lossless Merged =attn_kv_b= GGUF Adaptation
+
+- =gguf_writer.c= emits 3D stacked =[K, N, E]= (=n_dims = 3=) for
+  =blk.L.ffn_{gate,up,down}_exps.weight=.
+- =gguf.c= enforces fail-closed shape validation in =bind_gguf_matrix= and
+  =bind_gguf_expert_tensor=, mapping 3D stacked =[K, N, E]= zero-copy into
+  =[E*N, K]= directly over POSIX =mmap= (Lean Thm 108).
+- =gguf.c= adapts to merged =blk.L.attn_kv_b.weight= (2D =[r_kv, n_heads*(d_nope+d_v)]=
+  or 3D =[r_kv, d_nope+d_v, n_heads]=) via =split_merged_kv_b_tensor=, preserving
+  exact quantized row bytes with zero dequantization loss across all 8 dtypes
+  (Lean Thm 109) and verified bit-identically (=memcmp == 0=) against split
+  exports in =kont_verify_mla_moe_gguf_0ulp=.
+
+*** 2. NVIDIA CUDA 0-ULP 8-Dtype MLA / DSA Sparse-MLA & Sparse MoE Kernels
+
+- Extracted =csrc/backends/cuda/cuda_mla_moe.cuh= implementing:
+  - Unified 8-dtype device dequantization (=F32=, =F16=, =Q4_0= Split-SoA,
+    =BF16=, =FP8_E4M3=, =Q8_0=, =Q4_K_M= 144B/256, =Q6_K= 210B/256) with exact
+    bit-level FP8 decode (zero =ldexp=, zero silent-zero fallthrough) and
+    warp-32 binary shuffle-down reduction (=__shfl_down_sync=, isomorphic to
+    Apple Metal =simd_shuffle_down=, Lean Thm 110).
+  - =kont_cu_mla_compress_scatter_0ulp=, =kont_cu_mla_absorbed_dsa_attn_0ulp=,
+    =kont_cu_moe_router_topk_0ulp=, and =kont_cu_moe_canonical_swiglu_down_0ulp=
+    (zero =atomicAdd=, zero fixed stack arrays, exact =B=1 == B=N= invariance).
+- Registered all 4 new kernels in =kont_cuda_backend_register()= (8 total CUDA
+  6-tuple entries) and extended =csrc/tools/verify_cuda_vmm_ci.cc= to execute
+  and verify all 4 kernels across all 8 quantized weight dtypes (=B=1 == B=4=
+  =memcmp == 0=, non-zero guard, DSA =topk=3= sink+tail retention) under strict
+  C++17 =-Wall -Wextra -Werror=.
+
+*** 3. Formal Guarantees & Measured Apple M2 Pro Benchmarks
+
+- Mechanized in Lean 4 Theorems 108--111
+  (=dev/proofs/lean/FrontierGgufAndCudaMlaMoe.lean=, =-DwarningAsError=true=,
+  0 warnings / 0 =sorry=) and Quint Spec #31
+  (=dev/proofs/quint/frontier-gguf-cuda-mla-moe/=, 6 invariants + 6 adversarial
+  mutants + Yuanxu =Proofs.Quint= descriptor & test).
+- Adds =kont_bench_mla_moe_ms= (=c-kont-bench-mla-moe-ms=) to measure live
+  Apple M2 Pro Grouped AMX MoE + Split-8 Flash-MLA vs 8-thread CPU SIMD latency
+  across =F16=, =Q8_0=, =Q4_K_M=, and =Q6_K=.
+
+** Measured Apple M2 Pro Metal (Grouped AMX + Split-8 Flash-MLA) vs 8-Thread CPU SIMD
+
+Scaled frontier 3D-stacked GGUF benchmark (=2L, H=1024, n_heads=8, r_kv=256,
+d_nope=128, d_rope=64, E=16, K=4, moe_ffn=512, sh_ffn=256, vocab=1024, tpb=16,
+Q8_0 KV, Sigmoid+Bias, prefill=80t / DSA topk=4=, measured via
+=c-kont-bench-mla-moe-ms=):
+
+| Weight Dtype | DSA-MLA+MoE Metal (ms/step) | DSA-MLA+MoE CPU SIMD (ms/step) | GQA+MoE Metal (ms/step) | GQA+MoE CPU SIMD (ms/step) |
+|--------------+-----------------------------+--------------------------------+-------------------------+----------------------------|
+| =F16=        | 2.73                        | 9.24                           | 3.51                    | 8.39                       |
+| =Q8_0=       | 2.75                        | 17.58                          | 2.33                    | 13.61                      |
+| =Q4_K_M=     | 2.76                        | 7.36                           | 2.34                    | 14.66                      |
+| =Q6_K=       | 3.07                        | 10.75                          | 2.68                    | 7.79                       |

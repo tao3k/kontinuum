@@ -1,0 +1,232 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Production `kontinuum-serve` Native `:std/ensemble/network` Actor Listener
+;;; (`server/actor-protocol/serve-ensemble.ss`):
+;;;   - Optional dual-plane listener configured via environment variables:
+;;;       * `KONTINUUM_ENSEMBLE_LISTEN`        (e.g., `127.0.0.1:0` or `0.0.0.0:9443`)
+;;;       * `KONTINUUM_ENSEMBLE_KEYSTORE_DIR`  (persistent Ed25519 keystore path)
+;;;       * `KONTINUUM_ENSEMBLE_UCAN_DB`       (UCAN SQLite capability store path)
+;;;       * `KONTINUUM_ENSEMBLE_PASSPHRASE`    (optional keystore passphrase)
+;;;       * `KONTINUUM_ENSEMBLE_ACTOR_NAME`    (optional, default `"kontinuum-engine"`)
+;;;   - Shares the EXACT same single-writer `scheduler-loop!`, C11 COW KV Arena,
+;;;     `ModelSpec` GPU/CPU engine, and `Audit0ULP`/`FastCommodity` custody as
+;;;     the sealed 5-route OpenAI HTTP/1.1 + SSE server (`ProductionServeEnsembleDualPlane.lean`).
+;;;   - Closes cleanly BEFORE `c-kont-arena-destroy` on `SIGTERM`/`SIGINT` with
+;;;     zero polling sleeps and zero leaked COW slabs.
+
+(import :std/actor
+        :std/io
+        :std/net/address
+        :std/string/utf8
+        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
+        :std/ensemble/keystore/interface
+        :std/ensemble/keystore/persistent
+        :std/ensemble/ucan/interface
+        :std/ensemble/ucan/context
+        (only-in :clan/poo/object .o .@ .call .mix)
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        :tao3k/kontinuum/server/http-plane/metrics-routes
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/engine-actor
+        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
+
+(export serve-ensemble-handle
+        make-serve-ensemble-handle
+        serve-ensemble-handle?
+        serve-ensemble-handle-did
+        serve-ensemble-handle-listen-addr
+        serve-ensemble-handle-ehost
+        serve-ensemble-handle-strategy-inbox
+        parse-ensemble-federated-peers-env
+        attach-ensemble-federated-evolution!
+        start-serve-ensemble-listener!
+        stop-serve-ensemble-listener!)
+
+(defstruct serve-ensemble-handle
+  ((did            : :string)
+   (listen-addr    : :string)
+   (actor-name     : :string)
+   (keystore       : :object)
+   (cap-ctx        : :object)
+   (ehost          : ensemble-actor-host)
+   (engine-peer    : Peer)
+   (strategy-inbox : :t)
+   (gossip-actor   : :t))
+  final: #t)
+
+(def (alist-get/se al k (defval 0))
+  (let ((p (and (list? al) (assq k al))))
+    (if p (cdr p) defval)))
+
+(def (parse-ensemble-listen-addr (s : :string))
+  => Address
+  (let ((has-scheme?
+         (or (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet4:"))
+             (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet6:"))
+             (and (fx>= (string-length s) 5) (equal? (substring s 0 5) "unix:")))))
+    (string->address (if has-scheme? s (string-append "inet4:" s)))))
+
+;; Start the native `:std/ensemble/network` `EngineActor` listener if
+;; `KONTINUUM_ENSEMBLE_LISTEN` is configured. Returns `#f` when disabled.
+(def (start-serve-ensemble-listener! (st : server-state))
+  (let ((listen-str (getenv "KONTINUUM_ENSEMBLE_LISTEN" #f)))
+    (if (not (and (string? listen-str) (fx> (string-length listen-str) 0)))
+      #f
+      (let* ((ks-dir (getenv "KONTINUUM_ENSEMBLE_KEYSTORE_DIR" #f))
+             (ucan-db (getenv "KONTINUUM_ENSEMBLE_UCAN_DB" #f))
+             (pass-str (or (getenv "KONTINUUM_ENSEMBLE_PASSPHRASE" #f)
+                           "kontinuum-ensemble-default-pass"))
+             (actor-name (or (getenv "KONTINUUM_ENSEMBLE_ACTOR_NAME" #f)
+                             "kontinuum-engine")))
+        (unless (and (string? ks-dir) (fx> (string-length ks-dir) 0)
+                     (string? ucan-db) (fx> (string-length ucan-db) 0))
+          (error "KONTINUUM_ENSEMBLE_LISTEN requires KONTINUUM_ENSEMBLE_KEYSTORE_DIR and KONTINUUM_ENSEMBLE_UCAN_DB"))
+        (let* ((pass-u8 (string->utf8 pass-str))
+               (ks (open-persistent-keystore ks-dir pass-u8))
+               (keys (Keystore-list-keys ks))
+               (_ (unless (pair? keys)
+                    (Closer-close ks)
+                    (error "Ensemble keystore has no Ed25519 identity key" ks-dir)))
+               (did (car keys))
+               (cap (open-capability-context ucan-db ks))
+               (ehost (open-ensemble-actor-host did cap))
+               (ahost (ensemble-host-actor-host ehost))
+               (bound-addr (ensemble-host-listen! ehost (parse-ensemble-listen-addr listen-str)))
+               (bound-str (address->string bound-addr))
+               (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name
+                                          rx-pool: (ensemble-host-rx-pool ehost)
+                                          ensemble-host: ehost))
+               (fed-enabled? (not (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")))
+               (sinbox (and fed-enabled? (new-federated-strategy-inbox did 5)))
+               (gact   (and sinbox
+                            (spawn-federated-strategy-gossip-actor!
+                              ehost "fed-strategy-gossip" sinbox)))
+               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer sinbox gact)))
+          (when (and sinbox (live-cadence-orchestrator))
+            (.call (live-cadence-orchestrator) .register-stage!
+                   (.mix (.o name: 'federated-inbox-observer
+                             trigger-every: 0
+                             .snapshot: (lambda () (inbox-stats sinbox)))
+                         CadenceStageProto.)))
+          (register-ensemble-health-provider!
+            (lambda ()
+              (let ((est (ensemble-host-stats ehost)))
+                (hash ("enabled" #t)
+                      ("protocol" proto:/kontinuum-engine)
+                      ("did" did)
+                      ("listen_addr" bound-str)
+                      ("actor_name" actor-name)
+                      ("connected_peers" (alist-get/se est 'connected-peers 0))
+                      ("frames_sent" (alist-get/se est 'frames-sent 0))
+                      ("frames_recv" (alist-get/se est 'frames-recv 0))
+                      ("disconnect_wakeups" (alist-get/se est 'disconnect-wakeups 0))
+                      ("federated_strategy_inbox" (if sinbox (inbox-stats sinbox) #f))))))
+          hdl)))))
+
+;; Strict `SIGTERM` teardown ordering (`ProductionServeEnsembleDualPlane.lean` Thm 4):
+;; stop gossip & EngineActor and close EnsembleActorHost/UCAN/Keystore BEFORE destroying C11 arena.
+(def (stop-serve-ensemble-listener! hdl)
+  => :void
+  (register-ensemble-health-provider! #f)
+  (when (serve-ensemble-handle? hdl)
+    (using (h hdl :- serve-ensemble-handle)
+      (when (live-cadence-orchestrator)
+        (with-catch void
+          (lambda () (.call (live-cadence-orchestrator) .unregister-stage! 'federated-inbox-observer))))
+      (when h.gossip-actor
+        (with-catch void (lambda () (stop-federated-strategy-gossip-actor! h.gossip-actor))))
+      (with-catch void
+        (lambda ()
+          (engine-actor-call h.engine-peer 'stop timeout: 2.0)))
+      (when (LocalActor? h.engine-peer)
+        (with-catch void
+          (lambda ()
+            (thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+      (with-catch void (lambda () (ensemble-host-close! h.ehost)))
+      (with-catch void (lambda () (CapabilityContext-close h.cap-ctx)))
+      (with-catch void (lambda () (Closer-close h.keystore)))))
+  (void))
+
+(def (%trim-ws (s : :string)) => :string (str-trim s))
+
+;; Parse optional comma-separated peer DIDs from `KONTINUUM_ENSEMBLE_FEDERATED_PEERS`.
+(def (parse-ensemble-federated-peers-env (raw #f)) => :list
+  (let ((s (or raw (getenv "KONTINUUM_ENSEMBLE_FEDERATED_PEERS" #f))))
+    (if (not (and (string? s) (fx> (string-length s) 0)))
+      '()
+      (:- (filter (lambda (x) (fx> (string-length x) 0))
+                  (map %trim-ws (string-split s #\,)))
+          :list))))
+
+(def (%dedup-peer-dids (xs : :list)) => :list
+  (let ((seen (make-hash-table)))
+    (let lp ((rest xs) (acc '() :- :list))
+      => :list
+      (if (null? rest)
+        (reverse acc)
+        (let ((d (car rest)))
+          (if (and (string? d) (fx> (string-length d) 0) (not (hash-key? seen d)))
+            (begin (hash-put! seen d #t) (lp (cdr rest) (cons d acc)))
+            (lp (cdr rest) acc)))))))
+
+;; One-call MoE/Dense + Ensemble Federated Self-Evolution bootstrap:
+;; Couples a live `serve-ensemble-handle`'s encrypted mTLS `ehost` & verified
+;; `federated-strategy-inbox` directly onto ANY `CausalAscentGovernorProto.` or
+;; standalone `self-evolution-controller` + `CadenceOrchestratorProto.`.
+;; Dynamically discovers live connected mTLS peers on every broadcast (zero static config!).
+(def (attach-ensemble-federated-evolution! (ens-hdl : serve-ensemble-handle)
+                                           gov-or-ctrl
+                                           (orch #f)
+                                           (peer-dids : :list := '())
+                                           (epoch-fn (lambda () 0))
+                                           (gossip-every-events : :fixnum := 2)
+                                           (regime-mem #f))
+  => :boolean
+  (let ((sinbox (serve-ensemble-handle-strategy-inbox ens-hdl))
+        (ehost  (serve-ensemble-handle-ehost ens-hdl))
+        (did    (serve-ensemble-handle-did ens-hdl)))
+    (if (not (federated-strategy-inbox? sinbox))
+      #f
+      (let ((ctrl (if (self-evolution-controller? gov-or-ctrl)
+                    gov-or-ctrl
+                    (:- (.@ gov-or-ctrl evo-controller) self-evolution-controller)))
+            (eff-orch (or orch (live-cadence-orchestrator)))
+            (static-peers (if (pair? peer-dids) peer-dids (parse-ensemble-federated-peers-env)))
+            (reg-fn (and regime-mem
+                         (lambda () (hash-get (.call regime-mem .snapshot) "last_regime")))))
+        (self-evolution-register-mutator!
+          ctrl (make-federated-shadow-mutator sinbox epoch-fn 'federated-shadow-eval 4 16 50 regime-mem))
+        (when eff-orch
+          (unless (.call eff-orch .find-stage 'federated-inbox-observer)
+            (.call eff-orch .register-stage!
+                   (.mix (.o name: 'federated-inbox-observer
+                             trigger-every: 0
+                             .snapshot: (lambda () (inbox-stats sinbox)))
+                         CadenceStageProto.)))
+          (unless (.call eff-orch .find-stage 'federated-strategy-gossip)
+            (let ((gstage
+                   (make-federated-gossip-stage
+                     ctrl did
+                     (lambda (prop)
+                       (let ((targets (%dedup-peer-dids
+                                        (append static-peers
+                                                (ensemble-host-connected-peer-dids ehost)))))
+                         (when (pair? targets)
+                           (publish-federated-strategy-over-mesh!
+                             ehost targets "fed-strategy-gossip" prop))))
+                     epoch-fn gossip-every-events 'federated-strategy-gossip #f reg-fn regime-mem 2)))
+              (.call eff-orch .register-stage! gstage)
+              (let ((evo-st (.call eff-orch .find-stage 'self-evolution)))
+                (when evo-st
+                  (with-catch void
+                    (lambda ()
+                      (.call evo-st .set-on-rollback!
+                             (lambda (failed rsig)
+                               (.call gstage .enqueue-negative-evidence! failed rsig 70 2))))))))))
+        #t))))

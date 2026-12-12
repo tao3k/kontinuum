@@ -1,0 +1,117 @@
+#+title: ADR-0164: Actor-Fanout Native CAS Default Build, Repo-Wide Unanchored Route Purge, Authenticated Tenant Isolation & Complete Streaming F19 Hardening
+#+property: header-args :eval no
+#+language: en
+
+* Status
+Accepted (Phase 97, =REQ-JPROTO-56..60=, builds on ADR-0161 =403f014a=).
+
+* Context
+Following ADR-0161's unification of the build pipeline onto a single slim root
+=build.ss= (=:std/cli/getopt= + =defbuild-script= + =(.get Server __std-make-spec)=),
+four concrete gaps remained across build latency and server security hardening:
+
+1. *Native Actor-Fanout CAS Opt-In Gap (=REQ-JPROTO-56=)*:
+   Actor-Fanout =:std/build-script= disables content-addressed incremental builds
+   unless =compile --cas= is passed (=build-script.ss:152=). Without =--cas=,
+   =just build-fanout-ffi=, =just build-serve-libs=, and =just build-serve= fell
+   back to legacy =:std/make= mtime cascades and monolithic 50 MiB
+   =libgerbil-bundle.o1= relinks (=114s= for FFI alone, =301s=–=949s= for server
+   libs). Live measurement showed =build.ss --ffi compile --cas= drops FFI
+   builds to =22s= cold (=5.2x= faster) and =2s= warm (=57x= faster) with
+   zero-copy APFS =clonefile= materialization directly consumable by
+   =gxtest --no-cache=. Moreover, compile-time =(json-proto "...")= macros read
+   external =.json= files that CAS must observe as explicit =extra-inputs:= to
+   satisfy =inv_NoStaleIncludeCasHit=. Live profiling of =--server-libs compile --cas=
+   also isolated the remaining warm latency (=216s= warm = ~211s inside Yuanxu's
+   unoptimized =-O0= =(.get Server __std-make-spec)= + ~5s actual CAS APFS
+   materialization across ~260 server modules).
+
+2. *21 Remaining Unanchored =http-str-find-sub= Route Matchers (=REQ-JPROTO-57=)*:
+   While ADR-0161 converted =mesh-gateway.ss=, =packstore-cloud-daemon.ss=,
+   =packstore-tenant-auth-policy.ss=, and =packstore-ratelimit-audit.ss= to
+   exact zero-alloc =http-rl-match?=, 10 sibling =server/idwr-mesh/= dispatchers
+   still matched HTTP request lines via unanchored =http-str-find-sub rl "POST /..." 0=
+   (21 route sites) and =standard-serving-protocol.ss= scanned =level== and
+   7 =/v1/8d/...= deprecation paths with unanchored =http-str-find-sub=, leaving
+   smuggling surface via crafted query strings or suffix paths.
+
+3. *Cross-Tenant Omitted-Field Fallback & Implicit =1001= Defaults (=REQ-JPROTO-58=)*:
+   When a scoped bearer token (e.g., =allowed-domains: '(8801)=) omitted
+   ="tenant_domain"= from a JSON body, =tenant-auth-authorize-request!=
+   correctly authorized domain =8801= and returned =(tenant-domain . 8801)= in
+   =auth=, but 8 routes in =mesh-gateway.ss= ignored =auth= and executed
+   =(http-json-extract-int obj "tenant_domain" 1001)= — allowing an authenticated
+   tenant bound to =8801= to access domain =1001= simply by omitting the field!
+   Similarly, explicit malformed ="tenant_domain"= values on
+   =paged-multiturn-bank.ss=, =standard-serving-protocol.ss=, and
+   =distributed-cache-affinity.ss= silently fell back to =1001= instead of
+   failing closed with HTTP =403 Forbidden=.
+
+4. *Incomplete =F19= Input Validation on =/stream= & =/resume/stream= (=REQ-JPROTO-59=)*:
+   ADR-0161 hardened =POST /v1/emmu/sessions/streaming-fabric/reap= with
+   =%ssf-opt-int=, leaving 22 optional integer parameters on
+   =POST /v1/emmu/sessions/resumable-wave/stream= and 7 optional integer
+   parameters on =POST /v1/emmu/sessions/resumable-wave/resume/stream= raw
+   =(or (hash-get j "...") default)= expressions susceptible to unhandled type
+   exceptions on non-exact-int or out-of-range JSON inputs.
+
+* Decision
+1. *Actor-Fanout Native CAS Default & Content-Addressed =json-proto= =extra-inputs:= (=REQ-JPROTO-56=)*:
+   - Export =attach-json-proto-extra-inputs= beside =invalidate-stale-json-protos!=
+     in =profiles/inference/json-proto-codec.ss= (backed by shared
+     =%module-json-proto-files= using =scan-json-proto!=).
+   - In slim root =build.ss= (=50 LOC=, =<= 60=), detect =--cas= / =--cas-dir=
+     in =rest= and attach =(extra-inputs: (json-paths ...))= to =(gxc: ...)=
+     rows so Actor-Fanout's =:std/make/compiler-graph= hashes every embedded
+     =(json-proto ...)= JSON file directly into each module's Merkle Action Key;
+     legacy non-CAS invocations retain =invalidate-stale-json-protos!=.
+   - Enable =compile --cas= by default on all Actor-Fanout Just recipes:
+     =build-fanout-ffi= (=dev/just/build.just=) and =build-serve-libs=,
+     =build-serve=, =build-serve-debug= (=dev/just/serve.just=).
+
+2. *Zero Unanchored HTTP Route Matchers Across All =server/idwr-mesh/*.ss= (=REQ-JPROTO-57=)*:
+   - Replace all 21 remaining =http-str-find-sub rl "GET/POST /..."= matchers
+     across =cross-model-emmu-transfer.ss=, =mesh-emmu-escape.ss=,
+     =mesh-predictive-stress.ss=, =mesh-wormhole-attractor.ss=,
+     =packstore-observability-quota.ss=, =packstore-restart-recovery.ss=,
+     =paged-multiturn-bank.ss=, =plas-serving-router.ss=,
+     =spectral-cluster-router.ss=, and =universal-spectral-basis.ss= with exact
+     zero-alloc =http-rl-match?=.
+   - Replace =standard-serving-protocol.ss='s =%parse-sleep-level= =level==
+     scan with =http-rl-query-param-int= and its 7 =/v1/8d/...= deprecation
+     header checks with exact =http-rl-prefix?= / =http-rl-match?=.
+
+3. *Authenticated Fail-Closed Tenant Domain Resolution (=REQ-JPROTO-58=)*:
+   - Export =http-resolve-tenant-domain= in =server/idwr-mesh/mesh-http-router.ss=:
+     present ="tenant_domain"= is strictly validated via
+     =http-json-extract-valid-tenant= (returns =#f= on malformed, never =1001=);
+     absent ="tenant_domain"= inherits the authenticated =tenant-domain= from
+     =auth= (preventing =8801 -> 1001= cross-tenant escalation), falling back to
+     =1001= only when unauthenticated/admin and omitted.
+   - Resolve =req-dom= once in =mesh-gateway.ss= right after =auth= (returning
+     =403 Forbidden= =invalid_tenant_domain= on =#f=) and propagate across all 8
+     routes + =paged-multiturn-try-http-route!=; update
+     =paged-multiturn-bank.ss=, =standard-serving-protocol.ss=, and
+     =distributed-cache-affinity.ss= to fail closed with =403 Forbidden= via
+     =http-resolve-tenant-domain=. Repo-wide count of
+     =(http-json-extract-int ... "tenant_domain" 1001)= drops to =0=.
+
+4. *Complete =F19= Exact-Integer Validation on Streaming Routes (=REQ-JPROTO-59=)*:
+   - Route all 22 optional integer parameters on
+     =POST /v1/emmu/sessions/resumable-wave/stream= and all 7 optional integer
+     parameters on =POST /v1/emmu/sessions/resumable-wave/resume/stream= through
+     =%ssf-opt-int= in =server/http-plane/emmu-streaming-silicon-serving.ss=,
+     returning deterministic HTTP =400 Bad Request= =invalid-streaming-parameter=
+     on any string, float, boolean, null, negative, or out-of-range value.
+
+5. *Zero-Digit Formal Trinity & Live =--no-cache= Gate (=REQ-JPROTO-60=)*:
+   - Co-authored SysML v2 contract, Quint 50k x 60 invariant simulation,
+     30-theorem zero-digit Lean 4 proof (cumulative =993= public Lean 4 theorems),
+     and live Actor-Fanout =gxtest --no-cache= adversarial test suite.
+
+* Verification
+- SysML v2: =KontinuumCasDefaultBuildUnanchoredRoutePurgeAndTenantStreamHardening::Audit() = true=.
+- Lean 4 (=lean -DwarningAsError=true=): 30 public theorems, 0 private, 0 sorry/axiom/admit, 0 digits in theorem names.
+- Quint (=--backend=rust=, 50,000 samples x 60 steps): 0 violations on =invAll=.
+- Live Actor-Fanout =just build-fanout-ffi= (CAS) + =just build-serve-libs= (CAS) + live =gxtest --no-cache= suites.
+- Hygiene: =C=0=, =README=0=, =ALLOC_SUBSTR_EQ=0=, =UNANCHORED_IDWR_ROUTES=0=, =IMPLICIT_1001_EXTRACTORS=0=, =BUILD_SS_LOC=50=, =MAX_RES < 800=, =MAX_SRV < 800=.

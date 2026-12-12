@@ -16,7 +16,7 @@
 ;;; Zero Python dependencies — strictly sealed 5-route OpenAI HTTP/1.1 + SSE API.
 
 (import "lib/eval-http.ss"
-        (only-in :tao3k/kontinuum/csrc/ffi c-kont-bench-dram-pool-cycles))
+ (only-in c-kont-bench-dram-pool-cycles))
 
 (def (launch-serve serve-bin port model-dir dtype arena-blocks max-seq extra-env)
   (launch-serve-env serve-bin port model-dir dtype arena-blocks max-seq extra-env 180))
@@ -385,9 +385,6 @@
       (displayln "\n--- Exp P-0: Direct C11 ABBA 12K-Geometry DRAM Slab Pool Bandwidth Micro-Probe ---")
       (run-exp-p0 "0.5B-F16-12K" 720 196608 8)
       (run-exp-p0 "3B-Q4_0-12K"  720 589824 8))
-    (unless (equal? only "3b")
-      (run-model-suite serve-bin "Qwen2.5-0.5B-F16" ".cache/models/Qwen2.5-0.5B-Instruct" "fp16"))
-    (unless (equal? only "0.5b")
-      (run-model-suite serve-bin "Qwen2.5-3B-Q4_0" ".cache/models/Qwen2.5-3B-Instruct" "q4_0"))
+    (run-model-suite serve-bin "Qwen2.5-3B-Q4_0" ".cache/models/Qwen2.5-3B-Instruct" "q4_0")
     (displayln "\nEnd Host Load: " (host-uptime))
     (displayln "=== PHASE P SILICON EVAL COMPLETE ===")))

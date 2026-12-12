@@ -1,28 +1,56 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
+# Server build, runtime & config facade on native Gerbil (auto-managed CAS,
+# stage0-zygote & idle-TTL host coordinator — no manual background daemons).
 
-# Compile the backend-agnostic OpenAI HTTP/SSE inference server binary without launching it.
-[group('serve')]
-build-serve: build-smp-ffi
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      server/http-json.ss server/fact-store.ss server/plan-repair.ss server/graph-kv-serve.ss server/serve-types.ss server/kv-tiering.ss server/spec-pipeline.ss server/mode-selector.ss server/spec-batch.ss server/prefill-coalescer.ss server/dfa-tools.ss server/causal-dispatch.ss server/online-cut-policy.ss server/metrics-routes.ss
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
+serve_bin := GERBIL_PATH + "/bin/kontinuum"
+build_max_heap := env_var_or_default("KONTINUUM_BUILD_MAX_HEAP", "6G")
+config_dir := env_var_or_default("KONTINUUM_CONFIG_DIR", justfile_directory() + "/.data/config")
+build_gxi := run_env + " gerbil env gxi \"-:p" + GERBIL_BUILD_CORES + ",max-heap=" + build_max_heap + "\""
 
-# Compile and launch the Backend-Agnostic Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]
-serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve
-    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+[positional-arguments]
+build-serve-libs *args: build-substrate
+    @{{ build_gxi }} build.ss --server-libs compile "$@"
+
+[group('serve')]
+[positional-arguments]
+build-serve *args: build-substrate
+    @{{ build_gxi }} build.ss --server compile "$@"
+
+[group('serve')]
+[positional-arguments]
+build-serve-debug *args: build-substrate
+    @{{ build_gxi }} build.ss --server compile --debug "$@"
+
+[group('serve')]
+serve-cas-stats:
+    @{{ build_gxi }} build.ss --server-libs cas stats
+
+[group('serve')]
+serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve
+    @"{{ serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" serve --port "{{ port }}" --model-dir "{{ model_dir }}" --dtype "{{ dtype }}" --backend "{{ backend }}" --format "{{ format }}" --config-dir "{{ cfg_dir }}"
+
+[group('serve')]
+[positional-arguments]
+kontinuum *args: build-serve
+    @"{{ serve_bin }}" "$@"
+
+[group('serve')]
+serve-dev port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve-libs
+    @KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" KONTINUUM_CONFIG_DIR="{{ cfg_dir }}" \
+      {{ run_env }} gerbil env gxi "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" -e '(import "./server/http-plane/kontinuum.ss") (main "serve")'
+
+[private]
+_config cmd cfg_dir domain="":
+    @{{ run_env }} gerbil env gxi -e '(import :tao3k/kontinuum/runtime/config/cli-bridge) (let* ((d "{{ domain }}") (args (append (list "{{ cmd }}" "--config-dir" "{{ cfg_dir }}") (if (string=? d "") (quote ()) (list "--domain" d)))) (rc (run-kontinuum-config-subcommand! args))) (unless (= rc 0) (exit rc)))'
+
+[group('serve')]
+config-sync cfg_dir=config_dir: (_config "sync" cfg_dir)
+
+[group('serve')]
+config-check cfg_dir=config_dir: (_config "check" cfg_dir)
+
+[group('serve')]
+config-show cfg_dir=config_dir domain="serving": (_config "show" cfg_dir domain)

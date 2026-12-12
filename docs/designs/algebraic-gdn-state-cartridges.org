@@ -1,0 +1,187 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Algebraic GDN State Cartridges — Stateful Epistemic Microkernel Architecture (ADR-0120 / REQ-CART-1..6)
+#+OPTIONS: toc:3 num:t
+
+* 1. Architectural Motivation & Positioning
+
+Mainstream LLM serving engines (=vLLM=, =SGLang=, =TensorRT-LLM=) operate as stateless token-stream
+multiplexers where dynamic context memory is strictly prefix-bound. Even advanced KV reuse designs
+remain coupled to absolute position or contiguous prefix ordering:
+
+| Mechanism | Prefix-Order Lock? | State Size vs. Module Length =L= | Reorder =Sys+A+B -> Sys+B+A= | Exact Single-Layer Recurrence? | Multi-Layer Coupling Handling |
+| --- | --- | --- | --- | --- | --- |
+| =RadixAttention= (SGLang) | *Yes* (strict trie) | =O(L)= linear KV growth | Re-prefills =B= and =A= from scratch | Yes (full KV) | Exact (recomputed) |
+| =TurboRAG= / Block-Attention | Relaxed (block RoPE) | =O(L)= linear KV growth | Re-applies RoPE + cross-block attn | Attention only | Approximate (boundary/fine-tuned) |
+| =CacheBlend= | Relaxed | =O(L)= linear KV growth | Recomputes top-% divergent tokens | Attention only | Selective token recomputation |
+| =emmu_cartridge.c= (=REQ-EMMU-8..9=) | *Yes* (=parent_h_spine=) | =O(d_k d_v)= constant | Must reload or replay from divergence | Yes (static =S_t=) | Exact along single prefix |
+| *Algebraic GDN Cartridge (=ADR-0120=)* | *No* (monoid operator) | =min(O(L d), O(d^2))= *capped constant* | *Operator compose =M_Sys |> M_B |> M_A= (0 token prefill)* | *Yes* (exact affine map, =< 1e-5= FP32) | *Explicit Lipschitz drift gate + AST Spine + re-anchor seam* |
+
+* 2. Exact Single-Layer Algebra (=REQ-CART-1=)
+
+From =csrc/include/kont_simd_gdn_chunked_wy.h= (=ADR-0094=), each GDN head =h in [0, n_heads)= holds
+row-major state =S in R^{d_k x d_v}= (=S[i * d_v + j]=). Token =t= with
+=(alpha_t, beta_t, k_t in R^{d_k}, v_t in R^{d_v})= performs:
+
+#+begin_src text
+delta_t^T = beta_t * (v_t^T - alpha_t * k_t^T * S_{t-1})
+S_t       = alpha_t * S_{t-1} + k_t * delta_t^T
+          = alpha_t * (I_{d_k} - beta_t * k_t * k_t^T) * S_{t-1} + beta_t * k_t * v_t^T
+          = A_t * S_{t-1} + B_t
+#+end_src
+
+** 2.1 Non-Commutative Associative Affine Monoid
+
+Define a cartridge operator =M = (A, B) in R^{d_k x d_k} x R^{d_k x d_v}= with left-affine action:
+
+#+begin_src text
+apply((A, B), S)        := A * S + B
+id                      := (I_{d_k}, 0_{d_k x d_v})
+(A_1, B_1) |> (A_2, B_2) := (A_2 * A_1, A_2 * B_1 + B_2)
+#+end_src
+
+Notice the reversed matrix multiplication order =A_2 * A_1= matching temporal application ("feed
+module 1 first, then module 2"):
+
+#+begin_src text
+apply(M_1 |> M_2, S) = (A_2 * A_1) * S + (A_2 * B_1 + B_2)
+                     = A_2 * (A_1 * S + B_1) + B_2
+                     = apply(M_2, apply(M_1, S))
+#+end_src
+
+Key algebraic properties (all formally verified over arbitrary =Fin m -> Fin n -> Int= matrices in
+=GdnAlgebraicCartridgeMonoidSafety.lean=):
+- *Identity*: =id |> M = M = M |> id=.
+- *Associativity*: =(M_1 |> M_2) |> M_3 = M_1 |> (M_2 |> M_3)=, enabling balanced binary-tree
+  reduction in =ceil(log_2 N)= depth.
+- *Non-commutativity*: =M_1 |> M_2 != M_2 |> M_1= in general (witnessed explicitly in Lean 4 on
+  =1x1= affine maps =(2, 1) |> (3, 5) = (6, 8) != (6, 11) = (3, 5) |> (2, 1)=). Therefore cache
+  keys and lineage records MUST preserve exact ordered lists, never unordered sets.
+- *Division-free hard reset*: when any token has =alpha_t = 0.0=, =g_final = 0= and =A_D = 0=,
+  so =(A_1, B_1) |> (0, B_2) = (0, B_2)= with zero divisions and zero =NaN/Inf=.
+
+** 2.2 Zero-C ARM64 NEON Extraction
+
+Given the existing stateless NEON kernel =Phi_D(S_0; K, V, alpha, beta)=
+(=execute-gdn-wy-fused-fanout!=), any document of arbitrary length =L >= 1= (split into chunks of
+=<= 32= tokens) compiles with *zero new C lines*:
+1. *Pass 1 (Injection =B_D=)*: initialize =S = 0_{d_k x d_v}=, run =Phi_D(0; K, V, alpha, beta)= ->
+   =B_D=.
+2. *Pass 2 (Transition =A_D=)*: partition the columns of =I_{d_k}= into =ceil(d_k / d_v)= slabs of
+   width =d_v= (=1= slab when =d_k = d_v=), set =V = 0=, run =Phi_D(I_slab; K, 0, alpha, beta)= ->
+   columns of =A_D=.
+
+* 3. Dual-Regime Representation: Exact Low-Rank Chunked-WY vs. Dense (=REQ-CART-2=)
+
+Dense =(A_D, B_D)= is optimal for long documents because its footprint never grows with =L=.
+However, for short code symbols, tool schemas, or rule snippets (=L < d_k=), expanding =A_D= to a
+full =d_k x d_k= matrix wastes both memory and mount FLOPs.
+
+** 3.1 Exact Division-Free Triangular Factorization
+
+For length =L >= 1=, build strictly lower-triangular =G[t][s] = prod_{r=s+1}^t alpha[r]=,
+=cum_a[t] = prod_{r=0}^t alpha[r]=, backward decays =w_decay[L-1] = 1=,
+=w_decay[s-1] = w_decay[s] * alpha[s]=, =g_final = w_decay[0] * alpha[0]=, and unit
+lower-triangular Gram matrix =(I_L + M)= where =M[t][s] = beta[t] * G[t][s] * (k_t . k_s)= (=s < t=).
+
+Solving =(I_L + M) X = RHS= via forward substitution once at compile time yields:
+
+#+begin_src text
+U_T[s, i] = w_decay[s] * k_s[i]                                           (L x d_k)
+W_A[t, i] = -beta[t] * cum_a[t] * k_t[i] - sum_{s < t} M[t][s] * W_A[s,i] (L x d_k)
+W_B[t, j] =  beta[t] * v_t[j]            - sum_{s < t} M[t][s] * W_B[s,j] (L x d_v)
+#+end_src
+
+Then for *any* incoming state =S_0 in R^{d_k x d_v}=:
+
+#+begin_src text
+S_out = g_final * S_0 + U * (W_A * S_0 + W_B)
+      = (g_final * I_{d_k} + U * W_A) * S_0 + (U * W_B)
+#+end_src
+
+where =U = U_T^T in R^{d_k x L}=. Because =(I_L + M)= has unit diagonal, forward substitution
+performs *zero divisions* and remains exact even when =alpha[t] = 0.0=.
+
+** 3.2 Concrete Crossover Table (=Qwen4-35B-A3B=: =n_h = 32=, =d_k = d_v = 128=, FP32)
+
+| Module Length =L= | Low-Rank WY (floats/head) | Dense =(A, B)= (floats/head) | Selected Regime | Storage Ratio (Dense / WY) | Mount FLOPs Ratio (=d_k / 2L=) |
+| --- | --- | --- | --- | --- | --- |
+| =4= tokens | =1,537= (6.0 KiB) | =32,768= (128 KiB) | ='lowrank-wy= | *21.32x smaller* | *16.00x fewer* |
+| =16= tokens | =6,145= (24.0 KiB) | =32,768= (128 KiB) | ='lowrank-wy= | *5.33x smaller* | *4.00x fewer* |
+| =32= tokens | =12,289= (48.0 KiB) | =32,768= (128 KiB) | ='lowrank-wy= | *2.67x smaller* | *2.00x fewer* |
+| =64= tokens | =24,577= (96.0 KiB) | =32,768= (128 KiB) | ='lowrank-wy= | *1.33x smaller* | =1.00x= (FLOP break-even) |
+| =85= tokens | =32,641= (127.5 KiB) | =32,768= (128 KiB) | ='lowrank-wy= | *1.004x smaller* (storage max) | =0.75x= |
+| =86= tokens | =33,025= (129.0 KiB) | =32,768= (128 KiB) | ='dense-affine= | capped constant | dense wins |
+| =4,096= tokens | N/A | =32,768= (128 KiB) | ='dense-affine= | *32.0x smaller than raw trace* | *constant =O(d^3)=* |
+
+With row-symmetric =Q8_0= quantization (=gdn-cartridge-q8-codec.ss=), a dense =30L x 32H x 128x128=
+cartridge drops from =120.0 MiB= (FP32) to =30.94 MiB= (*3.88x cut*, incl. FP32 row scales) —
+representing arbitrarily long codebases in fixed constant RAM!
+
+* 4. Honest Multi-Layer =3:1= Hybrid Coupling Boundary (=REQ-CART-6=)
+
+*Crucial scientific honesty*: algebraic composition is *exact* inside a single layer given fixed
+=(K^{(l)}, V^{(l)}, alpha^{(l)}, beta^{(l)})=. In a stacked =30L= GDN + =10L= GQA transformer with
+nonlinear RMSNorm/SwiGLU/MoE blocks between layers, mounting module =B= before =A= alters the
+residual stream entering layer =l+1= during =A='s tokens by a perturbation =epsilon^{(l)}=.
+
+** 4.1 Discrete Lipschitz Drift Envelope
+
+Model layer-wise perturbation in basis points (=10000 bps = 1.0=):
+- For =n_layers = 1= (single-layer mount): =drift_bps = 0= (*='exact-single-layer=*).
+- For =n_layers > 1= with per-layer boundary divergence =base_bps= and layer gain =gain_bps >= 0=:
+  #+begin_src text
+  drift(0)   = 0
+  drift(l+1) = min(10000, drift(l) + base_bps + (drift(l) * gain_bps) / 10000)
+  #+end_src
+- Decision policy against caller threshold =tau_drift_bps in [0, 10000]=:
+  - =n_layers == 1= -> ='exact-single-layer= (=reanchor_tokens = 0=)
+  - =drift_bps <= tau_drift_bps= -> ='weak-coupling-direct= (=reanchor_tokens = 0=)
+  - =drift_bps > tau_drift_bps= -> ='reanchor-required= (=reanchor_tokens = min(seam_cap, ceil((drift - tau) * seam_scale))=), signaling the runtime to run a tiny cross-boundary seam prefill over the top AST Spine anchors on the =10= global GQA layers rather than re-prefilling the entire document corpus.
+
+** 4.2 Hybrid Stack Bundle Schema
+
+=gdn-cartridge-hybrid-bundle.ss= packages:
+- Exact =n_gdn_layers= sealed per-layer algebraic cartridges (strictly matching =domain_tag=,
+  =policy_seal=, and layer index completeness =0..n_gdn_layers-1= — missing or duplicated layers
+  fail closed with =422=, mixed tenants with =403= incl. =u32_domain_collided=).
+- =n_gqa_layers= decoupled AST Spine anchor digests (identifying sink / structural tokens for the
+  =25%= global attention layers, matching =ADR-0081= / =ADR-0097=).
+- Unified FNV-64 =bundle_seal= covering all layer seals, GQA spine digests, lineage order, and
+  coupling metadata.
+
+* 5. Security Threat Model & Fail-Closed Matrix (=REQ-CART-3..5=)
+
+| Threat Vector | Guard Mechanism | HTTP Code | State Mutation |
+| --- | --- | --- | --- |
+| =uint32_t= modular domain collision (=42= vs. =2^32 + 42=) | Exact 64-bit integer equality before C11/state touch | =403= (=u32_domain_collided=#t=) | =0-ULP= |
+| Stale LoRA / adapter policy drift | Exact =policy_seal= string equality | =403= | =0-ULP= |
+| 1-bit float flip in =A_D=, =B_D=, =U_T=, =W_A=, or =W_B= | IEEE-754 bit-level FNV-64 =content_seal= | =422= | =0-ULP= |
+| Forged zero-token identity (=token_count = 0=, =A != I= or =B != 0=) | Exact element-wise =%identity-cartridge-ops?= check before fast-path | Matrix multiply executed (no bypass!) | Exact |
+| Cross-tenant atomic overwrite in bank | =bank-register-cartridge!= compares owner =domain_tag= | =403= | Existing entry preserved |
+| 1-byte tamper in persisted JSON (even with intact header) | Double FNV-64: outer canonical payload seal + inner IEEE-754 seal | =422= | =0-ULP= |
+| Missing disk cartridge or bank ID | Existence check prior to parse | =404= | =0-ULP= |
+| SSE disconnect / speculative abort | =commit?: #f= readonly mount flag | =200= (=readonly-aborted=) | =0-ULP= |
+| Unbounded composed-permutation cache growth | Mutex-guarded FIFO eviction at =max-composed= | =200= | =entries <= max-composed= |
+
+* 6. Requirements Traceability Matrix
+
+| Requirement | SysML v2 | Quint Invariant | Lean 4 Theorem(s) | Scheme Module | E2E Test |
+| --- | --- | --- | --- | --- | --- |
+| =REQ-CART-1= | =ExactAffineMonoidExtraction= | =invMonoidIdentityAndReset=, =invNonCommOrderDistinct= | =matMul_assoc=, =cartridge_compose_assoc=, =cartridge_apply_homomorphism=, =extract_A/B= | =gdn-algebraic-cartridge.ss= | =gdn-algebraic-cartridge-e2e-test.ss= |
+| =REQ-CART-2= | =DualRegimeLowRankWyCrossover= | =invDualRegimeOptimal= | =wy_apply_matches_dense=, =wy_storage_crossover_128=, =wy_flops_crossover= | =gdn-cartridge-hybrid-bundle.ss= | =gdn-cartridge-lowrank-and-hybrid-bundle-e2e-test.ss= |
+| =REQ-CART-3= | =CollisionImmuneAntiForgeryGuard= | =invNoCrossTenantMount=, =invNoTamperAccepted=, =invNoForgedIdBypass=, =invReadonlyZeroMut= | =cartridge_u32_collision_blocked=, =forged_zero_token_rejected=, =wy_tamper_rejected_422= | =gdn-algebraic-cartridge.ss= | both E2E suites |
+| =REQ-CART-4= | =Q8CodecAndDoubleSealedPersistence= | =invQ8SavesMemory= | =cartridge_q8_saves_bytes= | =gdn-cartridge-q8-codec.ss=, =delta-strata-cartridge-plane.ss= | both E2E suites |
+| =REQ-CART-5= | =ContentAddressedBankAndEffects= | =invBankFifoBounded= | =cartridge_bank_order_key_distinguishes_perm=, =cartridge_bank_fifo_bounded= | =delta-strata-cartridge-plane.ss= | =gdn-algebraic-cartridge-e2e-test.ss= |
+| =REQ-CART-6= | =HybridStackCouplingEnvelope= | =invCouplingGateSound= | =single_layer_zero_drift=, =coupling_drift_monotone=, =coupling_drift_capped=, =bundle_rejects_partial_layers= | =gdn-cartridge-hybrid-bundle.ss= | =gdn-cartridge-lowrank-and-hybrid-bundle-e2e-test.ss= |
+
+* 7. Roadmap Beyond Direction #3
+
+1. *Phase 74 (Direction #1 + #5)*: Active-subspace sparse =LM-Head= (DFA/AST-scope candidate gather
+   prior to =Q6_K= GEMV) + in-loop conjunctive relational/oracle pruning + SRFI-226 =multi-shot=
+   speculative branching wavefront (=commit=0/k=).
+2. *Phase 75 (Direction #4)*: Zero-stoppage Trap & Resume continuation syscalls + co-resident
+   multi-model latent-thought low-rank adapter grafting bridge.
+3. *Phase 76 (Direction #2)*: CPU slack-window cross-layer residual lookahead routing probe feeding
+   asynchronous cold-expert warmup ahead of GPU waves.

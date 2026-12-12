@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0242: Single-Authority DecodeEngine Geometric Wave-Horizon, Proactive Dyadic Prewarm & Cost-Optimal Prefill Backbone
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0242: Single-Authority DecodeEngine Geometric Wave-Horizon, Proactive Dyadic Prewarm & Cost-Optimal Prefill Backbone :adr:architecture:decode:
+:PROPERTIES:
+:ID: kont-adr-0242-geometric-wave-horizon
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: accepted
+:SYSML_PACKAGE: KontinuumDelcGeometricWaveHorizon
+:LEAN_PROOF: dev/proofs/lean/GeometricWaveHorizonSafety.lean
+:QUINT_SPEC: dev/proofs/quint/geometric_wave_horizon_spec.qnt
+:END:
+
+** 1. Context & Empirical Hardware Diagnosis
+
+Wave-by-wave profiling on Apple Silicon Metal (Apple M2 Pro, 19 GPU cores,
+32 GB unified memory, =OpenJEV-4B Q4_0= 483-op hybrid GDN+GQA backbone) exposed
+five structural inefficiencies remaining on the decode and prefill hot path:
+
+1. *Cold Metal PSO Compilation Stalls Inside Live Turn 1*: First-encounter
+   prefill, decode, speculative verify, and recurrent replay PSOs compiled
+   lazily during live Turn 1 waves, inflating initial turn latency by
+   ~700 ms despite zero compute work being required to resolve pipeline states.
+2. *Linear-Acceptance Speculative Overshoot*: =epistemic-wave-governor.ss=
+   modeled expected accepted tokens linearly (=1 + (B - 1) * alpha=), ignoring
+   geometric chain termination and selecting expensive =B = 32= (~115 ms) waves
+   on shallow 2-token suffix collisions. Additionally, =metal-mcone-wave-driver.ss=
+   left =cap-ep = 0= on single-token and branching-tree waves, rejecting valid
+   hardware latency and acceptance observations as stale, while narrow-batch
+   full accepts suffered from right-censoring fixed-point traps when shrunk
+   twice by both Laplace denominators and EWMA.
+3. *Double-Pass Prefill Tile Cliff at =B in [33..48]=*: Naive greedy 64-token
+   prefill chunking dispatched remainder lengths such as 43--44 tokens in a
+   single double-pass matrix-engine wave (~172 ms), whereas splitting into
+   =(32, 11..12)= executes in ~150 ms.
+4. *Wide-SRAM Dual-Weight GLU Occupancy Drop*: High-SRAM narrow GLU tiles
+   reduced per-core threadgroup occupancy; resolved cleanly in
+   [[file:adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]
+   by Single-Source POO =PairedKVerifyMatrixOp.= (=SwiGluEpilogue.=, =BN=32, BK=64,
+   stride=68=, =256t=, =24= warps/core, zero register spill).
+
+** 2. Decision
+
+Establish =runtime/decode/geometric-wave-horizon.ss= mounted under Yuanxu
+Feature =(decode +geometric-wave-horizon)= (=DecodeGeometricWaveHorizonContract=,
+=GeometricWaveHorizonCoordinator.=) on native Gerbil Actor and =:std/sync= with
+strict =RUNTIME_IMPORTS_SERVER = 0=, repository-wide zero raw mutexes, zero
+C/FFI, zero =Any=, and zero legacy shims:
+
+1. *Exact Fixed-Point Geometric-Chain Survival Law*: Replace linear acceptance
+   in =epistemic-wave-governor.ss= with the exact integer geometric prefix sum
+   =expected-geometric-tokens-bp(B, p)= and canonical optimal-stopping selector
+   =select-geometric-optimal-batch= (including a zero-confidence short-circuit
+   guard preventing noisy EWMA latency inversions from launching speculative
+   waves).
+2. *Right-Censoring-Aware Survival Estimation & Structural Confidence Fusion*:
+   Update online survival via =observe-geometric-survival-bp= (tail-invariant
+   =acc / (acc + 1)= on uncensored misses; full survival =10000 bp= on
+   right-censored full accepts so bounded EWMA climbs smoothly across
+   =B = 2 -> 4 -> 8 -> 16 -> 32= without fixed-point traps). Record exact
+   matched suffix context depth in =std/algorithms/suffix-automaton.ss=
+   (=suffix-drafter-last-match-len=), enforce depth >= 3 (>= 4 for =B > 16=) in
+   =server/epistemic-plane/tree-spec-drafter.ss=, and fuse structural
+   confidence via =fuse-survival-confidence-bp= in
+   =server/http-plane/metal-mcone-wave-driver.ss= across both linear chains and
+   branching trees with valid monotonic epoch capture on every wave.
+3. *Proactive Compile-Only Dyadic Prewarm Coordinator*: Implement
+   =dyadic-prewarm-coordinator= (=dyadic-prewarm-run!=,
+   =dyadic-prewarm-bump-policy-rev!=, =dyadic-prewarm-close!=) with lock-free
+   warm fast-path, policy-revision fencing, exact-once close, fail-closed
+   post-close gating, and strictly zero GPU compute waves. Wire
+   =gpu-prog-prewarm-dyadic-waves!= (=runtime/decode/device-wave-actuator.ss=)
+   into =open-metal-graph-span-handle!= (=metal-graph-span-bridge.ss=) to
+   pre-compile all canonical dyadic prefill/decode/tree tape templates and
+   recurrent replay PSOs once at handle open.
+4. *Cost-Optimal Prefill Partition DP*: Replace greedy remainder chunking in
+   =models/mtl-graph/dsl.ss= and wave estimation in
+   =server/http-plane/metal-graph-span-bridge.ss= with
+   =plan-optimal-prefill-chunks=, splitting double-pass cliff remainders
+   (=33..48=) into =(32, r - 32)= while conserving exact token totals.
+5. *Dual-Weight Compact-SRAM GLU Occupancy Calibration*: Calibrate
+   =tile-descriptor-predict-us= in =kernel/tile-schedule/tile-dispatch-solver.ss=
+   with the dual-weight (>25% core SRAM) occupancy factor (=1.25x=, matching
+   =dual-weight-occupancy-penalty-bp=), selecting lossless FP32
+   =mg_glu_camx_m8_q4_0= and =mg_glu_camx_m16_q4_0= at =B = 8, 16= without
+   altering single-weight linear projections.
+
+** 3. Formal Verification & Empirical Proof
+
+- *SysML v2*: =KontinuumDelcGeometricWaveHorizon::Audit() = true= and
+  =KontinuumDelcGraphKvEpistemicBackbone::Audit() = true= (=REQ-DELC-53=,
+  =REQ-DECODE-GEOMETRIC-WAVE-HORIZON-SINGLE-AUTHORITY=).
+- *Lean 4*: =dev/proofs/lean/GeometricWaveHorizonSafety.lean= (785 LOC, 129
+  constructive zero-import theorems, zero warnings under
+  =-DwarningAsError=true=, zero unproved assumptions, zero digits in public
+  identifiers).
+- *Quint*: =dev/proofs/quint/geometric_wave_horizon_spec.qnt= (534 LOC, 3/3
+  deterministic tests, 100,000 x 60 Rust =invAll= traces, zero violations).
+- *Real Apple Silicon Metal (=OpenJEV-4B Q4_0=, Apple M2 Pro)*:
+  - Live 5-turn multi-turn conversation E2E:
+    - =wall_ms=: =6419 ms -> 4815 ms= (=-25.0%= vs baseline; =-17.8%= vs warm
+      =5859 ms=, sub-5.0s total).
+    - =begin_ms=: =2959 ms -> 1940 ms= (=-34.4%=; Turn 4 =delta=43/44=
+      prefill =254 -> 204 ms= via DP =[32, 11]=).
+    - =decode_ms=: =3455 ms -> 2853 ms= (=-17.4%=; Turn 1 =598 ms= / 93.6
+      tok/s; Turn 2 peak =444 ms= / 126.1 tok/s across 10 waves; Turn 5 =558 ms=
+      / 100.4 tok/s).
+    - =decode_tok_s=: =74 -> 81 tok/s= (=1.47x= single-token decode);
+      =e2e_multiturn_tok_s=: =40 -> 48 tok/s= (=2.40x= cold single-token E2E);
+      =tok_per_wave=: =1.80 -> 2.16=; =turn5_0ulp_exact = true=.
+  - Live decision-head HTTP E2E: =MODULE-OK= (=head_gpu_ms=2.89 ms=,
+    =l0_slab_ms=0.256 ms=, =weight_reloads=0=, =stale=0=).
+  - Live persistent Metal HTTP server suite: =MODULE-OK= (=5/5=,
+    =weight_reloads_delta=0=, =total_ms= 5645.74 -> 5323.96 ms, =-5.7%=).

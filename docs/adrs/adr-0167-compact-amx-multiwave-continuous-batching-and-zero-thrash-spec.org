@@ -1,0 +1,49 @@
+#+TITLE: ADR-0167: 5-Backend `128t` Compact-SRAM Zero-Branch `BK=32` Matrix-Engine (`BM=8/16/32/64`), Multi-Wave Independent-KV Continuous Batching (`is_tree=2`), Surgical Mixed-Dirty `CEGAR` & Zero-Thrash Speculative Decode
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-08
+#+STATUS: Accepted & Verified (Lean 4, Quint, Anti-C-Escape Boundary, gxtest, Live Apple M2 Pro Silicon)
+
+* ADR-0167 — `128t` Compact-SRAM Matrix-Engine, Multi-Wave Continuous Batching, Surgical `CEGAR` & Zero-Thrash Single-Stream Spec :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0167
+:END:
+
+** Context
+Live Apple M2 Pro (`19`-core GPU, `200 GB/s` UMA DRAM, `~5.8 TFLOPS` sustained FP16->FP32 AMX) per-operator profiling of ADR-0166 identified four concrete hardware and control-plane bottlenecks blocking sustained `100–350+ tok/s` full-depth `0-ULP` throughput:
+1. **AMX Occupancy & Warp-Starvation Cliff (`B = 5..64`)**: ADR-0166's `256t BK=64 coal-amx` consumed `18.4 KiB` threadgroup SRAM (`1` TG/core on 32 KiB cores), wasted 50% of warps at `B=16` (`BM=32`), embedded data-dependent `if (sg_m + k < bm)` branches inside the `kk` MMA loop, and left `B=5..8` on scalar `sX[8][264]` (`6.38 ms` on `LM_HEAD` vs `4.49 ms` on `BM=8` AMX). Meanwhile narrow FP32 projections (`N=32`, e.g., `OpenJEV-4B` GDN alpha/beta) fell into `BN=64` AMX (`grid_x = 1`, starving 18/19 GPU cores).
+2. **MoE `cnt = min(16, ...)` Silent Token-Drop Bug at `B=32/64`**: `mg_moe_gu_amx_q4_0`, `mg_moe_gu_amx_iq4xs`, and `mg_moe_dn_amx` hard-capped per-expert bucket counts at `16`, silently dropping tokens `16..63` in popular experts at `B=32/64`.
+3. **Single-Wave Sibling-Only Serving**: ADR-0166's `ConcurrentBatchServer.` (`is_tree = 1`) isolated `K` siblings over one wave, lacking disjoint per-stream KV lanes across consecutive autoregressive waves `w = 0, 1, 2, ...`.
+4. **Single-Stream Hot-Suffix Salvage Thrash & Equal-Split Tree Pruning**: Capturing unaligned `n_acc == 1` cold suffix misses and re-capturing salvage misses triggered 4-wave `B=5->4->3->2` thrashing (`25 tok/s`), while equal `cap / nh` tree splitting chopped primary verbatim suffix matches by `3x`. Live layer-agreement probing also empirically proved that raw uncalibrated early-exit on off-the-shelf checkpoints matches only `4%` at `L=16/32`, confirming that production `200–350+ tok/s` must come from full-depth `0-ULP` hardware efficiency and calibrated surgical `CEGAR`.
+
+** Decision (100% Pure Scheme + 5-Backend Portable Tile IR, ZERO `.m`/`.c`/`.h` Edits)
+1. **5-Backend Portable `128t` (`4`-Warp) Compact-SRAM `BK=32` Zero-Branch Matrix-Engine (`kernel/tile-pipeline/graph-ast/compact-amx-tiles.ss`, 29 kernels)**:
+   - Bank-conflict-free `stride = 36` halfs (`72B`: `72 % 8 == 0`, `72 % 64 != 0`) with TG SRAM strictly `<= 9.2 KiB` (`BM=8`: `5.2 KiB` / `6` TGs/core; `BM=16`: `5.8 KiB` / `5` TGs/core; `BM=32`: `6.9 KiB` / `4` TGs/core; `BM=64`: `9.2 KiB` / `3` TGs/core).
+   - Zero-padded `sA` eliminates all data-dependent branches inside `kk = 0..32`; strict `2B`-aligned `ushort` loads for `Q4_0`/`Q8_0`/`Q6_K` and `4B`-aligned `uint` for `Q5_K`; dual-stream concurrent `Wg`+`Wu` loading (`tid < 64` vs `tid >= 64`) in fused `GLU`; plus high-occupancy `mg_qmm_f32_narrow_b` (`4` rows/TG) for narrow FP32 linears (`N <= 64`).
+   - Exact 5-regime routing (`runtime/decode/graph-dispatch-spec.ss`): `B=1..4` FP32 `spec-quant-tiles`, `B=5..8` `camx_m8`, `B=9..16` `camx_m16`, `B=17..32` `camx_m32`, and at `B=33..64` FP32-acc `camx_m32` on body layers (eliminating 30-layer FP16 accumulation drift while matching `m64` speed!) paired with 1-pass `camx_m64` on `LM_HEAD` (avoiding double-reading `357–605 MB` vocab weights).
+2. **Lossless Full-64-Token Looped MoE AMX (`moe-buckets-and-small.ss`, `moe-amx-and-lmhead.ss`, `sxhalf-quant-tiles.ss`)**:
+   - Wrap `mg_moe_gu_amx_q4_0`, `mg_moe_gu_amx_iq4xs`, and `mg_moe_dn_amx` in `for (c0 = 0; c0 < total_cnt; c0 += 16)` so popular expert buckets with `cnt > 16` execute at full AMX speed with ZERO dropped tokens across all `64` streams.
+3. **True Multi-Wave Independent-KV Continuous Batching (`is_tree == 2` in `batch-embed-attn.ss` & `runtime/decode/concurrent-batch-server.ss`)**:
+   - Reuses the existing `1120B` `MgEmmuKvPlan` POD buffer (`is_tree = 2`, `spine_pos0 = P`, `reserved = S`, `depth[0..K-1]`): stream `b` writes `(K, V)` at physical slot `P + b * S + depth[b]` with exact RoPE position `P + depth[b]`, and `mg_gqa_attn_b` attends over `[0 .. P)` + `[P + b*S .. P + b*S + depth[b]]` in `O(P + depth[b])` time with ZERO cross-stream KV contamination.
+   - Fail-closed guards enforce `P + K * S <= kv_cap` and reject recurrent GDN models (`has-recurrent? = #t`).
+4. **Surgical Mixed-Dirty `CEGAR` Tiles (`kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss`, `cegar-early-exit-driver.ss`)**:
+   - 5-backend portable `mg_cegar_gather_dirty_b`, `mg_cegar_scatter_dirty_b`, `mg_cegar_scatter_toks_b` + pure-Scheme `cegar-build-dirty-indices` and `cegar-surgical-merge-preds!`.
+5. **Zero-Thrash Single-Stream Speculative Decode & Primary-Weighted Suffix Tree (`runtime/decode/engine.ss`, `runtime/decode/suffix.ss`)**:
+   - Blocks salvage cascade (`used-salvage?`) and cold unaligned suffix-miss salvage (`n_acc == 1` without alignment) while preserving 1-shot MTP synonym salvage; weights primary suffix hit to `~80%` of speculative tree depth.
+
+** Formal Verification & Boundary Gates
+- **Lean 4**: `dev/proofs/lean/CompactAmxContinuousBatchSafety.lean` (`lean -DwarningAsError=true`, `0 sorry`, `0 axiom`, 15 theorems: compact SRAM `>= 3` TGs/core occupancy, bank-free stride `36`, `2B`/`4B` alignment, `Q6_K` `BK=32` scale bijection, 5-regime single-pass coverage, multi-wave `is_tree == 2` KV write disjointness / prefix immutability / bounds safety / zero cross-stream read / recurrent fail-closed gate, surgical CEGAR slot exactness, and zero-thrash salvage gate).
+- **Quint**: `dev/proofs/quint/compact_amx_continuous_batch_spec.qnt` (`quint run` 2,000 samples / 40,000 states + `quint test` 6/6 including 5 adversarial mutants).
+- **Anti-C-Escape Gate**: `dev/check-actuator-boundary.ss` adds `compact-amx-tiles.ss` and `cegar-surgical-tiles.ss` to Rule 3; `0` `.m` edits, `0` raw vendor tokens in governed portable IR, every modified/new file strictly `<= 790` lines.
+- **Unit/Integration Suite**: `gxtest --no-cache -v 5` `47/47` PASS across all 4 decode suites and all 5 GPU lowerings (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`).
+
+** Live Apple M2 Pro Silicon Proof (Measured E2E, Full Depth, Zero Early Exit)
+| Model | Regime | Measured Throughput | Parity / Telemetry |
+|-------+--------+---------------------+--------------------|
+| `OpenJEV-4B Q4_0` (2.3 GiB, 32L) | `B=4 / 8 / 16 / 32 / 64` (full depth, `eb=0`) | **`121.8` / `154.1` / `238.8` / `276.7` / `341.1 tok/s`** | **`slot0_0ULP=#t`**, `187.6 ms` @ `B=64`, **`majflt=0`** |
+| `OpenJEV-4B Q4_0` (single-stream) | `cold-prose` (`b1` -> `tree-spec`) | `52.0` -> **`52.1 tok/s`** (zero thrash!) | **`0ULP=#t`** |
+| `OpenJEV-4B Q4_0` (single-stream) | `verbatim-edit` (`b1` -> `tree-spec`) | `48.9` -> **`98.9 tok/s`** (`2.02x`, `avg_acc=5.33`) | **`0ULP=#t`** |
+| `Gemma-4-26B-A4B` (14.4 GiB, 30L) | `B=4 / 16 / 32 / 64` (full depth, `eb=0`) | **`108.9` / `177.2` / `218.4` / `262.6 tok/s`** | **`slot0_0ULP=#t`** |
+| `Gemma-4-26B-A4B` (**8-Wave Multi-Wave CB**) | `K=16 / 32 / 64` (`is_tree=2`, `eb=0`, `512` real toks) | **`158.6` / `192.3` / `250.8 tok/s`** | **`8-wave_0ULP=(s0:#t sMid:#t sLast:#t)`**, **`majflt=0`** |
+| `Gemma-4-26B-A4B` (**8-Wave Multi-Wave CB**) | `K=32 / 64` (`is_tree=2`, `eb=16`, `512` real toks) | **`222.5` / `291.4 tok/s`** | **`majflt=0`** (`K=32` 8-wave `0ULP=#t`) |
+| `Gemma-4-26B-A4B` (single-stream) | `cold-prose` / `code-edit` / `verbatim-edit` | `40.4` / **`46.2`** / **`55.7 tok/s`** | **`0ULP=#t`** |
+| `Qwen4-35B-A3B` (20.5 GiB, 40L) | `B=16 / 32 / 64` (`eb=16`, full 40L) | **`137.0` / `191.3` / `253.9 tok/s`** | `116.8 / 167.3 / 252.1 ms` |

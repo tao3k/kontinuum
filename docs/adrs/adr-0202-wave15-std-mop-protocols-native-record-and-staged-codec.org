@@ -1,0 +1,39 @@
+#+TITLE: ADR-0202: Wave-15 Deep `:clan/poo/type` Native `Record`/`.mix`/`Function.`/`sealed: #t`, Top-Level `Std.Protocols` & `Std.Codec` MOP Libraries
+#+STATUS: Accepted
+#+DATE: 2026-12-08
+#+AUTHOR: tao3k team
+
+* Context
+
+Following the post-bandwidth architectural convergence (zero `csrc/core/`, 4-file blind Metal actuator, `88 KB` `libkontinuum_substrate.dylib`, sub-50 FFI in `ADR-0198`, and Wave-14 staged JSON wire codec in `ADR-0200`), the entire control plane, inference engine, scheduler, and standard library now execute in pure Gerbil Scheme.
+
+An audit across `std/`, `runtime/`, and `server/` revealed four structural gaps preventing full Scheme composability and MOP leverage:
+
+1. *Zero `:clan/poo/mop` & Gerbil `interface` adoption in `std/`/`runtime/`/`server/`*: `0` `.defgeneric`, `0` CLOS `.defmethod`, `0` `(qualifier before/around/after)`, `0` `.new/checked`, `0` native Gerbil `interface`, and `0` `{:json ...}` serializers.
+2. *Shallow `Std.*` Scope Contracts*: `StdTypesScopeType` and `StdContractsScopeType` were trivial `(lambda (x) (object? x))` predicates instead of `:clan/poo/type` native `Record` + `.mix` + `Function.` + `sealed: #t` scope contracts.
+3. *Duplicated Procedural Tables*: `std/contracts/objects.ss` duplicated `std/types/objects.ss`'s quantization geometry and GGML wire-ID mappings via hardcoded `case` tables, and `DTypeRegistry.` was a flat non-extensible function bag.
+4. *Per-Surface Wire Codec Boilerplate*: `server/http-plane/epistemic-wire-codec.ss` (`393L`) manually repeated load-time partial evaluation and byte-splicing loops instead of generating codecs declaratively from a reusable top-level `Std.Codec` library.
+
+* Decision
+
+We land *Wave-15* strictly in pure Gerbil Scheme with *0 new C/FFI symbols*, *0 raw JSON strings*, and unified *:clan/poo/type* native `Record` + `.mix` + `Function.` + `sealed: #t` styling across all top-level `Std.*` planes:
+
+1. *Pillar A — Top-Level `Std.Protocols` (`std/protocols/`, mounted in `init.ss` under `Std`)*:
+   - Native Gerbil v0.19 `interface` contracts (`Lowerable`, `StagedWireCodec`, `EpistemicStage`, `TelemetryObservable`) exported via `(interface-out ...)` for compile-time unboxed `(using (x :- Iface) ...)` dispatch.
+   - Composable `:clan/poo/type` `Record` schemas composed via `.mix` onto `AlgorithmRecordType`, strict `Function.` signatures, and `sealed: #t` Yuanxu scope contracts (`StdProtocolsScopeType`).
+   - Open-recursive POO prototypes (`ProtocolComponentBase.`, `LoweredSnapshotMixin.`, `PipelineStageBase.`), construction-time `.new/checked` classes (`ProtocolComponentClass`, `PipelineStageClass`, `make-checked-protocol-class`), unified `:clan/poo/mop` generics (`protocol-component-id`, `protocol-validated`, `lower-protocol`, `execute-stage-for-regime`) with `(qualifier before/around/after)` + `call-next-method`, cross-module `$clos-generic` extensibility, and a *Generation-Checked O(1) CLOS Dispatch Cache* (`clos-gen-cache`) tracking `(clos-generic-generation (clos-find-generic-function ...))`.
+   - Genuine hygienic Gerbil `defsyntax`/`syntax-case` structural macros (`defprotocol-snapshot` emitting `final: #t` struct + auto `{:json ...}` + `/checked` constructor; `defpipeline-chain` emitting zero-closure short-circuiting epistemic pipelines).
+2. *Pillar B — Top-Level `Std.Codec` (`std/codec/`, mounted in `init.ss` under `Std`)*:
+   - Generalized load-time partial evaluation compiler over `:std/encoding/json` (`json->u8vector`) and `:std/list/walist` (`walist`), supporting arbitrary slot counts and repeated slots across multi-frame SSE streams with `0 B/op` `still` buffer splicing and fail-closed `-1` overflow checks.
+   - Declarative `defstaged-json-codec` `defsyntax`/`syntax-case` macro emitting: (i) an extensible POO prototype `<name>Proto. @ StagedJsonCodecBase.`, (ii) a Plane-3 `staged-json-plan` implementing `StagedWireCodec` & `{:json ...}`, and (iii) compile-time unrolled `0 B/op` positional-argument encoders (`<name>-encode-into!`, `<name>-encode-u8`).
+   - Strict `StagedCodecRecordType` (`.mix` onto `ProtocolComponentRecordType`), `StagedCodecSealedRecordType` (`sealed: #t`), `StagedJsonCodecClass` (`.new/checked`), CLOS `encode-wire-frame`, and cross-module `lower-protocol` extension for `'wire-plan`.
+3. *Pillar C — Unified `Std.Types` / `Std.Contracts` Refactoring & Live `epistemic-wire-codec.ss` Migration*:
+   - Upgraded `StdTypesScopeType` and `StdContractsScopeType` to strict `sealed: #t` `Record`s with `Function.` signatures.
+   - Refactored `DTypeRegistry.` into an open-recursive POO prototype (`specs:` refinable via `=>`, CLOS `dtype-byte-footprint`, `{:json dtype-spec}`), eliminating duplicated `case` tables in `std/contracts/objects.ss` and adding `AlgorithmEngineClass` (`.new/checked`) + `engine-describe`.
+   - Migrated `server/http-plane/epistemic-wire-codec.ss` directly onto `defstaged-json-codec` (`393L -> 177L`, `-55%` code, `0` raw JSON strings, `0` duplicated loops, zero throughput regression on Apple M2 Pro).
+
+* Formal Verification & Silicon Evidence
+
+- *Lean 4*: `dev/proofs/lean/StdMopProtocolAndStagedCodecSafety.lean` (`26/26` theorems, `-DwarningAsError=true`, `0 sorry`, `0 axioms`).
+- *SysML v2*: `dev/sysml/compiler/structural-context/std-mop-protocol-and-staged-codec.sysml` (Session #67, `sysml -validate -strict`, `0 errors`, `AuditWaveFifteenMopAndCodecSafety() = true`, `5` witnesses `REQ-SMPC-1..5`).
+- *Actor-Fanout Verification*: `INIT_OK` + `std-wave-fifteen-mop-protocols-and-staged-codec-test.ss` + `wave14-staged-wire-codec-and-autoseal-test.ss` + `algorithms-and-contracts-test.ss` + Apple M2 Pro (`-:p8`) `w=1/4/8` throughput & `clos-gen-cache` microbenchmarks.

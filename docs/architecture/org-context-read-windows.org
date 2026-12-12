@@ -1,0 +1,260 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Minimum Graph-KV builds across continuation read windows
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Minimum Graph-KV builds across continuation read windows :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-org-context-read-windows
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Research question
+
+The placement study fixes a wave of committed reads and chooses which
+physical regions to keep. A parked Gerbil continuation can also leave
+room to choose *when* to hand it a region. How many cold evaluations of
+one qualified producer are necessary across waves, and how much waiting
+does that choice require? The model returns a feasible schedule and a
+lower bound, or rejects a calendar with no feasible cover. Its unit of
+work is one physical evaluation of a producer. A delivery still belongs
+to each individual governed read.
+[[file:org-context-region-placement.org][Fixed-wave placement]] ·
+[[file:marlin-retrieval-graph-kv.org::*Shared Context triggers and buffered regional values][Shared Context, demand and custody]]
+
+Consider the Org element with ID =decision= and property =MODE=. A
+continuation can request a numerical projection selected through that
+element, its ASP bindings and a GQL view. POO resolves the C4 receiver.
+ASCENT establishes the observed structural values and the complete
+dependencies at the live cut. Graph IR qualifies one producer by
+model, actual inputs, position, adapter, numerical contract, execution
+island and sharing domain. A code edit that only moves a source line
+can preserve the observation. A changed causal attention input can
+require a different producer even when the Org property is unchanged.
+One returning agent and several authorized agents can create the same
+sequence of physical demands. Reads that require an earlier token or a tool
+return become eligible only after that dependency has actually completed.
+Branch instances, grants, outstanding
+tickets and delivery order remain individually observable.
+[[file:../../dev/sysml/compiler/graph-ir/inference-region.sysml::calc def SamePhysicalParent][Physical identity]] ·
+[[file:../../dev/sysml/runtime/recurrent-state/graph-kv.sysml::calc def BindAttentionEvidence][Use-time binding]]
+
+** A resource-backed read window
+
+| Owner | Evidence |
+|-------+----------|
+| Gerbil continuation home | Publish a committed structural read with its incarnation, earliest usable handoff r and latest allowed handoff d. Include release visibility, causal predecessors, original token order and the downstream delivery budget. Reserve a logical actor turn. |
+| Recurrent-state owner and backend | For each permissible cold build, publish an issue turn and a closed availability interval [a,b]. The result is guaranteed ready by a and valid through b. The booked calendar covers device time, dispatch, page generations, scratch, original tickets through retirement, and simultaneous handoffs. |
+| ASCENT scheduler | For one sharing domain and physical producer, remove reads covered by guaranteed resident or already-paid results. Solve the remaining reads under a sealed calendar. A plan can also arrive with an independently checkable lower bound. |
+| Home and state owner at use | At issue recheck epoch, booking and current demand. At handoff recheck the reader, grant, cut, physical key, generation and time. Cancellation removes a delivery. Retirement belongs to the original native ticket. |
+
+A lease [a,b] can serve [r,d] exactly when a <= d and r <= b. The
+earliest handoff is max(a,r). Both intervals must be well formed. A
+positive cold lead and carrier delay move the latest decision earlier.
+For a continuously available issue lane the cut is
+=visible + dispatchBound + coldBound <= a=. On a sparse calendar the
+specific reserved issue turn must separately fit both sides. Include
+detokenization or stream delivery after handoff in the deadline budget
+when the user-facing SLO covers those stages.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem handoff][Intersection and handoff witness]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem issue_cut][Issue cut]] ·
+[[file:../../dev/proofs/lean/ActorServiceClock.lean::theorem latest_arrival_exact][Existing actor calendar inversion]] ·
+[[file:../../dev/sysml/runtime/thread-scheduler/thread-actor.sysml::calc def MayIssueReadWindow][Home issue contract]] ·
+[[file:../../dev/sysml/runtime/recurrent-state/graph-kv.sysml::calc def LeaseTickFits][Peak and handoff capacity]]
+
+** Minimum builds on an irregular calendar
+
+Process committed reads in order of deadline. Carry the furthest expiry
+of previously selected results. For the first uncovered read, consider
+every offer ready by its deadline and take one with the greatest expiry.
+Reject if even that expiry precedes the read's release. For example, an
+offer available on ticks [0,3] serves reads [0,1] and [3,3]. Selecting the
+later but shorter offer [1,1] for the first read requires another build
+at tick 3. KV pressure can produce exactly this ordering of expiries.
+
+Any competitor must pay for an offer serving the first uncovered read.
+Replacing that offer by the selected one preserves service for every
+later deadline it previously covered. The selected offer starts by the
+current deadline and expires at least as late. Repeating the exchange
+proves the global minimum for this calendar. Free resident intervals
+can first discharge every read they intersect, provided their capacity
+and fanout have already been reserved.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem minimum_builds][Minimum against every legal cover]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem warm_residual][Free resident and in-flight completions]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run variableLeaseTest][Latest-start counterexample]]
+
+The Lean reference scans the offers on each miss. An indexed scheduler
+sorts offers by availability and reads by deadline. As the deadline
+advances, merge newly available offers into the previous maximum.
+Sorting m offers and n reads costs O(m log m + n log n). With both
+event streams sorted the sweep costs O(m+n) and constant working
+state beyond inputs, decisions and per-reader delivery records. The
+Quint index enumerates a small integer calendar. Actual actor timers
+only need due events, expiry and releases. Rebuilding source evidence,
+maintaining the calendar and fanout each consume resources.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem prefix_summary][Prefix maximum under extension]]
+
+*** A model can propose a schedule with a proof of its price
+
+Supply the proposed builds, one compatible handoff per read, and as
+many genuine witness reads as builds. For any two witnesses, verify
+that no offer on the *complete* calendar can serve both. Each legal
+competitor then pays at least once per witness. This certificate can
+accept a proposal without running a combinatorial search or trusting
+the proposer. A deadline prefix maximum below the next witness release
+proves separation. A stale maximum can invalidate the lower bound
+even when the proposed schedule still works. Checking the witnesses
+against only the selected offers is unsound. The certificate still
+needs the sealed dependency set, all incumbent opportunities and a
+feasible assignment of all the handoffs. A model may propose likely
+future reads separately for forecasting. Only committed reads can
+supply witnesses for a guaranteed minimum.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem certified_proposal][Independent plan certificate]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem witness_gap][Witness separation]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run proposalTest][Forged and invalidated certificates]]
+
+** Exact waiting and residency frontier
+
+For N reads released one per tick, each with W ticks of slack, let H be
+the number of *additional* ticks of residence after a build is ready.
+Assume one qualified producer, regular service opportunities, sufficient
+handoff bandwidth, stable validity and no initially resident result.
+M builds suffice exactly when
+
+#+begin_example
+N <= M * (W + H + 1)
+#+end_example
+
+At a miss the first outstanding read waits until its deadline. An
+activation at t serves arrivals from t-W through t+H. Consecutive
+activations cover blocks of W+H+1 release ticks. Thus the minimum
+count is ceil(N/(W+H+1)). For M positive, the least feasible integer
+wait allowance is max(0, ceil(N/M)-H-1). The owner with a regular
+calendar needs no knowledge of future readers. Serve pending readers
+whenever the lease is live, activate at the first uncovered deadline,
+and let later arrivals join while it remains valid. Appending a later
+deadline bucket preserves earlier decisions. For an irregular calendar
+with known reads the exact solver can also tighten all deadlines by a
+trial wait allowance. Feasibility is monotone, permitting binary search
+for the smallest feasible allowance at a given build budget.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem dense_feasible][Necessary and sufficient resource inequality]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem causal_optimum][Online optimality on a regular calendar]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem delay_frontier][Delay frontier]]
+
+| 64 consecutive reads | Extra residence H | Maximum wait W | Physical builds |
+|----------------------+------------------+----------------+-----------------|
+| Immediate, with in-flight sharing and a four-tick usable result | 3 | 0 | 16 |
+| Delay only, same-tick use | 0 | 12 | 5 |
+| Delay and residence, one tick below the four-build threshold | 3 | 11 | 5 |
+| Delay and residence at the threshold | 3 | 12 | 4 |
+| Immediate, permit sufficient residence for the whole trace | 63 | 0 | 1 |
+
+The four-build schedule activates at ticks 12, 28, 44 and 60. Reads
+released at 0, 16, 32 and 48 certify the lower bound. Each group has
+sixteen inputs, with individual waits from 12 down to 1 and four zero
+waits. Total wait is 312 reader-ticks, mean 4.875, maximum 12. A replay
+through the existing request, original-ticket finish and adoption model
+delivers all 64 reads with either one or 64 peer identities. These are
+handoff ticks with a same-turn completion in the example. A cold build
+spanning several turns expands the immediate control's in-flight
+coalescing opportunity and requires a new calendar.
+
+With refill cost R, per-reader wait price q, and additional planning,
+evidence, rent and dispatch price P, the joint schedule improves the
+priced objective exactly when 12R > 312q + P under the example's
+common cost units. Latency, physical calls and occupied page-ticks
+can also be reported separately. Against an always-resident legal value
+the residual build count can be zero. A deadline-aware incumbent given
+the same opportunities can equal the minimum.
+
+For a tenfold target, consider 640 consecutive reads with H equal to 3.
+Immediate service requires 160 builds. A budget of 16 builds requires
+at least 36 ticks of slack per read, and 36 suffices. At 35 ticks, 16
+builds can serve only 624 releases. A streaming deadline below that
+threshold rules out this particular tenfold claim even with a perfect
+predictor. This target concerns physical calls to one producer.
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem tenfold_wait][Tenfold build-count threshold]] ·
+[[file:../../dev/proofs/lean/OrgContextReadWindows.lean::theorem adopt_saving][Net adoption threshold]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run actorDeliveryTest][Timed delivery through the shared buffer]]
+
+** Conditions that change the answer
+
+- A long offer requiring issue at tick 0 can cover two later reads.
+  If the first commitment becomes visible at tick 1, that offer cannot
+  be launched retrospectively. In the checked case the optimum changes
+  from one build to two. An existing resident generation can still
+  serve a late reader after its grant is checked.
+- An availability interval is a continuous reservation. Two individually
+  legal intervals [0,1] and [1,2] use two simultaneous allocations at
+  tick 1 if their generations reserve distinct pages. Under a one-page
+  limit these offers cannot both be sold unchanged. A gap in availability,
+  saturated fanout, a newly visible causal predecessor, or carrier service
+  without a finite bound requires a new reservation or the feasible
+  incumbent. Keep B's streaming deadline and original ticket holds in
+  the reserved calendar before admitting optional work.
+- A long lease priced at 9 can cover two reads in one build. Two short
+  leases priced at 1 each have lower total cost. The minimum-count
+  theorem assumes equal build prices and an already admissible resource
+  calendar. Weighted holding, variable setup costs and inter-key
+  contention require their own optimization.
+- Source or grant changes can invalidate a previously scheduled handoff.
+  Requalify at the owner, discard stale alarms and deliver only to live
+  readers. The bounded Quint replay explores all 341 words of up to four
+  timer, cancel, publish and complete events. Separate controls exercise
+  same-key generation reuse, duplicate issue and a late callback. The
+  existing Gambit model checks the early timer and competing wake paths.
+  Bounded actor dispatch and a timely device completion remain deployment
+  inputs.
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run causalCutTest][Late notice]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run coupledCalendarTest][Capacity conflicts]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run holdingPriceTest][Unequal holding costs]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run rebindTest][Reused generation]] ·
+[[file:../../../../dev/refactoring/modern-c/models/quint/fiber_timer_compact_oneshot_timeout_fanout.qnt::run test_oneshot_early_timer_caught_by_dekker][Gambit timer model in the enclosing fan-out checkout]]
+
+The [[file:org-context-profile-pricing.org][declarative Profile pricing study]] solves the unequal-cost case,
+accounts for overlapping page reservations, and proves when a new POO
+Profile can reuse a previously certified schedule.
+
+** Comparative evidence and acceptance
+
+KVFlow uses a workflow step graph to inform KV eviction and prefetch.
+ThunderAgent schedules with program-level knowledge of KV and tool
+resources. Both motivate crediting an incumbent for its knowledge of
+future reuse. Triton's dynamic batcher already permits bounded queue
+delay. Minimum active-time scheduling studies the separate capacity
+constraint on simultaneous jobs. The present comparison gives each
+engine its usable resident prefixes, completed regional values,
+in-flight joins, tiers, deadlines and booked delivery bandwidth. The
+additional information tested here is the certified availability of a
+particular physical producer and the service window of each structural
+read. Official vLLM and SGLang evidence supplies baseline mechanisms.
+The constructed counts quantify the specified policies.
+[[https://arxiv.org/abs/2507.07400][KVFlow]] ·
+[[https://arxiv.org/abs/2602.13692][ThunderAgent]] ·
+[[https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html][Triton batchers]] ·
+[[https://arxiv.org/abs/1208.0312][Minimum active processor time]] ·
+[[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM prefix caching]] ·
+[[https://arxiv.org/abs/2312.07104][SGLang RadixAttention]]
+
+Lean verifies exact feasibility, minimum build count, the independent
+proposal certificate and the regular-calendar online and delay bounds.
+Quint compares all 64 subsets of six possible time intervals as offers
+with all 64 subsets as reads against a physical tick and subset oracle.
+A second online check covers all 64 read subsets at three lease lengths.
+The actor and mutation controls exercise the contract at use. The
+module clause composes physical identity, page room, actor authorization
+and the count bound. All counts are mathematical or finite-model results.
+[[file:../../dev/sysml/clause/c4-context.sysml::calc def SharedReadWindowBoundary][Module acceptance]] ·
+[[file:../../dev/proofs/quint/check_shared_syntax_mutations.py::READ_WINDOW_FAULTS][Independent fault injection]]
+
+#+begin_src sh
+just verify-lean-suite OrgContextReadWindows --no-cache
+just verify-quint-spec org_context_read_windows --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --org-windows
+sysml -strict -no-record-cache -validate -calc 'C4ContextClause::SharedReadWindowBoundary()' project.sysml dev/sysml
+#+end_src

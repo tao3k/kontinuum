@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0108 — 8-Query SMMLA Shared-KV Speculative Tree GQA & Multi-Request Batched Q8_0 GDN (Runtime.emmu +batched-tree-emmu)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0108 — 8-Query SMMLA Shared-KV Speculative Tree GQA & Multi-Request Batched Q8_0 GDN (Runtime.emmu +batched-tree-emmu) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0108
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0107][ADR-0107 Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Dual-Engine Overlap (Runtime.emmu +device-async-ffn)]]
+:SYSML_PACKAGE: KontinuumEmmuBatchedTree8qProtocols
+:END:
+
+** 1. Context: Balancing CPU-EMMU Against 2,383 tok/s Metal GPU FFN
+
+=ADR-0107= brought 19-core Metal GPU 40-layer FFN down to =53.7 ms= (=2,383= full-40L tok/s)
+and 30-layer Gemma-4 GeGLU down to =58.8 ms= (=2,175= full-30L tok/s), shifting the sole
+remaining bottleneck back to CPU EMMU's =2=-query KV sweeps (=32= sweeps for =B2=64=) and
+=8x= per-request GDN Scheme FFI loops.
+
+** 2. Decision: =Runtime.emmu +batched-tree-emmu= (=policy_bits == 0=, Frozen 48B Caps ABI Preserved)
+
+1. *8-Query =SMMLA= Single-Sweep Shared-KV Mixed-Precision GQA*:
+   - [[file:../../csrc/include/kont_simd_emmu_batched_tree.h][kont_simd_emmu_batched_tree.h]]
+     hoists Plane-A Super32 AABB pruning, tenant checks, Seqlock clean-version checks, and RT-1
+     sink/local =Q8_0= anti-downgrade validation ONCE per KV-head, then processes =8= queries
+     simultaneously against each kept =Q8_0= Hot / Split-8 =Q4_0= Warm K token-pair (=128/256=
+     INT8 MACs per =16B= K load) and V token (=8x= =vfmaq_f32=), cutting KV slab traffic by =4x=
+     with =0-ULP= =SMMLA == SDOT == Scalar= bit-identity.
+2. *Multi-Request Batched =Q8_0= I8MM =8x2= GDN*:
+   - Linearizes =B_req * n_heads= work items via exact =(item / n_heads, item % n_heads)=
+     bijection inside one C FFI call, eliminating per-request Scheme FFI loops while preserving
+     per-request tenant domain checks and frozen 48-byte =kont_substrate_framework_caps_t= ABI.
+
+** 3. Formal & Empirical Qualification
+
+- Lean 4: [[file:../../dev/proofs/lean/EmmuBatchedTree8qSmmlaSafety.lean][EmmuBatchedTree8qSmmlaSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-batched-tree-8q-c11/harness.c][harness.c]] (=BASE 0/746=, =8/8= Red-Team mutants killed).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-batched-tree-8q-protocols.sysml][emmu-batched-tree-8q-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- Explicit DI & Tests: [[file:../../runtime/emmu/batched-tree-emmu.ss][batched-tree-emmu.ss]], [[file:../../t/integration/server/emmu-batched-tree-8q-redteam-test.ss][emmu-batched-tree-8q-redteam-test.ss]], [[file:../../benchmarks/emmu-batched-tree-2000tks-bench.ss][emmu-batched-tree-2000tks-bench.ss]].

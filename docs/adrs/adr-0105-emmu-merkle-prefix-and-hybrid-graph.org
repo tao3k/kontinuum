@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0105 — EMMU Super32 Merkle-Sealed Prefix Deduplication & Parameterized Hybrid Layer-Graph Ping-Pong Execution (Runtime.emmu +merkle-hybrid)
+#+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
+#+OPTIONS: toc:2
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0105 — EMMU Super32 Merkle-Sealed Prefix Deduplication & Parameterized Hybrid Layer-Graph Ping-Pong Execution (Runtime.emmu +merkle-hybrid) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0105
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-adr-0104][ADR-0104 Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap & Seqlock Hysteresis EMMU KV Tier Migration (Runtime.emmu +async-overlap)]]
+:SYSML_PACKAGE: KontinuumEmmuMerkleHybridGraphProtocols
+:END:
+
+** 1. Context: Multi-Agent Shared-Prefix Deduplication (16,384x Compound Cut) & Parameterized Hybrid Layer Graphs
+
+Multi-agent and multi-branch speculative decoding runs =B=16..64= concurrent branches sharing a =4K-8K= system prompt and tool schema. Without chained prefix deduplication, branches either duplicate KV/GDN state =B= times or risk cross-tenant cache-timing and suffix-divergence corruption. Furthermore, hybrid model topologies (e.g., 3:1 GDN+GQA or pure-GQA models) must never hardcode layer counts or model names into runtime DI features or C capabilities — layer schedules must be parameterized in Gerbil-Scheme from model metadata.
+- *Tenant-Bound Chained Merkle Super32 Prefix Seals*: Every Super32 block hashes =(parent_hash, weaver_domain, layer_kind, tok_ids[0..blk_tokens-1])= via non-zero 64-bit FNV-1a chaining. Different Weaver tenants with identical prompts always produce distinct seals and can never deduplicate; Longest-Common-Prefix (=lcp=) stops strictly at the first mismatching block (prefix-chain monotonicity).
+- *Compound =16,384x= Shared-Prefix KV Compression*: For an 8K multi-agent wave (=B=16=, =240/256= shared prefix blocks), Merkle deduplication collapses =4,096 -> 496= physical Super32 blocks (=3,600= blocks saved, =8.26x= physical cut) on top of =ADR-0103='s =1,024x= dual-tier Mixed-KV DRAM reduction (up to *=16,384x=* on shared prefix blocks!), while GDN layers share one =COW_PARENT= state snapshot across all =B= branches.
+- *Parameterized Hybrid Ping-Pong Graph*: =make-periodic-hybrid-layer-schedule(n-layers, gdn-per-gqa)= and arbitrary caller-supplied =layer-kinds= vectors parameterize any hybrid or homogeneous layer topology (instantiated in benchmarks/tests for =Qwen4-35B-A3B= =(40, 3)= and =Gemma-4-26B/31B= =(30, 0)=) through =ADR-0104= Zero-Bubble Ping-Pong Dual-Engine Overlap (=0-ULP= exact vs serial).
+
+** 2. Decision: Gerbil-Scheme and C Frameworks Separation + =Runtime.emmu +merkle-hybrid=
+
+*** C Mechanism Framework (=policy_bits == 0=)
+- =csrc/include/kont_substrate_framework.h= & =csrc/core/substrate_framework.c=: Advertise =KONT_SUBSTRATE_CAP_EMMU_MERKLE_HYBRID= (=1u << 29=).
+- =csrc/include/kont_simd_emmu_merkle_prefix.h= & =csrc/core/substrate_emmu_exec_ops.c=:
+  - =kont_substrate_emmu_merkle_seal_wave=: Stateless chained Merkle seal generator and strict LCP detector (fail-closed on =weaver_domain == 0=, stops at first mismatch, rejects cross-tenant LCP).
+- =csrc/ffi-platform.ss=: Thin zero-copy shim =c-kont-substrate-emmu-merkle-seal-wave=.
+
+*** Gerbil-Scheme Dynamic Concurrency Framework & =Runtime.emmu +merkle-hybrid=
+- =runtime/emmu/merkle-hybrid-graph.ss= + =runtime/emmu/features/merkle-hybrid/{types.ss,objects.ss,interface.ss}= + =init.ss=: Adds cohesive, 100% model-agnostic =+merkle-hybrid= feature to independent =Runtime.emmu= explicit DI module (zero =runtime/framework/=, zero hardcoded layer counts).
+- =runtime/substrate-bridge/=: Exports =+cap-emmu-merkle-hybrid+= & =substrate-has-emmu-merkle-hybrid?=.
+
+** 3. Formal Verification & Consequences
+
+- *Lean 4*: =dev/proofs/lean/EmmuMerklePrefixHybridGraphSafety.lean= — =10/10= theorems (=0 sorryAx=, =-DwarningAsError=true=, =372/372= cumulative).
+- *CBMC 6.11.0*: =dev/proofs/cbmc/emmu-merkle-prefix-c11/harness.c= — =BASE 0/115 failed= + =8/8= Red-Team adversarial mutants killed (=285/285= cumulative).
+- *SysML v2*: =dev/sysml/compiler/structural-context/emmu-merkle-hybrid-graph-protocols.sysml= — 25th strict executable package =KontinuumEmmuMerkleHybridGraphProtocols::Audit() = true= (=REQ-EMMUMRK-1..3=, =12= witnesses, =406= combined witnesses — 400+ milestone!).

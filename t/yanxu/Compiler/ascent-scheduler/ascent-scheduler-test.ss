@@ -5,6 +5,7 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
+        :tao3k/kontinuum/compiler/ascent-scheduler/admission
         (only-in :tao3k/kontinuum/runtime/inference-engine/objects
                  agent-lifecycle-report-offload-decisions
                  agent-lifecycle-report-hbm-after-offload
@@ -82,4 +83,23 @@
           (check (and (member 5 blk) (member 7 blk) (= (length blk) 2)) => #t)
           (check urg => '(4))
           (check (length lin) => 3)
-          (check (and (member 1 spc) (member 2 spc) (= (length spc) 2)) => #t))))))
+          (check (and (member 1 spc) (member 2 spc) (= (length spc) 2)) => #t))))
+
+    (test-case "Phase 3 live PLAS + SLA + Aging admission policy: anti-starvation, urgency preemption, prefix-aware PLAS"
+      (let* ((now 10000)
+             ;; 0: long cold normal request (arrived first, est=800, warm=0)
+             ;; 1: short warm normal request (arrived second, est=100, warm=60 -> eff=40)
+             ;; 2: tight-SLA urgent request (slack=120ms <= 500ms)
+             ;; 3: low-priority background request (boost=-1)
+             ;; 4: aged starving request (waited 2500ms >= 2000ms aging floor!)
+             (c0 (make-admission-candidate 0 10 9900 #f 800 0 0))
+             (c1 (make-admission-candidate 1 11 9910 #f 100 60 0))
+             (c2 (make-admission-candidate 2 12 9920 (+ now 120) 400 0 0))
+             (c3 (make-admission-candidate 3 13 9930 #f 20 0 -1))
+             (c4 (make-admission-candidate 4 9  7500 #f 900 0 -1)))
+        (let-values (((ord reord urg)
+                      (ascent-order-pending-candidates (list c0 c1 c2 c3 c4) now)))
+          ;; Expected exact order: c4 (aged anti-starvation) -> c2 (SLA urgent) -> c1 (PLAS eff=40) -> c0 (PLAS eff=800) -> c3 (low prio)
+          (check (map admission-candidate-req-idx ord) => '(4 2 1 0 3))
+          (check (> reord 0) => #t)
+          (check urg => 1))))))

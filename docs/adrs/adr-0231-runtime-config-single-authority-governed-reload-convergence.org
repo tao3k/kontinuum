@@ -1,0 +1,116 @@
+#+TITLE: ADR-0231: Single-Authority Runtime Config Governance, Atomic Hot-Reload & Zero-Raw-Mutex Convergence
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-29, REQ-CONFIG-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (config +governed-reload)
+:LEAN_PROOF: dev/proofs/lean/RuntimeConfigGovernanceSafety.lean
+:QUINT_SPEC: dev/proofs/quint/runtime_config_governance_spec.qnt
+:END:
+
+* Context
+
+`runtime/config/` (`ConfigRuntime`) is the authoritative live dynamic
+configuration reload, declarative migration, evolution, and CLI/serving bridge
+plane consumed across `server/http-plane/` (`kontinuum.ss`,
+`kontinuum-serve.ss`, `decision-head-{adapter,eval,runtime}.ss`) and
+`server/scheduler-plane/`.
+
+Prior to this convergence, `runtime/config/` was mounted in `init.ss` as bare
+`(config)` with no sealed `ScopeType` or Yuanxu Feature, held 13 raw unguarded
+`mutex-lock!` calls (`dynamic-config.ss`: 10, `config-evolution.ss`: 3 — the
+highest remaining single-module raw-mutex concentration in `runtime/`), and
+harbored six concrete governance, authenticity, rollback, concurrency, and
+persistence defects:
+1. Scheme overlay cold-slot and retired-slot governance bypass, directory
+   traversal, and fail-open HTTP exceptions (`dynamic-config.ss`):
+   `dynamic-config-reload-scheme!`, `dynamic-config-reload-scheme-file!`, and
+   `dynamic-config-eval-shadow-candidate` skipped `retired-slots` tombstones
+   and post-composition `cold-slots` (`hot-swappable? = #f`) immutability checks,
+   allowing constant or `$computed` Scheme overlays to mutate cold slots live;
+   `dynamic-config-parse-dir-interface` expanded arbitrary `../` and external
+   absolute paths outside `--config-dir`; and `make-dynamic-config-http-dispatch`
+   raised unhandled exceptions on unknown/retired domains or missing config dirs.
+2. Unauthenticated shadow snapshot forgery (`dynamic-config.ss`):
+   `dynamic-config-promote-if-gen!` checked only `cgen == expected-base-gen` on
+   any caller-supplied 7-element vector, permitting forged, cross-domain, or
+   cross-runtime shadow candidates to overwrite a live domain head.
+3. Rollback ring ping-pong and bad-config resurrection (`dynamic-config.ss`):
+   `dynamic-config-rollback!` retained the discarded head at index 1 of the
+   updated history list, causing a second consecutive rollback to resurrect the
+   bad generation instead of walking strictly backward to baseline.
+4. Torn multi-box serving hot-path cache and missed programmatic reloads
+   (`cli-bridge.ss`):
+   Three separate non-atomic boxes (`proto`, `desc`, `gen`) updated sequentially
+   allowed concurrent serving actors to observe mismatched `(gen, proto, desc)`
+   tuples; the unlocked throttle vector raced under concurrent actors and
+   skipped cache refresh on programmatic reloads/rollbacks.
+5. Unsynchronized evolution driver races, negative-jitter bypass, non-monotonic
+   winner score regression, and non-atomic leaf persistence
+   (`config-evolution.ss`):
+   `s64vector` counters and `evolution-governor` were mutated unlocked; a slower
+   lower-scoring actor could overwrite a higher winning score after off-lock
+   trials; negative `jitter-pct` passed `(fx<= jitter-pct 15)`; throwing
+   callbacks were uncaught; and leaf JSON files were truncated in place.
+6. Lock-bound wave pinning, unlock-before-read telemetry, and missing Yuanxu
+   Feature / sealed `ConfigRuntimeScopeType` contract.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-CONFIG-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-29`
+   (`SingleAuthorityRuntimeConfigGovernanceSafe`, positive witness
+   `p29SingleAuthorityRuntimeConfigGovernance`, and adversarial negative
+   witnesses `n61..n63`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all adversarial Red-Team counterexamples and constructive Blue-Team
+   safety, conservation, and unbounded trace-induction theorems in
+   `dev/proofs/lean/RuntimeConfigGovernanceSafety.lean` (37/37 standalone
+   zero-import theorems under `lean -DwarningAsError=true`) and model-check
+   interleaved actor transitions in
+   `dev/proofs/quint/runtime_config_governance_spec.qnt` (3/3 unit runs +
+   100,000 x 60 Rust traces with zero `invAll` violations).
+3. Eliminate ALL 13 raw unguarded `mutex-lock!` sites across the entire
+   `runtime/config/` tree by converging natively onto Gerbil Actor and
+   `:std/sync/{atomic,mutex-guard}`:
+   - `config-guard.ss`: Introduce pure path confinement (`config-confine-path!`),
+     safe identifier validation, crash-safe temp+rename atomic persistence
+     (`config-atomic-write-string!`), Scheme retired-slot checks, post-composition
+     cold-slot immutability checks across constant and `$computed` slots, strict
+     non-negative bounded trial metric validation, and regime cold-lock policy.
+   - `dynamic-config-{codec,state,io}.ss` & `dynamic-config.ss`: Publish domain
+     snapshots through an acquire/release `make-atomic-box`; make
+     `dynamic-config-with-pinned` 100% lock-free via SRFI-230 `make-atomic-fxbox`
+     with exact zero-leak release; bind every shadow candidate with an unexported
+     unforgeable eq-seal plus exact `(canon-domain, base-gen, rt)` provenance
+     verified inside `dynamic-config-promote-if-gen!`; discard the rolled-back head
+     in `dynamic-config-rollback!` for strictly decreasing non-resurrecting
+     history depth; enforce path confinement in `dynamic-config-parse-dir-interface`,
+     atomic temp+rename sync writes, and fail-closed HTTP `404`/`409`/`422` JSON
+     error responses across both `serving` and `models` catalog domains.
+   - `cli-bridge.ss`: Publish immutable `(rt, gen, proto, desc)` bundles via ONE
+     acquire/release `make-atomic-box` per domain (`*active-serving-snapshot-ab*`,
+     `*active-models-snapshot-ab*`) with lock-free atomic throttle counters and
+     programmatic generation-flip refresh.
+   - `config-evolution.ss`: Upgrade all 9 counters to SRFI-230 atomic fxboxes;
+     guard governor and winner-table updates via `with-owned-mutex-wait` while
+     keeping trial callbacks off-lock and exception-safe; enforce strictly
+     monotonic winner commits and confined atomic leaf writes.
+   - `governed-reload.ss`, `types.ss`, `objects.ss`, `features/governed-reload/{types,objects,interface}.ss`,
+     `interface.ss`, `init.ss`: Mount sealed `ConfigRuntimeScopeType` and Yuanxu
+     Feature `(config +governed-reload)` exposing tracked CLOS-MOP
+     `ConfigGovernanceCoordinator.` specializing `ColdNoveltyServingRegime.` and
+     `RecurrentBarrierServingRegime.`, maintaining strict `RUNTIME_IMPORTS_SERVER=0`,
+     0 C/FFI, and 0 raw mutexes.
+
+* Consequences
+
+- `runtime/config/` now holds **0 raw `mutex-lock!`** (`13 -> 0`), adding to the
+  fully zero-raw-mutex runtime planes (`concurrency`, `thread-scheduler`,
+  `decode`, `inference-engine`, `config`).
+- Live hot-reload, rollback, wave pinning, serving hot-path reads, and
+  closed-loop evolution share one formally verified, tear-free, unwind-safe,
+  path-confined single authority built purely on native Gerbil Actor and
+  `:std/sync`.

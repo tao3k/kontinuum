@@ -1,0 +1,100 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Feature Namespace: 4D Epistemic Depth x Width Early-Exit Wavefront &
+;;; Zero-Recompute Continuation Escalation (`server/idwr-mesh/depth-width-wavefront.ss`,
+;;; `REQ-IDWR-62`).
+
+(import (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
+
+(export DepthWidthWavefrontController.
+        make-depth-width-controller
+        run-depth-gated-wavefront!
+        run-depth-gated-from-embd!
+        escalate-zero-recompute-tail!
+        f32vector-rel-ppm
+        idwr-depth-width-admitted?)
+
+(.def (DepthWidthWavefrontController. self)
+  engine-id:             'depth-width-wavefront-controller
+  role:                  'four-dimensional-epistemic-wavefront
+  spine-wavefront:       #f
+  total-layers:          0
+  min-exit-layer:        24
+  exit-conf-threshold:   850)
+
+(def (make-depth-width-controller sw p-layers p-min-exit (p-conf-thresh 850))
+  (.o (:: @ DepthWidthWavefrontController.)
+      spine-wavefront:     sw
+      total-layers:        p-layers
+      min-exit-layer:      p-min-exit
+      exit-conf-threshold: p-conf-thresh))
+
+;; REQ-IDWR-105: 100% AOT Scheme Depth-Gated Early-Exit & Continuation Tail Escalation!
+(def (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
+                  start-l end-l min-exit conf-milli thresh-milli init-act? in-parity
+                  release-cold? out-act-f32)
+  (scheme-run-wavefront-range!
+    (.@ ctrl spine-wavefront) eids-u32 wts-f32
+    k-max: k-max k-min: k-min tau-milli: tau-milli max-cold: max-cold
+    align-mode: align-mode
+    start-layer: start-l end-layer: end-l min-exit-layer: min-exit
+    allow-exit?: (>= conf-milli thresh-milli)
+    init-act?: init-act? in-parity: in-parity
+    release-cold?: release-cold? out-act-f32: out-act-f32))
+
+(def (run-depth-gated-wavefront! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold
+                                 align-mode openjev-conf-milli
+                                 (release-cold? #t) (out-act-f32 #f))
+  (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
+               0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
+               openjev-conf-milli (.@ ctrl exit-conf-threshold)
+               #t 0 release-cold? out-act-f32))
+
+(def (run-depth-gated-from-embd! ctrl emb-f32 eids-u32 wts-f32 k-max k-min tau-milli max-cold
+                                 align-mode openjev-conf-milli
+                                 (release-cold? #t) (out-act-f32 #f))
+  (let* ((sw ( .@ ctrl spine-wavefront))
+         (h  (unbox (.@ sw handle-box))))
+    (cap-metal-wavefront-upload-act! h (.@ sw wave) emb-f32)
+    (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
+                 0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
+                 openjev-conf-milli (.@ ctrl exit-conf-threshold)
+                 #f 0 release-cold? out-act-f32)))
+
+;; Zero-Recompute Delimited-Continuation Tail Escalation:
+;;   Resumes ONLY `[exit-layer .. total-layers-1]` directly on the live GPU activation
+;;   buffer left by an early-exited draft (`init-act? = #f`), guaranteeing `0` prefix
+;;   recomputation and `0 ppm` bit-for-bit parity vs full-depth execution!
+(def (escalate-zero-recompute-tail! ctrl draft-res eids-u32 wts-f32 k-max k-min
+                                    tau-milli max-cold align-mode
+                                    (release-cold? #t) (out-act-f32 #f))
+  (let ((exit-l (cdr (assq 'final-layer-idx draft-res)))
+        (par    (cdr (assq 'final-parity draft-res)))
+        (tot-l  (.@ ctrl total-layers)))
+    (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
+                 exit-l tot-l tot-l 0 1000 #f par release-cold? out-act-f32)))
+
+(def (f32vector-rel-ppm ref-v cand-v)
+  (let ((n (min (f32vector-length ref-v) (f32vector-length cand-v))))
+    (let lp ((i 0) (num 0.0) (den 0.0))
+      (if (fx= i n)
+        (if (<= den 1e-12)
+          0
+          (inexact->exact (round (* 1e6 (/ (sqrt num) (sqrt den))))))
+        (let* ((a (f32vector-ref ref-v i))
+               (b (f32vector-ref cand-v i))
+               (d (- a b)))
+          (lp (fx+ i 1) (+ num (* d d)) (+ den (* a a))))))))
+
+(def (idwr-depth-width-admitted? anon-bytes copy-bytes peak-mtl-mb ee-skipped
+                                 ee-faster resume-prefix-recomp resume-parity-ppm
+                                 hard-full-ok max-ab nan-inf)
+  (= 1 (c-kont-idwr-depth-width-admitted
+         anon-bytes copy-bytes peak-mtl-mb ee-skipped ee-faster
+         resume-prefix-recomp resume-parity-ppm hard-full-ok max-ab nan-inf)))

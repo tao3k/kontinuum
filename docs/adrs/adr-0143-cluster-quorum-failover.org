@@ -1,0 +1,34 @@
+#+TITLE: ADR 0143 — EMMU Distributed json-proto Cluster Quorum Lease Arbitration, Per-Node Circuit Breaker & Idempotent Two-Phase Handoff Orchestration (Runtime.emmu +cluster-quorum-failover)
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-07
+#+PROPERTY: SCHEMA kontinuum.adr.v1
+
+* ADR 0143 — EMMU Distributed json-proto Cluster Quorum Lease Arbitration, Per-Node Circuit Breaker & Idempotent Two-Phase Handoff Orchestration (Runtime.emmu +cluster-quorum-failover) :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0143
+:SDD_PARENT: kont-adr-0141
+:STATUS: Accepted
+:FEATURE: Runtime.emmu +cluster-quorum-failover
+:END:
+
+** Context
+[[file:adr-0141-distributed-handoff-mesh.org][ADR-0141]] established cryptographic dual-node session handoff envelopes, anti-split-brain monotonic epoch fencing, and a 4-level declarative =json-proto= serving hierarchy. In production multi-node clusters (3+ nodes), three failure modes remained: (1) network partitions require majority-quorum lease arbitration (=votes >= floor(N/2)+1=) so two disjoint partitions can never elect dual owners, (2) degraded or flapping peers need per-node circuit breakers with cooldown and single-probe =HALF_OPEN= recovery gates to avoid retry storms, and (3) lost =COMMIT= acknowledgments require an idempotent two-phase handoff transaction (=IDLE -> PREPARED -> COMMITTED | ABORTED=) orchestrated transparently across live TCP nodes.
+
+** Decision
+Introduce =Runtime.emmu +cluster-quorum-failover= across all three architectural planes with strict separation between Gerbil-Scheme policy and pure-C11 deterministic kernels (=policy_bits == 0=, zero OpenSSL/libcrypto linkage, zero =Any= POO types, zero hardcoded model names):
+
+1. *Plane-1 Single-Source Pure-C11 Contract*:
+   - =kont_emmu_cluster_quorum_failover.h= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (=KONT_CQF_CAPS_ALL = 31=, =kont_cqf_majority_quorum=, =kont_cqf_evaluate_quorum_lease=, =kont_cqf_step_circuit_breaker=, =kont_cqf_step_tx_phase=).
+   - =substrate_cluster_quorum_failover.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (domain-separated FIPS 180-4 SHA-256 =kont_cqf_compute_tx_seal=, constant-time =kont_cqf_verify_tx_seal= reusing [[file:../../csrc/core/kont_sha256.h][kont_sha256.h]], and bit-packed FFI helpers).
+2. *Plane-2 Minimal Domain FFI & Explicit Yuanxu DI*:
+   - =ffi-cluster-quorum-failover.ss= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) registered in [[file:../../dev/build-fanout-serve.ss][build-fanout-serve.ss]].
+   - [[file:../../runtime/emmu/cluster-quorum-failover.ss][cluster-quorum-failover.ss]] (zero external sibling static imports) mounted via explicit sealed POO contracts [[file:../../runtime/emmu/features/cluster-quorum-failover/types.ss][types.ss]], [[file:../../runtime/emmu/features/cluster-quorum-failover/objects.ss][objects.ss]], and [[file:../../runtime/emmu/features/cluster-quorum-failover/interface.ss][interface.ss]] in [[file:../../runtime/emmu/interface.ss][interface.ss]], [[file:../../init.ss][init.ss]], and [[file:../../t/yanxu/Runtime/emmu/emmu-test.ss][emmu-test.ss]].
+3. *Plane-3 5-Level Declarative =json-proto= Extension & Live 3-Node TCP Failover Orchestrator*:
+   - [[file:../../server/idwr-mesh/protocols/kontinuum-emmu-quorum-failover.json][kontinuum-emmu-quorum-failover.json]] registered as =KontinuumQuorumFailoverProfile.= in [[file:../../server/idwr-mesh/protocol-registry.ss][protocol-registry.ss]] (5-level POO inheritance, 8 built-in profiles).
+   - [[file:../../server/http-plane/emmu-cluster-quorum-serving.ss][emmu-cluster-quorum-serving.ss]] registered in [[file:../../server/http-plane/build.ss][build.ss]] and wired into [[file:../../server/http-plane/emmu-unified-serving-plane.ss][emmu-unified-serving-plane.ss]], [[file:../../server/delta-strata/microkernel-serving.ss][microkernel-serving.ss]], and [[file:../../server/delta-strata/unified-http-listener.ss][unified-http-listener.ss]], exposing =GET /v1/protocols/quorum/telemetry=, =POST /v1/protocols/quorum/lease=, =POST /v1/protocols/quorum/circuit/step=, =POST /v1/protocols/quorum/tx/step=, and =POST /v1/protocols/quorum/failover-orchestrate=.
+
+** Formal & Empirical Verification
+- *Lean 4*: [[file:../../dev/proofs/lean/EmmuClusterQuorumFailoverSafety.lean][EmmuClusterQuorumFailoverSafety.lean]] (22 standalone zero-import theorems, =-DwarningAsError=true=, 0 =sorry=, zero digits in identifiers).
+- *CBMC*: =harness.c= (migrated to pure Gerbil-Scheme & deleted in [[file:adr-0153-pure-scheme-emmu-boundary.org][ADR-0153]]) (=BASE + 15/15= red-team mutants killed under Native C11 =proc_pidinfo= FunFlow OOM guard).
+- *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-cluster-quorum-failover-protocols.sysml][emmu-cluster-quorum-failover-protocols.sysml]] (=Audit() = true=, 12 executable witnesses).
+- *Live 3-Node Silicon Proof*: [[file:../../t/integration/server/emmu-cluster-quorum-failover-test.ss][emmu-cluster-quorum-failover-test.ss]] and [[file:../../benchmarks/emmu-cluster-quorum-failover-bench.ss][emmu-cluster-quorum-failover-bench.ss]].

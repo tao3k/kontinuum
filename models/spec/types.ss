@@ -25,15 +25,17 @@
         ModelSpecPrototypeType
         ModelSpecScopeType)
 
-(def (attention-kind? x) => :boolean (if (memq x '(mha gqa mla)) #t #f))
+(def (attention-kind? x) => :boolean
+  (if (memq x '(mha gqa mla sparse-mla deltanet hybrid-deltanet)) #t #f))
 (def (rope-style? x) => :boolean (if (memq x '(neox interleaved yarn none)) #t #f))
 (def (norm-kind? x) => :boolean (if (memq x '(rmsnorm rmsnorm-qk layernorm)) #t #f))
 (def (activation-kind? x) => :boolean (if (memq x '(swiglu geglu gelu)) #t #f))
 (def (state-kind-sym? x) => :boolean (if (memq x '(paged-kv mla-latent ssm-snapshot)) #t #f))
 (def (weight-dtype-sym? x) => :boolean
-  (if (memq x '(f32 f16 bf16 fp8_e4m3 fp8_e5m2 q8_0 q4_0 q4_k_m q6_k awq_int4 mxfp4)) #t #f))
+  (if (memq x '(f32 f16 bf16 fp8_e4m3 fp8_e5m2 q8_0 q4_0 q4_k_m q6_k awq_int4 mxfp4 ptq1_0)) #t #f))
 (def (container-format-sym? x) => :boolean (if (memq x '(safetensors gguf)) #t #f))
-(def (model-family-sym? x) => :boolean (if (memq x '(qwen2 qwen3 llama deepseek2)) #t #f))
+(def (model-family-sym? x) => :boolean
+  (if (memq x '(qwen2 qwen3 llama mla-moe gqa-moe hybrid-ssm)) #t #f))
 
 ;; Sealed runtime configuration record instantiated from a POO `ModelSpec.` prototype.
 (defstruct model-arch-config
@@ -70,7 +72,9 @@
   final: #t
   id: tao3k/kontinuum#model-tensor-binding)
 
-(define-type AttentionKindSymbol (Or (Exactly 'mha) (Exactly 'gqa) (Exactly 'mla)))
+(define-type AttentionKindSymbol
+  (Or (Exactly 'mha) (Exactly 'gqa) (Exactly 'mla) (Exactly 'sparse-mla)
+      (Exactly 'deltanet) (Exactly 'hybrid-deltanet)))
 (define-type RopeStyleSymbol (Or (Exactly 'neox) (Exactly 'interleaved) (Exactly 'yarn) (Exactly 'none)))
 (define-type NormKindSymbol (Or (Exactly 'rmsnorm) (Exactly 'rmsnorm-qk) (Exactly 'layernorm)))
 (define-type ActivationKindSymbol (Or (Exactly 'swiglu) (Exactly 'geglu) (Exactly 'gelu)))
@@ -79,9 +83,11 @@
   (Or (Exactly 'f32) (Exactly 'f16) (Exactly 'bf16)
       (Exactly 'fp8_e4m3) (Exactly 'fp8_e5m2)
       (Exactly 'q8_0) (Exactly 'q4_0) (Exactly 'q4_k_m) (Exactly 'q6_k)
-      (Exactly 'awq_int4) (Exactly 'mxfp4)))
+      (Exactly 'awq_int4) (Exactly 'mxfp4) (Exactly 'ptq1_0)))
 (define-type ContainerFormatSymbol (Or (Exactly 'safetensors) (Exactly 'gguf)))
-(define-type ModelFamilySymbol (Or (Exactly 'qwen2) (Exactly 'qwen3) (Exactly 'llama) (Exactly 'deepseek2)))
+(define-type ModelFamilySymbol
+  (Or (Exactly 'qwen2) (Exactly 'qwen3) (Exactly 'llama)
+      (Exactly 'mla-moe) (Exactly 'gqa-moe) (Exactly 'hybrid-ssm)))
 
 (define-type (ModelArchConfigType @ Type.)
   .element?: model-arch-config?)

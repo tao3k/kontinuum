@@ -1,0 +1,251 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+TITLE: Joint placement of Graph-KV regions in a shared Org Context
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Joint placement of Graph-KV regions in a shared Org Context :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-org-context-region-placement
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Research goal and scope
+
+At a capacity reduction, which already materialized values should the
+state owner retain for the next set of committed reads? The previous
+single-buffer study showed why independent rent decisions give no
+pool-wide guarantee. Here one fixed-capacity decision covers several
+regions of an immutable shared Context. One agent resuming three reads
+and three agents with equivalent grants can demand exactly the same
+physical operators. Their deliveries remain distinct.
+
+The accepted result is an exact placement and a legal replay for a
+two-level producer graph with additive prices. It includes a case where
+a pair of values is worth much more together, a strong baseline that can
+tie, a rule for skipping unprofitable planning, and a counterexample
+when future demand is uncertain. All numbers below are constructed
+costs or counts of planning states.
+[[file:marlin-retrieval-graph-kv.org::*Shared Context triggers and buffered regional values][Shared Context and the single-buffer boundary]]
+
+** From an Org observation to a physical producer
+
+Take the preceding study's Org element with explicit ID =decision= and
+property =MODE=. The same governed Org Elements selector can be observed
+by several continuations. POO resolves its C4 receiver at the live cut.
+ASCENT qualifies the projection, including any ASP source bindings, GQL
+membership, ordering and negative dependencies that the read observes.
+A structural key identifies the source observation. Graph IR then resolves
+the *actual inputs* of each numerical region.
+
+In the worked example K and V are two independently retainable projection
+tiles of the same normalized hidden tile H. C is an independent region
+needed by the same wave. H's producer identity includes model, operator,
+inputs, adapter, positions, numerical contract, execution island and the
+governed sharing domain. Its complete causal history must match wherever
+the operator reads it. The C4 ancestor, equal Org property text and
+agent count alone cannot establish that identity. A fused backend that
+exposes only a joint K/V tile needs a different set of legal candidates.
+[[file:../../dev/sysml/compiler/graph-ir/inference-region.sysml::calc def SamePhysicalParent][Physical sharing boundary]] ·
+[[file:../../dev/proofs/lean/GraphKvRegionReuse.lean::theorem retained_pointwise][Producer read-set qualification]]
+
+| Owner | Obligation at this decision |
+|-------+-----------------------------|
+| POO and ASCENT | Seal the observable cut and distinct demands. Supply complete edges to qualified physical producers. Count an every-version subscription at each promised observation. |
+| Graph IR and backend | Supply legal materialization boundaries, exact cached values, nonoverlapping page charges, incremental holding and cold costs. Show each shared H can run once and remain usable for all its consumers. |
+| Gerbil directory and state owner | Deduplicate eligible calls by qualified producer, subtract mandatory holds and peak scratch, and provide optional capacity. Preserve original tickets through retirement. Recheck authorization and resident generations on adoption. |
+| Planner | Select a feasible retained set, preserve the frozen model input, return the plan and account for gathering evidence, planning, delivery and possible fallback. |
+
+** Why pricing individual hits misses a whole rebuild
+
+The fixture starts with all candidates available at a pressure boundary.
+Two optional pages remain after mandatory and temporary reservations.
+K, V and C each occupy one page. H occupies three as an indivisible
+candidate. Cold K and V each cost one unit on top of H, cold C costs
+12 and computing H costs 240. Every contender receives the same complete
+prefix hits, source cut, capacity and upstream single-flight execution.
+The greedy control simulates the true physical cost after each possible
+one-item addition, including parents. Equal page sizes apply to K, V and C.
+
+| Legal frontier | Greedy retained set and residual work | Joint optimum and residual work |
+|----------------+---------------------------------------+---------------------------------|
+| H needs three pages | C and K (or V), 241 | K and V, 12 |
+| H fits in one page | H and C, 2 | H and C, 2 |
+| H has three independently certified, one-page tiles at 80 units each, and both leaves read all three | Two H tiles, 94 | K and V, 12 |
+| Original H, but K lost its eligibility | C and V, 241 | C and V, 241 |
+
+For the first row, retaining K on its own saves 1. Retaining K *after V
+has been retained* saves 241. Only the joint decision removes the last
+physical need for H. A heuristic that tries all pairs or starts by
+proposing K and V also finds the optimum here. An independent full-path
+price that assigns H to both leaves happens to select the pair, although
+it double-counts the work. Full enumeration is the exact control for
+every small case. A backend with strong rematerialization planning can
+match the computed placement.
+
+For vLLM APC and SGLang RadixAttention, first credit every resident
+prefix each system can serve under the matched cache tier, policy and
+grain. If a prefix already supplies K and V, their incremental benefit
+here is zero. For the remaining regions, credit any legal fusion,
+rematerialization and shared-load path available to the comparator.
+The physical marginal control is an explicit algorithm in this study.
+Attributing its policy or its price of 241 to either upstream engine
+would require separate implementation evidence.
+[[https://docs.vllm.ai/en/latest/design/prefix_caching/][vLLM APC design]] ·
+[[https://arxiv.org/abs/2312.07104][SGLang RadixAttention]]
+
+The gross ratio for that stage is 241/12. Let T be work common to both
+complete requests and P the incremental price of the joint planner,
+including any additional proof and maintenance. Under the assumed common
+currency a tenfold result requires =9T + 10P <= 121=. At T equal to zero
+the largest integral P is 12. The split-tile case has a gross ratio below
+eight. No comparative throughput or device latency follows from these
+prices.
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem tenfold_boundary][Checked cost boundary]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_region_placement.qnt::run parentAlternativeTest][Feasible parent and tile challengers]]
+
+** Exact placement and three ways to reduce planning work
+
+*** Track a union of required producers
+
+At a leaf decision the state consists of remaining pages b and a set U of
+upstream producers required by leaves already marked for recomputation.
+A legal keep pays its holding cost and consumes its pages. A miss pays
+the leaf's incremental work and adds its parent read set to U. On reaching
+a parent, a miss pays its cold cost once if it belongs to U. A qualified
+parent can itself be retained. The final state has zero remaining work.
+For each state store the cheaper feasible continuation. A price tie can
+discard the candidate. The decoder returns the actual retained set.
+
+Lean checks the bottom-up vector table against all feasible choices,
+then independently replays the decoded choices under the same page
+budget. The physical bill is local cold work plus the union of demanded
+upstream work and holding charges. The output proof uses the producer's
+read-set law and exact retained values. Probable matches cannot satisfy
+those premises. For N leaves, s distinct parents and B optional pages,
+the dense table including its base layer has
+=(N+s+1)(B+1) 2^s= cells. Each non-base cell compares at most two
+transitions. Bitsets wider than a machine word and arbitrary precision
+prices have additional costs. Value-only evaluation can use two layers;
+backtracking needs decisions or saved tables. The checked decoder saves
+suffix tables.
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem optimum_certificate][Attainable global minimum]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem decoded_cost][Placement replay]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem union_bill][Physical work]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem leaf_equivalence][Numerical refinement obligation]]
+
+*** Divide disjoint components and forget resolved dependencies
+
+1. If components share only the optional page pool, compute a cost curve
+   for each, for capacities zero through B. Combine two curves by taking
+   the minimum of =left(j) + right(B-j)= over legal j. The split theorem
+   supplies feasible placements and a lower bound on every competitor.
+   With shared physical parents the additive bill overcounts the exact
+   intersection. With a 30-unit common parent, solving two leaves in
+   isolation prices a cold wave at 62 even though the physical bill is 32.
+2. Even in a connected component, price a parent immediately after its
+   last possible consumer. Moving that price past an unrelated leaf
+   preserves the physical cost for any fixed placement. Once charged,
+   its need bit is invisible to the suffix. Unintroduced bits start at zero.
+   The reduced table tracks only open parents. Its mathematical cell
+   count is =(B+1)(1 + sum_i 2^w_i)= for w_i open parents on entry to
+   pricing row i. This is a change to the planning order; Gerbil still
+   launches parents before executing missed consumers. The published
+   consumer index must be complete before closing a bit. A new possible
+   consumer reopens the placement decision at the new cut.
+
+For 16 physically independent components with four leaves and one
+parent each, B equal to eight gives 47,775,744 global dense cells.
+Factoring gives 1,728 component cells and 675 budget-split comparisons.
+For a connected four-leaf chain with three shared parents the dense table
+has 64 cells per budget value. The last-consumer order uses 18, including
+the base row. A sparse general solver is also entitled to these reductions.
+Counts omit graph extraction, sorting, bit operations and reconstruction.
+Lean proves the split optimization, overlap identity, last-consumer swap
+and suffix equivalence. Quint compares the executable reduced layout to
+full placement enumeration on the finite graphs. The dense solver and
+decoder have the general end-to-end Lean theorem.
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem disjoint_budget][Budget split]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem shared_bill][Overlap charge]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem same_suffix_cost][State equivalence]] ·
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem move_parent_charge][Safe pricing order]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_region_placement.qnt::run connectedFrontierTest][Connected frontier oracle]]
+
+*** Screen the solver and challenge a forecast
+
+The planner can sometimes exclude a profitable switch in one pass. Give
+all upstream work away in a relaxation. For an eligible leaf accumulate
+the smaller of its cold cost and its holding cost plus a nonnegative page
+price times its page count. For a forbidden leaf use its cold cost. Subtract
+the page price times capacity, clamping at zero. For any page price the
+result L lower-bounds the cost of every feasible plan. If the incumbent
+costs at most =L + F=, where F lower-bounds the incremental cost of solving,
+skip the exact solver. In the one-page H control, a unit page price gives
+L equal to 1. An incumbent costing 2 cannot be strictly improved after an
+additional solver charge of at least 1. The screening pass itself costs
+work and belongs in the ledger. A price estimate without a certified
+bound gives a heuristic gate.
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem skip_exact_solve][Pre-solve screening certificate]]
+
+A wave of observed reads and a prediction of future reads allow different
+decisions. In the original fixture, if only C is subsequently demanded,
+the predicted K/V placement costs 12 and the incumbent retaining C costs
+zero. For a candidate that must be chosen now, compare that same placement
+with the same incumbent in every admitted scenario, including holding
+and switching costs. A non-regression claim requires the observed scenario
+to be covered. A model can propose likely views, candidate bundles and
+smaller separators. Admission and pricing still use the governed evidence.
+Invalid qualifications force authoritative resolution or fresh execution;
+a forecast cannot confer permission to use a value.
+[[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::theorem guarded_switch][Scenario gate]] ·
+[[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_region_placement.qnt::run staleForecastTest][Forecast and invalidation counterexamples]]
+
+** Related algorithms and acceptance
+
+Helix distinguishes workflow reuse from selecting intermediates under a
+storage budget. Checkmate optimizes tensor rematerialization for training.
+Frontier-based graph search provides a precedent for merging states that
+agree on the open boundary. The contribution established here is a
+specific inference planning contract combining structural observation,
+physical single-flight work, current-use evidence, page capacity and a
+bounded-width exact decision. Dynamic Tensor Rematerialization is a
+relevant online eviction control when future reads are unknown.
+[[https://arxiv.org/abs/1812.05762][Helix]] ·
+[[https://arxiv.org/abs/1910.02653][Checkmate]] ·
+[[https://doi.org/10.1587/transfun.E100.A.1773][Frontier-based search]] ·
+[[https://arxiv.org/abs/2006.09616][Dynamic Tensor Rematerialization]]
+
+The model assumes additive disjoint optional allocations, bounded transient
+peak and an executable parent schedule serving all its consumers once.
+An aliased arena, an indivisible fused producer, tier-specific bandwidth,
+an unknown consumer, a hard deadline, or a parent that cannot stay live
+changes the feasible graph or its costs. Normalize aliases, reserve peak
+space and certify a compatible execution, or use the existing feasible
+plan. The model prices one placement decision. Across waves the existing
+lease and retirement contracts still apply. The
+[[file:org-context-read-windows.org][read-window study]] then lets continuations choose their service times
+and derives the minimum build count over the available leases.
+
+The scoped acceptance comprises Lean with warnings treated as errors,
+ten Quint cases and ten single-fault mutations. The dense finite oracle
+checks 128 dependency, eligibility and capacity combinations against all
+retention subsets. The reduced-layout oracle also checks 64 two-parent
+combinations and five budgets of the connected chain. The strict SysML
+clause exercises spare pages, physical identity, parent saturation, the
+last reader and the planning gate. No inference binary or performance
+workload is involved.
+[[file:../../dev/sysml/clause/c4-context.sysml::calc def SharedPlacementBoundary][SysML acceptance]] ·
+[[file:../../dev/sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::calc def RetentionMinimum][Planner contract]] ·
+[[file:../../dev/sysml/runtime/recurrent-state/graph-kv.sysml::calc def OptionalPlacementPages][Physical capacity]] ·
+[[file:../../dev/proofs/quint/check_shared_syntax_mutations.py::REGION_PLACEMENT_FAULTS][Mutation controls]]
+
+#+begin_src sh
+just verify-lean-suite OrgContextRegionPlacement --no-cache
+just verify-quint-spec org_context_region_placement --no-cache
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --org-placement
+sysml -strict -no-record-cache -validate -calc 'C4ContextClause::SharedPlacementBoundary()' project.sysml dev/sysml
+#+end_src

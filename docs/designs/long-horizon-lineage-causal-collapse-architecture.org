@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Long-Horizon Lineage Causal-Provenance DAG & Sub-Horizon Drift Collapse
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: Long-Horizon Lineage Causal-Provenance DAG & Sub-Horizon Drift Collapse :design:sdd:
+:PROPERTIES:
+:ID: kont-design-long-horizon-lineage-causal-collapse
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: LongHorizonLineageCausalCollapse
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/LongHorizonLineageCausalCollapseSafety.lean
+:QUINT_SPEC: dev/proofs/quint/long_horizon_lineage_causal_collapse_spec.qnt
+:END:
+
+** 1. Module Architecture & Adversarial Failure-Mode Bounds
+
+Long-horizon tasks ($H \gg 100$ steps) fail catastrophically in flat autoregressive and ReAct loops for two provable structural reasons: (1) unverified per-step drift compounds linearly without bound while survival decays geometrically as $(1 - \epsilon)^H \to 0$, and (2) failed backtracking trials accumulate in the linear context transcript, exhausting working memory and poisoning downstream attention. Kontinuum's =Runtime.temporal-causality= and =Std.algorithms= Lineage causal-provenance DAG dismantle both walls by partitioning any arbitrary horizon $H$ into verifier-fenced sub-horizon strata (`segmentSteps <= 8`), resetting residual drift strictly to `0` at every verifier-confirmed milestone seal, excising Dusa `bot` dead branches prior to any read (`deadBranchReads == 0`), and folding verified milestones into a constant `O(1)` working frontier (`activeBytes <= 4096`).
+
+| Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
+|---|---|---|---|
+| =Runtime.temporal-causality= & =Runtime.evolution= | Bi-temporal Lineage causal-provenance DAG, monotonic epoch sealing, and pre-read Dusa `bot` dead-branch excision | `deadBranchReads == 0`, monotonic `lineageEpoch >= 1`, `postSealDrift == 0` | [[file:../../runtime/temporal-causality/store.ss][store.ss]], [[file:../../runtime/evolution/ascent-lineage-oracle.ss][ascent-lineage-oracle.ss]] |
+| =Std.algorithms= & =Runtime.emmu= | Sub-horizon step/drift fence (`K_MAX = 8`), verifier-confirmed milestone folding, and constant active working frontier | `segmentSteps <= 8`, `segmentDrift <= 24` independent of `H`, `activeBytes <= 4096` | [[file:../../std/algorithms/epistemic-governor.ss][epistemic-governor.ss]], [[file:../../std/algorithms/epistemic-frontier-kernels.ss][epistemic-frontier-kernels.ss]] |
+
+** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
+
+*** Requirement: Bounded Sub-Horizon Drift Fence
+:PROPERTIES:
+:ID: kont-design-lhlc-req-1
+:SYSML_REQ: REQ-LHLC-1
+:REQ_MODALITY: MUST
+:END:
+
+Every unverified execution segment MUST be fenced at `segmentSteps <= 8` with bounded per-step drift `<= 3` so residual drift remains strictly `<= 24` regardless of total task horizon `H`.
+
+**** Scenario: Fail-Closed Fence Blocks Unverified Drift Beyond Sub-Horizon Cap
+- WHEN `9` consecutive advance steps of drift `3` arrive without a milestone seal or backtrack
+- THEN the 9th unverified step is refused fail-closed (`segmentSteps == 8`, `segmentDrift == 24 < flatAccumDrift`).
+
+*** Requirement: Verifier-Confirmed Milestone Drift Reset
+:PROPERTIES:
+:ID: kont-design-lhlc-req-2
+:SYSML_REQ: REQ-LHLC-2
+:REQ_MODALITY: MUST
+:END:
+
+Verifier-confirmed Lineage milestone sealing MUST reset `segmentSteps` and `segmentDrift` strictly to `0` while monotonically incrementing `sealedMilestones` and `lineageEpoch`; unverified seal attempts MUST NOT clear residual drift.
+
+**** Scenario: Verified Milestone Seal Resets Residual Drift Across Multi-Milestone Horizon
+- WHEN a task executes `4` verified sub-horizon segments of drift `6` each and seals each milestone
+- THEN `sealedMilestones == 4`, `segmentDrift == 0`, while flat unverified drift reaches `24`.
+
+*** Requirement: Pre-Read Zero Dead-Branch Contamination
+:PROPERTIES:
+:ID: kont-design-lhlc-req-3
+:SYSML_REQ: REQ-LHLC-3
+:REQ_MODALITY: MUST
+:END:
+
+Backtracked failure branches MUST be excised via Dusa `bot` tombstones before attention or deduction reads so `deadBranchReads == 0` and failed sub-horizon drift resets cleanly.
+
+**** Scenario: Repeated Failed Backtracking Branches Incur Zero Contamination
+- WHEN two failed branches of `1024` bytes each are excised via `exciseDeadBranch`
+- THEN `deadBranchReads == 0`, `excisedBranches == 2`, and `lineageEpoch` advances monotonically.
+
+*** Requirement: Constant Active Working Frontier
+:PROPERTIES:
+:ID: kont-design-lhlc-req-4
+:SYSML_REQ: REQ-LHLC-4
+:REQ_MODALITY: MUST
+:END:
+
+Lineage milestone folding MUST clamp active working memory to `activeBytes <= 4096` bytes across arbitrary long-horizon traces with zero unbounded transcript retention.
+
+**** Scenario: Interleaved Backtracking and Milestone Seals Preserve Constant Working Bytes
+- WHEN advancing, excising a `512`-byte dead branch, advancing again, and sealing a verified milestone
+- THEN `activeBytes <= 4096`, `deadBranchReads == 0`, and `lineageEpoch == 3`.
+
+** 3. Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/LongHorizonLineageCausalCollapseSafety.lean][LongHorizonLineageCausalCollapseSafety.lean]] (12/12 universal compounding-drift no-go, linear transcript no-go, arbitrary-horizon induction, epoch monotonicity, and dominance theorems, `-DwarningAsError=true`, `0` axioms).
+- *Quint*: [[file:../../dev/proofs/quint/long_horizon_lineage_causal_collapse_spec.qnt][long_horizon_lineage_causal_collapse_spec.qnt]] (6/6 tests + `10,000 x 50` = `500,000` steps `0` violations, `seed=0x5e716d3c42362b21`).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/long-horizon-lineage-causal-collapse.sysml][long-horizon-lineage-causal-collapse.sysml]] (`LongHorizonLineageCausalCollapse`, `REQ-LHLC-1..4`, `Audit() = true`).

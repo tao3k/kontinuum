@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXIV — 3-Tier Epistemic Decision-Collapse & Yuanxu Benchmark Governance
+#+DATE: 2026-12-08
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXIV: 3-Tier Epistemic Decision-Collapse & Yuanxu Benchmark Governance :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-decision-collapse-and-yuanxu-bench
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-live-decision-head-serving][Ceiling XXXIII: Live Profile-Driven DecisionHead HTTP/SSE Integration on the Sealed 5-Route OpenAI Server]]
+:SYSML_PACKAGE: EpistemicDecisionCollapseAndYuanxuBench
+:END:
+
+** 1. Scope & Failure Modes (M33)
+
+Mainstream inference servers treat every incoming request as a monolithic
+autoregressive token-generation loop (`prefill -> decode`), waking the GPU even
+for repeated deterministic causal decisions and scattering unorganized micro-
+and LLM-benchmarks outside module build governance. Ceiling XXXIV closes three
+concrete failure modes:
+
+1. *Failure Mode M33a (Repeated GPU Wakeup on Stable Causal Decisions)*:
+   Fixed by a 3-tier Epistemic Decision-Collapse hierarchy in
+   `std/algorithms/epistemic-decision-collapse.ss` and
+   `server/http-plane/decision-head-adapter.ss`: Tier-0 (L0 bi-temporal
+   cone-tagged slab, `< 0.1 ms`, `0` GPU, `0 B` DRAM) -> Tier-1 (L1 Metal
+   non-autoregressive `DecisionHead` + M29 prefix anchor + confidence-gated
+   auto-seal) -> Tier-2 (L2 zero-reset autoregressive continuation synthesis
+   only when `p < min_confidence` or open-ended prose is needed).
+2. *Failure Mode M33b (Coarse Cache Eviction & TOCTOU Dirty-Cone Seal Races)*:
+   Fixed by 52-bit surgical fact-cone masks (`fact_labels` -> bitmask) plus
+   dual world-epoch / policy-epoch fencing: retracting a fact surgically
+   invalidates ONLY intersecting L0 decisions while preserving 100% of disjoint
+   cones, and stale-epoch L1 evaluations fail closed without sealing into L0.
+3. *Failure Mode M33c (Unmanaged Benchmarks & Production Build Coupling)*:
+   Fixed by mounting LLM/hardware/E2E benchmarks under Yuanxu `Benchmarks` in
+   `init.ss`, excluding `Benchmarks` from top-level production builds via
+   `.make-spec-without mounts: '(Proofs Server Benchmarks)` in `build.ss`,
+   exposing on-demand benchmark compilation via `--benchmarks`
+   (`.make-spec-for mounts: '(Benchmarks)`), and converging pure component
+   micro-benchmarks into hygienic `Std.Testing` `define-algorithm-spec` suites.
+
+** 2. Module Ownership & Interface Architecture
+
+- `std/algorithms/epistemic-decision-collapse.ss` (`Std.Algorithms`, zero C/FFI):
+  owns `EpistemicDecisionCollapseEngine.` POO engine, canonical 56-bit decision
+  hashing, 52-bit surgical `fact_labels` cone masks, bounded open-addressed L0
+  decision slab, confidence-gated TOCTOU-safe auto-sealing, and surgical fact
+  retraction / policy-epoch bumping.
+- `server/http-plane/decision-head-adapter.ss` (`Server.http-plane`, zero direct
+  C/FFI): wires the 3-tier collapse engine directly into the live sealed 5-route
+  HTTP/SSE `DecisionHead` path, exposing Tier-0 / Tier-1 / Tier-2 telemetry and
+  `live-decision-head-retract-facts!` / policy-epoch synchronization.
+- `benchmarks/decision-collapse/{types,objects,interface,build}.ss` (`Benchmarks`):
+  Yuanxu Loader owner for real-model / Metal / HTTP 3-tier decision-collapse
+  benchmarks, cold-discovered via `t/yanxu/Benchmarks/decision-collapse/`.
+- `init.ss` & `build.ss`: mount `Benchmarks`, exclude it from default production
+  builds via `.make-spec-without mounts: '(Proofs Server Benchmarks)`, and
+  select it cleanly on demand via `.make-spec-for mounts: '(Benchmarks)`.
+
+** 3. Formal Verification & Live Evidence Links
+
+- Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`/0 `axiom`):
+  [[file:../../dev/proofs/lean/EpistemicDecisionCollapseAndYuanxuBenchSafety.lean]]
+- Quint (Apalache 12-step bounded check + Rust 500k-step simulator):
+  [[file:../../dev/proofs/quint/epistemic_decision_collapse_spec.qnt]]
+- Strict SysML v2 (`sysml -validate -strict`):
+  [[file:../../dev/sysml/compiler/structural-context/epistemic-decision-collapse-and-yuanxu-bench.sysml]]
+- `Std.Testing` PBT + Complexity + Micro-Benchmark Suite:
+  [[file:../../t/yanxu/Std/std-epistemic-decision-collapse-pbt-test.ss]]
+- Yuanxu Benchmark Admission & Build Filter Suite:
+  [[file:../../t/yanxu/Benchmarks/decision-collapse/decision-collapse-test.ss]]
+- Live HTTP/SSE + Metal 3-Tier Collapse E2E Test:
+  [[file:../../t/integration/server/decision-head-http-e2e-test.ss]]
+
+** 4. Requirements & Acceptance Scenarios
+
+*** Requirement: Zero-Stale L0 Epistemic Decision Serving
+:PROPERTIES:
+:SYSML_REQ: REQ-EDCYB-1
+:REQ_MODALITY: MUST
+:END:
+
+Tier-0 epistemic decision short-circuit MUST NEVER serve an entry whose
+fact-cone intersects the active dirty mask, whose policy epoch differs from
+the live serving policy epoch, or whose confidence falls below `min_confidence`
+(`stale_serves == 0`).
+
+**** Scenario: Repeated Certified Decision Hits L0 at Zero GPU Cost
+- GIVEN a live HTTP server that sealed a high-confidence `DecisionHead` verdict (`p >= 0.75`)
+- WHEN an identical `decision_request` arrives under clean cone and matching policy epoch
+- THEN the server responds via `tier: "l0-epistemic-decision-hit"` with `gpu_invoked == false`,
+  `head_gpu_ms == 0.0`, and `stale_serves == 0`.
+
+*** Requirement: Surgical Bi-Temporal Disjoint-Cone Preservation
+:PROPERTIES:
+:SYSML_REQ: REQ-EDCYB-2
+:REQ_MODALITY: MUST
+:END:
+
+Retracting a causal fact bit MUST surgically invalidate only L0 decision entries
+whose cone mask intersects that bit while preserving 100% of disjoint-cone L0
+entries at zero GPU dispatch cost.
+
+**** Scenario: Retracting Node-A Fact Invalidates Node-A Decision While Preserving Storage Decision
+- GIVEN two sealed L0 decisions depending on disjoint facts `node_a_quarantined` and `cluster_b_storage`
+- WHEN `live-decision-head-retract-facts!` retracts `node_a_quarantined`
+- THEN the `node_a_quarantined` decision misses L0 and re-evaluates on Tier-1 Metal while
+  the `cluster_b_storage` decision continues hitting L0 with `gpu_invoked == false`.
+
+*** Requirement: Confidence-Gated TOCTOU-Safe L1 Auto-Sealing
+:PROPERTIES:
+:SYSML_REQ: REQ-EDCYB-3
+:REQ_MODALITY: MUST
+:END:
+
+High-confidence Tier-1 Metal `DecisionHead` verdicts (`p >= seal_threshold`)
+MUST auto-seal into L0 strictly when uncontaminated, clean-cone, and matching
+live world and policy epochs.
+
+**** Scenario: Stale-Epoch or Low-Confidence Verdict Refuses L0 Sealing
+- GIVEN a Tier-1 evaluation whose `eval_world_epoch < cur_world_epoch` or `p < seal_threshold`
+- WHEN `epistemic-decision-collapse-seal!` executes
+- THEN sealing is rejected cleanly (`sealed? == #f`) and low-confidence verdicts mark
+  `tier: "l2-escalate"` using the promoted M29 prefix anchor.
+
+*** Requirement: Yuanxu Top-Level Production Builder Benchmark Exclusion
+:PROPERTIES:
+:SYSML_REQ: REQ-EDCYB-4
+:REQ_MODALITY: MUST
+:END:
+
+Top-level `build.ss` MUST exclude `Benchmarks` via Yuanxu
+`.make-spec-without mounts: '(Proofs Server Benchmarks)` while enabling
+on-demand benchmark compilation via `build.ss --benchmarks` using
+`.make-spec-for mounts: '(Benchmarks)`.
+
+**** Scenario: Production Build Spec Contains Zero Benchmarks While --benchmarks Selects Benchmarks
+- GIVEN `init.ss` mounting `Benchmarks` and `build.ss` using `.make-spec-without` / `.make-spec-for`
+- WHEN both build specs are queried cold
+- THEN the default production spec has zero `benchmarks/*` entries and the `--benchmarks`
+  spec contains the exact `benchmarks/decision-collapse/*` targets.
+
+*** Requirement: Std.Testing Micro-Benchmark & Yuanxu LLM Benchmark Separation
+:PROPERTIES:
+:SYSML_REQ: REQ-EDCYB-5
+:REQ_MODALITY: MUST
+:END:
+
+Pure component/algorithm micro-benchmarks MUST live under hygienic `Std.Testing`
+`define-algorithm-spec` suites while LLM/hardware/E2E benchmarks remain owned
+by Yuanxu `Benchmarks` Loader modules.
+
+**** Scenario: Std.Testing Verifies O(1) Collapse Hot-Path While Yuanxu Qualifies Benchmarks Owner
+- GIVEN `EpistemicDecisionCollapseSpec.` in `t/yanxu/Std/` and `Benchmarks.decision-collapse`
+- WHEN `gerbil test` and Yuanxu cold qualification execute
+- THEN PBT (`160` trials), `O-const` complexity, hot micro-benchmarks, and Yuanxu
+  `Benchmarks` Loader ownership all pass.
+
+** 5. Quantitative Performance & Safety Budget
+
+| Metric | Target | Verification |
+|--------+--------+--------------|
+| Stale L0 decision serves (`stale_serves`) | 0 | Lean 4 + Quint (Apalache + 500k) + E2E |
+| Tier-0 L0 decision hit latency & GPU dispatches | < 1.0 ms / 0 GPU | Live Metal HTTP E2E + `Std.Testing` bench |
+| Disjoint-cone preservation across surgical retraction | 100% (0 unrelated evictions) | Lean 4 + Quint + Live HTTP E2E |
+| Production build benchmark leakage | 0 targets | Lean 4 + Yuanxu `.make-spec-without` gate |
+| Yuanxu `--benchmarks` selection precision | Exact `Benchmarks` closure | Yuanxu `.make-spec-for` gate |

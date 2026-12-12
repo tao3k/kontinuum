@@ -1,0 +1,222 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0013 — Inward Convergence: Phased Anti-Fragmentation & Unified Execution Program
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0013 — Inward Convergence: Phased Anti-Fragmentation & Unified Execution Program :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0013
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Status
+
+Completed (Master Program); *Stage 1*, *Stage 2*,
+*Stage 3*, and *Stage 4* implemented and verified on PR #2
+(=feat/inward-convergence-v2=).
+
+** Context: Eliminating Fragmentation After Rapid Capability Expansion
+
+Across Phases A--Q (and PR #2 Phases 1--2), Kontinuum accumulated a complete
+production stack: portable C11 substrate across 8 weight dtypes, Apple Metal
+and NEON/AVX2 SIMD backends, Byte-DFA + OpenAI tools + stop sequences,
+deterministic multi-mode sampling + calibrated logprobs, C4 Graph-KV +
+Single-Flight prefill, Lineage-Shared speculative decoding, SRFI-226 clause
+rollback, COW-deduplicated Two-Tier HBM<->DRAM tiering, 21 Quint specs, and
+71 Lean 4 theorems.
+
+A full-repository structural audit identified five
+concrete fragmentation risks that must be systematically resolved across
+coherent stages rather than piecemeal micro-patches:
+
+1. *C11 Production vs. Verification Coupling*: ~1,740 lines of embedded
+   =kont_verify_*= and =kont_bench_*= test harnesses sat inline inside
+   production files (=spec_batch.c= 963L [73% test code], =arena_dram.c= 953L
+   [36% test code]), pushing 6 files to =934--991= lines.
+2. *Monolithic FFI & Server Entrypoints*: =csrc/ffi.ss= reached =983= lines
+   while unrelated Phase Q DRAM bindings were temporarily placed in
+   =csrc/ffi-platform.ss=; =bin/kontinuum-serve.ss= reached =954= lines by
+   interleaving CLI bootstrap, 5-route HTTP handling, SRFI-226 rollback, and
+   the core GPU continuous-batching scheduler loop.
+3. *Cross-Feature Execution Seams (Siloed Fast Paths)*:
+   - =server/causal-dispatch.ss= dropped =logprobs= on =causal_context=
+     responses and lacked a sampling-aware bypass guard (allowing stochastic
+     =temperature > 0= / =logprobs= requests to interact with the deterministic
+     greedy Tier-0 bypass store).
+   - =server/spec-batch.ss= silently disabled all speculative decoding whenever
+     a request supplied =stop= sequences, =response_format= Byte-DFA, or
+     =logprobs= / host sampling.
+4. *Benchmark & Harness Sprawl*: 33 files under =benchmarks/= (11 Python
+   scripts + 7 phase-specific =phase-{k..q}-eval.ss= scripts + 10 legacy =.ss=
+   scripts) plus duplicated HTTP/SSE helpers between =benchmarks/lib/eval-http.ss=
+   and =t/integration/http/http-e2e-helpers.ss=.
+5. *Long-Context 3B+ Restore Tail (=Exp Q-B= Self-Audit)*: Under 3B 13.2K
+   multi-repo switching, fast repo transitions created two ~185 ms waves inside
+   a 32-token SSE victim's window (=p95 = 184.8 ms= vs =MAX = 198.5 ms=).
+
+** Four-Stage Coherent Research & Convergence Roadmap
+
+| Stage | Theme | Concrete Deliverables & Exit Gate |
+|-------+-------+-----------------------------------|
+| *Stage 1* (Done) | *Structural De-Fragmentation & Seam Closure* | (1A) Extract C11 verification/bench oracles out of =csrc/core/= into =csrc/verify/= (=arena_dram.c= 953->596L, =spec_batch.c= 963->257L); (1B) Split =csrc/ffi.ss= (983L) into domain-pure =ffi-platform.ss= (109L) + =ffi-arena.ss= (397L) + =ffi-engine.ss= (631L) behind a thin 19L =csrc/ffi.ss= facade (zero caller breakage); (1C) Slim =bin/kontinuum-serve.ss= (954->288L) by extracting =server/rollback-engine.ss= (326L) & =server/scheduler-core.ss= (394L); (1D) Close the =causal-dispatch.ss= <-> =sampler-config.ss= seam (calibrated =logprobs= + stochastic bypass isolation + live E2E test). |
+| *Stage 2* (Done) | *Unified Co-Execution: Speculation + Stop/DFA/Sampling* | (2A) Unify speculative decoding with OpenAI =stop= sequences (exact stop truncation + zero-leak SSE + KV rewind) and greedy =logprobs=; (2B) Formalize (Quint Spec #22 + Lean Thms 72--74) and implement Byte-DFA + speculative draft stepping with exact rollback on reject; (2C) Deterministic SplitMix64-seeded stochastic speculative rejection sampling preserving =B=1 == B=N= 0-ULP invariance. |
+| *Stage 3* (Done) | *3B+ Pipelined 13K+ Restore & Canonical Benchmark Suite* | (3A) Chunked/pipelined 13K+ DRAM->HBM restore interleaving small slice copies between decode waves to keep 3B 13K multi-repo SSE victim =p95= strictly under SLA budget; (3B) Consolidate =benchmarks/= into one scenario-driven pure-Scheme canonical suite (=benchmarks/kontinuum-suite.ss=) and unify shared HTTP test helpers. |
+| *Stage 4* (Done) | *Multi-Architecture & Living Documentation Convergence* | (4A) Live Qwen3 (QK-RMSNorm) & Llama-3 family E2E serving parity across Metal + Portable CPU SIMD + CUDA VMM CI harness; (4B) Consolidate scattered =dev/architecture/= topic notes into a coherent living specification index. |
+
+** Stage 1 Engineering Decisions & Invariants
+
+1. *Zero Public Import Churn*: =:tao3k/kontinuum/csrc/ffi= remains the single
+   stable import facade across all 55+ Scheme modules; internal domain modules
+   (=ffi-platform=, =ffi-arena=, =ffi-engine=) are re-exported transparently.
+2. *Strict Production / Oracle Boundary*: =csrc/verify/*.c= contains portable
+   C11 conformance oracles and micro-benchmarks compiled into
+   =libkontinuum_substrate= with =-std=c11 -Wall -Wextra -Werror=, keeping
+   =csrc/core/*.c= strictly focused on production runtime mechanics.
+3. *Deterministic Causal Governance Soundness*: Under =causal_context=, taint
+   and authorization =tier-decline= checks apply uniformly to *every* request
+   (greedy or stochastic), while Tier-0 deterministic bypass lookup and sealing
+   are restricted strictly to deterministic non-logprobs requests; host-sampled
+   and =logprobs= requests run full GPU/CPU decode under causal governance and
+   emit exact calibrated OpenAI =choices[0].logprobs=.
+
+** Stage 2 Verified Deliverables & Silicon Measurements
+
+- *Formal Proof Closure*: Quint Spec #22 (=speculative_coexec_dfa_sampling.qnt=,
+  8 invariants, 8/8 adversarial mutants, 10,000 traces x 25 steps 0 violations,
+  46th local Yuanxu owner) and Lean 4 Theorems 72--74
+  (=dev/proofs/lean/SpeculativeCoexecDfaSampling.lean=, 0 warnings, 0 =sorry=).
+- *Portable C11 & Unified Server Co-Execution*:
+  - Extended =kont_spec_wave_t= (=csrc/core/spec_batch.c=, 516L) with
+    =kont_spec_wave_push_coexec= / =kont_spec_wave_exec_ex=: pre-GPU Byte-DFA
+    draft pruning, per-row =dfa_mask(s_j) ∩ base_mask= 152k masks, pre-GPU
+    fail-closed =constraint_unsat=, SplitMix64 =(seed, base_step + i)= pathwise
+    exact sampling with incremental =repetition_penalty= history, calibrated
+    =logprobs= + =top_logprobs=, and exact O(1) COW slab conservation.
+  - Added portable C11 0-ULP conformance oracle =csrc/verify/verify_spec_coexec.c=
+    (verified across F32/F16/Q4_0/Q8_0 on ARM64 NEON, C11 scalar, and Metal).
+  - Unified =server/spec-batch.ss= & =server/spec-pipeline.ss= so =stop=,
+    Byte-DFA, =logprobs=, and seeded stochastic requests flow through one single
+    coalesced speculative engine with sequential stop truncation & zero-leak SSE.
+- *Apple M2 Pro Metal Q4_0 ABBA Co-Execution Parity & Speedup*:
+  - =0.5B-Q4= Byte-DFA JSON Schema (=T=0.0=): =352.2 -> 78.3 ms= (*4.50x*,
+    40 toks / 8 passes, =5.00 tok/pass=, 33 accepted, =0-ULP= exact).
+  - =0.5B-Q4= Byte-DFA + =T=0.7, seed=42= + Calibrated =logprobs=:
+    =347.1 -> 97.9 ms= (*3.54x*, 40 toks / 8 passes, =0-ULP= exact).
+  - =3B-Q4= Byte-DFA JSON Schema (=T=0.0=): =2,166.0 -> 1,711.5 ms= (*1.27x*,
+    58 toks / 45 passes, 14 accepted, =0-ULP= exact).
+  - =3B-Q4= Byte-DFA + =T=0.7, seed=42= + Calibrated =logprobs=:
+    =2,219.5 -> 1,687.9 ms= (*1.31x*, 58 toks / 45 passes, =0-ULP= exact).
+
+** Stage 3 Verified Deliverables & Silicon Measurements
+
+- *Formal Proof Closure*:
+  - Quint Spec #23 (=sliced_pipelined_kv_tiering.qnt=, 8 invariants, 9/9
+    adversarial & positive tests passing, 10,000 traces x 25 steps 0 violations,
+    47th local Yuanxu owner).
+  - Lean 4 Theorems 75--77 (=dev/proofs/lean/SlicedPipelinedKvTiering.lean=,
+    0 errors, 0 warnings, 0 =sorry=):
+    =sliced_transfer_bitwise_equivalence_to_monolithic=,
+    =sliced_partial_abort_exact_refcount_conservation=, and
+    =victim_bounded_sliced_wave_itl_guarantee=.
+- *Stage 3A — Sliced Pipelined HBM<->DRAM Offload/Restore & Victim-Bounded Long-Context Waves*:
+  - Portable C11 sliced transfer primitives in =csrc/core/arena_dram.c= (667L):
+    =kont_seq_offload_begin= / =kont_seq_offload_copy_slice= / =kont_seq_offload_commit=
+    and =kont_seq_copy_dram_slice= (with monolithic =kont_seq_offload_to_dram= and
+    =kont_seq_copy_dram_into_reserved= unified as zero-duplication thin wrappers) +
+    portable C11 0-ULP oracle =kont_verify_sliced_kv_tiering_0ulp= in
+    =csrc/verify/verify_dram.c= (556L).
+  - Modular Actor-Fanout slice worker extracted into =server/kv-slice-worker.ss= (211L)
+    and integrated with =server/kv-tiering.ss= (898L), =server/serve-types.ss= (638L),
+    =server/mode-selector.ss= (933L, exact 8-row =lineage_cow8= KV-tile scaling,
+    sub-32 long-context prefill chunks =16/8/4=, and streaming-victim speculative
+    row-budget capping), and =server/prefill-coalescer.ss= (535L).
+  - *Apple M2 Pro ABBA Live Silicon Results (=gxi benchmarks/kontinuum-suite.ss tiering-13k=)*:
+    - =Qwen2.5-3B-Instruct (q4_0)= (~13K x 3 Repos x 2 Agents + Live 32-tok SSE Victim,
+      tight HBM =1,600= slabs): closes the Phase Q =Exp Q-B= self-audit gap
+      (=p95 = 184.8--197.3 ms=, =MAX = 198.5--200.8 ms=). Full Stage 3A sliced
+      pipelining (=S=192=) slashes T2 scheduler-thread offload stall *69.6x*
+      (=55.7 -> 0.8 ms=), tightens SSE victim ITL =p50= *1.93x* (=71.0 -> 36.8 ms=),
+      =p95= *1.57x* vs Mono (=146.0 -> 93.1 ms=, *1.98--2.12x* vs Phase Q), and
+      =MAX= *1.29x* vs Mono (=160.4 -> 124.4 ms=, *1.60x* vs Phase Q) with
+      =T2= =3.86 s= (*34.6x* faster than FlatPool's =133.55 s=), =6/6 T1 + 6/6 T2 + 1/1 SSE=
+      0-ULP exact, =0= OOMs, and =Drain HBM=0 DRAM=0 trim=0=.
+    - =Qwen2.5-0.5B-Instruct (f16)= (~13K x 3 Repos x 2 Agents + Live 32-tok SSE Victim):
+      slashes T2 offload stall *53.0x* (=26.5 -> 0.5 ms=), tightens SSE ITL =p50=
+      *1.67x* (=22.0 -> 13.2 ms=) and =p95= *1.23x* (=44.1 -> 35.9 ms=, strictly
+      under 55 ms SLA) with =100%= 0-ULP, =0= OOMs, and =Drain HBM=0 DRAM=0 trim=0=.
+- *Stage 3B — Canonical Pure-Scheme Benchmark Suite & Shared HTTP/SSE Consolidation*:
+  - Unified all HTTP/1.1, SSE frame/stream, port-allocation, health-poll, and POSIX
+    SIGTERM helpers into =benchmarks/lib/eval-http.ss= (306L, upstream Gerbil v0.19
+    stdlib), slimming =t/integration/http/http-e2e-helpers.ss= from =377L -> 247L=
+    (zero duplicated TCP HTTP/SSE framing, zero =/bin/kill= subprocesses).
+  - Authored single scenario-driven canonical pure-Scheme benchmark entrypoint
+    =benchmarks/kontinuum-suite.ss= (367L) + =just bench-suite= covering =single-req=,
+    =spec-coexec=, =cpu-vs-metal=, =tiering-13k=, and =all=.
+
+** Stage 4 Verified Deliverables & Multi-Architecture Parity
+
+- *Stage 4A — Multi-Architecture Runtime Parity (Qwen3 QK-RMSNorm & Llama-3 across CPU SIMD, Metal & CUDA VMM CI)*:
+  - *Six Multi-Architecture Loader/Tokenizer/Backend Bugs Closed*:
+    1. =csrc/formats/safetensors.c=: added Qwen3 =self_attn.q_norm.weight= /
+       =k_norm.weight= loading to =kont_load_hf_dir_f16=, optional bias + QK-norm
+       serialization to =kont_model_save_safetensors=, and F32 safetensors loading.
+    2. =csrc/formats/quant_pack.c=: added Qwen3 =q_norm= / =k_norm= loading to
+       =kont_load_hf_dir_q4= and upgraded =kont_q4_cache_hdr_t= to v2 with
+       =has_qk_norm= + per-layer QK-norm weights while retaining backward-compatible
+       v1 cache reading for existing Qwen2.5 =kontinuum_q4_0.bin= files.
+    3. =csrc/formats/gguf.c=: added =kont_model_save_gguf_ex= emitting embedded
+       =tokenizer.ggml.{tokens,token_type,eos_token_id}= metadata for self-contained
+       GGUF v3 serving.
+    4. =csrc/tokenizers/hf_bpe_loader.c= & =csrc/tokenizers/gguf_vocab.c=:
+       replaced hardcoded Qwen =151645= EOS with family-aware chat turn-end EOS
+       (=<|im_end|>= / =<|eot_id|>= -> =<|end_of_text|>= / =<|endoftext|>= / =</s>=),
+       and populated =t->specials[]= from GGUF =LLAMA_TOKEN_TYPE_CONTROL= (type 3)
+       so chat-template encoding and Byte-DFA special-token masking work identically
+       across Safetensors and standalone GGUF containers.
+    5. =csrc/backends/cpu/cpu_backend.c= & =csrc/core/kont_internal.h=: aligned
+       F32 scalar reference =kont_model_decode_step= with =has_qkv_bias= +
+       =has_qk_norm=; guarded =_Atomic= via =KONT_ATOMIC(T)= for strict C++17/NVCC
+       compilation.
+    6. =server/serve-types.ss=: extended =detect-model-name= to accurately label
+       =Llama-3.1/3.2/3= and =Qwen3= model checkpoints without altering Qwen2.5 IDs.
+  - *CUDA Driver VMM & Multi-Arch Portable CI Harness (=csrc/backends/cuda/cuda_backend.cu=, =csrc/verify/cuda_vmm_ci_stub.h=, =csrc/tools/verify_cuda_vmm_ci.cc=)*:
+    - Implemented true CUDA Driver VMM dynamic slab arena
+      (=cuMemAddressReserve= / =cuMemCreate= / =cuMemMap= / =cuMemSetAccess= with
+      atomic OOM rollback), Qwen3 per-head =kont_cu_head_rmsnorm_0ulp=, unified
+      multi-arch =kont_cu_rope_kv_scatter= (=rope_neox= + =has_bias=), and full
+      18-field =g_cuda_backend_ops= with 4 registered 0-ULP kernels.
+    - Compiled directly under C++17 =-Wall -Wextra -Werror= in =just verify-portable-c11=
+      and =.github/workflows/ci-portable-posix.yml= verifying zero-leak VMM grow/OOM
+      rollback and Qwen3/Llama-3 kernel dispatch without requiring physical NVIDIA silicon.
+  - *Portable C11 0-ULP Multi-Arch Oracle & Live 8-Launch HTTP/SSE E2E Parity (=csrc/verify/verify_multiarch.c=, =t/integration/http/sealed-multiarch-e2e-test.ss=, =just test-e2e-multiarch=)*:
+    - Verified =B=1 == B=4= 0-ULP invariance, active QK-RMSNorm logit sensitivity,
+      v2 Q4 cache reload, and CPU==Metal parity across Qwen3 (Safetensors F16/Q4_0/BF16
+      + GGUF Q8_0) and Llama-3 (Safetensors F16/Q4_0 NeoX RoPE + GGUF Q8_0 interleaved
+      RoPE) on ARM64 NEON, portable C11 scalar, and Apple Metal.
+    - Live =kontinuum-serve= HTTP/SSE E2E passed 8/8 launches (Qwen3 ST =q4_0=,
+      Qwen3 GGUF =q8_0=, Llama-3 ST =f16=, Llama-3 GGUF =q8_0= x CPU + Metal) across
+      =/health=, =/v1/models=, greedy + calibrated =logprobs=, SSE + =include_usage=,
+      same-backend SplitMix64 seeded replay, Byte-DFA strict JSON + =json_schema=,
+      =/metrics= Two-Tier KV, and clean SIGTERM exit 0 (=live_cow_slabs=0=):
+      - =qwen3-safetensors-q4_0=: greedy exact, Byte-DFA exact (={"city":"Paris","ok":true}=),
+        Metal vs CPU =lp_delta=5.42e-5=.
+      - =qwen3-gguf-q8_0=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=4.04e-6=.
+      - =llama3-safetensors-f16=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=1.35e-6=.
+      - =llama3-gguf-q8_0=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=2.09e-6=.
+- *Stage 4B — Living Documentation Convergence*:
+  - Created cohesive architecture index [[file:../README.org][dev/architecture/README.org]]
+    indexing 30/30 files under =dev/architecture/= across 6 thematic sections.
+  - Synchronized [[file:../../README.org][README.org]], [[file:../../docs/README.org][docs/README.org]],
+    [[file:../../dev/proofs/README.org][dev/proofs/README.org]] (23 Quint specs / 140 mutants /
+    77 Lean 4 theorems across 15 suites), and [[file:../../benchmarks/README.org][benchmarks/README.org]].
+  - Repaired all stale internal relative =file:= links across 22 =.org= files and
+    added the missing REUSE 3.3 header on =docs/adr-0009-multi-os-hardware-backends.org=,
+    achieving =0= broken links, =0= missing SPDX headers, and =0= =.md= files repository-wide.

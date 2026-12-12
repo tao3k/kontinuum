@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0024: Frontier HuggingFace Safetensors MLA/DSA/MoE Adaptation & Complete NVIDIA CUDA Full-Engine Pipeline
+#+DATE: 2026-12-01
+#+STATUS: Accepted & Verified
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR-0024: Frontier HuggingFace Safetensors MLA/DSA/MoE Adaptation & Complete NVIDIA CUDA Full-Engine Pipeline :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0024
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+** Context
+
+Following ADR-0023 (3D stacked GGUF `[K, N, E]` experts, lossless merged `attn_kv_b` per-head splitting, and NVIDIA CUDA 8-dtype MLA/DSA/MoE standalone kernels), two frontier production gaps remained inside the pure Kontinuum inference substrate:
+
+1. *HuggingFace `safetensors` Frontier MLA/DSA/MoE Adaptation*: Frontier 2026 open-weight checkpoints are published primarily as sharded HuggingFace `safetensors` directories (`config.json` + `model*.safetensors`) using orthogonal capability axes (`Attention: GQA+QK-Norm | MLA | DSA Sparse-MLA` x `FFN: Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias`), merged `kv_a_proj_with_mqa` / `kv_b_proj` or split projections, and either 3D stacked or per-expert `mlp.experts.{e}.*` tensors. Kontinuum's `safetensors` loader previously only handled dense GQA models.
+2. *Complete NVIDIA CUDA Full-Engine Lifecycle (`kont_backend_ops_t`)*: While CUDA had certified standalone 0-ULP kernels (`cuda_mla_moe.cuh`, `cuda_backend.cu`), its `kont_backend_ops_t` vtable lacked full-model engine lifecycle hooks (`ctx_create`, `ctx_destroy`, `plan_compile`, `submit_ticket`, `await_ticket`, `inflight_slots`, `batch_logits_*`, `ticket_status`) and the complete `{8 weight dtypes} x {F32, F16, Q8_0 KV}` 6-tuple certified kernel matrix required by Lean Theorem 15.
+
+Per ADR-0015 (`REQ-GATEWAY-ENGINE-SEPARATION`), all changes remain strictly inside Kontinuum's pure inference substrate (`csrc/`, `dev/proofs/`, `t/yanxu/Proofs.Quint/`, `dev/just/`, docs). Zero edits touch Weaver (`server/` or `bin/`), zero legacy model-version presets are introduced, and zero fixed-size thread stack limits are added.
+
+** Decision
+
+*** 1. Frontier HuggingFace `safetensors` MLA/DSA/MoE Loader, Directory Writer & 8-Dtype Equivalence Oracle
+
+- Add `csrc/formats/safetensors_mla_moe.c` and dispatch from `csrc/formats/safetensors.c` whenever `config.json` advertises MLA (`kv_lora_rank > 0`) or Sparse MoE (`n_routed_experts`/`num_experts`/`num_local_experts > 0`).
+- Parse orthogonal capability fields directly from `config.json` (`kv_lora_rank`, `qk_nope_head_dim`, `qk_rope_head_dim`, `v_head_dim`, `mla_sparse_topk_blocks`, `n_routed_experts`/`num_experts`/`num_local_experts`, `num_experts_per_tok`, `moe_intermediate_size`, `shared_intermediate_size`/`n_shared_experts`, `scoring_func`, `qk_norm`).
+- Adapt both merged (`kv_a_proj_with_mqa`, `kv_b_proj`) and split MLA projections, plus both 3D stacked and per-expert `model.layers.L.mlp.experts.{e}.{gate,up,down}_proj.weight` layouts across multi-shard `safetensors` files.
+- Support native lossless loading for `F32`/`F16`/`BF16`/`FP8_E4M3` and on-the-fly deterministic packing into `Q8_0`/`Q4_0`/`Q4_K_M`/`Q6_K`, matching Kontinuum's canonical GGUF tensor representation byte-for-byte.
+- Provide `kont_model_save_safetensors_dir` and `kont_verify_mla_moe_safetensors_0ulp` (exported via `csrc/ffi-engine.ss`), verifying *Safetensors == GGUF bit-exact (`memcmp == 0`)* logits across all 8 weight dtypes on both DSA Sparse-MLA + Sparse MoE and GQA + QK-Norm + Sparse MoE on CPU SIMD and Apple Silicon Metal.
+
+*** 2. Complete NVIDIA CUDA Full-Engine Pipeline (`csrc/backends/cuda/cuda_exec.cuh`)
+
+- Implement the full 8-dtype CUDA layer suite (`kont_cu_embed_8dt_0ulp`, `kont_cu_rmsnorm_row_0ulp`, `kont_cu_matvec_8dt_0ulp`, `kont_cu_mla_q_rope_0ulp`, `kont_cu_gqa_rope_scatter_0ulp`, `kont_cu_gqa_attn_0ulp`, `kont_cu_swiglu_row_0ulp`, `kont_cu_residual_add_row_0ulp`) unified with `cuda_mla_moe.cuh`.
+- Implement `kont_cuda_ctx_t` with `KONT_CUDA_SLOTS = 2` dual-slot async ticket queue, per-slot `slot_logits` isolation (Quint Spec #19), COW sequence slab pinning, refcounted `kont_exec_plan_t` retention, and strict FIFO `submit_ticket` / `await_ticket` retirement (rejecting out-of-order awaits fail-closed).
+- Register the complete data-driven `{8 weight dtypes} x {F32, F16, Q8_0 KV}` certified 0-ULP 6-tuple matrix (`32` total certified CUDA kernel entries) in `kont_cuda_backend_register()`.
+- Extend `csrc/tools/verify_cuda_vmm_ci.cc` with `verify_cuda_full_engine_e2e_vs_cpu()` running full `kont_engine_create("cuda", ...)` vs `kont_engine_create("cpu", ...)` on both `Q4_K_M` 3D GGUF DSA-MLA + MoE and `BF16` Safetensors GQA + QK-Norm + MoE with `Q8_0` KV, verifying exact token agreement, `< 5e-3f` logit parity, `B=1 == B=4` `memcmp == 0` batch invariance, 2-slot async FIFO + out-of-order rejection, and `live_blocks == 0` leak-free teardown.
+
+*** 3. Formal Verification Closure
+
+- *Lean 4 (`dev/proofs/lean/SafetensorsMlaMoeAndCudaExec.lean`, `-DwarningAsError=true`)*: Theorems 112--115 proving per-expert-to-stacked bijection, Safetensors-to-GGUF canonical weight equivalence, CUDA dual-slot FIFO ticket epoch & pin conservation, and full-layer CUDA 0-ULP batch invariance.
+- *Quint Spec #32 (`dev/proofs/quint/safetensors-mla-cuda-exec/`)*: 6 safety invariants + 1 positive control + 6 adversarial negative-control mutants (total: 32 Quint specs / 196 adversarial mutants, 115 Lean 4 theorems), wired into Yuanxu `Proofs.Quint` (`t/yanxu/Proofs.Quint/safetensors-mla-cuda-exec/safetensors-mla-cuda-exec-test.ss`) and `dev/just/proofs.just`.
+
+** Verification Evidence
+
+- `just verify-portable-c11`: PASS (`arm64-neon`, `c11-scalar`, `verify_cuda_vmm_ci` with `kernels=32` & `full_engine_e2e=ok`, `verify_accel_backends_ci`) under strict `-Wall -Wextra -Werror`.
+- Live 8-Dtype Safetensors == GGUF (`memcmp == 0`) oracle on CPU SIMD & Apple M2 Pro Metal GPU: PASS (`1` on both `"cpu"` and `"metal"`).
+- `just verify-formal`: PASS (32 Quint specs + 115 Lean 4 theorems with `-DwarningAsError=true`).
+- `just test`: PASS (56/56 Yuanxu test modules).
+- Live E2E (`sealed-mla-moe-e2e-test.ss` & `sealed-disk-kv-e2e-test.ss`): PASS.

@@ -1,0 +1,347 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Ternary-Bonsai-2.5-27B & Looped-Qwen3.8-27B Silicon Baselines & Roofline Analysis
+#+OPTIONS: toc:2
+
+This document records first-hand official external 27B baselines alongside live
+Kontinuum Metal measurements on *Apple M2 Pro (32 GB Unified Memory, 200 GB/s
+peak DRAM bandwidth, 19-core GPU / 16 active compute cores in Metal)* using
+real 64-layer =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= (5.99 GB, 1.75 bpw, 48 Gated
+DeltaNet SSM + 16 GQA layers, =H=5120=, =F=17408=, =V=248320=, =d_k=d_v=128=)
+and =Looped-Qwen3.8-27B= (=v3.1/ckpt_200.safetensors=, 251 MB, =T=3= -> 96
+effective layers with =WorkspaceEntry=, =CrossPassMixer=, pass-gated LoRA, and
+=LoopCD-Hidden=).
+
+* Scope Note on vLLM / SGLang on 24 GB macOS
+
+Neither =vLLM= nor =SGLang= provides a native Apple Silicon Metal backend for
+24 GB macOS hosts (both target CUDA GPUs; the official macOS 27B serving
+reference engines are =mlx-serve= + =liblooped_qwen38.dylib=, PrismML's
+=llama.cpp= Metal fork using =PQ2_0=, and Apple =MLX= 2-bit exported from
+=PQ2_0=). All official numbers below cite their exact hardware, quantization,
+and Multi-Token Prediction (MTP) settings so comparisons remain transparent and
+bandwidth-normalized.
+
+* Official External 27B Baselines (Published First-Hand Numbers)
+
+| Engine / Runtime | Platform & Peak BW | Weights & Format | MTP | Single-Stream Decode (=tok/s=, =ms/tok=) | Prefill (=tok/s=) | Concurrent / Peak RAM |
+|------------------+--------------------+------------------+-----+------------------------------------------+-------------------+-----------------------|
+| PrismML =llama.cpp= Metal | Apple M4 Pro (273 GB/s) | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | OFF | =22.9 tok/s= (=43.7 ms/tok=) | =126 tok/s= (=pp2048=) | ~8 GB |
+| PrismML =llama.cpp= Metal | Apple M4 Pro (273 GB/s) | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | ON | =29.2 tok/s= (=34.2 ms/tok=) | =126 tok/s= (=pp2048=) | ~9 GB |
+| PrismML =llama.cpp= Metal | Apple M5 Pro | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | OFF | =30.2 tok/s= (=33.1 ms/tok=) | =416 tok/s= (=pp512=) | ~8 GB |
+| Apple =MLX= (2-bit) | Apple M5 Pro | Bonsai-2.5-27B 2-bit | OFF | =21.7 tok/s= (=46.1 ms/tok=) | =348 tok/s= (=pp512=) | ~8 GB |
+| =mlx-serve= + =liblooped_qwen38= | Apple M2 Max (400 GB/s) | Looped-Qwen3.8-27B 1.76b (=T=1=) | ON | =20.36 tok/s= (=49.1 ms/tok=) | — | =12.1 GB= (=10.6 GB= no-MTP) |
+| =mlx-serve= + =liblooped_qwen38= | Apple M2 Max (400 GB/s) | Looped-Qwen3.8-27B 1.76b (=T=3 + LoopCD=) | ON | =11.21 tok/s= (=89.2 ms/tok=) | — | =13.7 GB= (=11.8 GB= no-MTP) |
+| =mlx-serve= + =liblooped_qwen38= | 24 GB M4 Pro Mac mini (273 GB/s) | Looped-Qwen3.8-27B (=v3.1.2=, 6x 16k streams) | OFF | — | — | =18.35 tok/s= agg (~3.06/stream) in =12.1 GB= |
+| PrismML CUDA | NVIDIA RTX 4090 (1008 GB/s) | Bonsai-2.5-27B =PTQ1_0= | OFF -> ON | =112 -> 204 tok/s= (=8.9 -> 4.9 ms/tok=) | =3,452 tok/s= (=pp2048=) | ~8 GB VRAM |
+| PrismML CUDA | NVIDIA H100 (3350 GB/s) | Bonsai-2.5-27B =PTQ1_0= | OFF -> ON | =186 -> 291 tok/s= (=5.4 -> 3.4 ms/tok=) | =2,987 tok/s= (=pp2048=) | ~8 GB VRAM |
+
+Sources:
+- =https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF=
+- =https://huggingface.co/sliderforthewin/Looped-Qwen3.8-27B=
+- =https://github.com/jasontitus/loopedqwen=
+
+* Kontinuum Live Apple M2 Pro Results (200 GB/s, Native =PTQ1_0=, MTP OFF)
+
+** Before vs After Algebraic-Collapse =PTQ1_0=, Direct-A AMX Prefill & Register-Resident =d128= DeltaNet
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Prior LUT Baseline | Optimized Substrate | Speedup | Regime & Parity |
+|-----------------------------------------------+--------------------+---------------------+---------+-----------------|
+| Base =T=1= (64L) =B=1= Decode (=Audit0ULP=) | =3.76 tok/s= (=266.2 ms/tok=) | =9.13 tok/s= (=109.6 ms/tok=) | *2.43x* | =Audit0ULP= (=EXACT_0ULP_OK=, 64L CPU==Metal =2.19e-4=, top-5 exact) |
+| Base =T=1= (64L) =B=1= Decode (=FastCommodity=) | =3.76 tok/s= (=266.2 ms/tok=) | =9.49 tok/s= (=105.3 ms/tok=) | *2.52x* | =FastCommodity= (0-LUT algebraic collapse, zero extra RAM) |
+| Base =T=1= (64L) Prefill (=P=16=, =Audit0ULP=) | =5.6 tok/s= (=178.6 ms/tok=) | =14.0 tok/s= (=71.2 ms/tok=) | *2.50x* | =Audit0ULP= (=ALG_0ULP_B4=, literal =B=1==B=16 memcmp==0=) |
+| Base =T=1= (64L) Prefill (=P=16=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =31.9 tok/s= (=31.4 ms/tok=) | *5.70x* | =FastCommodity= (=AMX_HALF_16x64=, =max_abs_diff=0.0020=, top-1 exact) |
+| Base =T=1= (64L) Prefill (=P=64=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =57.6 tok/s= (=17.4 ms/tok=) | *10.29x* | =FastCommodity= (16 KB Direct-=A_f16= =AMX_HALF_64x64_dirA=, top-1 exact) |
+| Base =T=1= (64L) Prefill (=P=128=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =61.0 tok/s= (=16.4 ms/tok=) | *10.89x* | =FastCommodity= (16 KB Direct-=A_f16= + reg-resident =d128= DeltaNet) |
+| Looped =T=3= (96L + =LoopCD=) =B=1= Decode | =2.33 tok/s= (=429.2 ms/tok=) | =5.47 tok/s= (=182.9 ms/tok=) | *2.35x* | =Audit0ULP= (=EXACT_0ULP_OK=, =ckpt_200.safetensors=) |
+| Looped =T=3= (96L + =LoopCD=) Prefill (=P=64=) | ~3.5 tok/s | =32.3 tok/s= (=31.0 ms/tok=) | *~9.2x* | =FastCommodity= (16 KB Direct-=A_f16= AMX) |
+
+** Live Multi-Branch Concurrent COW Stress (Real 27B on Apple M2 Pro, =FastCommodity=)
+
+Each stress scenario prefills a shared prompt of =P= tokens, forks =K=
+concurrent diverging branches via =O(1)= COW (=kont_seq_fork=), decodes 8
+batched steps across all =K= streams simultaneously, checks prefix-slab /
+prefix-segment refcount invariants, and verifies zero slab and prefix-segment
+leaks on release:
+
+| Stress Scenario | Shared Prefix Prefill | Concurrent Batched Decode | Slabs (=prefill -> fork -> peak / cap=) | Prefix Sharing Proof | Peak RSS | Leak Check |
+|-----------------+-----------------------+---------------------------+-----------------------------------------+----------------------+----------+------------|
+| Base =T=1= (=P=64, K=4=) | =1,122.6 ms= (=57.0 tok/s=) | =12.09 tok/s= agg (=3.02=/stream) | =1 -> 1 -> 5 / 24= | =rc0=5= (=K+1=) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Base =T=1= (=P=64, K=8=) | =1,111.3 ms= (=57.6 tok/s=) | =15.92 tok/s= agg (=1.99=/stream) | =1 -> 1 -> 9 / 24= | =rc0=9= (=K+1=) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Base =T=1= (=P=128, K=4=) | =2,111.5 ms= (=60.6 tok/s=) | =12.49 tok/s= agg (=3.12=/stream) | =2 -> 2 -> 6 / 24= | =psrc=5= (=O(1)= seg) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Looped =T=3= (=P=64, K=4=) | =1,978.9 ms= (=32.3 tok/s=) | =7.51 tok/s= agg (=1.88=/stream) | =1 -> 1 -> 5 / 16= | =rc0=5= (=K+1=) | =9.56 GB= (res.) | =live=0, pseg=0= |
+
+#+BEGIN_QUOTE
+*Measurement Note*: The table above recorded macOS =MACH_TASK_BASIC_INFO.resident_size= (=(res.)=), which excludes wired Metal GPU buffers. In the Split-SoA =Q2T= + Scheme-DAG Serving wave below, =kont_process_rss_kb()= on Darwin was upgraded to =TASK_VM_INFO.phys_footprint= (exact Activity Monitor parity including wired Metal buffers and compressed pages).
+#+END_QUOTE
+
+** Split-SoA =Q2T= Zero-Duplicate Streaming Upload, =state_f16= GDN & Live 27B =kontinuum-serve= (Wave A)
+
+Wave A adds a lossless bijective Split-SoA 2-bit ternary format (=Q2T=: 34 B per
+128 weights = 32 B 16B-aligned =q = t + 1 in {0,1,2}= + 2 B FP16 scale) streamed
+directly from read-only GGUF =mmap= chunks (=<= 32 MB= staging buffer freed after
+upload + =madvise(MADV_DONTNEED)=), IEEE-754 =0x6400= FP16 magic unpack into
+FP32-exact accumulators (=Audit0ULP= literal =memcmp == 0=), 16.0 KB Direct-=A_f16=
+=8x64= (=B=2..24=) / =64x64= (=B>=25=) HW-transpose =Q2T= AMX, =FastCommodity=
+FP16 Gated DeltaNet =128x128= state DRAM (=state_f16=, halving 48L GDN state
+traffic =302 -> 151 MB/tok=), Scheme-owned Compute DAG flags (=looped-qwen35-ptq1=),
+and fail-closed =KONTINUUM_MAX_MEM_MB= physical footprint admission in
+=kontinuum-serve=.
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Measured Throughput / Latency | True =phys_footprint= | Regime & Verification |
+|-----------------------------------------------+-------------------------------+-----------------------+-----------------------|
+| Base =T=1= (64L) =B=1= Decode (=Audit0ULP= =Q2T=) | =9.07--9.49 tok/s= (=105.4--110.2 ms/tok=) | =8.62 GiB= (12 COW slabs) | =EXACT_0ULP_OK=, 64L CPU==Metal =1.12e-4=, top-1 exact |
+| Base =T=1= (64L) =B=1= Decode (=FastCommodity= =Q2T+state_f16=) | =9.26 tok/s= (=108.0 ms/tok=) | =8.62 GiB= | =FastCommodity= (hoisted =Q2T= + FP16 GDN state DRAM) |
+| Base =T=1= (64L) Prefill (=P=16 / P=64 / P=128=, =FastCommodity=) | =29.4 / 56.4 / 58.7 tok/s= (=34.0 / 17.8 / 17.0 ms/tok=) | =8.62 GiB= | 16 KB =8x64= / =64x64= HW-transpose =Q2T= AMX, =P=16= diff =0.0020=, top-1 exact |
+| Base =T=1= (64L) COW Batched Decode (=K=4=, =FastCommodity=) | =12.09 tok/s= agg (=330.9 ms/step=) | =8.63 GiB= | =shared=1=, =live=0, pseg=0= |
+| Base =T=1= (64L) COW Batched Decode (=K=8=, =FastCommodity=) | *=22.28 tok/s= agg* (=359.0 ms/step=, =2.79=/stream) | =8.63 GiB= | *1.40x* faster than Wave 7 (=15.92 tok/s=), *1.66x* faster than BW-norm =mlx-serve= (=13.4 tok/s=) |
+| Looped =T=3= (96L, =omega=0.5=) =B=1= Decode (=Audit0ULP=) | =5.45 tok/s= (=183.3 ms/tok=) | =9.63 GiB= (10 COW slabs) | =EXACT_0ULP_OK=, =ckpt_200.safetensors= |
+| Looped =T=3= (96L, =omega=0.5=) Prefill (=P=64=) / COW (=K=4=) | =32.2 tok/s= / =7.38 tok/s= agg (=541.7 ms/step=) | =9.70 GiB= | =stress_ok=1= (=shared=1, leak_free=1=) |
+| Live =kontinuum-serve= Base =T=1= (HTTP/SSE, =fast=, =KONTINUUM_MAX_MEM_MB=12288=) | Sync =822.0 ms= (=" Paris."=); SSE TTFT =848.6 ms=, ITL =110.1 ms= (="Paris"=) | =8,883 MB= (=8.67 GiB=) | Ready in =25.5 s= (incl. calib), =scheme_owned=true=, =SHUTDOWN_OK live=0 dram=0= |
+| Live =kontinuum-serve= Looped =T=3= (HTTP/SSE, =fast=, =KONTINUUM_LOOP_OVERLAY=) | Sync =1,236.8 ms= (=" Paris."=); SSE TTFT =1,485.8 ms=, ITL =197.7 ms= (="Paris"=) | =9,593 MB= (=9.37 GiB=) | Ready in =21.9 s= (incl. calib), =scheme_owned=true=, =SHUTDOWN_OK live=0 dram=0= |
+| Live =kontinuum-serve= Negative Control (=KONTINUUM_MAX_MEM_MB=2048=) | Fail-closed exit code =70= before serving | =8,837 MB > 2,048 MB= | Clean teardown of engine, arena, model, and tokenizer |
+
+** 5--6 GiB-Class Ultra-Low-RSS Deployment: Zero-Copy =mmap= Metal Weights & Decoupled =O(1)= COW Hybrid-SSM Pool (Wave B1)
+
+Wave B1 eliminates the 5.8--6.8 GiB anonymous GPU weight allocation and decouples
+per-block GQA KV storage from recurrent Hybrid-SSM snapshots:
+- *Single-Buffer Zero-Copy =mmap= Metal Weights* (=KONT_DAG_METAL_MMAP_WEIGHTS=):
+  wraps the page-aligned read-only GGUF =mmap= once via =newBufferWithBytesNoCopy=
+  and dispatches all 32B-aligned tensor views via Metal =offset:= (0 MiB anonymous
+  weight RAM; 0-ULP safe; ~0.48 s C11 load, 1.36--3.11 s cold HTTP/SSE ready).
+- *Decoupled =O(1)= COW Hybrid-SSM State Pool* (=arena->ssm_pool=): separates
+  small GQA KV slabs (=2.12 MiB= =Q8_0= / =4.00 MiB= =F16=) from recurrent SSM
+  slots (=42.75 MiB= Split-SoA =Q8_0= / =75.25 MiB= =F16= / =149.6 MiB= =F32=),
+  giving a *70.6x* KV slab reduction (64 KV blocks = 4K ctx in 136 MiB instead of
+  9.6 GiB!). Uses lowest-index packing, Pass-1 pre-pin COW safety (=0= spurious
+  per-token copies), dynamic high-water GPU prefix binding
+  (=kont_metal_ssm_pool_sync=), and race-free
+  =gen++ -> MADV_FREE_REUSABLE -> CAS 1->0= reclamation
+  (=kont_engine_reclaim_idle_gpu_mem=).
+
+Honest Dual-Metric RAM Accounting (Apple M2 Pro, real 27B =5.582 GiB= GGUF, 4K ctx = 64 KV blks + 12 SSM slots):
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Measured Speed / Latency | True =phys_footprint= (Anon + Wired GPU) | Total Unified RAM (incl. Clean =mmap= File Cache) | Regime & Drain |
+|-----------------------------------------------+--------------------------+------------------------------------------+---------------------------------------------------+----------------|
+| C11 =Q8_KV + Q8_SSM= (=FastCommodity=, =MMAP=) | =B=1=: =8.50--9.63 tok/s=; =P=128=: =55.4 tok/s=; =COW K=4=: =11.09 tok/s= | Idle =119 MiB= / =B=1= *=149 MiB=* / =K=4= =471 -> 257 MiB= | *=5.46 GiB=* active / *=5.73 GiB=* full-file (< half of upstream =12.1 GiB=!) | =FastCommodity=, =load=478 ms=, =drain=(0,0)= |
+| C11 =Q8_KV + F16_SSM= (=FastCommodity=, =MMAP=) | =B=1=: =8.62--9.20 tok/s=; =P=128=: =48.3 tok/s= | =B=1= *=147 MiB=* / =K=4= =644 -> 256 MiB= | *=5.73 GiB=* full-file | =FastCommodity=, exact output, =drain=(0,0)= |
+| C11 =F16_KV + F32_SSM= (=Audit0ULP=, =MMAP=) | =B=1=: =8.71 tok/s= | =B=1= *=145 MiB=* / =K=4= =1,001 -> 522 MiB= | *=5.73 GiB=* full-file | =Audit0ULP= (0-ULP safe), =drain=(0,0)= |
+| Live =kontinuum-serve= Base =T=1= (=KONTINUUM_MAX_MEM_MB=2048=) | Ready *=3,114 ms=*; Sync =" Paris."=; SSE TTFT =870.9 ms= | Startup *=189 MB=* / Idle =358 MB= | =6,074 MB= (=5.93 GiB=, =mmap_file=5,716 MB=) | =weight_mem=mmap_zero_copy=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Looped =T=3= (=ckpt_200=, =KONTINUUM_MAX_MEM_MB=2048=) | Ready *=1,359 ms=*; Sync =" Paris."=; SSE TTFT =1,363.1 ms= | Startup *=813 MB=* / Idle =1,009 MB= | =6,725 MB= (=6.57 GiB=, =mmap_file=5,716 MB=) | =SHUTDOWN_OK (0,0,0)= |
+| Fail-Closed Negative Controls (=MAX_MEM=32 MB=; =Audit0ULP+Q8_SSM=) | Rejected before serving (=rc=70=) | — | — | Clean fail-closed teardown |
+
+** Zero-Extra-RAM Self-Speculation, Dynamic Depth & Reclaimable =mmap= Step-Ring (Wave B2)
+
+Wave B2 closes cross-block decoupled-SSM speculative rewind
+(=kont_seq_fork_prefix= SSM slot retention), adds 1-ns zero-refold =T=1 <-> T=3=
+switching (=folded_for_passes=), draft-free =T=1 -> T=3= self-speculation
+(=kont_engine_looped_self_spec_step=), SRFI-226 entropy/margin dynamic depth
+(=kont_engine_dynamic_depth_step=), optional zero-copy =mtp.*= head binding
+(=has_mtp=0= on local =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=), Pareto-optimal
+small-batch =PTQ1_0= dispatch (=B=1: fast_b1=, =B=2..4: fast_b4 0-ULP=,
+=B=5..8: 6 KB 8x16 AMX=, =B=9..47: 16x64 AMX=, =B>=48: 64x64 AMX=), and
+demand-zero =mmap(MAP_ANON)= reclaimable =spec_ssm_ring= (dropping =dlen=7=
+speculative =phys_footprint= *4.6x* from =1,038 MiB -> 225 MiB=):
+
+| Wave B2 Workload (Real 27B M2 Pro, Decoupled =Q8_KV+Q8_SSM=) | =MMAP= Zero-Copy (=phys_footprint=) | =Q2T= Anonymous (=phys_footprint=) | Parity & Drain |
+|--------------------------------------------------------------+-------------------------------------+------------------------------------+----------------|
+| Base =T=1= Serial =B=1= vs ADR-0043 Lineage Spec (=tau=2.58=) | =9.35 -> 9.70 tok/s= (*1.04x*, =384 MiB=) | =8.93 -> 9.40 tok/s= (*1.05x*, =6,875 MiB=) | =lossless_exact=1=, =drain=(0,0)= |
+| Looped =T=3= Structured: Serial vs Lossless Hybrid Spec (=tau=3.80=) | =5.65 -> 6.02 tok/s= (*1.06x*, =988 MiB=) | =5.30 -> 5.52 tok/s= (*1.04x*, =7,592 MiB=) | =lossless_exact=1=, =drain=(0,0)= |
+| Looped =T=3= Structured: SRFI-226 Dynamic Depth (=T=1 <-> T=3=, =w=1=) | =5.65 -> 6.19 tok/s= (*1.10x*, 15 =T=1= / 4 =T=3=) | =5.30 -> 5.94 tok/s= (*1.12x*) | =drain=(0,0)= |
+| Looped =T=3= Open Reasoning (0 lineage overlap): Dynamic Depth (=w=1=) | =5.66 -> 5.72 tok/s= (*1.01x*, 13 =T=1= / 6 =T=3=) | =5.24 -> 5.20 tok/s= (=0.99x=) | =drain=(0,0)= |
+| Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec (=tau=3.17=) | =3.74 tok/s= (=0.66x=, =exact=1=) | =3.59 tok/s= (=0.68x=, =exact=1=) | Lossless; bottlenecked by =T=1= draft + =B=4..5= base-3 unpack (Wave B3 target) |
+| =kontinuum-serve= =KONTINUUM_SELF_SPEC= (=off / looped / dynamic=) | Wired via =server/self-spec.ss= + =/health= & =/metrics= | Same | Fail-closed when =loop_max_passes <= 1= |
+
+** Wave B3: Zero-Copy =.q2t= =mmap= Sidecar, 2.25 KB 1-SG =Q2T= AMX & 0-ULP Prelude+Core0 Skip (-41.7% Layers)
+
+Wave B3 combines two orthogonal silicon breakthroughs ([[file:../csrc/backends/metal/metal_q2t_mmap.m][metal_q2t_mmap.m]],
+[[file:../csrc/backends/metal/shaders_q2t.h][shaders_q2t.h]],
+[[file:../csrc/core/spec_frontier_looped.c][spec_frontier_looped.c]],
+[[file:../csrc/core/hybrid_ssm.c][hybrid_ssm.c]]):
+
+1. *Wave B3-A (=KONTINUUM_WEIGHT_MEM=q2t-mmap=, =KQ2T0001= + 2.25 KB 1-Simdgroup Padded FMA =Q2T= AMX)*:
+   - Streams all =PTQ1_0= tensors once through a bounded =<= 32.5 MiB= Metal GPU staging buffer
+     (=F_NOCACHE= + =madvise(MADV_DONTNEED)= + =fsync= + atomic =rename()=) into a 4096B-aligned
+     self-verifying =.q2t.v1.cache= sidecar (=6,484 MiB= on 27B), then maps it =O_RDONLY= via a single
+     =newBufferWithBytesNoCopy= (*=0 B= anonymous Q2T weight RAM*, *=454 ms= cold HTTP start* at *=189 MB=*
+     Base 27B startup =phys_footprint= — down *35.8x* from =6,760 MiB= anonymous Q2T!).
+   - Replaces 16 KB 4-SG =8x64= with *2.25 KB 1-Simdgroup* (=32= threads, zero cross-SG barrier,
+     stride-72 bank-conflict-free =sB[16][72]=, overflow-safe fused FMA unpack guarded on =|s| < 32=)
+     =8x16_bk64_1sg= (=B=2..8=) & =16x16_bk64_1sg= (=B=9..24=): silicon-measured *2.21x--2.57x faster*
+     than =PTQ1_0= and *1.62x--2.04x faster* than old 16 KB =Q2T 8x64= (=0.636 ms= FFN gate/up,
+     =0.798 ms= FFN down, =0.452 ms= SSM QKV at =B=8=).
+2. *Wave B3-B (0-ULP Bit-Exact Prelude + Core Pass 0 Skip = -41.7% Layers + Zero-Fork =w=1= Dynamic Depth)*:
+   - Captures =(X_anchor, X_core0)= + Prelude/Core0 KV & SSM during =T=1=, backs up ONLY the 18 Coda
+     SSM layers (=10.9 MiB= in =Q8_0= vs 42.75 MiB full COW fork + 262 MiB ring), and resumes =T=3=
+     directly at Core Pass 1 (=56/96= layers, skipping =40/96 = 41.7%= layers with literal =memcmp == 0=
+     on CPU & Metal across both coupled and decoupled SSM pools!).
+   - Eliminates hot-path =MADV_FREE_REUSABLE= SSM pool thrashing (reclaiming strictly on idle drain).
+
+| Wave B3 Workload (Real 27B M2 Pro, Isolated Clean Process, =Q8_KV+Q8_SSM=) | =Q2T-MMAP-1SG + Skip= (=phys_footprint= / unified) | =MMAP-RAW + Skip= (=phys_footprint= / unified) | Notes & Parity |
+|----------------------------------------------------------------------------+----------------------------------------------------+------------------------------------------------+----------------|
+| Cold Warm-Sidecar C11 Load (Base 27B / Looped + =ckpt_200=) | *=285.7 ms=* / *=804.7 ms=* | =220.8 ms= / =702.7 ms= | One-time atomic =.q2t= build = =11.67 s= (=<=32.5 MiB= stage) |
+| Base =T=1= Serial =B=1= -> ADR-0043 Lineage Spec | =9.44 ->= *=10.11 tok/s=* (*1.07x*, =429 MiB= / =6.75 GiB=) | =9.75 -> 9.90 tok/s= (*1.02x*, =384 MiB= / =5.96 GiB=) | =drain=(0,0)= |
+| Looped =T=3= Structured: Serial -> Hybrid Spec (=tau=4.75=) | =5.50 ->= *=9.47 tok/s=* (*1.72x* vs =T=3=, *+65.8%* vs Wave B2 =MMAP=!) | =5.86 -> 5.48 tok/s= (=0.93x=, =exact=1=) | =Q2T-MMAP-1SG= beats Wave B2 anon =Q2T= by *+34.9%* at =0 B= anon weight RAM |
+| Looped =T=3= Structured: Dynamic Depth (=w=1=, 0-fork, 4 skips) | =5.50 ->= *=7.45 tok/s=* (*1.35x*, 15 =T=1= / 4 =T=3=) | =5.86 ->= *=7.86 tok/s=* (*1.34x*, 15 =T=1= / 4 =T=3=) | Zero-fork =10.9 MiB= Coda SSM backup; *+31%* vs Wave B2 |
+| Looped =T=3= Open Reasoning (0 lineage): Dynamic Depth (=w=1=) | =5.47 ->= *=6.54 tok/s=* (*1.19x*, 12 =T=1= / 7 =T=3=, 7 skips) | =5.88 ->= *=7.26 tok/s=* (*1.23x*, 13 =T=1= / 6 =T=3=, 6 skips) | Optimal zero-overlap reasoning regime (=drain=(0,0)=) |
+| Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec (=tau=2.71--3.17=) | =4.40 tok/s= (=0.80x=, 7 skips) | =4.86 tok/s= (=0.83x=, 6 skips, =exact=1=) | Honest Amdahl bound: =T=1= is 64/96L (=0.67x=); needs =tau > 3.5= (lineage/structured) |
+| Live HTTP/SSE =kontinuum-serve= Base 27B =q2t-mmap= (=cap=2048MB=) | ready *=454 ms=*, startup *=189 MB=* / post =358 MB= (=est_total=6,842 MB=) | Wave B1: ready =1.36 s=, startup =189 MB= (=est_total=5.73 GiB=) | =SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0= |
+| Live HTTP/SSE Looped =T=3= =q2t-mmap= (=looped= / =dynamic=, =cap=2048MB=) | ready *=759--1,184 ms=*, startup =813--814 MB= (=est_total=7.34 GiB=) | =looped=: 7 skips, 14/15 acc (=93.3%=); =dynamic=: 6/6 skips | Both fail-closed negative controls rejected (=rc=70=) |
+
+** Wave B4: Apple Silicon 27B Roofline Breakthrough (=B=1= & Coalesced =BM=4= =B=2..8= TG-LUT, 0-ULP 96-TG Fused =F32= =ssm_a+b= & SIMD-Shuffle FWHT)
+
+Wave B4 closes the remaining ~45 ms/tok single-stream =B=1= decode gap and
+the =B=2..8= speculative-verify cache-line amplification gap at *=0 B= extra
+weight RAM* while physically isolating =Audit0ULP= ([[file:../csrc/backends/metal/shaders_ptq1_b1_fast.h][shaders_ptq1_b1_fast.h]],
+[[file:../csrc/backends/metal/shaders_hybrid_ssm.h][shaders_hybrid_ssm.h]],
+[[file:../csrc/backends/metal/shaders_looped_depth.h][shaders_looped_depth.h]],
+[[file:../csrc/backends/metal/metal_q2t.m][metal_q2t.m]],
+[[file:../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]]):
+
+1. *Wave B4-A (Dedicated =FastCommodity=-Only =fastMathEnabled=YES= =B=1= TG-LUT, Gated by DAG Bit 11)*:
+   - Compiled in a physically separate =MTLLibrary= (=fastOpts.fastMathEnabled = YES=), strictly
+     forbidden under =Audit0ULP= (=kont_dag_metal_fast_b1_allowed=).
+   - *Q2T (2.0 KB =threadgroup half4 lut[256]= + pre-converted =half4= activations)*: reaches
+     *100--164.3 GB/s* on M2 Pro (=lm_head= =164.3 GB/s=, fused SwiGLU =4SG NR4= =134.9 GB/s= =
+     22.45 ms across 64L), slashing 64L GEMVs *2.94x* (=145.20 -> 49.32 ms=, *97.3%* of pure
+     memory-only DRAM ceiling!).
+   - *Raw =PTQ1_0= =mmap= (2.5 KB direct 5-trit =lut4[256] + lut1[256]=, zero =.q2t= sidecar)*:
+     eliminates =floor()= base-3 unpack (fused SwiGLU =98.8 GB/s= = 25.27 ms across 64L),
+     boosting 5.58 GiB raw =mmap= Base 27B to *=12.55 tok/s=* (*+28.7%*).
+2. *Wave B4-B (0-ULP Batch-Invariant 96-TG Fused =F32= K-Parallel =ssm_a + ssm_b= — 24.17x Faster!)*:
+   - Eliminated a hidden =17.888 ms/tok= (=5.3 GB/s=) bottleneck where 48 layers x 2 =F32=
+     =48x5120= GDN projections launched only 3 TGs (leaving 13/16 M2 Pro GPU cores idle!).
+   - Compiled in the strict =fastMathEnabled = NO= library (=Grid: (2*n_h, B, 1)= = 96 TGs,
+     coalesced =float4= stride-128 FMA + fixed 4-SG tree reduction): *17.89 -> 0.74 ms*
+     (*127.5 GB/s*, *24.17x* faster, *-17.15 ms/tok* Base / *-25.7 ms/tok* Looped =T=3=) with
+     literal =memcmp == 0= across =B=1..2048= — accelerating *both* =Audit0ULP= (*10.10 tok/s*)
+     and =FastCommodity=!
+3. *Wave B4-C (0-ULP Register-Resident =simd_shuffle_xor= + Bitmask FWHT)*: *1.53x* faster
+   (=0.389 -> 0.254 ms= across 64x =FWHT(17408)=, 100% 0-ULP bit-exact).
+4. *Wave B4-D (Coalesced =BM=4= =B=2..8= Q2T TG-LUT GEMM & Fused SwiGLU)*:
+   - Replaces 8x cache-line-amplified 1-SG AMX for =B in [2..8]= with 100% coalesced 4-SG =BM=4=
+     TG-LUT (=B=2=: =270.2 -> 106.1 ms= [*2.55x*], =B=4=: =255.5 -> 157.4 ms= [*1.62x*, =25.41 tok/s=],
+     =B=5=: =264.4 -> 215.4 ms= [*1.23x*]) AND matches =B=1= TG-LUT's exact per-row reduction order
+     (*literal =B=1 == B=2..8 memcmp == 0=* -> =lossless_exact=1= on Base Lineage spec & Looped
+     Structured hybrid spec!).
+
+| Wave B4 Workload (Real 27B M2 Pro, 200 GB/s, Isolated Clean Process) | =Q2T-MMAP + B4 TG-LUT= (=phys_footprint= / unified) | =MMAP-RAW + B4 TG-LUT= (=phys_footprint= / unified) | Speedup vs Wave B3 & Parity |
+|----------------------------------------------------------------------+-----------------------------------------------------+-----------------------------------------------------+-----------------------------|
+| Base =T=1= Strict =Audit0ULP= Serial =B=1= (=+0-ULP ssm_ab + FWHT=) | *=10.10 tok/s=* (=99.0 ms/tok=, 20/20 tok == FastB4) | — | *+11.4%* strict =Audit0ULP= win |
+| Base =T=1= =FastCommodity= Serial =B=1= | *=13.93--14.25 tok/s=* (=70.2--71.8 ms/tok=, =316 MiB= / =6.75 GiB=) | *=12.55 tok/s=* (=79.7 ms/tok=, =385 MiB= / *=5.96 GiB=*) | *+47.6%--+51.0%* (=q2t=) / *+28.7%* (=mmap=); 20/20 == =Audit0ULP= |
+| Base =T=1= ADR-0043 Zero-RAM Lineage Spec (=tau=2.58=) | *=17.46 tok/s=* (*1.25x* vs =B=1=, *=lossless_exact=1=*, =316 MiB=) | =10.57 tok/s= (=lossless_exact=1=, =385 MiB=) | *+72.7%* vs B3; *beats BW-norm PrismML =PQ2_0= (16.8 tok/s)!* |
+| Looped =T=3= Structured: Serial =B=1= (96L) | *=8.44 tok/s=* (=118.4 ms/tok=) | *=7.37 tok/s=* (=135.6 ms/tok=, =958 MiB=) | *+53.5%* (=q2t=) / *+30.7%* (=mmap=); *1.50x* BW-norm =mlx-serve= |
+| Looped =T=3= Structured: Lossless Hybrid Spec (=tau=3.80=) | *=9.42 tok/s=* (*1.12x*, *=exact=1=*, 2 skips) | =6.04 tok/s= (=exact=1=, 2 skips) | Literal =B=1 == B=2..8= TG-LUT exact parity |
+| Looped =T=3= Structured: Dynamic Depth (=w=1=, 0-fork, 4 skips) | *=11.38 tok/s=* (*1.35x*, 15 =T=1= / 4 =T=3=) | *=10.22 tok/s=* (*1.39x*, 15 =T=1= / 4 =T=3=) | *+52.8%* (=q2t=) / *+30.0%* (=mmap=); *beats M2 Max 400 GB/s =mlx-serve= (11.21)!* |
+| Looped =T=3= Open Reasoning (0 overlap): Dynamic Depth (=w=1=) | *=9.22 tok/s=* (*1.13x*, 12 =T=1= / 7 =T=3=, 7 skips) | *=9.05 tok/s=* (*1.27x*, 13 =T=1= / 6 =T=3=, 6 skips) | *+41.0%* (=q2t=) / *+40.3%* (=mmap=), =drain=(0,0)= |
+| Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec | =6.84 tok/s= (=0.84x=, 6 skips; 1 tie diff under =FastCommodity=) | =5.56 tok/s= (=0.78x=, 6 skips, =exact=1=) | *+55.5%* vs B3 (=4.40 tok/s=); honest Amdahl bound (=T=1= is 64/96L) |
+| Live HTTP/SSE =kontinuum-serve= Base / Looped (=cap=2048MB=) | Base: startup *=190 MB=* / post =275 MB= (=est=6,759 MB=, =" Paris."=); Looped =looped=/=dynamic=: startup =814 MB=, SSE ="The capital of France is Paris."=, 14/16 acc (=87.5%=), 4 skips | — | =SHUTDOWN_OK (0,0,0)= + both fail-closed =rc=70= negative controls |
+
+** Stage XIV (ADR-0059): Zero-Sidecar Strict =Audit0ULP= =half4= TG-LUT, 4.10--4.44 GiB Live 27B HTTP Envelope & Formal Deadlock Closure
+
+Stage XIV eliminates the =.q2t= sidecar entirely (=-768 MiB=), brings strict
+=Audit0ULP= (=fastMathEnabled = NO=) raw =PTQ1_0= =half4= TG-LUT (=BM=1/4/8=)
+to full real-27B parity, fixes the macOS XNU =MADV_WILLNEED= Metal =NoCopy=
+ledger trap (=csrc/core/layer_slice.c=, =F_RDADVISE=-only on Darwin -> drops
+sliced live =phys_footprint= from =2,392 -> 260--264 MiB=), and closes the warm
+page-cache startup 503 Catch-22 deadlock both in =server/memory-governor.ss=
+and formally in Lean 4 (=LayerSliceContinuationSafety.lean=, 8 theorems) +
+Quint/Apalache (=layer_slice_continuation_yield.qnt=, =invAll= 7 VCs =NoError=,
+7/7 adversarial mutants caught).
+
+| Stage XIV Real 27B Workload (Apple M2 Pro, 200 GB/s, ZERO =.q2t= Sidecar) | Measured Throughput / Latency | True =phys_footprint= / =true_unified= | Parity & Drain |
+|---------------------------------------------------------------------------+-------------------------------+----------------------------------------+----------------|
+| Base =T=1= (64L) Dual-Window Slice =(48, 56)= vs Unsliced (=mmap=) | =0.23 s= cold load | =120 MiB= startup =phys= | *=memcmp = 0=*, =max_diff = 0.00e+00=, =evict = 1,293.7 MiB= |
+| Base =T=1= (64L) Strict =Audit0ULP= (=det=1=, =half4= TG-LUT) =B=1 / B=4 / B=8= | *=9.30 / 14.31 / 16.48 tok/s=* | =120 MiB= startup =phys= | *=memcmp(B=1 vs B=4/8) = 0=*, =top1 = (279,279,279)= |
+| Base =T=1= (64L) =FastCommodity= (=det=0=) =B=1 / B=4 / B=8= | *=11.56 / 14.65 / 16.90 tok/s=* | *+22%* vs prior =9.49 tok/s= | Greedy decode =" Paris."= (=12.35 tok/s=) |
+| Looped =T=3= (96L + =LoopCD=, =ckpt_200=, =Audit0ULP=) =B=1 / B=4 / B=8= | *=6.62 / 9.32 / 10.30 tok/s=* | =365--378 MiB= active (*-631 MiB*, *2.67x* smaller!) | *+21%* vs prior =.q2t= =5.47=; *=memcmp(B=1 vs B=4/8) = 0=*; beats =FastCommodity= at =B=4/8= |
+| Live =kontinuum-serve= Base =T=1= *Strict 4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= | Ready =539 ms=; 3/3 HTTP 200 | *=263--264 MiB=* =phys= / *=4,203--4,204 MiB=* (*=4.10 GiB=*, =soft=) | =rolling=22=, =waves=27=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= | Ready =425 ms=; 3/3 HTTP 200 | *=260--261 MiB=* =phys= / *=4,523--4,524 MiB=* (*=4.42 GiB=*, =soft=) | =rolling=18=, warm-cache idle auto-evict, 100% identical outputs to S1, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Looped =T=3= (=ckpt_200=) *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= | Ready =882 ms=; 3/3 HTTP 200 | *=446 MiB=* =phys= (0 drift!) / *=4,545 MiB=* (*=4.44 GiB=*, =soft=) | =rolling=20=, =zc_loop=161 MiB=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
+
+** Stage XV-1 & XV-2: Zero-Config 4.5--5.0 GB Live HTTP 3.2x--4.1x Speedup, Zero-=.q2t= Raw =PTQ1_0= =Audit0ULP= Full Fusion & Full KDT Convergence
+
+Stage XV-1 eliminated the per-token =soft= GPU drain & double =mincore()= storm, added analytic zero-config =rolling_cold_layers= (=rc*=) with proactive =t=0= cold-tail eviction and overlapped Lookahead =F_RDADVISE= slice prefetch (Lean 4 10/10, Quint Apalache 8 VCs =NoError=, 8/8 mutants). Stage XV-2 unlocked zero-=.q2t= raw =PTQ1_0= =Audit0ULP= Fused SwiGLU & Fused Multi-Proj across =B >= 1=, integrated the 7-kernel hygienic GPU-DSL raw =PTQ1_0= staging (=13= staged 27B kernels), and migrated remaining C batch heuristics into =kont_kernel_dispatch_active_select= (=KONT_KOP_FUSED_MULTI= + 12 certified KDT slots):
+
+| Workload (Real Official 27B on Apple M2 Pro, 200 GB/s, Zero =.q2t=, Zero Manual =rolling=) | Measured Throughput / Latency | True =phys_footprint= / =true_unified= | Regime & Verification |
+|--------------------------------------------------------------------------------------------+-------------------------------+----------------------------------------+-----------------------|
+| Direct C11 Base =T=1= (64L) =Audit0ULP= *FUSED+KDT* (=B=1 / 4 / 8=) | *=12.74--13.43 / 16.34 / 17.90 tok/s=* (=74.5--78.5 / 244.8 / 447.0 ms=) | *=88 MiB=* =phys= | *=+37%--+44.4%=* vs XIV-C =9.30=, beats =FastCommodity= =11.56= at 0-ULP; =fnv64=0xede68b1efd5ced9a= (=eq4=1, eq8=1=) |
+| Direct C11 Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) =Audit0ULP= *FUSED+KDT* (=B=1 / 4 / 8=) | *=8.47--9.25 / 10.89 / 11.42 tok/s=* (=108.1--118.1 / 367.5 / 700.2 ms=) | *=277 MiB=* =phys= | *=+28%--+39.7%=* vs XIV-C =6.62= (=1.65x= BW-norm =mlx-serve= =T=3=); =fnv64=0x9a1666d638bcd9e1= (=eq4=1, eq8=1=) |
+| Live =kontinuum-serve= S1 Base =T=1= *Strict 4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= | TTFT =236 ms=, *=9.67--11.16 tok/s=* (*3.5x--4.1x* vs XIV-C) | *=263--276 MiB=* / *=3,961--3,974 MiB=* (*3.87--3.88 GiB*, sub-4 GB!) | Zero-config auto =rc=25=, =crit_rej=0=, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= S2 Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= *FUSED* =F32= | TTFT =305--324 ms=, *=9.77--12.38 tok/s=* (*3.7x* vs XIV-C) | *=261--268 MiB=* / *=4,442--4,449 MiB=* (*4.34 GiB*, =soft=) | Zero-config auto =rc=19=, =crit_rej=0=, 100% deterministic, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= S3 Real =Looped-Qwen3.8-27B T=3= (=ckpt_200=) *Strict 5.0 GB* =Audit0ULP= *FUSED* | TTFT =402--480 ms=, *=7.76 tok/s=* (*3.2x* vs XIV-C, *+42%* vs =.q2t= =5.45=) | *=445--446 MiB=* / *=4,544--4,545 MiB=* (*4.44 GiB*, =soft=) | Zero-config auto =rc=21=, =crit_rej=0=, 100% deterministic, =staged=13=, =SHUTDOWN_OK (0,0,0)= |
+| *Stage XV-3* Direct C11 Real =Looped-Qwen3.8-27B T=3= Plan VM 3-Stage Slicing =(40,48,56)= | Literal 0-ULP =fnv64=0x9a1666d638bcd9e1= (=exact=1= vs unsliced) | *=274 MiB=* =phys= | Unified Plan VM (=kont_plan_vm_exec_looped_range=), Hot Core =[24..40)= pinned |
+| *Stage XV-3* Direct C11 Real =Looped-Qwen3.8-27B T=3= 4-Lever Dynamic Depth (=w=4 + Skip=) | *=9.18 tok/s=* (=Audit0ULP=) / *=9.44 tok/s=* (=FastCommodity=, *1.69x* BW-norm =mlx-serve T=3=) | *=429 MiB=* =phys= (=Fast=) | Zero =.q2t=, zero MTP, lossless =T=1->T=3= self-spec =exact=1= |
+| *Stage XV-3* Live =kontinuum-serve= S3A Real =Looped T=3= *Strict 4.5 GB (=4608 MiB=)* 3-Stage Slice | Ready =1,219 ms=, =Plan: 3 (406 ops)=, =sliced_waves=35=, =lookahead=103= | *=460 MiB=* / *=4,236 MiB=* (*4.14 GiB*, first-ever < 4.5 GB Looped T=3!) | Zero config, =rc=28= clamped >= =core_end=40=, =crit_rej=0=, =det_eq=True=, =SHUTDOWN_OK (0,0,0)= |
+| *Stage XV-3* Live =kontinuum-serve= S3B/S3C Real =Looped T=3= *Strict 5.0 GB* (=Audit0ULP= / =dynamic=) | Ready =1,011--1,020 ms=, =Plan: 3 (406 ops)=, =sliced_waves=35= / =SelfSpec: dynamic= | *=458--507 MiB=* / *=4,447--4,480 MiB=* (*4.34--4.38 GiB*) | Zero config, =crit_rej=0=, =det_eq=True=, =SHUTDOWN_OK (0,0,0)= |
+
+* Root-Cause Attribution & Remaining Roofline Gap
+
+** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)
+
+1. *Constant-LUT Replay & Idle-Lane Warp Divergence*: Replacing the
+   =constant half4[256]= LUT and =lane < 24= branch with the exact pure
+   float-pipe algebraic telescoping collapse (=floor(3^k * u)=, 8 lanes/block,
+   4 blocks = 112 B coalesced per simdgroup, =ushort= 16-bit load, 0% idle
+   lanes, 0 LUT, 0 TG SRAM) accelerated =PTQ1_0= GEMV by *3.19x--4.05x*
+   (reaching *94.8 GB/s* compressed = *867 GB/s* FP16-equivalent on
+   =248320x5120= =lm_head=).
+2. *Byte-Owning =BK=128= 16 KB Direct-=A_f16= AMX Prefill*: Replacing scalar
+   =BM=4= prefill and 5x byte-reload AMX loaders with 1x-read byte-owning
+   =simdgroup_half8x8 -> float8x8= (=16x64= at =B in [8..31]=, =64x64= at
+   =B >= 32=, and 16.0 KB Direct-=A_f16= =64x64_dirA= at =B % 64 == 0= for 2
+   concurrent threadgroups/core) accelerated 64-layer prefill by *10.89x*.
+3. *Register-Resident =d_k=d_v=128= Gated DeltaNet*: Eliminating the
+   =d_k <= 64= spill cliff via 2-split 256-thread register-resident
+   =kont_msl_ssm_deltanet_chain_d128_0ulp= (=col_s[64]=, fail-closed
+   =maxTotalThreadsPerThreadgroup >= 256=) cut per-token GDN state DRAM traffic
+   by *4x* at =B=1= (=1,152 -> 288 MB/tok=) and *256x* at =P=128=
+   (=73.7 GB -> 288 MB=), while freeing =402 MB= of unused spill RAM.
+4. *0-ULP Non-GEMM Fusions*: Fusing =RMSNorm + FWHT= / =ResidualAdd + RMSNorm + FWHT=
+   (with register-resident SIMD-shuffle butterfly for =h = 1..16=) and
+   disjoint-buffer =gdn_v_perm + FWHT= eliminated *177* dispatches and
+   intermediate DRAM round-trips per token on =T=1= (~260 on =T=3=).
+
+** Honest Remaining Gap vs Bandwidth-Normalized Official Baselines
+
+- *Concurrent Multi-Stream Serving*: At =K=8= concurrent streams on M2 Pro
+  (200 GB/s), Kontinuum achieves *=22.28 tok/s= aggregate in =8.63 GiB= true
+  Darwin =phys_footprint=* (up *1.40x* from Wave 7's =15.92 tok/s= via 16 KB
+  =8x64= HW-transpose =Q2T= AMX + =state_f16= GDN), exceeding
+  bandwidth-normalized =mlx-serve= on 24 GB M4 Pro (=18.35 * 200/273 = 13.4
+  tok/s= in =12.1 GB= RAM) by *1.66x* in ~29% less physical RAM.
+- *Zero-Duplicate Memory Custody*: Streaming =PTQ1_0 -> Q2T= directly from
+  read-only GGUF =mmap= chunks (=<= 32 MB= staging + =madvise(MADV_DONTNEED)=)
+  eliminated the 5.8 GB duplicate raw Metal buffer copy that initially pushed
+  live 27B footprint to ~17 GB, stabilizing steady-state true =phys_footprint=
+  at =8.62--8.67 GiB= (=T=1=) and =9.37--9.70 GiB= (=T=3=), guarded by
+  fail-closed =KONTINUUM_MAX_MEM_MB= admission and 2 GiB auto-budgeting in
+  =kontinuum-serve=.
+- *Prefill*: M2 Pro =58.7--61.0 tok/s= (=P=128=, 64L hybrid GDN+GQA) reaches ~80% of
+  M4 Pro compute-normalized PrismML =llama.cpp= =PQ2_0= (=126 tok/s= on M4 Pro
+  ~75 tok/s compute-normalized on M2 Pro).
+- *Single-Stream =B=1= Decode (CLOSED by Wave B4!)*: Wave B4's dedicated
+  =FastCommodity= TG-LUT (=Q2T= 2.0 KB / raw =PTQ1_0= 2.5 KB) + 0-ULP 96-TG
+  fused =F32= =ssm_a+b= (*-17.15 ms/tok* Base / *-25.7 ms/tok* Looped =T=3=) +
+  0-ULP SIMD-shuffle FWHT + coalesced =BM=4= =B=2..8= TG-LUT lift M2 Pro
+  (200 GB/s) Base =T=1= serial decode to *=13.93--14.25 tok/s=* (=q2t-mmap=,
+  =85%= of bandwidth-normalized PrismML =llama.cpp= =PQ2_0= =16.8 tok/s= with
+  *MTP OFF* and only =316 MiB= =phys_footprint=!) and *=17.46 tok/s=* with
+  zero-RAM lossless ADR-0043 Lineage speculation (*exceeding* bandwidth-normalized
+  PrismML =PQ2_0=!), while raw =mmap= (zero =.q2t= sidecar, =5.58 GiB= weights)
+  hits *=12.55 tok/s=*. On Looped =T=3= (96L), Wave B4 reaches *=8.44 tok/s=*
+  serial (*1.50x* bandwidth-normalized =mlx-serve= =T=3= even without MTP!) and
+  *=11.38 tok/s=* dynamic depth (*exceeding* 400 GB/s M2 Max =mlx-serve=
+  =11.21 tok/s= on half the memory bandwidth!). The remaining ~2.5 tok/s gap
+  to raw theoretical 16.8 tok/s =B=1= serial is strictly non-GEMM 64L dispatch
+  + 48x =d128= GDN + 16x GQA (~10 ms/tok) and the ~145 GB/s empirical M2 Pro
+  single-stream cold DRAM ceiling.
+
+* Formal Guarantees Covering These Kernels & Stress Bounds
+
+- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain), [[file:../dev/proofs/lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (exact =PTQ1_0 <-> Q2T= 34 B/128-wt bijection, IEEE-754 =0x6400= FP16 magic unpack exactness, 16.0 KiB Direct-=A_f16= =8x64=/=64x64= SRAM bounds, Scheme-DAG =Audit0ULP= fail-closed mask, and zero-duplicate streaming upload budget), [[file:../dev/proofs/lean/MmapZeroCopyAndDecoupledSsmPool.lean][MmapZeroCopyAndDecoupledSsmPool.lean]] (Wave B1: 7 theorems covering zero-copy =mmap= offset bounds, 70.6x KV slab decoupling, Split-SoA =Q8_0= SSM 42.75 MiB layout, dynamic high-water prefix residency, race-free =gen++ -> MADV_FREE -> CAS 1->0=, =Audit0ULP= shrunk-SSM custody, and sub-6 GiB 27B 4K unified RAM ceiling), [[file:../dev/proofs/lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (Wave B2: 6 theorems covering 1-ns zero-refold pass switching, lossless =T=1 -> T=3= serial equivalence, cross-block decoupled-SSM speculative rewind preservation, SRFI-226 dynamic depth watermark monotonicity, zero extra weight RAM / optional MTP, and speedup dominance), and [[file:../dev/proofs/lean/Q2tMmapAndPreludeCore0Skip.lean][Q2tMmapAndPreludeCore0Skip.lean]] (Wave B3: 6 theorems covering 4096B-aligned non-overlapping =KQ2T0001= sidecar layout, overflow-safe =|s| < 32= FP16 FMA unpack guard, 2.25 KB 1-SG AMX =Audit0ULP= fail-closed custody, disjoint Prelude+Core0/Core1..T-1/Coda cache slots, bit-exact Prelude+Core0 skip output equivalence, and zero-fork =w=1= compute dominance).
+- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]], [[file:../dev/proofs/quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody.qnt][ptq1_q2t_dag_custody.qnt]], [[file:../dev/proofs/quint/mmap-decoupled-ssm-pool/mmap_decoupled_ssm_pool.qnt][mmap_decoupled_ssm_pool.qnt]] (Wave B1: 2,000 traces x 40 steps, 5/5 mutants caught), [[file:../dev/proofs/quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth.qnt][looped_self_spec_dynamic_depth.qnt]] (Wave B2: 2,000 traces x 40 steps, 5/5 mutants caught), and [[file:../dev/proofs/quint/q2t-mmap-and-prelude-skip/q2t_mmap_and_prelude_skip.qnt][q2t_mmap_and_prelude_skip.qnt]] (Wave B3: 2,000 traces x 40 steps, 5/5 mutants caught, Interface-Mounted =PureCAS.= FunFlow).
+- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]], [[file:../dev/proofs/cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11/harness.c]], [[file:../dev/proofs/cbmc/mmap-decoupled-ssm-c11/harness.c][mmap-decoupled-ssm-c11/harness.c]] (Wave B1: 424/424 properties, 4/4 mutants =rc=10=), [[file:../dev/proofs/cbmc/looped-self-spec-c11/harness.c][looped-self-spec-c11/harness.c]] (Wave B2: 4/4 mutants =rc=10=), and [[file:../dev/proofs/cbmc/q2t-mmap-prelude-skip-c11/harness.c][q2t-mmap-prelude-skip-c11/harness.c]] (Wave B3: Harness #32, 4/4 mutants =rc=10=).
+- *SysML v2*: [[file:../dev/sysml/compiler/structural-context/looped-recurrent-depth-ptq1.sysml][looped-recurrent-depth-ptq1.sysml]] (structural requirements for =Q2T= streaming custody, =mmap= zero-copy weights, decoupled =O(1)= COW Hybrid-SSM pool, Scheme-DAG sovereignty, fail-closed =KONTINUUM_MAX_MEM_MB= admission, Wave B2 zero-extra-RAM self-speculation + dynamic depth, and Wave B3 =KQ2T0001= =q2t-mmap= sidecar + 2.25 KB 1-SG AMX + 0-ULP Prelude+Core0 skip).

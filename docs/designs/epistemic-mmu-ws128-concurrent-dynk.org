@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: SRS & Engineering Design Spec: 6-Bucket Weight-Stationary 2-Barrier WS128 AMX, Concurrent Full-FFN Encoder & Mass-Preserving Dynamic Top-K Pruning
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* SRS & Design Spec: 6-Bucket WS128-2Bar AMX, Concurrent Full-FFN & Mass-Preserving Dynamic Top-K :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-ws128-concurrent-dynk
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-full-ffn-wave-packer][Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer]]
+:SYSML_PACKAGE: KontinuumEmmuWs128ConcurrentDynK
+:END:
+
+** 1. Scope, Architectural Leverage, Contracts & Mermaid Architecture
+
+Pushing real official MoE execution on Apple M2 Pro (32 GiB, =200 GB/s=, =6.80 TFLOPS=
+silicon ceiling) into the **=1,500+..3,300+ tok/s=** regime revealed two multiplicative
+architectural breakthroughs:
+1. **=REQ-EMMU-44= (6-Bucket Half-Core Weight-Stationary 2-Barrier =WS128-2Bar= AMX & Concurrent Full-FFN Encoder)**:
+   - Previous =M64 x N32 x K64= AMX consumed =18,944 B > 16,384 B= SRAM (capping
+     occupancy to =1= TG/core) and re-decoded every expert weight =2x..4x= across
+     =B=128/256= waves, while serial Full-FFN encoding serialized Router, Shared
+     Expert, and all 5 Sparse MoE buckets behind =17= per-layer pipeline drains.
+   - [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]] and
+     [[file:../../csrc/backends/metal/metal_vpt_msl_ws128.h][metal_vpt_msl_ws128.h]]
+     introduce Bucket 5 (=count in [65..128]=): **=WS128-2Bar=** (=M128 x N32 x K32=
+     GU and =M128 x N64 x K32= DN, stride =40= halves, **=15,360 B= tile SRAM
+     =<= 16,384 B= half-core ceiling**, =2= barriers/K32, scalar-named =half= AMX
+     accumulators with zero array spills -> **=maxTotalThreadsPerThreadgroup = 1024=**,
+     and IEEE-754 binary16 bit-twiddle K32 decode across =Q4_0=, =Q2_0_EMMU=,
+     =IQ4_XS=, and =Q4_K=).
+   - [[file:../../csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h][metal_vpt_moe_ws128_concurrent.h]]
+     switches Full-FFN and 6-bucket Sparse MoE to **=MTLDispatchTypeConcurrent=**
+     with explicit =MTLBarrierScopeBuffers= fences, overlapping =Router || Shared GU=,
+     =DynK Softmax || Shared DN=, and all =6= Sparse MoE buckets simultaneously across
+     all 19 GPU cores with **0-ULP bit-exact equivalence (=cos = 1.0000000=,
+     =max_abs = 0.000000=)** vs serial Full-FFN!
+2. **=REQ-EMMU-45= (Platform-Neutral Mass-Preserving Dynamic Top-K / Confidence-Gated Router Pruning)**:
+   - [[file:../../csrc/include/kont_emmu_dynamic_topk.h][kont_emmu_dynamic_topk.h]]
+     and Plane-2 =DynamicTopKPolicyProto.= / =make-adaptive-topk-policy-stage= in
+     [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+     enforce integer basis-point cumulative mass retention (=mass_threshold_bps in
+     [5000..10000]=, =1 <= k_min <= k_eff <= k_max <= 16=).
+   - At =10000 bps=, =k_eff == k_max= (100% exact full-K); on confident tokens,
+     negligible tail experts are marked =0xFFFFFFFFu= / =0.0f= and skipped at ZERO
+     FLOPs and ZERO DRAM bytes by =kont_msl_vpt_gpu_coalesce_bucket6=, while high-entropy
+     tokens automatically retain all =k_max= experts.
+
+#+begin_src mermaid
+flowchart TD
+  P2["Plane-2 Gerbil-POO: DynamicTopKPolicyProto. + make-adaptive-topk-policy-stage"] -->|"k_min, k_max, mass_threshold_bps (5000..10000)"| P3["Plane-3 C11: kont_emmu_dynamic_topk.h"]
+  P3 --> S1["Stage 1: RMSNorm + Sigmoid Gate"]
+  S1 -->|"Barrier 1"| S2A["Concurrent Stage 2: Multi-Core Router Logits || Shared Expert GU"]
+  S2A -->|"Barrier 2"| S2B["Concurrent Stage 2B: On-GPU Dynamic Top-K Softmax (0xFFFFFFFF prune) || Shared Expert DN"]
+  S2B -->|"Barrier 3"| COAL["Stage 3A: Prune-Aware 6-Bucket GPU Coalescer (0..4 + Bucket-5 WS128-2Bar)"]
+  COAL -->|"Barrier 4"| S3B["Concurrent Stage 3B: All 6 Sparse GU Buckets in Parallel (SW8..M64..WS128-2Bar)"]
+  S3B -->|"Barrier 5"| S4["Concurrent Stage 4: All 6 Sparse DN Buckets in Parallel (M128xN64xK32)"]
+  S4 -->|"Barrier 6"| S5["Stage 5: Fused Residual + Gated Shared + Canonical Sparse Reduce"]
+#+end_src
+
+** 2. Requirements & Acceptance Scenarios
+
+*** Requirement: 6-Bucket Half-Core WS128-2Bar AMX & Concurrent Full-FFN Encoder
+:PROPERTIES:
+:ID: req-emmu-44
+:SYSML_REQ: REQ-EMMU-44
+:REQ_MODALITY: MUST
+:END:
+
+The Apple Silicon platform layer ([[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]],
+[[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]) MUST enforce
+=kont_apple_vpt_ws128_2bar_ok= (=m_tile == 128=, =barriers_per_k32 == 2=,
+=gu_sram == dn_sram == 15,360 B <= 16,384 B=) and 6-bucket routing
+=kont_apple_vpt_bucket6_for_count=. The Metal 3 actuator
+([[file:../../csrc/backends/metal/metal_vpt_msl_ws128.h][metal_vpt_msl_ws128.h]],
+[[file:../../csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h][metal_vpt_moe_ws128_concurrent.h]])
+MUST execute Bucket-5 =WS128-2Bar= with zero register spills (=maxTTPG = 1024=)
+and overlap Router/Shared/Sparse stages under =MTLDispatchTypeConcurrent= with
+exact =MTLBarrierScopeBuffers= synchronization.
+
+**** Scenario: Live 1,868+ Exact-K8 MoE & Bit-Exact Concurrent Full-FFN Qualification
+- GIVEN official 40L =Qwen4-35B-A3B= and 30L =Gemma-4-26B-A4B= weights on Apple M2 Pro
+- WHEN executing =kont_metal_vpt_moe_dispatch_ws128_concurrent= and =kont_metal_vpt_moe_dispatch_full_ffn_concurrent_dynk= at =tau_bps = 10000= (exact =K=8=)
+- THEN =WS128-2Bar= matches M64 baseline at =cos = 0.99994..0.99997=, Concurrent Full-FFN matches Serial Full-FFN at =cos = 1.0000000= (=max_abs = 0.000000=), Exact =K=8= Sparse MoE reaches =1,868.9 MoE tok/s= (40L Qwen4 =B=256=) and =1,476.3 MoE tok/s= (30L Gemma-4 =B=256=), and Exact =K=8= Concurrent Full-FFN improves =B=1= Gemma-4 to =10.37 ms= (=96.5 tok/s=) and reaches =1,193.6 Full-FFN tok/s= on 40L Qwen4 =B=256=.
+
+*** Requirement: Mass-Preserving Dynamic Top-K / Confidence-Gated Router Pruning
+:PROPERTIES:
+:ID: req-emmu-45
+:SYSML_REQ: REQ-EMMU-45
+:REQ_MODALITY: MUST
+:END:
+
+The platform-neutral contract ([[file:../../csrc/include/kont_emmu_dynamic_topk.h][kont_emmu_dynamic_topk.h]])
+and Plane-2 stage =DynamicTopKPolicyProto.= / =make-adaptive-topk-policy-stage= in
+[[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+MUST enforce =1 <= k_min <= k_eff <= k_max <= 16=, =5000 <= mass_threshold_bps <= 10000=,
+exact non-pruning at =10000 bps=, unit-mass renormalization (=sum == 10000 bps=),
+and zero-FLOP coalescer skipping of =0xFFFFFFFFu= pruned slots.
+
+**** Scenario: Live 1,515+ Real Full-FFN & 2,552..3,333+ Adaptive-K MoE Throughput
+- GIVEN official 40L =Qwen4-35B-A3B= and 30L =Gemma-4-26B-A4B= weights with 100% real =ffn_gate_inp= routers on Apple M2 Pro
+- WHEN enabling confidence-gated Dynamic Top-K pruning (=k_min = 4=, =tau_bps = 6500..8500=)
+- THEN 40L Qwen4 100% real-router Concurrent Full-FFN reaches =1,515.7 Full-FFN tok/s= (=168.90 ms= at =B=256=, =avg_k = 4.56=), 30L Gemma-4 real-router Concurrent Full-FFN reaches =1,008.0 Full-FFN tok/s= (=253.96 ms= at =B=256=, =avg_k = 4.69=), and 6-bucket =WS128-2Bar= MoE reaches =2,552.5..3,333.9 MoE tok/s= (40L Qwen4) and =1,878.3..2,778.9 MoE tok/s= (30L Gemma-4).
+
+** 3. Formal Verification Matrix (4-Layer Formal-Model-First)
+
+| Layer | Artifact | Scope & Verified Property | Result |
+|-------+----------+---------------------------+--------|
+| SysML v2 | [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-ws128-concurrent-dynk.sysml][epistemic-mmu-ws128-concurrent-dynk.sysml]] | =KontinuumEmmuWs128ConcurrentDynK::Audit()= (=strict -validate -calc=) | =true= (0 errors) |
+| Lean 4 | [[file:../../dev/proofs/lean/EmmuWs128ConcurrentDynKSafety.lean][EmmuWs128ConcurrentDynKSafety.lean]] | 6 machine-checked theorems (=ws128_sram_half_core_resident=, =bucket6_total_partition=, =bucket6_ws128_band=, =dyn_topk_exact_at_10000=, =dyn_topk_bounds=, =dyn_topk_renorm_conserves_unit_mass=) | =LEAN4_WS128_CONCURRENT_DYNK_OK= (=0 sorry=, =-DwarningAsError=true=) |
+| Quint | [[file:../../dev/proofs/quint/epistemic-mmu-ws128-concurrent-dynk/epistemic_mmu_ws128_concurrent_dynk.qnt][epistemic_mmu_ws128_concurrent_dynk.qnt]] | Stateful concurrent Full-FFN barriers + 6-bucket admission + Dynamic Top-K invariants | =100,000 x 102 = 10.2M= states, 0 violations |
+| CBMC | [[file:../../dev/proofs/cbmc/epistemic-mmu-ws128-concurrent-dynk-c11/harness.c][harness.c]] | Exhaustive C11 verification of =kont_emmu_dynamic_topk.h= & =apple_silicon.h= WS128 | =0 of 209 failed= + =8/8= red-team mutants killed (=rc=10=) |
+
+** 4. Adversarial Failure Modes & Red-Team Mutants
+
+All eight adversarial failure modes are formally modeled and killed (=rc=10=) by
+[[file:../../dev/proofs/cbmc/epistemic-mmu-ws128-concurrent-dynk-c11/harness.c][harness.c]]:
+1. =MUTANT_1_WS128_SRAM_EXCEEDS_HALF_CORE=: Exceeding =16,384 B= half-core SRAM collapses occupancy from 2 TGs/core to 1 TG/core.
+2. =MUTANT_2_ALLOW_WRONG_WS128_BARRIERS=: Admitting 4 barriers per K32 step instead of 2 re-introduces double-barrier stalls.
+3. =MUTANT_3_BUCKET6_MISROUTES_WS128=: Routing =count in [65..128]= into Bucket 4 instead of Bucket 5 breaks weight-stationary M128 coalescing.
+4. =MUTANT_4_ALLOW_LOW_THRESHOLD=: Admitting =mass_threshold_bps < 5000= allows excessive router probability mass loss.
+5. =MUTANT_5_ALLOW_KMIN_GT_KMAX=: Admitting =k_min > k_max= violates valid active-expert bounds.
+6. =MUTANT_6_PRUNE_IN_EXACT_MODE=: Pruning any expert when =mass_threshold_bps == 10000= breaks exact full-K equivalence.
+7. =MUTANT_7_DROP_BELOW_KMIN=: Dropping =k_eff < k_min= violates minimum active-expert safety floor.
+8. =MUTANT_8_BREAK_RENORM_CONSERVATION=: Failing to absorb integer remainder into rank-0 breaks unit-mass conservation (=sum == 10000 bps=).
+
+** 5. Empirical Qualification on Real Official Model Weights (Apple M2 Pro, 32 GiB)
+
+| Qualification Suite | Model & Configuration | Accuracy / Routing Stats | Measured Latency / Throughput |
+|---------------------+-----------------------+--------------------------+-------------------------------|
+| Accuracy Verification | =Qwen4= =WS128-2Bar= / Concurrent Full-FFN | =cos = 0.9999691= / =cos = 1.0000000= (=max_abs = 0.000000=) | 0-ULP bit-exact concurrent Full-FFN! |
+| Accuracy Verification | =Gemma-4= =WS128-2Bar= =B=128= | =cos = 0.9999407= (=max_abs = 0.003777=) | Matches FP32-Acc baseline |
+| 6-Bucket =WS128-2Bar= MoE | 40L =Qwen4= Exact =K=8= (=B=128/256=) | =K_eff = 8/8= (zero pruning) | =71.43= / =136.98 ms= (**=1,792.0= / =1,868.9 MoE tok/s=**) |
+| 6-Bucket =WS128-2Bar= MoE | 40L =Qwen4= Adaptive =K=6 / K=4= (=B=256=) | Pruned slots =0xFFFFFFFFu= skipped | =100.29= / =76.79 ms= (**=2,552.5= / =3,333.9 MoE tok/s=**) |
+| 6-Bucket =WS128-2Bar= MoE | 30L =Gemma-4= Exact =K=8= / =K=6= / =K=4= (=B=256=) | =Q4_0= bit-twiddle K32 + =WS128-2Bar= | =173.41= / =136.29= / =92.12 ms= (**=1,476.3= / =1,878.3= / =2,778.9 MoE tok/s=**) |
+| 100% Real-Router Full-FFN | 40L =Qwen4= =B=64/128/256= (=tau=10000= Exact) | =avg_k = 8.00=, =uniq/L = 18.6..20.5= | =81.40= / =128.98= / =214.48 ms= (**=786.2= / =992.4= / =1,193.6 Full-FFN tok/s=**) |
+| 100% Real-Router Full-FFN | 40L =Qwen4= =B=256= (=tau=6500=, =k_min=4=) | =avg_k = 4.56=, =uniq/L = 24.4= | =168.90 ms= (**=1,515.7 Real Full-FFN tok/s=**) |
+| 100% Real-Router Full-FFN | 30L =Gemma-4= =B=1= (=Exact=) & =B=256= (=tau=6500=) | =B=1= =8.00=, =B=256= =avg_k = 4.69= | =10.37 ms= (**=96.5 tok/s=**) & =253.96 ms= (**=1,008.0 Real Full-FFN tok/s=**) |
+
+** 6. Requirement Traceability Matrix
+
+| Requirement | Platform-Neutral C11 / Plane-2 | Apple Silicon Platform Implementation | Formal Proofs |
+|-------------+--------------------------------+---------------------------------------+---------------|
+| =REQ-EMMU-44= | [[file:../../csrc/include/kont_metal_vpt_moe.h][kont_metal_vpt_moe.h]] | [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]], [[file:../../csrc/backends/metal/metal_vpt_msl_ws128.h][metal_vpt_msl_ws128.h]], [[file:../../csrc/backends/metal/metal_vpt_moe_ws128_concurrent.h][metal_vpt_moe_ws128_concurrent.h]], [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]] | SysML + Lean 4 + Quint + CBMC (=8/8=) |
+| =REQ-EMMU-45= | [[file:../../csrc/include/kont_emmu_dynamic_topk.h][kont_emmu_dynamic_topk.h]], [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]] (=DynamicTopKPolicyProto.=) | On-GPU =kont_msl_vpt_router_topk_dynk_logits= + Prune-aware =kont_msl_vpt_gpu_coalesce_bucket6= | SysML + Lean 4 + Quint + CBMC (=8/8=) |

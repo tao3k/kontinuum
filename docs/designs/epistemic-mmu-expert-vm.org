@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: EMMU 32 GiB Zero-Copy mmap Expert VM Governor & Adaptive POO Residency Policy
+#+DATE: 2026-12-06
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: EMMU Zero-Copy mmap Expert VM Governor & Adaptive Residency :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-mmu-expert-vm
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: draft
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-mmu-escape-and-agent-protocol][EMMU Escape-Velocity & Agent Protocol]]
+:SYSML_PACKAGE: KontinuumEmmuExpertVm
+:END:
+
+** 1. Scope, Module Boundaries & Interface Contracts
+
+Serving =Qwen4-35B-A3B= (=29.84 GiB= on disk, 256 routed experts) and
+=Gemma-4-26B-A4B= (=13.45 GiB= on disk, 128 routed experts) on a 32 GiB
+Unified-Memory workstation fails under naive full-model loading because cold
+experts exceed OS/GPU wired memory limits and trigger swap thrashing. This
+specification delivers:
+
+1. *Demand-Paged Zero-Copy =mmap= Expert VM Governor (=REQ-EMMU-17=)*:
+   [[file:../../csrc/include/kont_emmu_expert_vm.h::kont_emmu_expert_vm_t][kont_emmu_expert_vm.h]]
+   and [[file:../../csrc/core/emmu_expert_vm.c::kont_emmu_vm_prefetch_by_sketch][emmu_expert_vm.c]]
+   attach multi-shard GGUF files zero-copy via =mmap(PROT_READ, MAP_SHARED)= +
+   =MADV_RANDOM= (eliminating blind OS read-ahead), wire EMMU Plane-B
+   =moe_routing_sketch= (=uint64_t=) directly to asynchronous =F_RDADVISE= +
+   =MADV_WILLNEED= lookahead prefetch, protect pinned shared backbone slabs,
+   and enforce hard RSS ceilings via Clock-Pro + tri-domain QSBR strictly
+   inward OS-page-aligned =MADV_DONTNEED= reclamation.
+2. *Hardware-Adaptive Gerbil-POO Residency Policy (=REQ-EMMU-18=)*:
+   [[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss::EmmuMemoryResidencyPolicy.][epistemic-mmu-expert-vm.ss]]
+   dynamically queries host physical RAM (=sysctl hw.memsize=) and hardware VM
+   page size (=sysconf(_SC_PAGESIZE)=) with zero hardcoded constants, deriving
+   exact pinned backbone and hot Zipf expert working-set budgets from
+   =ModelProfile.= POO slots so both =Qwen4-35B-A3B= and =Gemma-4-26B-A4B= fit
+   and co-reside inside 32 GiB Unified Memory.
+
+| Module | Role | Line Budget |
+|--------+------+-------------|
+| [[file:../../csrc/include/kont_emmu_expert_vm.h][csrc/include/kont_emmu_expert_vm.h]] | Single-source C11 Expert VM ABI, inward alignment & CBMC predicates | =< 210L= |
+| [[file:../../csrc/core/emmu_expert_vm.c][csrc/core/emmu_expert_vm.c]] | Multi-shard zero-copy mmap, =F_RDADVISE= sketch prefetch & QSBR reclaim | =< 330L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss][server/actor-protocol/epistemic-mmu-expert-vm.ss]] | Gerbil-POO =EmmuMemoryResidencyPolicy.= & Actor-Fanout Expert VM wrappers | =< 220L= |
+
+** 2. Formal Requirements & Executable SysML v2 Contracts
+
+*** Requirement: Demand-Paged Zero-Copy mmap Expert VM Governor
+:PROPERTIES:
+:ID: kont-design-emmu-req-17
+:SYSML_REQ: REQ-EMMU-17
+:REQ_MODALITY: MUST
+:END:
+
+The Expert VM Governor MUST maintain =resident_expert_bytes <=
+max_expert_budget_bytes= across all admissions, MUST NEVER evict pinned shared
+backbone slabs (=is_pinned_backbone == 1=), MUST NEVER issue =MADV_DONTNEED=
+until both CPU and GPU QSBR epochs strictly exceed =retire_epoch=, and MUST
+compute strictly inward OS-page-aligned eviction bounds (=[lo, hi) subseteq
+[start, end)=) so adjacent experts are never false-evicted.
+
+**** Scenario: 43.28 GiB Dual-Model Zero-Copy mmap Co-Residency Inside 32 GiB M2 Pro
+- WHEN [[file:../../csrc/core/emmu_expert_vm.c::kont_emmu_vm_attach_shard][kont_emmu_vm_attach_shard]]
+  simultaneously maps =Qwen4-35B-A3B= (2 shards, =29.84 GiB=) and
+  =Gemma-4-26B-A4B= (=13.45 GiB=) = =43.28 GiB= total on a 32.00 GiB M2 Pro
+  (=16,384 B= OS pages)
+- THEN mapping completes in =1.54 ms= with process =phys_footprint= rising only
+  =1.42 MiB -> 1.47 MiB= (=+0.05 MiB=), Plane-B =moe_routing_sketch=
+  =F_RDADVISE= cuts 16-expert fault latency from =15.42 ms= to =0.04 ms=
+  (=376.10x=), active expert RSS obeys the strict =128.0 MiB= budget
+  (=127.0 MiB=, =74= evictions, =active_phys_footprint = 3.33 MiB=), and pinned
+  backbones remain =32.00 MiB -> 32.00 MiB= untouched.
+
+*** Requirement: Hardware-Adaptive Gerbil-POO Unified-Memory Residency Policy
+:PROPERTIES:
+:ID: kont-design-emmu-req-18
+:SYSML_REQ: REQ-EMMU-18
+:REQ_MODALITY: MUST
+:END:
+
+[[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss::EmmuMemoryResidencyPolicy.][EmmuMemoryResidencyPolicy.]]
+MUST query host RAM and OS page size dynamically at runtime (zero hardcoded RAM
+or core-count constants) and derive safe pinned-backbone + hot Zipf expert
+budgets from orthogonal =ModelProfile.= POO slots, supporting 2-line POO child
+overrides without C11 edits.
+
+**** Scenario: Co-Residency Plan Fits Qwen4-35B + Gemma-4-26B Within 32 GiB Safe Envelope
+- WHEN [[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss::emmu-plan-host-residency][emmu-plan-host-residency]]
+  evaluates =Qwen4MoeModelProfile.= and =Gemma4Moe26BModelProfile.= on a 32 GiB
+  host (reserving 25% OS headroom)
+- THEN both models satisfy =fits-in-host-ram? = #t=, their combined RSS fits
+  within the safe host budget, and a 2-line POO child override dynamically
+  scales =hot-experts-per-layer=.
+
+** 3. Failure Modes & Adversarial Mutants
+
+| Failure Mode | Adversarial Mutant | SysML / CBMC Gate | Fail-Closed Behavior |
+|--------------+--------------------+-------------------+----------------------|
+| Outward low-bound evicts prior neighbor | =MUTANT_VM_OUTWARD_EVICT_LO= | =REQ-EMMU-17= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Outward high-bound evicts next neighbor | =MUTANT_VM_OUTWARD_EVICT_HI= | =REQ-EMMU-17= | Killed by Lean 4 & CBMC (=rc=10=) |
+| Pinned shared backbone evicted | =MUTANT_VM_EVICT_PINNED= | =REQ-EMMU-17= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Evict before CPU QSBR epoch clears | =MUTANT_VM_CPU_RACE= | =REQ-EMMU-17= | Killed by Lean 4, Quint & CBMC (=rc=10=) |
+| Evict before GPU fence epoch clears | =MUTANT_VM_GPU_RACE= | =REQ-EMMU-17= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Unaligned eviction range admitted | =MUTANT_VM_UNALIGNED_EVICT= | =REQ-EMMU-17= | Killed by SysML, Lean 4 & CBMC (=rc=10=) |
+| Expert admission exceeds RSS budget | =MUTANT_VM_OVER_BUDGET= | =REQ-EMMU-17= | Killed by SysML, Lean 4, Quint & CBMC (=rc=10=) |
+| Evicted bytes underflow resident total | =MUTANT_VM_UNDERFLOW_EVICT= | =REQ-EMMU-17= | Killed by Lean 4 & CBMC (=rc=10=) |
+
+** 4. Verification & Live 43.28 GiB Apple M2 Pro Results
+
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-mmu-expert-vm.sysml::package KontinuumEmmuExpertVm][epistemic-mmu-expert-vm.sysml]] (=REQ-EMMU-17..18=, 4 positive + 5 rejected mutants, =Audit() = true=)
+- *Lean 4.36.0*: [[file:../../dev/proofs/lean/EmmuExpertVmSafety.lean::theorem inward_evict_range_contained][EmmuExpertVmSafety.lean]] (5 unbounded theorems proving pinned backbone immutability, strict inward page containment & divisibility, hard RSS ceiling conservation, and 32 GiB co-residency; 0 =sorry=, 0 custom axioms)
+- *Quint 0.33.0*: [[file:../../dev/proofs/quint/epistemic-mmu-expert-vm/epistemic_mmu_expert_vm.qnt::module epistemic_mmu_expert_vm][epistemic_mmu_expert_vm.qnt]] (100,000 traces x 101 steps = 10.1M transitions =invExpertVmAll= zero violations)
+- *CBMC 6.11.0 (=--z3=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-expert-vm-c11/harness.c][epistemic-mmu-expert-vm-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_expert_vm.h::kont_emmu_vm_evict_admitted][kont_emmu_expert_vm.h]] (=8/8= mutants killed =rc=10=)
+- *Live 43.28 GiB Apple M2 Pro Results (32.00 GiB RAM, 16 KiB OS pages)*:
+  - Zero-copy attach of =Qwen4-35B-A3B= (2 shards, 29.84 GiB) + =Gemma-4-26B-A4B= (13.45 GiB) = =43.28 GiB= in =1.54 ms=, =phys_footprint= =1.42 -> 1.47 MiB= (=+0.05 MiB=).
+  - Plane-B =moe_routing_sketch= =F_RDADVISE= prefetch: =15.42 ms= cold vs =0.04 ms= hot fault (=376.10x=); strict =128 MiB= budget obeyed (=127.0 MiB=, =74= evictions, =active_phys_footprint = 3.33 MiB=); pinned backbones 100% untouched (=32.00 MiB -> 32.00 MiB=).
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.

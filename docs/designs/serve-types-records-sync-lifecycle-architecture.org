@@ -1,0 +1,35 @@
+#+TITLE: Modular Scheduler-Plane Serve-Types-Records Architecture (Native :std/sync/* Convergence)
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:2 num:t
+
+- Namespace: :tao3k/kontinuum/server/scheduler-plane/serve-types-records
+- Feature: Modular scheduler-plane serving records, multi-waiter atomic egress mailbox, bounded FIFO server ingress lifecycle with fail-closed shutdown gate, exact-once CAS request resource reclamation, and coalescing bounded fact-invalidation dependency binding converged directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard.
+
+* Problem Statement & Red-Team Findings
+
+Prior to modularization, ~server/scheduler-plane/serve-types-records.ss~ (677 lines) combined four unrelated concerns with 10 raw ~mutex-lock!~ / ~mutex-unlock!~ pairs and custom ~runtime/concurrency/atomic~ wrappers (~make-fx-counter~, ~fx-counter-*~, ~new-eq-concurrent-table~). Formal Red-Team auditing identified five structural defects:
+
+1. *Multi-Waiter Lost Wakeup & Unwind-Leaked Sleeper Flag*: ~%ev-stream~ tracked sleepers via a binary ~0/1~ ~sleep-b~ flag cleared outside the mutex. When waiter A woke and cleared ~sleep-b := 0~ while waiter B was sleeping, producers observed ~sleep-b == 0~ and skipped broadcast, causing lost wakeups; exception unwinding left ~sleep-b~ stuck at ~1~.
+2. *Post-Close Egress Event Injection*: ~req-push-event!~ mutated ~r.ev-closed?~ unsynchronized before enqueueing and never checked ~st.closed-b~, permitting stray tokens or duplicate terminal ~'done~ events after stream closure.
+3. *Non-Idempotent Double-Free in Resource Reclamation*: ~reclaim-req-resources!~ lacked an atomic ownership fence, allowing concurrent cancellation and scheduler teardown actors to double-free ~emmu-seq~, ~unified-checkpoint~, or ~emmu-bitset~ handles.
+4. *Silent Fact-Invalidation Overwrite Loss*: ~bind-req-fact-dep!~ overwrote ~r.fact-inv-payload~ wholesale under raw ~mutex-lock!~, silently dropping earlier unconsumed invalidation bans when multiple watched facts invalidated before the scheduler polled ~req-consume-fact-invalidation!~.
+5. *Unbounded Global Ingress Registry Leak & Post-Shutdown Enqueue*: ~%server-ingress-ct~ retained closed ~server-state~ instances indefinitely without eviction or detach, and ~enqueue-request!~ still accepted requests after ~request-server-shutdown!~.
+
+* Modular Decomposition
+
+All responsibilities are split into four focused, single-responsibility modules under ~server/scheduler-plane/~ plus a compact backwards-compatible facade (each strictly under 350 lines):
+
+| Module | Responsibility | Concurrency Primitive |
+|--------+----------------+-----------------------|
+| ~serve-record-defs.ss~ | ABI-preserving typed ~defstruct~ definitions (~pinned-session~, ~fanout-group~, ~gen-req~, ~server-state~) & pure utilities | Pure / zero locks |
+| ~serve-egress-mailbox.ss~ | Lock-free ~LFQueue~ egress mailbox, atomic waiter-count broadcast, exact-once CAS terminal close, post-close rejection, per-request exact-once reclaim CAS | ~:std/sync/atomic~, ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~, ~%cv-wait-relock!~, ~%cv-broadcast!~) |
+| ~serve-ingress-lifecycle.ss~ | Bounded FIFO server ingress registry (default limit 64 + explicit detach), fail-closed shutdown admission gate, wait-free ingress telemetry | ~:std/sync/atomic~, ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~, ~%cv-signal!~, ~%cv-broadcast!~) |
+| ~serve-req-lifecycle.ss~ | Exact-once CAS ~reclaim-req-resources!~, transactional SSE buffer helpers, unwind-safe coalescing bounded fact invalidation (default ban limit 64) | ~:std/sync/atomic~, ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~) |
+| ~serve-types-records.ss~ | Backwards-compatible facade, eager POO slot materialization (~SchedulerServeRecordsProtocol.~), tracked CLOS-MOP engine (~ServeRecordsEngine.~), telemetry collector, and ~Std.Pipelines~ (~ServeRecordsPipeline.~) | Wait-free telemetry + facade delegation |
+
+* Verification Mapping
+
+- *Gate 1 (Lean 4)*: ~dev/proofs/lean/ServeTypesRecordsSyncAndLifecycleSafety.lean~ proves all 5 Red-Team counterexamples plus ~ServeRecordsInv~ preservation across arbitrary interleaved traces and focused operational theorems (~waiterWake_neverLostWhileAnyWaiterRemains~, ~postClosePush_neverMutatesQueue~, ~duplicateReclaim_isExactNoop~, ~coalescedFactInvalidation_preservesPriorBansUpToCap~, ~shutdownGate_blocksLateEnqueueAndRegistryBounded~).
+- *Gate 2 (Quint)*: ~dev/proofs/quint/serve_types_records_sync_lifecycle_spec.qnt~ verifies 6 deterministic runs and 100,000-step randomized state-machine simulation with zero invariant violations.
+- *Gate 3 (SysML v2)*: ~dev/sysml/compiler/structural-context/serve-types-records-sync-lifecycle.sysml~ formalizes ~REQ-STRS-1..6~ under ~VerifyServeTypesRecordsSyncLifecycle~.
+- *Gate 4 (Runtime & Actor-Fanout)*: Native ~gxc -O~ zero-warning build, zero-GPU sub-second ~Std.Testing~ PBT/complexity/microbenchmark suite (~t/yanxu/Server/serve-types-records-sync-lifecycle-pbt-test.ss~), and ~GAMBOPT=p4~ multi-actor stress via ~:std/sync/nursery~.

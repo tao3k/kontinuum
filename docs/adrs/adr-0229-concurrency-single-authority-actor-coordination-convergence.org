@@ -1,0 +1,110 @@
+#+TITLE: ADR-0229: Single-Authority Runtime Concurrency Actor-Coordination Plane & Zero-Raw-Mutex Convergence
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-25, REQ-CONCURRENCY-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (concurrency +actor-coordination)
+:LEAN_PROOF: dev/proofs/lean/ConcurrencyActorCoordinationSafety.lean
+:QUINT_SPEC: dev/proofs/quint/concurrency_actor_coordination_spec.qnt
+:END:
+
+* Context
+
+`runtime/concurrency/` (`Concurrency`) is the foundational Gerbil actor and
+`:std/sync` coordination layer powering micro-streaming, Chase-Lev work-stealing
+actor overlap pools, streaming first-winner race arbitration, CALM quorum
+collectors, conserved four-dimensional credit ledgers, single-owner disconnect
+takeover, partitioned remote fact-retraction topic directories, prefix/expert
+affinity directories, and parked continuation watch registries across
+`runtime/emmu-kv/`, `runtime/wave-pipeline/`, `server/compute-plane/`,
+`server/scheduler-plane/`, `server/continuation-plane/`, and
+`server/actor-protocol/`.
+
+Prior to this convergence, `runtime/concurrency/` was mounted in `init.ss` with
+an empty `features` slot, carried 88 raw unguarded `mutex-lock!` calls across 8
+files (the largest remaining raw-mutex concentration in `runtime/`), and
+harbored six concrete concurrency and lifecycle defects:
+1. Unborrowed default work-stealing pool teardown UAF and partial-wake wave
+   overlap in `micro-stream.ss` (plus unguarded raw condvar wait leaving
+   `sleeping?` stuck on unwind and partial-spawn actor leaks in pool startup).
+2. Two-phase race payload tearing in `race-coordinator.ss`: `stream-race-propose!`
+   exposed `winner-box` via CAS before storing `payload-box` under `mu`,
+   permitting `stream-race-await-winner!` to observe `'won` with an uninitialized
+   `#f` payload, while negative `shard-idx` was not rejected and dead waiter
+   threads aborted `race-cancel-with-epoch!` fanout mid-loop.
+3. Uncompensated late QSBR epoch-pin reattach in `credit-stock.ss`
+   (`credit-lease-rehydrate!` reattaching outside `sl.mu` after a concurrent
+   release or re-hibernation) and `flight-register!` overwrite leaving ghost
+   records in the prior home node's disconnect bucket.
+4. Split-lock membership drift in `topic-directory.ss` between `subscribe!`,
+   `unsubscribe!`, and `remove-node!`, non-atomic mutable boxes on wait-free
+   snapshot paths (`opaque-snap`, `nodes-snap`), plus unbounded `keys-by-node`
+   index leaks on `affinity-delete!`/node-move and unchecked epoch regression in
+   `affinity-advance-epoch!`.
+5. Unguarded nested raw mutexes across `continuation-watch-index.ss` and
+   `continuation-registry.ss` plus dead mutex-fallback clones in `atomic.ss`
+   and `nursery.ss`.
+6. Missing Yuanxu DI Feature contract and tracked CLOS-MOP regime coordination
+   for `Runtime.concurrency`.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-CONCURRENCY-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-25`
+   (`SingleAuthorityConcurrencyCoordinationSafe`, positive witness
+   `p25SingleAuthorityConcurrencyCoordination`, and adversarial negative
+   witnesses `n51..n53`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all six adversarial Red-Team counterexamples and twenty-four
+   constructive Blue-Team safety theorems in
+   `dev/proofs/lean/ConcurrencyActorCoordinationSafety.lean` (30/30 standalone
+   zero-import theorems under `lean -DwarningAsError=true`) and verify
+   interleaved state transitions in
+   `dev/proofs/quint/concurrency_actor_coordination_spec.qnt` (3/3 unit runs +
+   100,000 x 60 Rust traces with zero `invAll` violations).
+3. Eliminate ALL 88 raw unguarded `mutex-lock!` sites across the entire
+   `runtime/concurrency/` tree by converging directly onto native Gerbil
+   `:std/sync/{atomic,barrier,channel,completion,concurrent,mutex-guard,nursery,threads}`:
+   - `micro-stream.ss`: Completion-drained borrow-fenced default work-stealing
+     pool (`with-default-ws-pool`, `default-ws-pool-for-each-range!`,
+     `default-ws-pool-submit-async!`), partial-spawn actor rollback,
+     channel-backed unwind-safe wave barrier, atomic wave slots, and
+     unwind-safe broker wait reset; wire `runtime/wave-pipeline/dynamic-pipeline.ss`
+     and `runtime/concurrency/features/actor-executor/executor.ss` onto the borrow-fenced
+     entrypoints.
+   - `race-coordinator.ss`: Two-phase linearizable winner publication
+     (`claim-box -> atomic payload release -> winner-box publish -> broadcast`),
+     non-negative shard validation, resilient cancel fanout catching dead-thread
+     sends, unwind-safe scoped mutex/condvar waits, and partial-spawn rollback in
+     `calm-quorum-run!`.
+   - `credit-stock.ss`: Scoped mutex guards across all 18 lock sites, post-reattach
+     compensation detaching any stale QSBR epoch pin if lease state left
+     `+LEASE-ACTIVE+`, and prior-home-node unlinking on `flight-register!`
+     overwrite.
+   - `topic-directory.ss`: Strict `meta-mu -> stripe-mu -> bk.mu` lock ordering
+     preserving atomic `(node-keys, key-ct)` membership parity while keeping
+     `topic-directory-targets` 100% wait-free over acquire/release atomic COW
+     boxes; O(1) scrubbed `affinity-put!`/`affinity-delete!` node indices and
+     monotonic atomic `affinity-advance-epoch!`.
+   - `continuation-watch-index.ss`, `continuation-registry.ss`, `atomic.ss`,
+     `nursery.ss`: Complete scoped `:std/sync/mutex-guard` and native `:std/sync`
+     convergence with zero raw mutexes and zero fallback clones.
+4. Mount single-authority Yuanxu Feature `(concurrency +actor-coordination)` via
+   `runtime/concurrency/actor-coordination.ss` (`ActorConcurrencyCoordinator.`
+   specialized on `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`),
+   `runtime/concurrency/features/actor-coordination/{types,objects,interface}.ss`,
+   `runtime/concurrency/interface.ss`, and `init.ss`, with strict
+   `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, and zero `Any`/`:t`.
+
+* Consequences
+
+- Raw unguarded `mutex-lock!` count across the entire `runtime/concurrency/`
+  directory drops from 88 to **0**.
+- Default work-stealing overlap waves in both `runtime/wave-pipeline/` and
+  `server/compute-plane/` become immune to resize/shutdown Use-After-Free.
+- Streaming race winners, 4D credit QSBR pins, disconnect takeover tracking,
+  remote retraction routing, and prefix affinity tables are formally verified
+  end-to-end across SysML v2, Lean 4, Quint, PBT, parallel isolated CAS suites,
+  and real Apple Silicon Metal serving E2E.
