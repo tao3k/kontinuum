@@ -15,7 +15,7 @@
 ;;;   - ZERO digits in filename.
 
 (import (only-in :clan/poo/object .def .@ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering)
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
   QuantFormatBase.

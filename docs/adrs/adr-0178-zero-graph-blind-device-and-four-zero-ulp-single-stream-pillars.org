@@ -31,7 +31,7 @@
 3. **Small-Batch `B=2..4` L1-Broadcast Roofline Calibration (`kernel/tile-schedule/tile-dispatch-solver.ss`, `runtime/decode/platforms/unified-amx.json`)**:
    - Models L1/SRAM activation broadcast residency (`act-bytes <= 1.5 * core-sram-bytes` when `stream-x-k == 1.0`), `stream-x` `2x` reload penalty at `BM >= 8`, and linear `K / 2048` cooperative SRAM barrier scaling. Cleanly routes `B=1..4` to `spec_m1/m2/m4` and `B >= 8` to `camx_m8..m64` / `sx_m8`.
 4. **Pillar 1 — `exact-bitplane-gumbel-lmhead` (`kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss`, `runtime/decode/exact-lmhead-pruner.ss`)**:
-   - Extended `portable-tile-lowering.ss` with `.atomic-u32-ptr` and `.atomic-add-u32` across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`), ZERO C/FFI edits.
+   - Extended `kernel/tile-lang/lowering.ss` with `.atomic-u32-ptr` and `.atomic-add-u32` across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`), ZERO C/FFI edits.
    - **128-Byte Cache-Line-Coalesced `Q6_K` MSB-3 Layout**: Packs `8 x 3-bit` MSB planes in bits `[0..23]` and exact `int8` sub-scale `sc[lane>>1]` in bits `[24..31]` (`32 lanes x 4B = 128B` per 256-weight super-block, zero inner loop, zero barriers, register-halved `scd8`/`scd285`), plus exact per-row residual L2 norm `res_norm[V]` and monotone softcap + coupled Murmur3-32 Max-Stable Gumbel-Max branch-and-bound pruning with fail-closed overflow guard (`surv_cnt > max_surv => full V`).
    - **Warm-Seed Gate**: Invoked on seeded speculative waves (`B in 2..4` or warm draft seeds) so unseeded `B=1` never incurs cold-overflow double scans.
 5. **Pillar 2 — `mid-layer-dead-branch-compaction` (`runtime/decode/mid-layer-compactor.ss`, `runtime/decode/device-program.ss`)**:

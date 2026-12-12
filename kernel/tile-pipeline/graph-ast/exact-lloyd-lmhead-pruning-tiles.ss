@@ -15,7 +15,7 @@
 ;;;     ZERO `uchar`/`ushort` loads, ZERO LUT, ZERO `xsum` in inner loop, `18` regs!).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering)
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
   +q40-lm3-sb-bytes+

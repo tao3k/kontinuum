@@ -9,7 +9,7 @@
 ;;; lowers identically across Metal, CUDA, ROCm, Ascend CANN, and Vulkan.
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-formats)
 

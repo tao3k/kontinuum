@@ -2,8 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Compact `defrules` + Table-Driven Portable Tile-IR Macro DSL
-;;; (`kernel/tile-pipeline/tile-op-dsl.ss`).
+;;; Tile Language: Compact `defrules` + Table-Driven Portable Tile-IR Syntax
+;;; (`kernel/tile-lang/syntax.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang`; never import directly.
 ;;;
 ;;; Design (strictly obeys `docs/architecture/poo-mop-coding-style.org` Rule 1):
 ;;;   - Domain prototypes use native `:clan/poo/object` `(.def ...)`, `(.mix ...)`,
@@ -16,7 +17,7 @@
 ;;;   - Strictly ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering)
+        "./lowering.ss")
 
 (export
   tile-args

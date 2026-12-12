@@ -32,8 +32,7 @@
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .def .@ .cc)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes)
 
 (export

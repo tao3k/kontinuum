@@ -13,7 +13,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@ .o .+ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles

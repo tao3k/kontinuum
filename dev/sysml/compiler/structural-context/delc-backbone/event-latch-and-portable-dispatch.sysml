@@ -24,7 +24,7 @@ package KontinuumDelcEventLatchAndPortableDispatch {
      * eliminates the 13-site hot-path `stat-mu` mutex in `mcone-hole-turn-exec.ss`
      * via wait-free `:std/sync/atomic` counters; removes Darwin/Metal hardcoding
      * from portable transport/runtime-profile layers; lifts static `64` batch
-     * caps in `tree-spec-drafter.ss` and `tile-engine-contract.ss`; exposes
+     * caps in `tree-spec-drafter.ss` and `kernel/tile-lang/contract.ss`; exposes
      * portable `device-exec-plan` lowering in `kernel/tile-schedule/objects.ss`;
      * and mounts `wave-arbiter` into `runtime/residency/interface.ss`.
      */

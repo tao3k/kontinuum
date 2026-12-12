@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Native POO + `tile-op-dsl.ss` 5-Backend Portable Zero-Shift Compressed-Weight
+;;; Native POO + `kernel/tile-lang/syntax.ss` 5-Backend Portable Zero-Shift Compressed-Weight
 ;;; Hoisted & Narrow-BN Coalesced MMA Quant-Tile Kernels
 ;;; (`kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss`).
 ;;;
@@ -20,8 +20,7 @@
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .def .@ .cc .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         "./spec-quant-formats.ss")
 
@@ -44,7 +43,7 @@
 (def (%sum4-pair a b) `(+ ,(%sum4 a) ,(%sum4 b)))
 
 ;;; =========================================================================
-;;; 1. Reusable `tile-op-dsl.ss` Building Blocks (Zero Raw `.call L`)
+;;; 1. Reusable `kernel/tile-lang/syntax.ss` Building Blocks (Zero Raw `.call L`)
 ;;; =========================================================================
 
 ;; Hoist compressed `(half d, ushort q0..q3)` for rows `0..NR-1`.

@@ -16,7 +16,7 @@
         :std/algorithm/graph
         :std/algorithm/scc
         :tao3k/kontinuum/std/algorithms/csr-graph
-        "./tile-engine-contract.ss"
+        :tao3k/kontinuum/kernel/tile-lang
         "./tile-dispatch-solver.ss")
 
 (export

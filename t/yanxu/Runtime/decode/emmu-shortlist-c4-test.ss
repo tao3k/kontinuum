@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
@@ -269,7 +269,7 @@
         (check (and (string-contains (str-of "metal") "mg_lmhead_q6k_nr2") #t) => #t)
         (check (and (string-contains (str-of "metal") "mg_broadcast_concat_b") #t) => #t)
         (check (and (string-contains (str-of "cuda")  "mg_lmhead_q6k_nr2") #t) => #t)
-        ;; Distinct target-native forms emitted strictly by `portable-tile-lowering.ss`:
+        ;; Distinct target-native forms emitted strictly by `kernel/tile-lang/lowering.ss`:
         (check (and (string-contains (str-of "metal")  "simd_sum") #t) => #t)
         (check (and (string-contains (str-of "cuda")   "kont_cuda_warp_sum") #t) => #t)
         (check (and (string-contains (str-of "rocm")   "kont_hip_wave_sum") #t) => #t)

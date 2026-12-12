@@ -33,7 +33,7 @@ schedule solving, model compilation, and multi-platform serving:
 
 1. *Strict Four-Layer Separation (Syntax Window Boundary)*:
    - *Layer 0 (Kernel Body IR)*: Hygienic =defrules= / =defsyntax= macros apply
-     *exclusively* to portable single-kernel GPU AST bodies (=tile-op-dsl.ss=), with
+     *exclusively* to portable single-kernel GPU AST bodies (=kernel/tile-lang/syntax.ss=), with
      compile-time arity checks and raw vendor-token rejection across 5 backends
      (Metal, CUDA, ROCm, Ascend CANN, Vulkan).
    - *Layer 1 (Composable Operator Algebra)*: Pure native =:clan/poo/object=

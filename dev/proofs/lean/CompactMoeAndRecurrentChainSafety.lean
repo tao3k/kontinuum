@@ -33,11 +33,11 @@ def unifiedMaxLiveMmaTiles : Nat := 8
 -- Part 1: Algebraic SRAM, Occupancy & Register-File Live-MMA Zero-Spill
 -- =========================================================================
 
-/-- Mirrors `compute-tile-sram-bytes` (`tile-engine-contract.ss`) for `compact-sram-mma`. -/
+/-- Mirrors `compute-tile-sram-bytes` (`kernel/tile-lang/contract.ss`) for `compact-sram-mma`. -/
 def computeCompactMmaSram (tileM stripeN tileK bankPad stagedWeights : Nat) : Nat :=
   (tileM + stagedWeights * stripeN) * (tileK + bankPad) * 2
 
-/-- Mirrors `compute-live-mma-accumulators` (`tile-engine-contract.ss`):
+/-- Mirrors `compute-live-mma-accumulators` (`kernel/tile-lang/contract.ss`):
     FP32-equivalent simultaneously live `8x8` MMA accumulator register tiles per warp. -/
 def liveFp32EquivTiles (tileM stripeN warps stagedWeights : Nat) (fp16Acc : Bool) : Nat :=
   let mTiles := (tileM + 7) / 8

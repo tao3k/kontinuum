@@ -3,7 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified POO Tile Engine Contracts & Symbolic Domain Algebra
-;;; (`kernel/tile-schedule/tile-engine-contract.ss`).
+;;; (`kernel/tile-lang/contract.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang`; never import directly.
 ;;;
 ;;; Architectural Principle:
 ;;;   - Every capability carries a formal canonical Feature Name and

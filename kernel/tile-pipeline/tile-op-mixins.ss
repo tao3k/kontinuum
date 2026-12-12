@@ -29,13 +29,15 @@
                  TransformChainMixin.
                  eval-algebraic-transform-chain-f64
                  apply-algebraic-transform-chain-f32!)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers
-        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
+  (import: :tao3k/kontinuum/kernel/tile-lang)
+  (import: :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue)
   ;; Composable `Record` contracts (open subtyping via `.mix`)
   TileQuantizerContract
   TileEpilogueContract
@@ -48,6 +50,7 @@
   resolve-precision-mixin
   ;; Quantizer mixins
   QuantizerBase.
+  QuantFp16.
   QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.
   +standard-quantizer-protos+
   resolve-quantizer-proto
@@ -103,17 +106,19 @@
        identity: 'kontinuum.kernel.tile-schedule-mixin))
 
 (define-type TileOpContract
-  (.cc (.mix TileQuantizerContract
+  (.cc (.mix TilePrologueContract
+             TileQuantizerContract
              TileEpilogueContract
              TileScheduleContract
-             (Record op-family:   [Symbol]
-                     accum-prec:  [AccumulatorPrecisionSymbol]
-                     stride-k:    [PositiveInt]
-                     tg-threads:  [PositiveInt]
-                     sram-bytes:  [NonNegativeInt]
-                     live-mmas:   [NonNegativeInt]
-                     content-key: [String]
-                     pso-name:    [String]))
+             (Record op-family:       [Symbol]
+                     accum-prec:      [AccumulatorPrecisionSymbol]
+                     execution-track: [ExecutionTrackSymbol]
+                     stride-k:        [PositiveInt]
+                     tg-threads:      [PositiveInt]
+                     sram-bytes:      [NonNegativeInt]
+                     live-mmas:       [NonNegativeInt]
+                     content-key:     [String]
+                     pso-name:        [String]))
        identity: 'kontinuum.kernel.tile-op-prototype))
 
 ;; ---------------------------------------------------------------------------
@@ -142,6 +147,7 @@
     (lambda (L wptr row-expr n-expr nk64-expr kp-expr wq-expr dst-expr)
       (emit-pk-load-w-row (.@ self qname) L wptr row-expr n-expr nk64-expr kp-expr wq-expr dst-expr)))
 
+(.def (QuantFp16.   self [QuantizerBase.]) dtype-sym: 'fp16    qname: "fp16"    pk-supported?: #f)
 (.def (QuantQ4_0.   self [QuantizerBase.]) dtype-sym: 'q4_0    qname: "q4_0")
 (.def (QuantQ8_0.   self [QuantizerBase.]) dtype-sym: 'q8_0    qname: "q8_0")
 (.def (QuantQ4_K.   self [QuantizerBase.]) dtype-sym: 'q4_k    qname: "q4_k")
@@ -155,6 +161,7 @@
 
 (def (resolve-quantizer-proto (dt : :symbol))
   (case dt
+    ((fp16)    QuantFp16.)
     ((q4_0)    QuantQ4_0.)
     ((q8_0)    QuantQ8_0.)
     ((q4_k)    QuantQ4_K.)
@@ -234,24 +241,25 @@
          (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))))
   .emit-epilogue:
     (lambda (L)
-      (let* ((bm   (.@ self bm))
-             (m8?  (fx= bm 8))
-             (m32? (fx= bm 32))
-             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
-             (src  (if f16? 'sA 'sC))
-             (xfs  (.@ self transforms))
+      (let* ((bm      (.@ self bm))
+             (bn      (.@ self bn))
+             (grid    (.@ self mma-grid))
+             (ep-copy (make-coop-copy-plan (.@ self tg-threads) bm bn 4))
+             (f16?    (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (src     (if f16? 'sA 'sC))
+             (xfs     (.@ self transforms))
              (wr-pass
-               (lambda (r-expr)
+               (lambda (r-expr c-expr)
                  (tile-ir-stmts L
                    (scope
                      (decl uint r ,r-expr)
-                     (decl uint c (shl (bit-and tid (u 15)) (u 2)))
+                     (decl uint c ,c-expr)
                      (if (< r bm)
                        ((decl uint nc (+ n0 c))
                         (if (<= (+ nc (u 4)) N)
                           ((if-compile f16?
-                             ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u 64)) c))))))
-                             ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u 64)) c))))))
+                             ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u ,bn)) c))))))
+                             ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u ,bn)) c))))))
                            (splice (%emit-vec4-transform-chain L 'v xfs))
                            (decl (gptr-rw float) yp (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc))))
                            (if (!= add_y (u 0))
@@ -261,31 +269,16 @@
                              (if (< (+ nc j) N)
                                ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j))))
                                 (if-compile f16?
-                                  ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u 64)) c) j)))))
-                                  ((decl float sv (ref ,src (+ (+ (* r (u 64)) c) j)))))
+                                  ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u ,bn)) c) j)))))
+                                  ((decl float sv (ref ,src (+ (+ (* r (u ,bn)) c) j)))))
                                 (splice (emit-epilogue-transform-chain L 'sv xfs))
                                 (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) sv) sv))))))))))))))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sC (lcast float sB)))
-          (if-compile m8?
-            ((mma-store c0 ,src 64 sg_n (u 0)))
-            ((if-compile m32?
-               ((if (< sg_m bm)
-                  ((mma-store c0 ,src 64 sg_n sg_m)
-                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)
-                   (mma-store c2 ,src 64 (+ sg_n (u 16)) sg_m)
-                   (mma-store c3 ,src 64 (+ sg_n (u 24)) sg_m))))
-               ((if (< sg_m bm)
-                  ((mma-store c0 ,src 64 sg_n sg_m)
-                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))))
+          (splice (emit-mma-grid-store-sram! L grid src bn))
           (barrier)
-          (if-compile m8?
-            ((if (< tid (u 128)) ((splice (wr-pass '(shr tid (u 4)))))))
-            ((if-compile m32?
-               ((splice (wr-pass '(shr tid (u 4))))
-                (splice (wr-pass '(+ (shr tid (u 4)) (u 16)))))
-               ((splice (wr-pass '(shr tid (u 4))))))))))))
+          (splice (emit-coop-row-passes! L ep-copy wr-pass))))))
 
 (.def (SwiGluEpilogue. self [EpilogueBase.])
   epilogue-id:    'swiglu
@@ -300,63 +293,53 @@
          (const uint N 4) (const uint K 5) (const uint B 6) (const uint act_kind 7))))
   .emit-epilogue:
     (lambda (L)
-      (let* ((bm   (.@ self bm))
-             (m8?  (fx= bm 8))
-             (m32? (fx= bm 32))
-             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
-             (cg   (if f16? 'sA 'sCg))
-             (cu   (if f16?
-                     (cond (m8? '(+ sA (u 256))) (m32? '(+ sA (u 1024))) (else '(+ sA (u 512))))
-                     'sCu))
-             (tlim (cond (m8? 64) (m32? 256) (else 128)))
-             (xfs  (.@ self transforms)))
+      (let* ((bm      (.@ self bm))
+             (bn      (.@ self bn))
+             (grid    (.@ self mma-grid))
+             (ep-copy (make-coop-copy-plan (.@ self tg-threads) bm bn 4))
+             (f16?    (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (cg      (if f16? 'sA 'sCg))
+             (cu      (if f16? `(+ sA (u ,(fx* bm bn))) 'sCu))
+             (xfs     (.@ self transforms))
+             (glu-pass
+               (lambda (r-expr c-expr)
+                 (tile-ir-stmts L
+                   (scope
+                     (decl uint r ,r-expr)
+                     (decl uint c ,c-expr)
+                     (if (< r bm)
+                       ((decl uint nc (+ n0 c))
+                        (decl uint so (+ (* r (u ,bn)) c))
+                        (if-compile f16?
+                          ((decl float4 gv (call float4 (ld-local half4 (+ ,cg so))))
+                           (decl float4 uv (call float4 (ld-local half4 (+ ,cu so)))))
+                          ((decl float4 gv (ld-local float4 (+ ,cg so)))
+                           (decl float4 uv (ld-local float4 (+ ,cu so)))))
+                        (decl float4 ov (call float4
+                                          (* (call mg_act (field gv x) act_kind) (field uv x))
+                                          (* (call mg_act (field gv y) act_kind) (field uv y))
+                                          (* (call mg_act (field gv z) act_kind) (field uv z))
+                                          (* (call mg_act (field gv w) act_kind) (field uv w))))
+                        (splice (%emit-vec4-transform-chain L 'ov xfs))
+                        (if (<= (+ nc (u 4)) N)
+                          ((set! (deref-cast (gptr-rw float4)
+                                   (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc)))) ov))
+                          ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
+                             (if (< (+ nc j) N)
+                               ((if-compile f16?
+                                  ((decl float sv (* (call mg_act (f16->f32 (ref ,cg (+ so j))) act_kind)
+                                                     (f16->f32 (ref ,cu (+ so j))))))
+                                  ((decl float sv (* (call mg_act (ref ,cg (+ so j)) act_kind)
+                                                     (ref ,cu (+ so j))))))
+                                (splice (emit-epilogue-transform-chain L 'sv xfs))
+                                (set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j)))) sv)))))))))))))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sCg (lcast float sBg))
             (decl (lptr-rw float) sCu (lcast float sBu)))
-          (if-compile m8?
-            ((if (== is_u_sg (u 0))
-               ((mma-store c0 ,cg 32 sg_n (u 0)))
-               ((mma-store c0 ,cu 32 sg_n (u 0)))))
-            ((if-compile m32?
-               ((if (< sg_m bm)
-                  ((mma-store g0 ,cg 32 sg_n sg_m)
-                   (mma-store g1 ,cg 32 (+ sg_n (u 8)) sg_m)
-                   (mma-store u0 ,cu 32 sg_n sg_m)
-                   (mma-store u1 ,cu 32 (+ sg_n (u 8)) sg_m))))
-               ((if (< sg_m bm)
-                  ((mma-store g0 ,cg 32 sg_n sg_m)
-                   (mma-store u0 ,cu 32 sg_n sg_m)))))))
+          (splice (emit-mma-grid-dual-store-sram! L grid cg cu bn))
           (barrier)
-          (if (< tid (u ,tlim))
-            ((decl uint r (shr tid (u 3)))
-             (decl uint c (shl (bit-and tid (u 7)) (u 2)))
-             (if (< r bm)
-               ((decl uint nc (+ n0 c))
-                (decl uint so (+ (* r (u 32)) c))
-                (if-compile f16?
-                  ((decl float4 gv (call float4 (ld-local half4 (+ ,cg so))))
-                   (decl float4 uv (call float4 (ld-local half4 (+ ,cu so)))))
-                  ((decl float4 gv (ld-local float4 (+ ,cg so)))
-                   (decl float4 uv (ld-local float4 (+ ,cu so)))))
-                (decl float4 ov (call float4
-                                  (* (call mg_act (field gv x) act_kind) (field uv x))
-                                  (* (call mg_act (field gv y) act_kind) (field uv y))
-                                  (* (call mg_act (field gv z) act_kind) (field uv z))
-                                  (* (call mg_act (field gv w) act_kind) (field uv w))))
-                (splice (%emit-vec4-transform-chain L 'ov xfs))
-                (if (<= (+ nc (u 4)) N)
-                  ((set! (deref-cast (gptr-rw float4)
-                           (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc)))) ov))
-                  ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
-                     (if (< (+ nc j) N)
-                       ((if-compile f16?
-                          ((decl float sv (* (call mg_act (f16->f32 (ref ,cg (+ so j))) act_kind)
-                                             (f16->f32 (ref ,cu (+ so j))))))
-                          ((decl float sv (* (call mg_act (ref ,cg (+ so j)) act_kind)
-                                             (ref ,cu (+ so j))))))
-                        (splice (emit-epilogue-transform-chain L 'sv xfs))
-                        (set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j)))) sv))))))))))))))
+          (splice (emit-coop-row-passes! L ep-copy glu-pass))))))
 
 (.def (WarpArgmaxEpilogue. self [EpilogueBase.])
   epilogue-id:    'warp-argmax
@@ -376,26 +359,17 @@
   .emit-epilogue:
     (lambda (L)
       (let* ((bm     (.@ self bm))
-             (m8?    (fx= bm 8))
-             (m32?   (fx= bm 32))
+             (bn     (.@ self bn))
+             (grid   (.@ self mma-grid))
              (f16?   (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (src    (if f16? 'sA 'sC))
-             (passes (cond (m8? '(0)) (m32? '(0 8 16 24)) (else '(0 8))))
+             (passes (let lp ((p 0) (acc '()))
+                       (if (fx>= p bm) (reverse acc) (lp (fx+ p 8) (cons p acc)))))
              (xfs    (.@ self transforms)))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sC (lcast float sB)))
-          (if-compile m8?
-            ((mma-store c0 ,src 64 sg_n (u 0)))
-            ((if-compile m32?
-               ((if (< sg_m bm)
-                  ((mma-store c0 ,src 64 sg_n sg_m)
-                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)
-                   (mma-store c2 ,src 64 (+ sg_n (u 16)) sg_m)
-                   (mma-store c3 ,src 64 (+ sg_n (u 24)) sg_m))))
-               ((if (< sg_m bm)
-                  ((mma-store c0 ,src 64 sg_n sg_m)
-                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))))
+          (splice (emit-mma-grid-store-sram! L grid src bn))
           (barrier)
           (for-unroll (poff passes)
             (if (< ,(if (fx= poff 0) 'sg `(+ sg (u ,poff))) bm)

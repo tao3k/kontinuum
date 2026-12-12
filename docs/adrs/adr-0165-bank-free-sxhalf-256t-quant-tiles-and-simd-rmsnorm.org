@@ -17,7 +17,7 @@ After ADR-0163, live Apple M2 Pro kernel profiling exposed four remaining hardwa
 
 ** Decision (100% Pure Scheme + 5-Backend Portable Tile IR, ZERO C/ObjC Edits)
 1. **Bank-Conflict-Free `sX[8][264]` (`4,224 B` Local SRAM) 256-Thread 5-Backend Quant-Tiles** (`kernel/tile-pipeline/graph-ast/sxhalf-quant-formats.ss`, `sxhalf-quant-tiles.ss`):
-   - Extend `TileLoweringBase.` (`portable-tile-lowering.ss`) across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`) with portable local-memory vector loads/stores and `f32<->f16` conversion combinators.
+   - Extend `TileLoweringBase.` (`kernel/tile-lang/lowering.ss`) across all 5 GPU backends (`Metal`, `CUDA`, `ROCm`, `Ascend`, `Vulkan`) with portable local-memory vector loads/stores and `f32<->f16` conversion combinators.
    - Emit 16 zero-spill (`<= 16` FP32 accs) 256-thread (`8`-warp) kernels for `5 <= B <= 8` across `Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, IQ4_XS, BF16` covering `LINEAR`, `GLU`, `HC_DOWN`, `HC_UP` (`NR=1`), `SHEXP_DOWN`, `LM_HEAD`, and MoE hot buckets (`cnt > 4`), keeping weight scale/min unpack and dot products in FP32 to prevent FP16 subnormal underflow while keeping `sX` in `4.2 KiB` local SRAM (`>= 7` TGs/core residency) and supporting partial `K % 256 != 0` tails.
    - Cap `sxhalf` routing at `5 <= B <= 8` in `runtime/decode/graph-dispatch-spec.ss` so `B > 8` uses single-pass `BM=16` AMX (`weightPasses == 1` for all `B in 1..16`).
 2. **2-Barrier `float4`-Vectorized SIMD `RMSNorm`** (`base-transformer-ops.ss`, `batch-embed-attn.ss`, `hc-ssm-pre.ss`): replaces 9-barrier scalar trees across all 7 norm kernels (`151` Gemma-4 norms: `~4.0 ms -> 0.74 ms`).

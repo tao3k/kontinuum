@@ -9,7 +9,7 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles

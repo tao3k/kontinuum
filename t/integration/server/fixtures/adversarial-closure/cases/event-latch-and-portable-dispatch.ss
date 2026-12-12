@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
         :tao3k/kontinuum/runtime/residency/interface
-        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-schedule/objects)
 
 (def (%assert! cond? msg)

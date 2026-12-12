@@ -24,7 +24,7 @@
 ;;;        `ns = 4` streams, `1.23x` verified speedup, `0-ULP` exact).
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         "./spec-quant-formats.ss")
 
 (export

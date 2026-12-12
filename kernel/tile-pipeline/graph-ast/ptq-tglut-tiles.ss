@@ -11,7 +11,7 @@
 ;;; ZERO raw vendor tokens — lowers cleanly across all 5 GPU backends!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         "./spec-quant-formats.ss")
 
 (export

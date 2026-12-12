@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architecture Design: Four-Layer Fused Tile-Op Blueprint Lattice and Linear DPS Execution
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+OPTIONS: toc:2
+
+* Four-Layer Fused Tile-Op Blueprint Lattice and Linear DPS Execution :architecture:kernel:tile-pipeline:sdd:
+:PROPERTIES:
+:ID: kont-arch-fused-tile-op-blueprint-linear-dps
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: FusedTileOpAbstraction
+:FORMAL_SCOPE: lean4-quint-sysml
+:END:
+
+** 1. Architectural Thesis (Semantic Purity + Linear DPS)
+
+Fused operator synthesis must reconcile two seemingly opposing requirements:
+
+1. *Semantic Purity at Blueprint & Plan Time*: Fusion rewrites, algebraic reordering, content-addressed compilation caching, copy-on-write (CoW) branch rollback, and formal proofs require operators to be pure, immutable data descriptions with zero hidden mutable members.
+2. *Zero-Allocation In-Place Execution on Hot Paths*: Physical accelerators (GPU threadgroup SRAM, Unified Memory, and EMMU-KV slabs) are fixed-capacity mutable stores. Naive value-copy functional semantics (=Tensor -> Tensor= allocating fresh global buffers per stage) defeat operator fusion by re-materializing intermediates and dragging managed GC pressure into the decode loop.
+
+Kontinuum resolves this tension via *Layered Purity with Linear Destination-Passing Style (DPS)*:
+
+- *Pure Prototype Object System (`:clan/poo` + C3-MRO `.mix`) for Blueprints Only*: Orthogonal fusion axes compose declaratively as pure prototypes at compile/plan time. Mutable runtime state is strictly forbidden inside POO prototypes, and POO slot lookup (`.@`) is strictly forbidden on the hot execution path.
+- *Explicit Port-Slot Contracts & Residency Boundaries*: Every operator prototype declares typed input, weight, output, and recurrent-state ports carrying =(residency-tier, dtype, alignment-bytes, shape-rule, ownership)= where =ownership in {read-only, dps-out, cow-state}=. Silent cross-tier memory copies are forbidden; connecting two mismatched residency tiers requires an explicit residency-migration effect.
+- *Linear In-Place Output + CoW State Handles*: On the hot path, lowering yields an immutable flat =CompiledTileOpPlan= dispatched via static =:std/interface= (=TileOpPlanIface=). Output buffers are passed explicitly as exclusive =dps-out= leases disjoint from every =read-only= and =cow-state= buffer, preserving bit-exact referential transparency and =0-ULP= speculative rollback without global intermediate materialization.
+
+** 2. Synthesized Lessons from Hasktorch (Adopt vs. Avoid Ledger)
+
+Our fused operator abstraction systematically distills five enduring principles from Haskell's Hasktorch while avoiding its two historical pitfalls:
+
+| Principle | Hasktorch Origin | Kontinuum Realization |
+|---|---|---|
+| *Dual-Layer Static Contract / Zero-Overhead Core* | Untyped =Torch.Tensor= core wrapped by typed =Torch.Typed.Tensor device dtype shape= | Pure POO blueprints + =TileOpContract= / =TensorPortSlot= checked once at Plan/Compile time; hot paths run flat sealed =CompiledTileOpPlan= structs (`0` POO lookups) |
+| *Blueprint vs. Bound-State Decoupling* | =LinearSpec= (pure structural blueprint) strictly separate from =Linear= (bound weights) | Immutable POO prototypes (=TileOpBase.=, =ModelSpec=) carry zero runtime buffers; physical slabs and recurrent states live externally under EMMU-KV Leases |
+| *Generic Parameter Traversal* | =Parameterized= / =flattenParameters= model-agnostic parameter walk | =fold-tile-op-slots=, =tile-op-weight-slots=, =tile-op-state-slots=, =tile-op-slot-bytes-by-tier= walk any heterogeneous Attention + GDN + MoE plan uniformly |
+| *Explicit State Threading & Purity* | Pure forward =(state, input) -> (output, state')= with explicit RNG =Generator= | Explicit =cow-state= handles + exclusive =dps-out= linear writes enable =0-ULP= speculative tree fork/abort and SSE-disconnect zero-rollback |
+| *No Implicit Device/Tier Migration* | Explicit =toDevice= / =toDType= boundaries; zero silent host/device copies | Cross-tier edges (=hot-gpu=, =warm-uma=, =cold-bitplane=, =packstore=) are forbidden under direct fusion and MUST emit an explicit EMMU migration effect via =plan-tier-migration= |
+
+Two Hasktorch anti-patterns are explicitly rejected:
+
+1. *Binding Heavy C++ `libtorch` / ATen Underneath Functional Types*: Wrapping an opaque C++ allocator causes host GC finalizers to fight GPU VRAM lifecycles. Kontinuum owns the portable Tile AST synthesizer, EMMU-KV residency plane, and thin vendor actuator (`<= 13` explicit FFI entries).
+2. *Encoding Dynamic Ragged Shapes in Heavy Type-Level Arithmetic*: Dynamic sequence lengths, ragged batches, variable MoE active experts, and speculative trees degenerate into existential type boilerplate in static type-level arithmetic. Kontinuum verifies static invariants (alignment, SRAM, MMA registers, disjointness, tier boundaries) at Plan time + Lean 4, and enforces dynamic ragged bounds via zero-allocation runtime checks.
+
+** 3. Four-Layer Separation
+
+| Layer | Lifetime | Primary Representation | Mutability & Allocation Rule |
+|---|---|---|---|
+| *Blueprint Lattice* | Plan / Compile | Pure `:clan/poo` prototypes composed via C3-MRO `.mix` across five orthogonal axes (`Prologue x QuantCodec x ContractionCore x Epilogue x Schedule/Precision`) | 100% pure immutable blueprints; zero runtime buffers |
+| *Symbolic Contract & Fusion Verifier* | Plan / Compile | `TileOpContract`, `TilePrologueContract`, `TilePortLedgerContract`, SRAM/MMA admissibility solver, deterministic FNV-1a CAS key | Validates alignment, SRAM ceiling, register cap, aliasing disjointness, and explicit residency tiers once |
+| *Dual-Track Codegen & Backend Router* | Compile / Lower | Portable Tile AST (Metal, CUDA, ROCm, Ascend, Vulkan) *or* thin vendor dense BLAS primitive routing | Pure dense linear store with identity prologue & empty transforms may route to thin vendor BLAS; any fused prologue/quant/epilogue/sparse op lowers through portable Tile AST |
+| *Zero-POO Hot Execution* | Runtime Decode / Prefill | Sealed immutable `CompiledTileOpPlan` + static `TileOpPlanIface` + explicit EMMU-KV leased buffers | Zero POO lookup, zero implicit copies, zero hot-path allocation; exclusive `dps-out` in-place write + `cow-state` rollback |
+
+** 4. Dual-Engine Compile-Time Object System (POO C3-MRO `.mix` + CLOS-MOP Multiple Dispatch)
+
+Kontinuum separates *single-entity orthogonal assembly* from *cross-entity multi-dimensional interaction*, while keeping hot execution strictly free of both POO and MOP overhead:
+
+1. *Single-Operator Assembly (`:clan/poo` C3-MRO `.mix`)*: Five orthogonal axes (`Prologue x QuantCodec x ContractionCore x Epilogue x Schedule/Precision`) compose directly onto one pure prototype in [[file:../../kernel/tile-pipeline/tile-op-mixins.ss][tile-op-mixins.ss]] and [[file:../../kernel/tile-pipeline/tile-op-prototypes.ss][tile-op-prototypes.ss]]:
+
+#+begin_src scheme
+(.mix Fp16HighThroughput.
+      RmsNormQ8Prologue.
+      QuantQ4_0.
+      NarrowVerify8Pad4Schedule.
+      SwiGluEpilogue.
+      PairedKVerifyMatrixOp.)
+#+end_src
+
+   - *Prologue (`PrologueBase.`)*: Pre-contraction transforms fused into operand staging (`identity`, `rmsnorm-q8`, `rope-rotate`, `sparse-index-gather`), declaring incremental SRAM demand and auxiliary weight/index ports ([[file:../../kernel/tile-pipeline/tile-op-ports-and-prologue.ss][tile-op-ports-and-prologue.ss]]).
+   - *QuantCodec (`QuantizerBase.`)*: Weight dequantization layout (`fp16`, `q4_0`, `q8_0`, `q4_k`, `q5_k`, `q6_k`, `iq4_xs`, `q2_lm64`).
+   - *ContractionCore (`TileOpBase.`)*: Matrix/vector/attention/recurrent-GDN contraction family.
+   - *Epilogue (`EpilogueBase.` + `TransformChainMixin.`)*: Post-contraction algebraic activation, residual, shortlist, or warp-argmax reduction.
+   - *Schedule & Precision (`ScheduleProfileBase.` x `PrecisionBase.`)*: Hardware-agnostic tile geometry (`bm`, `bn`, `bk`, `bank-pad`, `warps`) and accumulator precision (`fp16-high-throughput`, `fp32-zero-ulp`).
+
+2. *Cross-Entity Multi-Dimensional Interaction (ANSI CLOS-like `:clan/poo/mop` Multiple Dispatch)*: Decisions that jointly depend on two or three independent entities live in [[file:../../kernel/tile-pipeline/tile-op-clos-dispatch.ss][tile-op-clos-dispatch.ss]], reusing =Std.Contracts= fail-closed =contract-and= method combination and =Std.Protocols= generation-checked =clos-gen-cache=:
+   - =(op-fusion-admissible? producer consumer limits)= with =(method-combination contract-and)=: fail-closed conjunction across residency-tier equality, SRAM/MMA ceilings, and CoW recurrent-state boundary preservation.
+   - =(fuse-op-pair producer consumer)= with =qualifier: 'around=: binary Producer x Consumer fusion rewrite (e.g., =RmsNormStageOp. x PairedKVerifyMatrixOp. -> RmsNormQ8Prologue.=; =PairedKVerifyMatrixOp. x SwiGluStageOp. -> SwiGluEpilogue.=) guarded by an =around= aspect verifying =TileOpContract= and linear DPS aliasing soundness.
+   - =(select-execution-track op backend profile)=: ternary Op x Backend x MachineProfile dual-track router dispatching standard dense FP16 linear ops on discrete CUDA accelerators to thin vendor BLAS primitives while routing fused, quantized, or small-batch unified-memory ops to portable Tile AST synthesis.
+   - =(plan-tier-migration src-tier dst-tier quant)=: ternary SrcTier x DstTier x QuantCodec router emitting explicit EMMU migration effects (=emmu/stream-bitplane-unpack=, =emmu/zero-copy-uma-map=, =emmu/async-mmap-page-in=, =emmu/explicit-staged-transfer=).
+   - *Generation-Checked Cache -> Zero-POO / Zero-MOP Hot Plan*: =resolve-execution-track/cached= and =compile-fused-pair->plan-iface= track =clos-generic-generation= via =clos-gen-cache= (automatically invalidating whenever any downstream module registers a new =.defmethod=) and emit a flat immutable =CompiledTileOpPlan= behind static =TileOpPlanIface=.
+
+3. *Open-Recursive POO Fixed-Point Semantics & Dual-Interpretation Stage DSL (Zero `cond` in Core)*:
+   In `:clan/poo`, every prototype is an open-recursive generator $F(\text{self})$ whose concrete instance is the fixed point $\mathrm{fix}(F)$; composing mixins yields $\mathrm{fix}(A \oplus B)$ so `self` is late-bound across all slots. Honoring this semantics eliminates imperative branching from `.emit-ast`:
+   - *Symmetric 4-Hook Prologue Protocol*: Every `Prologue.` mixin owns `.prologue-port-specs`, `.prologue-args`, `.emit-prologue-row-idx`, `.emit-prologue-vec4` (using existing =kernel/tile-lang/syntax.ss= — zero redundant macro DSL), and a co-located host numerical oracle `.eval-prologue-vec4`.
+   - *Zero `cond` in Contraction Core*: =PairedKVerifyMatrixOp.= never inspects `prologue-id`; it delegates directly to `self` fixed-point hooks, making new Prologues 100% open-closed.
+   - *Mathematical Faithfulness & Co-Derived Port Bijection*: `RmsNormQ8Prologue.` binds both `inv_rms` and `norm_w` (`x * inv_rms[r] * norm_w[k]`, proven algebraically equivalent to two-pass RMSNorm in Lean 4); `RopeRotatePrologue.` binds `cos_tab` and `sin_tab` (proven norm-preserving in Lean 4). Because both `port-slots` and `.prologue-args` co-derive from the same `self` fixed point, `verify-structured-ir-port-bijection` guarantees zero ghost buffers across all 5 backends.
+
+** 5. Unified Algebraic Tile Geometry DSL (Lifting `kernel/tile-lang/syntax.ss` from Instructions to Geometry)
+
+Empirical audit of `kernel/tile-pipeline/` reveals why instruction-level macros alone remain redundant: every `(BM, BN, BK, warps, staged-weights)` tuple otherwise forces manual re-derivation of thread bit-shifts (`tid >> k`, `tid & m`), `float2` vs. `float4` vector widths, and 6-way nested `if-compile` accumulator branches duplicated across Core and Epilogues.
+
+Kontinuum resolves this WITHOUT introducing a third disconnected DSL by lifting existing [[file:../../kernel/tile-lang/syntax.ss][kernel/tile-lang/syntax.ss]] with four pure, Lean-4-verified algebraic geometry primitives in [[file:../../kernel/tile-lang/geometry.ss][kernel/tile-lang/geometry.ss]]:
+
+1. *Affine Tile Layout (`tile-layout`)*: First-class `(rows, cols, pad, elem-bytes)` layout deriving `stride = cols + pad`, `bytes = rows * stride * elem-bytes`, `offset(r, c) = r * stride + c`, and bank-conflict freedom (`8 | (stride * 2)` and `128 \nmid (stride * 2)` for FP16 32-bank SRAM).
+2. *Declarative Cooperative Staging (`coop-copy-plan` / `emit-coop-stage-tile!`)*: Given `(threads, rows, cols, vec-elems)`, algebraically derives `threads-per-row = cols / vec-elems`, `rows-per-pass = threads / threads-per-row`, `pass-count = ceil(rows / rows-per-pass)`, active-thread predicate, and exact `(local-row, col-elem)` coordinates—automatically invoking the POO fixed-point `Prologue.` hooks (`.emit-prologue-row-idx`, `.emit-prologue-vec4`) with zero hand-coded `BM=8/16/32` branches.
+3. *Declarative Warp/MMA Grid (`mma-warp-grid` / `emit-mma-grid-*`)*: Given `(bm, bn, bk, mma-m, mma-n, mma-k, warps, prec, streams)`, algebraically derives subgroup tiling `(warps-m, warps-n, tiles-m, tiles-n, split-streams?, sg-m-expr, sg-n-expr, accum-grid)`. Both Contraction Core and all Epilogues (`LinearStoreEpilogue.`, `SwiGluEpilogue.`, `WarpArgmaxEpilogue.`, `ClosedSetShortlistEpilogue.`) iterate over the exact same `mma-grid` fixed-point slot—eliminating every nested `if-compile m8?/m32?/dual?` branch.
+4. *Four Canonical Execution Skeletons*:
+   - `TiledMmaSkeleton.` (SRAM cooperative staging + `mma-warp-grid`, unifying all narrow-M/mega/compact/coalesced MMA tiles),
+   - `RegisterStreamSkeleton.` (`0 B` static SRAM hoisted compressed-register GEMV + warp reduction),
+   - `OnlineAttentionSkeleton.` (online softmax `(m, l, O)` + CoW KV paging),
+   - `ChunkRecurrentSkeleton.` (chunked WY / CoW recurrent state `S_0`).
+
+*** 5.1 Single Public Entry: `:tao3k/kontinuum/kernel/tile-lang`
+
+The backend protocol, the tile-IR syntax and the geometry algebra form ONE language with three layers, and every kernel author needs all three. They are therefore published as a single standard-library-style module, mirroring how `:clan/poo/object` is one complete vocabulary:
+
+#+begin_src scheme
+(import :tao3k/kontinuum/kernel/tile-lang)
+(import (only-in :tao3k/kontinuum/kernel/tile-lang tile-kernel-2d-tid make-mma-warp-grid))
+#+end_src
+
+| Layer                  | Private file                    | Content                                                                  |
+|------------------------+---------------------------------+--------------------------------------------------------------------------|
+| Backend protocol       | `kernel/tile-lang/lowering.ss`  | `TileLoweringBase.` + Metal, CUDA, ROCm, Ascend, Vulkan                  |
+| Syntax                 | `kernel/tile-lang/syntax.ss`    | `tile-kernel-*`, `tile-ir-stmts`, `tile-args`                            |
+| Geometry semantics     | `kernel/tile-lang/geometry.ss`  | `tile-layout`, `coop-copy-plan`, `mma-warp-grid`, `register-stream-plan` |
+| Engine contract        | `kernel/tile-lang/contract.ss`  | dtype/operator/family symbols, SRAM + live-MMA physics, `tile-kernel-descriptor`, `tile-dispatch-plan` |
+| POO module declaration | `kernel/tile-lang/interface.ss` | `TileLang` (tags, `TileLangScopeType`, export slots)                     |
+| Yuanxu aggregate role  | `kernel/tile-lang/objects.ss`   | Aggregates the three layers; consumed by `interface.ss` and `kernel/tile-lang.ss` |
+
+The module is registered as `(tile-lang)` under the `Kernel` mount in `init.ss` (before `(tile-pipeline)`).
+
+Invariants:
+- `kernel/tile-lang.ss` is the ONLY import path for these bindings; the layer files are never imported directly (one name, one path; no parallel forwarding surfaces).
+- The language depends only on `:clan/poo/object` and `std/contracts`: ZERO `kernel/`, `runtime/`, C/FFI or vendor-token imports, so loading it never drags in `kernel/tile-pipeline` (scheduling, Metal execution, substrate bridge).
+- Owning the engine contract here breaks the former `tile-pipeline` <-> `tile-schedule` cycle: kernels (`tile-pipeline`) and dispatch (`tile-schedule`) both depend on `tile-lang`, and only `tile-schedule` depends on `tile-pipeline`.
+
+** 6. Explicit Port-Slot Ledger & Generic Parameter Traversal
+
+Every operator exposes a declarative list of =TensorPortSlot= descriptors:
+
+- =port-id=: Symbolic port name (e.g., =x=, =w=, =w_up=, =norm_w=, =y=, =state=).
+- =role=: =activation | weight | output | recurrent-state | index=.
+- =residency-tier=: =hot-gpu | warm-uma | cold-bitplane | packstore=.
+- =dtype=: Symbolic element/block format.
+- =alignment-bytes=: Mandatory power-of-two byte alignment.
+- =ownership=: =read-only | dps-out | cow-state=.
+- =byte-size=: Static or plan-bound byte footprint for residency accounting.
+
+Model-agnostic folds (=fold-tile-op-slots=, =tile-op-weight-slots=, =tile-op-state-slots=, =tile-op-slot-bytes-by-tier=) walk any heterogeneous operator sequence (Attention + GDN + Sparse MoE) uniformly for GGUF/Safetensors weight binding, EMMU-KV memory-floor accounting, PEFT/LoRA attachment, and PackStore snapshotting with zero per-model traversal glue.
+
+** 7. Formal Verification & Code Traceability
+
+| Artifact | Path | Verified Properties |
+|---|---|---|
+| *SysML v2 Contract* | [[file:../../dev/sysml/kernel/tile-pipeline/fused-tile-op-abstraction.sysml][fused-tile-op-abstraction.sysml]] | Residency tiers, port ownership, aliasing soundness, dual-track routing, `contract-and` guard conjunction, CLOS generation freshness, `StructuredAstPortBijection`, `TileLayoutBankConflictFree`, `CoopStagePartitionBijective`, `MmaWarpGridExactPartition` |
+| *Lean 4 Blueprint & DPS Proof* | [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]] | 12 theorems: DPS read-only preservation, CoW rollback, zero silent cross-tier migration, materialization elimination, dual-track routing, additive slot accounting, `contract-and` short-circuit, CLOS generation cache soundness, RMSNorm-Affine exactness, RoPE norm conservation, AST-port bijection |
+| *Lean 4 Tile Geometry Proof* | [[file:../../dev/proofs/lean/TileGeometryAlgebraSafety.lean][TileGeometryAlgebraSafety.lean]] | General parameterized theorems over arbitrary `(BM, BN, BK, pad, warps, threads, vecW, mmaM, mmaN)`: layout injectivity/bounds, 32-bank conflict freedom, cooperative copy bijection, MMA warp grid disjointness & completeness, live accumulator conservation, 0-SRAM register-stream parity |
+| *Quint Executable Specs* | [[file:../../dev/proofs/quint/fused_tile_op_blueprint_linear_dps_spec.qnt][fused_tile_op_blueprint_linear_dps_spec.qnt]], [[file:../../dev/proofs/quint/tile_geometry_algebra_spec.qnt][tile_geometry_algebra_spec.qnt]] | Synthesis + lease + fusion + rollback + CLOS generation + parameterized tile geometry invariants plus adversarial mutant kills |
+| *Kernel Geometry, Synthesis & Model Compiler* | [[file:../../kernel/tile-lang/geometry.ss][kernel/tile-lang/geometry.ss]], [[file:../../kernel/tile-pipeline/tile-op-ports-and-prologue.ss][tile-op-ports-and-prologue.ss]], [[file:../../kernel/tile-pipeline/tile-op-clos-dispatch.ss][tile-op-clos-dispatch.ss]], [[file:../../kernel/tile-pipeline/tile-op-mixins.ss][tile-op-mixins.ss]], [[file:../../kernel/tile-pipeline/tile-op-prototypes.ss][tile-op-prototypes.ss]], [[file:../../kernel/tile-pipeline/tile-op-spec-frontend.ss][tile-op-spec-frontend.ss]], [[file:../../kernel/tile-pipeline/model-blueprint-compiler.ss][model-blueprint-compiler.ss]] | Unified Tile Geometry Algebra (`tile-layout`, `coop-copy-plan`, `mma-warp-grid`, `RegisterStreamSkeleton.`), zero `if-compile m8?/m32?/dual?` in Core/Epilogues, five-axis POO mixins, 5-backend Prologue AST codegen, CLOS-MOP multi-dispatch, `ModelSpec x HardwareProfile -> CompiledModelPlan` |
+| *Compiler Graph-IR Calibration* | [[file:../../compiler/graph-ir/blueprint-port-contract.ss][blueprint-port-contract.ss]] | Calibrates `compiler/graph-ir/dag-lowerer.ss` (`lowered-dag`) against explicit residency tiers, CoW vs. DPS output ownership, zero silent cross-tier edges, and dispatch-saving conservation without upward `kernel/` imports |
+| *Runtime EMMU Admission & Decode Driver* | [[file:../../runtime/emmu-kv/blueprint-residency-admission.ss][blueprint-residency-admission.ss]], [[file:../../runtime/decode/blueprint-plan-driver.ss][blueprint-plan-driver.ss]] | Fail-closed EMMU-KV per-tier residency budget admission (`EmmuBlueprintAdmissionIface`, zero `kernel/`/`csrc` imports) and O(1) flat-vector Zero-POO/Zero-MOP decode driver (`DecodeBlueprintDriverIface`) |
+| *Property-Based Tests* | [[file:../../t/yanxu/Kernel/tile-pipeline/fused-tile-op-blueprint-linear-dps-pbt-test.ss][fused-tile-op-blueprint-linear-dps-pbt-test.ss]], [[file:../../t/yanxu/Runtime/decode/runtime-blueprint-emmu-driver-pbt-test.ss][runtime-blueprint-emmu-driver-pbt-test.ss]] | Randomized aliasing/tier/routing/slot-accounting PBT, CLOS multi-dispatch + `contract-and` + `around` + `clos-gen-cache`, 5-backend Prologue AST lowering, `ModelSpec x HardwareProfile -> CompiledModelPlan`, Graph-IR calibration, EMMU residency admission & Decode driver |

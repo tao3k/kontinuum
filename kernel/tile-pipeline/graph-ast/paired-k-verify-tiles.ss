@@ -13,7 +13,7 @@
 ;;;   same prototypes consumed by `tile-dispatch-solver.ss`.
 ;;;   ZERO raw vendor GPU tokens across Metal, CUDA, ROCm, Ascend, and Vulkan.
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+(import :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes)
 
 (export

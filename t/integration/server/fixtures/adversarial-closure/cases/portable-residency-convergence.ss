@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/memory-floor-guard/types
         :tao3k/kontinuum/runtime/residency/features/memory-floor-guard/objects
-        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)
 
 (export run-portable-residency-convergence-adversarial-tests!)

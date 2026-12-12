@@ -2,8 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Multi-Platform POO Tile-IR Lowering Backends
-;;; (`kernel/tile-pipeline/portable-tile-lowering.ss`, ADR-0158 Anti-C-Escape Rule 3).
+;;; Tile Language: Multi-Platform POO Tile-IR Lowering Backends
+;;; (`kernel/tile-lang/lowering.ss`, ADR-0158 Anti-C-Escape Rule 3).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang`; never import directly.
 ;;;
 ;;; SOLE authorized home for GPU vendor syntax mappings across:
 ;;;   - Apple Metal 3 MSL      (`MetalTileLowering.`)

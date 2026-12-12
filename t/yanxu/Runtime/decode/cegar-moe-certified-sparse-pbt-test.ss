@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .@ .call)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles

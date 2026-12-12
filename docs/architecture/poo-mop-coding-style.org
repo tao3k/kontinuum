@@ -294,7 +294,7 @@ in =kernel/tile-schedule/tile-dispatch-solver.ss=:
    =:clan/poo/type= =Record= contracts (=TileOpContract=, =TileOpLimitsContract=,
    =TileOpResultContract= — ZERO =Any=).
 3. Author portable 5-backend kernel bodies with the hygienic =defrules= + table-driven
-   =tile-ir= DSL (=kernel/tile-pipeline/tile-op-dsl.ss=), which expands at compile time
+   =tile-ir= DSL (=kernel/tile-lang/syntax.ss=), which expands at compile time
    to =TileLoweringBase.= calls and statically rejects raw vendor GPU syntax tokens.
 4. Keep external/LLM declarative specs (=dsl/tile-op-spec-v1=, =:std/encoding/json= +
    =gerbil-parser= =R1= JSON Schema) strictly at the 4-gate synthesis frontend

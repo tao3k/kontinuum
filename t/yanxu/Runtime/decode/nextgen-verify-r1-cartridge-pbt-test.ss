@@ -22,7 +22,7 @@
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
@@ -314,7 +314,7 @@
         (let-values (((n _br ml) (suffix-drafter-propose-from-root! drv (s32vector 999) 1 800 0 vt vp 1 8 2 #t 4 #f)))
           (check n => 1)
           (check ml => 0)))
-      ;; (c) Migrated native POO + `tile-op-dsl.ss` catalogs lower across all 5 GPU backends & pass Metal c-tree audit!
+      ;; (c) Migrated native POO + `kernel/tile-lang/syntax.ss` catalogs lower across all 5 GPU backends & pass Metal c-tree audit!
       (check (length +grouped-verify-attn-catalog+) => 3)
       (check (length +zero-shift-hoisted-ast-catalog+) => 15)
       (for-each

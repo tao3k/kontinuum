@@ -26,9 +26,10 @@
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/std/ops/transform-algebra
                  parse-algebraic-transform-chain)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
   +tile-op-spec-schema-id+
@@ -39,6 +40,7 @@
   tile-op-limits-from-hardware
   synthesize-tile-op-from-spec
   synthesize-tile-op-from-json
+  synthesize-fused-pair-from-specs
   tile-op-cas-stats
   tile-op-cas-lookup
   tile-op-cas-clear!
@@ -55,10 +57,13 @@
     "\"properties\":{"
       "\"schema\":{\"enum\":[\"dsl/tile-op-spec-v1\"]},"
       "\"base_op\":{\"enum\":[\"paired-k-verify\",\"paired-k-mega\",\"zero-shift-hoisted\",\"recurrent-gdn\",\"epistemic-super-attention\"]},"
-      "\"quant\":{\"enum\":[\"q4_0\",\"q8_0\",\"q4_k\",\"q5_k\",\"q6_k\",\"iq4_xs\",\"q2_lm64\"]},"
+      "\"prologue\":{\"enum\":[\"identity\",\"rmsnorm-q8\",\"rope-rotate\",\"sparse-index-gather\"]},"
+      "\"quant\":{\"enum\":[\"fp16\",\"q4_0\",\"q8_0\",\"q4_k\",\"q5_k\",\"q6_k\",\"iq4_xs\",\"q2_lm64\"]},"
       "\"epilogue\":{\"enum\":[\"linear-store\",\"swiglu\",\"warp-argmax\",\"softcap-argmax\",\"closed-set-shortlist\"]},"
       "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"narrow-verify-32-pad4\",\"mega-prefill-64\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
-      "\"accum_prec\":{\"enum\":[\"fp16-high-throughput\",\"fp32-zero-ulp\"]}"
+      "\"accum_prec\":{\"enum\":[\"fp16-high-throughput\",\"fp32-zero-ulp\"]},"
+      "\"backend\":{\"enum\":[\"metal\",\"cuda\",\"rocm\",\"ascend\",\"vulkan\"]},"
+      "\"machine_profile\":{\"enum\":[\"unified-workstation\",\"discrete-accelerator\"]}"
     "}}"))
 
 ;; ---------------------------------------------------------------------------
@@ -109,14 +114,17 @@
     (else #f)))
 
 (.def (TileOpResultBase. self)
-  admitted?:   #f
-  reason:      'rejected
-  op-proto:    #f
-  descriptor:  #f
-  content-key: ""
-  pso-name:    ""
-  sram-bytes:  0
-  live-mmas:   0)
+  admitted?:       #f
+  reason:          'rejected
+  op-proto:        #f
+  descriptor:      #f
+  compiled-plan:   #f
+  plan-iface:      #f
+  execution-track: 'portable-tile-ast
+  content-key:     ""
+  pso-name:        ""
+  sram-bytes:      0
+  live-mmas:       0)
 
 (def (%reject (why : :symbol))
   (.cc TileOpResultBase. admitted?: #f reason: why))
@@ -198,6 +206,24 @@
     ((zero-shift-hoisted)        ZeroShiftHoistedGemvOp.)
     ((recurrent-gdn)             RecurrentGdnTileOp.)
     ((epistemic-super-attention) AttentionSuperTileOp.)
+    ((rmsnorm-stage)             RmsNormStageOp.)
+    ((swiglu-stage)              SwiGluStageOp.)
+    ((dense-linear)              DenseFp16LinearOp.)
+    (else #f)))
+
+(def (%resolve-backend-target (sym : :symbol))
+  (case sym
+    ((metal apple-metal) MetalBackendTarget.)
+    ((cuda cuda-sm90)    CudaBackendTarget.)
+    ((rocm)              RocmBackendTarget.)
+    ((ascend)            AscendBackendTarget.)
+    ((vulkan)            VulkanBackendTarget.)
+    (else #f)))
+
+(def (%resolve-machine-profile (sym : :symbol))
+  (case sym
+    ((unified-workstation)  UnifiedWorkstationProfile.)
+    ((discrete-accelerator) DiscreteAcceleratorProfile.)
     (else #f)))
 
 ;; Normalize `:std/list/walist` JSON objects to standard Scheme alists and
@@ -275,24 +301,36 @@
     (else
      (let* ((schema   (%spec-get spec "schema"     'schema #f))
             (base-sym (%as-sym (%spec-get spec "base_op"    'base-op #f)))
+            (pro-raw  (%spec-get spec "prologue"   'prologue #f))
+            (pro-sym  (if pro-raw (%as-sym pro-raw) 'identity))
             (q-sym    (%as-sym (%spec-get spec "quant"      'quant #f)))
             (ep-sym   (%as-sym (%spec-get spec "epilogue"   'epilogue #f)))
             (prof-sym (%as-sym (%spec-get spec "profile"    'profile #f)))
             (prec-raw (%spec-get spec "accum_prec" 'accum-prec #f))
             (prec-sym (if prec-raw (%as-sym prec-raw) 'fp16-high-throughput))
+            (be-raw   (%spec-get spec "backend" 'backend #f))
+            (be-sym   (if be-raw (%as-sym be-raw) #f))
+            (mp-raw   (%spec-get spec "machine_profile" 'machine-profile #f))
+            (mp-sym   (if mp-raw (%as-sym mp-raw) #f))
             (base-op  (and base-sym (%resolve-base-op base-sym)))
+            (pro-proto (and pro-sym (resolve-prologue-proto pro-sym)))
             (q-proto  (and q-sym (resolve-quantizer-proto q-sym)))
             (ep-proto (and ep-sym (resolve-epilogue-proto ep-sym)))
             (pr-proto (if prof-sym (resolve-schedule-profile-proto prof-sym) #f))
-            (pc-proto (and prec-sym (resolve-precision-mixin prec-sym))))
+            (pc-proto (and prec-sym (resolve-precision-mixin prec-sym)))
+            (be-proto (if be-sym (%resolve-backend-target be-sym) MetalBackendTarget.))
+            (mp-proto (if mp-sym (%resolve-machine-profile mp-sym) UnifiedWorkstationProfile.)))
        (cond
          ((not (and (string? schema) (string=? schema +tile-op-spec-schema-id+)))
           (%reject 'invalid-schema-version))
-         ((not base-op)  (%reject 'unknown-base-op))
-         ((not q-proto)  (%reject 'unknown-quantizer))
-         ((not ep-proto) (%reject 'unknown-epilogue))
+         ((not base-op)   (%reject 'unknown-base-op))
+         ((not pro-proto) (%reject 'unknown-prologue))
+         ((not q-proto)   (%reject 'unknown-quantizer))
+         ((not ep-proto)  (%reject 'unknown-epilogue))
          ((and prof-sym (not pr-proto)) (%reject 'unknown-schedule-profile))
-         ((not pc-proto) (%reject 'invalid-accum-precision))
+         ((not pc-proto)  (%reject 'invalid-accum-precision))
+         ((not be-proto)  (%reject 'unknown-backend-target))
+         ((not mp-proto)  (%reject 'unknown-machine-profile))
          ((and (eq? base-sym 'paired-k-verify) (not (.@ q-proto pk-supported?)))
           (%reject 'quantizer-incompatible-with-paired-k))
          (else
@@ -304,42 +342,83 @@
               (%reject xfs)
               ;; Pure native POO C3-MRO `.mix` composition (left overrides right)!
               (let* ((op0 (if pr-proto
-                            (.mix pc-proto q-proto pr-proto ep-proto base-op)
-                            (.mix pc-proto q-proto ep-proto base-op)))
+                            (.mix pc-proto pro-proto q-proto pr-proto ep-proto base-op)
+                            (.mix pc-proto pro-proto q-proto ep-proto base-op)))
                      (op1 (if (pair? xfs) (.cc op0 transforms: xfs) op0)))
                 (let-values (((ov-ok? op) (%apply-overrides op1 (%spec-get spec "overrides" 'overrides #f))))
                   (if (not ov-ok?)
                     (%reject op)
                     (if (not (element? TileOpContract op))
                       (%reject 'tile-op-contract-violation)
-                      (let ((sram (.@ op sram-bytes))
-                            (live (.@ op live-mmas))
-                            (ckey (.@ op content-key))
-                            (pnam (.@ op pso-name)))
-                        (cond
-                          ((fx> sram (.@ limits max-sram-bytes)) (%reject 'sram-budget-exceeded))
-                          ((fx> live (.@ limits max-live-mmas))  (%reject 'register-mma-spill-exceeded))
-                          (else
-                           (let ((cached (tile-op-cas-lookup ckey)))
-                             (if (and cached (element? TileOpResultContract cached))
-                               (begin
-                                 (with-spin-lock +tile-op-cas-lock+
-                                   (lambda () (set! +tile-op-cas-hits+ (fx+ +tile-op-cas-hits+ 1))))
-                                 cached)
-                               (if (and (.@ limits verify-5-backends?)
-                                        (not (%verify-5-backend-lowering? op)))
-                                 (%reject 'five-backend-lowering-failed)
-                                 (let* ((desc (.call op .to-descriptor))
-                                        (res  (.cc TileOpResultBase.
-                                                admitted?: #t reason: 'admitted
-                                                op-proto: op descriptor: desc
-                                                content-key: ckey pso-name: pnam
-                                                sram-bytes: sram live-mmas: live)))
+                      (if (not (port-slots-aliasing-sound? (.@ op port-slots)))
+                        (%reject 'port-aliasing-violation)
+                        (let* ((trk  (resolve-execution-track/cached op be-proto mp-proto))
+                               (op*  (.cc op execution-track: trk))
+                               (sram (.@ op* sram-bytes))
+                               (live (.@ op* live-mmas))
+                               (ckey (if (or be-sym mp-sym)
+                                       (string-append (.@ op* content-key) "|"
+                                                      (symbol->string (.@ be-proto backend-id)) "|"
+                                                      (symbol->string (.@ mp-proto profile-class)))
+                                       (.@ op* content-key)))
+                               (pnam (.@ op* pso-name)))
+                          (cond
+                            ((fx> sram (.@ limits max-sram-bytes)) (%reject 'sram-budget-exceeded))
+                            ((fx> live (.@ limits max-live-mmas))  (%reject 'register-mma-spill-exceeded))
+                            (else
+                             (let ((cached (tile-op-cas-lookup ckey)))
+                               (if (and cached (element? TileOpResultContract cached))
+                                 (begin
                                    (with-spin-lock +tile-op-cas-lock+
-                                     (lambda ()
-                                       (set! +tile-op-cas-misses+ (fx+ +tile-op-cas-misses+ 1))
-                                       (hash-put! +tile-op-cas-table+ ckey res)))
-                                   res))))))))))))))))))))
+                                     (lambda () (set! +tile-op-cas-hits+ (fx+ +tile-op-cas-hits+ 1))))
+                                   cached)
+                                 (if (and (.@ limits verify-5-backends?)
+                                          (not (%verify-5-backend-lowering? op*)))
+                                   (%reject 'five-backend-lowering-failed)
+                                   (let* ((desc  (.call op* .to-descriptor))
+                                          (cplan (.call op* .compile-plan))
+                                          (pif   (make-tile-op-plan-iface cplan))
+                                          (res   (.cc TileOpResultBase.
+                                                   admitted?: #t reason: 'admitted
+                                                   op-proto: op* descriptor: desc
+                                                   compiled-plan: cplan plan-iface: pif
+                                                   execution-track: trk
+                                                   content-key: ckey pso-name: pnam
+                                                   sram-bytes: sram live-mmas: live)))
+                                     (with-spin-lock +tile-op-cas-lock+
+                                       (lambda ()
+                                         (set! +tile-op-cas-misses+ (fx+ +tile-op-cas-misses+ 1))
+                                         (hash-put! +tile-op-cas-table+ ckey res)))
+                                     res)))))))))))))))))))))
+
+(def (synthesize-fused-pair-from-specs prod-spec cons-spec
+                                       (backend-sym : :symbol := 'metal)
+                                       (profile-sym : :symbol := 'unified-workstation)
+                                       (limits-or-hw DefaultTileOpLimits.))
+  (let ((r1 (synthesize-tile-op-from-spec prod-spec limits-or-hw))
+        (r2 (synthesize-tile-op-from-spec cons-spec limits-or-hw))
+        (be (%resolve-backend-target backend-sym))
+        (mp (%resolve-machine-profile profile-sym)))
+    (cond
+      ((not be) (%reject 'unknown-backend-target))
+      ((not mp) (%reject 'unknown-machine-profile))
+      ((not (.@ r1 admitted?)) r1)
+      ((not (.@ r2 admitted?)) r2)
+      (else
+       (let ((pif (compile-fused-pair->plan-iface
+                    (.@ r1 op-proto) (.@ r2 op-proto) be mp mp)))
+         (if (not pif)
+           (%reject 'pair-fusion-rejected)
+           (.cc TileOpResultBase.
+             admitted?:       #t
+             reason:          'admitted-fused-pair
+             op-proto:        (fuse-op-pair (.@ r1 op-proto) (.@ r2 op-proto))
+             plan-iface:      pif
+             execution-track: (TileOpPlanIface-execution-track pif)
+             content-key:     (TileOpPlanIface-content-key pif)
+             pso-name:        (TileOpPlanIface-pso-name pif)
+             sram-bytes:      (TileOpPlanIface-sram-bytes pif)
+             live-mmas:       (TileOpPlanIface-live-mmas pif))))))))
 
 (def (synthesize-tile-op-from-json (json-str : :string) (limits-or-hw DefaultTileOpLimits.))
   (let ((parsed (with-catch (lambda (_e) #f)

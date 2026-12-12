@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Native POO + `tile-op-dsl.ss` 5-Backend Portable Q-Grouped Single-Read KV
+;;; Native POO + `kernel/tile-lang/syntax.ss` 5-Backend Portable Q-Grouped Single-Read KV
 ;;; Verify GQA (`B = 5..32`, `D = 128/256/512`) Kernels
 ;;; (`kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss`).
 ;;;
@@ -19,8 +19,7 @@
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .def .@ .cc)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         "./spec-quant-formats.ss")
 

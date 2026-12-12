@@ -17,14 +17,14 @@
 
 (import (only-in :clan/poo/object .def .@ .call .mix .cc)
         (only-in :clan/poo/type validate element?)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins
-        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
   (import: :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins)
   TileOpBase.
+  TiledMmaSkeleton.
+  RegisterStreamSkeleton.
   PairedKVerifyMatrixOp.
   PairedKMegaMatrixOp.
   ZeroShiftHoistedGemvOp.
@@ -54,17 +54,21 @@
           (lp (fx+ i 1) h2))))))
 
 (def (tile-op-content-key op) => :string
-  (let ((sig (string-append
-               (symbol->string (.@ op op-family)) "|"
-               (symbol->string (.@ op epilogue-id)) "|"
-               (.@ op qname) "|"
-               (number->string (.@ op bm)) "x"
-               (number->string (.@ op bn)) "x"
-               (number->string (.@ op bk)) "+p"
-               (number->string (.@ op bank-pad)) "w"
-               (number->string (.@ op warps)) "|"
-               (symbol->string (.@ op accum-prec)) "|"
-               (call-with-output-string (lambda (p) (write (.@ op transforms) p))))))
+  (let* ((pro-id (.@ op prologue-id))
+         (base-sig (string-append
+                     (symbol->string (.@ op op-family)) "|"
+                     (symbol->string (.@ op epilogue-id)) "|"
+                     (.@ op qname) "|"
+                     (number->string (.@ op bm)) "x"
+                     (number->string (.@ op bn)) "x"
+                     (number->string (.@ op bk)) "+p"
+                     (number->string (.@ op bank-pad)) "w"
+                     (number->string (.@ op warps)) "|"
+                     (symbol->string (.@ op accum-prec)) "|"
+                     (call-with-output-string (lambda (p) (write (.@ op transforms) p)))))
+         (sig (if (eq? pro-id 'identity)
+                base-sig
+                (string-append base-sig "|p:" (symbol->string pro-id)))))
     (%fnv1a-str sig)))
 
 (def (validate-tile-op op)
@@ -74,7 +78,7 @@
 ;; 2. Core POO Tile Operator Prototypes (Native `.mix` C3 Inheritance!)
 ;; ---------------------------------------------------------------------------
 
-(.def (TileOpBase. self [PrecisionBase. QuantizerBase. ScheduleProfileBase. EpilogueBase.])
+(.def (TileOpBase. self [PrecisionBase. PrologueBase. QuantizerBase. ScheduleProfileBase. EpilogueBase.])
   op-family:              'paired-k-verify
   feature-name:           'paired-k-zerospill-mma
   tile-family:            'compact-sram-mma
@@ -83,19 +87,37 @@
   requires-half-staging?: #t
   uses-matrix-engine?:    #t
   custom-tag:             #f
-  ;; Auto-derived algebraic physics & canonical identity (recomputed on any `.mix`/`.cc`!)
+  ;; Auto-derived algebraic physics, tile geometry algebra & canonical identity
+  ;; (recomputed on any `.mix`/`.cc`!)
   stride-k:        (fx+ (.@ self bk) (.@ self bank-pad))
   tg-threads:      (fx* (.@ self warps) (.@ self warp-size))
+  sA-layout:       (make-affine-tile-layout (.@ self bm) (.@ self bk) (.@ self bank-pad) 2)
+  sB-layout:       (make-affine-tile-layout (.@ self bn) (.@ self bk) (.@ self bank-pad) 2)
+  coop-copy-a:     (if (and (.@ self uses-matrix-engine?) (fx>= (.@ self bk) 4))
+                     (make-coop-copy-plan (.@ self tg-threads) (.@ self bm) (.@ self bk) 4)
+                     #f)
+  mma-grid:        (if (.@ self uses-matrix-engine?)
+                     (make-mma-warp-grid (.@ self bm) (.@ self bn) (.@ self bk)
+                                         (.@ self warps) (.@ self accum-prec)
+                                         (.@ self staged-weights))
+                     #f)
+  register-stream: (if (not (.@ self uses-matrix-engine?))
+                     (make-register-stream-plan (.@ self bm) (.@ self bn)
+                                                (.@ self warps) (.@ self dtype-sym))
+                     #f)
   operand-a-reuse: (if (fx= (.@ self staged-weights) 2) 2 4)
   impl-name:       (if (eq? (.@ self accum-prec) 'fp16-high-throughput)
                      'paired-k-zerospill-verify-mma-fp16
                      'paired-k-zerospill-verify-mma-fp32)
-  sram-bytes:      (compute-tile-sram-bytes
-                     (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self bk)
-                     (.@ self bank-pad) (.@ self staged-weights) 2)
+  sram-bytes:      (fx+ (compute-tile-sram-bytes
+                          (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self bk)
+                          (.@ self bank-pad) (.@ self staged-weights) 2)
+                        (.@ self prologue-sram-bytes))
   live-mmas:       (compute-live-mma-accumulators
                      (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self warps)
                      (.@ self staged-weights) 8 8 (.@ self accum-prec))
+  port-slots:      (tile-op-default-port-slots self)
+  execution-track: (tile-op-execution-track self)
   content-key:     (tile-op-content-key self)
   pso-name:        (let* ((tag  (if (eq? (.@ self accum-prec) 'fp16-high-throughput) "f16" "f32"))
                           (base (string-append (.@ self pso-prefix) "_pk_v"
@@ -104,9 +126,13 @@
                           (ct   (.@ self custom-tag)))
                      (cond
                        (ct (string-append base "_" ct))
-                       ((pair? (.@ self transforms))
+                       ((or (pair? (.@ self transforms))
+                            (not (eq? (.@ self prologue-id) 'identity)))
                         (string-append base "_c" (substring (.@ self content-key) 0 8)))
                        (else base)))
+  .compile-plan:
+    (lambda ()
+      (compile-tile-op-blueprint->plan self))
   .to-descriptor:
     (lambda ()
       (make-algebraic-tile-descriptor
@@ -128,44 +154,48 @@
     (lambda (L)
       (error "TileOpBase.: abstract .emit-ast must be overridden" (.@ self op-family))))
 
-;; Unified Narrow-M Verify Matrix-Engine Prototype (`Linear`, `SwiGLU`, `LMHead`, `ClosedSetShortlist`).
+;; Unified Algebraic Tiled-MMA Skeleton (`Linear`, `SwiGLU`, `LMHead`, `ClosedSetShortlist`).
+;; Strictly ZERO `cond` on `prologue-id` or `epilogue-id`, AND strictly ZERO manual
+;; `if-compile m8?/m32?/dual?` pyramids: all staging, accumulator grids, and K-MAC loops
+;; are derived algebraically from `sA-layout`, `coop-copy-a`, and `mma-grid`!
 (.def (PairedKVerifyMatrixOp. self [TileOpBase.])
   op-family: 'paired-k-verify
   .emit-load-sa:
     (lambda (L x-sym k-sym)
-      (let* ((bm   (.@ self bm))
-             (sk   (.@ self stride-k))
-             (m32? (fx= bm 32))
-             (one-pass
-               (lambda (r-expr)
-                 (tile-ir-stmts L
-                   (if (and (< ,r-expr bm) (< (+ k0 mc4) ,k-sym))
-                     ((st-local half4 (+ sA (+ (* ,r-expr (u ,sk)) mc4))
-                        (f32x4->f16x4
-                          (ld-ro float4
-                            (+ (+ ,x-sym (* (call ulong (+ b0 ,r-expr)) (call ulong ,k-sym)))
-                               (+ k0 mc4))))))
-                     ((st-local half4 (+ sA (+ (* ,r-expr (u ,sk)) mc4))
-                        (call half4 (f16-lit 0.0)))))))))
-        (cond
-          ((fx= bm 8) (tile-ir-stmts L (if (< tid (u 128)) ((splice (one-pass 'mr0))))))
-          (m32?       (append (one-pass 'mr0) (one-pass '(+ mr0 (u 16)))))
-          (else       (one-pass 'mr0)))))
+      (emit-coop-stage-tile! L (.@ self coop-copy-a) (.@ self sA-layout)
+                             'sA x-sym k-sym 'bm self))
+  .emit-structured-ir:
+    (lambda (L)
+      (let* ((ep-args  (.call self .epilogue-args L))
+             (pr-args  (.call self .prologue-args L (length ep-args)))
+             (all-args (append ep-args pr-args))
+             (kast     (.call self .emit-ast L))
+             (decls    (map tensor-port-slot-port-id (.@ self port-slots)))
+             (pnames   (.call self .prologue-arg-names)))
+        (make-structured-tile-kernel-ir
+          (.@ self pso-name)
+          (.@ self prologue-id)
+          (.@ self epilogue-id)
+          decls
+          pnames
+          (length all-args)
+          kast)))
   .emit-ast:
     (lambda (L)
-      (let* ((bm    (.@ self bm))
-             (bn    (.@ self bn))
-             (sk    (.@ self stride-k))
-             (m8?   (fx= bm 8))
-             (m32?  (fx= bm 32))
-             (f16?  (eq? (.@ self accum-prec) 'fp16-high-throughput))
-             (dual? (fx= (.@ self staged-weights) 2))
-             (ndim  (.@ self n-dim-sym))
-             (kdim  (.@ self k-dim-sym))
-             (ridx  (.call self .row-index-expr L))
-             (nm    (string->symbol (.@ self pso-name))))
+      (let* ((bm       (.@ self bm))
+             (bn       (.@ self bn))
+             (sk       (.@ self stride-k))
+             (grid     (.@ self mma-grid))
+             (dual?    (fx= (.@ self staged-weights) 2))
+             (ndim     (.@ self n-dim-sym))
+             (kdim     (.@ self k-dim-sym))
+             (ridx     (.call self .row-index-expr L))
+             (ep-args  (.call self .epilogue-args L))
+             (pr-args  (.call self .prologue-args L (length ep-args)))
+             (all-args (append ep-args pr-args))
+             (nm       (string->symbol (.@ self pso-name))))
         (tile-kernel-2d-tid L nm
-          ((splice-args (.call self .epilogue-args L)))
+          ((splice-args all-args))
           (decl uint n0 (* (gid-x) (u ,bn)))
           (decl uint b0 (* (gid-y) (u ,bm)))
           (if (or (>= n0 ,ndim) (>= b0 B)) ((return)))
@@ -176,36 +206,7 @@
             ((local-array half sBg (* bn sk))
              (local-array half sBu (* bn sk)))
             ((local-array half sB  (* bn sk))))
-          (if-compile dual?
-            ((if-compile m8?
-               ((mma-acc-typed f16? c0)
-                (decl uint is_u_sg (shr sg (u 2)))
-                (decl uint sg_n (* (bit-and sg (u 3)) (u 8))))
-               ((if-compile m32?
-                  ((mma-acc-typed f16? g0)
-                   (mma-acc-typed f16? g1)
-                   (mma-acc-typed f16? u0)
-                   (mma-acc-typed f16? u1)
-                   (decl uint sg_m (* (shr sg (u 1)) (u 8)))
-                   (decl uint sg_n (* (bit-and sg (u 1)) (u 16))))
-                  ((mma-acc-typed f16? g0)
-                   (mma-acc-typed f16? u0)
-                   (decl uint sg_m (* (shr sg (u 2)) (u 8)))
-                   (decl uint sg_n (* (bit-and sg (u 3)) (u 8))))))))
-            ((if-compile m8?
-               ((mma-acc-typed f16? c0)
-                (decl uint sg_n (* sg (u 8))))
-               ((if-compile m32?
-                  ((mma-acc-typed f16? c0)
-                   (mma-acc-typed f16? c1)
-                   (mma-acc-typed f16? c2)
-                   (mma-acc-typed f16? c3)
-                   (decl uint sg_m (* (shr sg (u 1)) (u 8)))
-                   (decl uint sg_n (* (bit-and sg (u 1)) (u 32))))
-                  ((mma-acc-typed f16? c0)
-                   (mma-acc-typed f16? c1)
-                   (decl uint sg_m (* (shr sg (u 2)) (u 8)))
-                   (decl uint sg_n (* (bit-and sg (u 3)) (u 16)))))))))
+          (splice (emit-mma-grid-decls L grid))
           (decl uint mr0 (shr tid (u 4)))
           (decl uint mc4 (shl (bit-and tid (u 15)) (u 2)))
           (if-compile dual?
@@ -229,72 +230,14 @@
                        (set! (ref sB (+ (* lr (u ,sk)) (+ (* wq (u 16)) zi))) (f16-lit 0.0))))))
                  ((splice (.call self .emit-pk-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))))
             (barrier)
-            (if-compile dual?
-              ((if-compile m8?
-                 ((if (== is_u_sg (u 0))
-                    ((pragma-unroll)
-                     (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                       (mma-frag a0) (mma-frag b0)
-                       (mma-load a0 sA sk kk (u 0) #f)
-                       (mma-load b0 sBg sk kk sg_n #t)
-                       (mma-mulacc c0 a0 b0)))
-                    ((pragma-unroll)
-                     (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                       (mma-frag a0) (mma-frag b0)
-                       (mma-load a0 sA sk kk (u 0) #f)
-                       (mma-load b0 sBu sk kk sg_n #t)
-                       (mma-mulacc c0 a0 b0)))))
-                 ((if-compile m32?
-                    ((if (< sg_m bm)
-                       ((pragma-unroll)
-                        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                          (mma-frag a0) (mma-frag bg0) (mma-frag bg1) (mma-frag bu0) (mma-frag bu1)
-                          (mma-load a0 sA sk kk sg_m #f)
-                          (mma-load bg0 sBg sk kk sg_n #t)
-                          (mma-load bg1 sBg sk kk (+ sg_n (u 8)) #t)
-                          (mma-load bu0 sBu sk kk sg_n #t)
-                          (mma-load bu1 sBu sk kk (+ sg_n (u 8)) #t)
-                          (mma-mulacc g0 a0 bg0) (mma-mulacc g1 a0 bg1)
-                          (mma-mulacc u0 a0 bu0) (mma-mulacc u1 a0 bu1)))))
-                    ((if (< sg_m bm)
-                       ((pragma-unroll)
-                        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                          (mma-frag a0) (mma-frag bg0) (mma-frag bu0)
-                          (mma-load a0 sA sk kk sg_m #f)
-                          (mma-load bg0 sBg sk kk sg_n #t)
-                          (mma-load bu0 sBu sk kk sg_n #t)
-                          (mma-mulacc g0 a0 bg0)
-                          (mma-mulacc u0 a0 bu0)))))))))
-              ((if-compile m8?
-                 ((pragma-unroll)
-                  (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                    (mma-frag a0) (mma-frag b0)
-                    (mma-load a0 sA sk kk (u 0) #f)
-                    (mma-load b0 sB sk kk sg_n #t)
-                    (mma-mulacc c0 a0 b0)))
-                 ((if-compile m32?
-                    ((if (< sg_m bm)
-                       ((pragma-unroll)
-                        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                          (mma-frag a0) (mma-frag b0) (mma-frag b1)
-                          (mma-load a0 sA sk kk sg_m #f)
-                          (mma-load b0 sB sk kk sg_n #t)
-                          (mma-load b1 sB sk kk (+ sg_n (u 8)) #t)
-                          (mma-mulacc c0 a0 b0) (mma-mulacc c1 a0 b1)
-                          (mma-load b0 sB sk kk (+ sg_n (u 16)) #t)
-                          (mma-load b1 sB sk kk (+ sg_n (u 24)) #t)
-                          (mma-mulacc c2 a0 b0) (mma-mulacc c3 a0 b1)))))
-                    ((if (< sg_m bm)
-                       ((pragma-unroll)
-                        (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
-                          (mma-frag a0) (mma-frag b0) (mma-frag b1)
-                          (mma-load a0 sA sk kk sg_m #f)
-                          (mma-load b0 sB sk kk sg_n #t)
-                          (mma-load b1 sB sk kk (+ sg_n (u 8)) #t)
-                          (mma-mulacc c0 a0 b0)
-                          (mma-mulacc c1 a0 b1))))))))))
+            (splice (if dual?
+                      (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu sk)
+                      (emit-mma-grid-k-mac! L grid 'sA 'sB  #f   sk)))
             (barrier))
           (splice (.call self .emit-epilogue L))))))
+
+;; Canonical Algebraic Skeleton Alias #1: Tiled-MMA Skeleton
+(def TiledMmaSkeleton. PairedKVerifyMatrixOp.)
 
 ;; BM=64 Mega-Wave Prefill Prototype.
 (.def (PairedKMegaMatrixOp. self [TileOpBase.])
@@ -317,6 +260,9 @@
   operand-a-reuse:        (if (fx= (.@ self bm) 1) 1 4)
   pso-name:               (string-append (.@ self pso-prefix) "_zshift_"
                                          (.@ self qname) "_m" (number->string (.@ self bm))))
+
+;; Canonical Algebraic Skeleton Alias #2: Zero-SRAM Register-Stream Skeleton
+(def RegisterStreamSkeleton. ZeroShiftHoistedGemvOp.)
 
 ;; First-Class Recurrent GDN / SSM Prototype.
 (.def (RecurrentGdnTileOp. self [TileOpBase.])

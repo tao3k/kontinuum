@@ -124,7 +124,7 @@ contaminates the architectural mental model.
   =runtime/decode/eagle-keg3-codec.ss=,
   =runtime/decode/eagle-safetensors-loader.ss=, and
   =runtime/decode/eagle-tree-draft-engine.ss= implement Pillars 2 and 1
-  purely in POO + 5-backend portable =tile-op-dsl.ss= with zero C/FFI edits.
+  purely in POO + 5-backend portable =kernel/tile-lang/syntax.ss= with zero C/FFI edits.
 
 ** 5. Future Phase: Pure-Scheme Periodic Vertical-Domain Self-Distillation
 

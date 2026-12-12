@@ -12,7 +12,7 @@
 ;;;   - ZERO hardcoded macOS/Apple/CUDA thresholds, ZERO raw C enum numbers,
 ;;;     ZERO magic SRAM byte constants, and ZERO model-specific dimension defaults.
 ;;;   - Every tile descriptor's SRAM footprint and live MMA accumulator count are
-;;;     derived algebraically from tile geometry (`tile-engine-contract.ss`).
+;;;     derived algebraically from tile geometry (`kernel/tile-lang/contract.ss`).
 ;;;   - Smooth Williams-Waterman-Patterson Roofline + Little's Law SRAM Occupancy
 ;;;     + Register-File Live-MMA Admissibility Guard parameterized purely by the
 ;;;     active `AcceleratorProfileContract` JSON profile.
@@ -24,10 +24,20 @@
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        "./tile-engine-contract.ss")
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
-  (import: "./tile-engine-contract.ss")
+  ;; Tile-engine contract vocabulary (owned by `kernel/tile-lang/contract.ss`), re-exported
+  ;; by name only so dispatch consumers keep one import without pulling the whole language.
+  QuantDtypeSymbol TileOperatorSymbol TileFamilySymbol AccumulatorPrecisionSymbol
+  BatchCoverageModeSymbol RecurrentCommitPolicySymbol
+  ggml-wire-dtype->symbol symbol->ggml-wire-dtype
+  quant-dtype-block-spec quant-dtype-bytes-per-weight
+  compute-tile-sram-bytes compute-live-mma-accumulators
+  TileKernelDescriptorContract TileEngineContract
+  (struct-out tile-kernel-descriptor)
+  (struct-out tile-dispatch-plan)
+  make-algebraic-tile-descriptor
   +baseline-fallback-tile-descriptors+
   +unified-tile-descriptors+
   (struct-out tile-solver-calibration)

@@ -26,7 +26,7 @@
 ;;;      `1.10x` verified speedup, exact WY recurrence formula).
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         "./spec-quant-formats.ss")
 
 (export

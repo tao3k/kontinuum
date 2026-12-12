@@ -20,7 +20,7 @@
 ;;;     (`REQ-EMMU-83`), keeping AST Spine tokens unconditionally at full `top_k`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering)
+        :tao3k/kontinuum/kernel/tile-lang)
 
 (export
   emit-oopp-pyramid-conv-tiles-ast)

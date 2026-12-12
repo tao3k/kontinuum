@@ -13,7 +13,7 @@
 ;;;     1-pass W read for `B <= 8`). ZERO digits in filename.
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats)
 
 (export

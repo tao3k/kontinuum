@@ -17,7 +17,7 @@ operators using native =:clan/poo/object= composition.
 * 1. Four-Layer Object Architecture
 
 #+begin_example
-  Layer 0 [Kernel Body IR]     kernel/tile-pipeline/tile-op-dsl.ss
+  Layer 0 [Kernel Body IR]     kernel/tile-lang/syntax.ss
                                Hygienic `defrules` for single-kernel GPU bodies ONLY.
 
   Layer 1 [Composable Ops]     kernel/tile-pipeline/tile-op-{mixins,prototypes,spec-frontend}.ss

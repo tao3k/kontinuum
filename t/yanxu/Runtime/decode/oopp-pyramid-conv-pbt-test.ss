@@ -9,7 +9,7 @@
 ;;;              Warmup-Safe Non-Spine Router-Mass Wave Planner (`REQ-EMMU-76/82/83`)
 
 (import :std/test
-        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles

@@ -17,7 +17,7 @@ Live Apple M2 Pro silicon roofline profiling (`16-core`, `~155 GB/s` sustained U
 5. `Qwen4-35B` `B=1` vs `B=3` had a 1-token near-tie diff (`diff@23`) because `B=1` `GLU Q8_0` and `SHEXP_DOWN Q8_0` fell back to legacy `lib 0` instead of `spec-*_m1`.
 
 ** Decision (100% Pure Scheme + 5-Backend Portable Tile IR, 0 `.m` Edits, 1-Line GGUF Cursor Case)
-1. **5-Backend Portable 256-Thread Coalesced `BK=64` Matrix-Engine Tiles (`BM=32` & `BM=64`)** (`kernel/tile-pipeline/portable-tile-lowering.ss`, `kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss`):
+1. **5-Backend Portable 256-Thread Coalesced `BK=64` Matrix-Engine Tiles (`BM=32` & `BM=64`)** (`kernel/tile-lang/lowering.ss`, `kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss`):
    - Extend `TileLoweringBase.` with 7 portable `8x8` MMA combinators (`.f16-lit`, `.lcast`, `.mma-acc-decl`, `.mma-acc-h-decl`, `.mma-frag-decl`, `.mma-load`, `.mma-acc`, `.mma-store`) across `Metal AMX`, `CUDA WMMA`, `ROCm MFMA`, `Ascend Cube`, and `Vulkan CoopMat`.
    - Emit 14 coalesced `BK=64` 256t kernels (`QMM` `Q4_0/Q8_0/Q5_K` `m32/m64`, Fused `GLU` `Q4_0/Q8_0` `m32/m64`, `LM_HEAD` `Q4_0/Q6_K` `m32/m64`):
      - `B in 9..32`: `BM=32, BN=64` FP32-acc (`12.3 KiB` local SRAM, `1` weight pass).

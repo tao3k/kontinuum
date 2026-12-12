@@ -14,7 +14,7 @@ module compact_moe_recurrent_spec {
   pure val STRIDE = 36
   pure val UNIFIED_MAX_LIVE_MMA = 8
 
-  // Algebraic SRAM formula matching `compute-tile-sram-bytes` (`tile-engine-contract.ss`)
+  // Algebraic SRAM formula matching `compute-tile-sram-bytes` (`kernel/tile-lang/contract.ss`)
   pure def compactMmaSram(tileM: int, stripeN: int, stagedWeights: int): int =
     (tileM + stagedWeights * stripeN) * STRIDE * 2
 
