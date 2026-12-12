@@ -25,10 +25,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core)
 
 (export scheduler-core-sync-vsync-lifecycle-spec-test

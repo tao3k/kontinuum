@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         "spec-egress-broker.ss")

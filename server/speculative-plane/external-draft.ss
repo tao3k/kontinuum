@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler

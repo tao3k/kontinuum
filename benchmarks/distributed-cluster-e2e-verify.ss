@@ -34,8 +34,8 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/actor-protocol/engine-actor

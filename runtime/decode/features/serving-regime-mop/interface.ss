@@ -12,7 +12,7 @@
 
 (.def Feature
   name: 'serving-regime-mop
-  requires: '(epistemic-orchestrator)
+  requires: '(decode/epistemic-orchestrator)
   scope-contract: DecodeServingRegimeMopFeatureContract
   exports:
   (.o serving-regime-mop: ServingRegimeMopFeatureExports.))

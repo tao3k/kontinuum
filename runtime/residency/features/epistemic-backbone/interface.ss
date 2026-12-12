@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(frontier-governance)
+  requires: '(residency/frontier-governance)
   implied-modules: '()
   refine: EnableEpistemicBackbone
   contract: EpistemicBackboneFeatureContract)

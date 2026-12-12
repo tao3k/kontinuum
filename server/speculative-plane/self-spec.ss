@@ -15,7 +15,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/compute-plane/worker-executor

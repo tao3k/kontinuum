@@ -12,7 +12,7 @@
 
 (.def Feature
   name: 'structural-cone-spec
-  requires: '(serving-regime-mop structural-grammar jacobi-lookahead)
+  requires: '(decode/serving-regime-mop decode/structural-grammar decode/jacobi-lookahead)
   scope-contract: DecodeStructuralConeSpecFeatureContract
   exports:
   (.o structural-cone-spec: StructuralConeSpecFeatureExports.))

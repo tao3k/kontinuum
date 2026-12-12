@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(adaptive-actor-supervisor)
+  requires: '(concurrency/adaptive-actor-supervisor)
   implied-modules: '()
   refine: EnableConcurrencyWorkerIoLane
   contract: ConcurrencyWorkerIoLaneFeatureContract)

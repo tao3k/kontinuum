@@ -34,9 +34,9 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor)
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor)
 
 (export actor-lockfree-coordination-spec-test
         actor-lockfree-coordination-protocol-pbt-test)

@@ -16,15 +16,15 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
         :tao3k/kontinuum/std/lease/objects
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string))
 
 (export causal-ir-think-mcone-proof-serving-span-test)

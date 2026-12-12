@@ -31,11 +31,5 @@
         "expert-mesh-directory"
         "expert-raw-slab-lane"
         "residency-mesh-bridge"
-        "span-serving-turn-exec"
-        "span-serving-actor"
-        "mcone-hole-turn-exec"
-        "mcone-hole-actor"
-        "bitplane-fastweight-turn-exec"
-        "bitplane-fastweight-actor"
         "serving-convergence-turn"
         "serving-convergence-actor")))

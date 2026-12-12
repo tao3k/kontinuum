@@ -39,4 +39,11 @@
               moe-strata-cache
               spec-tree-actors
               think-continuation-trap
-              oopp-wave-bridge))
+              oopp-wave-bridge
+              hole-dag-actors
+              span-serving-actors
+              bitplane-fastweight-actors
+              memory-governor-policy
+              checkpoint-protocol
+              serving-session-records
+              scheduler-credit))

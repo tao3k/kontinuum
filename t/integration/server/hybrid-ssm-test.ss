@@ -10,7 +10,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
-        (only-in :tao3k/kontinuum/server/scheduler-plane/serve-types
+        (only-in :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
                  model-prefix-align-pos
                  model-prefix-keep-blocks
                  model-prefix-publish-tokens))

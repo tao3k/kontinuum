@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/speculative-plane/spec-prefix-admission
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export vm-residency-governor-test)

@@ -26,18 +26,19 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -341,7 +342,7 @@
              (mcone-sup (start-mcone-hole-supervisor!))
              (span-sup  (start-span-kernel-supervisor!))
              (br        (live-convergence-supervisor-bridge conv-sup))
-             (wf-sup    (live-convergence-supervisor-wave-f-sup conv-sup))
+             (wf-sup    (live-convergence-supervisor-bitplane-fw-sup conv-sup))
              (piece-fn  (lambda (tid)
                           (case tid
                             ((10) "def ") ((11) "add(a, b):") ((12) " return a + b")
@@ -386,7 +387,7 @@
                  (r1 (make-symbolic-fast-weight-rule
                        "http-t1-rule" 'coding-edit (list p1) '() "def fast(): return 42"
                        2 1 2 1 1 0 (make-atomic-fxbox 0))))
-            (wave-f-supervisor-distill-rule! wf-sup r1 1 2 #t)
+            (bitplane-fw-supervisor-distill-rule! wf-sup r1 1 2 #t)
             (let-values (((bw1 raw1) (make-mem-sse-sink)))
               (let ((rc1 (serve-openai-five-tier-http-direct!
                            conv-sup bw1 #t #t "http-t1" "qwen-435b" p1 'coding-edit 1 16 #f

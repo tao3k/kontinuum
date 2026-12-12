@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor

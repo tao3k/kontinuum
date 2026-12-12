@@ -27,10 +27,11 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-turn)
@@ -98,7 +99,7 @@
 
 (def (start-live-convergence-supervisor! (bridge-opt #f)
                                          (span-sup-opt #f)
-                                         (wave-f-sup-opt #f))
+                                         (bitplane-fw-sup-opt #f))
   => live-convergence-supervisor
   (let-values (((nshards nlb hw) (resolve-adaptive-serving-mesh-shards)))
     (let* ((owns-br?  (not (epistemic-bridge? bridge-opt)))
@@ -109,10 +110,10 @@
            (sp-sup    (if owns-sp?
                         (start-span-kernel-supervisor! total-4d-vec: '(16777216 16777216 16777216 1048576))
                         (:- span-sup-opt span-kernel-supervisor)))
-           (owns-wf?  (not (wave-f-kernel-supervisor? wave-f-sup-opt)))
+           (owns-wf?  (not (bitplane-fw-kernel-supervisor? bitplane-fw-sup-opt)))
            (wf-sup    (if owns-wf?
-                        (start-wave-f-kernel-supervisor! #f #f '(16777216 16777216 16777216 1048576))
-                        (:- wave-f-sup-opt wave-f-kernel-supervisor)))
+                        (start-bitplane-fw-kernel-supervisor! #f #f '(16777216 16777216 16777216 1048576))
+                        (:- bitplane-fw-sup-opt bitplane-fw-kernel-supervisor)))
            (ledger    (make-lease-ledger
                         '(16777216 16777216 16777216 1048576) LeasePolicyBase. #f 'live-convergence-ledger))
            (lg-if     (cast LeaseLedgerIface ledger))
@@ -149,7 +150,7 @@
                                        (let ((res (with-catch
                                                     (lambda (_e) (cons #f 'distill-error))
                                                     (lambda ()
-                                                      (execute-wave-f-distill-observation!
+                                                      (execute-bitplane-fw-distill-observation!
                                                         wf-sup reg-sym p-str o-str cmask 101 202)))))
                                          (when (and (pair? res) (car res))
                                            (atomic-fxbox-fetch-add! admit-b 1 (memory-order relaxed))
@@ -210,7 +211,7 @@
                                     (['causal-rewind]
                                      (let* ((all-mask #x000FFFFFFFFFFFFF)
                                             (_br      (epistemic-guarded-rewind! br 0 0 all-mask))
-                                            (wfres    (wave-f-supervisor-trigger-dred-invalidation! wf-sup all-mask)))
+                                            (wfres    (bitplane-fw-supervisor-trigger-dred-invalidation! wf-sup all-mask)))
                                        (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1)
                                        (--> wfres))
                                      (loop))
@@ -220,7 +221,7 @@
                                             (mask (:- rmask :fixnum))
                                             (ok?  (epistemic-guarded-rewind! br tp sf mask)))
                                        (when ok?
-                                         (wave-f-supervisor-trigger-dred-invalidation! wf-sup mask)
+                                         (bitplane-fw-supervisor-trigger-dred-invalidation! wf-sup mask)
                                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1))
                                        (--> ok?))
                                      (loop))
@@ -262,13 +263,13 @@
       (epistemic-register-bridge-observer!
         br 'live-convergence-dred-sync
         (lambda (op mask _fact-id _wep)
-          (unless (wave-f-kernel-supervisor-closed? wf-sup)
+          (unless (bitplane-fw-kernel-supervisor-closed? wf-sup)
             (cond
               ((eq? op 'retract)
-               (wave-f-supervisor-trigger-dred-invalidation! wf-sup (if (and (fixnum? mask) (fx> mask 0)) mask 1))
+               (bitplane-fw-supervisor-trigger-dred-invalidation! wf-sup (if (and (fixnum? mask) (fx> mask 0)) mask 1))
                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 8 1))
               ((eq? op 'policy-bump)
-               (wave-f-supervisor-trigger-dred-invalidation! wf-sup #x000FFFFFFFFFFFFF)
+               (bitplane-fw-supervisor-trigger-dred-invalidation! wf-sup #x000FFFFFFFFFFFFF)
                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1))))))
       (let wait-lb ((i 0))
         (when (fx< i nlb)
@@ -319,8 +320,8 @@
     (atomic-fxbox-set! (live-convergence-supervisor-closed-box sup) 1 (memory-order release))
     ;; Step 4: Tear down lease ledger, child supervisors, and owned bridge.
     (lease-ledger-close! (live-convergence-supervisor-lease-ledger-raw sup))
-    (when (live-convergence-supervisor-owns-wave-f-sup? sup)
-      (stop-wave-f-kernel-supervisor! (live-convergence-supervisor-wave-f-sup sup)))
+    (when (live-convergence-supervisor-owns-bitplane-fw-sup? sup)
+      (stop-bitplane-fw-kernel-supervisor! (live-convergence-supervisor-bitplane-fw-sup sup)))
     (when (live-convergence-supervisor-owns-span-sup? sup)
       (stop-span-kernel-supervisor! (live-convergence-supervisor-span-sup sup)))
     (when (live-convergence-supervisor-owns-bridge? sup)

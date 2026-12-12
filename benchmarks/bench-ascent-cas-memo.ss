@@ -10,8 +10,8 @@
 
 (import :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve)
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session)
 
 (export main)
 

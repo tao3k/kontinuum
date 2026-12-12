@@ -24,11 +24,12 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

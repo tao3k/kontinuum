@@ -25,8 +25,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
 
 (export

@@ -98,7 +98,7 @@
         (only-in :tao3k/kontinuum/runtime/decode/interface DecodeEngine)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/types EmmuKvScopeType)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/interface EmmuKv)
-        (only-in :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        (only-in :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
                  scheduler-fastpath-reset!
                  scheduler-fastpath-record-mutex!
                  scheduler-fastpath-record-host-us!

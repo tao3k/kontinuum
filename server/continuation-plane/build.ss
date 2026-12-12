@@ -6,9 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("serving-effects"
-        "hole-dag-effects"
-        "bitplane-fastweight-effects"
+      '(
         "continuation-vm-branches"
         "continuation-vm-prefill"
         "continuation-vm-spec"

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
 
 (export agent-shield-env-default?

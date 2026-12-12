@@ -397,7 +397,7 @@
              (pd-if  ((.@ pd-exp make-iface) dist)))
         (check (.@ eb-feat.Feature refine) => EnableDecodeEpistemicBridge)
         (check (.@ eb-feat.Feature contract) => DecodeEpistemicBridgeFeatureContract)
-        (check (.@ eb-feat.Feature requires) => '(epistemic-orchestrator))
+        (check (.@ eb-feat.Feature requires) => '(decode/epistemic-orchestrator))
         (check (.@ eb-exp pipeline) => EpistemicServingPipeline.)
         (check (.@ eb-exp telemetry) => EpistemicServingTelemetryCollector.)
         (using (eb eb-if :- EpistemicDecodeBridgeIface)

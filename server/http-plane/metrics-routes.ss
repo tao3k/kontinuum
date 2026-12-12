@@ -12,13 +12,14 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
@@ -32,12 +33,12 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/http-plane/agent-context-shield
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline

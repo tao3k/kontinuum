@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)

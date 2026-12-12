@@ -23,19 +23,20 @@
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 
-(export wave-f-bitplane-fastweight-actor-effect-test
-        wave-f-spec-test)
+(export bitplane-fw-bitplane-fastweight-actor-effect-test
+        bitplane-fw-spec-test)
 
 (def (%str-find (hay : :string) (needle : :string)) => :fixnum
   (let ((hlen (string-length hay))
@@ -153,7 +154,7 @@
   (feature: 'bitplane-fastweight-actor-effect-kernel)
 
   (properties
-    (property "wave-f-actor-effect-satisfies-live-quint-refinement-and-zero-ulp" (spec)
+    (property "bitplane-fw-actor-effect-satisfies-live-quint-refinement-and-zero-ulp" (spec)
       (trials: 48)
       (seed: 20261209)
       ((nslots   (gen-fixnum-range 1 4))
@@ -161,7 +162,7 @@
        (dred-r   (gen-fixnum-range 0 4))
        (fw-mode  (gen-fixnum-range 0 2)))
       (let* ((dred?    (fx= dred-r 0))
-             (sup      (start-wave-f-kernel-supervisor!))
+             (sup      (start-bitplane-fw-kernel-supervisor!))
              (lsb-c    (make-atomic-fxbox 0))
              (lsb-s    (make-atomic-fxbox 0)))
         (unwind-protect
@@ -169,7 +170,7 @@
             (when (fx= fw-mode 1)
               (let-values (((lits slots)
                             (compile-fastweight-pattern "emit {{VAR:k:ident}}")))
-                (wave-f-supervisor-distill-rule!
+                (bitplane-fw-supervisor-distill-rule!
                   sup
                   (make-symbolic-fast-weight-rule
                     "pbt-fw" 'coding-edit lits slots "val={{BIND:k}}"
@@ -180,42 +181,42 @@
                      (all-ambig? (fx= (fxand msb-mask (fx- (fxarithmetic-shift-left 1 nslots) 1)) 0))
                      (hook (and dred? all-ambig? (not (fx= fw-mode 1))
                                 (lambda (_slots)
-                                  (wave-f-supervisor-trigger-dred-invalidation! sup 2))))
+                                  (bitplane-fw-supervisor-trigger-dred-invalidation! sup 2))))
                      (dec (%make-mixed-progressive-decoder msb-mask lsb-c lsb-s))
-                     (treq (make-wave-f-turn-request
+                     (treq (make-bitplane-fw-turn-request
                              "pbt-req" "qwen4-35b" #t prompt 'coding-edit
                              nslots 8 2 100 18 100
                              em-if dec #f (lambda (_tid) "")
                              (s64vector 256 1000 1000 1) #f hook))
-                     (rcpt (serve-wave-f-turn-via-actor! sup treq)))
-                (and (wave-f-turn-receipt-refinement-ok? rcpt)
-                     (null? (wave-f-turn-receipt-refinement-violations rcpt))
-                     (wave-f-turn-receipt-lease-conserved? rcpt)
-                     (fx= (wave-f-turn-receipt-lsb-wasted rcpt) 0)
+                     (rcpt (serve-bitplane-fw-turn-via-actor! sup treq)))
+                (and (bitplane-fw-turn-receipt-refinement-ok? rcpt)
+                     (null? (bitplane-fw-turn-receipt-refinement-violations rcpt))
+                     (bitplane-fw-turn-receipt-lease-conserved? rcpt)
+                     (fx= (bitplane-fw-turn-receipt-lsb-wasted rcpt) 0)
                      (cond
                        ((fx= fw-mode 1)
-                        (and (eq? (wave-f-turn-receipt-status rcpt) 'ok-fastweight)
-                             (fx= (wave-f-turn-receipt-gpu-waves-executed rcpt) 0)
-                             (string=? (wave-f-turn-receipt-output-text rcpt) "val=ok_sym")
+                        (and (eq? (bitplane-fw-turn-receipt-status rcpt) 'ok-fastweight)
+                             (fx= (bitplane-fw-turn-receipt-gpu-waves-executed rcpt) 0)
+                             (string=? (bitplane-fw-turn-receipt-output-text rcpt) "val=ok_sym")
                              (fx= (live-sse-emitter-done-count em-raw) 1)))
                        ((and dred? all-ambig?)
-                        (and (eq? (wave-f-turn-receipt-status rcpt) 'aborted-dred)
+                        (and (eq? (bitplane-fw-turn-receipt-status rcpt) 'aborted-dred)
                              (fx= (atomic-fxbox-ref lsb-c (memory-order acquire)) 0)
                              (fx= (live-sse-emitter-done-count em-raw) 0)))
                        (else
-                        (and (eq? (wave-f-turn-receipt-status rcpt) 'ok-progressive)
+                        (and (eq? (bitplane-fw-turn-receipt-status rcpt) 'ok-progressive)
                              (fx<= (atomic-fxbox-ref lsb-c (memory-order acquire)) 1)
                              (fx= (live-sse-emitter-done-count em-raw) 1))))))))
-          (stop-wave-f-kernel-supervisor! sup)))))
+          (stop-bitplane-fw-kernel-supervisor! sup)))))
 
   (complexity
-    (law "tail-wave-f-effect-and-msb-oracle-is-O-const" (spec)
+    (law "tail-bitplane-fw-effect-and-msb-oracle-is-O-const" (spec)
       (class: 'O-const)
       (sizes: (16 64 256 1024))
       (setup: (_n)
         (make-msb-plane-probe "o" 0 1 2 1800 300 100 2048 2048 "x"))
       (op: (p _n)
-        (with-tail-wave-f-effects
+        (with-tail-bitplane-fw-effects
           (lambda (_r) #f)
           (lambda (r) (select-bitplane-precision-fast
                         BitPlaneFastWeightEngine. ProgressiveColdRegime.
@@ -231,14 +232,14 @@
                   (lp (fx+ i 1) (fx+ acc 1))))))))))
 
   (benchmarks
-    (benchmark "tail-wave-f-msb-oracle-zero-capture" (spec)
+    (benchmark "tail-bitplane-fw-msb-oracle-zero-capture" (spec)
       (iters: 300)
       (warmup: 30)
       (samples: 3)
       (setup: ()
         (make-msb-plane-probe "b" 0 1 2 1800 300 100 2048 2048 "x"))
       (op: (p)
-        (with-tail-wave-f-effects
+        (with-tail-bitplane-fw-effects
           (lambda (_r) #f)
           (lambda (r) (select-bitplane-precision-fast
                         BitPlaneFastWeightEngine. ProgressiveColdRegime.
@@ -253,20 +254,19 @@
                   (perform-certify-msb-interval! (:- p msb-plane-probe) 'progressive-cold-novelty)
                   (lp (fx+ i 1) (fx+ acc 1)))))))))))
 
-(define-algorithm-test-suite wave-f-spec-test
+(define-algorithm-test-suite bitplane-fw-spec-test
   "Wave F Progressive Bit-Plane, MoE/Local Exit & Online Symbolic Fast-Weights `Std.Testing` Spec"
   WaveFBitPlaneFastWeightSpec.)
 
-(def wave-f-bitplane-fastweight-actor-effect-test
+(def bitplane-fw-bitplane-fastweight-actor-effect-test
   (test-suite "Wave F: Progressive Bit-Plane 0-ULP, MoE/Local Exit & Online Symbolic Fast-Weights Actor-Effect Kernel"
 
     (test-case "1. Static Architectural Hygiene (<=800L, 0 Any, 0 ObjectContract., 0 .cc, 0 C/FFI, 0 ADR)"
       (let ((new-files
              '("runtime/decode/features/bitplane-fastweight/mop.ss"
                "runtime/decode/features/bitplane-fastweight/store.ss"
-               "server/epistemic-plane/bitplane-fastweight-mop.ss"
-               "server/continuation-plane/bitplane-fastweight-effects.ss"
-               "server/actor-protocol/bitplane-fastweight-actor.ss"))
+               "runtime/residency/features/bitplane-fastweight-actors/effects.ss"
+               "runtime/residency/features/bitplane-fastweight-actors/actor.ss"))
             (wired-files
              '("server/http-plane/metrics-routes.ss")))
         (for-each
@@ -286,15 +286,15 @@
           (append new-files wired-files))))
 
     (test-case "2. Compile-Time Certified Wave F Effect Manifests across all 4 KUse Modes"
-      (check (eq? (cdr (assq 'dispatch-kind +tail-wave-f-effects-manifest+)) 'tail) => #t)
-      (let ((ops (cdr (assq 'modes +tail-wave-f-effects-manifest+))))
+      (check (eq? (cdr (assq 'dispatch-kind +tail-bitplane-fw-effects-manifest+)) 'tail) => #t)
+      (let ((ops (cdr (assq 'modes +tail-bitplane-fw-effects-manifest+))))
         (check (eq? (cdr (assq 'probe-fast-weight ops)) 'tail-resumptive) => #t)
         (check (eq? (cdr (assq 'certify-msb-interval ops)) 'tail-resumptive) => #t)
         (check (eq? (cdr (assq 'prune-moe-experts ops)) 'tail-resumptive) => #t)
         (check (eq? (cdr (assq 'check-local-exit ops)) 'tail-resumptive) => #t))
-      (let ((fops (cdr (assq 'modes +full-wave-f-effects-manifest+))))
+      (let ((fops (cdr (assq 'modes +full-bitplane-fw-effects-manifest+))))
         (check (eq? (cdr (assq 'probe-fast-weight fops)) 'tail-resumptive) => #t)
-        (check (eq? (cdr (assq 'abort-wave-f-turn fops)) 'abort-only) => #t)
+        (check (eq? (cdr (assq 'abort-bitplane-fw-turn fops)) 'abort-only) => #t)
         (check (eq? (cdr (assq 'speculate-fastweight-distill fops)) 'multi-shot) => #t)))
 
     (test-case "3. Pure 0-ULP Oracles, Local Interval Depth-Exit Tightness & Plane-2 Lock-Free MOP"
@@ -327,19 +327,19 @@
         (check (select-bitplane-precision-fast BitPlaneFastWeightEngine. ProgressiveColdRegime. p-amb) => 'lazy-lsb-upgrade)))
 
     (test-case "4. Lane-B Nursery Anti-Unification -> Zero-GPU-Wave Hit on Unseen Isomorphic Prompt"
-      (reset-wave-f-mop-telemetry!)
-      (reset-wave-f-effects-metrics!)
-      (reset-wave-f-actor-telemetry!)
-      (let ((sup (start-wave-f-kernel-supervisor!)))
+      (reset-bitplane-mop-telemetry!)
+      (reset-bitplane-fw-effects-metrics!)
+      (reset-bitplane-fw-actor-telemetry!)
+      (let ((sup (start-bitplane-fw-kernel-supervisor!)))
         (unwind-protect
           (begin
             ;; Two concrete observations in `coding-edit` -> automatic homoiconic anti-unification!
-            (let ((r1 (wave-f-supervisor-distill-observation!
+            (let ((r1 (bitplane-fw-supervisor-distill-observation!
                         sup 'coding-edit
                         "rename foo_bar to baz_qux in src/auth.ss"
                         "(rename-symbol! 'foo_bar 'baz_qux \"src/auth.ss\")"
                         1 1 2))
-                  (r2 (wave-f-supervisor-distill-observation!
+                  (r2 (bitplane-fw-supervisor-distill-observation!
                         sup 'coding-edit
                         "rename alpha_one to beta_two in src/router.ss"
                         "(rename-symbol! 'alpha_one 'beta_two \"src/router.ss\")"
@@ -352,37 +352,37 @@
               (let* ((lsb-c (make-atomic-fxbox 0))
                      (lsb-s (make-atomic-fxbox 0))
                      (dec   (%make-mixed-progressive-decoder 0 lsb-c lsb-s))
-                     (treq  (make-wave-f-turn-request
+                     (treq  (make-bitplane-fw-turn-request
                               "fw-unseen-1" "qwen4-35b" #t
                               "rename old_tok to new_tok in lib/core.ss"
                               'coding-edit 4 8 2 100 18 100
                               em-if dec #f (lambda (_tid) "")
                               (s64vector 256 1000 1000 1) #f #f))
-                     (rcpt  (serve-wave-f-turn-via-actor! sup treq))
+                     (rcpt  (serve-bitplane-fw-turn-via-actor! sup treq))
                      (sse   (get-sse)))
-                (check (wave-f-turn-receipt-status rcpt) => 'ok-fastweight)
-                (check (wave-f-turn-receipt-fastweight-hit? rcpt) => #t)
-                (check (wave-f-turn-receipt-gpu-waves-executed rcpt) => 0)
-                (check (wave-f-turn-receipt-lsb-upgrades rcpt) => 0)
-                (check (wave-f-turn-receipt-output-text rcpt)
+                (check (bitplane-fw-turn-receipt-status rcpt) => 'ok-fastweight)
+                (check (bitplane-fw-turn-receipt-fastweight-hit? rcpt) => #t)
+                (check (bitplane-fw-turn-receipt-gpu-waves-executed rcpt) => 0)
+                (check (bitplane-fw-turn-receipt-lsb-upgrades rcpt) => 0)
+                (check (bitplane-fw-turn-receipt-output-text rcpt)
                        => "(rename-symbol! 'old_tok 'new_tok \"lib/core.ss\")")
                 (check (live-sse-emitter-done-count em-raw) => 1)
                 (check (%str-contains? sse "data: [DONE]") => #t)
-                (check (wave-f-turn-receipt-lease-conserved? rcpt) => #t)
-                (check (wave-f-turn-receipt-refinement-ok? rcpt) => #t)))
+                (check (bitplane-fw-turn-receipt-lease-conserved? rcpt) => #t)
+                (check (bitplane-fw-turn-receipt-refinement-ok? rcpt) => #t)))
             ;; Curry-Howard contract gate rejects ill-typed identifier `bad(id`!
-            (check (wave-f-supervisor-match-fastweight
+            (check (bitplane-fw-supervisor-match-fastweight
                      sup "rename bad(id to ok_id in lib/core.ss" 'coding-edit)
                    => #f))
-          (stop-wave-f-kernel-supervisor! sup))))
+          (stop-bitplane-fw-kernel-supervisor! sup))))
 
     (test-case "5. Partial Symbolic Fast-Weight -> Automatic Wave E Space-Like M-Cone Handoff"
-      (let ((sup (start-wave-f-kernel-supervisor!)))
+      (let ((sup (start-bitplane-fw-kernel-supervisor!)))
         (unwind-protect
           (begin
             (let-values (((lits slots)
                           (compile-fastweight-pattern "patch {{VAR:fn:ident}} in {{VAR:p:path}}")))
-              (let ((res (wave-f-supervisor-distill-rule!
+              (let ((res (bitplane-fw-supervisor-distill-rule!
                            sup
                            (make-symbolic-fast-weight-rule
                              "fw-mcone-1" 'coding-edit lits slots
@@ -396,52 +396,52 @@
                      (mcalls (make-atomic-fxbox 0))
                      (dec    (%make-mixed-progressive-decoder 0 lsb-c lsb-s))
                      (mact   (%make-mcone-batched-actuator (vector "ctx_id" "42") mcalls))
-                     (treq   (make-wave-f-turn-request
+                     (treq   (make-bitplane-fw-turn-request
                                "fw-mcone-turn" "qwen4-35b" #t
                                "patch init_auth in server/auth.ss"
                                'coding-edit 1 8 2 100 18 100
                                em-if dec mact
                                (lambda (tid) (if (fx= tid 10) "ctx_id" "42"))
                                (s64vector 256 1000 1000 1) #f #f))
-                     (rcpt   (serve-wave-f-turn-via-actor! sup treq)))
-                (check (wave-f-turn-receipt-status rcpt) => 'ok-fastweight-mcone)
-                (check (wave-f-turn-receipt-fastweight-hit? rcpt) => #t)
-                (check (wave-f-turn-receipt-gpu-waves-executed rcpt) => 1)
+                     (rcpt   (serve-bitplane-fw-turn-via-actor! sup treq)))
+                (check (bitplane-fw-turn-receipt-status rcpt) => 'ok-fastweight-mcone)
+                (check (bitplane-fw-turn-receipt-fastweight-hit? rcpt) => #t)
+                (check (bitplane-fw-turn-receipt-gpu-waves-executed rcpt) => 1)
                 (check (atomic-fxbox-ref mcalls (memory-order acquire)) => 1)
-                (check (wave-f-turn-receipt-output-text rcpt)
+                (check (bitplane-fw-turn-receipt-output-text rcpt)
                        => "file=server/auth.ss fn=init_auth arg=ctx_id cfg=42")
                 (check (live-sse-emitter-done-count em-raw) => 1)
-                (check (wave-f-turn-receipt-refinement-ok? rcpt) => #t))))
-          (stop-wave-f-kernel-supervisor! sup))))
+                (check (bitplane-fw-turn-receipt-refinement-ok? rcpt) => #t))))
+          (stop-bitplane-fw-kernel-supervisor! sup))))
 
     (test-case "6. Adversarial Self-Endorsement, Root-Invalid & DRED Cone Invalidation"
-      (let ((sup (start-wave-f-kernel-supervisor!)))
+      (let ((sup (start-bitplane-fw-kernel-supervisor!)))
         (unwind-protect
           (let-values (((lits slots) (compile-fastweight-pattern "go {{VAR:x:ident}}")))
             (let ((rule (make-symbolic-fast-weight-rule
                           "adv-rule" 'coding-edit lits slots "ok:{{BIND:x}}"
                           -1 1 2 1 4 0 (make-atomic-fxbox 0))))
               ;; Self-endorsement (proposer == endorser) MUST be rejected!
-              (let ((r-self (wave-f-supervisor-distill-rule! sup rule 2 2 #t)))
+              (let ((r-self (bitplane-fw-supervisor-distill-rule! sup rule 2 2 #t)))
                 (check (car r-self) => #f)
                 (check (cdr r-self) => 'rejected-self-endorsed))
               ;; Root-invalid candidate MUST be rejected!
-              (let ((r-inv (wave-f-supervisor-distill-rule! sup rule 1 2 #f)))
+              (let ((r-inv (bitplane-fw-supervisor-distill-rule! sup rule 1 2 #f)))
                 (check (car r-inv) => #f)
                 (check (cdr r-inv) => 'rejected-root-invalid))
               ;; Distinct proposer/endorser + root-valid succeeds, then DRED cone 4 invalidates it!
-              (let ((r-ok (wave-f-supervisor-distill-rule! sup rule 1 2 #t)))
+              (let ((r-ok (bitplane-fw-supervisor-distill-rule! sup rule 1 2 #t)))
                 (check (car r-ok) => #t)
                 (check (fastweight-match-result?
-                         (wave-f-supervisor-match-fastweight sup "go foo_bar" 'coding-edit))
+                         (bitplane-fw-supervisor-match-fastweight sup "go foo_bar" 'coding-edit))
                        => #t)
-                (wave-f-supervisor-trigger-dred-invalidation! sup 4)
-                (check (wave-f-supervisor-match-fastweight sup "go foo_bar" 'coding-edit)
+                (bitplane-fw-supervisor-trigger-dred-invalidation! sup 4)
+                (check (bitplane-fw-supervisor-match-fastweight sup "go foo_bar" 'coding-edit)
                        => #f))))
-          (stop-wave-f-kernel-supervisor! sup))))
+          (stop-bitplane-fw-kernel-supervisor! sup))))
 
     (test-case "7. Cold-Novelty Mixed MSB-Skip + Coalesced Parked LSB + MoE Prune + Local Exit + COW Distill"
-      (let ((sup (start-wave-f-kernel-supervisor!)))
+      (let ((sup (start-bitplane-fw-kernel-supervisor!)))
         (unwind-protect
           (let-values (((em-if em-raw _get-sse) (%make-capture-sse-emitter)))
             (let-values (((lits slots) (compile-fastweight-pattern "cow {{VAR:a:ident}}")))
@@ -452,67 +452,67 @@
                      (lsb-s (make-atomic-fxbox 0))
                      ;; Slots 0 & 2 (mask #b0101 = 5) MSB-separated; slots 1 & 3 ambiguous!
                      (dec   (%make-mixed-progressive-decoder 5 lsb-c lsb-s))
-                     (treq  (make-wave-f-turn-request
+                     (treq  (make-bitplane-fw-turn-request
                               "cold-mixed-4" "qwen4-35b" #t "novel cold prompt" 'coding-edit
                               4 8 2 100 18 100
                               em-if dec #f (lambda (_tid) "")
                               (s64vector 256 1000 1000 1)
                               (vector cand-rule 1 2 #t) #f))
-                     (rcpt  (serve-wave-f-turn-via-actor! sup treq)))
-                (check (wave-f-turn-receipt-status rcpt) => 'ok-progressive)
-                (check (wave-f-turn-receipt-msb-skips rcpt) => 2)
-                (check (wave-f-turn-receipt-lsb-upgrades rcpt) => 2)
-                (check (wave-f-turn-receipt-lsb-wasted rcpt) => 0)
+                     (rcpt  (serve-bitplane-fw-turn-via-actor! sup treq)))
+                (check (bitplane-fw-turn-receipt-status rcpt) => 'ok-progressive)
+                (check (bitplane-fw-turn-receipt-msb-skips rcpt) => 2)
+                (check (bitplane-fw-turn-receipt-lsb-upgrades rcpt) => 2)
+                (check (bitplane-fw-turn-receipt-lsb-wasted rcpt) => 0)
                 ;; 2 ambiguous slots coalesced into 1 single LSB batch call!
                 (check (atomic-fxbox-ref lsb-c (memory-order acquire)) => 1)
                 (check (atomic-fxbox-ref lsb-s (memory-order acquire)) => 2)
                 ;; 2 separated slots * 6 pruned experts = 12 pruned experts (slots 1,3 have margin 40 <= 200)
-                (check (wave-f-turn-receipt-moe-experts-pruned rcpt) => 12)
-                (check (wave-f-turn-receipt-local-exit-layer rcpt) => 18)
-                (check (fx> (wave-f-turn-receipt-dram-bytes-saved rcpt) 0) => #t)
-                (check (wave-f-turn-receipt-output-text rcpt) => "[M0][L1][M2][L3]")
+                (check (bitplane-fw-turn-receipt-moe-experts-pruned rcpt) => 12)
+                (check (bitplane-fw-turn-receipt-local-exit-layer rcpt) => 18)
+                (check (fx> (bitplane-fw-turn-receipt-dram-bytes-saved rcpt) 0) => #t)
+                (check (bitplane-fw-turn-receipt-output-text rcpt) => "[M0][L1][M2][L3]")
                 ;; COW multi-shot `clone-effect-k!` probationary distillation registered `cow-distilled`!
-                (check (wave-f-turn-receipt-fastweight-distilled? rcpt) => #t)
+                (check (bitplane-fw-turn-receipt-fastweight-distilled? rcpt) => #t)
                 (check (fastweight-match-result?
-                         (wave-f-supervisor-match-fastweight sup "cow ok_val" 'coding-edit))
+                         (bitplane-fw-supervisor-match-fastweight sup "cow ok_val" 'coding-edit))
                        => #t)
                 (check (live-sse-emitter-done-count em-raw) => 1)
-                (check (wave-f-turn-receipt-lease-conserved? rcpt) => #t)
-                (check (wave-f-turn-receipt-refinement-ok? rcpt) => #t))))
-          (stop-wave-f-kernel-supervisor! sup))))
+                (check (bitplane-fw-turn-receipt-lease-conserved? rcpt) => #t)
+                (check (bitplane-fw-turn-receipt-refinement-ok? rcpt) => #t))))
+          (stop-bitplane-fw-kernel-supervisor! sup))))
 
     (test-case "8. Adversarial Mid-Park DRED Invalidation: Zero Wasted LSB DRAM Reads & Zero Stale Resumes"
-      (let ((sup (start-wave-f-kernel-supervisor!)))
+      (let ((sup (start-bitplane-fw-kernel-supervisor!)))
         (unwind-protect
           (let-values (((em-if em-raw _get-sse) (%make-capture-sse-emitter)))
             (let* ((lsb-c (make-atomic-fxbox 0))
                    (lsb-s (make-atomic-fxbox 0))
                    (dec   (%make-mixed-progressive-decoder 0 lsb-c lsb-s))
-                   (treq  (make-wave-f-turn-request
+                   (treq  (make-bitplane-fw-turn-request
                             "adv-dred-lsb" "qwen4-35b" #t "ambiguous cold prompt" 'coding-edit
                             3 8 2 100 18 100
                             em-if dec #f (lambda (_tid) "")
                             (s64vector 256 1000 1000 1) #f
                             (lambda (_c)
-                              (wave-f-supervisor-trigger-dred-invalidation! sup 1))))
-                   (rcpt  (serve-wave-f-turn-via-actor! sup treq)))
-              (check (wave-f-turn-receipt-status rcpt) => 'aborted-dred)
+                              (bitplane-fw-supervisor-trigger-dred-invalidation! sup 1))))
+                   (rcpt  (serve-bitplane-fw-turn-via-actor! sup treq)))
+              (check (bitplane-fw-turn-receipt-status rcpt) => 'aborted-dred)
               (check (atomic-fxbox-ref lsb-c (memory-order acquire)) => 0)
-              (check (fx> (wave-f-turn-receipt-dred-stale-rejects rcpt) 0) => #t)
-              (check (wave-f-turn-receipt-done-emitted? rcpt) => #f)
+              (check (fx> (bitplane-fw-turn-receipt-dred-stale-rejects rcpt) 0) => #t)
+              (check (bitplane-fw-turn-receipt-done-emitted? rcpt) => #f)
               (check (live-sse-emitter-done-count em-raw) => 0)
-              (check (wave-f-turn-receipt-lease-conserved? rcpt) => #t)
-              (check (wave-f-turn-receipt-refinement-ok? rcpt) => #t)))
-          (stop-wave-f-kernel-supervisor! sup))))
+              (check (bitplane-fw-turn-receipt-lease-conserved? rcpt) => #t)
+              (check (bitplane-fw-turn-receipt-refinement-ok? rcpt) => #t)))
+          (stop-bitplane-fw-kernel-supervisor! sup))))
 
     (test-case "9. Live HTTP Fast-Weight Fast-Path Hook & 17-Collector Prometheus Exposition"
-      (reset-default-http-wave-f-supervisor!)
+      (reset-default-http-bitplane-fw-supervisor!)
       (check (try-match-openai-symbolic-fastweight "http test_fn") => #f)
-      (let ((sup (default-http-wave-f-supervisor)))
+      (let ((sup (default-http-bitplane-fw-supervisor)))
         (unwind-protect
           (begin
             (let-values (((lits slots) (compile-fastweight-pattern "http {{VAR:sym:ident}}")))
-              (wave-f-supervisor-distill-rule!
+              (bitplane-fw-supervisor-distill-rule!
                 sup
                 (make-symbolic-fast-weight-rule
                   "http-fw-1" 'coding-edit lits slots "ok:{{BIND:sym}}"
@@ -526,9 +526,9 @@
             (let* ((lines (build-std-telemetry-prometheus-metrics))
                    (joined (apply string-append (map (lambda (s) (string-append s "\n")) lines))))
               (check (%str-contains? joined "bitplane_mop_") => #t)
-              (check (%str-contains? joined "wave_f_fx_") => #t)
-              (check (%str-contains? joined "wave_f_actor_") => #t)))
-          (reset-default-http-wave-f-supervisor!))))
+              (check (%str-contains? joined "bitplane_fw_fx_") => #t)
+              (check (%str-contains? joined "bitplane_fw_actor_") => #t)))
+          (reset-default-http-bitplane-fw-supervisor!))))
 
     (test-case "10. Zero-GC 4000-Op Lock-Free Plane-2 Fast-Path Microbenchmark"
       (let ((p (make-msb-plane-probe "gc" 0 1 2 1800 300 100 2048 2048 "x")))

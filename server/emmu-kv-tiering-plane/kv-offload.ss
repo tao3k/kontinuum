@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker)
 
 (export reset-kv-offload-stats!

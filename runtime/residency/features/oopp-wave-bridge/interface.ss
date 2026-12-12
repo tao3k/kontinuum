@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(pressure-policy oopp-effect-handlers)
+  requires: '(residency/pressure-policy residency/oopp-effect-handlers)
   implied-modules: '()
   refine: EnableResidencyOoppWaveBridge
   contract: ResidencyOoppWaveBridgeFeatureContract)

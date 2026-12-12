@@ -58,7 +58,7 @@
   (test-suite "emmu-kv-feedback-packstore-scope-and-mmu-features-pbt-test"
     (test-case "decode +elastic-wavefront-moe feature contract and cosine similarity invariants"
       (check (equal? (.@ ewm.Feature requires)
-                     '(expert-planner wavefront-runtime spine-lda-wavefront)) => #t)
+                     '(decode/expert-planner decode/wavefront-runtime decode/spine-lda-wavefront)) => #t)
       (check (eq? (.@ DecodeElasticWavefrontMoeExports feature) 'decode-elastic-wavefront-moe) => #t)
       (let* ((iface (.@ DecodeElasticWavefrontMoeExports elastic-wavefront-moe-iface))
              (a (f32vector 1.0 2.0 3.0 4.0))
@@ -69,7 +69,7 @@
         (check (ElasticWavefrontMoeIface-cosine-sim-milli iface a o) => 0)))
 
     (test-case "decode +spine-migration feature contract and migrator construction"
-      (check (equal? (.@ smig.Feature requires) '(spine-lda-wavefront)) => #t)
+      (check (equal? (.@ smig.Feature requires) '(decode/spine-lda-wavefront)) => #t)
       (check (eq? (.@ DecodeSpineMigrationExports feature) 'decode-spine-migration) => #t)
       (let* ((iface (.@ DecodeSpineMigrationExports spine-migration-iface))
              (init-sp (vector (vector 0 1) (vector 2 3)))
@@ -80,7 +80,7 @@
         (check (.@ mig slots-per-layer) => 2)))
 
     (test-case "emmu-kv +mesh-emmu-feedback feature contract and telemetry lifecycle"
-      (check (equal? (.@ mef.Feature requires) '(spectral-basis mesh-emmu-cache)) => #t)
+      (check (equal? (.@ mef.Feature requires) '(emmu-kv/spectral-basis emmu-kv/mesh-emmu-cache)) => #t)
       (check (eq? (.@ EmmuKvMeshEmmuFeedbackExports feature) 'emmu-kv-mesh-emmu-feedback) => #t)
       (let* ((iface (.@ EmmuKvMeshEmmuFeedbackExports mesh-emmu-feedback-iface))
              (fb (MeshEmmuFeedbackIface-open-feedback! iface))

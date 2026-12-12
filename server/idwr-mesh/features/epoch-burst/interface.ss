@@ -8,7 +8,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(idwr-mesh/darwin-governor)
+  requires: '(idwr-mesh/host-os-governor)
   implied-modules: '()
   refine: EnableFeature
   contract: FeatureContract)

@@ -7,11 +7,11 @@
 (def module-name 'scheduler-plane)
 (def module-runtime-plane 'true-smp)
 (def library-roots
-  '("serve-record-defs"
-    "serve-egress-mailbox"
-    "serve-ingress-lifecycle"
-    "serve-req-lifecycle"
-    "serve-types-records"
+  '(:tao3k/kontinuum/runtime/residency/features/serving-session-records/records
+    :tao3k/kontinuum/runtime/residency/features/serving-session-records/egress-mailbox
+    :tao3k/kontinuum/runtime/residency/features/serving-session-records/ingress-lifecycle
+    :tao3k/kontinuum/runtime/residency/features/serving-session-records/req-lifecycle
+    :tao3k/kontinuum/runtime/residency/features/serving-session-records/records-surface
     "scheduler-ingress-admit"
     "scheduler-wave-exec"
     "scheduler-core"

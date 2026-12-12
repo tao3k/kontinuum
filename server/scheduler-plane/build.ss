@@ -6,12 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("serve-record-defs"
-        "serve-egress-mailbox"
-        "serve-ingress-lifecycle"
-        "serve-req-lifecycle"
-        "serve-types-records"
-        "serve-types"
+      '(
         "epistemic-bridge-state"
         "epistemic-bridge-telemetry"
         "epistemic-bridge"
@@ -19,7 +14,6 @@
         "residency-wave-guard"
         "substrate-wave-actuator"
         "scheduler-admission"
-        "scheduler-credit"
         "scheduler-ingress-admit"
         "scheduler-wave-exec"
         "scheduler-core"

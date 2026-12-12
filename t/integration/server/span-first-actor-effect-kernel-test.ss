@@ -50,8 +50,8 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         (only-in :tao3k/kontinuum/server/http-plane/http-json string-contains?)
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
@@ -426,8 +426,8 @@
     (test-case "1. Static hygiene, module line caps, CLOS-MOP & `:std/interface` closure"
       (let* ((new-files '("runtime/decode/features/serving-regime-mop/types.ss"
                           "runtime/decode/features/serving-regime-mop/engine.ss"
-                          "server/continuation-plane/serving-effects.ss"
-                          "server/actor-protocol/span-serving-actor.ss"))
+                          "runtime/residency/features/span-serving-actors/effects.ss"
+                          "runtime/residency/features/span-serving-actors/actor.ss"))
              (mod-files (append new-files
                                 '("runtime/continuation/features/effect-handlers/handlers.ss"
                                   "server/http-plane/kontinuum-serve.ss"

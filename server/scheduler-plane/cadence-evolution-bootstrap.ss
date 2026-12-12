@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker

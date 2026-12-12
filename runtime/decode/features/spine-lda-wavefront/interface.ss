@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(expert-planner wavefront-runtime)
+  requires: '(decode/expert-planner decode/wavefront-runtime)
   implied-modules: '()
   refine: EnableDecodeSpineLdaWavefront
   contract: DecodeSpineLdaWavefrontFeatureContract)

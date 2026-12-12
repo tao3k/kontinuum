@@ -25,13 +25,14 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -200,7 +201,7 @@
       (let-values (((fg sw) (make-test-single-machine-floor 32768 22000)))
         (let* ((conv-sup (start-live-convergence-supervisor!))
                (br       (live-convergence-supervisor-bridge conv-sup))
-               (wf-sup   (live-convergence-supervisor-wave-f-sup conv-sup))
+               (wf-sup   (live-convergence-supervisor-bitplane-fw-sup conv-sup))
                (gpu-calls (make-atomic-fxbox 0))
                (raw-wave-act
                 (make-closure-wave-actuator-iface
@@ -235,7 +236,7 @@
                        (r1 (make-symbolic-fast-weight-rule
                              "rwg-t1-rule" 'coding-edit (list p1) '() "def safe(): return 1"
                              2 1 2 1 1 0 (make-atomic-fxbox 0))))
-                  (wave-f-supervisor-distill-rule! wf-sup r1 1 2 #t)
+                  (bitplane-fw-supervisor-distill-rule! wf-sup r1 1 2 #t)
                   ;; Trigger CRITICAL macOS host memory drop (2 GiB avail < 8+ GiB OS reserve!)
                   (floor-governor-update-live-telemetry! fg 2048 'critical)
                   (check (memory-governor-admit-allowed?) => #f)
@@ -281,14 +282,14 @@
                                           ("temperature" 0.0) ("stream" #t))))
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                hit-obj bw-ok #t "qwen-435b"
-                               (lambda (ps) (wave-f-supervisor-match-fastweight wf-sup ps 'any))
+                               (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #t)
                       (check (string-contains? (rwg-mem-sink->string raw-ok) "def safe(): return 1") => #t)
                       (check (serve-openai-zero-gpu-under-pressure-core!
                                miss-obj bw-ok #t "qwen-435b"
-                               (lambda (ps) (wave-f-supervisor-match-fastweight wf-sup ps 'any))
+                               (lambda (ps) (bitplane-fw-supervisor-match-fastweight wf-sup ps 'any))
                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                (lambda (w) w))
                              => #f)))

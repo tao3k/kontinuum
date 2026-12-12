@@ -35,8 +35,8 @@
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/concurrency/credit-stock
-        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export lazy-overclock-governance-short-circuit-test)
 

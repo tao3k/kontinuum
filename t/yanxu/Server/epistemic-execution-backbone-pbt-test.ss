@@ -346,7 +346,7 @@
              (prom    (build-std-telemetry-prometheus-metrics)))
         (check (.@ bb-feat.Feature refine) => EnableEpistemicBackbone)
         (check (.@ bb-feat.Feature contract) => EpistemicBackboneFeatureContract)
-        (check (.@ bb-feat.Feature requires) => '(frontier-governance))
+        (check (.@ bb-feat.Feature requires) => '(residency/frontier-governance))
         (check (.@ exports feature) => 'epistemic-execution-backbone)
         (check (.@ exports engine) => EpistemicExecutionBackboneEngine.)
         (check (.@ exports pipeline) => EpistemicBackbonePipeline.)

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(bitplane-fastweight)
+  requires: '(decode/bitplane-fastweight)
   implied-modules: '()
   refine: EnableDecodeKbpBilinearDecoder
   contract: DecodeKbpBilinearDecoderFeatureContract)

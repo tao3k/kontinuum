@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(effect-handlers)
+  requires: '(continuation/effect-handlers)
   implied-modules: '()
   refine: EnableContinuationDagEffects
   contract: ContinuationDagEffectsFeatureContract)

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(spine-lda-wavefront)
+  requires: '(decode/spine-lda-wavefront)
   implied-modules: '()
   refine: EnableDecodeSpineMigration
   contract: DecodeSpineMigrationFeatureContract)

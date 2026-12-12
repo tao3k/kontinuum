@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(bitplane-pager)
+  requires: '(emmu-kv/bitplane-pager)
   implied-modules: '()
   refine: EnableEmmuKvPredictivePager
   contract: EmmuKvPredictivePagerFeatureContract)

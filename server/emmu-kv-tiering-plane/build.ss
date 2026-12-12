@@ -6,15 +6,12 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("kv-scope"
+      '(
         "kv-tiering"
         "kv-disk-store"
         "kv-offload"
         "kv-slice-worker"
-        "graph-kv-serve"
-        "memory-governor-policy"
         "memory-governor"
-        "checkpoint-protocol"
         "prompt-prefix-cache"
         "lineage-pool"
         "emmu-kv-server-plane")))

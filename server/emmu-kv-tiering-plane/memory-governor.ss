@@ -22,10 +22,10 @@
         :tao3k/kontinuum/runtime/residency/active-dram-fabric
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
 
 (export reset-memory-governor!
         configure-memory-governor!

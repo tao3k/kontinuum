@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(adaptive-actor-plan actor-dispatch-pool)
+  requires: '(concurrency/adaptive-actor-plan concurrency/actor-dispatch-pool)
   implied-modules: '()
   refine: EnableConcurrencyAdaptiveActorSupervisor
   contract: ConcurrencyAdaptiveActorSupervisorFeatureContract)

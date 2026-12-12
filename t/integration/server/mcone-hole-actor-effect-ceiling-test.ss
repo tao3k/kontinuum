@@ -24,8 +24,8 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 
@@ -188,8 +188,8 @@
 
     (test-case "1. Static hygiene, 4-mode compile-time hole effect manifests, and CLOS-MOP .mix extension"
       (let ((files '("runtime/decode/features/mcone-hole-mop/engine.ss"
-                     "server/continuation-plane/hole-dag-effects.ss"
-                     "server/actor-protocol/mcone-hole-actor.ss")))
+                     "runtime/residency/features/hole-dag-actors/effects.ss"
+                     "runtime/residency/features/hole-dag-actors/actor.ss")))
         (for-each
           (lambda (f)
             (let ((lns (%read-file-lines f)))

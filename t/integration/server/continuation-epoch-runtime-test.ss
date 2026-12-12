@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
 
 (export continuation-epoch-runtime-test)

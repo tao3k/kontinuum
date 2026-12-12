@@ -127,7 +127,7 @@
           (check (cdr (assq 'admitted adm)) => #t))))
 
     (test-case "(emmu-kv +wire-frame-codec) interface: requires slab-buffer-pool, value & fast-RPC health roundtrip"
-      (check (.@ wfc.Feature requires) => '(slab-buffer-pool))
+      (check (.@ wfc.Feature requires) => '(emmu-kv/slab-buffer-pool))
       (let* ((refined ((.@ wfc.Feature refine) (.o)))
              (slot    (.@ refined wire-frame-codec))
              (iface   (.@ slot wire-frame-codec-iface)))

@@ -20,12 +20,13 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
@@ -345,8 +346,8 @@
                   (check (sync-buffer-emitter-done-count raw3) => 1)))
               ;; 4b2. Tier 2: Partial symbolic fast-weight -> Wave E Space-Like M-Cone Batched Hole-Fill!
               (let-values (((lits2 slots2) (compile-fastweight-pattern "patch {{VAR:fn:ident}} body")))
-                (wave-f-supervisor-distill-rule!
-                  (live-convergence-supervisor-wave-f-sup sup)
+                (bitplane-fw-supervisor-distill-rule!
+                  (live-convergence-supervisor-bitplane-fw-sup sup)
                   (make-symbolic-fast-weight-rule
                     "partial-mcone-1" 'coding-edit lits2 slots2
                     "(def ({{BIND:fn}}) {{HOLE:body:identifier}})"
@@ -418,7 +419,7 @@
 
     (test-case "5. End-to-end HTTP `make-epistemic-l2-distill-callback` -> Lane-B auto-distills unseen prompt!"
       (reset-default-http-live-convergence-supervisor!)
-      (reset-default-http-wave-f-supervisor!)
+      (reset-default-http-bitplane-fw-supervisor!)
       (reset-default-epistemic-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
@@ -449,12 +450,12 @@
                  => #f))
         (begin
           (reset-default-http-live-convergence-supervisor!)
-          (reset-default-http-wave-f-supervisor!)
+          (reset-default-http-bitplane-fw-supervisor!)
           (reset-default-epistemic-bridge!))))
 
     (test-case "6. Adversarial mid-flight fact mutation rejects stale HTTP Lane-B observation (zero poisoning)"
       (reset-default-http-live-convergence-supervisor!)
-      (reset-default-http-wave-f-supervisor!)
+      (reset-default-http-bitplane-fw-supervisor!)
       (reset-default-epistemic-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
@@ -475,7 +476,7 @@
           (check (try-match-openai-symbolic-fastweight "Patch widget baz_w in ui/baz.ss") => #f))
         (begin
           (reset-default-http-live-convergence-supervisor!)
-          (reset-default-http-wave-f-supervisor!)
+          (reset-default-http-bitplane-fw-supervisor!)
           (reset-default-epistemic-bridge!))))
 
     (test-case "7. Unified 19-collector Prometheus telemetry & Quint refinement mutant rejection"

@@ -26,6 +26,13 @@
         moe-strata-cache: [Object optional: #t]
         spec-tree-actors: [Object optional: #t]
         think-continuation-trap: [Object optional: #t]
-        oopp-wave-bridge: [Object optional: #t])
+        oopp-wave-bridge: [Object optional: #t]
+        hole-dag-actors: [Object optional: #t]
+        span-serving-actors: [Object optional: #t]
+        bitplane-fastweight-actors: [Object optional: #t]
+        memory-governor-policy: [Object optional: #t]
+        checkpoint-protocol: [Object optional: #t]
+        serving-session-records: [Object optional: #t]
+        scheduler-credit: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

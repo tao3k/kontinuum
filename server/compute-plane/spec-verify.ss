@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export smp-exec-spec-wave-core!
         smp-exec-coalesced-spec-wave!

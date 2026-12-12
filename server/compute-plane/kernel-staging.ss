@@ -25,7 +25,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-roofline-ast
         :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile

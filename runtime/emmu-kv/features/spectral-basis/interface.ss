@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(gguf-tensor-index)
+  requires: '(emmu-kv/gguf-tensor-index)
   implied-modules: '()
   refine: EnableEmmuKvSpectralBasis
   contract: EmmuKvSpectralBasisFeatureContract)

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(execution-residency)
+  requires: '(residency/execution-residency)
   implied-modules: '()
   refine: EnableResidencyThinkContinuationTrap
   contract: ResidencyThinkContinuationTrapFeatureContract)

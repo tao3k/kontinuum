@@ -23,10 +23,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/types
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/interface
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve)
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session)
 
 (export emmu-kv-convergence-core-spec-test
         emmu-kv-single-authority-convergence-pbt-test)

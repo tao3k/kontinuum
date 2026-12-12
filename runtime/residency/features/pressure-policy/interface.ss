@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(residency-guard)
+  requires: '(residency/residency-guard)
   implied-modules: '()
   refine: EnableResidencyPressurePolicy
   contract: ResidencyPressurePolicyFeatureContract)

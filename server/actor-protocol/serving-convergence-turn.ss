@@ -22,18 +22,19 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor)
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor)
 
 (export
   proto:/kontinuum-live-convergence
@@ -87,8 +88,8 @@
    (owns-bridge?       : :boolean)
    (span-sup           : span-kernel-supervisor)
    (owns-span-sup?     : :boolean)
-   (wave-f-sup         : wave-f-kernel-supervisor)
-   (owns-wave-f-sup?   : :boolean)
+   (bitplane-fw-sup         : bitplane-fw-kernel-supervisor)
+   (owns-bitplane-fw-sup?   : :boolean)
    (lease-ledger-raw   : resource-lease-ledger)
    (lease-ledger-iface : :t)
    (turns-box          : :t)                       ;; atomic-fxbox
@@ -230,8 +231,8 @@
                  (l0-hit? (string? l0-ans))
                  (fw-hit  (if (or l0-hit? req.cold-bypass?)
                             #f
-                            (wave-f-supervisor-match-fastweight
-                              sp.wave-f-sup req.prompt-str req.regime-sym)))
+                            (bitplane-fw-supervisor-match-fastweight
+                              sp.bitplane-fw-sup req.prompt-str req.regime-sym)))
                  (fw-full? (and (fastweight-match-result? fw-hit)
                                 (fx= (fastweight-match-result-residual-holes
                                        (:- fw-hit fastweight-match-result))
@@ -300,21 +301,21 @@
                        ((eq? tier 'tier-2-fastweight-mcone)
                         (let* ((tpl  (fastweight-match-result-instantiated-text
                                        (:- fw-hit fastweight-match-result)))
-                               (wf-r (make-wave-f-turn-request
+                               (wf-r (make-bitplane-fw-turn-request
                                        req.req-id req.model-name req.is-chat? req.prompt-str
                                        req.regime-sym 1 (fxmax 1 (residency-wave-budget-max-holes rbudget))
                                        2 10 16 10
                                        req.emitter req.kbp-decoder req.batched-actuator
                                        req.decode-piece-fn req.lease-vec-4d #f #f))
-                               (rcpt (execute-wave-f-turn-actor! sp.wave-f-sup wf-r))
-                               (wfst (wave-f-turn-receipt-status rcpt)))
-                          (set! out-txt (if (fx> (string-length (wave-f-turn-receipt-output-text rcpt)) 0)
-                                          (wave-f-turn-receipt-output-text rcpt)
+                               (rcpt (execute-bitplane-fw-turn-actor! sp.bitplane-fw-sup wf-r))
+                               (wfst (bitplane-fw-turn-receipt-status rcpt)))
+                          (set! out-txt (if (fx> (string-length (bitplane-fw-turn-receipt-output-text rcpt)) 0)
+                                          (bitplane-fw-turn-receipt-output-text rcpt)
                                           (if (eq? wfst 'ok) tpl "")))
-                          (set! g-waves (wave-f-turn-receipt-gpu-waves-executed rcpt))
-                          (set! d-read  (wave-f-turn-receipt-dram-bytes-read rcpt))
+                          (set! g-waves (bitplane-fw-turn-receipt-gpu-waves-executed rcpt))
+                          (set! d-read  (bitplane-fw-turn-receipt-dram-bytes-read rcpt))
                           (set! d-saved (fxmax 0 (fx- req.dense-turn-bytes d-read)))
-                          (set! done-cnt (if (wave-f-turn-receipt-done-emitted? rcpt) 1 0))
+                          (set! done-cnt (if (bitplane-fw-turn-receipt-done-emitted? rcpt) 1 0))
                           (set! t-status (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
                           (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 2 1)))
 
@@ -352,27 +353,27 @@
 
                        ;; TIER 4: Live KBP Bilinear Progressive Bit-Plane + MoE + Local Exit
                        (else
-                        (let* ((wfreq (make-wave-f-turn-request
+                        (let* ((wfreq (make-bitplane-fw-turn-request
                                         req.req-id req.model-name req.is-chat? req.prompt-str
                                         'cold-novelty (fxmax 1 (fxmin 4 req.max-tokens))
                                         (fxmax 1 (residency-wave-budget-max-holes rbudget))
                                         2 10 16 10
                                         req.emitter req.kbp-decoder req.batched-actuator
                                         req.decode-piece-fn req.lease-vec-4d #f #f))
-                               (wrcpt (execute-wave-f-turn-actor! sp.wave-f-sup wfreq))
-                               (wfst  (wave-f-turn-receipt-status wrcpt)))
-                          (set! out-txt   (wave-f-turn-receipt-output-text wrcpt))
-                          (set! g-waves   (wave-f-turn-receipt-gpu-waves-executed wrcpt))
-                          (set! d-read    (wave-f-turn-receipt-dram-bytes-read wrcpt))
-                          (set! d-saved   (wave-f-turn-receipt-dram-bytes-saved wrcpt))
-                          (set! p1-skip?  (and (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
-                                               (fx= (wave-f-turn-receipt-lsb-upgrades wrcpt) 0)))
+                               (wrcpt (execute-bitplane-fw-turn-actor! sp.bitplane-fw-sup wfreq))
+                               (wfst  (bitplane-fw-turn-receipt-status wrcpt)))
+                          (set! out-txt   (bitplane-fw-turn-receipt-output-text wrcpt))
+                          (set! g-waves   (bitplane-fw-turn-receipt-gpu-waves-executed wrcpt))
+                          (set! d-read    (bitplane-fw-turn-receipt-dram-bytes-read wrcpt))
+                          (set! d-saved   (bitplane-fw-turn-receipt-dram-bytes-saved wrcpt))
+                          (set! p1-skip?  (and (fx> (bitplane-fw-turn-receipt-msb-skips wrcpt) 0)
+                                               (fx= (bitplane-fw-turn-receipt-lsb-upgrades wrcpt) 0)))
                           (let ((unw-dec (and req.kbp-decoder (interface-instance-object req.kbp-decoder))))
                             (if (live-kbp-progressive-bitplane-decoder? unw-dec)
                               (let ((raw-dec (:- unw-dec live-kbp-progressive-bitplane-decoder)))
-                                (when (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
+                                (when (fx> (bitplane-fw-turn-receipt-msb-skips wrcpt) 0)
                                   (live-kbp-decoder-record-plane1-skip!
-                                    raw-dec (wave-f-turn-receipt-msb-skips wrcpt)))
+                                    raw-dec (bitplane-fw-turn-receipt-msb-skips wrcpt)))
                                 (set! p0-recomp
                                       (atomic-fxbox-ref
                                         (live-kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
@@ -380,7 +381,7 @@
                               (set! p0-recomp 0)))
                           (set! kbp-m     (if p1-skip? 30 5))
                           (set! kbp-e     10)
-                          (set! done-cnt  (if (wave-f-turn-receipt-done-emitted? wrcpt) 1 0))
+                          (set! done-cnt  (if (bitplane-fw-turn-receipt-done-emitted? wrcpt) 1 0))
                           (set! t-status  (if (eq? wfst 'aborted-dred) 'aborted-dred (if (fx= done-cnt 1) 'ok 'aborted-error)))
                           (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 4 1)))))
                    (lambda (_deny-reason)

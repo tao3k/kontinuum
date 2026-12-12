@@ -197,7 +197,9 @@
       +endogenous-self-gate
       +pd-slab-stage
       +packstore-ab-rotation
-      +protocol-registry)
+      +protocol-registry
+      +kv-scope
+      +graph-kv-session)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -215,7 +217,14 @@
       +moe-strata-cache
       +spec-tree-actors
       +think-continuation-trap
-      +oopp-wave-bridge)
+      +oopp-wave-bridge
+      +hole-dag-actors
+      +span-serving-actors
+      +bitplane-fastweight-actors
+      +memory-governor-policy
+      +checkpoint-protocol
+      +serving-session-records
+      +scheduler-credit)
     (substrate-bridge)
     (wave-compiler
       +int-matmul
@@ -262,6 +271,7 @@
     :test-dir "./t"
     (ring-buffer)
     (substrate)
+    (tile-lang)
     (tile-pipeline)
     (tile-schedule
       +roofline-tile-engine

@@ -12,7 +12,7 @@
 
 (.def Feature
   name: 'bitplane-fastweight
-  requires: '(serving-regime-mop mcone-hole-mop)
+  requires: '(decode/serving-regime-mop decode/mcone-hole-mop)
   scope-contract: DecodeBitplaneFastweightFeatureContract
   exports:
   (.o bitplane-fastweight: BitplaneFastweightFeatureExports.))

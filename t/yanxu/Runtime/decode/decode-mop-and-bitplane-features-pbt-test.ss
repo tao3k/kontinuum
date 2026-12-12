@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         (prefix-in :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine srv-srm.)
         (prefix-in :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine srv-mhm.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop srv-bfm.)
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop srv-bfm.)
         (prefix-in :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store srv-sfs.))
 
 (export decode-mop-and-bitplane-features-pbt-test)

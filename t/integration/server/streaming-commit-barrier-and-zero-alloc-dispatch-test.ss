@@ -20,11 +20,12 @@
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
@@ -278,22 +279,22 @@
 
     (test-case "3. Guarded causal rewind strictly enforces target >= max(sse-flushed-pos, tool-commit-floor)"
       (let* ((sup (start-live-convergence-supervisor!))
-             (wf  (live-convergence-supervisor-wave-f-sup sup)))
+             (wf  (live-convergence-supervisor-bitplane-fw-sup sup)))
         (unwind-protect
           (begin
             (let-values (((lits slots) (compile-fastweight-pattern "solve {{VAR:x:ident}}")))
               (let ((rule (make-symbolic-fast-weight-rule
                             "rw-guard-rule" 'coding-edit lits slots "ANS:{{BIND:x}}"
                             -1 10 20 1 1 0 (make-atomic-fxbox 0))))
-                (check (car (wave-f-supervisor-distill-rule! wf rule 10 20 #t)) => #t)))
+                (check (car (bitplane-fw-supervisor-distill-rule! wf rule 10 20 #t)) => #t)))
             ;; Rewind targeting pos=2 when sse-flushed-pos=6 MUST FAIL CLOSED (fast-weight stays alive!)
             (check (live-convergence-guarded-rewind! sup 2 6 #xFF) => #f)
             (check (fastweight-match-result?
-                     (wave-f-supervisor-match-fastweight wf "solve alpha" 'coding-edit))
+                     (bitplane-fw-supervisor-match-fastweight wf "solve alpha" 'coding-edit))
                    => #t)
             ;; Rewind targeting pos=6 when sse-flushed-pos=6 MUST SUCCEED and evict overlapping rule!
             (check (live-convergence-guarded-rewind! sup 6 6 #xFF) => #t)
-            (check (wave-f-supervisor-match-fastweight wf "solve alpha" 'coding-edit) => #f))
+            (check (bitplane-fw-supervisor-match-fastweight wf "solve alpha" 'coding-edit) => #f))
           (stop-live-convergence-supervisor! sup))))
 
     (test-case "4. Direct-actor zero-hop execution & NCPU-sharded Lane-B triple-epoch fencing"
@@ -337,8 +338,8 @@
                 (check (cdr (assq 'stale-rejected fl)) => 1)
                 (check (fx>= (cdr (assq 'admitted fl)) 1) => #t))
               ;; Turn 3 (unseen `file_z`) now hits Tier 1 Fast-Weight with 0 GPU waves!
-              (let ((m (wave-f-supervisor-match-fastweight
-                         (live-convergence-supervisor-wave-f-sup sup)
+              (let ((m (bitplane-fw-supervisor-match-fastweight
+                         (live-convergence-supervisor-bitplane-fw-sup sup)
                          "format file_z in repo" 'coding-edit)))
                 (check (fastweight-match-result? m) => #t)
                 (check (fastweight-match-result-instantiated-text (:- m fastweight-match-result))

@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export configure-kv-disk-store!
         shutdown-kv-disk-store!

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(slab-buffer-pool)
+  requires: '(emmu-kv/slab-buffer-pool)
   implied-modules: '()
   refine: EnableEmmuKvPdSlabStage
   contract: EmmuKvPdSlabStageFeatureContract)

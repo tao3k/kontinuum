@@ -182,6 +182,8 @@
         endogenous-self-gate:        [Object optional: #t]
         pd-slab-stage:               [Object optional: #t]
         packstore-ab-rotation:       [Object optional: #t]
-        protocol-registry:           [Object optional: #t])
+        protocol-registry:           [Object optional: #t]
+        kv-scope:                    [Object optional: #t]
+        graph-kv-session:            [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

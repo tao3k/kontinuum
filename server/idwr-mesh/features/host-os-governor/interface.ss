@@ -8,7 +8,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(idwr-mesh/metal-amx)
+  requires: '(idwr-mesh/host-simd-fabric)
   implied-modules: '()
   refine: EnableFeature
   contract: FeatureContract)

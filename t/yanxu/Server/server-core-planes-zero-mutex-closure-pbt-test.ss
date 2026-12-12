@@ -26,15 +26,15 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/emmu-kv-server-plane
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/types
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/objects
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
         :tao3k/kontinuum/server/speculative-plane/self-spec
-        :tao3k/kontinuum/server/scheduler-plane/serve-record-defs
-        :tao3k/kontinuum/server/scheduler-plane/serve-egress-mailbox
-        :tao3k/kontinuum/server/scheduler-plane/serve-req-lifecycle
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/egress-mailbox
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/req-lifecycle
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/session-timeline-dag
         :tao3k/kontinuum/server/delimited-control/session-timeline-store

@@ -30,7 +30,9 @@
         :std/list/walist
         (only-in :std/string/misc string-join)
         (only-in :clan/poo/object .def)
-        (only-in :gerbil-parser/language-support/antlr4-source
+        ;; ANTLR4 + ISO-BNF source adapters through the stable public facade of
+        ;; `gerbil-parser` (never its private `antlr4-source` / `iso-bnf` files).
+        (only-in :gerbil-parser/language-support/interface
                  parse-antlr4-source
                  antlr4-source?
                  antlr4-source-rules
@@ -38,8 +40,7 @@
                  antlr4-rule-kind
                  antlr4-source-parser-grammar-rules
                  antlr4-source-parser-literals
-                 antlr4-source-parser-syntax-kinds)
-        (only-in :gerbil-parser/language-support/iso-bnf
+                 antlr4-source-parser-syntax-kinds
                  parse-iso-bnf-source
                  iso-bnf-source-grammar-rules
                  iso-bnf-source-literals

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(control-sync-governor)
+  requires: '(continuation/control-sync-governor)
   implied-modules: '()
   refine: EnableContinuationDemandAscent
   contract: ContinuationDemandAscentFeatureContract)

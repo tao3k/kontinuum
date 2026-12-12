@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu/upward-compiler)
+  requires: '(emmu-kv/upward-compiler)
   implied-modules: '()
   refine: EnableEmmuResidualState
   contract: EmmuResidualStateFeatureContract)

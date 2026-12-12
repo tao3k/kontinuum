@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu/residual-state)
+  requires: '(emmu-kv/residual-state)
   implied-modules: '()
   refine: EnableEmmuFaultElevator
   contract: EmmuFaultElevatorFeatureContract)

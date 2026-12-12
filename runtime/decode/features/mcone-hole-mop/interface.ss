@@ -12,7 +12,7 @@
 
 (.def Feature
   name: 'mcone-hole-mop
-  requires: '(serving-regime-mop mcone-stratum)
+  requires: '(decode/serving-regime-mop decode/mcone-stratum)
   scope-contract: DecodeMconeHoleMopFeatureContract
   exports:
   (.o mcone-hole-mop: MconeHoleMopFeatureExports.))

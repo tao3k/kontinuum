@@ -423,7 +423,28 @@
         "server/emmu-kv-tiering-plane/moe-strata-cache.ss"
         "server/speculative-plane/spec-tree-actors.ss"
         "server/continuation-plane/think-continuation-trap.ss"
-        "server/delta-strata/sse-bridge.ss"))
+        "server/delta-strata/sse-bridge.ss"
+        "server/continuation-plane/hole-dag-effects.ss"
+        "server/actor-protocol/mcone-hole-turn-exec.ss"
+        "server/actor-protocol/mcone-hole-actor.ss"
+        "server/continuation-plane/serving-effects.ss"
+        "server/actor-protocol/span-serving-turn-exec.ss"
+        "server/actor-protocol/span-serving-actor.ss"
+        "server/epistemic-plane/bitplane-fastweight-mop.ss"
+        "server/continuation-plane/bitplane-fastweight-effects.ss"
+        "server/actor-protocol/bitplane-fastweight-turn-exec.ss"
+        "server/actor-protocol/bitplane-fastweight-actor.ss"
+        "server/emmu-kv-tiering-plane/memory-governor-policy.ss"
+        "server/emmu-kv-tiering-plane/kv-scope.ss"
+        "server/emmu-kv-tiering-plane/graph-kv-serve.ss"
+        "server/emmu-kv-tiering-plane/checkpoint-protocol.ss"
+        "server/scheduler-plane/serve-record-defs.ss"
+        "server/scheduler-plane/serve-egress-mailbox.ss"
+        "server/scheduler-plane/serve-ingress-lifecycle.ss"
+        "server/scheduler-plane/serve-req-lifecycle.ss"
+        "server/scheduler-plane/serve-types-records.ss"
+        "server/scheduler-plane/serve-types.ss"
+        "server/scheduler-plane/scheduler-credit.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

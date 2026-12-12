@@ -20,6 +20,6 @@
           kontinuum.feature.residency
           kontinuum.feature.sparse-expert-residency
           kontinuum.cap.unbounded-micro-wave-moe)
-  requires: '(execution-residency)
+  requires: '(residency/execution-residency)
   exports: SparseExpertResidencyExports
   refinement: EnableSparseExpertResidency)

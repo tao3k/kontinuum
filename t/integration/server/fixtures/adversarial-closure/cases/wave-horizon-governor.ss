@@ -14,7 +14,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-offload
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
         :tao3k/kontinuum/server/speculative-plane/spec-decode-step
         :tao3k/kontinuum/server/speculative-plane/spec-batch
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/reasoning/evidence/store)
 

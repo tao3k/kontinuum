@@ -28,15 +28,16 @@
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/serving-effects
-        :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
-        :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-        :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
+        :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
+        :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
@@ -57,8 +58,8 @@
   compile-mcone-hole-dag-from-openai serve-openai-mcone-turn-actor!
   default-http-fastweight-supervisor reset-default-http-fastweight-supervisor!
   serve-openai-fastweight-turn-actor!
-  default-http-wave-f-supervisor reset-default-http-wave-f-supervisor!
-  serve-openai-wave-f-turn-actor! try-match-openai-symbolic-fastweight
+  default-http-bitplane-fw-supervisor reset-default-http-bitplane-fw-supervisor!
+  serve-openai-bitplane-fw-turn-actor! try-match-openai-symbolic-fastweight
   ensure-http-live-convergence-armed! default-http-live-convergence-supervisor
   reset-default-http-live-convergence-supervisor! serve-openai-live-convergence-turn!
   (import: "http-five-tier-router.ss"))
@@ -730,35 +731,35 @@
 
 (def %http-fastweight-sup (make-atomic-box #f))
 
-(def (default-http-fastweight-supervisor) => wave-f-kernel-supervisor
+(def (default-http-fastweight-supervisor) => bitplane-fw-kernel-supervisor
   (:- (%ensure-atomic-sup!
         %http-fastweight-sup
-        (lambda (x) (and (wave-f-kernel-supervisor? x) (not (wave-f-kernel-supervisor-closed? x))))
-        start-wave-f-kernel-supervisor!
-        stop-wave-f-kernel-supervisor!)
-      wave-f-kernel-supervisor))
+        (lambda (x) (and (bitplane-fw-kernel-supervisor? x) (not (bitplane-fw-kernel-supervisor-closed? x))))
+        start-bitplane-fw-kernel-supervisor!
+        stop-bitplane-fw-kernel-supervisor!)
+      bitplane-fw-kernel-supervisor))
 
 (def (reset-default-http-fastweight-supervisor!) => :void
-  (%reset-atomic-sup! %http-fastweight-sup wave-f-kernel-supervisor? stop-wave-f-kernel-supervisor!))
+  (%reset-atomic-sup! %http-fastweight-sup bitplane-fw-kernel-supervisor? stop-bitplane-fw-kernel-supervisor!))
 
-(def default-http-wave-f-supervisor default-http-fastweight-supervisor)
-(def reset-default-http-wave-f-supervisor! reset-default-http-fastweight-supervisor!)
+(def default-http-bitplane-fw-supervisor default-http-fastweight-supervisor)
+(def reset-default-http-bitplane-fw-supervisor! reset-default-http-fastweight-supervisor!)
 
 ;; Zero-overhead Lane-A probe: only checks if the HTTP fastweight supervisor is
 ;; already initialized, guaranteeing zero thread/actor overhead on cold requests.
 (def (try-match-openai-symbolic-fastweight (prompt-str : :string)
                                            (regime-sym : :symbol := 'any))
   (let ((cur (atomic-box-ref %http-fastweight-sup (memory-order acquire))))
-    (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
+    (if (and (bitplane-fw-kernel-supervisor? cur) (not (bitplane-fw-kernel-supervisor-closed? cur)))
       (with-catch (lambda (_e) #f)
         (lambda ()
-          (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)))
+          (bitplane-fw-supervisor-match-fastweight (:- cur bitplane-fw-kernel-supervisor) prompt-str regime-sym)))
       #f)))
 
-(def (serve-openai-fastweight-turn-actor! (sup : wave-f-kernel-supervisor) (treq : wave-f-turn-request)) => wave-f-turn-receipt
-  (serve-wave-f-turn-via-actor! sup treq))
+(def (serve-openai-fastweight-turn-actor! (sup : bitplane-fw-kernel-supervisor) (treq : bitplane-fw-turn-request)) => bitplane-fw-turn-receipt
+  (serve-bitplane-fw-turn-via-actor! sup treq))
 
-(def serve-openai-wave-f-turn-actor! serve-openai-fastweight-turn-actor!)
+(def serve-openai-bitplane-fw-turn-actor! serve-openai-fastweight-turn-actor!)
 
 ;; 7. Supervised HTTP 5-Tier Convergence Coordinator & Async Lane-B Bridge
 (def %http-live-conv-sup (make-atomic-box #f))

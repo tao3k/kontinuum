@@ -8,7 +8,6 @@
   (.o spec:
       '("dag-compiler"
         "dfa-tools"
-        "bitplane-fastweight-mop"
         "multi-choice"
         "probationary-distiller"
         "program-verifiers")))

@@ -42,7 +42,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol)
+        :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol)
 
 (export main)
 

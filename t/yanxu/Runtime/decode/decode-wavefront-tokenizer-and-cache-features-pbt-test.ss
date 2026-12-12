@@ -55,10 +55,10 @@
                => 'rejected)))
 
     (test-case "decode +wavefront-runtime and +spine-lda-wavefront feature contracts and L2 drift"
-      (check (equal? (.@ wfr.Feature requires) '(expert-planner)) => #t)
+      (check (equal? (.@ wfr.Feature requires) '(decode/expert-planner)) => #t)
       (check (eq? (.@ DecodeWavefrontRuntimeExports feature) 'decode-wavefront-runtime) => #t)
       (check (WavefrontRuntimeIface? (.@ DecodeWavefrontRuntimeExports wavefront-runtime-iface)) => #t)
-      (check (equal? (.@ slda.Feature requires) '(expert-planner wavefront-runtime)) => #t)
+      (check (equal? (.@ slda.Feature requires) '(decode/expert-planner decode/wavefront-runtime)) => #t)
       (check (eq? (.@ DecodeSpineLdaWavefrontExports feature) 'decode-spine-lda-wavefront) => #t)
       (let ((iface (.@ DecodeSpineLdaWavefrontExports spine-lda-wavefront-iface)))
         (check (SpineLdaWavefrontIface? iface) => #t)
@@ -131,7 +131,7 @@
       (check (PingpongLfuIface? (.@ EmmuKvPingpongLfuExports pingpong-lfu-iface)) => #t))
 
     (test-case "emmu-kv +mesh-emmu-cache feature contract, interface and admission gate"
-      (check (equal? (.@ mec.Feature requires) '(spectral-basis)) => #t)
+      (check (equal? (.@ mec.Feature requires) '(emmu-kv/spectral-basis)) => #t)
       (check (eq? (.@ EmmuKvMeshEmmuCacheExports feature) 'emmu-kv-mesh-emmu-cache) => #t)
       (let ((iface (.@ EmmuKvMeshEmmuCacheExports mesh-emmu-cache-iface)))
         (check (MeshEmmuCacheIface? iface) => #t)

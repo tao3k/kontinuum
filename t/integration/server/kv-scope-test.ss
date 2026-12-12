@@ -9,7 +9,7 @@
 ;;;     KV cache reuse rejection with atomic `/metrics` accounting.
 
 (import :std/test
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope)
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope)
 
 (export kv-scope-test)
 

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(spectral-basis mesh-emmu-cache)
+  requires: '(emmu-kv/spectral-basis emmu-kv/mesh-emmu-cache)
   implied-modules: '()
   refine: EnableEmmuKvMeshEmmuFeedback
   contract: EmmuKvMeshEmmuFeedbackFeatureContract)

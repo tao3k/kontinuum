@@ -31,12 +31,12 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/objects
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
 
 (export ServerEmmuKvPlaneContract
         ServerEmmuKvComposedScope

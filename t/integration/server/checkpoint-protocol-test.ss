@@ -16,7 +16,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol)
+        :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol)
 
 (export checkpoint-protocol-test)
 

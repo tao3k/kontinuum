@@ -26,8 +26,8 @@
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/server/scheduler-plane/scheduler-ingress-admit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec

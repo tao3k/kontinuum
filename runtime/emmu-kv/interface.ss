@@ -114,4 +114,6 @@
               endogenous-self-gate
               pd-slab-stage
               packstore-ab-rotation
-              protocol-registry))
+              protocol-registry
+              kv-scope
+              graph-kv-session))

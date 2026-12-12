@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(sampler-config)
+  requires: '(decode/sampler-config)
   implied-modules: '()
   refine: EnableDecodeSpecVerifyLanes
   contract: DecodeSpecVerifyLanesFeatureContract)

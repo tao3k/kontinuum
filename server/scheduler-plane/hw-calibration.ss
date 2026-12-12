@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export hw-calibrated?
         hw-b-ridge

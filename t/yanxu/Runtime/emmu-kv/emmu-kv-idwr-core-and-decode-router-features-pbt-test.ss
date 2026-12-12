@@ -68,7 +68,7 @@
 (def emmu-kv-idwr-core-and-decode-router-features-pbt-test
   (test-suite "emmu-kv-idwr-core-and-decode-router-features-pbt-test"
     (test-case "emmu-kv +predictive-pager feature contract, interface and fail-closed guards"
-      (check (equal? (.@ pp.Feature requires) '(bitplane-pager)) => #t)
+      (check (equal? (.@ pp.Feature requires) '(emmu-kv/bitplane-pager)) => #t)
       (check (eq? (.@ EmmuKvPredictivePagerExports feature) 'emmu-kv-predictive-pager) => #t)
       (let ((iface (.@ EmmuKvPredictivePagerExports predictive-pager-iface)))
         (check (PredictivePagerIface? iface) => #t)
@@ -82,7 +82,7 @@
                => 'rejected)))
 
     (test-case "emmu-kv +spectral-basis feature contract and orthonormal basis synthesis"
-      (check (equal? (.@ sb.Feature requires) '(gguf-tensor-index)) => #t)
+      (check (equal? (.@ sb.Feature requires) '(emmu-kv/gguf-tensor-index)) => #t)
       (check (eq? (.@ EmmuKvSpectralBasisExports feature) 'emmu-kv-spectral-basis) => #t)
       (let* ((iface (.@ EmmuKvSpectralBasisExports spectral-basis-iface))
              (H     32)

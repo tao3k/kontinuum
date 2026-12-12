@@ -72,15 +72,15 @@
 
     (test-case "2. Yuanxu Feature descriptors expose required contracts and dependencies"
       (check (object? adp.Feature) => #t)
-      (check (.@ adp.Feature requires) => '(adaptive-actor-plan))
+      (check (.@ adp.Feature requires) => '(concurrency/adaptive-actor-plan))
       (check (object? aas.Feature) => #t)
-      (check (.@ aas.Feature requires) => '(adaptive-actor-plan actor-dispatch-pool))
+      (check (.@ aas.Feature requires) => '(concurrency/adaptive-actor-plan concurrency/actor-dispatch-pool))
       (check (object? pds.Feature) => #t)
-      (check (.@ pds.Feature requires) => '(slab-buffer-pool))
+      (check (.@ pds.Feature requires) => '(emmu-kv/slab-buffer-pool))
       (check (object? pab.Feature) => #t)
-      (check (.@ pab.Feature requires) => '(ascent-governance packstore-integrity-guard))
+      (check (.@ pab.Feature requires) => '(emmu-kv/ascent-governance emmu-kv/packstore-integrity-guard))
       (check (object? cda.Feature) => #t)
-      (check (.@ cda.Feature requires) => '(control-sync-governor)))
+      (check (.@ cda.Feature requires) => '(continuation/control-sync-governor)))
 
     (test-case "3. (concurrency +actor-dispatch-pool) ActorDispatchPoolIface worker sizing, lifecycle, and exact-once direct-forward"
       (let ((iface (make-actor-dispatch-pool-iface)))

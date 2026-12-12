@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ascent-governance packstore-integrity-guard)
+  requires: '(emmu-kv/ascent-governance emmu-kv/packstore-integrity-guard)
   implied-modules: '()
   refine: EnableEmmuKvPackstoreAbRotation
   contract: EmmuKvPackstoreAbRotationFeatureContract)

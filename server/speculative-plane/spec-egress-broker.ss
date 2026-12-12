@@ -18,7 +18,7 @@
         :std/sync/completion
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/server/scheduler-plane/serve-types)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export start-smp-post-worker!
         stop-smp-post-worker!

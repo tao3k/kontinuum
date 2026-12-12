@@ -28,8 +28,8 @@
   '("emmu-kv-server-plane"
     "kv-tiering"
     "kv-disk-store"
-    "memory-governor-policy"
+    :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
     "memory-governor"
-    "checkpoint-protocol"
+    :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
     :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
     "prompt-prefix-cache"))

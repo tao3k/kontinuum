@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/algorithms/lowmem-pingpong-stream
         :tao3k/kontinuum/std/algorithms/lowmem-energy-store
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
 
 (export
   +LSC-DEFAULT-LAYER-KIB+
