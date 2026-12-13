@@ -35,6 +35,8 @@
   ieee754-flonum->f16-u16
   eagle-safetensors-extract-d2t-frspec
   eagle-safetensors->keg3-u8vector
+  safetensors-read-f32-vector
+  safetensors-quantize-matrix-q4!
   EagleSafetensorsLoader.)
 
 ;; ---------------------------------------------------------------------------
@@ -71,6 +73,19 @@
   (u8vector-set! u (fx+ off 3)  (fxand (fxarithmetic-shift-right v 24) #xFF))
   (void))
 
+(def +f16-exp-table+
+  (let ((v (make-f64vector 32 0.0)))
+    (do ((e 0 (fx+ e 1))) ((fx>= e 32) v)
+      (f64vector-set! v e (expt 2.0 (exact->inexact (fx- e 15)))))))
+
+(def +bf16-exp-table+
+  (let ((v (make-f64vector 256 0.0)))
+    (do ((e 0 (fx+ e 1))) ((fx>= e 256) v)
+      (f64vector-set! v e (expt 2.0 (exact->inexact (fx- e 127)))))))
+
+(def +f16-subnormal-scale+ (expt 2.0 -24.0))
+(def +bf16-subnormal-scale+ (expt 2.0 -133.0))
+
 (def (ieee754-f16-u16->flonum (bits : :fixnum)) => :flonum
   (let* ((sgn  (if (fx= (fxand bits #x8000) 0) 1.0 -1.0))
          (exp  (fxand (fxarithmetic-shift-right bits 10) #x1F))
@@ -78,11 +93,11 @@
     (cond
       ((fx= exp 0)
        (if (fx= frac 0) (fl* sgn 0.0)
-         (fl* sgn (fl* (exact->inexact frac) (expt 2.0 -24.0)))))
+         (fl* sgn (fl* (exact->inexact frac) +f16-subnormal-scale+))))
       ((fx= exp 31) 0.0)
       (else
-       (fl* sgn (fl* (fl+ 1.0 (fl/ (exact->inexact frac) 1024.0))
-                     (expt 2.0 (exact->inexact (fx- exp 15)))))))))
+       (fl* sgn (fl* (fl+ 1.0 (fl* (exact->inexact frac) 0.0009765625))
+                     (f64vector-ref +f16-exp-table+ exp)))))))
 
 (def (ieee754-bf16-u16->flonum (bits : :fixnum)) => :flonum
   (let* ((sgn  (if (fx= (fxand bits #x8000) 0) 1.0 -1.0))
@@ -91,11 +106,11 @@
     (cond
       ((fx= exp 0)
        (if (fx= frac 0) (fl* sgn 0.0)
-         (fl* sgn (fl* (exact->inexact frac) (expt 2.0 -133.0)))))
+         (fl* sgn (fl* (exact->inexact frac) +bf16-subnormal-scale+))))
       ((fx= exp 255) 0.0)
       (else
-       (fl* sgn (fl* (fl+ 1.0 (fl/ (exact->inexact frac) 128.0))
-                     (expt 2.0 (exact->inexact (fx- exp 127)))))))))
+       (fl* sgn (fl* (fl+ 1.0 (fl* (exact->inexact frac) 0.0078125))
+                     (f64vector-ref +bf16-exp-table+ exp)))))))
 
 (def (ieee754-f32-u32->flonum (bits : :fixnum)) => :flonum
   (let* ((sgn  (if (fx= (fxand bits #x80000000) 0) 1.0 -1.0))
@@ -208,6 +223,13 @@
   (cond ((or (equal? dt "F16") (equal? dt "BF16")) 2)
         ((equal? dt "F32") 4)
         (else 0)))
+
+(def (safetensors-read-f32-vector (u8 : :u8vector) (ent : :t) (n : :fixnum)) => :f32vector
+  (%read-norm-f32v u8 ent n))
+
+(def (safetensors-quantize-matrix-q4! (u8 : :u8vector) (ent : safetensors-tensor-entry)
+                                      (dst : :u8vector) (dst-off : :fixnum)) => :fixnum
+  (%quantize-entry! u8 ent +eagle-dt-q4-0+ dst dst-off))
 
 (def (%read-norm-f32v (u8 : :u8vector) (ent : :t) (H : :fixnum)) => :f32vector
   (let ((out (make-f32vector H 1.0)))

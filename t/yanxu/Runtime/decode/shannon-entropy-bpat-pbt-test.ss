@@ -11,12 +11,14 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/banked-gdn-mimo-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
@@ -33,6 +35,9 @@
         :tao3k/kontinuum/runtime/decode/eagle-self-distiller
         :tao3k/kontinuum/runtime/decode/eagle-bottleneck-distiller
         :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
+        :tao3k/kontinuum/runtime/decode/dflash-block-drafter
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-session
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder)
 
@@ -652,4 +657,71 @@
         (set! ro-mode 0) (set! seen '()) (hash-clear! (graph-tape-encoder-pso-cache enc))
         (check (= (graph-tape-encode-range! enc 0 1 32 0 #f 0) 2) => #t)
         (check (and (member "mg_gdn_recurrence_b" seen) #t) => #t)
-        (check (and (member "mg_gdn_rmsnorm_gate_b" seen) #t) => #t)))))
+        (check (and (member "mg_gdn_rmsnorm_gate_b" seen) #t) => #t)))
+
+    (test-case "26. Lean Theorem 32: 5-Backend Deterministic Split-K Q4_0_GPU Linear & Reduce"
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-split-k-quant-tiles-ast L)) 3) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-split-k-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (let* ((ast    (emit-split-k-quant-tiles-ast MetalTileLowering.))
+             (knames (map cadr ast)))
+        (check (and (memq 'mg_qmm_q4gpu_sk_m8 knames) #t) => #t)
+        (check (and (memq 'mg_qmm_q4gpu_sk_m16 knames) #t) => #t)
+        (check (and (memq 'mg_splitk_reduce_f32 knames) #t) => #t)
+        (check (= (.@ Q4GpuSplitKLinearOp. bn) 64) => #t)
+        (check (= (.@ Q4GpuSplitKLinearOp. warps) 8) => #t)))
+
+    (test-case "27. Lean Theorem 33: 5-Backend DFlash Block-Diffusion Tiles, Safetensors & Entropy Gate"
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-dflash-block-diffusion-tiles-ast L)) 10) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-dflash-block-diffusion-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (let* ((ast    (emit-dflash-block-diffusion-tiles-ast MetalTileLowering.))
+             (knames (map cadr ast)))
+        (check (and (memq 'mg_dflash_block_seed_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_bidir_attn_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_frspec_q4_0_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_block_topk_entropy_b knames) #t) => #t))
+      ;; Pure-Scheme synthetic `.safetensors` zero-training round-trip
+      (let* ((u8  (dflash-build-synthetic-safetensors 64 128 2 1 32 1))
+             (idx (safetensors-parse-index u8)))
+        (check (safetensors-buffer? u8) => #t)
+        (check (safetensors-index? idx) => #t)
+        (check (and (safetensors-lookup idx '("fc.weight")) #t) => #t)
+        (check (and (safetensors-lookup idx '("layers.0.self_attn.q_proj.weight")) #t) => #t))
+      ;; Exact Shannon linear-expectation truncation + Maxwell's Demon guard
+      (let ((tau-fn (lambda (B) (cond ((<= B 1) 1.0) ((<= B 4) 1.45) ((<= B 8) 1.95) (else 2.85)))))
+        ;; High-confidence prose manifold (p ~ 0.85/slot, 0.9 ms observer, 18.7 ms t1) -> admits multi-token span!
+        (let-values (((k-hi el-hi)
+                      (dflash-select-entropy-gated-span '#f32(0.90 0.88 0.86 0.85 0.82 0.80 0.78) 7 7 0.9 18.7 tau-fn)))
+          (check (>= k-hi 4) => #t)
+          (check (> el-hi 3.5) => #t))
+        ;; High-surprisal cold prose (p ~ 0.25/slot) -> MUST gate strictly to k=0 (B=1)!
+        (let-values (((k-lo _el-lo)
+                      (dflash-select-entropy-gated-span '#f32(0.25 0.20 0.15 0.10 0.10 0.10 0.10) 7 7 0.9 18.7 tau-fn)))
+          (check (= k-lo 0) => #t))
+        ;; Maxwell's Demon heavy observer (obs = 18.0 ms ~ t1) -> MUST throttle to k=0 (B=1)!
+        (let-values (((k-obs _el-obs)
+                      (dflash-select-entropy-gated-span '#f32(0.75 0.70 0.65 0.60 0.55 0.50 0.45) 7 7 18.0 18.7 tau-fn)))
+          (check (= k-obs 0) => #t))))
+
+    (test-case "28. Lean Theorem 33: GGUF-Native MTP SubMsDraftSlotIface Zero-Drift Adapter"
+      (let* ((adv-log '())
+             (fake-mtp (vector
+                         (lambda (cur max-n) (list (+ cur 1) (+ cur 2) (+ cur 3)))
+                         (lambda (n-acc last-slot toks)
+                           (set! adv-log (cons (list n-acc last-slot toks) adv-log)))))
+             (fake-sess (make-vector 16 #f)))
+        (vector-set! fake-sess 13 fake-mtp)
+        (let ((slot (make-native-mtp-sub-ms-draft-slot fake-sess))
+              (out  (make-s32vector 8 0)))
+          (check (SubMsDraftSlotIface? slot) => #t)
+          (check (= (SubMsDraftSlotIface-propose-lookahead! slot 41 out 4) 3) => #t)
+          (check (list (s32vector-ref out 0) (s32vector-ref out 1) (s32vector-ref out 2)) => '(42 43 44))
+          (SubMsDraftSlotIface-observe-commit! slot (s32vector 42 43 44 99) 4)
+          (check adv-log => '((4 3 (42 43 44 99)))))))))

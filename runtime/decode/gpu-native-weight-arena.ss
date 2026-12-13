@@ -87,6 +87,8 @@
    ;; K-Major `Q4_0_GPU` Reg (`m1`, `m2`, `m4`) + Dual-N `BN=64` Shared-`sA` MMA (`m8`, `m16`) + `256t` Parallel GLU
    (p-rlin-m1         : :fixnum) (p-rlin-m2         : :fixnum) (p-rlin-m4         : :fixnum)
    (p-lin-m8          : :fixnum) (p-lin-m16         : :fixnum)
+   (p-sk-m8           : :fixnum) (p-sk-m16          : :fixnum) (p-sk-red          : :fixnum)
+   (sk-buf            : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
    (p-glu-m8          : :fixnum) (p-glu-m16         : :fixnum)
    (p-rlm-m1          : :fixnum) (p-lm-m8           : :fixnum) (p-lm-m16          : :fixnum)
@@ -273,35 +275,60 @@
                        (lp (cdr xs) 0))
                      (lp (cdr xs) nc))))))))
         (let-values (((fplan n-add n-q4c n-f32c) (%build-fusion-plan prog wmap)))
+          (let ((sk-b (gpu-prog-alloc-raw-buf! prog 1048576 1)))
           (make-q4gpu-weight-arena
             prog wmap (length jobs) tot-bytes (- (%now-ms) t0)
             (%pso1 prog "mg_qmm_q4reg_m1")    (%pso1 prog "mg_qmm_q4reg_m2")    (%pso1 prog "mg_qmm_q4reg_m4")
             (%pso1 prog "mg_qmm_q4gpu_m8")    (%pso1 prog "mg_qmm_q4gpu_m16")
+            (%pso1 prog "mg_qmm_q4gpu_sk_m8") (%pso1 prog "mg_qmm_q4gpu_sk_m16") (%pso1 prog "mg_splitk_reduce_f32")
+            sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
             (%pso1 prog "mg_glu_q4gpu_m8")    (%pso1 prog "mg_glu_q4gpu_m16")
             (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
-            fplan n-add n-q4c n-f32c 1))))))
+            fplan n-add n-q4c n-f32c 1)))))))
 
 (def (%emit-q4-lin! a emit-tg! bid x-bid y-bid N K eff-b y-ctrl y-stride mode)
   (using (a :- q4gpu-weight-arena)
-    (let* ((reg? (not (eq? mode 'mma-only)))
-           (pso  (cond ((and reg? (fx= eff-b 1))  a.p-rlin-m1)
-                       ((and reg? (fx= eff-b 2))  a.p-rlin-m2)
-                       ((and reg? (fx<= eff-b 4)) a.p-rlin-m4)
-                       ((fx<= eff-b 8)            a.p-lin-m8)
-                       ((fx<= eff-b 64)           a.p-lin-m16)
-                       (else -1)))
-           (bx   (if (and reg? (fx<= eff-b 4)) 128 256))
-           (gx   (if (and reg? (fx<= eff-b 4)) (%cdiv N 32) (%cdiv N 64)))
-           (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
-      (if (fx< pso 0)
-        #f
+    (let* ((reg?    (not (eq? mode 'mma-only)))
+           (nk64    (fxarithmetic-shift-right K 6))
+           (gx64    (%cdiv N 64))
+           ;; Lean Theorem 32: Deterministic Split-K (`S = 4`, `>= 16` K-steps/split)
+           ;; eliminates narrow-N (`gx64 <= 48`) tall-K (`nk64 >= 64`, `K >= 4096`)
+           ;; wave-tail quantization while automatically bypassing short-K MoE projections.
+           (sk-s    (if (and reg? (fx>= eff-b 5) (fx<= eff-b 16)
+                             (fx<= N 4096) (fx<= gx64 48) (fx>= nk64 64)
+                             (fx>= a.sk-buf 0) (fx>= a.p-sk-red 0))
+                      4 0))
+           (sk-pso  (cond ((fx= sk-s 0) -1)
+                          ((fx<= eff-b 8) a.p-sk-m8)
+                          (else a.p-sk-m16))))
+      (if (and (fx> sk-s 0) (fx>= sk-pso 0)
+               (fx<= (fx* (fx* (fx* sk-s eff-b) N) 4) 1048576))
         (begin
-          (emit-tg! pso gx gy 1 bx 1 1
-                    `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                    `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
-          #t)))))
+          (emit-tg! sk-pso gx64 sk-s 1 256 1 1
+                    `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev a.sk-buf)))
+                    `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,sk-s)))
+          (emit-tg! a.p-sk-red (%cdiv (fx* eff-b N) 256) 1 1 256 1 1
+                    `((0 ,(%h-dev a.sk-buf)) (1 ,(%h-dev y-bid)))
+                    `((2 ,N) (3 ,eff-b) (4 ,sk-s) (5 ,y-ctrl) (6 ,y-stride)))
+          #t)
+        (let* ((pso  (cond ((and reg? (fx= eff-b 1))  a.p-rlin-m1)
+                           ((and reg? (fx= eff-b 2))  a.p-rlin-m2)
+                           ((and reg? (fx<= eff-b 4)) a.p-rlin-m4)
+                           ((fx<= eff-b 8)            a.p-lin-m8)
+                           ((fx<= eff-b 64)           a.p-lin-m16)
+                           (else -1)))
+               (bx   (if (and reg? (fx<= eff-b 4)) 128 256))
+               (gx   (if (and reg? (fx<= eff-b 4)) (%cdiv N 32) gx64))
+               (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
+          (if (fx< pso 0)
+            #f
+            (begin
+              (emit-tg! pso gx gy 1 bx 1 1
+                        `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                        `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
+              #t)))))))
 
 ;; Install Pareto-optimal multi-op fusion rewriter onto `tenc` (`B in [min-b, max-b]`).
 (def (q4gpu-arena-install-rewriter! (arena : q4gpu-weight-arena) tenc

@@ -32,6 +32,7 @@
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/decode/dflash-block-drafter
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
@@ -40,6 +41,8 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-decode-hook
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
@@ -61,6 +64,7 @@
   epistemic-chat-append-user-turn!
   epistemic-chat-generate-turn!
   epistemic-chat-stats
+  make-native-mtp-sub-ms-draft-slot
   EpistemicChatSession.)
 
 (def (%now-ms) => :flonum
@@ -89,6 +93,7 @@
    (bpe-codec       : :t)
    (q4gpu-arena     : :t)
    (eagle-engine    : :t)
+   (dflash-engine   : :t)
    (quotient-sess   : :t)
    (thought-tr      : :t)       ;; optional RFC-0004 `epistemic-decode-transducer`
    (thought-bypass  : :fixnum)  ;; warm capsule zero-wave `<think>` bypasses
@@ -175,6 +180,28 @@
         (model-session-reset! sess))))
   (void))
 
+;; Zero-training adapter wiring GGUF-native `MTP` (`model-session-mtp-draft-fn` /
+;; `model-session-mtp-advance!`) directly into `SubMsDraftSlotIface` (Lean Theorem 33).
+(def (make-native-mtp-sub-ms-draft-slot sess)
+  (let ((draft-fn (model-session-mtp-draft-fn sess)))
+    (and draft-fn
+         (make-closure-sub-ms-draft-slot-iface
+           (lambda (anchor-tok out-toks max-j)
+             (let ((xs (draft-fn anchor-tok max-j)))
+               (let lp ((cur xs) (i 0))
+                 (if (or (null? cur) (fx>= i max-j))
+                   i
+                   (begin
+                     (s32vector-set! out-toks i (:- (car cur) :fixnum))
+                     (lp (cdr cur) (fx+ i 1)))))))
+           (lambda (committed-toks n-acc)
+             (when (fx> n-acc 0)
+               (let ((tok-list (let lp ((i (fx- n-acc 1)) (acc '()))
+                                 (if (fx< i 0) acc
+                                   (lp (fx- i 1) (cons (s32vector-ref committed-toks i) acc))))))
+                 (model-session-mtp-advance! sess n-acc (fxmax 0 (fx- n-acc 1)) tok-list))))
+           (lambda () (void))))))
+
 (def (open-epistemic-chat-driver sess
                                  slot-cap:        (slot-cap : :fixnum := 8)
                                  enable-pruner?:  (enable-pruner? : :boolean := #t)
@@ -182,6 +209,8 @@
                                  moe-active-k:    (moe-active-k : :fixnum := 6)
                                  enable-q4gpu?:   (enable-q4gpu? 'auto)
                                  keg3-path:       (keg3-path #f)
+                                 dflash-path:     (dflash-path #f)
+                                 dflash-block:    (dflash-block : :fixnum := +dflash-default-block-size+)
                                  max-frspec-k:    (max-frspec-k : :fixnum := +eagle-frspec-default-k+)
                                  sub-ms-slot:     (sub-ms-slot #f)
                                  verify-mode:     (verify-mode : :symbol := 'strict-bit-zero-ulp)
@@ -213,10 +242,21 @@
                         V (lambda (tid) (model-session-decode-tokens->string sess (list tid)))
                         policy: quotient-policy)))
                    (else #f)))
+         (dflash (and dflash-path (not keg3-path)
+                      (let ((df (dflash-engine-create g block-size: dflash-block
+                                                      max-frspec-k: max-frspec-k)))
+                        (and df (dflash-engine-load-safetensors! df dflash-path)
+                             (begin (dflash-engine-install-tap-hook! df tenc) df)))))
+         (eff-sl (or sub-ms-slot
+                     (and dflash (dflash-engine->sub-ms-draft-slot dflash))
+                     (and (not keg3-path) (make-native-mtp-sub-ms-draft-slot sess))))
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
-                                             pruner-opt: prn sub-ms-slot: sub-ms-slot
+                                             pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
+         (_dfgov (when dflash
+                   (set! (dflash-block-engine-governor dflash)
+                         (epistemic-wave-session-entropy-gov ws))))
          (eagle  (and keg3-path
                       (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws)
                                                     max-frspec-k: max-frspec-k)))
@@ -232,7 +272,7 @@
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar eagle qsess #f 0 0 0 0 0 #f
+      sess cart jdrv ws greg codec q4ar eagle dflash qsess #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -242,6 +282,7 @@
     (model-session-reset! d.sess)
     (cartridge-manager-reset! d.cartridge)
     (pb-session-reset! d.wave-sess 0)
+    (when d.dflash-engine (dflash-engine-reset! d.dflash-engine))
     (set! d.cur-tok 0)
     (set! d.turn-seq 0)
     (set! d.last-plan #f)
@@ -627,6 +668,7 @@
           (bpat-gb               . ,(cdr (assq 'bpat-gb es)))
           (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
           (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
+          (dflash                . ,(and d.dflash-engine (dflash-engine-stats d.dflash-engine)))
           (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)
                                          (quotient-session-stats (:- d.quotient-sess canonical-quotient-session))))
           (thought-graph         . ((attached?          . ,(and (epistemic-decode-transducer? d.thought-tr) #t))
