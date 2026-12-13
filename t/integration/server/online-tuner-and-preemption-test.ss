@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)

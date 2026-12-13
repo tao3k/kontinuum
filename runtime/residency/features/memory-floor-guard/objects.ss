@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .o .@ object?)
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         "types.ss")

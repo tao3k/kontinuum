@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         "objects.ss"
-        "memory-floor-governor.ss"
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         "adaptive-circuit-breaker.ss")
 
 (export DualTrackResidencyPlanner.

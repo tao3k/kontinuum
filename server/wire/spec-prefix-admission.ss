@@ -19,11 +19,11 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
-        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
-        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/lineage-session/session
+        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker)
 
 (export spec-disk-prefix-admissible?

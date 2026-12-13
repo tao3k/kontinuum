@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/offload
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/offload
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced

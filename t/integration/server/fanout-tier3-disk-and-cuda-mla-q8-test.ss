@@ -17,7 +17,7 @@
         :tao3k/kontinuum/models/oracles/frontier-tiered-and-cuda-oracles
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store)
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store)
 
 (export fanout-tier3-disk-and-cuda-mla-q8-test)
 

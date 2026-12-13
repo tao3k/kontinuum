@@ -10,7 +10,7 @@
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/wire/metrics-hooks
-        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
@@ -37,12 +37,12 @@
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/wire/agent-context-shield
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec

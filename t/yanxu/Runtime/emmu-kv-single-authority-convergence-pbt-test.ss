@@ -24,8 +24,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/interface
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session)
 
 (export emmu-kv-convergence-core-spec-test

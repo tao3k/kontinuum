@@ -21,11 +21,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/agent-protocol
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/objects
         (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/interface emmu.)
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/objects
-        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/interface shb.)
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/types
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/objects
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/interface shb.)
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/types
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/objects

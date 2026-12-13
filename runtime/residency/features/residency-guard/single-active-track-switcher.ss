@@ -26,7 +26,7 @@
         :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor)
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor)
 
 (export SingleActiveTrackPolicy.
         (struct-out single-active-track-entry)

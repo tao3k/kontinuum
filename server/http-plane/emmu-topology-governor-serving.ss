@@ -15,7 +15,7 @@
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-role-path?)
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge

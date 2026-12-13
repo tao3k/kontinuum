@@ -11,7 +11,6 @@
 ;;; bit-for-bit FNV-1a 64-bit digest and fail-closed custody semantics.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-read-cstr fnv64-mix-cstr-bounded)
@@ -219,7 +218,6 @@
          (dig  (weight-binding-entries-digest-fnv64 +universal-default-weight-bindings+ 0)))
     (make-wbt-table +wbt-magic+ +wbt-version+ cnt 0 0 dig ents)))
 
-(def *wbt-mu*       (make-mutex 'wbt))
 (def *active-wbt-b* (make-atomic-box #f))
 
 (def (wbt-install-u8! buf buf-len entry-count meta-flags generation expected-digest)
@@ -235,8 +233,7 @@
         (if (not (wbt-validate? tbl))
           0
           (begin
-            (with-owned-mutex-wait *wbt-mu*
-              (atomic-box-set! *active-wbt-b* tbl (memory-order release)))
+            (atomic-box-set! *active-wbt-b* tbl (memory-order release))
             1))))))
 
 (def (wbt-active-get)
@@ -249,8 +246,7 @@
 (def (wbt-active-meta-flags)  (wbt-table-meta-flags   (wbt-active-get)))
 
 (def (wbt-reset!)
-  (with-owned-mutex-wait *wbt-mu*
-    (atomic-box-set! *active-wbt-b* #f (memory-order release)))
+  (atomic-box-set! *active-wbt-b* #f (memory-order release))
   (void))
 
 ;; ============================================================================
@@ -340,7 +336,6 @@
               (kdt-rule-kernel-slot-id r)
               (lp (fx+ i 1)))))))))
 
-(def *kdt-mu*       (make-mutex 'kdt))
 (def *active-kdt-b* (make-atomic-box #f))
 
 (def (kdt-install-u32! words rule-count max-sram req0 gen expected-digest)
@@ -374,8 +369,7 @@
         (if (not (kdt-validate? tbl r0))
           0
           (begin
-            (with-owned-mutex-wait *kdt-mu*
-              (atomic-box-set! *active-kdt-b* tbl (memory-order release)))
+            (atomic-box-set! *active-kdt-b* tbl (memory-order release))
             1))))))
 
 (def (kdt-active-select op-kind weight-dtype regime B N req0 fallback)
@@ -395,8 +389,7 @@
     (if t (kdt-table-rule-count t) 0)))
 
 (def (kdt-reset!)
-  (with-owned-mutex-wait *kdt-mu*
-    (atomic-box-set! *active-kdt-b* #f (memory-order release)))
+  (atomic-box-set! *active-kdt-b* #f (memory-order release))
   (void))
 
 ;; Register `kdt-install-u32!` into `runtime/substrate-bridge/profile-bundle.ss`

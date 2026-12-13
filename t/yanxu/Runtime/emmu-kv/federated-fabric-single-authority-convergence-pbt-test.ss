@@ -18,19 +18,19 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/recurrent-state/objects
-        :tao3k/kontinuum/runtime/emmu-kv/types
-        :tao3k/kontinuum/runtime/emmu-kv/objects
+        :tao3k/kontinuum/runtime/residency/types
+        :tao3k/kontinuum/runtime/residency/objects
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
         :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
-        :tao3k/kontinuum/runtime/emmu-kv/federated-fabric
-        :tao3k/kontinuum/runtime/emmu-kv/features/federated-fabric/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/federated-fabric/objects)
+        :tao3k/kontinuum/runtime/residency/federated-fabric
+        :tao3k/kontinuum/runtime/residency/features/federated-fabric/types
+        :tao3k/kontinuum/runtime/residency/features/federated-fabric/objects)
 
 (export federated-fabric-single-authority-convergence-pbt-test)
 
@@ -158,11 +158,11 @@
   (test-suite "Runtime.emmu federated-fabric single-authority convergence & zero-raw-mutex closure"
     (verify-spec-in-test-suite! EmmuFederatedFabricConvergenceSpec.)
 
-    (test-case "2. Yuanxu Feature contract, EmmuKvScopeType, and tracked CLOS-MOP regimes"
-      (let* ((base-scope EmmuKvBaseScope.)
+    (test-case "2. Yuanxu Feature contract, ResidencyScopeType, and tracked CLOS-MOP regimes"
+      (let* ((base-scope ResidencyModuleIdentity.)
              (refined (EnableEmmuFederatedFabric base-scope)))
-        (check (element? EmmuKvScopeType base-scope) => #t)
-        (check (element? EmmuKvScopeType refined) => #t)
+        (check (element? ResidencyScopeType base-scope) => #t)
+        (check (element? ResidencyScopeType refined) => #t)
         (check (validate EmmuFederatedFabricFeatureContract refined) => refined)
         (check (eq? (.@ (.@ refined federated-fabric) coordinator)
                     EmmuFederatedFabricCoordinator.) => #t)

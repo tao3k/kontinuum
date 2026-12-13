@@ -65,6 +65,17 @@
         request-cascade: [Object optional: #t]
         idwr-mesh: [Object optional: #t]
         offheap-session: [Object optional: #t]
-        expert-mesh: [Object optional: #t])
+        expert-mesh: [Object optional: #t]
+        epistemic-bridge: [Object optional: #t]
+        subspace-head-bank: [Object optional: #t]
+        manifest-converged-topology: [Object optional: #t]
+        scheme-pure-boundary: [Object optional: #t]
+        lineage-session: [Object optional: #t]
+        prompt-prefix-cache: [Object optional: #t]
+        kv-slice-worker: [Object optional: #t]
+        kv-tiering: [Object optional: #t]
+        kv-disk-store: [Object optional: #t]
+        certified-orchestrator: [Object optional: #t]
+        federated-fabric: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

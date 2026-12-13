@@ -17,7 +17,8 @@
 
 (import :clan/poo/object
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-contract-admissible?$clos-generic)
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
@@ -306,7 +307,7 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0
-      (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+      (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
         (let* ((has-act (if (exec-plan? (engine-runtime-state-active-plan est)) 1 0))
                (cr      (atomic-fxbox-ref (engine-runtime-state-plans-created-box est) (memory-order acquire)))
                (rc      (atomic-fxbox-ref (engine-runtime-state-plans-reclaimed-box est) (memory-order acquire))))
@@ -331,7 +332,7 @@
                             engine-async-submits engine-reclaim-passes)))
                (st    (make-engine-runtime-state
                         model arena max-batch max-seq-len
-                        (make-mutex 'engine-plan) plan (make-atomic-box plan)
+                        (make-completion-fifo-gate 'engine-plan) plan (make-atomic-box plan)
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)
@@ -343,10 +344,10 @@
                         (telemetry-sink-slot-index tsink 'engine-async-submits)
                         (telemetry-sink-slot-index tsink 'engine-reclaim-passes)
                         (make-atomic-fxbox -1)
-                        (make-mutex 'engine-logits)
+                        (make-completion-fifo-gate 'engine-logits)
                         (make-vector max-batch #f)
                         (make-u64vector max-batch 0)
-                        (make-mutex 'engine-timeline)
+                        (make-completion-fifo-gate 'engine-timeline)
                         (make-atomic-fxbox 0)
                         0.0 0.0 0.0 0.0 0.0 0.0
                         (make-atomic-fxbox 0)
@@ -361,7 +362,7 @@
   (let ((est (%try-eng-st eng)))
     (when est
       (engine-state-index-unregister! *engine-state-index* eng)
-      (let ((old (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+      (let ((old (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
                    (if (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
                      (let ((cur (engine-runtime-state-active-plan est)))
                        (set! (engine-runtime-state-active-plan est) #f)
@@ -392,7 +393,7 @@
 (def (%acquire-active-plan-from-st! est)
   (if (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 1)
     #f
-    (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+    (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
       (let* ((alive? (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0))
              (p      (and alive? (engine-runtime-state-active-plan est)))
              (ok?    (and (exec-plan? p) (%plan-retain-live! p))))
@@ -422,7 +423,7 @@
       0
       (let ((old-to-release #f)
             (ok-res 0))
-        (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+        (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
           (when (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0)
             (let ((cur (engine-runtime-state-active-plan est)))
               (let-values (((d bytecode) (build-fn cur)))
@@ -476,7 +477,7 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0
-      (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+      (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
         (let ((p (engine-runtime-state-active-plan est)))
           (if (exec-plan? p)
             (atomic-fxbox-ref (exec-plan-refcount-box p) (memory-order acquire))
@@ -544,14 +545,14 @@
                       model bc compute-logits
                       (lambda (i logits fnv)
                         (when (fx< i lcap)
-                          (with-owned-mutex-wait lmu
+                          (with-completion-fifo-gate lmu
                             (vector-set! lrows i logits)
                             (u64vector-set! lfnv i fnv))))))
              (dt    (max 0.001 (* (- (real-time) t0) 1000.0))))
         (atomic-fxbox-fetch-add! (engine-runtime-state-gpu-cmds-box est) 1 (memory-order relaxed))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                      (engine-runtime-state-ts-batch est) n)
-        (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
+        (with-completion-fifo-gate (engine-runtime-state-timeline-mu est)
           (set! (engine-runtime-state-gpu-active-ms est) (+ (engine-runtime-state-gpu-active-ms est) dt))
           (set! (engine-runtime-state-gpu-union-ms est)  (+ (engine-runtime-state-gpu-union-ms est) dt))
           (set! (engine-runtime-state-gpu-window-ms est) (+ (engine-runtime-state-gpu-window-ms est) dt)))
@@ -641,7 +642,7 @@
     (if (or (not est) (not (f32vector? dst-f32)))
       0
       (let* ((lrows (engine-runtime-state-logits-rows est))
-             (src   (with-owned-mutex-wait (engine-runtime-state-logits-mu est)
+             (src   (with-completion-fifo-gate (engine-runtime-state-logits-mu est)
                       (and (fx>= row 0) (fx< row (vector-length lrows)) (vector-ref lrows row)))))
         (if (not (f32vector? src))
           0
@@ -656,7 +657,7 @@
       0
       (let ((v (engine-runtime-state-logits-fnv64 est)))
         (if (and (fx>= row 0) (fx< row (u64vector-length v)))
-          (with-owned-mutex-wait (engine-runtime-state-logits-mu est)
+          (with-completion-fifo-gate (engine-runtime-state-logits-mu est)
             (u64vector-ref v row))
           0)))))
 
@@ -666,7 +667,7 @@
   (let ((est (%try-eng-st eng)))
     (when est
       (atomic-fxbox-set! (engine-runtime-state-gpu-cmds-box est) 0 (memory-order release))
-      (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
+      (with-completion-fifo-gate (engine-runtime-state-timeline-mu est)
         (set! (engine-runtime-state-gpu-active-ms est) 0.0)
         (set! (engine-runtime-state-gpu-union-ms est)  0.0)
         (set! (engine-runtime-state-gpu-overlap-ms est) 0.0)
@@ -683,7 +684,7 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0.0
-      (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
+      (with-completion-fifo-gate (engine-runtime-state-timeline-mu est)
         (getter est)))))
 
 (def (engine-gpu-active-ms-total eng)       (%read-timeline-field eng engine-runtime-state-gpu-active-ms))

@@ -27,9 +27,9 @@
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
-        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
+        :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export

@@ -18,7 +18,7 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types

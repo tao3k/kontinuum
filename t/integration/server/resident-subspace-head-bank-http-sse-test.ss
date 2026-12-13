@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/scorer
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export resident-subspace-head-bank-http-sse-test)

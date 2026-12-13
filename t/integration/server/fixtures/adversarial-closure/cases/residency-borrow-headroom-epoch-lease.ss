@@ -9,7 +9,7 @@
         :std/sync/threads
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble

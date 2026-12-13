@@ -109,7 +109,6 @@
       +structural-grammar
       +jacobi-lookahead
       +epistemic-orchestrator
-      +epistemic-bridge
       +mcone-stratum
       +serving-regime-mop
       +structural-cone-spec
@@ -147,7 +146,6 @@
       +packstore-integrity-guard
       +emmu-scope-runtime
       +epistemic-mmu
-      +subspace-head-bank
       +branch-lease-lane
       +slab-buffer-pool
       +epoch-ledger
@@ -180,14 +178,11 @@
       +distributed-handoff-mesh
       +cluster-quorum-failover
       +federated-quorum-reconciler
-      +manifest-converged-topology
       +federated-bloom-inventory
-      +scheme-pure-boundary
       +epistemic-tlb
       +upward-compiler
       +residual-state
       +fault-elevator
-      +federated-fabric
       +serving-lifecycle-governor
       +silicon-bank-governor
       +dag-sealing
@@ -199,13 +194,7 @@
       +packstore-ab-rotation
       +protocol-registry
       +kv-scope
-      +graph-kv-session
-      +lineage-session
-      +prompt-prefix-cache
-      +kv-slice-worker
-      +kv-tiering
-      +kv-disk-store
-      +certified-orchestrator)
+      +graph-kv-session)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -262,7 +251,18 @@
       +request-cascade
       +idwr-mesh
       +offheap-session
-      +expert-mesh)
+      +expert-mesh
+      +epistemic-bridge
+      +subspace-head-bank
+      +manifest-converged-topology
+      +scheme-pure-boundary
+      +lineage-session
+      +prompt-prefix-cache
+      +kv-slice-worker
+      +kv-tiering
+      +kv-disk-store
+      +certified-orchestrator
+      +federated-fabric)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

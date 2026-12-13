@@ -12,7 +12,7 @@
         :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .@ .o .+ .call)
-        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/server/speculative-plane/mode-selector
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/epistemic-plane/multi-choice

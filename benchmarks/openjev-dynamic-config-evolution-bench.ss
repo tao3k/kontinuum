@@ -17,7 +17,7 @@
 ;;;      and proving zero-restart native Scheme POO (`$computed`/`super`) adaptation.
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution)

@@ -17,7 +17,7 @@
         :clan/poo/object
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor

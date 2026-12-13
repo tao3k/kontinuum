@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor

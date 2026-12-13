@@ -13,7 +13,7 @@
         :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
+        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         "types.ss")

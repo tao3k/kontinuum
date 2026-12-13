@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker)
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker)
 
 (export reset-online-profile-tuner!
         configure-online-profile-tuner!

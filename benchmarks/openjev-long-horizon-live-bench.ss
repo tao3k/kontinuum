@@ -18,7 +18,7 @@
 ;;; Usage:
 ;;;   gxi -e '(import :tao3k/kontinuum/benchmarks/openjev-long-horizon-live-bench) (run-openjev-long-horizon-live-bench!)'
 
-(import :tao3k/kontinuum/models/mtl-graph/registry
+(import :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator)
 
 (export main run-openjev-long-horizon-live-bench!)

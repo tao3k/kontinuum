@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler
         :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest
-        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session)
+        :tao3k/kontinuum/runtime/residency/features/lineage-session/session)
 
 (export mesh-residency-governor-test)
 

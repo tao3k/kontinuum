@@ -26,8 +26,8 @@
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
-        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session

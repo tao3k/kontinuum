@@ -34,8 +34,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
 
 (export ServerEmmuKvPlaneContract

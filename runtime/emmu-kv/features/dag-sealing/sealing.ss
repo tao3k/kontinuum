@@ -11,7 +11,7 @@
 (import :std/encoding/json
         "./types.ss"
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
-        :tao3k/kontinuum/runtime/residency/peft-adapter-bundle)
+        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector))
 
 (export +policy-timeline-schema+
         tl-to-json
@@ -102,6 +102,9 @@
 
 (def (tl-hex64 (v : :integer)) => :string
   (u64->hex16 v))
+
+(def (fnv64-string (s : :string)) => :integer
+  (:- (fnv64-u8vector (string->bytes s)) :integer))
 
 (def (tl-take-first (xs : :list) (k : :fixnum))
   (let lp ((rest xs) (i 0) (acc '()))

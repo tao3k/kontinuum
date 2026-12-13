@@ -17,9 +17,9 @@
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/types
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/objects
+        :tao3k/kontinuum/runtime/residency/features/certified-orchestrator/types
+        :tao3k/kontinuum/runtime/residency/features/certified-orchestrator/orchestrator
+        :tao3k/kontinuum/runtime/residency/features/certified-orchestrator/objects
         :tao3k/kontinuum/runtime/continuation/features/think-trap/types
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers

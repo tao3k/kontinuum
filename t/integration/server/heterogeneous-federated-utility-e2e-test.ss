@@ -47,7 +47,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/wire/hw-calibration
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge

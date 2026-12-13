@@ -132,7 +132,6 @@
         packstore-integrity-guard:   [Object optional: #t]
         emmu-scope-runtime:          [Object optional: #t]
         epistemic-mmu:               [Object optional: #t]
-        subspace-head-bank:          [Object optional: #t]
         branch-lease-lane:           [Object optional: #t]
         slab-buffer-pool:            [Object optional: #t]
         epoch-ledger:                [Object optional: #t]
@@ -165,14 +164,11 @@
         distributed-handoff-mesh:    [Object optional: #t]
         cluster-quorum-failover:     [Object optional: #t]
         federated-quorum-reconciler: [Object optional: #t]
-        manifest-converged-topology: [Object optional: #t]
         federated-bloom-inventory:   [Object optional: #t]
-        scheme-pure-boundary:        [Object optional: #t]
         epistemic-tlb:               [Object optional: #t]
         upward-compiler:             [Object optional: #t]
         residual-state:              [Object optional: #t]
         fault-elevator:              [Object optional: #t]
-        federated-fabric:            [Object optional: #t]
         serving-lifecycle-governor:  [Object optional: #t]
         silicon-bank-governor:       [Object optional: #t]
         dag-sealing:                 [Object optional: #t]
@@ -184,12 +180,6 @@
         packstore-ab-rotation:       [Object optional: #t]
         protocol-registry:           [Object optional: #t]
         kv-scope:                    [Object optional: #t]
-        graph-kv-session:            [Object optional: #t]
-        lineage-session:             [Object optional: #t]
-        prompt-prefix-cache:         [Object optional: #t]
-        kv-slice-worker:             [Object optional: #t]
-        kv-tiering:                  [Object optional: #t]
-        kv-disk-store:               [Object optional: #t]
-        certified-orchestrator:      [Object optional: #t])
+        graph-kv-session:            [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

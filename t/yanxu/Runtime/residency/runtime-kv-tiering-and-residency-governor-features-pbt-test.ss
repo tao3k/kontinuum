@@ -10,21 +10,21 @@
         (only-in :clan/poo/object .o .@)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/ops/clock
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/objects
-        (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/interface
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/types
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/interface
                    (Feature KvSliceWorkerFeature))
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/offload
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/objects
-        (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/interface
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/types
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/offload
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/kv-tiering/interface
                    (Feature KvTieringFeature))
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/types
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/objects
-        (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/interface
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/types
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/kv-disk-store/interface
                    (Feature KvDiskStoreFeature))
         :tao3k/kontinuum/runtime/residency/features/memory-governor/types
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor

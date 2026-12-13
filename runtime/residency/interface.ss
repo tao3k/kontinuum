@@ -78,4 +78,15 @@
               request-cascade
               idwr-mesh
               offheap-session
-              expert-mesh))
+              expert-mesh
+              epistemic-bridge
+              subspace-head-bank
+              manifest-converged-topology
+              scheme-pure-boundary
+              lineage-session
+              prompt-prefix-cache
+              kv-slice-worker
+              kv-tiering
+              kv-disk-store
+              certified-orchestrator
+              federated-fabric))

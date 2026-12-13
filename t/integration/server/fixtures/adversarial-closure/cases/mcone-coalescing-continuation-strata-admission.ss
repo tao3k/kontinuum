@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/effects

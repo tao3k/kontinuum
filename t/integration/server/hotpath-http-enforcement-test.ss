@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse
-        :tao3k/kontinuum/models/mtl-graph/registry)
+        :tao3k/kontinuum/models/profile/registry)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

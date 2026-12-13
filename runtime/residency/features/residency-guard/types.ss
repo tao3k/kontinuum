@@ -10,26 +10,13 @@
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/types StructRecordType make-feature-scope-contract)
         (only-in :tao3k/kontinuum/std/lease/types LeasePolicyRecord LeaseLedgerType)
-        (only-in :tao3k/kontinuum/std/telemetry/types TelemetryCollectorRecord))
+        (only-in :tao3k/kontinuum/std/telemetry/types TelemetryCollectorRecord)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom PlatformHeadroomPolicyRecord))
 
 (export PlatformHeadroomPolicyRecord
         ResidencyGuardExportsType
         ResidencyGuardScopeType
         ResidencyGuardFeatureContract)
-
-;; Composable open `Record` contract for platform headroom policies
-;; extending `Std.Lease`'s `LeasePolicyRecord` via `.mix`.
-(define-type PlatformHeadroomPolicyRecord
-  (.cc (.mix (Record policy-id: [String]
-                     platform-kind: [Symbol]
-                     min-os-reserve-pct: [Integer]
-                     min-os-reserve-floor-mib: [Integer]
-                     max-active-primaries: [Integer]
-                     max-active-aux: [Integer]
-                     default-aux-cap-mib: [Integer]
-                     unified-memory?: [Bool])
-             LeasePolicyRecord)
-       identity: 'kontinuum.residency-guard.platform-headroom-policy))
 
 (define-type ResidencyGuardPrototypesType
   (.cc (Record base-policy: [PlatformHeadroomPolicyRecord]

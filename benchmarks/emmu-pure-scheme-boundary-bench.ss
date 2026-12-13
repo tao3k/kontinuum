@@ -10,7 +10,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory)
 
 (def (%now-us)

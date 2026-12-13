@@ -17,7 +17,8 @@
 ;;;   - ADR-0203 `defmethod/tracked` `EmmuSlabArenaEngine.` prototype (M40e).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
@@ -81,7 +82,7 @@
 
 ;; Zero-closure exception-safe mutex lock macro (`unwind-protect` is built into `:gerbil/core`).
 (defrule (with-arena-lock mu body ...)
-  (with-owned-mutex-wait mu body ...))
+  (with-completion-fifo-gate mu body ...))
 
 (defstruct emmu-slab-arena
   ((ops              : :t)       ;; #f (pure u8vector) or shm-mmap-ops
@@ -174,7 +175,7 @@
                   #f
                   (make-emmu-slab-arena
                    ops max-blocks bytes-per-block addr alloc-bytes #f
-                   (make-mutex 'emmu-slab-arena)
+                   (make-completion-fifo-gate 'emmu-slab-arena)
                    (make-s32vector max-blocks 0) gens
                    (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
                    0 0 0 0 0 0 #f #f #f #f #f
@@ -182,7 +183,7 @@
               (make-emmu-slab-arena
                #f max-blocks bytes-per-block 0 (:- raw-bytes :fixnum)
                (make-u8vector (:- raw-bytes :fixnum) 0)
-               (make-mutex 'emmu-slab-arena)
+               (make-completion-fifo-gate 'emmu-slab-arena)
                (make-s32vector max-blocks 0) gens
                (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
                0 0 0 0 0 0 #f #f #f #f #f

@@ -8,7 +8,7 @@
 ;;;   Evacuation (`Runtime.emmu +manifest-converged-topology`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint

@@ -25,8 +25,8 @@
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/wire/http-framing
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/governor
         :tao3k/kontinuum/server/delta-strata/microkernel-serving)
 
 (export (struct-out unified-serving-http-listener)

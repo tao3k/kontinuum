@@ -16,7 +16,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/encoding/json read-json JSONReadOptions)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -451,7 +452,7 @@
   source-kind:  'synthetic
   .load-tables: (lambda (_path) (force *synthetic-bpe-table*)))
 
-(def *tok-cache-mu* (make-mutex 'bpe-tok-cache))
+(def *tok-cache-mu* (make-completion-fifo-gate 'bpe-tok-cache))
 (def *tok-cache*    (make-hash-table))
 
 (def (%resolve-tok-path path)
@@ -470,7 +471,7 @@
   (let ((rp (%resolve-tok-path path)))
     (and rp
          (let* ((norm (path-normalize rp))
-                (hit  (with-owned-mutex-wait *tok-cache-mu*
+                (hit  (with-completion-fifo-gate *tok-cache-mu*
                         (let ((cell (hash-get *tok-cache* norm)))
                           (if cell
                             (let ((p (unbox cell)))
@@ -487,7 +488,7 @@
                         (tbl    (tok-load-tables loader norm))
                         (proto  (if (and tbl (bpe-table-is-spm? tbl)) SpmBpeTokenizerProto. loader)))
                    (and tbl
-                        (with-owned-mutex-wait *tok-cache-mu*
+                        (with-completion-fifo-gate *tok-cache-mu*
                           (let ((ex (hash-get *tok-cache* norm)))
                             (if ex
                               (let ((p (unbox ex)))
@@ -515,7 +516,7 @@
         (let ((owned-cell (bpe-tokenizer-cache-cell tok))
               (sp         (bpe-tokenizer-source-path tok)))
           (when (and owned-cell (string? sp) (fx> (string-length sp) 0))
-            (with-owned-mutex-wait *tok-cache-mu*
+            (with-completion-fifo-gate *tok-cache-mu*
               (let ((cell (hash-get *tok-cache* sp)))
                 (when (eq? cell owned-cell)
                   (let* ((p (unbox cell)) (rc (fx- (car p) 1)))
@@ -528,7 +529,7 @@
     (if (not rp)
       0
       (let ((norm (path-normalize rp)))
-        (with-owned-mutex-wait *tok-cache-mu*
+        (with-completion-fifo-gate *tok-cache-mu*
           (let ((cell (hash-get *tok-cache* norm)))
             (if cell (car (unbox cell)) 0)))))))
 

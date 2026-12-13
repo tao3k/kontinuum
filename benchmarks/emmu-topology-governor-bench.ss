@@ -7,7 +7,7 @@
 ;;;   Merkle Prefix-Affinity Topology Rebalance & SLA-Prioritized Multi-Tenant
 ;;;   Evacuation (`Runtime.emmu +manifest-converged-topology`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+(import :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint

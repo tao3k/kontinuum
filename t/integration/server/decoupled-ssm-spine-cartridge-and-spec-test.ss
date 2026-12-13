@@ -14,7 +14,7 @@
 ;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
 ;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
 ;;;   3. Tier-3 FIPS 180-4 SHA-256 Disk KV+SSM Cartridges (`arena_disk.c` `.kssm`,
-;;;      `runtime/emmu-kv/features/kv-disk-store/store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
+;;;      `runtime/residency/features/kv-disk-store/store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
 ;;;      verifies cold-restart hydration of BOTH GQA KV slabs and decoupled SSM
 ;;;      slot (`disk_restored = #t`, immediate HBM re-pin, literal 0-ULP parity vs
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
@@ -33,7 +33,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
+        :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
-        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
+        :tao3k/kontinuum/runtime/residency/features/lineage-session/session
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)

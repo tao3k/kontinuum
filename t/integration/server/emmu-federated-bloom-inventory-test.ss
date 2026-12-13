@@ -9,7 +9,7 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy

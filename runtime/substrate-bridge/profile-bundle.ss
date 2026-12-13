@@ -9,7 +9,8 @@
 ;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate call-with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
 
 (export register-profile-bundle-kdt-installer!
@@ -112,7 +113,7 @@
    policy-words)   ; cloned u32vector snapshot
   final: #t)
 
-(def %pb-mu            (make-mutex 'profile-bundle-registry))
+(def %pb-mu            (make-completion-fifo-gate 'profile-bundle-registry))
 (def %pb-slots         (vector #f #f))
 (def %pb-tickets       (u32vector 0 0))
 (def %pb-active-idx    -1)
@@ -121,7 +122,7 @@
 (def %pb-rollbacks     0)
 
 (defrule (%with-pb-lock thunk)
-  (with-owned-mutex-wait %pb-mu (thunk)))
+  (call-with-completion-fifo-gate %pb-mu thunk))
 
 (def (%clone-u32 (v : :u32vector) (n : :fixnum))
   (let ((out (make-u32vector n 0)))

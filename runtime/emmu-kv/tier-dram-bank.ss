@@ -10,7 +10,8 @@
 ;;; exclusion (`EmmuKvTierDramBankEngine.`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
@@ -57,7 +58,7 @@
 (defsyntax (with-dram-bank-lock stx)
   (syntax-case stx ()
     ((_ mu body ...)
-     #'(with-owned-mutex-wait mu body ...))))
+     #'(with-completion-fifo-gate mu body ...))))
 
 ;; Authoritative sliced offload/restore ownership exclusion and bounded cursor progress.
 (def (emmu-dram-slice-state-active? (st : :fixnum)) => :boolean
@@ -145,7 +146,7 @@
           (if (dram-bank-state? cur)
             cur
             (let ((nds (make-dram-bank-state
-                        (make-mutex 'emmu-kv-tier-dram-bank)
+                        (make-completion-fifo-gate 'emmu-kv-tier-dram-bank)
                         (emmu-slab-arena-bytes-per-block a)
                         0 0 0 256 0 0 '() 0 0 #t 0 0 (make-hash-table))))
               (set! (emmu-slab-arena-dram-state a) nds)

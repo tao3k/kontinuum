@@ -11,7 +11,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-prime+)
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
+        :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

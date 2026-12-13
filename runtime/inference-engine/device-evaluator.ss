@@ -12,7 +12,8 @@
 ;;; and `std/` algorithms (`std/ops/hash-ops`, `std/ops/tensor-ops`, `std/algorithms/stratified-quant`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u16-le! u8-put-u32-le! u32->u8v-le u32s->u8v-le
@@ -53,9 +54,9 @@
 (def *pso-rollback-epoch-b* (make-atomic-fxbox 0))
 (def *promoted-count-b*     (make-atomic-fxbox 0))
 (def *promoted-psos*        (make-hash-table))
-(def *promoted-mu*          (make-mutex 'metal-promoted-psos))
+(def *promoted-mu*          (make-completion-fifo-gate 'metal-promoted-psos))
 (def *digest-cache*         (make-hash-table))
-(def *digest-mu*            (make-mutex 'metal-shader-digests))
+(def *digest-mu*            (make-completion-fifo-gate 'metal-shader-digests))
 (def *gen-msl-cache*        (make-hash-table))
 
 (def (%now-us)
@@ -80,7 +81,7 @@
 (def (metal-promoted-pso-count)     (atomic-fxbox-ref *promoted-count-b* (memory-order acquire)))
 
 (def (metal-rollback-psos!)
-  (with-owned-mutex-wait *promoted-mu*
+  (with-completion-fifo-gate *promoted-mu*
     (atomic-fxbox-fetch-add! *pso-rollback-epoch-b* 1 (memory-order acquire-release))
     (hash-clear! *promoted-psos*)
     (atomic-fxbox-set! *promoted-count-b* 0 (memory-order release))
@@ -119,7 +120,7 @@
 (def (metal-generated-shader-digest family)
   (if (not (%valid-shader-family? family))
     0
-    (let ((hit (with-owned-mutex-wait *digest-mu*
+    (let ((hit (with-completion-fifo-gate *digest-mu*
                  (hash-ref *digest-cache* family #f))))
       (if hit
         hit
@@ -141,13 +142,13 @@
                                            (or (string->number (str-trim (substring ln (+ pos 28) (string-length ln))) 16) 0)
                                            (lp (fx+ i 1))))))))))))))
               (when (> dig 0)
-                (with-owned-mutex-wait *digest-mu*
+                (with-completion-fifo-gate *digest-mu*
                   (hash-put! *digest-cache* family dig)))
               dig)))))))
 
 (def (%extract-generated-msl family)
   (and (%valid-shader-family? family)
-       (or (with-owned-mutex-wait *digest-mu*
+       (or (with-completion-fifo-gate *digest-mu*
              (hash-ref *gen-msl-cache* family #f))
            (let ((hdr (%generated-header-path family)))
              (and hdr
@@ -156,7 +157,7 @@
                          (b   (and (fixnum? a) (str-find-sub raw ")KONT_AST\"" (fx+ a 11)))))
                     (if (and (fixnum? a) (fixnum? b))
                       (let ((src (substring raw (fx+ a 11) b)))
-                        (with-owned-mutex-wait *digest-mu*
+                        (with-completion-fifo-gate *digest-mu*
                           (hash-put! *gen-msl-cache* family src))
                         src)
                       #f)))))))
@@ -503,7 +504,7 @@
   (if (or (not (string? op)) (not (string? fn-name)) (not (string? msl-source))
           (not (member op +known-metal-eval-ops+)))
     -1
-    (with-owned-mutex-wait *promoted-mu*
+    (with-completion-fifo-gate *promoted-mu*
       (if (not (fx= (atomic-fxbox-ref *pso-rollback-epoch-b* (memory-order acquire)) expected-epoch))
         -4
         (begin
@@ -521,7 +522,7 @@
 
 ;; ── Generic Native Metal Capability Primitives over Blind GPU Device ─────────
 
-(def *cap-mu*  (make-mutex 'mtl-cap))
+(def *cap-mu*  (make-completion-fifo-gate 'mtl-cap))
 (def *cap-dev* #f)
 
 (def (%cap-dev!)
@@ -551,21 +552,21 @@
 (def (mtl-cap-compile-pso! msl-source fn-name)
   (if (or (not (string? msl-source)) (not (string? fn-name)))
     -1
-    (with-owned-mutex-wait *cap-mu*
+    (with-completion-fifo-gate *cap-mu*
       (let ((d (%cap-dev!)))
         (if (not d) -2 (%compile-pso! d msl-source fn-name))))))
 
 (def (mtl-cap-buf-alloc! byte-len)
   (if (<= byte-len 0)
     -1
-    (with-owned-mutex-wait *cap-mu*
+    (with-completion-fifo-gate *cap-mu*
       (let ((d (%cap-dev!)))
         (if (not d) -1 (c-kont-gpu-dev-alloc-buf d byte-len 0))))))
 
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
   (if (or (< buf-id 0) (< byte-off 0) (<= byte-len 0) (not vec))
     -1
-    (with-owned-mutex-wait *cap-mu*
+    (with-completion-fifo-gate *cap-mu*
       (let ((d (%cap-dev!)))
         (if (not d)
           -1
@@ -579,7 +580,7 @@
           (< (u32vector-length ops-u32) (* n-ops 32))
           (not (%cap-ops-u32-valid? ops-u32 n-ops)))
     0
-    (with-owned-mutex-wait *cap-mu*
+    (with-completion-fifo-gate *cap-mu*
       (let ((d (%cap-dev!)))
         (if (not d)
           0
@@ -617,7 +618,7 @@
                   (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))))
 
 (def (mtl-cap-release! kind _handle-id)
-  (with-owned-mutex-wait *cap-mu*
+  (with-completion-fifo-gate *cap-mu*
     (when (and (fx= kind 2) *cap-dev*)
       (c-kont-gpu-dev-close *cap-dev*)
       (set! *cap-dev* #f)))

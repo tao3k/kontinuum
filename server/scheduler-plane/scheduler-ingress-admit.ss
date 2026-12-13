@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/rollback-engine

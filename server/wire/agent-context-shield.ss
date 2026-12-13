@@ -15,7 +15,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
         :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope

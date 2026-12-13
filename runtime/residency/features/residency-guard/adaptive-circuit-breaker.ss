@@ -40,7 +40,7 @@
         (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         "objects.ss"
-        "memory-floor-governor.ss")
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor)
 
 (export
   ;; 1. Pure Hardware-Adaptive Sizing & Watermark Math (Lean 4 Exact)

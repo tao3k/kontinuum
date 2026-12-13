@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/speculative-plane/spec-verify

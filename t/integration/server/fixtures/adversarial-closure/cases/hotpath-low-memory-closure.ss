@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
-        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
+        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor

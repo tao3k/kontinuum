@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/residency/serving-manifest-verify
         :tao3k/kontinuum/runtime/residency/serving-manifest-index
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/residency/topology-governor
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table

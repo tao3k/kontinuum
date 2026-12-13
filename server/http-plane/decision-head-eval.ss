@@ -16,12 +16,12 @@
         :std/sync/threads
         :std/net/http/server
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
                  memory-floor-gov?
                  floor-governor-acquire-wave-borrow!
                  floor-governor-release-wave-borrow!)

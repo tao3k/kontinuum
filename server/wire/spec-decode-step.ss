@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
+        :tao3k/kontinuum/runtime/residency/features/lineage-session/session
         :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker)
 
 (export spec-estimate-verify-slice-us

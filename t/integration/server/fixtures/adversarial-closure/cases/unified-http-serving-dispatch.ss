@@ -19,8 +19,8 @@
         :tao3k/kontinuum/server/wire/features/route-dispatch/types
         :tao3k/kontinuum/server/wire/features/route-dispatch/objects
         :tao3k/kontinuum/server/http-plane/interface
-        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
-        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/runtime/decode/unified-wave-compiler
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)

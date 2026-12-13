@@ -27,5 +27,5 @@
       (check (length ((.get ff node-specs))) => 6)
       (check ((.get ff matches-paths?) '("csrc/formats/safetensors_mxfp4.c")) => #t)
       (check ((.get ff matches-paths?) '("csrc/backends/cuda/cuda_splitk_mla.cuh")) => #t)
-      (check ((.get ff matches-paths?) '("runtime/emmu-kv/features/kv-disk-store/store.ss")) => #t)
+      (check ((.get ff matches-paths?) '("runtime/residency/features/kv-disk-store/store.ss")) => #t)
       (check ((.get ff matches-paths?) '("README.org")) => #f))))

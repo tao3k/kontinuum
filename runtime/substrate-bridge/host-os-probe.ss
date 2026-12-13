@@ -16,7 +16,8 @@
 ;;;     native Gambit-Multicore `thread-base-priority-set!` + thread-local QoS class.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/misc/process run-process)
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?))
@@ -136,8 +137,7 @@
 
 ;; Static host topology vector (14 slots):
 ;;   #(backend-kind tot-c phys-c pcore ecore p-per-l2 e-per-l2 mem-b cl-b page-b p-l2-b e-l2-b p-l1d-b e-l1d-b)
-(def %static-mu   (make-mutex 'host-os-static))
-(def %static-topo #f)
+(def %static-topo-box (make-atomic-box #f))
 
 (def (%probe-static-macos)
   (let* ((txt (%run-cmd-str
@@ -181,19 +181,17 @@
     (vector 0 ncpu ncpu ncpu 0 (min 4 ncpu) 0 mem-b 64 4096 (* 1024 1024) 0 32768 0)))
 
 (def (%get-static-topo)
-  (or %static-topo
-      (with-owned-mutex-wait %static-mu
-        (unless %static-topo
-          (set! %static-topo
-                (cond (+macos?+ (%probe-static-macos))
-                      (+linux?+ (%probe-static-linux))
-                      (else (vector 0 4 4 4 0 4 0 (* 4096 1048576) 64 4096 (* 1024 1024) 0 32768 0)))))
-        %static-topo)))
+  (or (atomic-box-ref %static-topo-box (memory-order acquire))
+      (let ((fresh (cond (+macos?+ (%probe-static-macos))
+                         (+linux?+ (%probe-static-linux))
+                         (else (vector 0 4 4 4 0 4 0 (* 4096 1048576) 64 4096 (* 1024 1024) 0 32768 0)))))
+        (atomic-box-compare-and-swap! %static-topo-box #f fresh (memory-order acquire-release))
+        (atomic-box-ref %static-topo-box (memory-order acquire)))))
 
 ;; Dynamic telemetry cache (200ms TTL):
 ;;   %dyn-cache: `#(avail-b pres rss-kb peak-kb majflt)`
 ;;   %det-cache: `host-memory-telemetry`
-(def %dyn-mu         (make-mutex 'host-os-dyn))
+(def %dyn-mu         (make-completion-fifo-gate 'host-os-dyn))
 (def %dyn-ts         0.0)
 (def %dyn-cache      #f)
 (def %det-cache      #f)
@@ -383,7 +381,7 @@
 
 (def (%get-dyn-telemetry-pair st page-b mem-b)
   (let ((now (time->seconds (current-time))))
-    (with-owned-mutex-wait %dyn-mu
+    (with-completion-fifo-gate %dyn-mu
       (when (or (not %dyn-cache) (not %det-cache) (> (- now %dyn-ts) 0.2))
         (let-values (((dyn det)
                       (cond (+macos?+ (%probe-dyn-macos st page-b mem-b now))
@@ -503,13 +501,13 @@
       (else 0))))
 
 ;; Pure Gambit-Multicore thread lane QoS (`op < 0` query; `0=hot-p-core, 1=bg-e-core, 2=all-async`).
-(def %qos-mu  (make-mutex 'host-os-qos))
+(def %qos-mu  (make-completion-fifo-gate 'host-os-qos))
 (def %qos-tbl (make-hash-table-eq weak-keys: #t))
 
 (def (host-os-silicon-lane-qos (op : :fixnum)) => :fixnum
   (let ((th (current-thread)))
     (if (fx< op 0)
-      (:- (with-owned-mutex-wait %qos-mu
+      (:- (with-completion-fifo-gate %qos-mu
             (let ((v (hash-get %qos-tbl th)))
               (if (fixnum? v) v #x19)))
           :fixnum)
@@ -517,7 +515,7 @@
              (prio (cond ((fx= op 0) 10)   ((fx= op 1) 1)    (else 5))))
         (with-catch (lambda (_) (void))
                     (lambda () (thread-base-priority-set! th prio)))
-        (with-owned-mutex-wait %qos-mu
+        (with-completion-fifo-gate %qos-mu
           (hash-put! %qos-tbl th qc))
         1))))
 

@@ -64,7 +64,6 @@
               packstore-integrity-guard
               emmu-scope-runtime
               epistemic-mmu
-              subspace-head-bank
               branch-lease-lane
               slab-buffer-pool
               epoch-ledger
@@ -97,14 +96,11 @@
               distributed-handoff-mesh
               cluster-quorum-failover
               federated-quorum-reconciler
-              manifest-converged-topology
               federated-bloom-inventory
-              scheme-pure-boundary
               epistemic-tlb
               upward-compiler
               residual-state
               fault-elevator
-              federated-fabric
               serving-lifecycle-governor
               silicon-bank-governor
               dag-sealing
@@ -116,10 +112,4 @@
               packstore-ab-rotation
               protocol-registry
               kv-scope
-              graph-kv-session
-              lineage-session
-              prompt-prefix-cache
-              kv-slice-worker
-              kv-tiering
-              kv-disk-store
-              certified-orchestrator))
+              graph-kv-session))

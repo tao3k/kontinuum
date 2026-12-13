@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/residency/expert-mixin
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher)
 
 (export lazy-expert-hot-reload-and-single-active-switch-test)

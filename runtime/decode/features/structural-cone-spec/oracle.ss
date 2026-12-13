@@ -12,7 +12,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
-        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
+        :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine

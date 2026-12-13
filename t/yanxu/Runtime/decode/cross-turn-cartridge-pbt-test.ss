@@ -9,8 +9,8 @@
 
 (import :std/test
         :clan/poo/object
-        :tao3k/kontinuum/runtime/decode/cross-turn-cartridge
-        :tao3k/kontinuum/runtime/decode/epistemic-chat-session)
+        :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-session)
 
 (export cross-turn-cartridge-pbt-test)
 

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Full-Model Metal 3 Coherent Chat RPC Companion (`runtime/residency/features/idwr-mesh/full-rt-rpc.ss`).
-;;;   Runs declarative Gerbil Scheme Top-Level Model Modules (`models/mtl-graph/registry`)
+;;;   Runs declarative Gerbil Scheme Top-Level Model Modules (`models/profile/registry`)
 ;;;   over the model-agnostic Metal platform graph interface (`kont_mtl_graph_t`)
 ;;;   STRICTLY inside the Worker OS process so the Coordinator holds `0 MB` GPU
 ;;;   memory and `active_big_models <= 1` (unload-before-load).
@@ -18,12 +18,12 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
-        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss")
 

@@ -25,7 +25,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/models/profile/objects
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/profile/registry
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/concurrency/atomic

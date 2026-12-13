@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/server/delta-strata/objects
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
-        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/residency/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table

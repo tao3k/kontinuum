@@ -35,7 +35,6 @@
               structural-grammar
               jacobi-lookahead
               epistemic-orchestrator
-              epistemic-bridge
               mcone-stratum
               serving-regime-mop
               structural-cone-spec

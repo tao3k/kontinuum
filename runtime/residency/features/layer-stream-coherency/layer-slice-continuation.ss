@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/coherency
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge)
 
 (export +KONT-SLICE-ENTRY-EMBED+
         +KONT-SLICE-ENTRY-LOAD-X+

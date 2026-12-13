@@ -31,7 +31,7 @@
                    "csrc/include/kont_program_budget.h"
                    "csrc/core/program_budget.c"
                    "runtime/emmu-kv/features/graph-kv-session/session.ss"
-                   "runtime/emmu-kv/features/kv-disk-store/store.ss"
+                   "runtime/residency/features/kv-disk-store/store.ss"
                    "runtime/residency/features/checkpoint-protocol/protocol.ss"
                    "server/wire/route-contract.ss"
                    "server/speculative-plane/spec-verify.ss"

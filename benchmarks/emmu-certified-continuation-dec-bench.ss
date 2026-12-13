@@ -9,7 +9,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/orchestrator)
+        :tao3k/kontinuum/runtime/residency/features/certified-orchestrator/orchestrator)
 
 (export main)
 
