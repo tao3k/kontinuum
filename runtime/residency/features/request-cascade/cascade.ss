@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Lever H22 — Unified 4-Stage Actor Request Cascade (ADR-0075 Cluster Fabric
-;;; Closeout Capstone: `server/actor-protocol/cluster-request-cascade.ss`).
+;;; Closeout Capstone: `runtime/residency/features/request-cascade/cascade.ss`).
 ;;;
 ;;; Seals the distributed off-heap actor fabric (Rounds 5–12, opcodes 1..15) by
 ;;; composing all four cost-elimination stages in provably optimal precedence
@@ -20,8 +20,8 @@
 ;;; and CBMC `silicon-concurrency-and-cascade-c11/harness.c` (`MUTANT_H22_INVERT_ORDER`).
 
 (import :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/single-flight-forest
-        :tao3k/kontinuum/server/actor-protocol/spec-memo-tree
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/spec-memo-tree
         :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology)
 
 (export cascade-stage-id->symbol

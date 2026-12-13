@@ -13,8 +13,8 @@
 ;;;     4. `F_NOCACHE` single-row `256 B` Cold `PLE` lookup out of `11.52 GB` `Qwen4-35B` Shard 2.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager)
 
 (def (check! name cond-val)
   (unless cond-val

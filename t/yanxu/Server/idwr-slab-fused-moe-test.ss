@@ -14,8 +14,8 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh)
 
 (def (must cond msg . args)

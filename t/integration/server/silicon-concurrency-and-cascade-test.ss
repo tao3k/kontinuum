@@ -21,10 +21,10 @@
         :std/sync/atomic
         :std/sync/threads
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/single-flight-forest
-        :tao3k/kontinuum/server/actor-protocol/spec-memo-tree
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/spec-memo-tree
         :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
-        :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade)
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/cascade)
 
 (export silicon-concurrency-and-cascade-test)
 

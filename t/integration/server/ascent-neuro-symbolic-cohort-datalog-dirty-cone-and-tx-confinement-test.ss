@@ -32,7 +32,7 @@
                    (Feature AscentPolicyConeFeature))
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
         :tao3k/kontinuum/dev/check-actuator-boundary)
 

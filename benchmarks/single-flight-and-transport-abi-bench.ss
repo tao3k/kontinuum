@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/single-flight-forest)
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest)
 
 (export main)
 

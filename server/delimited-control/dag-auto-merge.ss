@@ -19,7 +19,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search

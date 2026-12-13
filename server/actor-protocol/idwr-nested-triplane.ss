@@ -19,8 +19,8 @@
 (import (only-in :clan/poo/object .@ .call)
         :std/sync/atomic
         :std/sync/nursery
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx)
 
 (export plan-mesh-residency

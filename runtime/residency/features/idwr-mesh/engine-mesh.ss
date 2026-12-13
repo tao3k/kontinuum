@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 15: Open-World Gerbil-POO Epistemic Engine Mesh
-;;; (`server/actor-protocol/idwr-engine-mesh.ss`, `REQ-IDWR-11..12`, ADR-0013, ADR-0081):
+;;; (`runtime/residency/features/idwr-mesh/engine-mesh.ss`, `REQ-IDWR-11..12`, ADR-0013, ADR-0081):
 ;;;
 ;;;   Composes an arbitrary N-engine heterogeneous mesh of POO `EpistemicEngine.`
 ;;;   prototypes collaborating over shared EMMU Scopes (NO fixed 2-engine topology,
@@ -22,7 +22,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :tao3k/kontinuum/profiles/inference/openjev-compact
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
 
 (export EpistemicEngine.
         ModelProposerEngine.

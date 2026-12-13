@@ -31,7 +31,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor

@@ -16,8 +16,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager)
 
 (export
   idwr-epoch-burst-decode-admitted?

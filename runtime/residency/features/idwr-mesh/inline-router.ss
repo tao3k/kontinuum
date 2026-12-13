@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Backbone IDWR (Inline Decision-Wave Router) Scheme Runtime & Cascade
-;;; Bridge (`server/actor-protocol/idwr-inline-router.ss`, REQ-IDWR-1..5).
+;;; Bridge (`runtime/residency/features/idwr-mesh/inline-router.ss`, REQ-IDWR-1..5).
 ;;;
 ;;; Unifies Stage 0 (Ascent/H17/Byte-DFA/H19) -> Stage 1 (OpenJev-4B
 ;;; `OP_SET_INTERACT_DECIDE` + thermodynamic silicon utility + `opt_0` escape +
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
-        :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
+        :tao3k/kontinuum/runtime/residency/features/request-cascade/cascade
         :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler)
 
 (export +idwr-profile-stage0-symbolic+

@@ -258,7 +258,9 @@
       +shm-slab-lane
       +offheap-data-lane
       +silicon-concurrency
-      +triple-overlap-scheduler)
+      +triple-overlap-scheduler
+      +request-cascade
+      +idwr-mesh)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

@@ -10,7 +10,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles)
 
 (def (%resolve-openjev)

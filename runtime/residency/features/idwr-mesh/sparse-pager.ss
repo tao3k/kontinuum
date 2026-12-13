@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 22: Single-Active-Big-MoE Zero-Cache-Pollution Sparse Loader
-;;; (`server/actor-protocol/idwr-sparse-pager.ss`, `REQ-IDWR-19`, ADR-0081):
+;;; (`runtime/residency/features/idwr-mesh/sparse-pager.ss`, `REQ-IDWR-19`, ADR-0081):
 ;;;
 ;;;   Enforces macOS desktop friendliness on 32 GB hosts: ONLY ONE big MoE generator
 ;;;   (`Qwen4-35B-A3B` OR `Gemma-4-26B-A4B`) may co-run with `OpenJev-4B` (`active_big <= 1`,
@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/lfu
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
 
 (export SparseMmapPagerEngine.
         make-sparse-mmap-pager-engine

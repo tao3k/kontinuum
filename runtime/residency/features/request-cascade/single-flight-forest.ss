@@ -6,7 +6,7 @@
 ;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
 ;;; Single-Flight Continuation Forest & Cross-Tenant `<think>` Sub-Tree
-;;; Memoization (`server/actor-protocol/single-flight-forest.ss`):
+;;; Memoization (`runtime/residency/features/request-cascade/single-flight-forest.ss`):
 ;;;   - Wait-free `ConcurrentTable` memo fast-path + atomic `retract-snap` watermark.
 ;;;   - 64-shard 128B-padded inline `struct-atomic-cas!` leader election & follower
 ;;;     attach (0 mutexes, exact `N -> 1` coalescing, 2-phase memo publish+recheck).

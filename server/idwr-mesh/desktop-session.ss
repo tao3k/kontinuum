@@ -17,7 +17,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (export

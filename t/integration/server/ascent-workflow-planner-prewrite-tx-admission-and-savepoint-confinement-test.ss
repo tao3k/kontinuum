@@ -25,8 +25,8 @@
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx

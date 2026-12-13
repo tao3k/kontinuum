@@ -14,7 +14,7 @@
 (import :std/sync/atomic
         :std/sync/concurrent
         (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/session-timeline-dag

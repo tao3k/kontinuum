@@ -61,6 +61,8 @@
         shm-slab-lane: [Object optional: #t]
         offheap-data-lane: [Object optional: #t]
         silicon-concurrency: [Object optional: #t]
-        triple-overlap-scheduler: [Object optional: #t])
+        triple-overlap-scheduler: [Object optional: #t]
+        request-cascade: [Object optional: #t]
+        idwr-mesh: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

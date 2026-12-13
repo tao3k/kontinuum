@@ -35,11 +35,11 @@
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb)
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)

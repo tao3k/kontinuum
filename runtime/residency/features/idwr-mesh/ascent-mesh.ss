@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Phase 16: Gerbil Ecosystem Neuro-Symbolic Amplification
-;;; (`server/actor-protocol/idwr-ascent-mesh.ss`, `REQ-IDWR-13`, ADR-0073, ADR-0081):
+;;; (`runtime/residency/features/idwr-mesh/ascent-mesh.ss`, `REQ-IDWR-13`, ADR-0073, ADR-0081):
 ;;;
 ;;;   Fuses Kontinuum's three Gerbil Scheme pillars into a single open-world
 ;;;   neuro-symbolic substrate over EMMU Scopes:
@@ -24,8 +24,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :std/sync/atomic
         :gerbil-ascent/program/api
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh)
 
 (export ascent-compile-memtree-guards
         make-cdcl-clause-store

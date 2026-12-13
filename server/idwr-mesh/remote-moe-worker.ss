@@ -15,8 +15,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
         :tao3k/kontinuum/server/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc)

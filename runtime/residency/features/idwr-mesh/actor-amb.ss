@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 17: Gerbil Actor-Fanout Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
 ;;; Continuations, `fast-rpc` `OP_IDWR_DECIDE` Wire Codec Bridge & Cross-Session
-;;; Persistent `EMMU-MemTree` Journal (`server/actor-protocol/idwr-actor-amb.ss`, `REQ-IDWR-14`):
+;;; Persistent `EMMU-MemTree` Journal (`runtime/residency/features/idwr-mesh/actor-amb.ss`, `REQ-IDWR-14`):
 ;;;
 ;;;   1. Actor-Fanout Multi-Core Mesh (`make-fanout-engine-mesh`): runs heterogeneous Proposer
 ;;;      & Verifier engines concurrently across Gambit Actor-Fanout OS cores (`-:pN`) with
@@ -26,9 +26,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-decode
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh)
 
 (export make-fanout-engine-mesh
         make-epistemic-amb-ctx

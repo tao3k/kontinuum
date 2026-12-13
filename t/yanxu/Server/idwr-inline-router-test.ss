@@ -20,11 +20,11 @@
         :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/profiles/inference/gemma-family
         :tao3k/kontinuum/runtime/residency/lane-actuators
-        :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
 
 (export idwr-inline-router-test)
 

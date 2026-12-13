@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Algebraic Speculative Memo-Tree & Dual-Custody Attention-Sink Delta KV
-;;; Paging (`server/actor-protocol/spec-memo-tree.ss`, Levers H19 & H20a).
+;;; Paging (`runtime/residency/features/request-cascade/spec-memo-tree.ss`, Levers H19 & H20a).
 ;;;
 ;;; Generalizes Round 11's `H17` exact single-flight coalescing to *near-duplicate*
 ;;; multi-agent / coding-edit / `<think>` turns: extracts longest/freshest verified

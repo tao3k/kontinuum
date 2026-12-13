@@ -14,8 +14,8 @@
 ;;;        strict `l1_used_mb <= l1_cap_mb`, real LFU eviction proof when capacity < working set!).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-sparse-pager)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager)
 
 (def (check! name cond-val)
   (unless cond-val

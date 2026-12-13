@@ -8,7 +8,7 @@
 ;;;   registry for `Gemma-4-26B-A4B Q4_0` 30L & `Qwen4-35B-A3B IQ4_XS+Q4_K` 40L) over
 ;;;   binary TCP `fast-rpc`, keeping Coordinator OS process at 0 MB GPU weights!
 
-(import :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
+(import :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (def (%resolve rel)
