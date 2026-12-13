@@ -27,7 +27,7 @@ package GraphKvEpochAndRouter {
     }
 
     requirement <'REQ-DECOUPLED-SHARED-CONSULT'> decoupledSharedContextConsultation : 'KontinuumInvariant' {
-        doc /* Unlike prompt-level vLLM Semantic Routing, BOTH open-weight local Kontinuum peers and closed Frontier models share ONE decoupled Org-mode as Context and Marlin evidence chain. Local peers first accumulate and distill M1 evidence into a compact slice; Frontier consultation is triggered by evidence-chain hazards (epistemic_conflict, active defeater, open frontiers, competing worlds) OR Frontier capability classes (worldKnowledge, deepCodeAudit, adversarialRedTeam). Frontier feedback writes back into shared Org context as epoch-fenced M2-frontier-advisory (Anti-LWW: never silently overwriting M1) and upgrades to M1 only via sound oracle verification (StructuralSemanticRouter.lean, structural_semantic_router.qnt). */
+        doc /* Unlike prompt-level vLLM Semantic Routing, BOTH open-weight local Kontinuum peers and closed Frontier models share ONE decoupled Org-mode as Context and Marlin evidence chain. Local peers first accumulate and distill M1 evidence into a compact slice; Frontier consultation is triggered by evidence-chain hazards (epistemic_conflict, active defeater, open frontiers, competing worlds) OR Frontier capability classes (worldKnowledge, deepCodeAudit, adversarialRedTeam). Frontier feedback writes back into shared Org context as epoch-fenced M2-frontier-advisory (Anti-LWW: never silently overwriting M1) and upgrades to M1 only via sound oracle verification (StructuralSemanticRouter/, structural_semantic_router.qnt). */
     }
 
     requirement <'REQ-ENGINE-LEVERAGE-CONTRACT'> engineGraphKvLeverageContract : 'KontinuumInvariant' {

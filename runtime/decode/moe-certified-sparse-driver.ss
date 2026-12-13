@@ -8,7 +8,7 @@
 ;;; Formal Feature Name:        `moe-router-mass-certified-sparse`
 ;;; Formal Implementation Name: `router-mass-bound-surgical-reverify-and-union-budget`
 ;;;
-;;; Formal Grounding (ADR-0243, Lean 4 `PostBandwidthProseMoeRedBlueSafety.lean`):
+;;; Formal Grounding (ADR-0243, Lean 4 `PostBandwidthProseMoe/BitplaneAndMoeSparseSafety.lean`):
 ;;;   - Theorem 7  (`bt2a_strict_monotone_cap_preserves_argmax`):
 ;;;     Running `ExactBitplaneLmHeadPruner` with `softcap = 0.0` preserves exact
 ;;;     0-ULP argmax while reading uncrushed raw logit margins (zero `atanh`).
