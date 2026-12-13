@@ -7,8 +7,6 @@
   "init-gamma": 0,
   "enable-suffix?": false,
   "enable-mtp?": false,
-  "enable-self-draft?": false,
   "enable-tree?": false,
-  "graded-topk": 0,
-  "description": "Pure B=1 autoregressive reference baseline for 0-ULP parity and roofline ablation"
+  "description": "Pure B=1 autoregressive reference baseline for 0-ULP parity and BPAT ablation"
 }

@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline)
 
 (export frontier-governance-cross-pillar-spec-test
         frontier-governance-cross-pillar-pbt-test)

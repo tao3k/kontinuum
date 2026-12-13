@@ -5,6 +5,5 @@
   "force-linear-chain": false,
   "enable-ascent-cert": true,
   "enable-causal-experts": false,
-  "default-expert-budget": 0,
-  "self-draft-topk": 1
+  "default-expert-budget": 0
 }

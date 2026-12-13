@@ -26,8 +26,7 @@
   emmu-kv-pack-plan-u8!
   emmu-kv-stage-tree!
   emmu-kv-commit-greedy-path!
-  emmu-kv-verify-tree-on-actuator!
-  emmu-kv-self-draft-on-actuator!)
+  emmu-kv-verify-tree-on-actuator!)
 
 ;; -------------------------------------------------------------------------
 ;; 1. Zero-Allocation Little-Endian POD Packers (Lean Theorem 16: 1120 bytes)
@@ -339,44 +338,3 @@
                         (recur-replay-fn n-acc))
                       (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))))
                 (values n-acc 0)))))))))
-
-;; Pure-Scheme reduced-K self-draft loop over the stateless actuator (zero C control loop!).
-(def (emmu-kv-self-draft-on-actuator! (st : emmu-kv-tree-state)
-                                      (start-tok : :fixnum)
-                                      (max-n : :fixnum)
-                                      (draft-topk : :fixnum)
-                                      (eos-id : :fixnum)
-                                      forward-plan-fn set-pos-fn pos-fn max-seq-fn
-                                      has-recur-fn recur-snap-fn recur-restore-fn)
-  (let* ((want      (fxmin 16 (fxmax 0 max-n)))
-         (saved-pos (pos-fn))
-         (mseq      (max-seq-fn))
-         (has-rec?  (has-recur-fn)))
-    (if (or (fx<= want 0) (fx>= (fx+ saved-pos want 1) mseq))
-      '()
-      (let ((in1   (make-s32vector 1 0))
-            (out1  (make-s32vector 1 0))
-            (meta4 (make-u32vector 4 0))
-            (ak    (if (fx> draft-topk 0) draft-topk 2)))
-        (when has-rec? (recur-snap-fn))
-        (let lp ((i 0) (cur start-tok) (acc '()))
-          (if (fx>= i want)
-            (begin
-              (set-pos-fn saved-pos)
-              (when has-rec? (recur-restore-fn))
-              (reverse acc))
-            (begin
-              (s32vector-set! in1 0 cur)
-              (let ((rc (forward-plan-fn in1 1 1 ak #f out1 meta4)))
-                (if (or (not (fx= rc 0)) (fx> (u32vector-ref meta4 0) 0))
-                  (begin
-                    (set-pos-fn saved-pos)
-                    (when has-rec? (recur-restore-fn))
-                    (reverse acc))
-                  (let ((nxt (s32vector-ref out1 0)))
-                    (if (and (fx>= eos-id 0) (fx= nxt eos-id))
-                      (begin
-                        (set-pos-fn saved-pos)
-                        (when has-rec? (recur-restore-fn))
-                        (reverse (cons nxt acc)))
-                      (lp (fx+ i 1) nxt (cons nxt acc)))))))))))))

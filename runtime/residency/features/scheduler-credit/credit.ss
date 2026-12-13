@@ -15,7 +15,7 @@
 (import "./types.ss"
         :std/sync/atomic
         :std/sync/concurrent
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .ref .slot? .call)
         (only-in :clan/poo/mop .defmethod)

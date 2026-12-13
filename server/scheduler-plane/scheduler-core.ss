@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
                  preempt-low-priority-reqs-on-pressure!)
@@ -49,7 +49,6 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export compute-idle-coalesce-target

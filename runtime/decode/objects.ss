@@ -4,7 +4,7 @@
 ;;;
 ;;; Yuanxu Implementation Objects for `runtime/decode/` (`runtime/decode/objects.ss`).
 
-(import :tao3k/kontinuum/std/algorithms/spec-roofline
+(import :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         "types.ss"
         "engine.ss"
@@ -13,11 +13,11 @@
 (export
   registered-decode-strategies
   resolve-decode-strategy
-  estimate-decode-roofline
-  select-optimal-gamma
-  required-tau-for-tps
-  +hw-spec-gemma4-26b+
-  +hw-spec-qwen4-35b+
+  create-entropy-tree-governor
+  entropy-governed-wave-width
+  classify-entropy-tier
+  entropy-observer-admissible?
+  EntropyTreeGovernor.
   run-decode-lossless-parity-check
   EpistemicDecodeOrchestrator.
   make-default-epistemic-hooks
@@ -88,13 +88,8 @@
                       (if (>= i k) (reverse acc)
                           (let ((v (if (< i 2) (oracle (+ pos i)) (+ 900 i))))
                             (lp (+ i 1) (cons v acc)))))))
-                ;; self-draft-fn: proposes 3 tokens (first 1 exact, 2nd perturbed)
-                (lambda (_cur max-n _topk _eos)
-                  (let ((k (min 3 max-n)))
-                    (let lp ((i 0) (acc '()))
-                      (if (>= i k) (reverse acc)
-                          (let ((v (if (< i 1) (oracle (+ pos i)) (+ 800 i))))
-                            (lp (+ i 1) (cons v acc)))))))
+                ;; reserved extra draft slot (#f — reduced-K self-draft purged per 54.02 Theorem 16)
+                #f
                 (lambda () pos)
                 (lambda () 256)
                 '(2))

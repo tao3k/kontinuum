@@ -11,6 +11,5 @@
         "continuation-vm-prefill"
         "continuation-vm-spec"
         "continuation-vm"
-        "layer-stream-coherency"
         "layer-slice-continuation"
         "rollback-engine")))

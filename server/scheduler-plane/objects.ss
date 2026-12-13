@@ -14,8 +14,4 @@
     "runtime-profile"
     "crucible-cadence-stage"
     "cadence-evolution-bootstrap"
-    "epistemic-bridge-state"
-    "epistemic-bridge-telemetry"
-    "epistemic-bridge"
-    "epistemic-pipeline"
     "substrate-wave-actuator"))

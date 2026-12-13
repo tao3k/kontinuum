@@ -181,7 +181,7 @@
       (check (eq? (.@ Feature contract) DecodeEpistemicWaveGovernorFeatureContract) => #t)
       (let* ((base (.o registered-decode-strategies: (lambda () '())
                        resolve-decode-strategy: (lambda (_s) #f)
-                       estimate-decode-roofline: (lambda (_a _b _c _d) #f)
+                       entropy-governed-wave-width: (lambda (_a _b _c _d) 1)
                        run-decode-lossless-parity-check: (lambda (_s) #f)))
              (ref  (EnableDecodeEpistemicWaveGovernor base)))
         (check (element? DecodeEpistemicWaveGovernorFeatureContract ref) => #t)

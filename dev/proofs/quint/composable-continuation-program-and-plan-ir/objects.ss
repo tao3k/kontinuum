@@ -40,7 +40,7 @@
                    "kernel/tile-pipeline/features/msl-staging/msl-staging.ss"
                    "kernel/tile-pipeline/features/msl-staging/tile-algebra.ss"
                    "profiles/platforms/tile-prototypes.ss"
-                   "server/compute-plane/kernel-staging.ss"
+                   "runtime/residency/features/kernel-staging/staging.ss"
                    "csrc/include/kont_plan_bytecode.h"
                    "csrc/core/plan_bytecode.c"
                    "csrc/include/kont_provider_plugin.h"

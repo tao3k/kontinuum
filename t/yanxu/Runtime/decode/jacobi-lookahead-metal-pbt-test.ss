@@ -20,7 +20,6 @@
                  emit-moe-lookahead-confinement-tiles-ast)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/shadow-draft-mtp-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
@@ -83,7 +82,7 @@
       (check (.@ JacobiMetalDriver. zero-ulp-exact?) => #t)
       (check (.@ DecodeJacobiLookaheadExports jacobi-metal-driver) => JacobiMetalDriver.)
       (check (procedure? (.@ DecodeJacobiLookaheadExports create-metal-driver)) => #t)
-      (check (procedure? (.@ DecodeJacobiLookaheadExports make-shadow-draft-slot)) => #t)
+      (check (procedure? (.@ DecodeJacobiLookaheadExports make-sub-ms-slot)) => #t)
       (check (procedure? (.@ DecodeJacobiLookaheadExports metal-draft-v!)) => #t)
       (check (procedure? (.@ DecodeJacobiLookaheadExports metal-exec-wave!)) => #t)
       (check (procedure? (.@ DecodeJacobiLookaheadExports metal-driver-stats)) => #t))
@@ -188,29 +187,32 @@
                 (do ((k 0 (+ k 1))) ((>= k n-acc))
                   (check (< (u32vector-ref acc k) v-n) => #t))))))))
 
-    (test-case "5. Campaign 7 ShadowDraftMtpDriver -> Campaign 4 SubMsDraftSlotIface Adapter Roundtrip"
-      (let* ((sdrv (create-shadow-draft-mtp-driver #f 32 64 5 12 4 2 16.0 #f 1 1 #f #f #t 1 4))
-             (slot (make-shadow-draft-sub-ms-slot-adapter sdrv))
-             (mdrv (create-jacobi-metal-driver #f #f max-j: 3 init-budget: 3 sub-ms-slot: slot))
+    (test-case "5. SubMsDraftSlotIface closure adapter roundtrip with JacobiMetalDriver"
+      (let* ((seen  (box '()))
+             (slot  (make-closure-sub-ms-draft-slot-iface
+                      (lambda (_anchor out-toks max-j)
+                        (let ((n (fxmin max-j 2)))
+                          (when (fx>= n 1) (s32vector-set! out-toks 0 77))
+                          (when (fx>= n 2) (s32vector-set! out-toks 1 88))
+                          n))
+                      (lambda (toks len)
+                        (set-box! seen (cons len (unbox seen))))
+                      (lambda () (set-box! seen '()))))
+             (mdrv  (create-jacobi-metal-driver #f #f max-j: 3 init-budget: 3 sub-ms-slot: slot))
              (out-t (make-s32vector 8 0))
              (out-p (make-s32vector 8 -1))
              (seq   (s32vector 42 77 88 99)))
         (check (SubMsDraftSlotIface? slot) => #t)
-        ;; Train shadow head synchronously over a repeated 4-token motif
-        (do ((r 0 (+ r 1))) ((= r 8))
-          (SubMsDraftSlotIface-observe-commit! slot seq 4))
+        (SubMsDraftSlotIface-observe-commit! slot seq 4)
+        (check (unbox seen) => '(4))
         (let ((prop (make-s32vector 4 0)))
-          (let ((pn (SubMsDraftSlotIface-propose-lookahead! slot 42 prop 3)))
-            (check (>= pn 0) => #t)
-            (check (<= pn 3) => #t)))
-        ;; Draft V chain using pool + shadow slot fallback
+          (check (SubMsDraftSlotIface-propose-lookahead! slot 42 prop 3) => 2)
+          (check (s32vector-ref prop 0) => 77))
         (let ((vn (jacobi-metal-draft-v! mdrv 42 out-t out-p 4)))
           (check (and (>= vn 1) (<= vn 4)) => #t)
           (check (s32vector-ref out-t 0) => 42)
           (check (s32vector-ref out-p 0) => -1))
-        ;; Reset cleanly
         (jacobi-metal-driver-reset! mdrv 3)
         (let ((st (jacobi-metal-driver-stats mdrv)))
           (check (cdr (assq 'extra-moe-experts st)) => 0)
-          (check (cdr (assq 'waves-run st)) => 0))
-        (shadow-draft-driver-close! sdrv)))))
+          (check (cdr (assq 'waves-run st)) => 0))))))

@@ -9,10 +9,6 @@
       '("batch-prep-core"
         "batch-prep-lanes"
         "batch-prep"
-        "quant-dispatch"
         "spec-verify"
-        "kernel-staging"
-        "device-stratum-actuator"
         "device-span-wave-actuator"
-        "device-mcone-wave-driver"
         "device-graph-span-bridge")))

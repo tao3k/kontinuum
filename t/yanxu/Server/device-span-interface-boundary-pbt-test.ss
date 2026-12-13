@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/compute-plane/device-mcone-wave-driver
+        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/server/http-plane/turn-span-compiler

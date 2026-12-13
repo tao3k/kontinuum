@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
-        :tao3k/kontinuum/server/compute-plane/kernel-staging
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy

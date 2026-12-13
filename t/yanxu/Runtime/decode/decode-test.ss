@@ -18,7 +18,7 @@
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/causal-spec
@@ -55,15 +55,15 @@
             (let ((p ((.get mod resolve-decode-strategy) nm)))
               (check (string=? (.@ p name) nm) => #t)
               (check (<= (.@ p max-batch) 64) => #t)))
-          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec" "turbo-graded-k"))
+          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "tree-spec"))
         ;; Verify inheritance from DecodeBase. (absent JSON fields inherit defaults cleanly!)
         (let ((mtp (resolve-decode-strategy "mtp-hybrid"))
-              (trb (resolve-decode-strategy "turbo-graded-k")))
+              (ent (resolve-decode-strategy "entropy-cascaded")))
           (check (.@ mtp lossless?) => #t)
           (check (.@ mtp enable-mtp?) => #t)
           (check (.@ mtp persistent-rpc?) => #t)
-          (check (.@ trb lossless?) => #f)
-          (check (.@ trb graded-topk) => 4))))
+          (check (.@ ent lossless?) => #t)
+          (check (.@ ent enable-tree?) => #t))))
 
     (test-case "Runtime user JSON-proto extension composes cleanly over DecodeBase."
       (let* ((custom-json "{\"name\":\"custom-eagle3\",\"max-gamma\":20,\"enable-tree?\":true,\"tree-branch\":3}")
@@ -79,24 +79,18 @@
         (check (.@ proto max-batch) => 32)
         (check (.@ proto enable-suffix?) => #t)))
 
-    (test-case "First-principles MoE Roofline matches Lean Theorems 2-4 on Gemma-4-26B & Qwen4-35B"
-      ;; Theorem 2: B=1 impossibility (< 300 tok/s even at 200 GB/s peak!)
-      (let ((g1 (estimate-decode-roofline +hw-spec-gemma4-26b+ 1 0.8 0.0 200.0))
-            (q1 (estimate-decode-roofline +hw-spec-qwen4-35b+  1 0.8 0.0 200.0)))
-        (check (< (roofline-estimate-verify-roofline-tps g1) 100.0) => #t)
-        (check (< (roofline-estimate-verify-roofline-tps q1) 160.0) => #t))
-      ;; Theorem 3: B=32 coalesced verify exceeds 500 tok/s at 165 GB/s & detects sparse GEMV regime
-      (let ((g32 (estimate-decode-roofline +hw-spec-gemma4-26b+ 32 0.92 0.5 165.0))
-            (q32 (estimate-decode-roofline +hw-spec-qwen4-35b+  32 0.92 1.5 165.0)))
-        (check (> (roofline-estimate-verify-roofline-tps g32) 500.0) => #t)
-        (check (> (roofline-estimate-verify-roofline-tps q32) 500.0) => #t)
-        (check (roofline-estimate-sparse-gemv-needed? g32) => #t)
-        (check (roofline-estimate-sparse-gemv-needed? q32) => #t))
-      ;; Optimal gamma selector prefers larger gamma under high acceptance & zero-cost suffix
-      (let-values (((g-hi est-hi) (select-optimal-gamma +hw-spec-gemma4-26b+ 0.95 0.0 165.0 31))
-                   ((g-lo est-lo) (select-optimal-gamma +hw-spec-gemma4-26b+ 0.20 1.0 165.0 31)))
-        (check (> g-hi g-lo) => #t)
-        (check (> (roofline-estimate-effective-tps est-hi) 300.0) => #t)))
+    (test-case "Core First Law (54.02): Shannon Predictive Entropy Governor & Maxwell's Demon width gating"
+      (let* ((gov  (create-entropy-tree-governor))
+             (p-lo (f32vector 1.0 0.96 0.92 0.88 0.84 0.80 0.76 0.72))
+             (p-hi (f32vector 1.0 0.12 0.04 0.01))
+             (w-lo (entropy-governed-wave-width gov 0.4 p-lo 8 16))
+             (w-hi (entropy-governed-wave-width gov 4.2 p-hi 4 16)))
+        (check (> w-lo 1) => #t)
+        (check (= w-hi 1) => #t)
+        (check (eq? (classify-entropy-tier 0.02) 'tier0-deterministic) => #t)
+        (check (eq? (classify-entropy-tier 4.0)  'tier3-high-surprisal) => #t)
+        (check (entropy-observer-admissible? 0.05 3.0 1.2) => #t)
+        (check (entropy-observer-admissible? 0.80 2.0 1.5) => #f)))
 
     (test-case "Tier-1 Suffix Automaton longest-match-first recall and ring safety"
       (let ((sd (make-suffix-drafter 2 8 512)))
@@ -127,7 +121,7 @@
               (unless (string=? strat-name "b1-baseline")
                 (check (< (decode-telemetry-waves tel) 40) => #t)
                 (check (> (decode-telemetry-avg-accept-len tel) 1.5) => #t))))
-          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec"))))
+          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "tree-spec"))))
 
     (test-case "Pillar 1: Scheme AMX Algebra synthesizes Audit0ULP BM=32/64 kernels"
       (for-each
@@ -331,9 +325,10 @@
         (check (and (string-contains base-msl "kernel void mg_gemv_q4_0") #t) => #t)
         (check (and (string-contains base-msl "kernel void mg_gdn_recurrence") #t) => #t)
         (check (and (string-contains base-msl "kernel void mg_broadcast_concat") #t) => #t)
-        (check (and (string-contains batch-msl "rem <= 4u") #t) => #t)
-        (check (and (string-contains dense-msl "rem <= 1u") #t) => #t)
-        (check (and (string-contains hot-msl   "rem <= 2u") #t) => #t)
+        (check (and (string-contains batch-msl "rem <= c_cut") #t) => #t)
+        (check (and (string-contains batch-msl ": 4u") #t) => #t)
+        (check (and (string-contains dense-msl ": 1u") #t) => #t)
+        (check (and (string-contains hot-msl   ": 2u") #t) => #t)
         ;; Default profile uses FP32 AMX Chunkwise WY GDN (`A_kk`); recurrent-ssm / hot-override switches AST!
         (check (and (string-contains batch-msl "A_kk") #t) => #t)
         (check (string-contains rec-msl "A_kk") => #f)

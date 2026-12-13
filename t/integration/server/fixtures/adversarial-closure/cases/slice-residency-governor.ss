@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter

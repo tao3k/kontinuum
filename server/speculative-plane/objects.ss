@@ -7,8 +7,7 @@
 (def module-name 'speculative-plane)
 (def module-runtime-plane 'actor-plane)
 (def library-roots
-  '("spec-egress-broker"
-    "spec-prefix-admission"
+  '("spec-prefix-admission"
     "spec-decode-step"
     "spec-batch"
     "self-spec"

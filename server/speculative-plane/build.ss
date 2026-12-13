@@ -6,8 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("spec-egress-broker"
-        "spec-prefix-admission"
+      '("spec-prefix-admission"
         "spec-decode-step"
         "spec-pipeline"
         "draft-provider"

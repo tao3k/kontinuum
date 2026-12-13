@@ -21,7 +21,7 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
-        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
         :tao3k/kontinuum/profiles/platforms/platform-profile)
 
@@ -487,40 +487,39 @@
       (let ((st (.call (.@ spec engine) create dim 128 #f)))
         (< (.call (.@ spec engine) memory-bytes st) (* 4 1024 1024))))))
 
-(define-algorithm-spec SpeculativeRooflineSpec. [AlgorithmVerificationSpec.]
-  (engine: SpeculativeRooflineSolver.)
-  (feature: 'speculative-roofline-solver)
+(define-algorithm-spec EntropyTreeGovernorSpec. [AlgorithmVerificationSpec.]
+  (engine: EntropyTreeGovernor.)
+  (feature: 'shannon-predictive-entropy-tree-governor)
   (zero-ulp?: #t)
   (properties
-    (property "coupon-collector-unique-experts-monotone-and-bounded" (spec)
+    (property "expected-tree-length-monotone-in-node-count" (spec)
       (trials: 40) (seed: 1301)
-      ((b1 (gen-fixnum-range 1 16))
-       (db (gen-fixnum-range 0 16)))
-      (let* ((eng (.@ spec engine))
-             (u1 (.call eng expected-unique-experts +hw-spec-qwen4-35b+ b1))
-             (u2 (.call eng expected-unique-experts +hw-spec-qwen4-35b+ (+ b1 db))))
-        (and (fl>= u1 8.0) (fl<= u2 256.0) (fl<= u1 (fl+ u2 1e-9)))))
-    (property "expected-accept-length-monotone-in-alpha-and-gamma" (spec)
-      (trials: 40) (seed: 1302)
-      ((g (gen-fixnum-range 1 16))
-       (a1 (gen-flonum-range 0.05 0.50))
-       (a2 (gen-flonum-range 0.50 0.95)))
-      (let* ((eng (.@ spec engine))
-             (t1 (.call eng expected-accept-length g a1))
-             (t2 (.call eng expected-accept-length g a2)))
-        (and (fl>= t1 1.0) (fl<= t1 t2) (fl<= t2 (exact->inexact (+ g 1)))))))
+      ((n1 (gen-fixnum-range 1 8))
+       (dn (gen-fixnum-range 0 8)))
+      (let* ((ps (make-f32vector 16 0.75))
+             (e1 (entropy-tree-expected-length ps n1))
+             (e2 (entropy-tree-expected-length ps (+ n1 dn))))
+        (f32vector-set! ps 0 1.0)
+        (and (fl>= e1 1.0) (fl<= e1 (fl+ e2 1e-9)))))
+    (property "high-surprisal-gates-cleanly-to-b1" (spec)
+      (trials: 30) (seed: 1302)
+      ((h (gen-flonum-range 3.6 8.0)))
+      (let* ((gov (create-entropy-tree-governor))
+             (ps  (f32vector 1.0 0.15 0.05 0.02))
+             (dec (entropy-governor-select-width gov h ps 4 16)))
+        (= (entropy-width-decision-chosen-width dec) 1))))
   (complexity
-    (complexity-law "estimate-decode-roofline-const-time" (spec)
+    (complexity-law "entropy-governor-select-width-const-time" (spec)
       (class: 'O-const)
-      (sizes: (4 16 64 256))
-      (setup: (b) (cons (.@ (.@ spec engine) estimate-roofline) b))
+      (sizes: (4 8 12 16))
+      (setup: (b) (list (create-entropy-tree-governor) (make-f32vector 16 0.85) b))
       (op: (fx _b)
-        ((car fx) +hw-spec-qwen4-35b+ (cdr fx) 0.75 0.5 165.0))))
+        (entropy-governor-select-width (car fx) 0.6 (cadr fx) (caddr fx) 16))))
   (benchmarks
-    (benchmark "estimate-decode-roofline-hot-loop" (spec)
-      (iters: 3000) (samples: 5) (max-us-per-op: 10.0)
-      (setup: () (.@ (.@ spec engine) estimate-roofline))
-      (op: (fn) (fn +hw-spec-qwen4-35b+ 16 0.75 0.5 165.0)))))
+    (benchmark "entropy-governor-select-width-hot-loop" (spec)
+      (iters: 3000) (samples: 5) (max-us-per-op: 25.0)
+      (setup: () (cons (create-entropy-tree-governor) (make-f32vector 16 0.85)))
+      (op: (fx) (entropy-governor-select-width (car fx) 0.6 (cdr fx) 16 16)))))
 
 (define-algorithm-spec PlasTreeReshaperSpec. [AlgorithmVerificationSpec.]
   (engine: PlasTreeReshaper.)
@@ -705,7 +704,7 @@
   DecodeEngramPriorSpec.
   LatentPropagatorSpec.
   BoundedLatentPropagatorSpec.
-  SpeculativeRooflineSpec.
+  EntropyTreeGovernorSpec.
   PlasTreeReshaperSpec.
   SingleUserReshaperSpec.
   CloudTruncateReshaperSpec.)

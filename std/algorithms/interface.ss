@@ -26,7 +26,7 @@
           kontinuum.cap.suffix-automaton
           kontinuum.cap.ngram-engram
           kontinuum.cap.latent-micro-propagator
-          kontinuum.cap.spec-roofline
+          kontinuum.cap.entropy-tree-governor
           kontinuum.cap.plas-tree-reshaper
           kontinuum.cap.utf-bpe-normalizer
           kontinuum.cap.lossless-gemv-cegar-planner
@@ -67,7 +67,7 @@
                           suffix-automaton: impl.SuffixTreeDrafter.
                           ngram-engram: impl.OpenAddressedEngramPrior.
                           latent-micro-propagator: impl.LatentMicroPropagatorBase.
-                          spec-roofline: impl.SpeculativeRooflineSolver.
+                          entropy-tree-governor: impl.EntropyTreeGovernor.
                           plas-tree-reshaper: impl.PlasTreeReshaper.
                           utf-bpe-normalizer: impl.UtfBpeNormalizer.
                           lossless-gemv-cegar-planner: impl.LosslessGemvCegarPlanner.
@@ -111,7 +111,7 @@
               suffix-automaton
               ngram-engram
               latent-micro-propagator
-              spec-roofline
+              entropy-tree-governor
               plas-tree-reshaper
               utf-bpe-normalizer
               lossless-gemv-cegar-planner

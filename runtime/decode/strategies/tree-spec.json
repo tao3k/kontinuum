@@ -9,9 +9,8 @@
   "enable-mtp?": true,
   "enable-tree?": true,
   "tree-branch": 3,
-  "graded-topk": 0,
   "expert-budget": 0,
   "use-ascent-causal?": true,
   "use-scheme-amx?": true,
-  "description": "Lossless 0-ULP tree-structured speculative decode certified by :gerbil-ascent + EMMU-KV compaction + Scheme BM=64 AMX"
+  "description": "Lossless 0-ULP tree-structured speculative decode certified by :gerbil-ascent + EMMU-KV compaction"
 }

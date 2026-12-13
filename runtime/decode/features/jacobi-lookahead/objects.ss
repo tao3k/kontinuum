@@ -54,7 +54,6 @@
       (device-driver-stats := jacobi-device-driver-stats)
       (jacobi-metal-driver := JacobiMetalDriver.)
       (create-metal-driver := create-jacobi-metal-driver)
-      (make-shadow-draft-slot := make-shadow-draft-sub-ms-slot-adapter)
       (metal-seed-tokens! := jacobi-metal-seed-tokens!)
       (metal-observe-external! := jacobi-metal-observe-external-tokens!)
       (metal-draft-v! := jacobi-metal-draft-v!)

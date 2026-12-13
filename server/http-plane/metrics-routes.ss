@@ -9,6 +9,7 @@
 (import (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
@@ -36,7 +37,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/http-plane/agent-context-shield
+        :tao3k/kontinuum/server/wire/agent-context-shield
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
@@ -57,15 +58,15 @@
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
+        :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/compute-plane/kernel-staging
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
                  ThinkTrapTelemetryCollector.
@@ -96,60 +97,9 @@
         register-ensemble-health-provider!
         register-decision-head-telemetry-provider!)
 
-;; Compiled 128B cache-line-isolated `still` telemetry sink replacing loose atomic boxes.
-(def %ascent-telemetry-sink
-  (make-still-telemetry-sink 4 '(ascent-admission-passes ascent-plas-reorders ascent-sla-urgent-admits)))
-(def +ascent-slot-passes+   (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-admission-passes))
-(def +ascent-slot-reorders+ (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-plas-reorders))
-(def +ascent-slot-urgent+   (telemetry-sink-slot-index %ascent-telemetry-sink 'ascent-sla-urgent-admits))
-
-(.def (AscentSchedulerTelemetryCollector. self [TelemetryCollectorBase.])
-  feature-name: 'ascent-scheduler-telemetry
-  implementation-name: 'still-slab-ascent-scheduler-collector
-  telemetry-sink: %ascent-telemetry-sink)
-
-(def %ensemble-health-provider (box #f))
-(def %decision-head-telemetry-provider (box #f))
-
-(def (register-ensemble-health-provider! fn)
-  => :void
-  (set-box! %ensemble-health-provider fn)
-  (void))
-
-(def (register-decision-head-telemetry-provider! fn)
-  => :void
-  (set-box! %decision-head-telemetry-provider fn)
-  (void))
-
-(def (current-decision-head-telemetry-payload)
-  (let ((fn (unbox %decision-head-telemetry-provider)))
-    (if (procedure? fn)
-      (fn)
-      (hash ("mounted" #f)))))
-
-(def (current-ensemble-health-payload)
-  (let ((fn (unbox %ensemble-health-provider)))
-    (if (procedure? fn)
-      (fn)
-      (hash ("enabled" #f)))))
-
-(def (record-ascent-admission-stats! (reordered : :fixnum) (urgent : :fixnum))
-  => :void
-  (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-passes+ 1)
-  (when (fx> reordered 0)
-    (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-reorders+ reordered))
-  (when (fx> urgent 0)
-    (telemetry-sink-record-slot! %ascent-telemetry-sink +ascent-slot-urgent+ urgent))
-  (void))
-
-(def (ascent-scheduler-metrics)
-  (let-values (((_cp passes _mp _lp)   (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-passes+))
-               ((_cr reorders _mr _lr) (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-reorders+))
-               ((_cu urgent _mu _lu)   (telemetry-sink-read-slot %ascent-telemetry-sink +ascent-slot-urgent+)))
-    (hash ("policy" "plas_sla_aging")
-          ("admission_passes" (fxmax 0 passes))
-          ("plas_reorders" (fxmax 0 reorders))
-          ("sla_urgent_admissions" (fxmax 0 urgent)))))
+;; Ascent scheduler telemetry & health/decision-head provider hooks now live in
+;; `:tao3k/kontinuum/server/wire/metrics-hooks` (re-exported above) so lower
+;; planes never import `server/http-plane`.
 
 ;; Unified Prometheus text-exposition exporter aggregated via CLOS `policy-append`
 ;; across registered `Std.Telemetry` serving-plane collectors.

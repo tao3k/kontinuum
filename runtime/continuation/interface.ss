@@ -49,4 +49,5 @@
               effect-handlers
               dual-slot-pipeline
               dag-effects
-              certified-orchestrator))
+              certified-orchestrator
+              layer-stream-coherency))

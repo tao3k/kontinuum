@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Unit Tests for `server/epistemic-plane/sampler-config.ss` and
-;;; `server/scheduler-plane/online-cut-policy.ss`:
+;;; `runtime/residency/features/online-cut-policy/policy.ss`:
 ;;;   - OpenAI sampling parameter strict fail-closed validation (temperature,
 ;;;     top_p, top_k, repetition_penalty, seed, logprobs, top_logprobs)
 ;;;   - `parse-sampling-params` 64-bit seed masking, defaults & fast-path gate
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
+        :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy)
 
 (export sampler-config-test)
 

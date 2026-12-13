@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/compute-plane/kernel-staging
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
 (export stage15-kernel-profile-and-looped-plan-vm-test)

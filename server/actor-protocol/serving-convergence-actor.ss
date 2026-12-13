@@ -29,7 +29,7 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool

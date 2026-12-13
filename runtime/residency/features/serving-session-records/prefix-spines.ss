@@ -11,7 +11,7 @@
         :std/os/device
         :std/sync/atomic
         :std/sync/completion
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
         :std/time/timeout
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime

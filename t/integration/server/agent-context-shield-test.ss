@@ -4,14 +4,14 @@
 ;;;
 ;;; Pure-Scheme Actor-Fanout unit suite for Coding Agent C4 Compaction Shield,
 ;;; Dynamic-Header Relocation, Canonical Tool Ordering, and Tier-3 KV-Cartridge
-;;; telemetry (`compiler/stratum-graph-kv/agent-shield.ss` + `server/http-plane/agent-context-shield.ss`).
+;;; telemetry (`compiler/stratum-graph-kv/agent-shield.ss` + `server/wire/agent-context-shield.ss`).
 
 (import :std/test
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
-        :tao3k/kontinuum/server/http-plane/agent-context-shield
+        :tao3k/kontinuum/server/wire/agent-context-shield
         :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
 

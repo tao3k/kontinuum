@@ -10,7 +10,7 @@
 (def thread-scheduler-test
   (test-suite "Runtime.thread-scheduler"
     (test-case "Unified N:M thread nursery cancellation reclaims 100% of C11 COW KV slabs with zero leak"
-      (let* ((mod (.get (.get Runtime concurrency) thread-scenarios))
+      (let* ((mod (.get Scenarios thread-scenarios))
              (rep ((.get mod run-nursery-cow-cancellation-scenario) 64 20)))
         (check (pair? (memq ((.get mod thread-backend-symbol))
                             '(unified-threads portable-threads)))
@@ -21,7 +21,7 @@
         (check ((.get mod thread-nursery-report-zero-leak?) rep) => #t)))
 
     (test-case "Batched COW prefix-shared Transformer decode on unified N:M threads honors bitmasks with zero leak"
-      (let* ((mod (.get (.get Runtime concurrency) thread-scenarios))
+      (let* ((mod (.get Scenarios thread-scenarios))
              (rep ((.get mod run-thread-cow-decode-batch) 8 4)))
         (check ((.get mod thread-decode-batch-report-branches) rep) => 8)
         (check ((.get mod thread-decode-batch-report-tokens-generated) rep) => 32)
@@ -30,7 +30,7 @@
         (check ((.get mod thread-decode-batch-report-live-blocks-after) rep) => 0)))
 
     (test-case "Unified N:M thread channel RPC preserves SRFI-226 trace marks with zero Fiber/Actor split"
-      (let* ((mod (.get (.get Runtime concurrency) thread-scenarios))
+      (let* ((mod (.get Scenarios thread-scenarios))
              (rep ((.get mod run-thread-rpc-scenario) 32)))
         (check ((.get mod thread-rpc-report-calls) rep) => 32)
         (check ((.get mod thread-rpc-report-completed) rep) => 32)
@@ -38,7 +38,7 @@
         (check ((.get mod thread-rpc-report-unified-thread-model?) rep) => #t)))
 
     (test-case "Work-stealing parallel COW scoring converges with SRFI-230 atomic reduction and zero leak"
-      (let* ((mod (.get (.get Runtime concurrency) thread-scenarios))
+      (let* ((mod (.get Scenarios thread-scenarios))
              (rep ((.get mod run-parallel-cow-scoring) 64)))
         (check ((.get mod thread-parallel-report-tasks) rep) => 64)
         (check ((.get mod thread-parallel-report-completed) rep) => 64)

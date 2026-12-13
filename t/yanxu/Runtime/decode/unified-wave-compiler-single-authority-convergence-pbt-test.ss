@@ -284,7 +284,7 @@
       (check (eq? (.@ Feature contract) DecodeUnifiedWaveCompilerFeatureContract) => #t)
       (let* ((base (.o registered-decode-strategies: (lambda () '())
                        resolve-decode-strategy: (lambda (_s) #f)
-                       estimate-decode-roofline: (lambda (_a _b _c _d) #f)
+                       entropy-governed-wave-width: (lambda (_a _b _c _d) 1)
                        run-decode-lossless-parity-check: (lambda (_s) #f)))
              (refined (EnableDecodeUnifiedWaveCompiler base))
              (exports (.@ refined unified-wave-compiler)))

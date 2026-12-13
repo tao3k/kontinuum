@@ -6,30 +6,31 @@
 ;;; (`runtime/decode/types.ss`).
 ;;;
 ;;; Grounded directly in:
-;;;   - Lean 4: `dev/proofs/lean/SpeculativeDecodeEngine.lean` (Theorems 1-5)
-;;;   - Quint:  `dev/proofs/quint/speculative-decode-engine/speculative_decode_engine.qnt`
+;;;   - Decision 54.02: Shannon Predictive Entropy Law, BPAT & Entropy-Gated Trees
+;;;   - Lean 4: `dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean` (Theorems 1-18)
+;;;   - Quint:  `dev/proofs/quint/shannon_entropy_bpat_red_blue_spec.qnt`
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Object String List Bool)
         (only-in :clan/poo/number Integer Real)
-        :tao3k/kontinuum/std/algorithms/spec-roofline)
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor)
 
 (export
   DecodeStrategyContract
   (struct-out decode-telemetry)
-  (struct-out roofline-estimate)
-  (struct-out moe-model-hw-spec)
+  (struct-out entropy-width-decision)
+  (struct-out entropy-tree-governor)
   DecodeTelemetryType
-  RooflineEstimateType
-  MoeModelHwSpecType
+  EntropyWidthDecisionType
+  EntropyTreeGovernorType
   DecodeEngineScopeType)
 
 ;; L1 JSON+POO Contract for declarative decode strategies (`json-proto`).
 ;; Absent JSON keys inherit cleanly via POO prototype composition over `DecodeBase.`.
 (define-type DecodeStrategyContract
   (.cc (Record
-        name:              [String default: "lossless-spec"]
-        mode:              [String default: "spec-linear"]  ; "b1" | "spec-linear" | "spec-tree" | "turbo-graded-k"
+        name:              [String default: "entropy-cascaded"]
+        mode:              [String default: "spec-tree"]    ; "b1" | "spec-linear" | "spec-tree"
         lossless?:         [Bool default: #t]
         max-batch:         [Integer default: 32]
         max-gamma:         [Integer default: 15]
@@ -38,17 +39,13 @@
         suffix-min-n:      [Integer default: 2]
         suffix-max-n:      [Integer default: 8]
         enable-mtp?:       [Bool default: #f]
-        enable-self-draft?:[Bool default: #f]
-        self-draft-topk:   [Integer default: 2]
         enable-tree?:      [Bool default: #f]
         tree-branch:       [Integer default: 2]
-        graded-topk:       [Integer default: 0]             ; 0 = full lossless model top-k
         expert-budget:     [Integer default: 0]             ; 0 = lossless uncapped; >0 = EMMU-KV + Ascent budget
         use-ascent-causal?:[Bool default: #t]               ; certify trees & expert budgets via :gerbil-ascent
-        use-scheme-amx?:   [Bool default: #t]               ; synthesize AMX PSOs via kernel/tile-pipeline/graph-amx-algebra
-        verify-bw-gbps:    [Real default: 165.0]
+        use-scheme-amx?:   [Bool default: #t]               ; synthesize AMX PSOs via kernel/tile-pipeline
         persistent-rpc?:   [Bool default: #t]
-        description:       [String default: "Model-blind speculative decode strategy"])
+        description:       [String default: "Model-blind lossless Shannon-entropy-governed decode strategy"])
        identity: 'decode-engine/strategy-contract
        sealed: #t))
 
@@ -72,17 +69,17 @@
 (define-type (DecodeTelemetryType @ Type.)
   .element?: decode-telemetry?)
 
-(define-type (RooflineEstimateType @ Type.)
-  .element?: roofline-estimate?)
+(define-type (EntropyWidthDecisionType @ Type.)
+  .element?: entropy-width-decision?)
 
-(define-type (MoeModelHwSpecType @ Type.)
-  .element?: moe-model-hw-spec?)
+(define-type (EntropyTreeGovernorType @ Type.)
+  .element?: entropy-tree-governor?)
 
 (define-type DecodeEngineScopeType
   (.cc (Record
         registered-decode-strategies: [(.cc Function. inputs: [] outputs: [(List String)])]
         resolve-decode-strategy:      [(.cc Function. inputs: [String] outputs: [DecodeStrategyContract])]
-        estimate-decode-roofline:     [(.cc Function. inputs: [MoeModelHwSpecType Integer Real Real] optional: [Real Integer] outputs: [RooflineEstimateType])]
+        entropy-governed-wave-width:  [(.cc Function. inputs: [EntropyTreeGovernorType Real Object Integer] optional: [Integer Object] outputs: [Integer])]
         run-decode-lossless-parity-check: [(.cc Function. inputs: [String] optional: [Integer] outputs: [DecodeTelemetryType])]
         speculative-draft:       [Object optional: #t]
         epistemic-wave-governor: [Object optional: #t]

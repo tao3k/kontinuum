@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head)

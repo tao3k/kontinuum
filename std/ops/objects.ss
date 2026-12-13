@@ -7,6 +7,7 @@
 (import "fusion-syntax.ss"
         "transform-algebra.ss"
         "clock.ss"
+        "completion-gate.ss"
         "hash-ops.ss"
         "tensor-ops.ss"
         "byte-codec-ops.ss"
@@ -16,6 +17,7 @@
   (import: "fusion-syntax.ss")
   (import: "transform-algebra.ss")
   (import: "clock.ss")
+  (import: "completion-gate.ss")
   HashOps.
   TensorOps.
   TensorOpProto.

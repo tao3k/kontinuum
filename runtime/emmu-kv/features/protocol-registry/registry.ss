@@ -44,7 +44,7 @@
 
 (import :std/interface
         (only-in :clan/poo/object .def .o .@ .ref .slot?)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor

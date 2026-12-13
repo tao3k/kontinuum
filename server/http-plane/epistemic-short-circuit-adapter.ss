@@ -25,8 +25,8 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
 
 (export

@@ -37,7 +37,7 @@
       +suffix-automaton
       +ngram-engram
       +latent-micro-propagator
-      +spec-roofline
+      +entropy-tree-governor
       +plas-tree-reshaper
       +utf-bpe-normalizer
       +lossless-gemv-cegar-planner
@@ -100,8 +100,7 @@
       +actor-worker-pool
       +worker-io-lane
       +fiber-continuation-lane
-      +actor-executor
-      +thread-scenarios)
+      +actor-executor)
     (batch-coalescer)
     (decode
       +speculative-draft
@@ -233,7 +232,14 @@
       +serving-session-records
       +scheduler-credit
       +memory-governor
-      +residency-wave-guard)
+      +residency-wave-guard
+      +epistemic-serving-bridge
+      +online-cut-policy
+      +device-wave-drivers
+      +layer-stream-coherency
+      +spec-egress-broker
+      +quant-dispatch
+      +kernel-staging)
     (substrate-bridge)
     (wave-compiler
       +int-matmul
@@ -362,6 +368,7 @@
     (speculative-plane)
     (compute-plane)
     (epistemic-plane)
+    (wire)
     (http-plane)
 
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──

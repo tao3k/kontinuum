@@ -26,16 +26,11 @@
         "../../device-program.ss"
         "../../graph-dispatch-encoder.ss"
         "../../exact-lmhead-pruner.ss"
-        "../../shadow-draft-mtp-driver.ss"
         "types.ss"
         "engine.ss")
 
 (export
-  ;; 1. Campaign 7 `shadow-draft-mtp-driver` -> `SubMsDraftSlotIface` Adapter
-  (struct-out shadow-draft-sub-ms-slot)
-  make-shadow-draft-sub-ms-slot-adapter
-
-  ;; 2. Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver (`REQ-DELC-65`)
+  ;; Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver (`REQ-DELC-65`)
   (struct-out jacobi-metal-driver)
   create-jacobi-device-driver
   jacobi-device-driver-reset!
@@ -56,51 +51,7 @@
   JacobiMetalDriver.)
 
 ;; ============================================================================
-;; 1. Campaign 7 `shadow-draft-mtp-driver` -> `SubMsDraftSlotIface` Adapter
-;; ============================================================================
-
-(defstruct shadow-draft-sub-ms-slot
-  ((sdrv    : shadow-draft-mtp-driver)
-   (last-ms : :flonum))
-  final: #t)
-
-(def (%sds-propose! (self : shadow-draft-sub-ms-slot) (anchor-tok : :fixnum)
-                    (out-toks : :s32vector) (max-j : :fixnum)) => :fixnum
-  (let* ((lim (fxmin max-j (s32vector-length out-toks)))
-         (xs  (if (fx> lim 0)
-                (shadow-draft-driver-propose-spine (shadow-draft-sub-ms-slot-sdrv self) anchor-tok lim)
-                '())))
-    (let lp ((cur xs) (i 0 :- :fixnum)) => :fixnum
-      (if (or (null? cur) (fx>= i lim))
-        i
-        (begin
-          (s32vector-set! out-toks i (:- (car cur) :fixnum))
-          (lp (cdr cur) (fx+ i 1)))))))
-
-(def (%sds-observe! (self : shadow-draft-sub-ms-slot) (committed-toks : :s32vector)
-                    (committed-len : :fixnum)) => :void
-  (when (fx> committed-len 0)
-    (let ((xs (let lp ((i (fx- committed-len 1)) (acc '()))
-                (if (fx< i 0) acc (lp (fx- i 1) (cons (s32vector-ref committed-toks i) acc))))))
-      (shadow-draft-driver-observe-wave!
-        (shadow-draft-sub-ms-slot-sdrv self)
-        xs (shadow-draft-sub-ms-slot-last-ms self) (fxmax 0 (fx- committed-len 1)))))
-  (void))
-
-(def (%sds-reset! (self : shadow-draft-sub-ms-slot)) => :void
-  (shadow-draft-driver-reset! (shadow-draft-sub-ms-slot-sdrv self) '())
-  (void))
-
-(implement SubMsDraftSlotIface shadow-draft-sub-ms-slot
-  (propose-lookahead! %sds-propose!)
-  (observe-commit!    %sds-observe!)
-  (reset-slot!        %sds-reset!))
-
-(def (make-shadow-draft-sub-ms-slot-adapter (sdrv : shadow-draft-mtp-driver))
-  (SubMsDraftSlotIface (make-shadow-draft-sub-ms-slot sdrv 1.0)))
-
-;; ============================================================================
-;; 2. Live GPU `V ∪ J` Disjoint Jacobi Lookahead + Gap `G4` MoE Reuse Driver
+;; 1. Live GPU `V ∪ J` Disjoint Jacobi Lookahead + Gap `G4` MoE Reuse Driver
 ;; ============================================================================
 
 (def (%now-us) => :flonum

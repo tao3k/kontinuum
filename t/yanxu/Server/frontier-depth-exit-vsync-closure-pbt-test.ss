@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/stratum-exit
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
 
 (export frontier-depth-exit-vsync-closure-spec-test
         frontier-depth-exit-vsync-closure-pbt-test)

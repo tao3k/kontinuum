@@ -62,7 +62,7 @@
    enable-small-tile: [Bool]))
 
 (def GraphPipelineDefaultJson
-  (json-proto GraphKernelPipelineContract "./profiles/default.json"))
+  (json-proto GraphKernelPipelineContract "../../profiles/default.json"))
 
 (def +poo-staged-lib-cache+ (make-hash-table))
 (def +poo-staged-amx-cache+ (make-hash-table))
@@ -197,9 +197,9 @@
 ;; Built-in capability-driven delta JSON profiles (zero numeric device names in filenames or code!)
 (register-graph-pipeline-profile! GraphKernelPipelineBase.)
 (register-graph-pipeline-profile!
-  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "./profiles/dense-amx.json")))
+  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "../../profiles/dense-amx.json")))
 (register-graph-pipeline-profile!
-  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "./profiles/recurrent-ssm.json")))
+  (.+ GraphKernelPipelineBase. (json-proto GraphKernelPipelineContract "../../profiles/recurrent-ssm.json")))
 
 (def (resolve-graph-pipeline-profile name-or-path)
   (cond

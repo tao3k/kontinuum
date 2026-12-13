@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
 
 (export
   +DCC-DEFAULT-ESCALATION-MAX-TOKENS+

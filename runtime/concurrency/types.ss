@@ -63,8 +63,9 @@
                worker-io-lane: [Object optional: #t]
                fiber-continuation-lane: [Object optional: #t]
                actor-executor: [Object optional: #t]
-               thread-scenarios: [Object optional: #t]
                event-latch: [Object optional: #t]
-               topic-directory: [Object optional: #t])
+               topic-directory: [Object optional: #t]
+               spec-egress-broker: [Object optional: #t]
+               quant-dispatch: [Object optional: #t])
        identity: 'concurrency/scope
        sealed: #t))

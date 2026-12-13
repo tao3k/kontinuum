@@ -18,7 +18,7 @@
 
 (import :std/sync/atomic
         "./types.ss"
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic

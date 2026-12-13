@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/compute-plane/kernel-staging)
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging)
 
 (export plan-vm-and-cross-backend-ast-test)
 

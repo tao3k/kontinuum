@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
-        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
+        :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy)
 
 (export graceful-drain-quorum-rollback-epistemic-guard-test)
 

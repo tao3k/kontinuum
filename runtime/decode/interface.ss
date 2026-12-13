@@ -16,7 +16,7 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.speculative-decode
-          kontinuum.cap.roofline-governor
+          kontinuum.cap.entropy-governor
           kontinuum.cap.suffix-drafter
           kontinuum.assurance.lossless-0ulp)
   core:
@@ -26,7 +26,7 @@
       (export-impl-slots impl.
         registered-decode-strategies
         resolve-decode-strategy
-        estimate-decode-roofline
+        entropy-governed-wave-width
         run-decode-lossless-parity-check))
   features: '(speculative-draft
               epistemic-wave-governor

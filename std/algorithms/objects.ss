@@ -16,7 +16,7 @@
         "suffix-automaton.ss"
         "ngram-engram.ss"
         "latent-micro-propagator.ss"
-        "spec-roofline.ss"
+        "entropy-tree-governor.ss"
         "plas-tree-reshaper.ss"
         (only-in "utf-bpe-normalizer.ss" UtfBpeNormalizer.)
         (only-in "lossless-gemv-cegar-planner.ss" LosslessGemvCegarPlanner.)
@@ -62,7 +62,7 @@
   SuffixTreeDrafter.
   OpenAddressedEngramPrior.
   LatentMicroPropagatorBase.
-  SpeculativeRooflineSolver.
+  EntropyTreeGovernor.
   PlasTreeReshaper.
   SingleUserConstantBudgetReshaper.
   CloudConfidenceTruncateReshaper.

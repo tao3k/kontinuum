@@ -7,7 +7,7 @@
 ;;;
 ;;; Uses the 3-in-1 unified `json-proto` decoder (`./emmu-kv-policy.json`) +
 ;;; POO prototype method inheritance (`.make-state`, `.stage!`, `.commit!`,
-;;; `.verify-on-actuator!`, `.self-draft-on-actuator!`) so child policies
+;;; `.verify-on-actuator!`) so child policies
 ;;; (`EmmuKvLinearChain.`, `EmmuKvBranchingTree.`, `EmmuKvCausalGovernedTree.`)
 ;;; override ONLY delta slots with ZERO duplicated control-plane logic!
 
@@ -51,7 +51,6 @@
   emmu-kv-stage-tree!
   emmu-kv-commit-greedy-path!
   emmu-kv-verify-tree-on-actuator!
-  emmu-kv-self-draft-on-actuator!
   tier-cow-parent
   tier-fast-elided
   tier-fast-q4
@@ -79,8 +78,7 @@
    force-linear-chain:    [Bool]
    enable-ascent-cert:    [Bool]
    enable-causal-experts: [Bool]
-   default-expert-budget: [Integer]
-   self-draft-topk:       [Integer]))
+   default-expert-budget: [Integer]))
 
 (def EmmuKvPolicyJson
   (json-proto EmmuKvPolicyContract "./emmu-kv-policy.json"))
@@ -118,15 +116,7 @@
        (emmu-kv-verify-tree-on-actuator!
          st toks-s32 parents-s32 use-masks cap-n eff-akb temp seed out-acc-s32 meta4
          fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn step-fn
-         prefer-snap? force-l? rrst-rpl-fn has-ple? inline-snap?)))
-
-  .self-draft-on-actuator!:
-   (lambda (st start-tok draft-n draft-topk eos-tok
-               fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn)
-     (let ((tk (if (and draft-topk (> draft-topk 0)) draft-topk (.@ self self-draft-topk))))
-       (emmu-kv-self-draft-on-actuator!
-         st start-tok draft-n tk eos-tok
-         fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))))
+         prefer-snap? force-l? rrst-rpl-fn has-ple? inline-snap?))))
 
 ;; True incremental child prototypes — override ONLY delta slots, inherit ALL methods!
 (.def (EmmuKvLinearChain. @ [EmmuKvTreeProto.])

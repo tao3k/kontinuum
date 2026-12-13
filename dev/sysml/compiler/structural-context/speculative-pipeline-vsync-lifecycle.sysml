@@ -53,7 +53,7 @@ package KontinuumSpeculativePipelineVsyncLifecycle {
   }
 
   part def SpecEgressBrokerModule {
-    attribute sourcePath : String = "server/speculative-plane/spec-egress-broker.ss";
+    attribute sourcePath : String = "runtime/residency/features/spec-egress-broker/broker.ss";
     attribute hasStopAndDrainBarrier : Boolean = true;
     attribute hasTailDiscardCleanup : Boolean = true;
   }

@@ -24,7 +24,6 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/smooth-roofline
-        :tao3k/kontinuum/runtime/decode/continuation-batch
         "types.ss")
 
 (export
@@ -129,10 +128,9 @@
                   ep))))
           :fixnum))))
 
-;; Materialize immutable POO policy flag once at module load time so concurrent
-;; actors calling `vsync-pre-wave-admit!` never race lazy POO slot init.
+;; Materialize immutable No-Allocate SLC bypass flag from `smooth-roofline`.
 (def %vsync-no-allocate-slc?
-  (and (.@ VsyncParetoMicroQuantumScheduler. no-allocate-slc?) #t))
+  (l3-dispatch-no-allocate? 1))
 
 ;; Invoked BEFORE submitting an accelerator wave.
 ;; Enforces `[800, 1500] us` Pareto micro-quantum clamping, `FrameQuantumBank`

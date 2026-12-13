@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/http-plane/metrics-routes
+        :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/compiler/ascent-scheduler/admission)

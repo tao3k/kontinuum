@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
-        :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/coherency
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge)

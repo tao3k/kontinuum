@@ -8,10 +8,6 @@
 (def module-runtime-plane 'actor-plane)
 (def library-roots
   '("batch-prep"
-    "quant-dispatch"
     "spec-verify"
-    "kernel-staging"
-    "device-stratum-actuator"
     "device-span-wave-actuator"
-    "device-mcone-wave-driver"
     "device-graph-span-bridge"))

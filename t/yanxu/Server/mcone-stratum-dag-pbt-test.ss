@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
-        :tao3k/kontinuum/server/compute-plane/device-stratum-actuator
+        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics)
         :tao3k/kontinuum/runtime/decode/device-program

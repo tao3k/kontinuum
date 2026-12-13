@@ -38,8 +38,8 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "device-span-wave-actuator.ss"
-        "device-mcone-wave-driver.ss"
-        "device-stratum-actuator.ss")
+        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
+        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator)
 
 (export
   (struct-out device-graph-span-handle)
@@ -626,20 +626,16 @@
               (if (not (%dg-live-locked? dh)) '() (model-session-encode-text dh.sess s)))
             :list)))))
 
-;; Surface native MTP head or opt-in zero-extra-RAM Reduced-K MoE self-drafting.
-(def (device-graph-span-neural-draft-fn (h : device-graph-span-handle) (self-draft-topk : :fixnum := 0))
+;; Surface native MTP head (reduced-K self-drafting purged per 54.02 Theorem 16).
+(def (device-graph-span-neural-draft-fn (h : device-graph-span-handle) (_unused-topk : :fixnum := 0))
   (using (dh h :- device-graph-span-handle)
     (if (not dh.backend)
       #f
       (let* ((bk   (:- dh.backend decode-backend))
-             (mtpf (decode-backend-mtp-draft-fn bk))
-             (sdf  (decode-backend-self-draft-fn bk))
-             (eos0 (if (pair? dh.eos-ids) (:- (car dh.eos-ids) :fixnum) -1)))
-        (cond
-          ((procedure? mtpf) (lambda (cur max-n) (mtpf cur max-n)))
-          ((and (fx> self-draft-topk 0) (procedure? sdf))
-           (lambda (cur max-n) (sdf cur (fxmin 6 max-n) self-draft-topk eos0)))
-          (else #f))))))
+             (mtpf (decode-backend-mtp-draft-fn bk)))
+        (if (procedure? mtpf)
+          (lambda (cur max-n) (mtpf cur max-n))
+          #f)))))
 
 ;; ============================================================================
 ;; 2. Portable Actuator Interfaces & Stratum DAG Bridge

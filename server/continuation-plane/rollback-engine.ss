@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
+        :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 

@@ -15,7 +15,7 @@
 ;;;      `server/scheduler-plane/scheduler-ingress-admit.ss`),
 ;;;   - Native `spawn-actor` eager-`ActorState` egress broker & zero-thread
 ;;;     static `DirectReplyPeer` speculative tree gather
-;;;     (`server/speculative-plane/spec-egress-broker.ss` +
+;;;     (`runtime/residency/features/spec-egress-broker/broker.ss` +
 ;;;      `server/speculative-plane/spec-tree-actors.ss`).
 
 (import :gerbil/runtime/thread
@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-egress-broker
+        :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)
 
 (export actor-serving-plane-protocol-spec-test

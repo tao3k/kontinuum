@@ -107,7 +107,7 @@
                (static-sys
                  "Kontinuum Hybrid Gated DeltaNet 4-in-1 Stress Matrix: block-aligned SSM snapshots, zero-copy COW, and Byte-DFA JSON.")
                (pinned-repo
-                 "PINNED_REPO_CARTRIDGE: csrc/core/arena.c, csrc/core/dfa.c, csrc/core/hybrid_ssm.c, server/http-plane/agent-context-shield.ss.")
+                 "PINNED_REPO_CARTRIDGE: csrc/core/arena.c, csrc/core/dfa.c, csrc/core/hybrid_ssm.c, server/wire/agent-context-shield.ss.")
                (mk-body
                  (lambda (idx disable-share? spec-w)
                    (let ((id-s (number->string idx)))

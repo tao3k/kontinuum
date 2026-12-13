@@ -16,7 +16,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/compute-plane/kernel-staging)
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging)
 
 (export main)
 

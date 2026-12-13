@@ -19,7 +19,8 @@
         :std/sync/completion
         :gerbil/runtime/thread
         :gerbil/runtime/util
-        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/telemetry/collector
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
 
@@ -427,45 +428,5 @@
               (lp (fx+ i 1) best-i best-d))))))))
 
 ;; ============================================================================
-;; 5. Canonical Cancellable CLH FIFO Completion Gate (Zero Mutexes, Escape-Safe)
+;; 5. Canonical Cancellable CLH FIFO Completion Gate (owned by `std/ops/completion-gate`)
 ;; ============================================================================
-
-(def (make-completion-fifo-gate (tag : :symbol := 'fifo-gate)) => AtomicBox
-  (void tag)
-  (make-atomic-box #f))
-
-(def (call-with-completion-fifo-gate gate (thunk : :procedure))
-  (unless (atomic-box? gate)
-    (error "call-with-completion-fifo-gate: expected AtomicBox gate" gate))
-  (let* ((tail-box (:- gate AtomicBox))
-         (my-done (make-completion 'fifo-gate))
-         (entered? #f)
-         (released? #f)
-         (release-now!
-          (lambda ()
-            (unless released?
-              (set! released? #t)
-              (unless (eq? (atomic-box-compare-and-swap! tail-box my-done #f (memory-order acquire-release)) my-done)
-                (completion-try-post! my-done #t)))))
-         (prev (atomic-box-swap! tail-box my-done (memory-order acquire-release))))
-    (dynamic-wind
-      void
-      (lambda ()
-        (when (Completion? prev)
-          (completion-wait! (:- prev Completion)))
-        (set! entered? #t)
-        (thunk))
-      (lambda ()
-        (cond
-         (released? (void))
-         (entered? (release-now!))
-         ((Completion? prev)
-          (spawn-actor
-            (lambda ()
-              (with-catch void (lambda () (completion-wait! (:- prev Completion))))
-              (release-now!))
-            '() 'fifo-gate-cancel-handoff #f))
-         (else (release-now!)))))))
-
-(defrule (with-completion-fifo-gate gate body ...)
-  (call-with-completion-fifo-gate gate (lambda () body ...)))

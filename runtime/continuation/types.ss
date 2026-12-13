@@ -209,6 +209,7 @@
                effect-handlers: [Object optional: #t]
                dual-slot-pipeline: [Object optional: #t]
                dag-effects: [Object optional: #t]
-               certified-orchestrator: [Object optional: #t])
+               certified-orchestrator: [Object optional: #t]
+               layer-stream-coherency: [Object optional: #t])
        identity: 'continuation/scope
        sealed: #t))

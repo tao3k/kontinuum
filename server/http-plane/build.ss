@@ -30,19 +30,15 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      `("http-json"
-        "route-contract"
-        "features/route-dispatch/types"
+      `("features/route-dispatch/types"
         "features/route-dispatch/objects"
         "features/route-dispatch/interface"
         "serve-boot-config"
-        "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
         "http-five-tier-router"
         "tile-crucible-openapi"
         "tile-crucible-serving"
         "metrics-routes"
-        "agent-context-shield"
         "emmu-resumable-silicon-serving"
         "emmu-streaming-silicon-serving"
         "emmu-durable-checkpoint-serving"

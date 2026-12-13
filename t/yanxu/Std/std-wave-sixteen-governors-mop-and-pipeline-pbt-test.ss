@@ -42,8 +42,8 @@
         :tao3k/kontinuum/std/algorithms/features/coherent-serving-lease-governor/objects
         :tao3k/kontinuum/std/algorithms/features/decision-head-uma-lease-governor/types
         :tao3k/kontinuum/std/algorithms/features/decision-head-uma-lease-governor/objects
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline)
 
 (export wave-sixteen-governor-convergence-pbt-test
         wave-sixteen-live-pipeline-and-mop-test)

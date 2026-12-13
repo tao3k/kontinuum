@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/http-plane/agent-context-shield
+        :tao3k/kontinuum/server/wire/agent-context-shield
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
@@ -46,10 +46,10 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
-        :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
+        :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/compute-plane/kernel-staging
+        :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
@@ -63,7 +63,7 @@
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

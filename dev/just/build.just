@@ -19,12 +19,12 @@ generate-metal-shaders:
     need=""; \
     check_grp() { local g="$1" s="$gen/.group-$1.stamp"; shift; \
       if [ ! -f "$s" ] || [ -n "$(find $common "$@" -newer "$s" 2>/dev/null | head -n 1)" ]; then need="${need}${g}"$'\n'; fi; }; \
-    check_grp ptq1 $root/kernel/tile-pipeline/{shader-bundles-unary-quant,unary-quant-*,looped-depth-ast,ssm-ast*,hybrid-ssm-*,ternary-quant-tile-ast,msl-staging,msl-staging-fwht,qwen-hybrid-ops-ast}.ss; \
-    check_grp core $root/kernel/tile-pipeline/{shader-bundles-core,stratum-tile,tile-algebra,gemm-core-ast,half-gemm-ast,decode-fast-ast,decode-stage-*,ternary-quant-core-*,spec-tree-ast,option-interact-ast,openjev-head-ast}.ss; \
-    check_grp attn $root/kernel/tile-pipeline/{shader-bundles-attn,attn-core-ast,flash-gqa-*,lineage-gqa-*}.ss; \
-    check_grp quant $root/kernel/tile-pipeline/{shader-bundles-quant,dequant-traits-ast,quant-ext-ast,fused-ext-ast,fused-decode-stage-ast}.ss; \
-    check_grp mla $root/kernel/tile-pipeline/{shader-bundles-mla,mla-*,moe-*,qwen-moe-*,stratum-tile,tile-algebra}.ss; \
-    check_grp vpt $root/kernel/tile-pipeline/features/vpt-shaders/shader-bundles-vpt.ss $root/kernel/tile-pipeline/vpt-shaders/*.ss; \
+    check_grp ptq1 $root/kernel/tile-pipeline/features/{shader-bundles,unary-quant-ast,decode-ssm-ast,attention-moe-ast,msl-staging}/*.ss; \
+    check_grp core $root/kernel/tile-pipeline/features/{shader-bundles,decode-ssm-ast,msl-staging}/*.ss; \
+    check_grp attn $root/kernel/tile-pipeline/features/{shader-bundles,attention-moe-ast}/*.ss; \
+    check_grp quant $root/kernel/tile-pipeline/features/{shader-bundles,unary-quant-ast,decode-ssm-ast}/*.ss; \
+    check_grp mla $root/kernel/tile-pipeline/features/{shader-bundles,attention-moe-ast,decode-ssm-ast,msl-staging}/*.ss; \
+    check_grp vpt $root/kernel/tile-pipeline/features/vpt-shaders/*.ss; \
     need=$(printf '%s' "$need" | sed '/^$/d'); [ -n "$need" ] || exit 0; \
     printf '%s\n' $need | xargs -P 6 -n 1 bash -c '{{ run_env }} gerbil env gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen"'" && touch "'"$gen"'/.group-$1.stamp"' _
 

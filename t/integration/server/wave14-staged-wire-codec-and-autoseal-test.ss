@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
 
 (export wave14-staged-wire-codec-and-autoseal-test)
 

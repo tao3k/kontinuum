@@ -7,10 +7,6 @@
   defbuild-script:
   (.o spec:
       '(
-        "epistemic-bridge-state"
-        "epistemic-bridge-telemetry"
-        "epistemic-bridge"
-        "epistemic-pipeline"
         "substrate-wave-actuator"
         "scheduler-admission"
         "scheduler-ingress-admit"
@@ -19,7 +15,6 @@
         "causal-dispatch"
         "prefill-coalescer"
         "mode-selector"
-        "online-cut-policy"
         "online-profile-tuner"
         "runtime-profile"
         "hw-calibration"

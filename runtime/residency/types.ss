@@ -35,6 +35,13 @@
         serving-session-records: [Object optional: #t]
         scheduler-credit: [Object optional: #t]
         memory-governor: [Object optional: #t]
-        residency-wave-guard: [Object optional: #t])
+        residency-wave-guard: [Object optional: #t]
+        epistemic-serving-bridge: [Object optional: #t]
+        online-cut-policy: [Object optional: #t]
+        device-wave-drivers: [Object optional: #t]
+        layer-stream-coherency: [Object optional: #t]
+        spec-egress-broker: [Object optional: #t]
+        quant-dispatch: [Object optional: #t]
+        kernel-staging: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

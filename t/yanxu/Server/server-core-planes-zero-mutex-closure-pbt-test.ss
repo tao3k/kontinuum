@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/coherency
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records

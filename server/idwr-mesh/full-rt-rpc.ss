@@ -258,9 +258,7 @@
                                                    (apply model-session-mtp-advance! rt na lslot rest))
                                                  use-span?
                                                  #f
-                                                 (and (not use-span?)
-                                                      (.@ strat enable-self-draft?)
-                                                      (model-session-ranked-shortlist-core rt)))))
+                                                 #f)))
                                         (set! (full-rt-worker-ctx-backend st) b)
                                         b)))
                            (out-u8   (make-u8vector 256 0))

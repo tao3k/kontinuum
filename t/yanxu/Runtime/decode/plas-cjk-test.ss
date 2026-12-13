@@ -8,7 +8,7 @@
 (import :std/test
         (only-in :std/encoding/utf8 utf8-encode)
         (only-in :clan/poo/object .o .@ .+ .call)
-        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/runtime/decode/types
@@ -184,18 +184,17 @@
       (let-values (((bad-act _dc _dd _os) (make-mock-actuator CpuSimdProfile. 0 1)))
         (check (expect-raises (lambda () (make-continuation-forward-fn bad-act))) => #t)))
 
-    (test-case "6. Multi-platform profile roofline (overlap vs serial + DMA)"
-      (let ((e-uma-ov  (estimate-platform-roofline UnifiedAmxProfile. +hw-spec-gemma4-26b+ 8 0.8 2.0 0 #t))
-            (e-uma-ser (estimate-platform-roofline UnifiedAmxProfile. +hw-spec-gemma4-26b+ 8 0.8 2.0 0 #f))
-            (e-cuda-ov (estimate-platform-roofline DiscreteTensorProfile. +hw-spec-qwen4-35b+ 8 0.8 1.5 0 #t))
-            (e-asc-ov  (estimate-platform-roofline DiscreteCubeProfile. +hw-spec-qwen4-35b+ 8 0.8 1.5 0 #t)))
-        (check (> (roofline-estimate-effective-tps e-uma-ov)
-                  (roofline-estimate-effective-tps e-uma-ser)) => #t)
-        (check (> (roofline-estimate-effective-tps e-cuda-ov)
-                  (roofline-estimate-effective-tps e-asc-ov)) => #t)
-        (let-values (((bg best) (select-platform-optimal-gamma DiscreteTensorProfile. +hw-spec-qwen4-35b+ 0.78 0.4 16)))
-          (check (>= bg 1) => #t)
-          (check (> (roofline-estimate-effective-tps best) 0.0) => #t))))
+    (test-case "6. Shannon Predictive Entropy Governor (54.02) BPAT & Maxwell's Demon gating"
+      (let* ((gov   (create-entropy-tree-governor 2380000000.0 #t #f))
+             (p-lo  (f32vector 1.0 0.94 0.88 0.82 0.76 0.70 0.65 0.60))
+             (p-hi  (f32vector 1.0 0.10 0.03 0.01))
+             (d-lo  (entropy-governor-select-width gov 0.5 p-lo 8 16 (lambda (_b) 0.04)))
+             (d-hi  (entropy-governor-select-width gov 4.5 p-hi 4 16 (lambda (_b) 0.04))))
+        (check (> (entropy-width-decision-chosen-width d-lo) 1) => #t)
+        (check (= (entropy-width-decision-chosen-width d-hi) 1) => #t)
+        (check (< (entropy-width-decision-bpat-ratio d-lo) 1.0) => #t)
+        (check (entropy-observer-admissible? 0.04 3.2 1.4) => #t)
+        (check (entropy-observer-admissible? 0.75 2.0 1.5) => #f)))
 
     (test-case "7. Golden Suite 1: Cold CJK Q&A dual-hypothesis BPE + zero-alloc Engram"
       (let* ((v (vector (utf8-encode "并")     ; 0

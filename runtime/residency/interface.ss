@@ -48,4 +48,11 @@
               serving-session-records
               scheduler-credit
               memory-governor
-              residency-wave-guard))
+              residency-wave-guard
+              epistemic-serving-bridge
+              online-cut-policy
+              device-wave-drivers
+              layer-stream-coherency
+              spec-egress-broker
+              quant-dispatch
+              kernel-staging))

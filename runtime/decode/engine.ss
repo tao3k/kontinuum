@@ -16,7 +16,6 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/std/algorithms/spec-roofline ; [LEGACY — superseded by entropy-tree-governor (54.02)]
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
@@ -28,8 +27,7 @@
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "device-wave-actuator.ss"
         "causal-spec.ss"
-        "continuation-batch.ss"
-        "shadow-draft-mtp-driver.ss")
+        "continuation-batch.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -38,14 +36,12 @@
   EntropyCascadedDecode.
   LosslessSpecDecode.
   MtpHybridDecode.
-  SelfDraftDecode.      ; [LEGACY — refuted by 54.02 Maxwell's Demon Guardrail 2]
   TreeSpecDecode.
-  TurboGradedKDecode.   ; [LEGACY — refuted by 54.02 Target Sanctity Guardrail 1]
   register-decode-strategy!
   register-decode-json-file!
   registered-decode-strategies
   resolve-decode-strategy
-  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & legacy clamp/horizon helpers
+  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & clamp/horizon helpers
   entropy-governed-wave-width
   clamp-gamma
   next-governor-gamma
@@ -62,8 +58,6 @@
   decode-engine-strategy
   decode-engine-attach-l2-propagator!
   decode-engine-l2-propagator
-  decode-engine-attach-shadow-driver!
-  decode-engine-shadow-driver
   decode-engine-reset!
   decode-engine-run!)
 
@@ -73,7 +67,7 @@
 
 (.def DecodeBase.
   name:               "decode-base"
-  mode:               "spec-linear"
+  mode:               "spec-tree"
   lossless?:          #t
   max-batch:          32
   max-gamma:          15
@@ -82,35 +76,25 @@
   suffix-min-n:       2
   suffix-max-n:       8
   enable-mtp?:        #f
-  enable-self-draft?: #f
-  self-draft-topk:    2
   enable-tree?:       #f
   tree-branch:        2
-  graded-topk:        0
   expert-budget:      0
   use-ascent-causal?: #t
   use-scheme-amx?:    #t
-  verify-bw-gbps:     165.0
   persistent-rpc?:    #t
-  description:        "Base prototype for Kontinuum model-blind decode strategies")
+  description:        "Base prototype for Kontinuum model-blind lossless Shannon-entropy-governed decode strategies")
 
 (def B1BaselineJson      (json-proto DecodeStrategyContract "./strategies/b1-baseline.json"))
 (def EntropyCascadedJson (json-proto DecodeStrategyContract "./strategies/entropy-cascaded.json"))
 (def LosslessSpecJson    (json-proto DecodeStrategyContract "./strategies/lossless-spec.json"))
 (def MtpHybridJson       (json-proto DecodeStrategyContract "./strategies/mtp-hybrid.json"))
-(def SelfDraftJson       (json-proto DecodeStrategyContract "./strategies/self-draft.json"))
 (def TreeSpecJson        (json-proto DecodeStrategyContract "./strategies/tree-spec.json"))
-(def TurboGradedKJson    (json-proto DecodeStrategyContract "./strategies/turbo-graded-k.json"))
 
 (.def (B1BaselineDecode.      @ [B1BaselineJson      DecodeBase.]))
 (.def (EntropyCascadedDecode. @ [EntropyCascadedJson DecodeBase.]))
 (.def (LosslessSpecDecode.    @ [LosslessSpecJson    DecodeBase.]))
 (.def (MtpHybridDecode.       @ [MtpHybridJson       DecodeBase.]))
-;; [LEGACY — Refuted by Shannon Predictive Entropy Law 54.02 Guardrail 2 / Theorem 16]
-(.def (SelfDraftDecode.       @ [SelfDraftJson       DecodeBase.]))
 (.def (TreeSpecDecode.        @ [TreeSpecJson        DecodeBase.]))
-;; [LEGACY — Refuted by Shannon Predictive Entropy Law 54.02 Guardrail 1 (Target Sanctity)]
-(.def (TurboGradedKDecode.    @ [TurboGradedKJson    DecodeBase.]))
 
 (def +decode-strategy-registry+ (make-cow-registry))
 
@@ -146,9 +130,7 @@
                 EntropyCascadedDecode.
                 LosslessSpecDecode.
                 MtpHybridDecode.
-                SelfDraftDecode.
-                TreeSpecDecode.
-                TurboGradedKDecode.))
+                TreeSpecDecode.))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Core First Law (54.02) Shannon Predictive Entropy Wave Width Governor
@@ -328,19 +310,7 @@
        (emmu-kv-tree-set-causal-experts! emmu-st mask-u64-8 active? budget)
        0)
      mtp-draft-fn
-     (lambda (cur-tok max-n topk eos-id)
-       ;; Draft-only 8K shortlist guarded by dynamic-wind: target verify ALWAYS sees full V (0-ULP)!
-       (if draft-sl-toggle-fn
-         (dynamic-wind
-           (lambda () (draft-sl-toggle-fn #t (list cur-tok)))
-           (lambda ()
-             (.call kvp .self-draft-on-actuator!
-               emmu-st cur-tok max-n topk eos-id
-               fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn))
-           (lambda () (draft-sl-toggle-fn #f)))
-         (.call kvp .self-draft-on-actuator!
-           emmu-st cur-tok max-n topk eos-id
-           fwd-fn spos-fn pos-fn mseq-fn hrec-fn rsnp-fn rrst-fn)))
+     #f
      pos-fn
      mseq-fn
      eos-ids)))
@@ -398,17 +368,6 @@
 (def decode-engine-strategy %decode-engine-strategy)
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
 
-(def +engine-shadow-driver-table+ (make-hash-table-eq weak-keys: #t))
-
-(def (decode-engine-attach-shadow-driver! (eng : %decode-engine) drv)
-  (if drv
-    (hash-put! +engine-shadow-driver-table+ eng drv)
-    (hash-remove! +engine-shadow-driver-table+ eng))
-  eng)
-
-(def (decode-engine-shadow-driver (eng : %decode-engine))
-  (hash-get +engine-shadow-driver-table+ eng))
-
 (def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop)
   (set! (%decode-engine-l2-prop eng) prop)
   eng)
@@ -443,8 +402,6 @@
       (suffix-drafter-ingest-list! sd prompt-toks))
     (when l2p
       (latent-propagator-reset! l2p prompt-toks))
-    (let ((sdrv (decode-engine-shadow-driver eng)))
-      (when sdrv (shadow-draft-driver-reset! sdrv prompt-toks)))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
     (set! (%decode-engine-suffix-miss-streak eng) 0)
@@ -510,35 +467,21 @@
                         '())))
             (if (pair? t2a)
               (values t2a #f)
-              ;; Tier-2B: Reduced-K self-draft if enabled
-              (let* ((sd-fn (decode-backend-self-draft-fn bk))
-                     (t2b (if (and (.@ strat enable-self-draft?) sd-fn)
-                            (sd-fn cur-tok (min cap-gamma 8) (.@ strat self-draft-topk) eos0)
+              ;; Tier-2B: Zero-GPU-cost Hot Suffix Salvage (strict 0-ULP re-verified!)
+              (let* ((hs (%decode-engine-hot-suffix eng))
+                     (sal (if (and (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0"))
+                                   (pair? (hot-suffix-record-tokens hs)))
+                            (salvage-graft-plan-tokens
+                              (plan-hot-suffix-graft hs pos mseq (min cap-gamma 4)
+                                                     (.@ strat lossless?) #f))
                             '())))
-                (if (pair? t2b)
-                  (values t2b #f)
-                  ;; Tier-2C: Zero-GPU-cost Hot Suffix Salvage (strict 0-ULP re-verified!)
-                  (let* ((hs (%decode-engine-hot-suffix eng))
-                         (sal (if (and (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0"))
-                                       (pair? (hot-suffix-record-tokens hs)))
-                                (salvage-graft-plan-tokens
-                                  (plan-hot-suffix-graft hs pos mseq (min cap-gamma 4)
-                                                         (.@ strat lossless?) #f))
-                                '())))
-                    (if (pair? sal)
-                      (values sal #f)
-                      ;; Wait-free double-buffered shadow draft head + L2 micro-propagator
-                      (let* ((sdrv (decode-engine-shadow-driver eng))
-                             (sh-xs (if sdrv
-                                      (shadow-draft-driver-propose-spine sdrv cur-tok (min cap-gamma 4))
-                                      '())))
-                        (if (pair? sh-xs)
-                          (values sh-xs #f)
-                          (let ((l2p (%decode-engine-l2-prop eng)))
-                            (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
-                                      (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
-                                      '())
-                                    #f)))))))))))))))
+                (if (pair? sal)
+                  (values sal #f)
+                  (let ((l2p (%decode-engine-l2-prop eng)))
+                    (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
+                              (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
+                              '())
+                            #f)))))))))))
 
 ;; Graft a linear token chain onto root `0` inside `(toks-in, pars-in)` deduplicating shared prefix.
 (def (%graft-tree-branch! toks-in pars-in cur-n cap xs)
@@ -587,8 +530,7 @@
          (max-b     (.@ strat max-batch))
          (use-tree? (and (.@ strat enable-tree?) vtree-fn #t))
          (ascent?   (.@ strat use-ascent-causal?))
-         (akb-pack  (+ (if (.@ strat lossless?) 0 (.@ strat graded-topk))
-                       (* (if (.@ strat lossless?) 0 (.@ strat expert-budget)) 256)))
+         (akb-pack  (* (if (.@ strat lossless?) 0 (.@ strat expert-budget)) 256))
          (causal-fn (decode-backend-set-causal-experts-fn bk))
          (toks-in   (%decode-engine-toks-in eng))
          (pars-in   (%decode-engine-toks-in eng))
@@ -657,29 +599,19 @@
                  ;; as parallel root branches inside ONE single EMMU-KV verify wave (including
                  ;; non-PLE GDN via Zero-Blit Tree-WY GDN up to 8 nodes!).
                  (graft-cap (if (and rec? (not lin-only?)) (min (+ 1 cap-g) 8) (+ 1 cap-g)))
-                 (sdrv      (decode-engine-shadow-driver eng))
                  (tree-n
-                   (if (and sdrv (not lin-only?) use-tree? (> cap-g 0) (= tree-n0 1))
-                     (let* ((mtp-xs (if (and (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                                      ((decode-backend-mtp-draft-fn bk) cur (min 8 cap-g))
-                                      '()))
-                            (sec    (if (pair? sal-xs) (list sal-xs) '())))
-                       (let-values (((tn _u)
-                                     (shadow-draft-driver-shape-tree!
-                                       sdrv cur mtp-xs sec graft-cap toks-in pars-in)))
-                         tn))
-                     (let ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
-                                             (or (> tree-n0 1) (pair? sal-xs))
-                                             (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                                      (let* ((rem-room (- graft-cap tree-n0))
-                                             (mtp-xs   (if (> rem-room 0)
-                                                         ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
-                                                         '())))
-                                        (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
-                                      tree-n0)))
-                       (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
-                         (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
-                         tree-n1))))
+                   (let ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
+                                           (or (> tree-n0 1) (pair? sal-xs))
+                                           (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                                    (let* ((rem-room (- graft-cap tree-n0))
+                                           (mtp-xs   (if (> rem-room 0)
+                                                       ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
+                                                       '())))
+                                      (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
+                                    tree-n0)))
+                     (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
+                       (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
+                       tree-n1)))
                  (from-suffix? (> tree-n0 1)))
             (let-values (((draft lin-suf?) (if (> tree-n 1)
                                              (values '() from-suffix?)
@@ -706,10 +638,7 @@
                       (when on-wave-end-fn (on-wave-end-fn))
                       (suffix-drafter-ingest! sd nxt)
                       (let ((l2p (%decode-engine-l2-prop eng)))
-                        (when l2p (latent-propagator-observe-verified! l2p nxt #f 0)))
-                      (when sdrv
-                        (shadow-draft-driver-observe-wave!
-                          sdrv (list nxt) (max 0.001 (- (%now-ms) wt0)) 0)))
+                        (when l2p (latent-propagator-observe-verified! l2p nxt #f 0))))
                     (if stop?
                       (let* ((dt (max 0.001 (- (%now-ms) t0)))
                              (w1 (+ waves 1))
@@ -789,12 +718,6 @@
                                 (da1 (+ d-acc (- n-acc 1)))
                                 (fa1 (if (= n-acc B) (+ full-acc 1) full-acc))
                                 (rb1 (if (< n-acc B) (+ rollbacks 1) rollbacks)))
-                            (when sdrv
-                              (let ((acc-xs (let cp ((k 0) (a '()))
-                                              (if (>= k n-acc) (reverse a)
-                                                (cp (+ k 1) (cons (s32vector-ref toks-out k) a))))))
-                                (shadow-draft-driver-observe-wave!
-                                  sdrv acc-xs (max 0.001 (- (%now-ms) wt0)) (max 0 (- n-acc 1)))))
                             (when on-wave-end-fn (on-wave-end-fn))
                             (if hit-eos?
                               (let* ((dt (max 0.001 (- (%now-ms) t0)))

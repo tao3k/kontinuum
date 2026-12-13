@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
-        "spec-egress-broker.ss")
+        :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker)
 
 (export spec-disk-prefix-admissible?
         spec-disk-overhydrate-rejects

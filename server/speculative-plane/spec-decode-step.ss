@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
-        "spec-egress-broker.ss")
+        :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker)
 
 (export spec-estimate-verify-slice-us
         spec-vsync-clamped-dimensions

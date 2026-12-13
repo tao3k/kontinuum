@@ -6,4 +6,4 @@
 
 (def module-name 'continuation-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("continuation-vm" "layer-stream-coherency" "rollback-engine"))
+(def library-roots '("continuation-vm" "rollback-engine"))
