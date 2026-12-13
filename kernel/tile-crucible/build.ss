@@ -23,4 +23,5 @@
         "presets"
         "hardware-calibration"
         "catalog-persistence"
-        "egraph-cps-mimo-crucible")))
+        "egraph-cps-mimo-crucible"
+        "four-dim-silicon-crucible")))

@@ -18,6 +18,7 @@
          'kernels
          'msl-staging
          'msl-staging-core
+         'four-dim-megakernel-ast
          'msl-staging-fwht
          'shader-bundle-core
          'tile-algebra))))

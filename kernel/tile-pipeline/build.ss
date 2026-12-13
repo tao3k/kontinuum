@@ -28,6 +28,7 @@
         "features/graph-ast/oopp-pyramid-conv-tiles"
         "features/graph-ast/quant-dequant"
         "features/msl-staging/msl-staging-core"
+        "features/msl-staging/four-dim-megakernel-ast"
         "features/tile-op-lattice/paired-k-dequant-helpers"
         "features/tile-op-lattice/spec-quant-formats"
         "features/tile-op-lattice/tile-op-ports-and-prologue"
