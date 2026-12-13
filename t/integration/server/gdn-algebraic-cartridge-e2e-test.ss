@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane)
+        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank)
 
 (export gdn-algebraic-cartridge-e2e-test)
 

@@ -32,6 +32,7 @@
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
         :tao3k/kontinuum/server/delta-strata/proof-audit
         :tao3k/kontinuum/server/delta-strata/incremental-witness
+        :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/http-agent-routes

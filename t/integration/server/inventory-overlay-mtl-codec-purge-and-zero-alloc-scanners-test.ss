@@ -31,9 +31,9 @@
                  emmu-distributed-control-routes-manifest
                  emmu-distributed-control-primary-route?
                  emmu-distributed-control-path-group)
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
-        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving

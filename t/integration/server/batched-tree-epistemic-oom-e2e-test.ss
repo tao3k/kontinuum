@@ -31,7 +31,8 @@
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/server/delta-strata/incremental-witness)
+        :tao3k/kontinuum/server/delta-strata/incremental-witness
+        :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness)
 
 (export batched-tree-epistemic-oom-e2e-test)
 

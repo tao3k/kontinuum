@@ -11,8 +11,8 @@
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane
-        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
+        :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave

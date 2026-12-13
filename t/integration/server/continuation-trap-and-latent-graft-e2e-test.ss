@@ -41,7 +41,8 @@
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/trap-syscall)
+        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/runtime/residency/features/trap-syscall/table)
 
 (export continuation-trap-and-latent-graft-e2e-test)
 

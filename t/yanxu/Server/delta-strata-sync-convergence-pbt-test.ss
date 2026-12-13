@@ -24,9 +24,9 @@
         :tao3k/kontinuum/server/delta-strata/objects
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
-        :tao3k/kontinuum/server/delta-strata/incremental-witness
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane
-        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
+        :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/wire/http-framing)
 
 (def (%make-mock-head-bank (max-slots : :fixnum))

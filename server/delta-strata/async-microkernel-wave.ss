@@ -39,8 +39,8 @@
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane
-        :tao3k/kontinuum/server/delta-strata/trap-syscall
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
+        :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-wave-frame)

@@ -64,4 +64,7 @@
               ascent-policy-cone
               subspace-wavefront
               policy-proof-audit
-              policy-timeline))
+              policy-timeline
+              incremental-witness
+              cartridge-plane
+              trap-syscall))

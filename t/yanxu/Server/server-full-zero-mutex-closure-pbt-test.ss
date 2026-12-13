@@ -28,8 +28,8 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/delta-strata/incremental-witness
-        :tao3k/kontinuum/server/delta-strata/cartridge-plane)
+        :tao3k/kontinuum/runtime/residency/features/incremental-witness/witness
+        :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank)
 
 (export server-full-zero-mutex-core-spec-test
         server-full-zero-mutex-closure-pbt-test)

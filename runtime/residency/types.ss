@@ -51,6 +51,9 @@
         ascent-policy-cone: [Object optional: #t]
         subspace-wavefront: [Object optional: #t]
         policy-proof-audit: [Object optional: #t]
-        policy-timeline: [Object optional: #t])
+        policy-timeline: [Object optional: #t]
+        incremental-witness: [Object optional: #t]
+        cartridge-plane: [Object optional: #t]
+        trap-syscall: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))
