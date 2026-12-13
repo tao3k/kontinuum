@@ -225,6 +225,7 @@
   .unregister!:        unregister-capability-slice!
   .active:             active-capability-slice
   .resolve:            resolve-capability-slice
+  .snapshot:           (lambda () (atomic-box-ref %capability-registry-box (memory-order acquire)))
   .with-slice:         with-capability-slice
   .invoke:             invoke-capability-slice
   .predicate?:         predicate-capability-slice?)

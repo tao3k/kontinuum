@@ -2,18 +2,31 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Declarative POO Contract & Base Prototype for JSON-Extensible Model Profiles
-;;; (`profiles/inference/model-graph-contract.ss`).
+;;; Declarative POO CLOS-MOP Contract & Base Prototype for JSON-Extensible
+;;; Model Profiles (`profiles/inference/model-graph-contract.ss`).
 ;;;
-;;; Every model family (`models/qwen/`, `models/gemma/`, or any user-supplied
-;;; JSON profile) composes over `ModelGraphBase.` via `json-proto` + POO
-;;; inheritance:
-;;;   (def Qwen4Json (json-proto ModelGraphContract "./qwen4.json"))
+;;; Every model family (`profiles/inference/model-graph-families.ss`, or any
+;;; user-supplied JSON profile) composes over `ModelGraphBase.` via `json-proto`
+;;; + POO inheritance, automatically inheriting `ContractProtocolMixin.` and
+;;; participating in CLOS-MOP `contract-and` (`engine-contract-admissible?`)
+;;; and `policy-append` (`engine-capabilities`, `engine-diagnostics`) on
+;;; `+std-contract-protocol+`:
+;;;   (def Qwen4Json (json-proto ModelGraphContract "./specs/model-graph-qwen4.json"))
 ;;;   (.def (Qwen4Profile. @ [Qwen4Json QwenBase.]))
 
-(import (only-in :clan/poo/object .def)
-        (only-in :clan/poo/type define-type Record Bool String List)
-        (only-in :clan/poo/number Integer Real))
+(import (only-in :clan/poo/object .def .@ .mix)
+        (only-in :clan/poo/object/slot-observation without-observation)
+        (only-in :clan/poo/type define-type Record Bool String List element?)
+        (only-in :clan/poo/number Integer Real)
+        (only-in :clan/poo/mop .defmethod prototype)
+        (only-in :tao3k/kontinuum/std/contracts/protocols
+                 ContractProtocolMixin.
+                 engine-contract-admissible?
+                 engine-contract-admissible?$clos-generic
+                 engine-capabilities
+                 engine-capabilities$clos-generic
+                 engine-diagnostics
+                 engine-diagnostics$clos-generic))
 
 (export ModelGraphContract
         ModelGraphBase.)
@@ -44,27 +57,54 @@
     ple-dilation:     [Integer default: 3]
     ple-tensor:       [String  default: "per_layer_token_embd.weight"]))
 
-(.def ModelGraphBase.
-  arch:             "qwen3"
-  family:           "qwen"
-  metadata-prefix:  "qwen3"
-  residual-mode:    "standard"
-  attention-mode:   "gqa"
-  ffn-mode:         "dense-swiglu"
-  embed-scale-mode: "none"
-  tie-lm-head:      #f
-  ple-enabled:      #f
-  spm-clean:        #f
-  default-softcap:  0.0
-  chat-template:    "chatml"
-  eos-ids:          '()
-  template-tokens:  '()
-  hc-streams:       4
-  hc-low-rank:      256
-  gdn-nk:           16
-  gdn-nv:           32
-  gdn-dk:           128
-  ple-heads:        16
-  ple-head-dim:     128
-  ple-dilation:     3
-  ple-tensor:       "per_layer_token_embd.weight")
+(.def (ModelGraphBase. self [ContractProtocolMixin.])
+  feature-name:        'declarative-model-graph-profile
+  implementation-name: 'clos-mop-model-graph-prototype
+  zero-ulp-exact?:     #t
+  arch:                "qwen3"
+  family:              "qwen"
+  metadata-prefix:     "qwen3"
+  residual-mode:       "standard"
+  attention-mode:      "gqa"
+  ffn-mode:            "dense-swiglu"
+  embed-scale-mode:    "none"
+  tie-lm-head:         #f
+  ple-enabled:         #f
+  spm-clean:           #f
+  default-softcap:     0.0
+  chat-template:       "chatml"
+  eos-ids:             '()
+  template-tokens:     '()
+  hc-streams:          4
+  hc-low-rank:         256
+  gdn-nk:              16
+  gdn-nv:              32
+  gdn-dk:              128
+  ple-heads:           16
+  ple-head-dim:        128
+  ple-dilation:        3
+  ple-tensor:          "per_layer_token_embd.weight"
+  .derive:             (lambda (overrides) (.mix overrides self)))
+
+;; Authentic CLOS-MOP methods on `+std-contract-protocol+` for all
+;; `ModelGraphBase.` descendants (`contract-and` + `policy-append`).
+(without-observation
+  (lambda ()
+    (.defmethod (engine-contract-admissible? (m (prototype ModelGraphBase.)) _ctx)
+      (qualifier (contract-and))
+      (and (element? ModelGraphContract m)
+           (fx> (string-length (.@ m arch)) 0)
+           (fx> (string-length (.@ m family)) 0)))
+
+    (.defmethod (engine-capabilities (m (prototype ModelGraphBase.)))
+      (qualifier policy-append)
+      (list (string->symbol (.@ m family))
+            (string->symbol (.@ m attention-mode))
+            (string->symbol (.@ m ffn-mode))))
+
+    (.defmethod (engine-diagnostics (m (prototype ModelGraphBase.)) _ctx)
+      (qualifier policy-append)
+      (list (cons 'arch (.@ m arch))
+            (cons 'family (.@ m family))
+            (cons 'attention-mode (.@ m attention-mode))
+            (cons 'ffn-mode (.@ m ffn-mode))))))

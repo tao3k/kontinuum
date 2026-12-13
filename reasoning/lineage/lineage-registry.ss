@@ -58,7 +58,7 @@
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle)

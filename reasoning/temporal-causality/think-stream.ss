@@ -10,7 +10,7 @@
 ;;; Strictly ZERO dependency on `server/` — serving adapters only attach/detach
 ;;; request IDs and pass a tokenizer decode/encode closure.
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :std/sync/completion

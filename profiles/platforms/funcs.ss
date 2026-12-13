@@ -19,6 +19,9 @@
         :std/sync/spinlock
         (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec json-proto-datum)
         :tao3k/kontinuum/profiles/inference/model-graph-contract
+        (only-in :tao3k/kontinuum/profiles/inference/model-graph-families
+                 resolve-model-graph-family
+                 resolve-model-graph-family-override)
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
@@ -76,10 +79,17 @@
       (else
        (lp (cdr r) seen? (cons (car r) acc))))))
 
+;; Deterministic 3-tier resolution precedence (Lean 4 Theorem
+;; `model_graph_family_registry_contract_and_override_precedence`):
+;;   1. Dynamic scoped override (`with-model-graph-family`)
+;;   2. Machine profile's static `models-ext.catalog`
+;;   3. Open wait-free atomic POO CLOS-MOP `ModelGraphFamilyRegistry`
 (def (resolve-models-catalog models-ext arch)
-  (let* ((sym (if (symbol? arch) arch (string->symbol arch)))
-         (hit (assq sym (.@ models-ext catalog))))
-    (and hit (cdr hit))))
+  (let ((sym (if (symbol? arch) arch (string->symbol arch))))
+    (or (resolve-model-graph-family-override sym)
+        (let ((hit (assq sym (.@ models-ext catalog))))
+          (and hit (cdr hit)))
+        (resolve-model-graph-family sym))))
 
 (def (validate-platform-models! models-ext)
   (validate PlatformModelsContract models-ext)

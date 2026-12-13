@@ -288,4 +288,207 @@ theorem clos_mop_contract_and_registration_gate_and_atomic_snapshot_isolation
   · simp [atomicCapRegistryRegister, closContractAndAdmit, hPeer]
   · simp [atomicCapRegistryRegister, closContractAndAdmit]
 
+/-! ## Section 3: Profiles Strict Closure (`profiles -> models/runtime/reasoning/server = 0`),
+    POO CLOS-MOP Extensible Model-Graph Family Registry, Temporal-Causality
+    Runtime Decoupling & Tier-1 SSOT 60-Bit Continuation Header / Tri-Domain QSBR -/
+
+/-- `tao3k/lean-poo` C4 prototype lattice verifying `ModelGraphBase.`,
+    `UniversalModels.`, `UniversalOps.`, `UniversalMachine.`, and concrete
+    platform/model descendants linearize cleanly over `ContractProtocolMixin.`. -/
+private def profileMopGraph : Graph := ⟨[
+  ⟨"ContractProtocolMixin",     [],                                                       true⟩,
+  ⟨"ModelGraphBase",            [["ContractProtocolMixin"]],                              false⟩,
+  ⟨"QwenBase",                  [["ModelGraphBase"]],                                     false⟩,
+  ⟨"Qwen35Profile",             [["QwenBase"]],                                           false⟩,
+  ⟨"GemmaBase",                 [["ModelGraphBase"]],                                     false⟩,
+  ⟨"Gemma4Profile",             [["GemmaBase"]],                                          false⟩,
+  ⟨"UniversalModels",           [["ContractProtocolMixin"]],                              false⟩,
+  ⟨"UniversalMachine",          [["ContractProtocolMixin"]],                              false⟩,
+  ⟨"AppleSiliconProModelsExt",  [],                                                       false⟩,
+  ⟨"AppleSiliconProOpsExt",     [],                                                       false⟩,
+  ⟨"AppleSiliconProMachine",    [["AppleSiliconProModelsExt", "AppleSiliconProOpsExt", "UniversalMachine"]], false⟩
+]⟩
+
+#guard capabilityMopOrder profileMopGraph "Qwen35Profile" ==
+  some ["Qwen35Profile", "QwenBase", "ModelGraphBase", "ContractProtocolMixin"]
+
+#guard capabilityMopOrder profileMopGraph "Gemma4Profile" ==
+  some ["Gemma4Profile", "GemmaBase", "ModelGraphBase", "ContractProtocolMixin"]
+
+#guard capabilityMopOrder profileMopGraph "AppleSiliconProMachine" ==
+  some ["AppleSiliconProMachine", "AppleSiliconProModelsExt", "AppleSiliconProOpsExt",
+        "UniversalMachine", "ContractProtocolMixin"]
+
+/-- Strict lower-4 tier closure (`{std, compiler, profiles, kernel}` NEVER imports
+    `{models, runtime, reasoning, server}`) across both absolute and relative edges. -/
+def ProfilesAndKernelBelowModelsClosed {α : Type} (tierOf : α → KontinuumTier)
+    (edge : α → α → Prop) : Prop :=
+  ∀ u v, kontinuumTierRank (tierOf u) ≤ 3 → edge u v → kontinuumTierRank (tierOf v) ≤ 3
+
+/-- Theorem (Complete `profiles/` Closure Below `models` & Higher Tiers):
+    For any unbounded module graph combining absolute imports (`absEdge`) and
+    resolved relative imports (`relEdge`), under `ProfilesAndKernelBelowModelsClosed`,
+    any multi-hop import path starting in `profiles` can NEVER reach `models`,
+    `runtime`, `reasoning`, or `server`. -/
+theorem profiles_strict_closure_below_models_and_higher
+    {α : Type} (tierOf : α → KontinuumTier)
+    (absEdge relEdge : α → α → Prop)
+    (hClosed : ProfilesAndKernelBelowModelsClosed tierOf (CombinedEdge absEdge relEdge)) :
+    ∀ u v, tierOf u = .profiles →
+      TierReach (CombinedEdge absEdge relEdge) u v →
+      tierOf v ≠ .models ∧ tierOf v ≠ .runtime ∧ tierOf v ≠ .reasoning ∧ tierOf v ≠ .server := by
+  have hReach : ∀ x y, TierReach (CombinedEdge absEdge relEdge) x y →
+      kontinuumTierRank (tierOf x) ≤ 3 → kontinuumTierRank (tierOf y) ≤ 3 := by
+    intro x y hR
+    induction hR with
+    | step hE => intro hx; exact hClosed _ _ hx hE
+    | trans hE _ ih => intro hx; exact ih (hClosed _ _ hx hE)
+  intro u v hu hR
+  have hvRank : kontinuumTierRank (tierOf v) ≤ 3 := by
+    apply hReach u v hR
+    simp [hu, kontinuumTierRank]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hEq; rw [hEq] at hvRank; simp [kontinuumTierRank] at hvRank
+  · intro hEq; rw [hEq] at hvRank; simp [kontinuumTierRank] at hvRank
+  · intro hEq; rw [hEq] at hvRank; simp [kontinuumTierRank] at hvRank
+  · intro hEq; rw [hEq] at hvRank; simp [kontinuumTierRank] at hvRank
+
+/-- Three-tier model-graph family resolution with deterministic precedence:
+    `scopedOverride > staticCatalog > atomicFamilyRegistry`. -/
+def resolveModelGraphFamily {Arch Proto : Type}
+    (scopedOverride staticCatalog atomicRegistry : Arch → Option Proto)
+    (arch : Arch) : Option Proto :=
+  match scopedOverride arch with
+  | some p => some p
+  | none   =>
+    match staticCatalog arch with
+    | some p => some p
+    | none   => atomicRegistry arch
+
+/-- Theorem (Extensible POO CLOS-MOP Model-Graph Family Registry Precedence & Fail-Closed Gate):
+    (a) A malformed model family prototype (`contractOk = false`) is fail-closed
+        rejected by `closContractAndAdmit` and leaves the atomic family snapshot unchanged;
+    (b) Valid registration (`true, true`) installs `some cand` at `arch1` while
+        preserving every peer `arch2 ≠ arch1` bitwise identically;
+    (c) Scoped `with-model-graph-family` override strictly shadows both static
+        catalog and atomic registry, and unwinding (`none`) restores exact prior resolution;
+    (d) An unknown architecture absent from all three maps resolves fail-closed to `none`. -/
+theorem model_graph_family_registry_contract_and_override_precedence
+    {Arch Proto : Type} [DecidableEq Arch]
+    (reg staticCat : Arch → Option Proto)
+    (arch1 arch2 : Arch)
+    (cand staticP scopedP : Proto)
+    (hNe : arch2 ≠ arch1)
+    (hStaticSome : staticCat arch1 = some staticP)
+    (hStaticNone : staticCat arch2 = none)
+    (hRegNone : reg arch2 = none) :
+    (atomicCapRegistryRegister reg arch1 cand true false = (reg, false)) ∧
+    ((atomicCapRegistryRegister reg arch1 cand true true).1 arch1 = some cand) ∧
+    ((atomicCapRegistryRegister reg arch1 cand true true).1 arch2 = reg arch2) ∧
+    (resolveModelGraphFamily
+        (fun a => if a = arch1 then some scopedP else none)
+        staticCat reg arch1 = some scopedP) ∧
+    (resolveModelGraphFamily (fun _ => none) staticCat reg arch1 = some staticP) ∧
+    (resolveModelGraphFamily (fun _ => none) staticCat
+        (atomicCapRegistryRegister reg arch2 cand true true).1 arch2 = some cand) ∧
+    (resolveModelGraphFamily (fun _ => none) staticCat reg arch2 = none) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · simp [atomicCapRegistryRegister, closContractAndAdmit]
+  · simp [atomicCapRegistryRegister, closContractAndAdmit]
+  · simp [atomicCapRegistryRegister, closContractAndAdmit, hNe]
+  · simp [resolveModelGraphFamily]
+  · simp [resolveModelGraphFamily, hStaticSome]
+  · simp [resolveModelGraphFamily, hStaticNone, atomicCapRegistryRegister, closContractAndAdmit]
+  · simp [resolveModelGraphFamily, hStaticNone, hRegNone]
+
+/-- Sub-tier classification distinguishing `reasoning/temporal-causality` from
+    `runtime` and `server` to prove cycle-freedom between `runtime/decode`
+    and `reasoning/temporal-causality`. -/
+inductive CausalSubTier where
+  | lowerStdOrProfile
+  | temporalCausality
+  | runtimeOrServer
+  deriving DecidableEq, Repr
+
+def TemporalCausalityClosed {α : Type} (subOf : α → CausalSubTier)
+    (edge : α → α → Prop) : Prop :=
+  ∀ u v, subOf u ≠ .runtimeOrServer → edge u v → subOf v ≠ .runtimeOrServer
+
+/-- Theorem (`reasoning/temporal-causality` Decoupled From `runtime` & `server`):
+    Once `reasoning/temporal-causality` consumes Tier-1 SSOT `std/ops/atomic-cell-ops`
+    and `std/ops/control-ops` instead of `runtime/concurrency/*`, NO unbounded
+    import chain starting in `reasoning/temporal-causality` can ever reach `runtime`
+    or `server` — ruling out any `runtime/decode <-> reasoning/temporal-causality` cycle. -/
+theorem temporal_causality_decoupled_from_runtime_and_control_ssot
+    {α : Type} (subOf : α → CausalSubTier)
+    (absEdge relEdge : α → α → Prop)
+    (hClosed : TemporalCausalityClosed subOf (CombinedEdge absEdge relEdge)) :
+    ∀ u v, subOf u = .temporalCausality →
+      TierReach (CombinedEdge absEdge relEdge) u v →
+      subOf v ≠ .runtimeOrServer := by
+  have hReach : ∀ x y, TierReach (CombinedEdge absEdge relEdge) x y →
+      subOf x ≠ .runtimeOrServer → subOf y ≠ .runtimeOrServer := by
+    intro x y hR
+    induction hR with
+    | step hE => intro hx; exact hClosed _ _ hx hE
+    | trans hE _ ih => intro hx; exact ih (hClosed _ _ hx hE)
+  intro u v hu hR
+  apply hReach u v hR
+  simp [hu]
+
+/-- Pure arithmetic model of the Tier-1 SSOT 60-bit inline continuation header word
+    (`state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`) in `std/ops/atomic-cell-ops.ss`. -/
+def contWordPack (state mode : Nat) (dirty : Bool) (gen epoch : Nat) : Nat :=
+  state + 4 * mode + 8 * (if dirty then 1 else 0) + 16 * gen + 65536 * epoch
+
+def contWordState (w : Nat) : Nat := w % 4
+def contWordMode  (w : Nat) : Nat := (w / 4) % 2
+def contWordDirty (w : Nat) : Bool := ((w / 8) % 2) = 1
+def contWordGen   (w : Nat) : Nat := (w / 16) % 4096
+def contWordEpoch (w : Nat) : Nat := w / 65536
+
+/-- Pure model of tri-domain QSBR reclamation (`std/ops/atomic-cell-ops.ss`). -/
+def qsbrTriDomainReclaimable (retireEp cpuSafeEp gpuFenceEp : Nat)
+    (minParkedEp : Option Nat) : Bool :=
+  decide (cpuSafeEp > retireEp) &&
+  decide (gpuFenceEp > retireEp) &&
+  match minParkedEp with
+  | none    => true
+  | some pe => decide (pe > retireEp)
+
+/-- Theorem (Tier-1 SSOT 60-Bit Continuation Header Bijection & Tri-Domain QSBR Safety):
+    (a) For all valid field domains (`state < 4`, `mode < 2`, `gen < 4096`, arbitrary
+        unbounded `epoch`), `contWordPack` / unpack is an exact lossless bijection;
+    (b) Tri-domain QSBR reclamation strictly requires `cpuSafeEp > retireEp`,
+        `gpuFenceEp > retireEp`, AND (when parked continuations exist) `pe > retireEp`
+        — failing closed (`false`) whenever ANY of the three domains lags `≤ retireEp`. -/
+theorem cont_word_60bit_pack_unpack_bijection_and_qsbr_safety
+    (state mode gen epoch retireEp cpuSafeEp gpuFenceEp pe : Nat)
+    (dirty : Bool)
+    (hState : state < 4)
+    (hMode  : mode < 2)
+    (hGen   : gen < 4096) :
+    let w := contWordPack state mode dirty gen epoch
+    contWordState w = state ∧
+    contWordMode  w = mode ∧
+    contWordDirty w = dirty ∧
+    contWordGen   w = gen ∧
+    contWordEpoch w = epoch ∧
+    (cpuSafeEp ≤ retireEp → qsbrTriDomainReclaimable retireEp cpuSafeEp gpuFenceEp (some pe) = false) ∧
+    (gpuFenceEp ≤ retireEp → qsbrTriDomainReclaimable retireEp cpuSafeEp gpuFenceEp (some pe) = false) ∧
+    (pe ≤ retireEp → qsbrTriDomainReclaimable retireEp cpuSafeEp gpuFenceEp (some pe) = false) := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold contWordState contWordPack; cases dirty <;> simp <;> omega
+  · unfold contWordMode contWordPack; cases dirty <;> simp <;> omega
+  · unfold contWordDirty contWordPack; cases dirty <;> simp <;> omega
+  · unfold contWordGen contWordPack; cases dirty <;> simp <;> omega
+  · unfold contWordEpoch contWordPack; cases dirty <;> simp <;> omega
+  · intro h; unfold qsbrTriDomainReclaimable; have hNot : ¬ (cpuSafeEp > retireEp) := by omega
+    simp [hNot]
+  · intro h; unfold qsbrTriDomainReclaimable; have hNot : ¬ (gpuFenceEp > retireEp) := by omega
+    simp [hNot]
+  · intro h; unfold qsbrTriDomainReclaimable; have hNot : ¬ (pe > retireEp) := by omega
+    simp [hNot]
+
 end Kontinuum.PersistentCpsMimo.TierCapabilityClosure

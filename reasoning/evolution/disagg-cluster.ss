@@ -77,7 +77,7 @@
         :std/sync/threads
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
         :tao3k/kontinuum/reasoning/lineage/declarative-engine

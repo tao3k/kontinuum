@@ -12,7 +12,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/ops/completion-gate
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :gerbil-ascent/program/api
         "./think-risk-semiring.ss")
 

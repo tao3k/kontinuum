@@ -76,7 +76,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/actor
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :std/encoding/json
         :std/net/address
         :std/sync/completion

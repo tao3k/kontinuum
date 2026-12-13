@@ -15,7 +15,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head-core.ss"
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction

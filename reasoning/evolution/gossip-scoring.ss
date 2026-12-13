@@ -60,7 +60,7 @@
         :tao3k/kontinuum/std/ops/runtime-paths
         (only-in :tao3k/kontinuum/std/ops/hash-ops +sm64-gamma+ fnv64-dual-lane-128)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
