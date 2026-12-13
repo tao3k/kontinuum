@@ -37,7 +37,7 @@
                  compiler-cap-bitset-allow!
                  compiler-cap-bitset-destroy!)
         :gerbil-ascent/program/api
-        (only-in "../graph-ir/objects.ss"
+        (only-in :tao3k/kontinuum/compiler/graph-ir/objects
                  make-transformer-decode-graph
                  graph-incremental-repair!
                  graph-repair-report-preserved-nodes

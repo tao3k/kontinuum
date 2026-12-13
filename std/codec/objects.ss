@@ -15,7 +15,7 @@
 
 (import (only-in :clan/poo/object .call)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype-instance?)
-        "../protocols/objects.ss"
+        :tao3k/kontinuum/std/protocols/objects
         "types.ss"
         "staged-json.ss"
         "syntax.ss")

@@ -7,9 +7,9 @@
 ;;; Composes cleanly with `TransformerSpec.` and `SparseMoESpec.` via C4
 ;;; inheritance with ZERO hardcoded layer-ratio or head-dim ceilings.
 (import :clan/poo/object
-        "../spec/types.ss"
-        "../spec/objects.ss"
-        "../mla-moe/objects.ss"
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/spec/objects
+        :tao3k/kontinuum/models/mla-moe/objects
         "types.ss")
 (export GatedDeltaNetSpec.
         HybridDeltaNetGQASpec.

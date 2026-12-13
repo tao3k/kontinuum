@@ -22,7 +22,7 @@
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate)
         "./atomic.ss"
-        "../evidence/store.ss")
+        :tao3k/kontinuum/reasoning/evidence/store)
 
 (export (struct-out evolution-hw-actuator)
         (struct-out evolution-epoch-handle)

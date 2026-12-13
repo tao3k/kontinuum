@@ -425,7 +425,7 @@
         (if (or (null? segs) (<= tot 0))
           #f
           (with-catch
-            (lambda (_e) #f)
+            (lambda (e) (display-exception e (current-error-port)) #f)
             (lambda ()
               (let ((buf (make-u8vector tot 0)))
                 (let lp ((xs segs) (cur 0))

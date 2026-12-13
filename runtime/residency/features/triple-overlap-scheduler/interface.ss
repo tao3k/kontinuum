@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(offheap-data-lane silicon-concurrency)
+  requires: '(residency/offheap-data-lane residency/silicon-concurrency)
   implied-modules: '()
   refine: EnableResidencyTripleOverlapScheduler
   contract: ResidencyTripleOverlapSchedulerFeatureContract)

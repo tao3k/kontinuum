@@ -24,8 +24,8 @@
 
 (import (only-in :clan/poo/object .def .@ .call .cc)
         (only-in :clan/poo/mop .defgeneric .defmethod)
-        "../types/objects.ss"
-        "../contracts/objects.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects
         "fusion-syntax.ss"
         "transform-algebra.ss")
 

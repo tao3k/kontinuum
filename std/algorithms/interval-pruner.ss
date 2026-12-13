@@ -13,7 +13,7 @@
 ;;; build so hot pruning scans execute purely with unboxed Gambit flonum ops.
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss"
+        :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss")
 
 (export

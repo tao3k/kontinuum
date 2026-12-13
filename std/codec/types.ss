@@ -11,8 +11,8 @@
 (import (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol String Bool Or Exactly List)
-        "../contracts/types.ss"
-        "../protocols/types.ss")
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/protocols/types)
 
 (export
   +SLOT-KIND-STR+

@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(residency/memory-governor-policy emmu-kv/kv-tiering emmu-kv/kv-disk-store)
+  requires: '(residency/memory-governor-policy residency/kv-tiering residency/kv-disk-store)
   implied-modules: '()
   refine: EnableResidencyMemoryGovernor
   contract: ResidencyMemoryGovernorFeatureContract)

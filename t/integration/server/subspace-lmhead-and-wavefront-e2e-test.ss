@@ -330,7 +330,7 @@
           (check (hash-get j2 "shared_rows_saved") => 4)))
       ;; Verify `(residency +subspace-wavefront)` Yuanxu Feature & `:std/interface` contract:
       (let* ((iface (make-subspace-wavefront-iface)))
-        (check (.@ SubspaceWavefrontFeature requires) => '(emmu-kv/dag-sealing oopp-effect-handlers))
+        (check (.@ SubspaceWavefrontFeature requires) => '(emmu-kv/dag-sealing residency/oopp-effect-handlers))
         (check (SubspaceWavefrontIface? iface) => #t)
         (let-values (((ok? rep) (&SubspaceWavefrontIface-evaluate-oracles
                                   iface (list (cons "always-ok" (lambda (_h) #t))) (hash) #f)))

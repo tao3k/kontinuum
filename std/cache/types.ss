@@ -13,8 +13,8 @@
         (only-in :clan/poo/type
                  define-type Type. Record Function. Object Symbol String Bool Unit Keyword List Pair Or OrFalse)
         (only-in :clan/poo/number Integer)
-        "../contracts/types.ss"
-        "../telemetry/types.ss")
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/telemetry/types)
 
 (export
   ;; Native `:std/interface` zero-overhead vtables

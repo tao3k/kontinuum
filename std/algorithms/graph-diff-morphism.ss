@@ -24,16 +24,16 @@
                  define-type Type. Record Function. Symbol String Bool
                  List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../types/objects.ss"
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/objects.ss"
-        "../codec/types.ss"
-        "../codec/objects.ss"
-        "../telemetry/objects.ss"
-        "../ops/hash-ops.ss"
-        "../ops/byte-codec-ops.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/codec/types
+        :tao3k/kontinuum/std/codec/objects
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/std/ops/byte-codec-ops
         "epistemic-decision-collapse.ss"
         "byzantine-epistemic-mesh.ss"
         "reversible-epistemic-continuation.ss")

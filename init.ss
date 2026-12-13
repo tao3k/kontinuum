@@ -205,6 +205,9 @@
     (epistemic-attention)
     (oopp-prefill)
     (residency
+      +execution-residency
+      +wave-arbiter
+      +frontier-governance
       +residency-guard
       +pareto-kdt-governor
       +pressure-policy

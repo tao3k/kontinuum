@@ -11,7 +11,7 @@
 
 (import (only-in :clan/poo/object .cc .mix object?)
         (only-in :clan/poo/type define-type Type Type. Record Function. Bool String Object Symbol Unit List Or Exactly)
-        "../contracts/types.ss"
+        :tao3k/kontinuum/std/contracts/types
         "live-suite-contract.ss")
 
 (export

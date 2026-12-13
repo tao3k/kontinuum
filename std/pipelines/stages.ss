@@ -28,9 +28,9 @@
 (import :std/interface
         (only-in :clan/poo/object .def .@ .call object?)
         (only-in :clan/poo/mop .defgeneric .defmethod)
-        "../contracts/objects.ss"
-        "../ops/fusion-syntax.ss"
-        "../telemetry/objects.ss"
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/ops/fusion-syntax
+        :tao3k/kontinuum/std/telemetry/objects
         "types.ss")
 
 (export

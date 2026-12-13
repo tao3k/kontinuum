@@ -444,7 +444,7 @@
           (for-each
             (lambda (p)
               (with-catch
-                (lambda (_e) (void))
+                (lambda (e) (display-exception e (current-error-port)) (void))
                 (lambda () ((cdr p) prompt-str final-text cone-mask start-wep start-pep start-rep obj))))
             obs)))))
   (void))

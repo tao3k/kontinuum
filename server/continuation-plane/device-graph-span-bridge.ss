@@ -178,7 +178,7 @@
     (let* ((pool    (model-session-gdn-pool m.sess))
            (old-ex  m.prefix-slot-id)
            (next-ep (fx+ m.prefix-slot-epoch 1))
-           (sid     (with-catch (lambda (_e) -1)
+           (sid     (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
                       (lambda () (gdn-pool-alloc-and-snapshot-async! pool -1 next-ep ftok)))))
       (if (fx< (:- sid :fixnum) 0)
         #f
@@ -434,7 +434,7 @@
                                            (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
                                              (let* ((pool (model-session-gdn-pool dh.sess))
                                                     (old  dh.mt-slot-id) (nep (fx+ dh.mt-slot-epoch 1))
-                                                    (nsid (with-catch (lambda (_e) -1)
+                                                    (nsid (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
                                                             (lambda ()
                                                               (gdn-pool-alloc-and-snapshot-async!
                                                                 pool -1 nep (list-ref pids new-anc))))))

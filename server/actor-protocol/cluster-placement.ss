@@ -479,7 +479,7 @@
                              (nursery-spawn-actor/name an (list 'kont-cluster-reclaim nid)
                                (lambda ()
                                  (let ((n (with-catch
-                                           (lambda (_) 0)
+                                           (lambda (e) (display-exception e (current-error-port)) 0)
                                            (lambda ()
                                              (engine-actor-call
                                                (cluster-worker-peer w)

@@ -19,10 +19,10 @@
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
         "store.ss"
-        "../temporal-causality/causal-ir-kernel.ss"
-        "../temporal-causality/causal-dag-planner.ss"
-        "../temporal-causality/causal-abduction-loop.ss"
-        "../temporal-causality/causal-cert-verifier.ss")
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier)
 
 (export
   +DEFAULT-COLLAPSE-MARGIN-BP+

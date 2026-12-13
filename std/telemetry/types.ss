@@ -12,7 +12,7 @@
         (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/type define-type Type. Record Function. Object Symbol String Unit List Pair OrFalse)
         (only-in :clan/poo/number Integer)
-        "../contracts/types.ss")
+        :tao3k/kontinuum/std/contracts/types)
 
 (export
   (interface-out TelemetrySinkIface)

@@ -14,7 +14,7 @@
 (import :std/algorithm/graph
         :std/algorithm/scc
         (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   csr-build-dag

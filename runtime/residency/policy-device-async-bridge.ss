@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/oopp-prefill/objects
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
+        :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom
         (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
                  apply-composed-deltas-batch-f32!))
 

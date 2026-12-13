@@ -63,7 +63,7 @@
         (check (.@ EpistemicServingBridgeFeature requires)
                => '(residency/frontier-governance residency/wave-arbiter evolution/probationary-distiller))
         (check (.@ OnlineCutPolicyFeature requires)
-               => '(residency/memory-governor residency/residency-wave-guard emmu-kv/kv-tiering))
+               => '(residency/memory-governor residency/residency-wave-guard residency/kv-tiering))
         (check (.@ LayerStreamCoherencyFeature requires)
                => '(concurrency/actor-executor residency/memory-governor-policy))
         (check (.@ SpecEgressBrokerFeature requires) => '(residency/serving-session-records))

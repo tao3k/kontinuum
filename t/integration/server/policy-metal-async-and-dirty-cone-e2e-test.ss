@@ -625,7 +625,7 @@
           (%rm-rf-dir tmp))
         ;; Verify `(residency +policy-proof-audit)` Yuanxu Feature & `:std/interface` contract:
         (let ((iface (make-policy-proof-audit-iface)))
-          (check (.@ PolicyProofAuditFeature requires) => '(emmu-kv/dag-sealing ascent-policy-cone))
+          (check (.@ PolicyProofAuditFeature requires) => '(emmu-kv/dag-sealing residency/ascent-policy-cone))
           (check (PolicyProofAuditIface? iface) => #t)
           (let-values (((ok? code _rep) (&PolicyProofAuditIface-audit-layer-radix-receipt iface #f)))
             (check (list ok? code) => '(#f 400))))

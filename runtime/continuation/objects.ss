@@ -13,7 +13,7 @@
                  make-compiler-continuation-capability
                  register-compiler-continuation-capability!)
         "./funcs.ss"
-        "../concurrency/objects.ss")
+        :tao3k/kontinuum/runtime/concurrency/objects)
 (export continuation-backend-symbol
         reset reset-thunk
         shift shift-proc

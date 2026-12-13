@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(offheap-data-lane)
+  requires: '(residency/offheap-data-lane)
   implied-modules: '()
   refine: EnableResidencySiliconConcurrency
   contract: ResidencySiliconConcurrencyFeatureContract)

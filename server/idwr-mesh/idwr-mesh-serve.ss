@@ -23,6 +23,7 @@
         main)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
@@ -52,7 +53,7 @@
            #f
            (let* ((name (car entries))
                   (sub  (path-expand name root-dir))
-                  (hit  (and (string-contains (string-downcase name) family-substr)
+                  (hit  (and (str-find-sub (string-downcase name) family-substr)
                              (file-exists? sub)
                              (eq? (file-info-type (file-info sub)) 'directory)
                              (let lp2 ((fs (directory-files sub)))

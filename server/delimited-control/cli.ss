@@ -30,6 +30,7 @@
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-default-model-id)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
@@ -597,7 +598,7 @@
            (let* ((name (car entries))
                   (sub  (path-expand name root-dir))
                   (hit  (and (or (not match-substr)
-                                 (string-contains (string-downcase name) match-substr))
+                                 (str-find-sub (string-downcase name) match-substr))
                              (%discover-first-gguf-in-dir sub))))
              (or hit (lp (cdr entries))))))))
 

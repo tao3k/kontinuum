@@ -19,15 +19,15 @@
                  List Object Exactly element?)
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/mop .defgeneric .defmethod)
-        "../types/objects.ss"
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/syntax.ss"
-        "../protocols/objects.ss"
-        "../codec/types.ss"
-        "../codec/objects.ss"
-        "../telemetry/types.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/codec/types
+        :tao3k/kontinuum/std/codec/objects
+        :tao3k/kontinuum/std/telemetry/types
         "epistemic-decision-collapse.ss")
 
 (export

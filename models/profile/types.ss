@@ -10,8 +10,8 @@
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol Object List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
-        "../spec/types.ss"
-        "../../compiler/graph-ir/plan-bytecode.ss"
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/weight-binding-core)
 
 (export FfnKindSymbol

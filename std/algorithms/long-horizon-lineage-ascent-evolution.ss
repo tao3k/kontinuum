@@ -19,7 +19,7 @@
 ;;; unboxed fixnum arithmetic for exact 0.0 B/op AOT hot-path execution.
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   LongHorizonLineageAscentEvolution.

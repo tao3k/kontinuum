@@ -366,7 +366,7 @@
 (def (%dcio-notify-change! cb rt domain-sym action-sym)
   (if (procedure? cb)
     (with-catch
-      (lambda (_e) #f)
+      (lambda (e) (display-exception e (current-error-port)) #f)
       (lambda () (cb rt domain-sym action-sym)))
     #f))
 

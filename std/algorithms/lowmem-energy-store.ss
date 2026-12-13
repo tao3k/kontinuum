@@ -14,8 +14,8 @@
 
 (import :std/sync/atomic
         :std/sync/spinlock
-        "../types/objects.ss"
-        "../ops/hash-ops.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/ops/hash-ops
         "lowmem-keyless-folding.ss"
         "lowmem-asymmetric-silicon.ss"
         "lowmem-pingpong-stream.ss")

@@ -457,7 +457,9 @@
                      (else
                       (let ((sl (unbox slab-b)))
                         (with-catch
-                          (lambda (_) (values #f 'seqlock-migration-rejected (snapshot-unlocked)))
+                          (lambda (e)
+                            (display-exception e (current-error-port))
+                            (values #f 'seqlock-migration-rejected (snapshot-unlocked)))
                           (lambda ()
                             (migrate-emmu-block-tier!
                               bdom bseq (hash-get sl "blk_tier_u8")

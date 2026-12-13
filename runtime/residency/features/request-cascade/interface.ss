@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ensemble-host offheap-data-lane silicon-concurrency)
+  requires: '(residency/ensemble-host residency/offheap-data-lane residency/silicon-concurrency)
   implied-modules: '()
   refine: EnableResidencyRequestCascade
   contract: ResidencyRequestCascadeFeatureContract)

@@ -115,6 +115,7 @@ def main() -> int:
         r"\b(Phase\s+[0-9]+|PHASE[_-]?[0-9]+|RT-[0-9]+[a-z]?|M[0-9]{1,2}\.[0-9]|55\.01)\b"
     )
     rx_stale_mu = re.compile(r"\b(with-owned-mutex-wait|make-mutex|mutex-lock!)\b")
+    rx_bare_sc = re.compile(r"\(string-contains(?:-ci)?\s")
     rx_host_path = re.compile(r'"/(Users|home|tmp|var/tmp)/')
     rx_getenv = re.compile(r"\(getenv\b")
     allowed_getenv_files = {
@@ -135,26 +136,30 @@ def main() -> int:
         "server/actor-protocol/serve-ensemble.ss",
     }
     rx_silent_catch = re.compile(
-        r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|\"\"|'none|'error)\s*\)|with-catch\s+(false|void)\b"
+        r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|-1|\"\"|'none|'error)\s*\)"
+        r"|with-catch\s+\(lambda\s+\(_[^)]*\)\s+\(values\s+#f\b[^)]*\)\s*\)"
+        r"|with-catch\s+(false|void)\b"
     )
     rx_probe_op = re.compile(
-        r"(file-info|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
+        r"(file-info|file-size|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
         r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|"
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
-        r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|open-input|open-output|open-process|"
+        r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
+        r"open-input|open-output|open-process|open-file-device|"
         r"call-with-input-file|read\s+srv|import-module|"
+        r"apply-span-edits/verified|fold-thought-source->holes|lex-source-with-grammar-entry|prepare-thought-region-source|"
         r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
         r"Closer-close|Network-close|CapabilityContext-close|Stream-close|Writer-close|Connection-close|device-close|\bflock\b|"
         r"channel-close|close-channel|close-data-channel!|close-offheap-data-client!|close-offheap-data-server!|close-fn|DualSiliconBank-close-pair-fn|"
         r"disconnect-peer!|disconnect-fn|remote-moe-stats|%write-frame\+payload!|"
         r"gdn-pool-release-slot!|star-root-pool-release-all!|hybrid-router-release-cpu-lane!|model-session-reset!|"
         r"drop-continuation-resources!|drain-cold-evict-completions!|destroy-fn|quiescent-coord-close-|"
-        r"send-reply!|write-sse-done!|write-subu8vector|data: \[DONE\]|finish-req!|ensemble-host-cancel-reply-waiter!|"
-        r"channel-try-put|channel-put\s+.*'shutdown|'stop|'shutdown|'retire|"
+        r"send-reply!|write-sse-done!|write-sse-tool-call-deltas!|write-subu8vector|data: \[DONE\]|finish-req!|ensemble-host-cancel-reply-waiter!|"
+        r"channel-try-put|channel-put\s+.*'shutdown|'stop|'shutdown|'retire|timeout:\s+0\.|"
         r"unregister|cleanup|dispose|stop-.*-actor!|\bunlink\b|\bstat\b|\blstat\b|\bchmod\b|rename-file|directory-files|"
         r"socket|\bconnect\b|\baccept\b|tcp-|udp-|http-|\bcurl\b|tls-|ssl-|"
-        r"-cap-mask\b|metal-eval-is-healthy\b|host-os-telemetry-u64!|BufferedWriter-write-string-utf8)"
+        r"-cap-mask\b|metal-eval-is-healthy\b|host-os-telemetry-u64!|host-probe-uma-headroom!|merkle-kv-probe-peer!|BufferedWriter-write-string-utf8)"
     )
     rx_domain_digit_stem = re.compile(
         r"(super32|keg3|e2e|fp8|fp16|bf16|f16|f32|f64|i8|u8|u32|u64|q2|q4|q8|sha256|fnv64|qwen[0-9]+|gemma[0-9]+)",
@@ -182,8 +187,22 @@ def main() -> int:
     profiles_imports_runtime = []
     kernel_imports_higher = []
     non_server_imports_server = []
+    cross_pkg_rel_imports = []
+    yuanxu_requires_invalid = []
+    bare_string_contains = []
     edges = collections.defaultdict(set)
     pkgs = set()
+    owner_feats = collections.defaultdict(set)
+    for d in TOP_DIRS:
+        if not os.path.isdir(d):
+            continue
+        for pkg_name in os.listdir(d):
+            fdir = os.path.join(d, pkg_name, "features")
+            if os.path.isdir(fdir):
+                for feat_name in os.listdir(fdir):
+                    if os.path.isdir(os.path.join(fdir, feat_name)):
+                        owner_feats[pkg_name].add(feat_name)
+    rx_yuanxu_req = re.compile(r"requires:\s*'\(([^)]*)\)")
 
     def record_tier_edge(src_top, path, lineno, tgt_top, tgt):
         if src_top == "std" and tgt_top != "std":
@@ -213,6 +232,16 @@ def main() -> int:
                     pkgs.add(pkg)
                 with open(p, encoding="utf-8", errors="replace") as fh:
                     lines = fh.readlines()
+                if f == "interface.ss":
+                    full_txt = "".join(lines)
+                    for rm in rx_yuanxu_req.finditer(full_txt):
+                        for item in rm.group(1).split():
+                            if "/" not in item:
+                                yuanxu_requires_invalid.append((p, item, "missing-owner"))
+                            else:
+                                own, fn = item.split("/", 1)
+                                if fn not in owner_feats.get(own, ()):
+                                    yuanxu_requires_invalid.append((p, item, "unknown-feature"))
                 if len(lines) > 800:
                     over_800.append((p, len(lines)))
                 for idx, raw in enumerate(lines, 1):
@@ -225,19 +254,26 @@ def main() -> int:
                         mutex_guard_imports += 1
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
+                    if rx_bare_sc.search(code):
+                        bare_string_contains.append((p, idx))
                     if rx_getenv.search(code):
                         if p in allowed_getenv_files:
                             getenv_boundary += 1
                         else:
                             getenv_non_boundary.append((p, idx))
-                    if rx_silent_catch.search(code):
-                        raw_silent_catches += 1
-                        win = " ".join(
+                    if "with-catch" in code:
+                        pair = " ".join(
                             strip_comments(x).strip()
-                            for x in lines[idx - 1 : min(len(lines), idx + 4)]
+                            for x in lines[idx - 1 : min(len(lines), idx + 1)]
                         )
-                        if not rx_probe_op.search(win):
-                            silent_non_probe.append((p, idx))
+                        if rx_silent_catch.search(code) or rx_silent_catch.search(pair):
+                            raw_silent_catches += 1
+                            win = " ".join(
+                                strip_comments(x).strip()
+                                for x in lines[idx - 1 : min(len(lines), idx + 7)]
+                            )
+                            if not rx_probe_op.search(win):
+                                silent_non_probe.append((p, idx))
                     if rx_legacy.search(raw):
                         legacy_hits += 1
                     if rx_smp.search(raw):
@@ -266,6 +302,7 @@ def main() -> int:
                             record_tier_edge(d, p, idx, parts[0], tgt)
                             if p.count("/") >= 2 and tgt != pkg:
                                 edges[pkg].add(tgt)
+                                cross_pkg_rel_imports.append((p, idx, m.group(1)))
 
     sccs = tarjan_sccs(pkgs, edges)
 
@@ -302,7 +339,10 @@ def main() -> int:
         f"COMPILER_IMPORTS_HIGHER={len(compiler_imports_higher)} "
         f"PROFILES_IMPORTS_RUNTIME={len(profiles_imports_runtime)} "
         f"KERNEL_IMPORTS_HIGHER={len(kernel_imports_higher)} "
-        f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)}"
+        f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)} "
+        f"CROSS_PKG_REL_IMPORTS={len(cross_pkg_rel_imports)} "
+        f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
+        f"BARE_STRING_CONTAINS={len(bare_string_contains)}"
     )
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
@@ -337,6 +377,12 @@ def main() -> int:
         hard_failures.append(f"KERNEL_IMPORTS_HIGHER={kernel_imports_higher[:10]}")
     if non_server_imports_server:
         hard_failures.append(f"NON_SERVER_IMPORTS_SERVER={non_server_imports_server[:10]}")
+    if cross_pkg_rel_imports:
+        hard_failures.append(f"CROSS_PKG_REL_IMPORTS={cross_pkg_rel_imports[:10]}")
+    if yuanxu_requires_invalid:
+        hard_failures.append(f"YUANXU_REQUIRES_INVALID={yuanxu_requires_invalid[:10]}")
+    if bare_string_contains:
+        hard_failures.append(f"BARE_STRING_CONTAINS={bare_string_contains[:10]}")
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(
             f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}/{len(digit_filenames)}"

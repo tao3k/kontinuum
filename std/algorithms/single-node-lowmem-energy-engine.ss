@@ -29,13 +29,13 @@
                  define-type Type. Record Function. Symbol String Bool
                  List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/objects.ss"
-        "../codec/types.ss"
-        "../codec/objects.ss"
-        "../telemetry/objects.ss"
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/codec/types
+        :tao3k/kontinuum/std/codec/objects
+        :tao3k/kontinuum/std/telemetry/objects
         "lowmem-keyless-folding.ss"
         "lowmem-asymmetric-silicon.ss"
         "lowmem-pingpong-stream.ss"

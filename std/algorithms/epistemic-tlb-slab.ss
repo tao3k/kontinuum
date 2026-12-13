@@ -28,7 +28,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (def (%make-seq-cell init) (make-atomic-fxbox init))
 (def (%seq-load-acq cell) (atomic-fxbox-ref cell (memory-order acquire)))

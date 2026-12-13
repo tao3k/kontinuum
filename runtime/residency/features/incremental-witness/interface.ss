@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu-kv/dag-sealing policy-timeline policy-proof-audit)
+  requires: '(emmu-kv/dag-sealing residency/policy-timeline residency/policy-proof-audit)
   implied-modules: '()
   refine: EnableResidencyIncrementalWitness
   contract: ResidencyIncrementalWitnessFeatureContract)

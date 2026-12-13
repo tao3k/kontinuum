@@ -29,14 +29,14 @@
         :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
         "long-horizon-resumable-coordinator.ss"
         "ascent-lineage-oracle.ss"
-        "../evidence/store.ss"
-        "../evidence/confidence-gradient.ss"
-        "../evidence/proto-slot-slab.ss"
-        "../temporal-causality/causal-ir-kernel.ss"
-        "../temporal-causality/causal-dag-planner.ss"
-        "../temporal-causality/causal-abduction-loop.ss"
-        "../temporal-causality/causal-cert-verifier.ss"
-        "../evidence/proto-ascent-dsl.ss")
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/evidence/confidence-gradient
+        :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
+        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl)
 
 (export
   +LINEAGE-SPECULATIVE-DECAY-BP+

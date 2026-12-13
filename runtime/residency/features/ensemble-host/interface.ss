@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ensemble-peer-tx ensemble-peer-rx emmu-kv/slab-buffer-pool emmu-kv/wire-frame-codec)
+  requires: '(residency/ensemble-peer-tx residency/ensemble-peer-rx emmu-kv/slab-buffer-pool emmu-kv/wire-frame-codec)
   implied-modules: '()
   refine: EnableResidencyEnsembleHost
   contract: ResidencyEnsembleHostFeatureContract)

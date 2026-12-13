@@ -38,7 +38,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
                  epistemic-provenance-seal-create
                  epistemic-provenance-seal-equal?)
-        "../temporal-causality/store.ss")
+        :tao3k/kontinuum/reasoning/temporal-causality/store)
 
 (export (struct-out producer-digest)
         (struct-out evidence-entry)

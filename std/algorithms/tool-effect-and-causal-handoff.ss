@@ -15,7 +15,7 @@
 (declare (not safe) (block))
 
 (import (only-in :clan/poo/object .def .o .@)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +TECH-DEFAULT-MAX-ENVELOPE-SLOTS+

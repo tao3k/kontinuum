@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ensemble-host shm-slab-lane)
+  requires: '(residency/ensemble-host residency/shm-slab-lane)
   implied-modules: '()
   refine: EnableResidencyExpertMesh
   contract: ResidencyExpertMeshFeatureContract)

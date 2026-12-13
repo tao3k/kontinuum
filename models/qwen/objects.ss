@@ -7,11 +7,11 @@
 ;;; `json-proto` Metal graph profiles under ONE single `models/qwen/` module.
 
 (import (only-in :clan/poo/object .def)
-        "../spec/types.ss"
-        "../spec/objects.ss"
-        "../hybrid-ssm/objects.ss"
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/spec/objects
+        :tao3k/kontinuum/models/hybrid-ssm/objects
         :tao3k/kontinuum/profiles/inference/weight-binding-core
-        "../profile/objects.ss"
+        :tao3k/kontinuum/models/profile/objects
         "./profiles.ss")
 
 (export QwenBase.

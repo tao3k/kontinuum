@@ -29,8 +29,8 @@
 ;;;      realizations across speculative drafter and GPU verifier.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "../ops/hash-ops.ss" splitmix64-step splitmix64-uniform-open01)
-        "../contracts/objects.ss")
+        (only-in :tao3k/kontinuum/std/ops/hash-ops splitmix64-step splitmix64-uniform-open01)
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   (struct-out spherical-cone-index)

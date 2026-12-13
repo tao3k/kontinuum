@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ensemble-host shm-slab-lane offheap-data-lane)
+  requires: '(residency/ensemble-host residency/shm-slab-lane residency/offheap-data-lane)
   implied-modules: '()
   refine: EnableResidencyOffheapSession
   contract: ResidencyOffheapSessionFeatureContract)

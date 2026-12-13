@@ -21,7 +21,7 @@
 ;;; live conversation phrasing while the GPU verifier locks 100% 0-ULP exactness.
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   (struct-out rls-projector-state)

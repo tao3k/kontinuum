@@ -411,7 +411,7 @@
               (if (and (peer-channel? ch)
                        (not (peer-channel-closed? (:- ch peer-channel))))
                 (with-catch
-                  (lambda (_e) #f)
+                  (lambda (e) (display-exception e (current-error-port)) #f)
                   (lambda ()
                     (write-envelope-to-channel! h (:- ch peer-channel) env)
                     #t))

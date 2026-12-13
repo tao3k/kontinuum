@@ -13,8 +13,8 @@
 (import (only-in :clan/poo/object .def .@ .mix object<-alist)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/types/object-contract diagnose)
-        "../spec/objects.ss"
-        "../../compiler/graph-ir/plan-bytecode.ss"
+        :tao3k/kontinuum/models/spec/objects
+        :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/weight-binding-core
         "decision-head-profile.ss"
         "types.ss")

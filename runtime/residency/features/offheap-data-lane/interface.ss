@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(shm-slab-lane)
+  requires: '(residency/shm-slab-lane)
   implied-modules: '()
   refine: EnableResidencyOffheapDataLane
   contract: ResidencyOffheapDataLaneFeatureContract)

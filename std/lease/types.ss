@@ -18,8 +18,8 @@
                  define-type Type Type. Function. Record
                  Object Symbol String Bool Unit List Pair Or OrFalse Exactly)
         (only-in :clan/poo/number Integer)
-        "../contracts/types.ss"
-        "../telemetry/types.ss")
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/telemetry/types)
 
 (export
   ;; Native `:std/interface` O(1) vtable contracts

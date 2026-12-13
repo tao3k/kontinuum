@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(policy-timeline)
+  requires: '(residency/policy-timeline)
   implied-modules: '()
   refine: EnableResidencyDeltaStrataControl
   contract: ResidencyDeltaStrataControlFeatureContract)

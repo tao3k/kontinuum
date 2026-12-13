@@ -321,7 +321,7 @@
   (if (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention)))
     #t
     (:- (with-catch
-          (lambda (_e) #f)
+          (lambda (e) (display-exception e (current-error-port)) #f)
           (lambda ()
             (let ((audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))
                   (core-only?  (and (eq? (.@ op prologue-id) 'identity)

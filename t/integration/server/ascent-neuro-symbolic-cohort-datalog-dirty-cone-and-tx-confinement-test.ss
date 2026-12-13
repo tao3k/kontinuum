@@ -314,11 +314,14 @@
     (test-case "REQ-JPROTO-81 & 85: first-class Ascent build cohort and structural invariants gate"
       (let* ((ap-build (%read-all-text "server/actor-protocol/build.ss"))
              (ds-build (%read-all-text "server/delta-strata/build.ss"))
-             (promoted '("idwr-engine-mesh" "idwr-ascent-mesh" "idwr-actor-amb"
-                         "idwr-mesh-actor" "idwr-formal-oracles"
+             (promoted '("idwr-mesh-actor" "idwr-formal-oracles"
                          "idwr-triplane-tx" "idwr-nested-triplane"))
-             (all-promoted? (andmap (lambda (m) (rc-string-contains? ap-build (string-append "\"" m "\"")))
-                                    promoted))
+             (converged-rt '("runtime/residency/features/idwr-mesh/engine-mesh.ss"
+                             "runtime/residency/features/idwr-mesh/ascent-mesh.ss"
+                             "runtime/residency/features/idwr-mesh/actor-amb.ss"))
+             (all-promoted? (and (andmap (lambda (m) (rc-string-contains? ap-build (string-append "\"" m "\"")))
+                                         promoted)
+                                 (andmap file-exists? converged-rt)))
              (init-src (%read-all-text "init.ss"))
              (has-cone? (and (rc-string-contains? init-src "+ascent-policy-cone")
                              (file-exists? "runtime/residency/features/ascent-policy-cone/cone.ss")

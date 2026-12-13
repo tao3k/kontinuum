@@ -266,7 +266,7 @@
         (set! r.ckpt #f))
       (let ((captured
              (with-catch
-               (lambda (_e) #f)
+               (lambda (e) (display-exception e (current-error-port)) #f)
                (lambda ()
                  (capture-unified-checkpoint!
                    branch-id: r.id
@@ -403,7 +403,7 @@
                    ;; NEVER fall back to unverified `replay-checkpoint-prefix!` when `ckpt` is `#f`.
                    (if (and r.ckpt-saved? ckpt)
                      (let ((rv (with-catch
-                                 (lambda (_e) #f)
+                                 (lambda (e) (display-exception e (current-error-port)) #f)
                                  (lambda ()
                                    (restore-unified-checkpoint!
                                      ckpt

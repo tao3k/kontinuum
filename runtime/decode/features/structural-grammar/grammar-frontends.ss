@@ -271,7 +271,7 @@
                                  source-layer:    (source-layer : :symbol := 'domain-json)
                                  reg:             (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (_e) (values #f 'antlr4-compile-error #f))
+    (lambda (e) (display-exception e (current-error-port)) (values #f 'antlr4-compile-error #f))
     (lambda ()
       (%register-and-promote-ir!
         gid (antlr4-source->grammar-ir gid g4-source entrypoint-opt custom-bindings)
@@ -287,7 +287,7 @@
                                   source-layer:   (source-layer : :symbol := 'domain-json)
                                   reg:            (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (_e) (values #f 'iso-bnf-compile-error #f))
+    (lambda (e) (display-exception e (current-error-port)) (values #f 'iso-bnf-compile-error #f))
     (lambda ()
       (%register-and-promote-ir!
         gid (iso-bnf-source->grammar-ir gid bnf-source entrypoint-opt rule-overrides)

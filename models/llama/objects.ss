@@ -5,8 +5,8 @@
 ;;; Llama 3 / 3.1 Model-Family Prototype (`LlamaSpec.`) inheriting via
 ;;; Gerbil-POO C4 linearization from `TransformerSpec.`.
 (import :clan/poo/object
-        "../spec/types.ss"
-        "../spec/objects.ss")
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/spec/objects)
 (export LlamaSpec.
         Llama31-8B-Instruct.
         llama31-8b-config)

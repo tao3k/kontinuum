@@ -20,8 +20,8 @@
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Exactly List Or OrFalse)
         (only-in :clan/poo/mop ClosGenericFunction)
-        "../contracts/types.ss"
-        "../telemetry/types.ss")
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/telemetry/types)
 
 (export
   ;; Gerbil v0.19 native interfaces (for unboxed `(using (x :- Iface) ...)`)

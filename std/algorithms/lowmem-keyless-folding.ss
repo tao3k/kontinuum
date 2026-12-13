@@ -19,8 +19,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Bool element?)
         (only-in :clan/poo/number Integer)
-        "../contracts/objects.ss"
-        "../protocols/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects)
 
 (export
   +KEYLESS-RAM-CAP-KIB+ +KEYLESS-MAX-ANCHORS+ +KEYLESS-ITL-CAP-US+

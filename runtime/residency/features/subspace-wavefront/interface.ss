@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu-kv/dag-sealing oopp-effect-handlers)
+  requires: '(emmu-kv/dag-sealing residency/oopp-effect-handlers)
   implied-modules: '()
   refine: EnableResidencySubspaceWavefront
   contract: ResidencySubspaceWavefrontFeatureContract)

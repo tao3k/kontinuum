@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(oopp-effect-handlers)
+  requires: '(residency/oopp-effect-handlers)
   implied-modules: '()
   refine: EnableResidencyLookaheadPrefetch
   contract: ResidencyLookaheadPrefetchFeatureContract)

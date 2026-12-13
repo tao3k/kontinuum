@@ -333,7 +333,9 @@
                   (dynamic-wind void
                     (lambda ()
                       (let-values (((ok? val)
-                                    (with-catch (lambda (_e) (values #f #f))
+                                    (with-catch (lambda (e)
+                                                  (display-exception e (current-error-port))
+                                                  (values #f #f))
                                       (lambda () (values #t (compute-thunk))))))
                         (let-values (((cadm? cmadm? cplvl) (mesh-residency-live-state)))
                           (let* ((rs1 (:- (struct-atomic-ref single-flight-forest f retract-snap acquire) :vector))

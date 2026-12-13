@@ -27,7 +27,7 @@
 ;;;   - Pure O(1) arithmetic & state-machine transitions (`0.00 B/op` compiled).
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +vsync-frame-us+

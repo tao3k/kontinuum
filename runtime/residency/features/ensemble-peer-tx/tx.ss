@@ -316,7 +316,7 @@
     ((and (efg-store? fabric-opt) (efg-closed? fabric-opt)) #f)
     (else
      (with-catch
-       (lambda (_e) #f)
+       (lambda (e) (display-exception e (current-error-port)) #f)
        (lambda ()
          (enqueue-tx-item! counters c capsule-u8 (fx+ 4 +efg-compact-graft-bytes+))
          (when (efg-store? fabric-opt)

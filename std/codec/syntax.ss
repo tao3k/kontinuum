@@ -18,7 +18,7 @@
 ;;; Strictly ZERO C/FFI imports and ZERO raw JSON string literals.
 
 (import (only-in :clan/poo/object .def .call)
-        "../protocols/types.ss"
+        :tao3k/kontinuum/std/protocols/types
         "types.ss"
         "staged-json.ss")
 

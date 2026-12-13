@@ -8,7 +8,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena "./types.ss"
-        "../concurrency/objects.ss")
+        :tao3k/kontinuum/runtime/concurrency/objects)
 (export with-finally
         with-cow-arena
         with-cow-fork

@@ -14,10 +14,10 @@
 ;;;     untracked) automatically invalidates the fast path via CLOS generation!
 
 (import (only-in :clan/poo/mop .defgeneric clos-generic-generation)
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/syntax.ss"
-        "../protocols/objects.ss"
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/std/protocols/objects
         "types.ss")
 
 (export

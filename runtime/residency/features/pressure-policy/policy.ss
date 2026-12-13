@@ -18,7 +18,7 @@
 
 (import :std/interface
         :clan/poo/object
-        :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
+        :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom
         (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
                  host-hw-ram-mb
                  host-hw-available-ram-bytes

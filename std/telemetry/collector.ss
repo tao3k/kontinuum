@@ -32,9 +32,9 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod)
-        "../types/objects.ss"
-        "../contracts/objects.ss"
-        "../ops/fusion-syntax.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/ops/fusion-syntax
         "types.ss")
 
 (export

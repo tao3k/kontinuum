@@ -14,7 +14,7 @@
 ;;; and `Q8_0` (34B/32) block layouts.
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +tier-cow-parent+

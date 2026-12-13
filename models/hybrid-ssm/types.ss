@@ -8,7 +8,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Or Exactly Bool String Object)
         (only-in :clan/poo/number Integer)
-        "../spec/types.ss")
+        :tao3k/kontinuum/models/spec/types)
 (export (struct-out deltanet-ssm-config)
         LayerKindSymbol
         DeltanetSsmConfigType

@@ -9,8 +9,8 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Function. Record Object)
-        "../spec/types.ss"
-        "../profile/types.ss")
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/profile/types)
 
 (export QwenScopeType)
 

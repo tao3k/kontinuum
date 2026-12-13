@@ -8,8 +8,8 @@
 (import (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bytes Bool Unit List Pair Or)
         (only-in :clan/poo/number Integer Real)
-        "../types/types.ss"
-        "../contracts/types.ss"
+        :tao3k/kontinuum/std/types/types
+        :tao3k/kontinuum/std/contracts/types
         "transform-algebra.ss")
 
 (export F32VectorType

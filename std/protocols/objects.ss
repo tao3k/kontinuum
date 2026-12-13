@@ -32,8 +32,8 @@
         (only-in :clan/poo/mop
           .defgeneric .defmethod .new/checked prototype-instance?
           clos-find-generic-function clos-generic-generation clos-generic-methods)
-        "../contracts/objects.ss"
-        "../telemetry/types.ss"
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/telemetry/types
         "types.ss"
         "syntax.ss")
 

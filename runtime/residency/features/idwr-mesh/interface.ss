@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(request-cascade triple-overlap-scheduler)
+  requires: '(residency/request-cascade residency/triple-overlap-scheduler)
   implied-modules: '()
   refine: EnableResidencyIdwrMesh
   contract: ResidencyIdwrMeshFeatureContract)

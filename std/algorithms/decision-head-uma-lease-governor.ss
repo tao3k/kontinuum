@@ -23,8 +23,8 @@
         :std/sync/atomic
         (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
-        "../types/objects.ss"
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +DHUL-SLAB-WORDS+

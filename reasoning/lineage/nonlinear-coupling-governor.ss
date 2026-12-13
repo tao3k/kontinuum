@@ -21,8 +21,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../evidence/proto-slot-slab.ss"
-        "../evidence/proto-ascent-dsl.ss"
+        :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
+        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
         "causal-lineage-bridge.ss")
 
 (export

@@ -21,7 +21,7 @@
 (import (only-in :clan/poo/object .cc .def .mix .o .@ object?)
         (only-in :clan/poo/type define-type Type. Record Function. Bool String Symbol List Object Or Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../contracts/types.ss")
+        :tao3k/kontinuum/std/contracts/types)
 
 (export
   AdmittedRouteSymbol

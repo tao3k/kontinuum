@@ -68,10 +68,10 @@
         (check (element? ResidencyMemoryGovernorFeatureContract s4) => #t)
         (check (element? ResidencyWaveGuardFeatureContract s5) => #t)
         (check (.@ KvSliceWorkerFeature requires) => '(concurrency/actor-executor))
-        (check (.@ KvTieringFeature requires) => '(emmu-kv/kv-slice-worker emmu-kv/kv-scope))
+        (check (.@ KvTieringFeature requires) => '(residency/kv-slice-worker emmu-kv/kv-scope))
         (check (.@ KvDiskStoreFeature requires) => '(concurrency/actor-executor))
         (check (.@ MemoryGovernorFeature requires)
-               => '(residency/memory-governor-policy emmu-kv/kv-tiering emmu-kv/kv-disk-store))
+               => '(residency/memory-governor-policy residency/kv-tiering residency/kv-disk-store))
         (check (.@ ResidencyWaveGuardFeature requires)
                => '(residency/memory-governor residency/residency-guard))))
 

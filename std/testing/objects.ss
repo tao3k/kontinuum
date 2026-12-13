@@ -14,8 +14,8 @@
         :std/test/base
         (only-in :clan/poo/object .def .@ .call .ref .slot? object?)
         (only-in :clan/poo/type element?)
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
         "types.ss"
         "property-bench.ss"
         "live-suite-contract.ss"

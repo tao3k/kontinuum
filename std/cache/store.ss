@@ -32,10 +32,10 @@
         :std/iter
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        "../types/objects.ss"
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/syntax.ss"
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/syntax
         "types.ss"
         "policies.ss")
 

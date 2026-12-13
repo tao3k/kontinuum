@@ -553,7 +553,7 @@
           (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
         #f)
       (let ((rt (with-catch
-                  (lambda (_e) #f)
+                  (lambda (e) (display-exception e (current-error-port)) #f)
                   (lambda () (open-live-decision-head-runtime model-dir head-opt dtype-req max-seq)))))
         (cond
           ((live-decision-head-runtime? rt)

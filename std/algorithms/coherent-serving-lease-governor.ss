@@ -25,8 +25,8 @@
 (import :std/interface
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defmethod)
-        "../types/objects.ss"
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +CHBL-SLAB-WORDS+

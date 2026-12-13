@@ -266,7 +266,7 @@
              (fp   (%round-4dp (tile-solver-calibration-fp32-epilogue-factor cal))))
         (when (string? pdir)
           (with-catch
-            void
+            (lambda (e) (display-exception e (current-error-port)) (void))
             (lambda ()
               (let ((bundle (persist-crystallized-catalog-bundle! hist pdir)))
                 (atomic-fxbox-fetch-add! persisted-b 1 (memory-order relaxed))
@@ -278,7 +278,7 @@
         ;; (`UserCase > Evolution` ensures explicit operator locks are never clobbered!)
         (when (live-tile-catalog-proto)
           (with-catch
-            void
+            (lambda (e) (display-exception e (current-error-port)) (void))
             (lambda ()
               (let ((evo-ht (hash ("coalesced-narrow-factor" cn)
                                   ("zero-shift-factor"       zs)

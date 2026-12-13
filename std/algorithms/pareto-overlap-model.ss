@@ -12,7 +12,7 @@
 ;;; (`UnifiedTileEngine.`) and reusable across any operator or accelerator.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   pareto-overlap-step-us

@@ -108,7 +108,7 @@
     (if (not (procedure? fn))
       (values #t 0 #t)
       (with-catch
-        (lambda (_e) (values #f 3 #f))
+        (lambda (e) (display-exception e (current-error-port)) (values #f 3 #f))
         (lambda ()
           (let-values (((adm? plvl madm?) (fn)))
             (values (and adm? #t)

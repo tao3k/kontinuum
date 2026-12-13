@@ -6,7 +6,7 @@
         (only-in :clan/poo/type define-type Type. Function. Record Object String Bool List OrFalse)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/types EngineProtocolContract StructRecordType)
-        (only-in "../recurrent-state/objects.ss" KVPoolType)
+        (only-in :tao3k/kontinuum/runtime/recurrent-state/objects KVPoolType)
         "./objects.ss"
         "./model-objects.ss"
         "./execution-engine.ss"

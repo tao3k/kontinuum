@@ -12,6 +12,7 @@
 (import (only-in :clan/poo/object .def .@ .call .+)
         (only-in :clan/poo/type define-type Record String List validate)
         (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
@@ -100,7 +101,7 @@
     (if (= nlen 0)
       0
       (let lp ((pos 0) (cnt 0))
-        (let ((idx (string-contains hay needle pos)))
+        (let ((idx (str-find-sub hay needle pos)))
           (if idx (lp (+ idx nlen) (+ cnt 1)) cnt))))))
 
 (def (%check-dir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list)
@@ -177,7 +178,7 @@
                              (unless (eof-object? ln)
                                (let ((cl (%strip-scheme-comment ln)))
                                  (when (and (string-prefix? "    (c-kont-" cl)
-                                            (not (string-contains cl "(def " 0)))
+                                            (not (str-find-sub cl "(def " 0)))
                                    (set! ffi-cnt (+ ffi-cnt 1))))
                                (lp))))))))))
              (.@ self allowed-csrc-ss)))
@@ -230,7 +231,7 @@
                            (cons (string-append "NUMBERED_PIPELINE_FILENAME: " sub "/" name)
                                  violations)))
                        (when (and (not (string=? sub "kernel/tile-pipeline/profiles"))
-                                  (string-contains (%read-file-text full) "kernel void" 0))
+                                  (str-find-sub (%read-file-text full) "kernel void" 0))
                          (set! violations
                            (cons (string-append "RAW_MSL_STRING_IN_SCHEME_AST: " sub "/" name)
                                  violations))))))
@@ -249,7 +250,7 @@
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
                      (lambda (imp)
-                       (when (string-contains txt imp 0)
+                       (when (str-find-sub txt imp 0)
                          (set! violations
                            (cons (string-append "CPU_CAST_ESCAPE: " rel " :: " imp)
                                  violations))))
@@ -261,7 +262,7 @@
              (let ((txt (%read-code-text-no-comments full)))
                (for-each
                  (lambda (tok)
-                   (when (string-contains txt tok 0)
+                   (when (str-find-sub txt tok 0)
                      (set! violations
                        (cons (string-append "GPU_CONTROL_PLANE_ESCAPE: " rel " :: " tok)
                              violations))))
@@ -274,7 +275,7 @@
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
                      (lambda (vt)
-                       (when (string-contains txt vt 0)
+                       (when (str-find-sub txt vt 0)
                          (set! violations
                            (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt)
                                  violations))))

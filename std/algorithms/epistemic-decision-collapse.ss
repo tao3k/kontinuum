@@ -16,10 +16,10 @@
         (only-in :clan/poo/mop .defmethod)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Or Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../types/objects.ss"
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
-        "../protocols/objects.ss")
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects)
 
 (export
   +EDC-CONE-BITS+ +EDC-DEFAULT-CAPACITY+ +EDC-DEFAULT-SEAL-THRESHOLD+

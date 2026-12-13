@@ -5,7 +5,7 @@
 ;;; Sealed Gerbil-POO Scope Contract for `Models.llama` (ZERO `Any` types).
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Function. Record Object)
-        "../spec/types.ss")
+        :tao3k/kontinuum/models/spec/types)
 (export LlamaScopeType)
 
 (define-type LlamaScopeType

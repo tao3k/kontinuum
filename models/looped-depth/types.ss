@@ -9,8 +9,8 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Or Exactly Bool Symbol String Object)
         (only-in :clan/poo/number Integer Real)
-        "../spec/types.ss"
-        "../hybrid-ssm/types.ss")
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/hybrid-ssm/types)
 (export (struct-out looped-depth-config)
         LoopSegmentSymbol
         LoopedDepthConfigType

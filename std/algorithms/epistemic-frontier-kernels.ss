@@ -25,7 +25,7 @@
 ;;;   - Strictly `0.00 B/op` on compiled hot-path admission, merge, rewind & codec ops.
 
 (import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+        :tao3k/kontinuum/std/contracts/objects)
 
 (export
   +frontier-max-wave-ops+

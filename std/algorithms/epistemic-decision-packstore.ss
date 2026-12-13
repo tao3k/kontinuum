@@ -34,11 +34,11 @@
         (only-in :clan/poo/mop .defmethod)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        (only-in "../ops/hash-ops.ss" crc32c-subu8vector)
-        (only-in "../ops/binary-cursor-ops.ss" u8-put-u32-le! u8-ref-u32-le)
-        "../contracts/types.ss"
-        "../contracts/objects.ss"
-        "../protocols/objects.ss"
+        (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects
         "epistemic-tlb-slab.ss"
         "epistemic-slab-packstore.ss"
         "epistemic-decision-collapse.ss")

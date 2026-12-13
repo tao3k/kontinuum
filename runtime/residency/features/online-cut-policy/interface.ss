@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(residency/memory-governor residency/residency-wave-guard emmu-kv/kv-tiering)
+  requires: '(residency/memory-governor residency/residency-wave-guard residency/kv-tiering)
   implied-modules: '()
   refine: EnableResidencyOnlineCutPolicy
   contract: ResidencyOnlineCutPolicyFeatureContract)

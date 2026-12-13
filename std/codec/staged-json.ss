@@ -23,7 +23,7 @@
         :std/encoding/json
         :std/list/walist
         (only-in :clan/poo/object .def .@ .call)
-        "../protocols/objects.ss"
+        :tao3k/kontinuum/std/protocols/objects
         "types.ss")
 
 (export

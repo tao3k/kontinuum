@@ -11,8 +11,8 @@
 (import :std/interface
         (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/type define-type Type. Record Function. Object Symbol Bool List Or OrFalse)
-        "../contracts/types.ss"
-        "../telemetry/types.ss")
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/telemetry/types)
 
 (export
   PipelineStageIface

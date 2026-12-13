@@ -11,7 +11,7 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Record Object)
-        "../contracts/types.ss")
+        :tao3k/kontinuum/std/contracts/types)
 
 (export
   StdAlgorithmsPrototypesType

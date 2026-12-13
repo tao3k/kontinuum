@@ -8,7 +8,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Or Exactly Object)
         (only-in :clan/poo/number Integer)
-        "../spec/types.ss")
+        :tao3k/kontinuum/models/spec/types)
 (export (struct-out mla-attention-config)
         (struct-out sparse-moe-config)
         MoeRoutingKindSymbol

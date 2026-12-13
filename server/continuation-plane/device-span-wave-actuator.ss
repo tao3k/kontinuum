@@ -483,7 +483,7 @@
           ;; Acquire `ds.sess-mu` so no in-flight wave races sequence reclamation.
           (with-completion-fifo-gate ds.sess-mu
             (with-catch
-              void
+              (lambda (e) (display-exception e (current-error-port)) (void))
               (lambda ()
                 (%session-run-quantum!
                   ds

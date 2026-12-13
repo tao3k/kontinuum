@@ -170,7 +170,7 @@
 (def (model-save-gguf m path target-dtype)
   (if (or (not (model-instance? m)) (not (string? path)))
     -1
-    (with-catch (lambda (_e) -1)
+    (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
       (lambda ()
         (let* ((arch  (model-arch-name m))
                (ts    (%collect-model-tensors m #t target-dtype #f #f))
@@ -476,7 +476,7 @@
 (def (model-save-hybrid-ssm-safetensors-dir m out-dir target-dtype split-qkv per-exp)
   (if (or (not (model-instance? m)) (not (string? out-dir)))
     -1
-    (with-catch (lambda (_e) -1)
+    (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
       (lambda ()
         (%ensure-dir! out-dir)
         (let* ((ts    (%collect-model-tensors m #f target-dtype (not (fx= split-qkv 0)) (not (fx= per-exp 0))))

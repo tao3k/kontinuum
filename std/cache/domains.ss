@@ -8,10 +8,10 @@
 ;;; Strictly ZERO C/FFI imports.
 
 (import (only-in :clan/poo/object .def .o .@)
-        "../contracts/objects.ss"
-        "../protocols/types.ss"
-        "../protocols/syntax.ss"
-        "../telemetry/objects.ss"
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/types
+        :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/std/telemetry/objects
         "policies.ss"
         "store.ss")
 

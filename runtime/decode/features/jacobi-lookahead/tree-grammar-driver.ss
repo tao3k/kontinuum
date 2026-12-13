@@ -240,7 +240,8 @@
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
   (let* ((prog (jacobi-metal-driver-prog jdrv))
-         (mbuf (with-catch (lambda (_e) -1) (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
+         (mbuf (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+                 (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
     (make-epistemic-wave-session
       jdrv (create-multi-branch-draft-pool pool-cap) (create-suffix-window-drafter)
       (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt)

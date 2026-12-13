@@ -15,7 +15,7 @@
 (import :clan/poo/object
         (only-in :clan/poo/type Type. Record define-type String Bool List Symbol Object element?)
         (only-in :clan/poo/number Integer)
-        (only-in "../epistemic-attention/objects.ss"
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/objects
                  SequenceMixingLayerContract
                  SuperWarpSparseAttention.
                  ChunkedWyGdnRecurrence.)

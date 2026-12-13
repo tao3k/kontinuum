@@ -281,7 +281,7 @@
                    (let* ((pool   (model-session-gdn-pool rt))
                           (old-mt (full-rt-worker-ctx-mt-slot-id w))
                           (nep    (fx+ (full-rt-worker-ctx-mt-slot-epoch w) 1))
-                          (nsid   (with-catch (lambda (_e) -1)
+                          (nsid   (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
                                     (lambda ()
                                       (gdn-pool-alloc-and-snapshot-async!
                                         pool -1 nep (list-ref pids new-anc))))))
@@ -382,7 +382,7 @@
                 (let* ((pool   (model-session-gdn-pool rt))
                        (old-ex (full-rt-worker-ctx-prefix-slot-id w))
                        (nep    (fx+ (full-rt-worker-ctx-prefix-slot-epoch w) 1))
-                       (sid    (with-catch (lambda (_e) -1)
+                       (sid    (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
                                  (lambda ()
                                    (gdn-pool-alloc-and-snapshot-async!
                                      pool -1 nep (:- (model-session-next-input-tok rt) :fixnum))))))

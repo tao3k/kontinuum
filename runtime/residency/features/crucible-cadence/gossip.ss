@@ -332,7 +332,7 @@
   (if (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention)))
     (fx<= (.@ op sram-bytes) local-sram-b)
     (with-catch
-      (lambda (_) #f)
+      (lambda (e) (display-exception e (current-error-port)) #f)
       (lambda ()
         (let* ((bid         (.@ lr backend-id))
                (audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))

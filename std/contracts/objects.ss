@@ -15,7 +15,7 @@
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         (only-in :clan/poo/type element?)
-        "../types/objects.ss"
+        :tao3k/kontinuum/std/types/objects
         "types.ss"
         "protocols.ss")
 

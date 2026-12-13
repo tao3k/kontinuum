@@ -15,7 +15,8 @@
 ;;;
 ;;; Strictly ZERO `kernel/` imports, ZERO C/FFI, ZERO raw mutexes.
 
-(import "./dag-lowerer.ss")
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
+        "./dag-lowerer.ss")
 
 (export
   (struct-out dag-node-port-annotation)
@@ -51,17 +52,17 @@
 (def (%op->default-tier (op : :symbol)) => :symbol
   (let ((s (symbol->string op)))
     (cond
-      ((string-contains s "bitplane") 'cold-bitplane)
-      ((string-contains s "packstore") 'packstore)
-      ((string-contains s "cpu") 'warm-uma)
+      ((str-find-sub s "bitplane") 'cold-bitplane)
+      ((str-find-sub s "packstore") 'packstore)
+      ((str-find-sub s "cpu") 'warm-uma)
       (else 'hot-gpu))))
 
 (def (%op->output-ownership (op : :symbol)) => :symbol
   (let ((s (symbol->string op)))
-    (if (or (string-contains s "ssm")
-            (string-contains s "gdn")
-            (string-contains s "kv")
-            (string-contains s "attn"))
+    (if (or (str-find-sub s "ssm")
+            (str-find-sub s "gdn")
+            (str-find-sub s "kv")
+            (str-find-sub s "attn"))
       'cow-state
       'dps-out)))
 

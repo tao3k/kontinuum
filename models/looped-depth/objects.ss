@@ -6,10 +6,10 @@
 ;;; Slot Algebra for Native Zero-Python `Looped-Qwen3.8-27B` + `PTQ1_0` + FWHT.
 ;;; Re-exports pure Scheme Executable Reference Oracles from `oracles.ss`.
 (import :clan/poo/object
-        "../spec/types.ss"
-        "../spec/objects.ss"
-        "../hybrid-ssm/types.ss"
-        "../hybrid-ssm/objects.ss"
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/spec/objects
+        :tao3k/kontinuum/models/hybrid-ssm/types
+        :tao3k/kontinuum/models/hybrid-ssm/objects
         "types.ss"
         "oracles.ss")
 (export LoopedRecurrentDepthSpec.

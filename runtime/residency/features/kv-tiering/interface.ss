@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu-kv/kv-slice-worker emmu-kv/kv-scope)
+  requires: '(residency/kv-slice-worker emmu-kv/kv-scope)
   implied-modules: '()
   refine: EnableEmmuKvTiering
   contract: EmmuKvTieringFeatureContract)

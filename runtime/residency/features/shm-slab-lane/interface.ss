@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(ensemble-host)
+  requires: '(residency/ensemble-host)
   implied-modules: '()
   refine: EnableResidencyShmSlabLane
   contract: ResidencyShmSlabLaneFeatureContract)

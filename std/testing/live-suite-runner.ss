@@ -22,7 +22,7 @@
         :std/test
         :std/test/base
         (only-in :clan/poo/object .mix .o)
-        "../contracts/objects.ss"
+        :tao3k/kontinuum/std/contracts/objects
         "live-suite-contract.ss"
         "live-suite-fixture.ss"
         "semantic-judge.ss")

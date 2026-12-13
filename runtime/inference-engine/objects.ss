@@ -8,10 +8,10 @@
 ;;;   - Agent Suspend/Resume Lifecycle driven by Gerbil-Ascent Incremental Scheduler
 
 (import :clan/poo/object
-        "../concurrency/objects.ss"
-        "../continuation/objects.ss"
-        "../recurrent-state/objects.ss"
-        "../../compiler/ascent-scheduler/objects.ss")
+        :tao3k/kontinuum/runtime/concurrency/objects
+        :tao3k/kontinuum/runtime/continuation/objects
+        :tao3k/kontinuum/runtime/recurrent-state/objects
+        :tao3k/kontinuum/compiler/ascent-scheduler/objects)
 
 (def (list-fold (f : :procedure) init (xs : :list))
   (if (null? xs) init (list-fold f (f (car xs) init) (cdr xs))))

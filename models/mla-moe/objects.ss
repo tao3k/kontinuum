@@ -8,8 +8,8 @@
 ;;; Composed via Gerbil-POO C4 inheritance with ZERO hardcoded model-version
 ;;; presets or fixed expert/rank limits.
 (import :clan/poo/object
-        "../spec/types.ss"
-        "../spec/objects.ss"
+        :tao3k/kontinuum/models/spec/types
+        :tao3k/kontinuum/models/spec/objects
         "types.ss")
 (export MLASpec.
         SparseMLASpec.

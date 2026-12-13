@@ -18,8 +18,8 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
-        (only-in "../ops/hash-ops.ss" crc32c-subu8vector crc32c-u8vector)
-        "../contracts/objects.ss"
+        (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
+        :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss")
 
 (export

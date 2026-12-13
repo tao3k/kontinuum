@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(emmu-kv/dag-sealing ascent-policy-cone)
+  requires: '(emmu-kv/dag-sealing residency/ascent-policy-cone)
   implied-modules: '()
   refine: EnableResidencyPolicyProofAudit
   contract: ResidencyPolicyProofAuditFeatureContract)
