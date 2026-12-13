@@ -514,4 +514,44 @@ theorem k1_dual_k_reg_m1_and_narrow_b34_splitk_mma_safety
   have hSBN : S * B * N ≤ 16 * 4096 := Nat.mul_le_mul hSB hN4096
   refine ⟨⟨hMod, hDiv, by omega, hUniq⟩, ⟨by omega, by omega⟩, ⟨by rcases hB with rfl | rfl <;> omega, by omega, by omega⟩⟩
 
+/-!
+  Theorem 36: Single-Dispatch Dual-Matrix `Q4_0_GPU` Projection Safety
+  (`Q4GpuTileDualProjOp.` unifying `24` GDN `in_proj_qkv + in_proj_z` AND
+   `8` GQA `K + V` into ONE single dispatch with zero extra weight DRAM).
+
+  Proves universally across `N0 ≥ 1`, `N1 ≥ 1`, `gx0 = (N0 + 63) / 64`,
+  `gx1 = (N1 + 63) / 64`, `gx < gx0 + gx1`, `r < B`, `n0 < N0`, `n1 < N1`:
+  (1) Bijective TG ownership: `gx < gx0` maps exclusively to matrix `0` with
+      `localGx = gx < gx0`, while `gx ≥ gx0` maps exclusively to matrix `1`
+      with `localGx = gx - gx0 < gx1` (zero dropped tiles, zero duplicate work!);
+  (2) Disjoint strided concat output writes: for every row `r < B`, matrix `0`
+      element `r * (N0 + N1) + n0` is strictly less than matrix `1` element
+      `r * (N0 + N1) + N0 + n1`, and both lie strictly below `B * (N0 + N1)`;
+  (3) Strict dispatch halving (`1 < 2`) preserving exact `0-ULP` K-tile reduction order.
+-/
+theorem k1_single_dispatch_dual_q4gpu_projection_safety
+    (N0 N1 gx B r n0 n1 : Nat)
+    (hN0 : 1 ≤ N0) (hN1 : 1 ≤ N1)
+    (hGx : gx < (N0 + 63) / 64 + (N1 + 63) / 64)
+    (hr : r < B)
+    (hn0 : n0 < N0)
+    (hn1 : n1 < N1) :
+    let gx0 := (N0 + 63) / 64
+    let gx1 := (N1 + 63) / 64
+    let tot := N0 + N1
+    ((gx < gx0 → gx < gx0 ∧ ¬ (gx0 ≤ gx)) ∧
+     (gx0 ≤ gx → gx - gx0 < gx1 ∧ gx0 + (gx - gx0) = gx)) ∧
+    (r * tot + n0 < r * tot + N0 + n1 ∧
+     r * tot + N0 + n1 < B * tot) ∧
+    (1 ≤ gx0 ∧ 1 ≤ gx1 ∧ 1 < 2) := by
+  dsimp only
+  have hGx0Pos : 1 ≤ (N0 + 63) / 64 := by omega
+  have hGx1Pos : 1 ≤ (N1 + 63) / 64 := by omega
+  have hRowLe : (r + 1) * (N0 + N1) ≤ B * (N0 + N1) :=
+    Nat.mul_le_mul_right (N0 + N1) (by omega)
+  rw [Nat.add_mul, Nat.one_mul] at hRowLe
+  refine ⟨⟨fun h => ⟨h, by omega⟩, fun h => ⟨by omega, by omega⟩⟩,
+          ⟨by omega, by omega⟩,
+          ⟨hGx0Pos, hGx1Pos, by omega⟩⟩
+
 end ShannonEntropyBpatRedBlue

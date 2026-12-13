@@ -67,7 +67,7 @@ package ActorServingPlaneProtocol {
          * topological causality are proven in Lean 4 on `tao3k/lean-poo`
          * (`ActorServingPlaneProtocolSafety.lean`), strictly separated from
          * bounded multi-Actor micro-step interleavings in Quint
-         * (`actor_serving_plane_spec.qnt`); all converged modules remain
+         * (`actor-serving-plane/`); all converged modules remain
          * `< 800` lines and compile/test with zero warnings. */
   }
 

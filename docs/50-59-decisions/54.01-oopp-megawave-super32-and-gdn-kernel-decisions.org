@@ -83,5 +83,7 @@ All code, profile, and proof changes within domain =54.01= SHALL uphold the cons
 - [[file:../../dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe.qnt][mla_latent_sparse_moe.qnt]]
 - [[file:../../dev/proofs/quint/oopp-epistemic-attention/oopp_epistemic_attention.qnt][oopp_epistemic_attention.qnt]]
 - [[file:../../dev/proofs/quint/oopp-epistemic-attention/oopp_epistemic_attention_adversarial.qnt][oopp_epistemic_attention_adversarial.qnt]]
-- [[file:../../dev/proofs/quint/post_bandwidth_prose_moe_red_blue_spec.qnt][post_bandwidth_prose_moe_red_blue_spec.qnt]]
+- [[file:../../dev/proofs/quint/post-bandwidth-prose-moe/pruner_cegar_moe_lookahead_spec.qnt][pruner_cegar_moe_lookahead_spec.qnt]]
+- [[file:../../dev/proofs/quint/post-bandwidth-prose-moe/cst_r0_and_grammar_catalog_spec.qnt][cst_r0_and_grammar_catalog_spec.qnt]]
+- [[file:../../dev/proofs/quint/post-bandwidth-prose-moe/asp_marlin_turn_overlay_spec.qnt][asp_marlin_turn_overlay_spec.qnt]]
 - [[file:../../dev/proofs/quint/wave-eleven-core-excision/wave_eleven_core_excision.qnt][wave_eleven_core_excision.qnt]]

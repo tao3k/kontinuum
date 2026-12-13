@@ -472,9 +472,33 @@ def main() -> int:
                     if re.search(r"\bsorry\b", line.split("--")[0]):
                         lean_sorry += 1
 
+    # Quint, CBMC, and proof-harness <= 800 LOC modularity check
+    quint_files = 0
+    quint_over_800 = []
+    proof_aux_over_800 = []
+    if os.path.isdir("dev/proofs"):
+        for root, _, files in os.walk("dev/proofs"):
+            for f in sorted(files):
+                pp = os.path.join(root, f)
+                if f.endswith(".qnt"):
+                    quint_files += 1
+                    with open(pp, encoding="utf-8", errors="replace") as fh:
+                        cnt = len(fh.read().splitlines())
+                    if cnt > 800:
+                        quint_over_800.append((pp, cnt))
+                elif f.endswith((".c", ".h", ".py")):
+                    with open(pp, encoding="utf-8", errors="replace") as fh:
+                        cnt = len(fh.read().splitlines())
+                    if cnt > 800:
+                        proof_aux_over_800.append((pp, cnt))
+
     print(f"PROD_SS_FILES={prod_files}")
     print(f"[1]  THREAD_SLEEP_HITS={len(sleep_hits)}")
-    print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry} LEAN_OVER_800_LOC={len(lean_over_800)}")
+    print(
+        f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry} "
+        f"LEAN_OVER_800_LOC={len(lean_over_800)} QUINT_FILES={quint_files} "
+        f"QUINT_OVER_800_LOC={len(quint_over_800)} PROOF_AUX_OVER_800_LOC={len(proof_aux_over_800)}"
+    )
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
@@ -513,6 +537,10 @@ def main() -> int:
         hard_failures.append(f"LEAN_SORRY={lean_sorry}")
     if lean_over_800:
         hard_failures.append(f"LEAN_OVER_800_LOC={lean_over_800}")
+    if quint_over_800:
+        hard_failures.append(f"QUINT_OVER_800_LOC={quint_over_800}")
+    if proof_aux_over_800:
+        hard_failures.append(f"PROOF_AUX_OVER_800_LOC={proof_aux_over_800}")
     if host_path_hits:
         hard_failures.append(f"HARDCODED_HOST_PATHS={len(host_path_hits)}")
     if getenv_non_boundary:

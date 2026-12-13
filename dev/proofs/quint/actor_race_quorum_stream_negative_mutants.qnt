@@ -4,7 +4,7 @@
 // Namespace: Proofs.Quint.Runtime.Concurrency
 // Feature:   ActorRaceQuorumStreamProtocolNegativeMutants
 //
-// Surgical single-fault negative mutant suite for `actor_race_quorum_stream_spec.qnt`.
+// Surgical single-fault negative mutant suite for `actor-race-quorum-stream/`.
 // Every module injects EXACTLY ONE protocol defect and MUST fail its target
 // invariant (`[violation]` under `quint run`), proving all 8 positive invariants
 // are non-vacuous and catch real concurrency and boundary bugs before Scheme edits.

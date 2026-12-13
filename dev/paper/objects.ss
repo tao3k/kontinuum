@@ -30,16 +30,20 @@
         [validate])))
 (def (formal l q ns)
   (def lp (.@ l path))
-  (def qp (.@ q path))
+  (def qs (if (list? q) q [q]))
   (def (declared-name decl) (cadr (string-split decl #\space)))
-  (milestone 'formally-verified [lp qp]
-    [(check-command ["lean" "+v4.36.0" "-DwarningAsError=true" lp]
-       (map (lambda (decl) (string-append "'Kontinuum." ns "." (declared-name decl) "'"))
-            (.@ l declarations)))
-     (check-command ["quint" "typecheck" qp] [])
-     (check-command ["quint" "test" "--backend=typescript" qp]
-       (map (lambda (decl) (string-append (declared-name decl) " passed"))
-            (.@ q declarations)))]))
+  (milestone 'formally-verified (cons lp (map (lambda (r) (.@ r path)) qs))
+    (cons (check-command ["lean" "+v4.36.0" "-DwarningAsError=true" lp]
+            (map (lambda (decl) (string-append "'Kontinuum." ns "." (declared-name decl) "'"))
+                 (.@ l declarations)))
+          (apply append
+            (map (lambda (r)
+                   (let (qp (.@ r path))
+                     [(check-command ["quint" "typecheck" qp] [])
+                      (check-command ["quint" "test" "--backend=typescript" qp]
+                        (map (lambda (decl) (string-append (declared-name decl) " passed"))
+                             (.@ r declarations)))]))
+                 qs)))))
 (def (study key name url question scope pending sys l q package expr (ns #f))
   (.o id: key title: name source: url claim: question coverage: scope next: pending
       sysml: sys lean: l quint: q
@@ -338,26 +342,32 @@
             "decision_path_peak" "decision_compile_cover" "decision_count_subset" "decision_project_loss" "decision_guard_example"
             "decision_projection_limits" "decision_capacity_limits" "decision_minimum_roster" "decision_campaign_tariff"
             "decision_shared_suffix" "decision_class_histogram" "decision_hidden_offer" "decision_family_price" "decision_ablation")
-     (rollback "entropy_branch_governor" "entropyGateTest" "certificateTest" "fixedBudgetTest" "correlationTest"
-               "overlapThresholdTest" "upkeepTest" "admissionTest" "chosenOnlyAmbiguityTest" "chosenConfidenceTest"
-               "chosenCustodyTest" "chosenMinimumTest" "chosenBudgetTest" "acquisitionLawTest"
-               "acquisitionThresholdTest" "acquisitionAlternativesTest" "acquisitionProvenanceTest"
-               "independentWindowTest" "jointWindowPriceTest" "paidForecastFallbackTest" "ordinaryReceiptValueTest"
-               "authorizedDirectTest" "forecastTailOracleTest" "forecastBeforeReadTest" "noisyStoppingTest"
-               "noisyHistoryTest" "noisyChannelTest" "noisyCountMinimumTest" "noisyCalibrationTest" "noisyPanelTest" "noisyPanelShadowTest"
-               "partialCustodyTest" "partialBandTest" "threeMissRobustTest" "partialPanelReversalTest"
-               "pairedReviewCustodyTest" "pairedReferenceTest" "pairedThreeMissTest" "pairedPanelBudgetTest"
-               "spotFrameTest" "spotRiskTest" "spotStoppingTest" "spotShortTest" "spotCampaignTest"
-               "routedCustodyTest" "routedShortTest" "routedNineTest" "routedBlindPathTest" "routedBoundTest"
-               "jointRouteTest" "jointRiskTest" "jointCampaignTest"
-               "commissionArchiveTest" "commissionAssignmentTest" "commissionStoppingTest" "commissionServiceTest"
-               "offerTerminalTest" "offerEnvelopeTest" "offerAccountingTest" "offerCampaignReplayTest" "offerExpiryTest"
-               "prepaidIndistinguishableTest" "prepaidCustodyTest" "prepaidArchiveWorldsTest" "prepaidRepaymentTest"
-               "settlementIndexCustodyTest" "settlementBlindSearchTest" "settlementIndexedRepaymentTest"
-               "summaryPaidOperationsTest" "summaryConcentratedTest" "summarySubstitutionTest"
-               "scalarReceiptCustodyTest" "scalarReceiptInvoiceTest"
-               "shardLeaseTest" "shardScalarReplayTest" "shardConcentratedRepaymentTest"
-               "returnSlotAuthorityTest" "returnSlotDeliveryTest" "returnSlotDeadlineTest" "decisionDominanceTest" "decisionPartitionTest" "decisionArchiveTest" "decisionDirectFamilyTest")
+     (list
+       (rollback "entropy_branch_budget_forecast" "entropyGateTest" "certificateTest" "fixedBudgetTest" "correlationTest"
+                 "overlapThresholdTest" "upkeepTest" "admissionTest" "chosenOnlyAmbiguityTest" "chosenConfidenceTest"
+                 "chosenCustodyTest" "chosenMinimumTest" "chosenBudgetTest" "acquisitionLawTest"
+                 "acquisitionThresholdTest" "acquisitionAlternativesTest" "acquisitionProvenanceTest"
+                 "independentWindowTest" "jointWindowPriceTest" "paidForecastFallbackTest" "ordinaryReceiptValueTest"
+                 "authorizedDirectTest" "forecastTailOracleTest" "forecastBeforeReadTest")
+       (rollback "entropy_branch_noisy_paired" "noisyStoppingTest"
+                 "noisyHistoryTest" "noisyChannelTest" "noisyCountMinimumTest" "noisyCalibrationTest" "noisyPanelTest" "noisyPanelShadowTest"
+                 "partialCustodyTest" "partialBandTest" "threeMissRobustTest" "partialPanelReversalTest"
+                 "pairedReviewCustodyTest" "pairedReferenceTest" "pairedThreeMissTest" "pairedPanelBudgetTest")
+       (rollback "entropy_branch_spot_routed"
+                 "spotFrameTest" "spotRiskTest" "spotStoppingTest" "spotShortTest" "spotCampaignTest"
+                 "routedCustodyTest" "routedShortTest" "routedNineTest" "routedBlindPathTest" "routedBoundTest"
+                 "jointRouteTest" "jointRiskTest" "jointCampaignTest")
+       (rollback "entropy_branch_commission_offer"
+                 "commissionArchiveTest" "commissionAssignmentTest" "commissionStoppingTest" "commissionServiceTest"
+                 "offerTerminalTest" "offerEnvelopeTest" "offerAccountingTest" "offerCampaignReplayTest" "offerExpiryTest")
+       (rollback "entropy_branch_prepaid_settlement"
+                 "prepaidIndistinguishableTest" "prepaidCustodyTest" "prepaidArchiveWorldsTest" "prepaidRepaymentTest"
+                 "settlementIndexCustodyTest" "settlementBlindSearchTest" "settlementIndexedRepaymentTest"
+                 "summaryPaidOperationsTest" "summaryConcentratedTest" "summarySubstitutionTest"
+                 "scalarReceiptCustodyTest" "scalarReceiptInvoiceTest")
+       (rollback "entropy_branch_shard_decision"
+                 "shardLeaseTest" "shardScalarReplayTest" "shardConcentratedRepaymentTest"
+                 "returnSlotAuthorityTest" "returnSlotDeliveryTest" "returnSlotDeadlineTest" "decisionDominanceTest" "decisionPartitionTest" "decisionArchiveTest" "decisionDirectFamilyTest"))
      "EntropyBranchGovernor"
      (string-append "EntropyBranchGovernor::MayFork(true,true,true,EntropyBranchGovernor::Fits(12,2,2,8,4,2,2),4,2,4,1) and not EntropyBranchGovernor::MayFork(true,true,true,true,2,2,4,1) and not EntropyBranchGovernor::Fits(12,2,2,8,4,3,2)"
                     " and EntropyBranchGovernor::MayUsePanel(true,true,true,75,true) and not EntropyBranchGovernor::MayUsePanel(true,true,true,74,true)"
@@ -610,7 +620,10 @@
 
 (def (verify-idea id)
   (def item (lookup-idea id))
-  (for-each (lambda (ref) (verify-reference id ref))
+  (for-each (lambda (ref)
+              (if (list? ref)
+                (for-each (lambda (r) (verify-reference id r)) ref)
+                (verify-reference id ref)))
             [(.@ item sysml) (.@ item lean) (.@ item quint)])
   (let loop ((stages (.@ item milestones)) (allowed '(modeled formally-verified implemented)) (status 'proposed))
     (if (null? stages) status
@@ -643,7 +656,9 @@
   (display "\n  Claim   " out) (display (.@ item claim) out)
   (show-reference out "SysML" (.@ item sysml))
   (show-reference out "Lean " (.@ item lean))
-  (show-reference out "Quint" (.@ item quint))
+  (if (list? (.@ item quint))
+    (for-each (lambda (r) (show-reference out "Quint" r)) (.@ item quint))
+    (show-reference out "Quint" (.@ item quint)))
   (display "\n  Evidence scope  " out) (display (.@ item coverage) out)
   (display "\n  Next  " out) (display (.@ item next) out) (newline out))
 (def (paper-report selection)

@@ -120,7 +120,7 @@ gives the audited source revision, exact commands, guarded work units and counte
 * Governor admission at a high-entropy continuation cut
 
 Run =just paper entropy-gated-branching= to check the [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml][SysML v2 contract]],
-[[file:lean/EntropyBranchGovernor.lean][Lean theorems]] and [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt][Quint finite model]]. The [[https://aclanthology.org/2026.eacl-long.235/][entropy-gated branching paper]]
+[[file:lean/EntropyBranchGovernor.lean][Lean theorems]] and [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt][Quint finite model]]. The [[https://aclanthology.org/2026.eacl-long.235/][entropy-gated branching paper]]
 nominates a split when next-token Shannon entropy strictly exceeds a tuned
 threshold, then deduplicates and scores candidates. The Governor study adds a
 resource and verified-outcome decision to this nomination. For integer token
@@ -234,7 +234,7 @@ with the unknown overlap. Apply the comparison to every feasible competitor.
 Both keep and defer can win under exactly the same evidence rule as fork.
 On ambiguity the declared fallback gives priority to a funded parent, then
 defer. This fallback has no claim of statistical superiority.
-[[file:lean/EntropyBranchGovernor.lean::theorem chosen_discordance][Unpaired bounds]] · [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run chosenBudgetTest][Three-way decisions]]
+[[file:lean/EntropyBranchGovernor.lean::theorem chosen_discordance][Unpaired bounds]] · [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run chosenBudgetTest][Three-way decisions]]
 
 | POO lifetime | Minimum information for this query |
 |--------------+------------------------------------|
@@ -295,7 +295,7 @@ us how often a claimed band can be wrong. It supplies neither the frequency
 of decisive panels nor the prevalence of useful forks. With an empty log,
 two admissible forecasts can recommend opposite purchases.
 [[file:lean/EntropyBranchGovernor.lean::theorem no_unconditional_purchase][Lean counterexample]] ·
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run acquisitionProvenanceTest][Forecast qualification]]
+[[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run acquisitionProvenanceTest][Forecast qualification]]
 
 On a fully funded horizon, write L for expected successes forgone during
 the original 75 encounters, and G for expected additional successes on one
@@ -338,7 +338,7 @@ every realization. The Lean specialization uses exact integer probability
 masses; Quint independently integrates all 27 low/wide/high combinations
 from the count histograms and replays the public model's decision at each
 arrival. [[file:lean/EntropyBranchGovernor.lean::theorem first_paid_reuse][Unbounded threshold proof]] ·
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run acquisitionThresholdTest][Ex ante comparison]]
+[[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run acquisitionThresholdTest][Ex ante comparison]]
 
 | Prior π | Exploration loss L | Gain per fully funded reuse G | First strict win | Cap funding all forks at that reuse count |
 |---------+--------------------+-------------------------------+------------------+------------------------------------------|
@@ -437,7 +437,7 @@ long-window test inconclusive. Five useful clusters out of 100 cannot
 justify the 5% floor with this test. No assertion guarantees 41 matches in
 the next realized window. This is a sufficient design, not a minimum sample
 size. [[file:lean/EntropyBranchGovernor.lean::theorem factual_forecast_side][Factual projection law]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run independentWindowTest][Custody and expiry controls]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run independentWindowTest][Custody and expiry controls]]
 
 *** When spending 575 survives the comparison
 
@@ -479,7 +479,7 @@ budget alone cannot create the missing evidence. Where a genuinely new
 external sample is required, its recruitment, diagnostics and completed
 windows must be separately funded. The spending threshold applies to a
 qualified historical forecast and the fixed live horizon.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run paidForecastFallbackTest][Paid reads and no-read fallback]]
+[[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run paidForecastFallbackTest][Paid reads and no-read fallback]]
 
 Before buying the forecast itself, distinguish the confidence procedure
 from expected return. For a true population with 4% useful cohorts and
@@ -499,7 +499,7 @@ policy at the original cap B. With only a set of plausible laws, a strict
 distribution-robust grant requires the difference to be positive for each
 law. Any set containing the 4% all-long example fails that test.
 [[file:lean/EntropyBranchGovernor.lean::theorem forecast_can_lose_before_read][Pre-read counterexample]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run forecastBeforeReadTest][Exact average across possible archives]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run forecastBeforeReadTest][Exact average across possible archives]]
 
 *** Information from continuing or deferring
 
@@ -529,7 +529,7 @@ positive 575 decision requires the actual policy family to demand a sealed
 panel for fork authorization. Transport, noisy diagnostics, adaptive
 general receipt laws and real tariffs remain open research items.
 [[file:lean/EntropyBranchGovernor.lean::theorem direct_receipt_reverses][Direct comparison]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run ordinaryReceiptValueTest][Factual posterior replay]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::run ordinaryReceiptValueTest][Factual posterior replay]]
 
 ** Sequential decisions from noisy, chosen-arm receipts
 
@@ -563,7 +563,7 @@ independent multiplication. This is the belief-state construction in
 [[https://cs.brown.edu/research/pubs/techreports/reports/CS-96-08.html][Kaelbling, Littman and Cassandra]].
 [[file:lean/EntropyBranchGovernor.lean::theorem chosen_factorization][Chosen history]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem noisy_value_scale][Scale invariance]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyCalibrationTest][Calibration coverage]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run noisyCalibrationTest][Calibration coverage]]
 
 *** When another paid read changes the action
 
@@ -618,7 +618,7 @@ versus four successes have identical capped (2,2) tallies and remaining
 cash, yet the last fully funded choice changes from fork to keep.
 An alternative calibration can also flip the decision on the same bit.
 [[file:lean/EntropyBranchGovernor.lean::theorem receipt_policy_attains][Attainable optimum]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyStoppingTest][Exact policy enumeration]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run noisyStoppingTest][Exact policy enumeration]]
 
 *** Pricing the 75-slot panel against adaptive delay
 
@@ -674,7 +674,7 @@ attestation or custody obligation must be priced. Weak direct signals
 alone do not justify commissioning. These rates and the 75% authorization
 example are illustrative contracts, not qualified deployment estimates.
 [[file:lean/EntropyBranchGovernor.lean::theorem weak_first_action_bound][Adaptive delay bound]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyPanelTest][Same-budget panel and open-cut comparison]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run noisyPanelTest][Same-budget panel and open-cut comparison]]
 
 ** Reference labels on only part of the chosen-arm history
 
@@ -721,7 +721,7 @@ also require support and valid selection within the relevant type/stratum,
 plus transfer of its conditional law. An absent action or a hidden routing
 signal leaves that claim open. Missing service bits need their own missing
 status. [[file:lean/EntropyBranchGovernor.lean::theorem partial_factual_bounds][Sharp bounds]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run partialCustodyTest][Label custody]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run partialCustodyTest][Label custody]]
 · [[https://pubmed.ncbi.nlm.nih.gov/21109454/][Partial verification bias study]]
 
 *** Finite reference law and statistical coverage for new cohorts
@@ -797,7 +797,7 @@ bit. Thus no fork-first policy has a strict robust advantage over all direct
 first actions here, even with a wider set of rates. The exact deterministic
 maximin ranking in the table concerns the finite reference set.
 [[file:lean/EntropyBranchGovernor.lean::theorem partial_first_reversal][Oracle bounds]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run threeMissRobustTest][Common-policy enumeration]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run threeMissRobustTest][Common-policy enumeration]]
 
 *** The 575-unit study against leaving the work to later offers
 
@@ -844,7 +844,7 @@ deployment must be valued separately. These margins concern fixed synthetic
 histories and tariffs; no production prevalence, tariff or error rate was
 measured.
 [[file:lean/EntropyBranchGovernor.lean::theorem population_defer_floor][Population lower bound]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run partialPanelReversalTest][Same-cap study replay]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run partialPanelReversalTest][Same-cap study replay]]
 
 ** Paired reviewers with correlated errors and a fallible arbiter
 
@@ -926,7 +926,7 @@ policies if used as a joint law. No untouched action acquires a factual
 outcome through adjudication.
 [[file:lean/EntropyBranchGovernor.lean::theorem bounded_ref_projection][Sharp reference projection]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem paired_receipt_rates][Receipt rate bounds]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run pairedReferenceTest][Paired worlds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run pairedReferenceTest][Paired worlds]]
 
 *** Three failures and 34 units
 
@@ -1013,7 +1013,7 @@ contingent buy/wait policy over its possible replies before paying.
 The result here rules out an immediate 575 commitment on this record.
 [[file:lean/EntropyBranchGovernor.lean::theorem paired_population_floor][Population floor]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem paired_panel_separation][Budget and payoff separation]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run pairedPanelBudgetTest][Paid panel replay]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_noisy_paired.qnt::run pairedPanelBudgetTest][Paid panel replay]]
 
 ** Paying for a reference audit of agreement errors
 
@@ -1074,7 +1074,7 @@ four per tested cell if either one can issue a warrant. A decision to
 preselect one cell using already frozen, independent evidence can spend
 the full allowance there. Adaptive looks need the joint stopping law.
 [[file:lean/EntropyBranchGovernor.lean::theorem audit_exact_coverage][Exact coverage]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run spotRiskTest][Subset enumeration]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run spotRiskTest][Subset enumeration]]
 · [[https://arxiv.org/abs/2006.04347][Waudby-Smith and Ramdas on sequential sampling without replacement]]
 
 *** POO records and choice of which cell to audit
@@ -1215,7 +1215,7 @@ earlier 95% population sampling law and this archive audit have separate
 premises. The payoff table uses empirical conditional transport. Combining
 two uncertain warrants requires an explicit joint error budget.
 [[file:lean/EntropyBranchGovernor.lean::theorem audit_purchase_frontier][Financed purchase thresholds]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run spotCampaignTest][Paid paths and ex ante comparison]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run spotCampaignTest][Paid paths and ex ante comparison]]
 
 ** Choosing the first paid reference with unknown direct rewards and type counts
 
@@ -1287,7 +1287,7 @@ regardless of the order of queries. With just one total trusted label the
 older orientation witness also gives an absolute worst-case reward of zero.
 Additional pre-existing anchors must enter the completion problem explicitly.
 [[file:lean/EntropyBranchGovernor.lean::theorem routed_short_loss][Paid short comparison]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedShortTest][Same visible hit]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run routedShortTest][Same visible hit]]
 
 *** Budget 950 and the loss of the nine-clean threshold
 
@@ -1357,7 +1357,7 @@ losing world buys with probability at most 5% + 9/1,000,001 in the
 winning world, averaged over the indicated hiding design. This is a
 power bound for these worlds. It does not assign them prior probabilities.
 [[file:lean/EntropyBranchGovernor.lean::theorem routed_rare_positions][Coupling bound]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedNineTest][Paid replays]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run routedNineTest][Paid replays]]
 
 *** One affordable rule that really switches groups
 
@@ -1423,7 +1423,7 @@ nor a distribution that would justify commissioning the 48 checks in
 advance. The 48 are sufficient on the specified replies. No claim of a
 minimum sample size or of production tariff calibration is made.
 [[file:lean/EntropyBranchGovernor.lean::theorem routed_screen_rates][Rates from chosen bits]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedBoundTest][Funded service paths]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run routedBoundTest][Funded service paths]]
 
 *** Minimum POO evidence for ASCENT
 
@@ -1451,7 +1451,7 @@ query reads four counters. Constructing an index requires visiting the
 source roots. An unavailable or unpriced frame cannot be substituted
 with a sample of convenient respondents.
 [[file:lean/EntropyBranchGovernor.lean::theorem routed_exact_cell][Exact count projection]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedCustodyTest][Cross-group custody]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run routedCustodyTest][Cross-group custody]]
 
 *** A 575-unit purchase against both direct actions
 
@@ -1515,7 +1515,7 @@ For the short budget the same cold price leaves 34−2−18−1−6 = 7 after
 three keep misses and one check. A fork costs 8. If the ballots were
 already paid, the existing same-transcript counterexample still applies
 at 9. Nine clean long checks cannot reach any grant in this route.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointRouteTest][Paid route, stop and grant]]
+[[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run jointRouteTest][Paid route, stop and grant]]
 
 **** What one statistical grant covers
 
@@ -1557,7 +1557,7 @@ fixed null world. It supplies neither a posterior on a particular pass
 nor a promise of a realized success on a particular run.
 [[file:lean/EntropyBranchGovernor.lean::theorem joint_oracle_null][Direct oracle comparison]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem joint_false_grant][Finite-population risk]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointRiskTest][Independent row check]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run jointRiskTest][Independent row check]]
 
 **** What warrants paying for the first reference?
 
@@ -1597,7 +1597,7 @@ quotas, identifying the qualification rate in an independent campaign
 archive and pricing delayed acquisition remain open. These are synthetic
 proof witnesses. They provide no observed engine success or timing rates.
 [[file:lean/EntropyBranchGovernor.lean::theorem joint_commission][Commission break-even]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointCampaignTest][Paid two-world replay]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_spot_routed.qnt::run jointCampaignTest][Paid two-world replay]]
 
 *** Commissioning the first check from chosen campaign outcomes
 
@@ -1693,8 +1693,8 @@ These are path-specific first crossings. Even with the best possible
 score differences a factor is bounded by two, so four blocks can never
 cross 20 from one. Repeated tests against one campaign root violate the
 sampling premise. These examples do not assert a production sample size.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionArchiveTest][Closure, missing receipts and paid looks]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionStoppingTest][Optional stopping and repeated-root control]]
+[[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run commissionArchiveTest][Closure, missing receipts and paid looks]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run commissionStoppingTest][Optional stopping and repeated-root control]]
 
 **** Pay for history and service on the same terms
 
@@ -1723,7 +1723,7 @@ scores 27.25 (previously 27.3) and the adverse one approximately 4.925
 (previously 4.975), against direct 5.8 in both. The comparison replays
 the existing Governor, including its paid queries. An old price version
 therefore cannot silently supply the new policy's chosen outcome.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionServiceTest][Actual service replay at nine units]]
+[[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run commissionServiceTest][Actual service replay at nine units]]
 
 In the 20-triple fixture each bought audit consumes the nine remaining
 units. Per triple the actual three policies charge or reserve 950, 585 and
@@ -1800,7 +1800,7 @@ funding, dispatch choice and deadline independently, then compares the
 licensed implication with a separate cold execution used only as a test
 oracle. Unavailable reach/commit facts block the projection.
 [[file:lean/ClauseSuffixRejoin.lean::theorem offer_terminal_splice][Terminal consequence of suffix reuse]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerTerminalTest][Same-text and unreachable-cut controls]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run offerTerminalTest][Same-text and unreachable-cut controls]]
 
 **** Exact bound with coarse or individual receipts
 
@@ -1826,7 +1826,7 @@ or late reads earn no credit. For further background on bounding
 unchosen outcomes with a bounded support see Manski. The compiler
 witnesses and priced campaign calculations here are project-specific.
 [[file:lean/EntropyBranchGovernor.lean::theorem offer_counts_attained][Sharp count endpoints]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerEnvelopeTest][Exhaustive three-offer completions]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run offerEnvelopeTest][Exhaustive three-offer completions]]
 · [[https://ipcid.org/evaluation/outros_temas/Manski%20-%20Nonparametric%20Bounds.pdf][Manski, Nonparametric Bounds on Treatment Effects]]
 
 Sum eliminated successes over the two missing roots of each *fixed*
@@ -1888,8 +1888,8 @@ It leaves the joint bound at 2,980 and costs 120 extra units per L root
 relative to stopping at 58. A miss on any paid row can similarly make a
 funded quota insufficient. These are attainable example costs and ceilings, conditional on the stated coverage.
 [[file:lean/EntropyBranchGovernor.lean::theorem offer_direct_binding][Which root determines repayment]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerCampaignReplayTest][Chosen totals and alternate oracle]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerAccountingTest][Paid source receipts and dependency sharing]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run offerCampaignReplayTest][Chosen totals and alternate oracle]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run offerAccountingTest][Paid source receipts and dependency sharing]]
 
 **** Is there enough time before expiry?
 
@@ -1925,7 +1925,7 @@ help only with a justified implication for the corresponding offers under
 the full direct schedule, and funding for its validation. Identifying
 such a summary is open.
 [[file:lean/EntropyBranchGovernor.lean::theorem offer_study_residual][Residual study evidence]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerExpiryTest][Expiry and budget cutoffs]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::run offerExpiryTest][Expiry and budget cutoffs]]
 
 POO therefore needs an immutable join keyed by campaign, offer and
 ordered policy pair. Each join includes its versioned scope, closed chosen receipt and cost,
@@ -1950,7 +1950,7 @@ outcomes are unknown.
 
 | Source available for inspection | What its consumer can establish |
 |---------------------------------+---------------------------------|
-| [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::type History][Paid study settlement]] | 575 pays 425 for 25 executions of each action, 75 to assign/log and 75 to settle. Each receipt checks the study key, slot, chosen action and result. The history keeps issued and terminal slot sets and capped hit/miss counts per action. Settlement buys no proof of a whole unchosen schedule. |
+| [[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::type History][Paid study settlement]] | 575 pays 425 for 25 executions of each action, 75 to assign/log and 75 to settle. Each receipt checks the study key, slot, chosen action and result. The history keeps issued and terminal slot sets and capped hit/miss counts per action. Settlement buys no proof of a whole unchosen schedule. |
 | [[file:../../server/http-gateway/plan-semantics.ss::(def (capture-prefix budget)][Clause parser]] and [[file:../../server/http-gateway/plan-owner.ss][plan owner]] | The grammar checkpoint covers the budget prefix. The owner records one authorization at clause start, along with the clause, budget, selected quote, revision, resumption and write receipt in the result. A ceiling constrains the selected supplier. An alternative policy could still complete through a different route. |
 | [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-commit-write!][Write ledger]] and [[file:../evidence/plan-revision-http.json][HTTP evidence]] | Two revisions expose six A/B/C rows with three distinct write IDs. B's quote changes while its budget, session, clause and write receipt agree. The store deduplicates by write ID. The file supplies neither membership in these 20 studies nor their two original terminal-verifier contracts. |
 
@@ -1968,7 +1968,7 @@ selected encounters. Transferring any one of them to a whole-policy failure
 needs an implication for that particular offer. Repeating the same write
 across revisions provides no such implication.
 [[file:lean/EntropyBranchGovernor.lean::theorem prepaid_no_credit][Indistinguishability for any sound reader]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidArchiveWorldsTest][Twenty-root counterexample]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run prepaidArchiveWorldsTest][Twenty-root counterexample]]
 
 For a credit on (study root, offer, comparator), POO must expose enough
 already-retained data to bind the original enrollment and offer to its
@@ -2000,7 +2000,7 @@ exclusion. The HTTP example has no evidence that these were its registered
 programs. Installing these guards retrospectively would change the policy
 whose gain was estimated.
 [[file:lean/EntropyBranchGovernor.lean::theorem prepaid_forced_failure][All legal completions criterion for the guard language]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidCustodyTest][Stale rows, duplicate delivery and open paths]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run prepaidCustodyTest][Stale rows, duplicate delivery and open paths]]
 
 ***** Who can pay to read it?
 
@@ -2046,7 +2046,7 @@ last read. Additional lookups, scans or lifetime costs must be priced before
 using the positive example. If the guard cannot be established at opening,
 the Governor can stop there.
 [[file:lean/EntropyBranchGovernor.lean::theorem prepaid_reader_capacity][Per-reader capacity]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidRepaymentTest][Priced 60-ledger witness and negative controls]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run prepaidRepaymentTest][Priced 60-ledger witness and negative controls]]
 
 ***** Does 8,000 repay the acquisition?
 
@@ -2090,7 +2090,7 @@ authorizations under =write_id= and preserves write order. Fetching a known
 write by ID and finding *all* settled offers below a cap are different
 queries. The inspected settlement has no binding between those tool writes,
 panel slots and an addressable cap index.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def receive][Chosen settlement fields]]
+[[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::pure def receive][Chosen settlement fields]]
 · [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-commit-write!][Write insertion and deduplication]]
 
 The worked index has a single bucket for immutable authorization caps below
@@ -2153,7 +2153,7 @@ chosen receipts and history on the synthetic stream. Transfer of the existing
 gain also requires the real enrollment, observations, decisions, reservations,
 service deadlines and policy law to hold under the replacement.
 [[file:lean/EntropyBranchGovernor.lean::theorem settlement_source_frontier][General source price ceiling]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementIndexCustodyTest][Reverse delivery, moved caps, missing and duplicate receipts]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run settlementIndexCustodyTest][Reverse delivery, moved caps, missing and duplicate receipts]]
 
 ***** Same offers and policies, different discovery costs
 
@@ -2196,8 +2196,8 @@ entries on individually funded readers. Relative to the previous known-address
 reader the unknown-location index costs 101 extra units (40 directory/end
 checks and 61 enumerations).
 [[file:lean/EntropyBranchGovernor.lean::theorem settlement_blind_transcript][Adaptive indistinguishability]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementBlindSearchTest][Blind and indexed readers on identical offers]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementIndexedRepaymentTest][Empty, mixed and overloaded readers]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run settlementBlindSearchTest][Blind and indexed readers on identical offers]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run settlementIndexedRepaymentTest][Empty, mixed and overloaded readers]]
 
 At the previously quoted 0.220 per comparable funded use, 8,000 uses yield
 1,760 expected successes. With the existing evidence, residual loss is at
@@ -2236,8 +2236,8 @@ the first-admission check, pricing setup, seal and pin at one apiece plus
 one join and one new update on each of the 75 slots gives E = 153 and
 S = 1,103. These unit add-on prices are illustrative; the zero-headroom
 result applies at any strictly positive marginal price.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def receive][Original settlement]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def sealCommission][Chosen prefix sealing]]
+[[file:quint/transactional-plan-rollback/entropy_branch_budget_forecast.qnt::pure def receive][Original settlement]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::pure def sealCommission][Chosen prefix sealing]]
 · [[file:../../server/http-gateway/plan-owner.ss::(def (start-clause!][Per-clause tool authority]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem summary_shared_freshness][One admission suffices for both counters]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem summary_original_budget][Original price boundary]]
@@ -2254,7 +2254,7 @@ a pair supplied by the same producer leaves that ambiguity. With even an
 available paid posting, the previous row-by-row reader could afford at most
 16 validations on an ordinary L or 7 on the L responsible for reduction.
 [[file:lean/EntropyBranchGovernor.lean::theorem summary_joint_warrant][Exact criterion over compatible executions]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run summarySubstitutionTest][One-slot change, replay, expired rights and forged claims]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run summarySubstitutionTest][One-slot change, replay, expired rights and forged claims]]
 
 One conditional witness avoids creating any new object on S. Suppose the
 *original authoritative plan input* already stores each immutable cap as
@@ -2335,7 +2335,7 @@ added by this review.
 The numerical witness separates the cost of checking a summary from the
 evidence that it was available at the original price. The latter, the real
 reader tariff and funded bookings before expiry remain open in Dev.paper.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run summaryConcentratedTest][Concentrated archive and all 60 ledgers]]
+[[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run summaryConcentratedTest][Concentrated archive and all 60 ledgers]]
 · [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def ConcentratedSettlementSummary][SysML settlement summary contract]]
 
 **** Which individual clause authorizations survive until the final review?
@@ -2390,7 +2390,7 @@ the enrolled study offers would fail.
 · [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-reset!][Fact and write clearing]]
 · [[file:../../server/http-gateway/main.ss][Server initialization]]
 · [[file:../../t/integration/http/revise_plan.py][Client lifecycle and historical assertions]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run scalarReceiptCustodyTest][Live, cleared, expired and retained paths]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run scalarReceiptCustodyTest][Live, cleared, expired and retained paths]]
 
 ***** Minimum charge and its owner
 
@@ -2435,7 +2435,7 @@ tariff. Five units remain after eight attempts.
 Even removing the entire reduction leaves 1,202 on the dense reader for
 61 favorable attempts. A nonfinal L can afford 19. Other roots' slack
 does not pay the dense root's charges under the registered protocol.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def openPaid][Source and reader identities fixed at enrollment]]
+[[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::pure def openPaid][Source and reader identities fixed at enrollment]]
 
 For the 8-inspection example each S uses 950, each K uses 946, each of
 the first 19 Ls seals a zero-credit review at 836, and the last L uses 945.
@@ -2459,7 +2459,7 @@ candidate locations in the reader.
 [[file:lean/EntropyBranchGovernor.lean::theorem scalar_receipt_query_floor][Information floor]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem scalar_last_pivot][Unseen final offer]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem scalar_separate_ledgers][Per-owner budget condition]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run scalarReceiptInvoiceTest][Tight invoices and rejected over-budget books]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::run scalarReceiptInvoiceTest][Tight invoices and rejected over-budget books]]
 
 ***** 8,000 funded uses
 
@@ -2485,8 +2485,8 @@ HTTP records. A remaining balance by itself supplies neither right. On
 that evidence ASCENT can credit 0 additional exclusions on each
 comparator. Even granting the last local reader every assumption in the
 preceding scalar quote only permits eight inspections.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def openPaid][Original reader/source binding]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def sealCommission][Block closure]]
+[[file:quint/transactional-plan-rollback/entropy_branch_prepaid_settlement.qnt::pure def openPaid][Original reader/source binding]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_commission_offer.qnt::pure def sealCommission][Block closure]]
 · [[file:../evidence/plan-revision-http.json][Observed individual receipts]]
 
 ***** A prospective schedule with independent account and evidence lifetimes
@@ -2518,8 +2518,8 @@ its authenticated return is still readable by the final L at 40. The
 reducer needs its own open account and return access at that time.
 Quint exercises expiry of each right independently, early completion,
 late registration, premature consumption and a delivery to the wrong reader.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardLeaseTest][Registration and authority]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardScalarReplayTest][Transfer and deadline checks]]
+[[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run shardLeaseTest][Registration and authority]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run shardScalarReplayTest][Transfer and deadline checks]]
 
 POO would need to preserve the following relationships to support this decision.
 
@@ -2602,7 +2602,7 @@ loss ceiling, comparable per-use lower gain of 0.220 and 8,000 distinct
 funded uses before expiry. At 61/61 the first strictly positive integer
 reuse count is 7,996. Rights, prices, live bookings and comparable gain
 under a new enrollment still require evidence before spending 575.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardConcentratedRepaymentTest][Whole campaign with actual scalar checks and original reduction]]
+[[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run shardConcentratedRepaymentTest][Whole campaign with actual scalar checks and original reduction]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem shard_repayment][Strict payback threshold]]
 · [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def RegisteredScalarReaders][SysML contract]]
 
@@ -2653,7 +2653,7 @@ A ready bit in POO would also need a publication and access contract before
 ASCENT could use it as a substitute for these reads.
 [[file:lean/EntropyBranchGovernor.lean::theorem return_schedule][Arbitrary duplicate and reordered installs]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem return_observed_sound][Interleaved reads at the cut]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotAuthorityTest][Rights, packet loss, replay and expiry]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run returnSlotAuthorityTest][Rights, packet loss, replay and expiry]]
 
 ***** Who pays for a slot and the next lookup?
 
@@ -2734,8 +2734,8 @@ yield 1,760 against loss ceilings of 1,759 (61/61), 1,760 (61/60), 1,766
 (54/54) or 1,820 (0/0). The archived project evidence still warrants 0/0
 under the original enrollment. The contract, prices and timely visibility
 in the funded slot examples need independent evidence for a deployment.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotDeliveryTest][Reordered return, budgets and original archive reducer]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotDeadlineTest][Late publication and indistinguishable prefix]]
+[[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run returnSlotDeliveryTest][Reordered return, budgets and original archive reducer]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run returnSlotDeadlineTest][Late publication and indistinguishable prefix]]
 · [[file:lean/EntropyBranchGovernor.lean::theorem return_late_transcript][Timed empty-read law]]
 · [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def AddressedVerifierReturns][SysML return contract]]
 
@@ -2775,7 +2775,7 @@ Conceptually this follows work on separating a functional aggregate query
 from its semantically equivalent evaluation plans. The inclusion proof and
 the ledger calculations here specialize that idea to the Governor.
 [[https://arxiv.org/abs/1504.04044][Abo Khamis, Ngo and Rudra, FAQ: Questions Asked Frequently]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionDominanceTest][Eligibility and rejection examples]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run decisionDominanceTest][Eligibility and rejection examples]]
 
 The projected worker still consumes a scalar checkpoint and a matching tool
 receipt for each addressed offer. It pays two units for delivery and
@@ -2829,7 +2829,7 @@ cover 75 under this tariff. The five-worker witness uses every unit on
 two worker accounts when their retry is exercised. A changed tariff
 requires rechecking each account.
 [[file:lean/EntropyBranchGovernor.lean::theorem decision_capacity_limits][Capacity table]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionPartitionTest][All subsets of original readers and overlap controls]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run decisionPartitionTest][All subsets of original readers and overlap controls]]
 
 The five-range L19 bill is =930 + 2e= for e empty probes each followed
 by a paid reread. Quint exercises ten empties before the last successful
@@ -2840,7 +2840,7 @@ cut, it contains twelve decisive offers in this fixture. The visible result
 is 49/49, loss 1,771 and margin −11. Waiting for fewer workers gives more
 polling headroom and concentrates the evidence lost to a permanent straggler.
 No arrival distribution, realized throughput or new funded demand is assumed.
-[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionArchiveTest][Actual raw inputs, invalid row, stale generation, late reads and 60 ledgers]]
+[[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run decisionArchiveTest][Actual raw inputs, invalid row, stale generation, late reads and 60 ledgers]]
 
 **** The larger cost is alignment on forty direct roots
 
@@ -2893,7 +2893,7 @@ units. At C = 86 the whole five-range campaign would cost 45,500, including
 111 per direct alignment. That is a price threshold. No original plan
 authority, construction receipt or measured price establishes it today.
 [[file:lean/EntropyBranchGovernor.lean::theorem decision_family_price][Strict and 10,000-unit price thresholds]]
-· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionDirectFamilyTest][Dense oracle and missing-exception counterexample]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_shard_decision.qnt::run decisionDirectFamilyTest][Dense oracle and missing-exception counterexample]]
 
 * Specifications, Bounds & Checked Properties
 
