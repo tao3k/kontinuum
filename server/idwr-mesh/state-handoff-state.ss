@@ -37,6 +37,8 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec)
@@ -309,7 +311,7 @@
                 (cons (list->hash-table
                         `(("response_id"          . ,rid)
                           ("tenant_domain"        . ,(state-handoff-alist-ref rec 'tenant-domain 1001))
-                          ("model"                . ,(state-handoff-alist-ref rec 'model "qwen4-35b-a3b"))
+                          ("model"                . ,(state-handoff-alist-ref rec 'model (active-serve-default-model-id "qwen4-35b-a3b")))
                           ("previous_response_id" . ,(state-handoff-alist-ref rec 'previous-response-id ""))
                           ("pack_generation"      . ,gen)))
                       out))))

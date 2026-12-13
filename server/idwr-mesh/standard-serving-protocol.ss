@@ -137,7 +137,8 @@
     (standard-serving-protocol-spec-admissible? ctx))
   (step: (ctx _escape!)
     (let* ((obj       (standard-alist-ref ctx 'obj #f))
-           (raw-model (or (and (hash-table? obj) (hash-get obj "model")) "qwen4-35b-a3b"))
+           (raw-model (or (and (hash-table? obj) (hash-get obj "model"))
+                          (standard-default-model-id)))
            (model     (standard-canonical-model raw-model)))
       (cons (cons 'validated? #t)
             (cons (cons 'canonical-model model) ctx)))))
@@ -157,7 +158,7 @@
                    (standard-sleep-state-snapshot gw)
                    '((sleeping . #f) (level . 0) (epoch . 0)))))
       `((admitted        . #t)
-        (canonical-model . ,(standard-alist-ref ctx 'canonical-model "qwen4-35b-a3b"))
+        (canonical-model . ,(standard-alist-ref ctx 'canonical-model (standard-default-model-id)))
         (sleep-epoch     . ,(standard-alist-ref snap 'epoch 0))))))
 
 (define-composed-pipeline StandardServingPipeline.

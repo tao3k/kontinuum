@@ -198,6 +198,21 @@
       (.ref p slot-sym)
       'absent)))
 
+;; Derive canonical model checkpoint directory from a POO `ModelCatalog` default
+;; model identifier whenever `KONTINUUM_MODEL_DIR` is not explicitly overridden.
+(def (%sbc-default-model-dir-for-id mid)
+  (cond
+   ((or (string=? mid "qwen4-35b-a3b-moe")
+        (string=? mid "qwen4-35b-a3b"))
+    ".cache/models/Qwen4-35B-A3B")
+   ((string=? mid "gemma4-31b-dense")
+    ".cache/models/Gemma4-31B-Dense")
+   ((or (string=? mid "gemma-4-26b-a4b")
+        (string=? mid "gemma4-26b-a4b-moe"))
+    ".cache/models/Gemma-4-26B-A4B")
+   (else
+    (string-append ".cache/models/" mid))))
+
 (def (%sbc-domain-layer-present? rt domain-id)
   (and rt (memq domain-id (dynamic-config-domain-ids rt))
        (fx> (dynamic-config-active-gen rt domain-id) 1)))
@@ -257,7 +272,7 @@
                       ("stage" "workload-preset")
                       ("error" pre-err))
                 #f)
-        (let ((preset-max-batch (if (%sbc-nonempty? preset)
+        (let* ((preset-max-batch (if (%sbc-nonempty? preset)
                                   (%sbc-serving-slot-val rt 'max-concurrent-seqs)
                                   'absent))
               (preset-tc-dir    (if (and (%sbc-nonempty? preset)
@@ -267,6 +282,13 @@
               (preset-drift-bps (if (and (%sbc-nonempty? preset)
                                          (%sbc-domain-layer-present? rt 'tile-catalog))
                                   (%sbc-tile-catalog-slot-val rt 'drift-threshold-bps)
+                                  'absent))
+              (preset-def-mid   (if (and (%sbc-nonempty? preset)
+                                         (%sbc-domain-layer-present? rt 'models))
+                                  (%sbc->str (dynamic-config-default-model-id rt))
+                                  'absent))
+              (preset-model-dir (if (and (string? preset-def-mid) (%sbc-nonempty? preset-def-mid))
+                                  (%sbc-default-model-dir-for-id preset-def-mid)
                                   'absent)))
           (let-values (((dir-ok? dir-err loaded-leaves) (%sbc-apply-optional-dir! rt cfg-dir)))
             (if (not dir-ok?)
@@ -300,6 +322,15 @@
                                                         preset-drift-bps)))
                                     (%sbc-tile-catalog-slot-val rt 'drift-threshold-bps)
                                     'absent))
+                     (cur-def-mid (if (memq 'models (dynamic-config-domain-ids rt))
+                                    (%sbc->str (dynamic-config-default-model-id rt))
+                                    ""))
+                     (dir-model-dir (if (and (%sbc-nonempty? cfg-dir)
+                                             (%sbc-domain-layer-present? rt 'models)
+                                             (%sbc-nonempty? cur-def-mid)
+                                             (not (equal? cur-def-mid preset-def-mid)))
+                                      (%sbc-default-model-dir-for-id cur-def-mid)
+                                      'absent))
                      (params      (make-hash-table))
                      (prov        (make-hash-table))
                      (env-int-opt (lambda (k)
@@ -314,7 +345,7 @@
                      (port        (%sbc-resolve-param! params prov "port"
                                     (env-int-opt "KONTINUUM_PORT") 'absent 'absent (.@ base-proto port)))
                      (model-dir   (%sbc-resolve-param! params prov "model_dir"
-                                    (env-str-opt "KONTINUUM_MODEL_DIR") 'absent 'absent (.@ base-proto model-dir)))
+                                    (env-str-opt "KONTINUUM_MODEL_DIR") dir-model-dir preset-model-dir (.@ base-proto model-dir)))
                      (backend     (%sbc-resolve-param! params prov "backend"
                                     (env-str-opt "KONTINUUM_BACKEND") 'absent 'absent (.@ base-proto backend)))
                      (linear-mode (%sbc-resolve-param! params prov "linear_mode"

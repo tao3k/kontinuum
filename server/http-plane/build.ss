@@ -49,6 +49,7 @@
         "emmu-topology-governor-serving"
         "emmu-federated-bloom-serving"
         "byzantine-gossip-wire-serving"
+        "byzantine-gossip-peer-client"
         "emmu-unified-serving-plane"
         "features/decision-stream/types"
         "features/decision-stream/objects"

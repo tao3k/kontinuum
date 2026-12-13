@@ -156,4 +156,118 @@ theorem blueteam_anti_dos_verify_budget_preserves_vsync
   dsimp only [boundedVerifyUs]
   split <;> omega
 
+/-- Wire-level CRDT synchronization payload received over untrusted HTTP/TCP
+    from a remote peer: carries an untrusted `claimedBitset` alongside a finite
+    list of Proof-Carrying Morphism (`PCM`) capsules. -/
+structure WireSyncPayload where
+  claimedBitset : EpistemicSet
+  capsules : List PcmPacket
+
+/-- Characteristic set of content hashes that pass local deterministic
+    verification, capability confinement, and revocation-epoch fencing. -/
+def verifiedHashesFromWire (minRevEpoch : Nat) (ps : List PcmPacket) : EpistemicSet :=
+  fun h => (ingestStream minRevEpoch ps).any (fun p => p.contentHash == h)
+
+/-- Zero-authority wire CRDT sync join: ignores `payload.claimedBitset` for
+    admission and joins `dst` strictly with locally verified capsules. -/
+def wireSyncJoin
+    (dst : EpistemicSet)
+    (minRevEpoch : Nat)
+    (payload : WireSyncPayload) : EpistemicSet :=
+  crdtJoin dst (verifiedHashesFromWire minRevEpoch payload.capsules)
+
+/-- Theorem 9 (Zero-Authority Wire CRDT Sync Non-Interference):
+    Arbitrary forged bits in `claimedBitset` (even setting every bit to `true`
+    under a 100% Byzantine peer) have literally zero effect on the resulting
+    admitted state of `wireSyncJoin`. -/
+theorem blueteam_wire_sync_invariant_under_forged_claimed_bitset
+    (dst : EpistemicSet)
+    (minRevEpoch : Nat)
+    (bs1 bs2 : EpistemicSet)
+    (capsules : List PcmPacket) :
+    wireSyncJoin dst minRevEpoch ⟨bs1, capsules⟩ =
+      wireSyncJoin dst minRevEpoch ⟨bs2, capsules⟩ := by
+  rfl
+
+/-- Theorem 10 (Wire CRDT Sync Phantom-Bitset Non-Poisoning):
+    For any honest destination state `dst`, any revocation floor `minRevEpoch`,
+    and any adversarial `WireSyncPayload`, every hash present after `wireSyncJoin`
+    was either already admitted in `dst` OR is backed by a wire-carried capsule
+    that is genuinely valid, capability-confined, and within the active
+    revocation epoch. Unbacked phantom bits can NEVER poison `dst`. -/
+theorem blueteam_wire_sync_phantom_bitset_non_poisoning
+    (dst : EpistemicSet)
+    (minRevEpoch : Nat)
+    (payload : WireSyncPayload)
+    (hAllSound : ∀ p ∈ payload.capsules, verifierSound p) :
+    ∀ h, wireSyncJoin dst minRevEpoch payload h = true →
+      dst h = true ∨
+        ∃ p ∈ payload.capsules,
+          p.contentHash = h ∧
+          p.payloadValid = true ∧
+          p.capConfined = true ∧
+          minRevEpoch ≤ p.revocationEpoch := by
+  intro h hJoin
+  unfold wireSyncJoin crdtJoin verifiedHashesFromWire at hJoin
+  cases hDst : dst h with
+  | true => exact Or.inl rfl
+  | false =>
+    simp only [hDst, Bool.false_or, List.any_eq_true, beq_iff_eq] at hJoin
+    rcases hJoin with ⟨p, hInIngest, hHashEq⟩
+    unfold ingestStream at hInIngest
+    rw [List.mem_filter] at hInIngest
+    rcases hInIngest with ⟨hInCaps, hAdm⟩
+    have hSafe := blueteam_super_byzantine_single_packet_safety minRevEpoch p (hAllSound p hInCaps) hAdm
+    exact Or.inr ⟨p, hInCaps, hHashEq, hSafe.1, hSafe.2.1, hSafe.2.2⟩
+
+/-- Theorem 11 (Wire CRDT Sync Soundness Preservation & Monotonicity):
+    If `dst` contains only sound hashes and every valid capsule's content hash
+    is sound, then `wireSyncJoin` preserves soundness and never drops previously
+    admitted hashes from `dst`. -/
+theorem blueteam_wire_sync_preserves_soundness_and_monotone
+    (soundHash : Nat → Prop)
+    (dst : EpistemicSet)
+    (minRevEpoch : Nat)
+    (payload : WireSyncPayload)
+    (hDstSound : ∀ h, dst h = true → soundHash h)
+    (hAllSound : ∀ p ∈ payload.capsules, verifierSound p)
+    (hValidImpliesSoundHash : ∀ p ∈ payload.capsules, p.payloadValid = true → soundHash p.contentHash) :
+    (∀ h, wireSyncJoin dst minRevEpoch payload h = true → soundHash h) ∧
+    (∀ h, dst h = true → wireSyncJoin dst minRevEpoch payload h = true) := by
+  constructor
+  · intro h hJoin
+    rcases blueteam_wire_sync_phantom_bitset_non_poisoning dst minRevEpoch payload hAllSound h hJoin with
+      hInDst | ⟨p, hInCaps, hHashEq, hValid, _, _⟩
+    · exact hDstSound h hInDst
+    · rw [← hHashEq]
+      exact hValidImpliesSoundHash p hInCaps hValid
+  · intro h hDst
+    unfold wireSyncJoin crdtJoin
+    simp [hDst]
+
+/-- Theorem 12 (Coupled Revocation Epoch Monotonic Fencing):
+    Bumping the revocation epoch floor (`oldEpoch ≤ newEpoch`) monotonically
+    tightens admission: any stale capsule (`p.revocationEpoch < newEpoch`)
+    cannot be admitted by `wireSyncJoin` into a post-revocation empty state. -/
+theorem blueteam_coupled_revocation_epoch_fencing
+    (newEpoch : Nat)
+    (payload : WireSyncPayload)
+    (hAllStale : ∀ p ∈ payload.capsules, p.revocationEpoch < newEpoch) :
+    ∀ h, wireSyncJoin (fun _ => false) newEpoch payload h = false := by
+  intro h
+  unfold wireSyncJoin crdtJoin verifiedHashesFromWire ingestStream
+  simp only [Bool.false_or]
+  cases hAny : ((payload.capsules.filter (admitPcm newEpoch)).any (fun p => p.contentHash == h)) with
+  | false => rfl
+  | true =>
+    exfalso
+    rw [List.any_eq_true] at hAny
+    rcases hAny with ⟨p, hMem, _⟩
+    rw [List.mem_filter] at hMem
+    rcases hMem with ⟨hInCaps, hAdm⟩
+    unfold admitPcm at hAdm
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
+    have hStale := hAllStale p hInCaps
+    omega
+
 end ByzantineProofCarryingEpistemicMeshSafety

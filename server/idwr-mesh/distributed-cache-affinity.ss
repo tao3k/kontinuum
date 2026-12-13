@@ -37,6 +37,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
 
@@ -47,11 +49,21 @@
 (def (%aref a k dflt)
   (let ((p (assoc k a))) (if p (cdr p) dflt)))
 
+(def (%default-model-id)
+  (let ((mid (active-serve-default-model-id "")))
+    (if (and (string? mid) (> (string-length mid) 0))
+      mid
+      "qwen4-35b-a3b")))
+
 (def (%model-family s)
-  (if (http-str-find-sub (string-downcase s) "gemma" 0) "gemma" "qwen"))
+  (if (and (string? s) (http-str-find-sub (string-downcase s) "gemma" 0)) "gemma" "qwen"))
 
 (def (%canonical-model s)
-  (if (string=? (%model-family s) "gemma") "gemma-4-26b-a4b" "qwen4-35b-a3b"))
+  (cond
+   ((or (not (string? s)) (= (string-length s) 0)) (%default-model-id))
+   ((string=? (string-downcase s) "gemma") "gemma-4-26b-a4b")
+   ((string=? (string-downcase s) "qwen")  "qwen4-35b-a3b")
+   (else s)))
 
 (def (%sha256-prefix16 text)
   (let ((h (audit-sha256-hex text)))
@@ -214,7 +226,7 @@
          (reg       (gateway-protocol-registry gw))
          (rproto    (protocol-registry-active-router-proto reg))
          (obj       (http-json-parse body))
-         (model     (%canonical-model (http-json-extract-str obj "model" "qwen4-35b-a3b")))
+         (model     (%canonical-model (http-json-extract-str obj "model" (%default-model-id))))
          (prev-id   (http-json-extract-str obj "previous_response_id" ""))
          (cache-key (http-json-extract-str obj "prompt_cache_key" ""))
          (dom       (http-resolve-tenant-domain obj auth))

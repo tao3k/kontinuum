@@ -13,9 +13,13 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+        :tao3k/kontinuum/profiles/config/objects
+        :tao3k/kontinuum/runtime/config/dynamic-config
+        :tao3k/kontinuum/runtime/config/cli-bridge)
 
 (export mesh-dynamic-model-catalog-routes-pbt-test)
 
@@ -155,4 +159,20 @@
         '("server/idwr-mesh/standard-serving-routes.ss"
           "server/idwr-mesh/packstore-cloud-daemon.ss"
           "server/idwr-mesh/packstore-observability-quota.ss"
-          "server/idwr-mesh/mesh-http-router.ss")))))
+          "server/idwr-mesh/mesh-http-router.ss")))
+
+    (test-case "4. standard-canonical-model & standard-default-model-id follow active POO ModelCatalog"
+      (let ((rt (make-dynamic-config-runtime DefaultConfigInterface.)))
+        (let-values (((ok? _res) (dynamic-config-apply-preset! rt "dense-high-throughput")))
+          (check ok? => #t)
+          (unwind-protect
+            (begin
+              (refresh-serve-dynamic-config-cache! rt)
+              (check (standard-default-model-id) => "gemma4-31b-dense")
+              (check (standard-canonical-model "") => "gemma4-31b-dense")
+              (check (standard-canonical-model "deepseek-v3-custom") => "deepseek-v3-custom")
+              (check (standard-canonical-model "gemma") => "gemma-4-26b-a4b")
+              (check (standard-canonical-model "qwen") => "qwen4-35b-a3b"))
+            (begin
+              (dynamic-config-apply-preset! rt "interactive-low-latency")
+              (refresh-serve-dynamic-config-cache! rt))))))))

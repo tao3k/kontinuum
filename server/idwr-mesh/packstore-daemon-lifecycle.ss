@@ -57,7 +57,7 @@
 (def (make-gateway-lifecycle-state pack-path lock-fd)
   (let ((lc
          (.o (:: @ MeshPackstoreDaemonLifecycle.)
-             lock-path:            (packstore-lock-path pack-path)
+             lock-path:            (if (string? pack-path) (packstore-lock-path pack-path) #f)
              lock-fd-box:          (box (or lock-fd -1))
              mtx:                  (make-completion-fifo-gate 'idwr-daemon-lifecycle)
              draining-box:         (box #f)

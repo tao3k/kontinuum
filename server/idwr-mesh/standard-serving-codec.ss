@@ -16,6 +16,7 @@
         +standard-max-cache-key-length+
         standard-alist-ref
         standard-extract-req-path
+        standard-default-model-id
         standard-model-family
         standard-canonical-model
         standard-extract-response-input
@@ -27,7 +28,9 @@
         standard-protocol-valid-cache-key?
         standard-protocol-validate-response-request)
 
-(import :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+(import (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -48,15 +51,28 @@
          (en (if (and q (fx< q s2)) q s2)))
     (substring rl p0 en)))
 
+;; Resolve active default model identifier lock-free from the mounted POO
+;; `ModelCatalog` dynamic config snapshot.
+(def (standard-default-model-id)
+  (let ((mid (active-serve-default-model-id "")))
+    (if (and (string? mid) (fx> (string-length mid) 0))
+      mid
+      "qwen4-35b-a3b")))
+
 (def (standard-model-family s)
   (if (and (string? s) (http-str-find-sub (string-downcase s) "gemma" 0))
     "gemma"
     "qwen"))
 
+;; Preserve explicit custom model profile identifiers; expand short family aliases
+;; and resolve empty/missing requests dynamically from the active POO catalog.
 (def (standard-canonical-model s)
-  (if (string=? (standard-model-family s) "gemma")
-    "gemma-4-26b-a4b"
-    "qwen4-35b-a3b"))
+  (cond
+   ((or (not (string? s)) (fx= (string-length s) 0))
+    (standard-default-model-id))
+   ((string=? (string-downcase s) "gemma") "gemma-4-26b-a4b")
+   ((string=? (string-downcase s) "qwen")  "qwen4-35b-a3b")
+   (else s)))
 
 (def (standard-extract-response-input obj)
   (let ((inp (and (hash-table? obj) (hash-get obj "input"))))
@@ -129,7 +145,7 @@
              ("object"     . "response")
              ("created_at" . ,(standard-alist-ref rec 'created-at 0))
              ("status"     . "completed")
-             ("model"      . ,(standard-alist-ref rec 'model "qwen4-35b-a3b"))
+             ("model"      . ,(standard-alist-ref rec 'model (standard-default-model-id)))
              ("output"     . ,(list
                                 (list->hash-table
                                   `(("id"      . ,(string-append "msg_" rid))

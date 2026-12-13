@@ -14,6 +14,8 @@
 
 (import :std/test
         (only-in :clan/poo/object .o .@ .call .ref)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+                 make-completion-fifo-gate)
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
@@ -38,7 +40,7 @@
                                      (burst . 40)
                                      (max-inflight . 2)))))))))
     (.o lifecycle:  lc
-        gpu-mutex:  (make-mutex 'test-gpu)
+        gpu-mutex:  (make-completion-fifo-gate 'test-gpu)
         port:       19599
         emmu-cache: ec
         paged-bank: pb)))

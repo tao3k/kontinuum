@@ -20,6 +20,8 @@
         state-handoff-try-http-route!)
 
 (import (only-in :clan/poo/object .o .@ .ref)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -118,7 +120,7 @@
                                    ("source_sleeping"      . ,sleeping)
                                    ("response_id"          . ,rid)
                                    ("tenant_domain"        . ,dom)
-                                   ("model"                . ,(state-handoff-alist-ref rec 'model "qwen4-35b-a3b"))
+                                   ("model"                . ,(state-handoff-alist-ref rec 'model (active-serve-default-model-id "qwen4-35b-a3b")))
                                    ("session_id"           . ,sid)
                                    ("prompt_cache_key"     . ,(state-handoff-alist-ref rec 'prompt-cache-key ""))
                                    ("previous_response_id" . ,(state-handoff-alist-ref rec 'previous-response-id ""))
@@ -182,7 +184,7 @@
                 '()))
          (else
           (let* ((rec `((id                   . ,rid)
-                        (model                . ,(http-json-extract-str env "model" "qwen4-35b-a3b"))
+                        (model                . ,(http-json-extract-str env "model" (active-serve-default-model-id "qwen4-35b-a3b")))
                         (session-id           . ,(http-json-extract-str env "session_id" rid))
                         (tenant-domain        . ,dom)
                         (prompt-text          . ,(http-json-extract-str env "prompt_text" ""))

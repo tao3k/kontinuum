@@ -20,6 +20,7 @@
 
 (import (only-in :clan/poo/object .@ .ref)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -219,7 +220,7 @@
       (lambda ()
         (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
           (let* ((obj       (http-json-parse body))
-                 (model     (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+                 (model     (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
                  (prev-id   (http-json-extract-str obj "previous_response_id" ""))
                  (cache-key (http-json-extract-str obj "prompt_cache_key" ""))
                  (stream?   (http-json-extract-bool obj "stream" #f))
@@ -370,7 +371,7 @@
     (http-write-json-response conn "403 Forbidden"
       (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
     (let-values (((policy pver) (cluster-router-policy-snapshot r)))
-      (let ((probes (cluster-router-probe-all-backends r policy "qwen4-35b-a3b" "" "" bearer-tok)))
+      (let ((probes (cluster-router-probe-all-backends r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" bearer-tok)))
         (let-values (((healthy sleeping) (cluster-router-update-health-snapshot! r probes)))
           (http-write-json-response conn "200 OK"
             (list->hash-table
@@ -496,7 +497,7 @@
                     (list->hash-table '(("status" . "ok") ("role" . "cluster-router-epp") ("cache_engine" . "emmu-cache")))))
                  ((and (string=? method "GET") (string=? path "/readyz"))
                   (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
-                    (let ((probes (cluster-router-probe-all-backends r policy "qwen4-35b-a3b" "" "" (.@ r admin-token))))
+                    (let ((probes (cluster-router-probe-all-backends r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token))))
                       (let-values (((h _s) (cluster-router-update-health-snapshot! r probes)))
                         (http-write-json-response conn (if (>= h 1) "200 OK" "503 Service Unavailable")
                           (list->hash-table `(("ready" . ,(>= h 1)) ("healthy_backends" . ,h) ("cache_engine" . "emmu-cache"))))))))

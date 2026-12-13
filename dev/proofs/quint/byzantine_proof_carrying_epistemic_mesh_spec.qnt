@@ -18,6 +18,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
   var minRevEpoch: int
   var byzantineAttacksDeflected: int
   var capEscalationsBlocked: int
+  var phantomBitsIgnored: int
   var lastFrameVerifyUs: int
   var lastFrameFgUs: int
 
@@ -28,6 +29,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
     minRevEpoch' = 1,
     byzantineAttacksDeflected' = 0,
     capEscalationsBlocked' = 0,
+    phantomBitsIgnored' = 0,
     lastFrameVerifyUs' = 0,
     lastFrameFgUs' = 1200
   }
@@ -56,6 +58,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       minRevEpoch' = minRevEpoch,
       byzantineAttacksDeflected' = if (not(proofOk)) byzantineAttacksDeflected + 1 else byzantineAttacksDeflected,
       capEscalationsBlocked' = if (proofOk and not(capConfined)) capEscalationsBlocked + 1 else capEscalationsBlocked,
+      phantomBitsIgnored' = phantomBitsIgnored,
       lastFrameVerifyUs' = clampedVerifyUs,
       lastFrameFgUs' = fgUs
     }
@@ -74,9 +77,57 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       minRevEpoch' = minRevEpoch,
       byzantineAttacksDeflected' = byzantineAttacksDeflected,
       capEscalationsBlocked' = capEscalationsBlocked,
+      phantomBitsIgnored' = phantomBitsIgnored,
       lastFrameVerifyUs' = lastFrameVerifyUs,
       lastFrameFgUs' = lastFrameFgUs
     }
+  }
+
+  // Cross-node untrusted wire CRDT sync carrying both forged claimed bitset bits
+  // and wire-attached capsules. Claimed bits lacking a locally verified capsule
+  // are strictly ignored (phantom-bitset non-poisoning).
+  action wireSyncPeer(
+    targetNode: int,
+    claimedBits: Set[int],
+    wireCapsules: Set[int],
+    capConfined: bool,
+    revEpoch: int
+  ): bool = {
+    val verifiedCaps =
+      if (capConfined and revEpoch >= minRevEpoch)
+        wireCapsules.intersect(SOUND_HASHES)
+      else
+        Set()
+    val dstBefore = if (targetNode == 0) nodeA else if (targetNode == 1) nodeB else nodeC
+    val dstAfter = dstBefore.union(verifiedCaps)
+    val unbackedPhantom = claimedBits.exclude(dstAfter)
+    all {
+      targetNode >= 0 and targetNode <= 2,
+      nodeA' = if (targetNode == 0) dstAfter else nodeA,
+      nodeB' = if (targetNode == 1) dstAfter else nodeB,
+      nodeC' = if (targetNode == 2) dstAfter else nodeC,
+      minRevEpoch' = minRevEpoch,
+      byzantineAttacksDeflected' = byzantineAttacksDeflected + wireCapsules.intersect(POISON_HASHES).size(),
+      capEscalationsBlocked' = if (not(capConfined) and wireCapsules.intersect(SOUND_HASHES).size() > 0) capEscalationsBlocked + 1 else capEscalationsBlocked,
+      phantomBitsIgnored' = phantomBitsIgnored + unbackedPhantom.size(),
+      lastFrameVerifyUs' = lastFrameVerifyUs,
+      lastFrameFgUs' = lastFrameFgUs
+    }
+  }
+
+  // Coupled revocation epoch bump: monotonically raises the epoch floor and
+  // clears local admitted capsules across the mesh.
+  action bumpRevocationEpoch: bool = all {
+    minRevEpoch < 3,
+    minRevEpoch' = minRevEpoch + 1,
+    nodeA' = Set(),
+    nodeB' = Set(),
+    nodeC' = Set(),
+    byzantineAttacksDeflected' = byzantineAttacksDeflected,
+    capEscalationsBlocked' = capEscalationsBlocked,
+    phantomBitsIgnored' = phantomBitsIgnored,
+    lastFrameVerifyUs' = lastFrameVerifyUs,
+    lastFrameFgUs' = lastFrameFgUs
   }
 
   action step = any {
@@ -90,7 +141,16 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
 
     nondet s = Set(0, 1, 2).oneOf()
     nondet d = Set(0, 1, 2).oneOf()
-    gossipMerge(s, d)
+    gossipMerge(s, d),
+
+    nondet wt = Set(0, 1, 2).oneOf()
+    nondet claimed = Set(Set(90, 91, 92), Set(1, 90, 91), Set(2, 3, 92)).oneOf()
+    nondet caps = Set(Set(), Set(1), Set(2, 90), Set(91, 92)).oneOf()
+    nondet wCapOk = Set(true, false).oneOf()
+    nondet wRev = Set(0, 1, 2, 3).oneOf()
+    wireSyncPeer(wt, claimed, caps, wCapOk, wRev),
+
+    bumpRevocationEpoch
   }
 
   // Super-Byzantine Safety: ZERO poisoned rules EVER enter ANY honest node!
@@ -159,5 +219,19 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
     init
       .then(ingestPeerPacket(0, 90, true, 1, 999999, 3500))
       .expect(lastFrameVerifyUs == 500 and (VSYNC_FRAME_US - lastFrameFgUs - lastFrameVerifyUs) == 4333 and invAllSafety)
+  }
+
+  run wireSyncPhantomBitsetAttackZeroPoisoningTest = {
+    init
+      .then(wireSyncPeer(0, Set(90, 91, 92), Set(), true, 1))
+      .expect(nodeA == Set() and phantomBitsIgnored == 3 and invAllSafety)
+  }
+
+  run wireSyncHonestCapsuleWithForgedPhantomBitsTest = {
+    init
+      .then(wireSyncPeer(1, Set(1, 90, 91), Set(1, 90), true, 1))
+      .then(bumpRevocationEpoch)
+      .then(wireSyncPeer(1, Set(1, 2), Set(1), true, 1))
+      .expect(nodeB == Set() and minRevEpoch == 2 and phantomBitsIgnored == 4 and invAllSafety)
   }
 }

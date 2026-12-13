@@ -236,4 +236,25 @@
         (check ok? => #t)
         (check err => #f)
         (check (getenv "KONTINUUM_PRESET" #f) => "host-symbiotic-quiet")
-        (check (getenv "KONTINUUM_DRY_RUN_BOOT" #f) => "1")))))
+        (check (getenv "KONTINUUM_DRY_RUN_BOOT" #f) => "1")))
+
+    (test-case "REQ-SBCP-7: Profile-driven model_dir resolution honors cli-env > config-dir > workload-preset"
+      (let-values (((ok? plan _rt)
+                    (resolve-serve-boot-plan
+                      env-lookup: (%env-from-alist '())
+                      preset: "dense-high-throughput"
+                      strict-doctor?: #t
+                      dry-run?: #t)))
+        (check ok? => #t)
+        (check (serve-boot-plan-param plan "default_model_id" "") => "gemma4-31b-dense")
+        (check (serve-boot-plan-param plan "model_dir" "") => ".cache/models/Gemma4-31B-Dense")
+        (check (serve-boot-plan-provenance plan "model_dir") => "workload-preset"))
+      (let-values (((ok2? plan2 _rt2)
+                    (resolve-serve-boot-plan
+                      env-lookup: (%env-from-alist '(("KONTINUUM_MODEL_DIR" . "/custom/weights/my-ckpt")))
+                      preset: "dense-high-throughput"
+                      strict-doctor?: #t
+                      dry-run?: #t)))
+        (check ok2? => #t)
+        (check (serve-boot-plan-param plan2 "model_dir" "") => "/custom/weights/my-ckpt")
+        (check (serve-boot-plan-provenance plan2 "model_dir") => "cli-env")))))
