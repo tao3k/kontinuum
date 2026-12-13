@@ -31,6 +31,7 @@
 
 (export
   +mimo-coalescer-max-streams+
+  +mimo-coalescer-max-streams-non-recurrent+
   +mimo-gdn-max-bank-bytes+
   (struct-out mimo-coalesced-report)
   mimo-discover-min-kv-cap
@@ -40,6 +41,7 @@
   MimoWaveCoalescer.)
 
 (def +mimo-coalescer-max-streams+ 8)
+(def +mimo-coalescer-max-streams-non-recurrent+ 16) ;; Lean Theorem 25: 0 B bank RAM on pure-attention models!
 (def +mimo-gdn-max-bank-bytes+ 536870912) ;; 512 MiB (Lean Theorem 23)
 (def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -90,9 +92,9 @@
                           (dk : :fixnum) (n-ch : :fixnum)) => :fixnum
   (* K n-layers (+ (* nv dk dk 4) (* n-ch 4 4))))
 
-;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22 & 23):
-;;   - Pure-attention (`not has-recurrent?`) OR banked hybrid GDN (`gdn-banked?`)
-;;   - `1 <= K <= 8` (`B_pri + B_dark <= 8`)
+;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22, 23 & 25):
+;;   - Pure-attention (`not has-recurrent?`): `1 <= K <= 16` (`0 B` recurrent bank RAM)
+;;   - Banked hybrid GDN (`gdn-banked?`): `1 <= K <= 8` (`<= 408 MiB < 512 MiB` UMA bank cap)
 ;;   - `P >= 0`, `S >= max-lane-need >= 1`, and `P + K * S <= min-kv-cap`
 (def (mimo-coalesce-plan-admissible? (has-recurrent? : :boolean)
                                      (K : :fixnum)
@@ -100,10 +102,13 @@
                                      (max-lane-need : :fixnum)
                                      (min-kv-cap : :fixnum)
                                      gdn-banked?: (gdn-banked? : :boolean := #f)) => :boolean
-  (and (or (not has-recurrent?) gdn-banked?)
-       (fx>= K 1) (fx<= K +mimo-coalescer-max-streams+)
-       (fx>= prefix-len 0) (fx>= max-lane-need 1)
-       (fx<= (fx+ prefix-len (fx* K max-lane-need)) min-kv-cap)))
+  (let ((max-k (if has-recurrent?
+                 +mimo-coalescer-max-streams+
+                 +mimo-coalescer-max-streams-non-recurrent+)))
+    (and (or (not has-recurrent?) gdn-banked?)
+         (fx>= K 1) (fx<= K max-k)
+         (fx>= prefix-len 0) (fx>= max-lane-need 1)
+         (fx<= (fx+ prefix-len (fx* K max-lane-need)) min-kv-cap))))
 
 ;; Scan compiled `gpu-program` for banked-GDN MIMO eligibility and allocate
 ;; disjoint `K`-stream private GPU banks (`conv_bank` + `S_bank`) under the
@@ -295,8 +300,11 @@
                      (if (fx>= i K) m
                        (lp (fx+ i 1) (fxmax m (s32vector-length (vector-ref svecs i)))))))
          (need     (fx+ max-plen (fxmax 1 max-gen))))
-    (when (or (fx<= K 0) (fx> K +mimo-coalescer-max-streams+))
-      (error "mimo-coalescer-run-heterogeneous-sessions!: K must be in [1..8]" K))
+    (let ((max-k (if has-rec?
+                   +mimo-coalescer-max-streams+
+                   +mimo-coalescer-max-streams-non-recurrent+)))
+      (when (or (fx<= K 0) (fx> K max-k))
+        (error "mimo-coalescer-run-heterogeneous-sessions!: K out of architecture bounds" K max-k)))
     (do ((b 0 (fx+ b 1))) ((fx>= b K))
       (when (fx<= (s32vector-length (vector-ref svecs b)) 0)
         (error "mimo-coalescer-run-heterogeneous-sessions!: empty private prompt for stream" b)))
@@ -323,8 +331,9 @@
                  (done?  (make-vector K #f))
                  (hist   (make-vector K '()))
                  (t0     (%now-ms)))
-            ;; 1. Reset & Prefill shared immutable prefix `[0 .. P)` ONCE!
+            ;; 1. Reset, size batch capacity & Prefill shared immutable prefix `[0 .. P)` ONCE!
             (gpu-prog-reset! prog)
+            (gpu-prog-ensure-batch-capacity! prog (fxmax K P))
             (when (fx> P 0)
               (let ((rc (gpu-prog-begin-wave! prog pvec P 0 #f)))
                 (unless (fx= rc 0)

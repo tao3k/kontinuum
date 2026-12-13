@@ -115,37 +115,32 @@
     (when (fx> nops 0)
       (for-each
         (lambda (B)
-          (with-catch
-            (lambda (e)
-              (display (string-append "[epistemic-chat] warmup tape compile fault (B="
-                                      (number->string B) "): " (error-message e) "\n")
-                       (current-error-port)))
-            (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0) (void))))
+          (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0))
         bs)
-      (with-catch
-        (lambda (e)
-          (display (string-append "[epistemic-chat] warmup single-step compile fault: "
-                                  (error-message e) "\n")
-                   (current-error-port)))
-        (lambda () (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0) (void)))
-      (for-each
-        (lambda (nm)
-          (with-catch (lambda (_e) (void))
-                      (lambda () (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0) (void))))
-        '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
-          "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b"
-          "mg_gdn_recurrence_b1" "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b"
-          "mg_gqa_attn_d512_b" "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b"
-          "mg_gqa_vgrp_d512_b" "mg_router_sel_mass_b"))))
+      (when (fx> nops 1)
+        (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0))
+      (let ((pso-names
+              (append
+                '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
+                  "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b" "mg_gqa_attn_d512_b"
+                  "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b" "mg_gqa_vgrp_d512_b")
+                (if (gpu-prog-has-recurrent? prog)
+                  '("mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
+                    "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1")
+                  '())
+                (if (gpu-program-has-moe? prog)
+                  '("mg_router_sel_mass_b")
+                  '()))))
+        (for-each
+          (lambda (nm)
+            (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0))
+          pso-names))))
   (void))
 
 (def (%warmup-decode-gpu-residency! sess prog tenc prn) => :void
   (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
-    (with-catch
-      (lambda (e)
-        (display (string-append "[epistemic-chat] warmup GPU residency fault: "
-                                (error-message e) "\n")
-                 (current-error-port)))
+    (dynamic-wind
+      void
       (lambda ()
         (let ((m4 (make-u32vector 4 0)) (nops (gpu-prog-op-count prog)))
           (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
@@ -156,8 +151,9 @@
               (let ((tk (graph-tape-submit-range! tenc 0 nops 8 0 1 0)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                 (gpu-prog-release-tickets! prog)
-                (gpu-prog-end-wave! prog 8 1 1 out8 st4))))
-          (model-session-reset! sess)))))
+                (gpu-prog-end-wave! prog 8 1 1 out8 st4))))))
+      (lambda ()
+        (model-session-reset! sess))))
   (void))
 
 (def (open-epistemic-chat-driver sess
@@ -178,7 +174,8 @@
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'pareto-f32 1 16)))
+         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter!
+                              q4ar tenc 'pareto-f32 (if (gpu-program-has-moe? g) 4 1) 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -207,10 +204,10 @@
                         (and e (eagle-engine-load-keg3! e keg3-path)
                              (begin
                                (eagle-engine-install-tap-hook! e tenc)
-                               (with-catch (lambda (_e) (void))
-                                 (lambda ()
-                                   (eagle-engine-keg3-step! e 0 0 1 #t)
-                                   (eagle-engine-reset-draft-kv! e)))
+                               (dynamic-wind
+                                 void
+                                 (lambda () (eagle-engine-keg3-step! e 0 0 1 #t))
+                                 (lambda () (eagle-engine-reset-draft-kv! e)))
                                (pb-session-attach-eagle! ws e)
                                e)))))
          (greg   (create-grammar-catalog-registry))
@@ -475,12 +472,14 @@
                                     (max-tokens : :fixnum := 128))
   (using (d drv :- epistemic-chat-driver)
     (let* ((raw-eos (model-session-eos-ids d.sess))
+           (vocab-n (model-session-vocab-size d.sess))
            ;; Guard against GGUF metadata mis-tagging printable `"` (token 1 in Qwen3.5 BPE) as EOS.
            (eos-ids (let lp ((xs raw-eos) (acc '()))
                       (if (null? xs) (reverse acc)
                           (let* ((id (car xs))
-                                 (tx (with-catch (lambda (_e) "")
-                                                 (lambda () (model-session-decode-tokens->string d.sess (list id))))))
+                                 (tx (if (and (fx>= id 0) (fx< id vocab-n))
+                                       (model-session-decode-tokens->string d.sess (list id))
+                                       "")))
                             (lp (cdr xs) (if (string=? tx "\"") acc (cons id acc)))))))
            (graw    (and (epistemic-wave-session-grammar-hard-r1? d.wave-sess)
                          (epistemic-wave-session-grammar-raw-opt d.wave-sess)))

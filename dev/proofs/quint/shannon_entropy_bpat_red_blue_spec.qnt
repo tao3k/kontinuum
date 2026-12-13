@@ -69,6 +69,14 @@ module shannon_entropy_bpat_red_blue_spec {
   var mimoOutOfBoundsViolations: int
   var mimoUnbankedRecurrentViolations: int
 
+  // ---- Ping-Pong 1-Barrier Q4_0_GPU MMA & MoE Shared-Dense Pareto Crossover ----
+  var ppSramBytes: int
+  var ppSlotRaceViolations: int
+  var ppBarrierPerIterMax: int
+  var ppLmScratchOverflowViolations: int
+  var ppMoeDenseAdmitted: bool
+  var ppCrossoverRegSpillViolations: int
+
   action init = all {
     gpuPos' = 10,
     cartridgeLiveLen' = 10,
@@ -108,6 +116,12 @@ module shannon_entropy_bpat_red_blue_spec {
     mimoCrossStreamAliasViolations' = 0,
     mimoOutOfBoundsViolations' = 0,
     mimoUnbankedRecurrentViolations' = 0,
+    ppSramBytes' = 0,
+    ppSlotRaceViolations' = 0,
+    ppBarrierPerIterMax' = 1,
+    ppLmScratchOverflowViolations' = 0,
+    ppMoeDenseAdmitted' = false,
+    ppCrossoverRegSpillViolations' = 0,
   }
 
   // ---- Action 1: Tier-0 Lazy Terminal R1 Span (0 ms GPU wave, preserves gpuPos == cartridgeLiveLen) ----
@@ -150,6 +164,12 @@ module shannon_entropy_bpat_red_blue_spec {
     mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
     mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
     mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+    ppSramBytes' = ppSramBytes,
+    ppSlotRaceViolations' = ppSlotRaceViolations,
+    ppBarrierPerIterMax' = ppBarrierPerIterMax,
+    ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+    ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+    ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
   }
 
   // ---- Action 2: Next-Turn Begin (folds pendingR1 + userDelta into ONE prefill wave!) ----
@@ -193,6 +213,12 @@ module shannon_entropy_bpat_red_blue_spec {
       mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
       mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
       mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = ppSramBytes,
+      ppSlotRaceViolations' = ppSlotRaceViolations,
+      ppBarrierPerIterMax' = ppBarrierPerIterMax,
+      ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
     }
   }
 
@@ -233,6 +259,12 @@ module shannon_entropy_bpat_red_blue_spec {
     mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
     mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
     mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+    ppSramBytes' = ppSramBytes,
+    ppSlotRaceViolations' = ppSlotRaceViolations,
+    ppBarrierPerIterMax' = ppBarrierPerIterMax,
+    ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+    ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+    ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
   }
 
   action stepRestoreCartridgeAndBranch(branchDelta: int): bool = all {
@@ -275,6 +307,12 @@ module shannon_entropy_bpat_red_blue_spec {
       mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
       mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
       mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = ppSramBytes,
+      ppSlotRaceViolations' = ppSlotRaceViolations,
+      ppBarrierPerIterMax' = ppBarrierPerIterMax,
+      ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
     }
   }
 
@@ -342,6 +380,12 @@ module shannon_entropy_bpat_red_blue_spec {
       mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
       mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
       mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = ppSramBytes,
+      ppSlotRaceViolations' = ppSlotRaceViolations,
+      ppBarrierPerIterMax' = ppBarrierPerIterMax,
+      ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
     }
   }
 
@@ -354,13 +398,14 @@ module shannon_entropy_bpat_red_blue_spec {
       hasRecurrent: bool,
       bankAllocK: int): bool = all {
     K >= 1,
-    K <= 10,
+    K <= 18,
     prefixLen >= 0,
     laneNeed >= 1,
     minKvCap >= 64,
     bankAllocK >= 0,
     bankAllocK <= 8,
-    val kvOk = (K <= 8) and (prefixLen + K * laneNeed <= minKvCap)
+    val maxK = if (hasRecurrent) 8 else 16
+    val kvOk = (K <= maxK) and (prefixLen + K * laneNeed <= minKvCap)
     val bankOk = (not(hasRecurrent)) or (bankAllocK >= K)
     val admitMimo = kvOk and bankOk
     val effK = if (admitMimo) K else 1
@@ -401,6 +446,12 @@ module shannon_entropy_bpat_red_blue_spec {
       mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
       mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
       mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = ppSramBytes,
+      ppSlotRaceViolations' = ppSlotRaceViolations,
+      ppBarrierPerIterMax' = ppBarrierPerIterMax,
+      ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
     }
   }
 
@@ -445,8 +496,125 @@ module shannon_entropy_bpat_red_blue_spec {
     mimoBankedActive' = (bankAllocK > 0),
     mimoBankRamMb' = bankAllocK * 51,
     mimoCrossStreamAliasViolations' = if (aliasSameBank and K > 1) mimoCrossStreamAliasViolations + 1 else mimoCrossStreamAliasViolations,
-    mimoOutOfBoundsViolations' = if ((prefixLen + K * laneNeed > minKvCap) or (hasRecurrent and bankAllocK > 0 and K > bankAllocK) or (K > 8)) mimoOutOfBoundsViolations + 1 else mimoOutOfBoundsViolations,
+    mimoOutOfBoundsViolations' = if ((prefixLen + K * laneNeed > minKvCap) or (hasRecurrent and bankAllocK > 0 and K > bankAllocK) or (hasRecurrent and K > 8) or (K > 16)) mimoOutOfBoundsViolations + 1 else mimoOutOfBoundsViolations,
     mimoUnbankedRecurrentViolations' = if (hasRecurrent and K > 1 and bankAllocK == 0) mimoUnbankedRecurrentViolations + 1 else mimoUnbankedRecurrentViolations,
+    ppSramBytes' = ppSramBytes,
+    ppSlotRaceViolations' = ppSlotRaceViolations,
+    ppBarrierPerIterMax' = ppBarrierPerIterMax,
+    ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+    ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+    ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
+  }
+
+  // ---- Action 6: Ping-Pong 1-Barrier Q4_0_GPU MMA + MoE Shared-Dense Pareto Dispatch ----
+  // B in {1,2}: Zero-Shift Hoisted (0 B SRAM, 0 barriers) + lin-add/f32-concat fusion.
+  // B in {3,4}: Q4GpuReg m4 body + Ping-Pong Q4GpuTile m8 LM-Head (avoids reg-spill!).
+  // B in {5..16}: Ping-Pong 1-barrier Q4GpuTile Linear/LM-Head (11,392 B) + 256t Parallel GLU (10,304 B).
+  action stepQ4PingPongParetoDispatch(B: int, hasMoe: bool, denseBytesMb: int, kp: int, V: int): bool = all {
+    B >= 1,
+    B <= 16,
+    denseBytesMb >= 1,
+    denseBytesMb <= 6000,
+    kp >= 0,
+    kp <= 144,
+    V >= 1024,
+    val admitArena = (denseBytesMb <= 4608)
+    val curSlot = kp % 2
+    val nxtSlot = (kp + 1) % 2
+    val sramB = if (B <= 2) 0 else if (B <= 4) 2048 else 11392
+    val barPerIter = if (B <= 2) 0 else if (B <= 4) 0 else 1
+    val lmBlks = (V + 31) / 32
+    val maxBlks = (V + 3) / 4
+    all {
+      gpuPos' = gpuPos,
+      cartridgeLiveLen' = cartridgeLiveLen,
+      logicalTapeLen' = logicalTapeLen,
+      pendingR1Len' = pendingR1Len,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = lastTier,
+      lastChosenB' = B,
+      totalWaveBytesMb' = totalWaveBytesMb,
+      totalObsBytesMb' = totalObsBytesMb,
+      totalAccToks' = totalAccToks,
+      highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = admitArena,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      moeDirtyCount' = moeDirtyCount,
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = mimoBankAllocK,
+      mimoActiveK' = mimoActiveK,
+      mimoHasRecurrent' = mimoHasRecurrent,
+      mimoBankedActive' = mimoBankedActive,
+      mimoBankRamMb' = mimoBankRamMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = if (admitArena) sramB else 0,
+      ppSlotRaceViolations' = if (curSlot == nxtSlot) ppSlotRaceViolations + 1 else ppSlotRaceViolations,
+      ppBarrierPerIterMax' = barPerIter,
+      ppLmScratchOverflowViolations' = if (lmBlks > maxBlks) ppLmScratchOverflowViolations + 1 else ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = if (admitArena and hasMoe) true else ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
+    }
+  }
+
+  // ---- Adversarial Red-Team Mutant Action (Unsafe Ping-Pong / Spill Injection) ----
+  action redMutantUnsafeQ4PingPong(
+      sramBytes: int,
+      sameSlotWrite: bool,
+      barPerIter: int,
+      useRegLmM4Spill: bool): bool = all {
+    gpuPos' = gpuPos,
+    cartridgeLiveLen' = cartridgeLiveLen,
+    logicalTapeLen' = logicalTapeLen,
+    pendingR1Len' = pendingR1Len,
+    savedCartridgePos' = savedCartridgePos,
+    hasCartridge' = hasCartridge,
+    lastTier' = lastTier,
+    lastChosenB' = 8,
+    totalWaveBytesMb' = totalWaveBytesMb,
+    totalObsBytesMb' = totalObsBytesMb,
+    totalAccToks' = totalAccToks,
+    highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+    badColdProbeCount' = badColdProbeCount,
+    observerViolationCount' = observerViolationCount,
+    q4GpuPacked' = q4GpuPacked,
+    batchInvariantDriftCount' = batchInvariantDriftCount,
+    moeDirtyCount' = moeDirtyCount,
+    moeEagerShortFlushCount' = moeEagerShortFlushCount,
+    moeLazyFlushCount' = moeLazyFlushCount,
+    moeRootExactViolations' = moeRootExactViolations,
+    moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+    eagleAttached' = eagleAttached,
+    eagleRamMb' = eagleRamMb,
+    eagleTailFusedWaves' = eagleTailFusedWaves,
+    eagleMemoryCapViolations' = eagleMemoryCapViolations,
+    tapeDesyncViolations' = tapeDesyncViolations,
+    mimoBankAllocK' = mimoBankAllocK,
+    mimoActiveK' = mimoActiveK,
+    mimoHasRecurrent' = mimoHasRecurrent,
+    mimoBankedActive' = mimoBankedActive,
+    mimoBankRamMb' = mimoBankRamMb,
+    mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+    mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+    mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+    ppSramBytes' = sramBytes,
+    ppSlotRaceViolations' = if (sameSlotWrite) ppSlotRaceViolations + 1 else ppSlotRaceViolations,
+    ppBarrierPerIterMax' = barPerIter,
+    ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+    ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+    ppCrossoverRegSpillViolations' = if (useRegLmM4Spill) ppCrossoverRegSpillViolations + 1 else ppCrossoverRegSpillViolations,
   }
 
   // ---- Non-deterministic Step (Blue-Team Safe System) ----
@@ -465,12 +633,17 @@ module shannon_entropy_bpat_red_blue_spec {
     nondet bu = oneOf(Set(8, 14, 24))
     nondet dr = oneOf(Set(0, 1))
     stepEntropyGatedWave(el, tau, obs, cb, MOE_SPINE_EXPERTS, bu, dr),
-    nondet mk = oneOf(Set(1, 2, 4, 8, 9))
-    nondet mp = oneOf(Set(0, 24))
-    nondet ml = oneOf(Set(80, 140))
+    nondet mk = oneOf(Set(1, 2, 4, 8, 16, 17))
+    nondet mp = oneOf(Set(0, 17))
+    nondet ml = oneOf(Set(80, 120))
     nondet mr = oneOf(Set(false, true))
     nondet mb = oneOf(Set(0, 4, 8))
-    stepMimoBankedGdnWave(mk, mp, ml, 1024, mr, mb),
+    stepMimoBankedGdnWave(mk, mp, ml, 2048, mr, mb),
+    nondet sb = oneOf(Set(1, 2, 4, 8, 16))
+    nondet sm = oneOf(Set(false, true))
+    nondet sd = oneOf(Set(1100, 2254, 5200))
+    nondet skp = oneOf(Set(0, 1, 39, 143))
+    stepQ4PingPongParetoDispatch(sb, sm, sd, skp, 248320),
   }
 
   // =========================================================================
@@ -488,8 +661,9 @@ module shannon_entropy_bpat_red_blue_spec {
   val invNoMoeBranchUnionOverflow = (moeBranchUnionOverflowCount == 0)
   val invEagleUnifiedMemorySafe = (eagleRamMb <= MAX_EAGLE_RAM_MB) and (eagleMemoryCapViolations == 0)
   val invMimoNoCrossStreamAlias = (mimoCrossStreamAliasViolations == 0)
-  val invMimoNoOutOfBoundsWrite = (mimoOutOfBoundsViolations == 0) and (mimoActiveK <= 8)
+  val invMimoNoOutOfBoundsWrite = (mimoOutOfBoundsViolations == 0) and (if (mimoHasRecurrent) mimoActiveK <= 8 else mimoActiveK <= 16)
   val invMimoRecurrentMustBeBanked = (mimoUnbankedRecurrentViolations == 0) and (mimoBankRamMb <= 512) and ((not(mimoHasRecurrent) or mimoActiveK <= 1) or (mimoBankedActive and mimoBankAllocK >= mimoActiveK))
+  val invQ4PingPongParetoSafe = (ppSramBytes <= 32768) and (ppSlotRaceViolations == 0) and (ppBarrierPerIterMax <= 1) and (ppLmScratchOverflowViolations == 0) and (ppCrossoverRegSpillViolations == 0)
 
   val invAllSafety = all {
     invCartridgeMatchesGpuPos,
@@ -505,6 +679,7 @@ module shannon_entropy_bpat_red_blue_spec {
     invMimoNoCrossStreamAlias,
     invMimoNoOutOfBoundsWrite,
     invMimoRecurrentMustBeBanked,
+    invQ4PingPongParetoSafe,
   }
 
   // =========================================================================
@@ -574,4 +749,37 @@ module shannon_entropy_bpat_red_blue_spec {
     init
       .then(redMutantUnsafeMimo(4, 24, 120, 4096, true, 4, true))
       .then(all { assert(not(invMimoNoCrossStreamAlias)), assert(not(invAllSafety)), init })
+
+  // ---- Positive & Negative Mutation Tests for Ping-Pong 1-Barrier Q4_0_GPU + MoE Dense ----
+  run testQ4PingPongDenseAndMoeBackboneAdmitted =
+    init
+      .then(stepQ4PingPongParetoDispatch(8, false, 2254, 39, 248320))
+      .then(stepQ4PingPongParetoDispatch(16, true, 1150, 143, 262144))
+      .then(all { assert(invAllSafety), assert(ppSramBytes == 11392), assert(ppMoeDenseAdmitted), init })
+
+  run testNegMutantQ4PingPongSlotRaceCaught =
+    init
+      .then(redMutantUnsafeQ4PingPong(11392, true, 1, false))
+      .then(all { assert(not(invQ4PingPongParetoSafe)), assert(not(invAllSafety)), init })
+
+  run testNegMutantQ4PingPongSramOverflowCaught =
+    init
+      .then(redMutantUnsafeQ4PingPong(36864, false, 2, false))
+      .then(all { assert(not(invQ4PingPongParetoSafe)), assert(not(invAllSafety)), init })
+
+  run testNegMutantQ4RegLmHeadM4SpillCaught =
+    init
+      .then(redMutantUnsafeQ4PingPong(2048, false, 1, true))
+      .then(all { assert(not(invQ4PingPongParetoSafe)), assert(not(invAllSafety)), init })
+
+  // ---- Non-Recurrent K=16 Admitted & Recurrent K=16 Bank-Cap Negative Mutant ----
+  run testNonRecurrentMimoK16Admitted =
+    init
+      .then(stepMimoBankedGdnWave(16, 17, 80, 2048, false, 0))
+      .then(all { assert(invAllSafety), assert(mimoActiveK == 16), assert(mimoBankRamMb == 0), init })
+
+  run testNegMutantRecurrentMimoK16BankOverflowCaught =
+    init
+      .then(redMutantUnsafeMimo(16, 16, 80, 4096, true, 16, false))
+      .then(all { assert(not(invMimoNoOutOfBoundsWrite)), assert(not(invMimoRecurrentMustBeBanked)), assert(not(invAllSafety)), init })
 }

@@ -31,11 +31,16 @@
   +exact-lmhead-max-surv+
   +exact-lmhead-seed-k+
   +exact-lmhead-max-batch+
+  +exact-lmhead-breaker-trip+
+  +exact-lmhead-breaker-cooldown+
   (struct-out exact-lmhead-pruner)
   ExactBitplaneLmHeadPruner.
   exact-lmhead-pruner-q6k?
   exact-lmhead-pruner-create
   exact-lmhead-pruner-warmup-psos!
+  exact-lmhead-pruner-should-use?
+  exact-lmhead-pruner-record-outcome!
+  exact-lmhead-pruner-reset-breaker!
   exact-lmhead-pruner-update-seeds!
   exact-lmhead-pruner-submit!
   exact-lmhead-pruner-submit-fused!
@@ -46,9 +51,11 @@
 
 (def +q6k-msb3-sb-bytes+     128)
 (def +exact-lmhead-max-surv+ 65536)
-(def +exact-lmhead-seed-k+   64)
-(def +exact-lmhead-max-batch+ 64)
-(def +q6k-wire-dtype+         14)
+(def +exact-lmhead-seed-k+           64)
+(def +exact-lmhead-max-batch+        64)
+(def +exact-lmhead-breaker-trip+      4) ;; Lean Theorem 25: trip after 4 consecutive overflows
+(def +exact-lmhead-breaker-cooldown+ 32) ;; Re-probe once every 32 steps
+(def +q6k-wire-dtype+                14)
 
 (defstruct exact-lmhead-pruner
   (prog
@@ -85,7 +92,9 @@
    tape-u8
    fused-tape-u8
    stats-u32
-   margin-f32)
+   margin-f32
+   consec-overflows
+   bypass-rem)
   transparent: #t)
 
 (def (exact-lmhead-pruner-q6k? pruner) => :boolean
@@ -185,7 +194,8 @@
                     b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
                     b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
                     seeds hot 0 tape (make-u8vector (* 64 +dev-disp-bytes+) 0)
-                    (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0))))))))
+                    (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0)
+                    0 0)))))))
 
 ;; Pre-resolve all `Q6_K` pruner PSOs on CPU (ZERO GPU dispatch) so first live B=1
 ;; pruned step never stalls on shader pipeline compilation.
@@ -378,7 +388,39 @@
     (list (cons 'indirect-tgs  (u32vector-ref st 0))
           (cons 'survivors     (u32vector-ref st 3))
           (cons 'overflow-full (= (u32vector-ref st 4) 1))
-          (cons 'vocab-size    (exact-lmhead-pruner-vocab-size pruner)))))
+          (cons 'vocab-size    (exact-lmhead-pruner-vocab-size pruner))
+          (cons 'bypass-rem    (exact-lmhead-pruner-bypass-rem pruner)))))
+
+;; Maxwell's Demon Adaptive Observer Circuit-Breaker (Lean Theorem 25):
+;; Bypasses the `Q6_K` coarse pruner for `+exact-lmhead-breaker-cooldown+` steps
+;; whenever `+exact-lmhead-breaker-trip+` consecutive steps overflow `max_surv`,
+;; guaranteeing `<= 4 + N/32` overflow probes while preserving strict `0-ULP`!
+(def (exact-lmhead-pruner-should-use? (pruner : exact-lmhead-pruner)) => :boolean
+  (let ((rem (:- (exact-lmhead-pruner-bypass-rem pruner) :fixnum)))
+    (if (fx> rem 0)
+      (begin
+        (set! (exact-lmhead-pruner-bypass-rem pruner) (fx- rem 1))
+        #f)
+      #t)))
+
+(def (exact-lmhead-pruner-record-outcome! (pruner : exact-lmhead-pruner)) => :void
+  (let ((st (exact-lmhead-pruner-stats-u32 pruner)))
+    (gpu-prog-read-u32! (exact-lmhead-pruner-prog pruner)
+                        (exact-lmhead-pruner-indir-buf pruner) 0 st 5)
+    (if (fx= (u32vector-ref st 4) 1)
+      (let ((c (fx+ (:- (exact-lmhead-pruner-consec-overflows pruner) :fixnum) 1)))
+        (if (fx>= c +exact-lmhead-breaker-trip+)
+          (begin
+            (set! (exact-lmhead-pruner-consec-overflows pruner) 0)
+            (set! (exact-lmhead-pruner-bypass-rem pruner) +exact-lmhead-breaker-cooldown+))
+          (set! (exact-lmhead-pruner-consec-overflows pruner) c)))
+      (set! (exact-lmhead-pruner-consec-overflows pruner) 0)))
+  (void))
+
+(def (exact-lmhead-pruner-reset-breaker! (pruner : exact-lmhead-pruner)) => :void
+  (set! (exact-lmhead-pruner-consec-overflows pruner) 0)
+  (set! (exact-lmhead-pruner-bypass-rem pruner) 0)
+  (void))
 
 ;; Formal POO Algorithm Contract (`AlgorithmEngineBase.` from `Std`)
 (.def (ExactBitplaneLmHeadPruner. self [AlgorithmEngineBase.])

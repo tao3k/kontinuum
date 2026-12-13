@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
         :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
@@ -476,9 +477,11 @@
       (check (= (.@ MimoWaveCoalescer. max-streams) 8) => #t)
       ;; Non-recurrent Gemma-4 SWA (`min-kv-cap = 1024`): `P=24 + K=8 * S=120 = 984 <= 1024` admitted!
       (check (mimo-coalesce-plan-admissible? #f 8 24 120 1024) => #t)
-      ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=9 > 8`, or recurrent GDN!
+      ;; Non-recurrent `K=16` (`0 B` bank RAM) admitted when `P + 16*S <= min-kv-cap` (`24 + 16*80 = 1304 <= 2048`)!
+      (check (mimo-coalesce-plan-admissible? #f 16 24 80 2048) => #t)
+      ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=17 > 16`, or unbanked recurrent GDN!
       (check (mimo-coalesce-plan-admissible? #f 8 24 130 1024) => #f)
-      (check (mimo-coalesce-plan-admissible? #f 9 24 80  1024) => #f)
+      (check (mimo-coalesce-plan-admissible? #f 17 24 80 2048) => #f)
       (check (mimo-coalesce-plan-admissible? #t 4 24 120 1024) => #f))
 
     (test-case "19. Banked-State Hybrid GDN+GQA Multi-Session MIMO 5-Backend Lowering & Bounds (Theorem 23)"
@@ -498,4 +501,22 @@
       (check (mimo-coalesce-plan-admissible? #t 8 24 120 4096 gdn-banked?: #f) => #f)
       (check (mimo-coalesce-plan-admissible? #t 9 24 120 4096 gdn-banked?: #t) => #f)
       ;; OpenJEV-4B (`24` GDN layers, `nv=32, dk=128, n_ch=8192`) `K=8` bank RAM < 512 MiB!
-      (check (< (mimo-gdn-bank-bytes 8 24 32 128 8192) +mimo-gdn-max-bank-bytes+) => #t))))
+      (check (< (mimo-gdn-bank-bytes 8 24 32 128 8192) +mimo-gdn-max-bank-bytes+) => #t))
+
+    (test-case "20. Unified 256t Parallel GLU, Non-Recurrent K=16 MIMO & Maxwell's Demon Pruner Breaker (Theorems 24-25)"
+      ;; 5-backend portable lowering of `Q4GpuTileGluOp` (unified `256t` parallel `Wg`/`Wu` for `bm=8` & `bm=16`)
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-gpu-native-quant-tiles-ast L)))
+            (check (> (length ast) 10) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-gpu-native-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      ;; Non-recurrent `K=16` admitted vs recurrent `K=16` rejected (`816 MiB > 512 MiB` UMA cap)
+      (check (= +mimo-coalescer-max-streams-non-recurrent+ 16) => #t)
+      (check (mimo-coalesce-plan-admissible? #f 16 17 80 2048) => #t)
+      (check (mimo-coalesce-plan-admissible? #t 16 17 80 4096 gdn-banked?: #t) => #f)
+      (check (> (mimo-gdn-bank-bytes 16 24 32 128 8192) +mimo-gdn-max-bank-bytes+) => #t)
+      ;; Maxwell's Demon Pruner Circuit-Breaker bounds (`trip = 4`, `cooldown = 32`)
+      (check (= +exact-lmhead-breaker-trip+ 4) => #t)
+      (check (= +exact-lmhead-breaker-cooldown+ 32) => #t))))
