@@ -191,6 +191,8 @@ def main() -> int:
     evolution_imports_runtime = []
     lineage_imports_runtime = []
     reasoning_imports_runtime = []
+    reasoning_imports_mtl_graph = []
+    models_spec_imports_higher = []
     non_server_imports_server = []
     cross_pkg_rel_imports = []
     yuanxu_requires_invalid = []
@@ -228,6 +230,14 @@ def main() -> int:
             lineage_imports_runtime.append((path, lineno, tgt))
         if src_top == "reasoning" and tgt_top in ("runtime", "server"):
             reasoning_imports_runtime.append((path, lineno, tgt))
+        if src_top == "reasoning" and tgt == "models/mtl-graph":
+            reasoning_imports_mtl_graph.append((path, lineno, tgt))
+        if (
+            src_top == "models"
+            and not path.startswith("models/mtl-graph/")
+            and (tgt_top in ("runtime", "reasoning", "server") or tgt == "models/mtl-graph")
+        ):
+            models_spec_imports_higher.append((path, lineno, tgt))
         if src_top != "server" and tgt_top == "server":
             non_server_imports_server.append((path, lineno, tgt))
 
@@ -364,6 +374,8 @@ def main() -> int:
         f"EVOLUTION_IMPORTS_RUNTIME={len(evolution_imports_runtime)} "
         f"LINEAGE_IMPORTS_RUNTIME={len(lineage_imports_runtime)} "
         f"REASONING_IMPORTS_RUNTIME={len(reasoning_imports_runtime)} "
+        f"REASONING_IMPORTS_MTL_GRAPH={len(reasoning_imports_mtl_graph)} "
+        f"MODELS_SPEC_IMPORTS_HIGHER={len(models_spec_imports_higher)} "
         f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)} "
         f"CROSS_PKG_REL_IMPORTS={len(cross_pkg_rel_imports)} "
         f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
@@ -421,6 +433,14 @@ def main() -> int:
     if reasoning_imports_runtime:
         hard_failures.append(
             f"REASONING_IMPORTS_RUNTIME={reasoning_imports_runtime[:10]}"
+        )
+    if reasoning_imports_mtl_graph:
+        hard_failures.append(
+            f"REASONING_IMPORTS_MTL_GRAPH={reasoning_imports_mtl_graph[:10]}"
+        )
+    if models_spec_imports_higher:
+        hard_failures.append(
+            f"MODELS_SPEC_IMPORTS_HIGHER={models_spec_imports_higher[:10]}"
         )
     if non_server_imports_server:
         hard_failures.append(f"NON_SERVER_IMPORTS_SERVER={non_server_imports_server[:10]}")

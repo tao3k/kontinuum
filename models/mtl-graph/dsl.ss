@@ -18,6 +18,9 @@
 (import (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  hex-decode-byte utf8-trailing-incomplete-bytes)
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-session-capability
+                 make-decision-head-model-session-capability
+                 register-decision-head-model-session-capability!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/engine-runtime
                  c-kont-tok-load
                  c-kont-tok-destroy
@@ -736,3 +739,20 @@
                    (raw-len (c-kont-tok-decode-piece-into-u8 tok next-tok raw-buf)))
               (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
                 (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))))))
+
+;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadModelSessionCap.` downward
+;; into `Std.Contracts` so `reasoning/decision-head` stays strictly closed below
+;; both `models/mtl-graph` and `runtime/`.
+(register-decision-head-model-session-capability!
+  (make-decision-head-model-session-capability
+    'mtl-graph-model-session
+    mg-tok-encode-list
+    model-session-encode-chat-tokens
+    model-session-begin-chat-ex!
+    model-session-begin-chat-with-prefix!
+    model-session-forward-hidden!
+    model-session-read-hidden-f32!
+    model-session-blit-hidden-to-buf-async!
+    model-session-hidden-size
+    model-session-gdn-pool
+    model-session-reset!))

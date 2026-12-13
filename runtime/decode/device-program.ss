@@ -25,9 +25,10 @@
         (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
                  make-decision-head-device-program-capability
                  register-decision-head-device-program-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
+                 make-gpu-prog-staging-capability
+                 register-gpu-prog-staging-capability!)
         :tao3k/kontinuum/csrc/ffi-gpu-device
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
-                 register-gpu-prog-staging-hooks!)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         "gguf-mmap-store.ss"
@@ -743,7 +744,12 @@
       (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
         (if (< tk 0) -2 (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0))))))
 
-(register-gpu-prog-staging-hooks! gpu-prog-load-library! gpu-prog-register-amx-pso!)
+;; Dock authentic Tier-1 `:clan/poo/mop` `GpuProgStagingCap.` downward into `Std.Contracts`.
+(register-gpu-prog-staging-capability!
+  (make-gpu-prog-staging-capability
+    'runtime-device-program-staging
+    gpu-prog-load-library!
+    gpu-prog-register-amx-pso!))
 
 ;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadDeviceProgramCap.` downward into `Std.Contracts`.
 (register-decision-head-device-program-capability!

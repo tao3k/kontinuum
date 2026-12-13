@@ -18,5 +18,8 @@
         "evolution-hw-capability"
         "semantic-scorer-capability"
         "decision-head-device-capability"
+        "decision-head-session-capability"
         "ascent-effect-capability"
-        "platform-probe-capability")))
+        "platform-probe-capability"
+        "gpu-prog-staging-capability"
+        "dispatch-cache-flush-capability")))

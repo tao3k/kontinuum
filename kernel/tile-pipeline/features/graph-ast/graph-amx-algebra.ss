@@ -12,7 +12,12 @@
 ;;; pure homoiconic Scheme S-expression ASTs compiled via `finalize-staged-kernel`
 ;;; and statically verified by `msl-sexpr-audit-0ulp-clean?` + `c4-tile-layout-injective?`.
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
+                 make-gpu-prog-staging-capability
+                 register-gpu-prog-staging-capability!
+                 gpu-prog-staging-load-library!
+                 gpu-prog-staging-register-amx-pso!)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
@@ -37,25 +42,22 @@
   stage-graph-msl-libraries!
   stage-graph-amx-suite!)
 
-;; Late-bound DI hooks registered by `runtime/decode/device-program` to keep
-;; `Kernel.tile-pipeline` strictly acyclic with 0 upward `runtime/` imports.
-(def *gpu-prog-load-library-hook*     #f)
-(def *gpu-prog-register-amx-pso-hook* #f)
-
+;; Tier-1 `:clan/poo/mop` `GpuProgStagingCap.` facade docked downward by
+;; `runtime/decode/device-program` (single atomic validated slice publication;
+;; zero torn writes and zero upward `runtime/` imports).
 (def (register-gpu-prog-staging-hooks! load-lib-fn reg-amx-fn)
-  (set! *gpu-prog-load-library-hook*     load-lib-fn)
-  (set! *gpu-prog-register-amx-pso-hook* reg-amx-fn)
+  (register-gpu-prog-staging-capability!
+    (make-gpu-prog-staging-capability
+      'runtime-gpu-prog-staging
+      load-lib-fn
+      reg-amx-fn))
   (void))
 
 (def (%invoke-gpu-prog-load-library! graph slot src)
-  (if *gpu-prog-load-library-hook*
-    (*gpu-prog-load-library-hook* graph slot src)
-    (error "gpu-prog staging hooks not registered (load runtime/decode/device-program)")))
+  (gpu-prog-staging-load-library! graph slot src))
 
 (def (%invoke-gpu-prog-register-amx-pso! graph slot tt src fn-name)
-  (if *gpu-prog-register-amx-pso-hook*
-    (*gpu-prog-register-amx-pso-hook* graph slot tt src fn-name)
-    (error "gpu-prog staging hooks not registered (load runtime/decode/device-program)")))
+  (gpu-prog-staging-register-amx-pso! graph slot tt src fn-name))
 
 ;; Canonical ggml_type <-> Scheme quant symbol table (strictly model-blind).
 (def +graph-amx-quant-table+

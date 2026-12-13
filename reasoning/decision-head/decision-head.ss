@@ -13,7 +13,17 @@
 ;;; evaluator from `decision-head-core.ss` with strictly ZERO direct C/FFI.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/models/mtl-graph/dsl
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-session-capability
+                 dh-session-tok-encode-list
+                 dh-session-encode-chat-tokens
+                 dh-session-begin-chat-ex!
+                 dh-session-begin-chat-with-prefix!
+                 dh-session-forward-hidden!
+                 dh-session-read-hidden-f32!
+                 dh-session-blit-hidden-to-buf-async!
+                 dh-session-hidden-size
+                 dh-session-gdn-pool
+                 dh-session-reset!)
         (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
                  dh-gdn-pool-release-slot!
                  dh-gdn-pool-slot-info
@@ -83,27 +93,27 @@
          (cached (%dh-star-root-lookup tok)))
     (if cached
       (if (eq? cached 'fallback)
-        (model-session-encode-chat-tokens
+        (dh-session-encode-chat-tokens
           sess (string-append +dh-system-prompt+ "\x01;user\x02;" user-body) #f)
         (begin
           (fx-counter-add! *dh-star-root-hits* 1)
-          (append (car cached) (mg-tok-encode-list tok user-body) (cdr cached))))
+          (append (car cached) (dh-session-tok-encode-list tok user-body) (cdr cached))))
       (let* ((probe-body "__STAR_ROOT_PROBE__")
-             (t-empty (model-session-encode-chat-tokens
+             (t-empty (dh-session-encode-chat-tokens
                         sess (string-append +dh-system-prompt+ "\x01;user\x02;") #f))
-             (t-probe (model-session-encode-chat-tokens
+             (t-probe (dh-session-encode-chat-tokens
                         sess (string-append +dh-system-prompt+ "\x01;user\x02;" probe-body) #f))
              (lcp     (%toks-lcp-len t-empty t-probe))
              (pfx     (%toks-take t-empty lcp))
              (sfx     (%toks-drop t-empty lcp))
-             (exact?  (equal? (append pfx (mg-tok-encode-list tok probe-body) sfx) t-probe)))
+             (exact?  (equal? (append pfx (dh-session-tok-encode-list tok probe-body) sfx) t-probe)))
         (if exact?
           (begin
             (%dh-star-root-cache-put! tok (cons pfx sfx))
-            (append pfx (mg-tok-encode-list tok user-body) sfx))
+            (append pfx (dh-session-tok-encode-list tok user-body) sfx))
           (begin
             (%dh-star-root-cache-put! tok 'fallback)
-            (model-session-encode-chat-tokens
+            (dh-session-encode-chat-tokens
               sess (string-append +dh-system-prompt+ "\x01;user\x02;" user-body) #f)))))))
 
 (def (decision-head-handoff-stats)
@@ -132,7 +142,7 @@
   final: #t)
 
 (def (decision-head-prefix-cache-new sess (lease-slab #f))
-  (let ((pool (model-session-gdn-pool sess))
+  (let ((pool (dh-session-gdn-pool sess))
         (ls   (if (decision-head-uma-lease? lease-slab) lease-slab (uma-lease-create))))
     (make-decision-head-prefix-cache sess pool -1 '() 0 0 0 0 0 0 0 ls)))
 
@@ -231,7 +241,7 @@
       (let-values (((rc _rpos _rep _rtok) (dh-gdn-pool-restore-slot-async! pool sid 0)))
         (if (= rc 0)
           (let-values (((tot saved)
-                        (model-session-begin-chat-with-prefix!
+                        (dh-session-begin-chat-with-prefix!
                           sess ptoks turns-wire enable-thinking?)))
             (dh-gdn-pool-drain-tickets! pool)
             (when (fx> saved 0)
@@ -240,9 +250,9 @@
               (set! (decision-head-prefix-cache-tokens-saved cache)
                     (fx+ (decision-head-prefix-cache-tokens-saved cache) saved)))
             (values tot saved))
-          (let ((tot (model-session-begin-chat-ex! sess turns-wire enable-thinking?)))
+          (let ((tot (dh-session-begin-chat-ex! sess turns-wire enable-thinking?)))
             (values tot 0))))
-      (let ((tot (model-session-begin-chat-ex! sess turns-wire enable-thinking?)))
+      (let ((tot (dh-session-begin-chat-ex! sess turns-wire enable-thinking?)))
         (values tot 0)))))
 
 ;; ============================================================================
@@ -257,7 +267,7 @@
        (world-epoch 1) (policy-epoch 1))
   (let* ((t0       (%now-ms))
          (tok      (vector-ref sess 3))
-         (H        (model-session-hidden-size sess))
+         (H        (dh-session-hidden-size sess))
          (_        (unless (fx= H (decision-head-input-dim head))
                      (error "decision-head-score-session!: backbone hidden-size != decision-head input-dim"
                             H (decision-head-input-dim head))))
@@ -268,7 +278,7 @@
                      state-text))
          (q-toks   (decision-head-star-root-encode-user-body
                      sess (string-append "State:\n" full-s "\n\nQuestion:\n" question-text)))
-         (pool     (model-session-gdn-pool sess))
+         (pool     (dh-session-gdn-pool sess))
          (q-row    0))
     ;; M23 + M29 + M29c: Watermark/epoch-validated monotonic ping-pong prefix-anchor cache
     (if (decision-head-prefix-cache? prefix-cache)
@@ -295,7 +305,7 @@
             (if (fx> slen clen)
               (let ((delta-toks (%toks-take (%toks-drop q-toks clen) (fx- slen clen)))
                     (quest-toks (%toks-drop q-toks slen)))
-                (model-session-forward-hidden! sess delta-toks)
+                (dh-session-forward-hidden! sess delta-toks)
                 (let ((new-sid (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                   (when (fx>= new-sid 0)
                     (%dh-bind-anchor! prefix-cache pool new-sid (%toks-take q-toks slen)
@@ -303,30 +313,30 @@
                     (set! (decision-head-prefix-cache-promotions prefix-cache)
                           (fx+ (decision-head-prefix-cache-promotions prefix-cache) 1))
                     (dh-gdn-pool-release-slot! pool sid)))
-                (let-values (((_hb r _hd) (model-session-forward-hidden! sess quest-toks)))
+                (let-values (((_hb r _hd) (dh-session-forward-hidden! sess quest-toks)))
                   (set! q-row r)))
-              (let-values (((_hb r _hd) (model-session-forward-hidden! sess (%toks-drop q-toks clen))))
+              (let-values (((_hb r _hd) (dh-session-forward-hidden! sess (%toks-drop q-toks clen))))
                 (set! q-row r))))
           ;; Cache MISS: release old anchor & seed fresh
           (begin
             (decision-head-prefix-cache-release! prefix-cache)
             (set! (decision-head-prefix-cache-misses prefix-cache)
                   (fx+ (decision-head-prefix-cache-misses prefix-cache) 1))
-            (model-session-reset! sess)
+            (dh-session-reset! sess)
             (if (fx> slen 0)
               (let ((atoks (%toks-take q-toks slen))
                     (dtoks (%toks-drop q-toks slen)))
-                (model-session-forward-hidden! sess atoks)
+                (dh-session-forward-hidden! sess atoks)
                 (let ((nsid (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                   (when (fx>= nsid 0)
                     (%dh-bind-anchor! prefix-cache pool nsid atoks world-epoch policy-epoch)))
-                (let-values (((_hb r _hd) (model-session-forward-hidden! sess dtoks)))
+                (let-values (((_hb r _hd) (dh-session-forward-hidden! sess dtoks)))
                   (set! q-row r)))
-              (let-values (((_hb r _hd) (model-session-forward-hidden! sess q-toks)))
+              (let-values (((_hb r _hd) (dh-session-forward-hidden! sess q-toks)))
                 (set! q-row r))))))
       (begin
-        (model-session-reset! sess)
-        (let-values (((_hb r _hd) (model-session-forward-hidden! sess q-toks)))
+        (dh-session-reset! sess)
+        (let-values (((_hb r _hd) (dh-session-forward-hidden! sess q-toks)))
           (set! q-row r))))
     ;; M22+M27+M29b+M30: Exclusive device lease spanning queue-ordered async q-hidden blit + K option blits + resident eval!
     (let* ((rfn    (decision-head-device-resident-eval-fn head))
@@ -340,7 +350,7 @@
             (lambda (aid lgen)
               (let ((q-buf (if m-info #f (make-f32vector H 0.0))))
                 (if m-info
-                  (let ((rc (model-session-blit-hidden-to-buf-async!
+                  (let ((rc (dh-session-blit-hidden-to-buf-async!
                               sess q-row (vector-ref m-info 0) (vector-ref m-info 1))))
                     (unless (= rc 0)
                       (error "decision-head-score-session!: async zero-copy q handoff failed" rc))
@@ -348,12 +358,12 @@
                     (fx-counter-add! *dh-async-handoffs* 1))
                   (begin
                     (dh-gdn-pool-drain-tickets! pool)
-                    (model-session-read-hidden-f32! sess q-buf q-row)
+                    (dh-session-read-hidden-f32! sess q-buf q-row)
                     (fx-counter-add! *dh-host-roundtrips* 1)))
-                (let* ((opt-toks-list (map (lambda (ot) (mg-tok-encode-list tok (string-append "\nOption: " ot))) option-texts))
+                (let* ((opt-toks-list (map (lambda (ot) (dh-session-tok-encode-list tok (string-append "\nOption: " ot))) option-texts))
                        (opt-lcp-len   (%toks-list-common-prefix-len opt-toks-list)))
                   (when (fx> opt-lcp-len 0)
-                    (model-session-forward-hidden! sess (%toks-take (car opt-toks-list) opt-lcp-len))
+                    (dh-session-forward-hidden! sess (%toks-take (car opt-toks-list) opt-lcp-len))
                     (fx-counter-add! *dh-opt-lcp-saved* (fx* (fx- K 1) opt-lcp-len)))
                   (let ((opt-slot (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                     (when (< opt-slot 0)
@@ -367,9 +377,9 @@
                                 (unless (= rc 0)
                                   (error "decision-head-score-session!: async GDN restore failed" rc idx))))
                             (let-values (((_hb o-row _hd)
-                                          (model-session-forward-hidden! sess (%toks-drop (car otoks-xs) opt-lcp-len))))
+                                          (dh-session-forward-hidden! sess (%toks-drop (car otoks-xs) opt-lcp-len))))
                               (if m-info
-                                (let ((crc (model-session-blit-hidden-to-buf-async!
+                                (let ((crc (dh-session-blit-hidden-to-buf-async!
                                              sess o-row (vector-ref m-info 0)
                                              (fx+ (vector-ref m-info 2) (fx* idx (fx* H 4))))))
                                   (unless (= crc 0)
@@ -378,7 +388,7 @@
                                   (fx-counter-add! *dh-async-handoffs* 1))
                                 (let ((o-buf (make-f32vector H 0.0)))
                                   (dh-gdn-pool-drain-tickets! pool)
-                                  (model-session-read-hidden-f32! sess o-buf o-row)
+                                  (dh-session-read-hidden-f32! sess o-buf o-row)
                                   (fx-counter-add! *dh-host-roundtrips* 1)
                                   (set! opt-hs (cons o-buf opt-hs)))))
                             (lp (cdr otoks-xs) (fx+ idx 1))))
