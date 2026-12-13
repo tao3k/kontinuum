@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-json

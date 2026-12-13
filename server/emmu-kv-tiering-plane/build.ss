@@ -6,10 +6,4 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '(
-        "kv-tiering"
-        "kv-disk-store"
-        "kv-offload"
-        "kv-slice-worker"
-        "memory-governor"
-        "emmu-kv-server-plane")))
+      '("emmu-kv-server-plane")))

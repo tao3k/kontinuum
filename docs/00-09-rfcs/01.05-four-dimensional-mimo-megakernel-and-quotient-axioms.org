@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.05 RFC-0005: Four-Dimensional MIMO Megakernel, Quotient Rate-Distortion & Ordered-Spine E-Graph Axioms
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.05 RFC-0005: Four-Dimensional MIMO Megakernel, Quotient Rate-Distortion & Ordered-Spine E-Graph Axioms :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0005
+:CUSTOM_ID: jd-01-05
+:JD_AREA: 00-09
+:JD_ID: 01.05
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumFourDimBeyondBandwidth
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FourDimBeyondBandwidthRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_RFC_FOUNDATION :: [[id:kont-rfc-0001][01.01 RFC-0001 Continuation-Native Inference Architecture]]
+- PEER_RFC_MVCC :: [[id:kont-rfc-0004][01.04 RFC-0004 Beyond-Transformer Inference Engine Axioms & Epistemic MVCC]]
+- SUPER32_SPEC_SECTION :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05-10][41.05.10 Super32 & Chunked-WY GDN]]
+- SHANNON_TILE_SPEC :: [[file:../40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org::#jd-45-01-10][45.01.10 Shannon Cross-Boundary Epistemic Capacity]]
+- SCHEME_PROTOTYPE :: [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::EGraphCpsMimoCrucible.][EGraphCpsMimoCrucible.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/FourDimBeyondBandwidthRedBlueSafety.lean::super32_directed_affine_upper_sound][super32_directed_affine_upper_sound]]
+- CBMC_HARNESS :: [[file:../../dev/proofs/cbmc/four-dim-beyond-bandwidth-c11/harness.c::should_skip_super32_v_block][should_skip_super32_v_block]]
+:END:
+
+Extends [[file:01.01-continuation-native-inference-architecture.org][RFC-0001]], [[file:01.02-continuation-aware-joint-compilation.org][RFC-0002]], [[file:01.03-kernel-and-neuro-symbolic-moat-roadmap.org][RFC-0003]], and [[file:01.04-beyond-transformer-epistemic-mvcc-axioms.org][RFC-0004]] strictly within the *100% frozen-weight, pure-Scheme inference engine boundary* (=0= training edits, =0= GGUF weight mutations, =0= embedded LLM loops). Just as wireless communications achieved a $100\times$ leap beyond single-link 1948 Shannon $C = B \log_2(1 + \text{SNR})$ via *MIMO spatial multiplexing*, *1959 Shannon Rate-Distortion $R(D)$*, and *network coding*, Kontinuum transitions from a $+0.5$-generation lead (first-order syntactic entropy gating + per-operator POO Tile emission) to a *$+1.5$-generation architectural gap* by dismantling four legacy inference assumptions simultaneously.
+
+** 01.05.10 Five Mechanized Formal Falsifications of Naive Conjectures
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-10
+:END:
+
+#+begin_invariant
+No runtime optimization in Kontinuum MAY rely on unguarded asymptotic heuristics: every skip,
+quotient commit, persistent GPU ring handoff, MIMO dark-slot schedule, and E-Graph rewrite MUST
+satisfy bit-precise IEEE-754 =0-ULP= (or explicit =Canonical-Quotient-0-ULP= state-transcript
+bisimulation), Apple AGX weak-memory L1 coherency, occupancy-locked deadlock freedom, and zero
+off-spine DRAM amplification.
+#+end_invariant
+
+Torture-testing the initial four-dimensional conjectures across CBMC (=--floatbv= IEEE-754 binary32), Lean 4, Quint temporal model checking, and our executable =f32vector= Scheme prototype exposed *five concrete mathematical gaps* that would fail under adversarial silicon execution if left unclosed:
+
+1. *Gap 1A — Naive $s_B^{\max} \le m_{\text{running}} - 18.0$ Sign-Cancellation, Block-Mass Shift & FP16 Midpoint Tie Leak*:
+   - *Falsification Witness 1A-i (Cancellation to Subnormal)*: When earlier positive and negative value vectors cancel a running coordinate to $O_{i,d} = 0.0\text{f}$ (verified in [[file:../../dev/proofs/cbmc/four-dim-beyond-bandwidth-c11/harness.c][harness.c]] under =MUTANT_NAIVE_FIXED_ANNIHILATION= and [[file:../../t/yanxu/Kernel/tile-crucible/egraph-cps-mimo-crucible-test.ss::run-four-dim-crucible-red-blue-verification!][run-four-dim-crucible-red-blue-verification!]]), skipping a block at $s_B - m = -18.1$ yields $\text{fast} = 0.0\text{f} \neq \text{exact} = 32 \cdot e^{-18.1} \approx 4.40 \times 10^{-7}\text{f}$, breaking =Strict-Bit-0-ULP=!
+   - *Falsification Witness 1A-ii ($+\ln(32 \cdot M_{\text{rem}})$ Block-Accumulation Shift)*: Even at normal scale $|O_{i,d}| = 1.25$, a 32-token =Super32= block across $M_{\text{rem}} = 4$ remaining blocks accumulates $128\times$ a single-token shift ($\ln 128 = +4.852$ nats), shifting the quarter-ULP threshold from $-18.02$ to $-22.87$!
+   - *Falsification Witness 1A-iii (Isotropic Cauchy-Schwarz Slack & FP16 Tie)*: Isotropic $\|q\|_2 \|K\|_2$ ignores channel sign alignment on anisotropic RoPE channels ($+43.08$ vs $-4.00$ directed affine bound!), and skipping when normalized $O_{i,d}/\ell_i$ sits within $10^{-8}$ of an FP16 rounding midpoint flips the final 1-ULP rounding bit.
+2. *Gap 1B — Non-Idempotent Quotient State-Transcript Schizophrenia*:
+   - If the draft head emits a non-canonical synonym token $y_d = 2k+1$ while $\mathcal{N}(y_d) = 2k = \mathcal{N}(y_t)$, accepting the downstream draft chain $t+1..K$ leaves GPU KV/GDN hidden states conditioned on raw $y_d = 2k+1$ while committing $\mathcal{N}(y_t) = 2k$ to the Byzantine transcript (=MUTANT_UNNORMALIZED_QUOTIENT_COMMIT=).
+3. *Gap 2 — Apple AGX Weak-Memory L1 Stale Read & Multi-Wave Modulo Ring ABA*:
+   - Beyond oversubscribed threadgroup Watchdog spin ($> 19 \times K_{\text{resident}}$) and monolithic switch register spill ($> 56$ regs/thread), Apple Metal =atomic_uint= increments in =device= memory do *not* invalidate peer GPU core L1 data caches without MSL 3.1 =coherent(device)= buffers + =thread_scope_device= release/acquire fences (=MUTANT_MISSING_COHERENT_DEVICE_FENCE=), and un-ticketed per-stage modulo counters suffer cross-wave ABA aliasing inside persistent =Verify -> Tree Draft= loops (=MUTANT_UNTICKETED_RING_ABA=).
+4. *Gap 3 — MIMO Alien-Session KV Thrash & Off-Spine MoE Expert Blowup*:
+   - Packing 5 alien-session coroutines (each carrying =32K= KV history) into dark =simdgroup_float8x8= rows =3..7= costs =0.00 GB= extra weight DRAM in Dense projections, but pulls $5\times$ extra KV DRAM in Attention (=MUTANT_MIMO_ALIEN_KV_THRASH=) and triggers $+100.4\text{ MB}$ DRAM stalls per off-spine expert in Routed MoE (=MUTANT_UNSPLIT_MIMO_EXPERT_LEAK=).
+5. *Gap 4 — E-Graph IEEE-754 Non-Associativity / FMA Drift & Unverified Trace-JIT Splice*:
+   - Standard algebraic E-Graph rewrites $(a + b) + c \leadsto a + (b + c)$ break IEEE-754 binary32 =0-ULP= ($(1.0\text{f} + -1.0\text{f}) + 10^{-7}\text{f} = 10^{-7}\text{f} \neq 1.0\text{f} + (-1.0\text{f} + 10^{-7}\text{f}) = 1.192 \times 10^{-7}\text{f}$, =MUTANT_EGRAPH_FP_REASSOCIATE=), and splicing gossiped non-prefix Trace-JIT macro-drafts without local target-model =0-ULP= verification allows Byzantine distribution poisoning (=MUTANT_UNVERIFIED_TRACE_JIT_SPLICE=).
+
+** 01.05.20 Dimension I & II Gap-Free Laws: Directed-Affine Annihilation, Idempotent Quotient & CPS Megakernel VM
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-20
+:END:
+
+| Dimension / Sub-Law | Legacy $+0.5$-Gen Mechanism | $+1.5$-Gen Gap-Free Axiom & Guardrail | Prototype Measured Receipt |
+|---------------------+-----------------------------+---------------------------------------+----------------------------|
+| *Dim I-A*: =Strict-Bit-0-ULP= Annihilation | Last-layer =LM-Head= bitplane prune only; trunk scans all KV | Outward-rounded *Directed Affine Bound* $s_B^{\max,\text{aff}} = (1+\varepsilon)\sum_d (q_d^+ K_{B,d}^{\max} + q_d^- K_{B,d}^{\min})$ + *Floor & Cumulative Quarter-ULP + Tie Guard*: $\|O_{i,d}\| \ge 0.5$ and $32 M_{\text{rem}} e^{s_B^{\max,\text{aff}}-m} V_B^{\max} \le 2^{-26}\|O_{i,d}\|$ | Tightens isotropic bound $+43.08 \to -4.00$; =100%= bit-exact =f32vector= skip |
+| *Dim I-B*: Quotient $H(Y / {\sim})$ | Token syntactic entropy $H(Y_{\text{tok}}\mid X)$ stalls on `0.51/0.49` synonym ties | *Idempotent Canonical Drafting*: draft DFA restricted to $\mathcal{V}_{\mathcal{N}} = \{v : \mathcal{N}(v)=v\}$ so $\mathcal{N}(y_d)=y_d=\mathcal{N}(y_t)$ and $D_{\text{KL}} \le \delta$ at =0= KV rewrite waves | =2 -> 6= accepted tokens (=3.0x= =tok/wave=); exact Byzantine FNV-1a parity |
+| *Dim II*: CPS Persistent Megakernel VM | 60--200 independent kernel launches + wave-tail quantization per wave | POO =TileOp= CPS-lowered into occupancy-locked $W \le 19 \times K_{\text{res}}$ workers, partitioned into $\le 56\text{ regs}$ envelopes on Metal ($1$ =setmaxnreg= kernel on CUDA), MSL 3.1 =coherent(device)= release/acquire + *Ticketed Epoch* $\tau = E \cdot D + c$ | =4= zero-spill Metal super-stages (=38= TGs, $\le 1500\ \mu\text{s}$ slice) vs =1= CUDA stage |
+
+** 01.05.30 Dimension III & IV Gap-Free Laws: Phase-Split Masked MIMO & Ordered-Spine E-Graph / Trace-JIT
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-30
+:END:
+
+1. *Phase-Split Masked MIMO =8x8= Dark-Slot Multiplexing* ([[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::schedule-phase-split-mimo-wave][schedule-phase-split-mimo-wave]]):
+   - *Phase A (=dense-projection=)*: Packs primary rows + same-parent =GDN Tree-WY= counterfactual branches + $\le 1$ dirty-KV background refresh block + alien-session coroutine rows up to $8/8$ (=100.0%= =simdgroup_float8x8= utilization at =0 B= extra weight DRAM).
+   - *Phase B (=attention-or-gdn=)*: Hardware row-predication masks out alien-session KV rows (=extra-alien-kv-dram-bytes = 0=), executing strictly primary + shared-prefix =Tree-WY= counterfactuals + bounded 1-block scrub.
+   - *Phase C (=routed-moe=)*: Enforces *Strict Expert-Subset Piggybacking* =(bitwise-and row-mask (bitwise-not primary-spine-mask)) == 0= so zero off-spine experts ($100.4\text{ MB}$ each) are paged from DRAM.
+2. *Ordered-Spine =0-ULP= POO E-Graph Superoptimizer & Non-Prefix =< 256 B= Byzantine Trace-JIT* ([[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::egraph-saturate-ordered-zero-ulp!][egraph-saturate-ordered-zero-ulp!]], [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::admit-epistemic-trace-cartridge][admit-epistemic-trace-cartridge]]):
+   - Freezes every floating-point reduction spine =(tile-mma-ordered spine-id ...)= and exact =FMA= node as non-associative congruences, saturating strictly orthogonal =row-major -> soa-coalesced= vectorization and =prologue-rmsnorm + tile-mma-ordered -> fused-rmsnorm-mma-ordered= fusion (cutting extracted Tile-IR cost =194 -> 154= at guaranteed =0-ULP=, staged across turn-quiescent PSO swaps).
+   - Caps position-independent AST-skeleton Trace-JIT macro-draft cartridges at $\le 256\text{ B}$ with $k \ge 8$ anonymity, =0= raw prompt tokens, and mandatory local target-model =0-ULP= verification before commit.
+
+** 01.05.40 Executable Pure-Scheme POO Prototype Architecture
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-40
+:END:
+
+Implemented in [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss][kernel/tile-crucible/egraph-cps-mimo-crucible.ss]] (=EGraphCpsMimoCrucible.=) and verified in [[file:../../t/yanxu/Kernel/tile-crucible/egraph-cps-mimo-crucible-test.ss][t/yanxu/Kernel/tile-crucible/egraph-cps-mimo-crucible-test.ss]] with zero digits in kernel filenames, zero =Any= types, zero C/FFI shims, and real IEEE-754 binary32 =f32vector= execution:
+
+#+name: rfc-0005-prototype-api
+#+begin_src scheme
+;; 1. Dim I-A: Outward-rounded Directed Affine vs Isotropic CS + Floor/Quarter-ULP/Tie 0-ULP Gate
+(evaluate-super-affine-ieee-annihilation
+  q-vec k-min-vec k-max-vec v-abs-max m-running o-running-vec rem-blocks fp-tie-margin-ok?)
+
+;; 2. Dim I-B: Dual-Syscall Idempotent Canonical Quotient Verification (N(y_d) == y_d)
+(verify-idempotent-quotient-wave
+  'canonical-quotient-zero-ulp even-canonical-norm draft-tokens target-tokens kl-milli-list 50)
+
+;; 3. Dim II + IV-B: Ordered-Spine 0-ULP POO E-Graph Saturation -> CPS Persistent Megakernel VM
+(let* ((eg      (make-ordered-tile-egraph))
+       (root-id (egraph-add-expr! eg hybrid-layer-ast))
+       (_       (egraph-saturate-ordered-zero-ulp! eg)))
+  (compile-egraph-to-cps-megakernel eg root-id 19 2 38 #f #t 3 64 1280))
+
+;; 4. Dim III + IV-A: Phase-Split Masked MIMO 8x8 Dark-Slot Router & < 256 B Trace-JIT Gate
+(schedule-phase-split-mimo-wave 'routed-moe 2 3 1 2 0 #b0011 #b0111)
+(admit-epistemic-trace-cartridge 184 0 16 #t)
+#+end_src
+
+** 01.05.50 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-50
+:END:
+
+*** Requirement: Directed-Affine Floor-and-Tie-Guarded IEEE-754 =0-ULP= Attention Annihilation
+:PROPERTIES:
+:ID: kont-rfc-0005-req-1
+:REQ_ID: REQ-RFC-0005-1
+:END:
+
+[[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::evaluate-super-affine-ieee-annihilation][evaluate-super-affine-ieee-annihilation]] SHALL bound =Super32= attention block logits via outward-rounded directed affine intervals and authorize physical =V=-block DRAM skipping under =Strict-Bit-0-ULP= strictly when $|O_{i,d}| \ge O_{\text{floor}}$, $32 \cdot M_{\text{rem}} \cdot \exp(s_B^{\max,\text{aff}} - m_{\text{running}}) V_B^{\max} \le 2^{-26} |O_{i,d}|$ across all coordinates, and the FP16 rounding midpoint tie margin holds.
+
+**** Scenario: Blocking Sign-Cancelled Subnormal Leak While Skipping Annihilated Far Blocks at =0-ULP=
+- WHEN an anisotropic query evaluates a far =Super32= block at $s_B^{\max,\text{aff}} - m_{\text{running}} = -24.0$ ($M_{\text{rem}} = 4$, $|O_{i,d}| \ge 1.25$) versus a sign-cancelled accumulator coordinate $O_{i,0} = 0.0\text{f}$ at $s_B - m = -18.1$
+- THEN the engine SHALL skip =V=-block DRAM reads on the normal accumulator with =100%= bit-identical =f32vector= output and SHALL block skipping on the cancelled coordinate so =0-ULP= invariance is preserved.
+
+*** Requirement: Idempotent Canonical Quotient-Space Verification and Byzantine Hash Convergence
+:PROPERTIES:
+:ID: kont-rfc-0005-req-2
+:REQ_ID: REQ-RFC-0005-2
+:END:
+
+[[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::verify-idempotent-quotient-wave][verify-idempotent-quotient-wave]] SHALL separate =strict-bit-zero-ulp= from =canonical-quotient-zero-ulp=, require every draft token under quotient verification to satisfy $\mathcal{N}(y_d) = y_d$ prior to verification, and commit identical canonical tokens to both KV/GDN state and the Byzantine transcript when $\mathcal{N}(y_d) = \mathcal{N}(y_t)$ and $D_{\text{KL}} \le \delta$.
+
+**** Scenario: Rejecting Non-Idempotent Raw Drafts While Accelerating Canonical AST Chains =3.0x=
+- WHEN a 6-token canonical AST draft chain encounters 4 target synonym ties within $D_{\text{KL}} \le 50$ milli-nats versus a non-canonical raw draft token $y_d = 21 \neq \mathcal{N}(21) = 20$
+- THEN quotient verification SHALL accept all 6 canonical tokens (=3.0x= over strict syntactic matching) with identical Byzantine FNV-1a state hashes across independent peers, and SHALL reject the non-idempotent raw draft fail-closed.
+
+*** Requirement: Occupancy-Locked CPS Persistent Megakernel VM with AGX Coherent Ticketed Ring
+:PROPERTIES:
+:ID: kont-rfc-0005-req-3
+:REQ_ID: REQ-RFC-0005-3
+:END:
+
+[[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::compile-egraph-to-cps-megakernel][compile-egraph-to-cps-megakernel]] SHALL lower saturated POO =TileOp= graphs into CPS device continuation stages with $W \le 19 \times K_{\text{resident}}$ persistent threadgroups, partition stages into $\le 56\text{ regs/thread}$ and $\le 32\text{ KiB}$ SRAM envelopes on Apple Metal (or 1 PTX =setmaxnreg= megakernel on Hopper/Blackwell), enforce MSL 3.1 =coherent(device)= release/acquire fences, and synchronize cross-core dependencies via monotonic ticketed epochs $\tau = E \cdot D + c$ within $\le 1500\ \mu\text{s}$ VSync slices.
+
+**** Scenario: Preventing Metal Watchdog Spin, Register Spill, AGX Stale L1 Reads, and Ring ABA
+- WHEN a hybrid =GDN + RMSNorm/MMA + GQA + MoE= graph is lowered onto Apple M2 Pro (=19= cores, $K_{\text{res}} = 2$) versus adversarial launches requesting =64 > 38= threadgroups, =72 > 56= regs/thread, missing =coherent(device)= fences, or stale $E - 1$ producer tickets
+- THEN =compile-egraph-to-cps-megakernel= SHALL emit zero-spill occupancy-locked super-stages for valid envelopes and reject every Watchdog, spill, weak-memory L1, VSync, and ABA violation fail-closed.
+
+*** Requirement: Phase-Split Masked MIMO =8x8= Dark-Slot Multiplexing and Ordered-Spine E-Graph / Trace-JIT Custody
+:PROPERTIES:
+:ID: kont-rfc-0005-req-4
+:REQ_ID: REQ-RFC-0005-4
+:END:
+
+[[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::schedule-phase-split-mimo-wave][schedule-phase-split-mimo-wave]], [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::egraph-saturate-ordered-zero-ulp!][egraph-saturate-ordered-zero-ulp!]], and [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::admit-epistemic-trace-cartridge][admit-epistemic-trace-cartridge]] SHALL multiplex idle =simdgroup_float8x8= dark rows at =0 B= extra weight/KV/MoE DRAM via phase-split row masking and strict spine-subset MoE gating, forbid non-associative FP32/FMA rewrites in POO E-Graphs, and gate $\le 256\text{ B}$ $k$-anonymous Trace-JIT cartridges through local target =0-ULP= verification.
+
+**** Scenario: Full =8x8= Dark-Slot Utilization Without Alien-KV Thrash, Off-Spine MoE Stall, or FP32 Drift
+- WHEN a narrow $B = 2$ decode wave piggybacks 3 same-parent =Tree-WY= branches, 1 dirty-KV scrub block, and 2 alien-session rows across Dense, Attention, and Routed MoE while E-Graph saturation and Byzantine Trace-JIT admission run concurrently
+- THEN Dense and MoE phases SHALL reach =100.0%= (=8/8=) matrix utilization with =0 B= extra weight, alien-KV, or off-spine expert DRAM, associative FP32/FMA rewrites SHALL be rejected at =0-ULP=, and unverified or prompt-leaking Trace-JIT cartridges SHALL be blocked fail-closed.
+
+** 01.05.60 Four-Layer Formal Proofs & Executable Prototype Verification Ledger
+:PROPERTIES:
+:CUSTOM_ID: jd-01-05-60
+:END:
+
+- *SysML v2 Structural & Requirement Architecture* ([[file:../../dev/sysml/compiler/structural-context/four-dim-beyond-bandwidth.sysml][KontinuumFourDimBeyondBandwidth]]): Formalizes =REQ-FDBB-1= through =REQ-FDBB-5= across =Super32AffineAnnihilator=, =IdempotentQuotientVerifier=, =CpsPersistentMegakernelVm=, =PhaseSplitMimoMux=, =OrderedSpinePooEGraph=, and =ByzantineTraceJitCache=.
+- *Lean 4 Zero-Import, Zero-=sorry= Mechanized Proofs* ([[file:../../dev/proofs/lean/FourDimBeyondBandwidthRedBlueSafety.lean][FourDimBeyondBandwidthRedBlueSafety.lean]]): =16= constructively proved theorems covering directed affine interval soundness & strict tightness over isotropic bounds, naive fixed-threshold cancellation falsification, cumulative block-mass quarter-ULP annihilation, idempotent quotient state-transcript coherence, Metal occupancy deadlock-freedom, ticketed-epoch ABA injectivity, phase-split MIMO zero extra DRAM, ordered-spine E-Graph congruence, and Trace-JIT Byzantine safety.
+- *CBMC Bit-Precise IEEE-754 C11 Symbolic Model Checking & 9-Mutant Kill Matrix* ([[file:../../dev/proofs/cbmc/four-dim-beyond-bandwidth-c11/harness.c][four-dim-beyond-bandwidth-c11/harness.c]]): =just verify-cbmc-harness four-dim-beyond-bandwidth-c11 --no-cache= verified cold across =10 / 10= FunFlow DAG nodes (=23 / 23= bit-precise IEEE-754 & systems assertions passing on baseline + =9 / 9 = 100%= Red-Team mutants killed with =rc=10=: =MUTANT_NAIVE_FIXED_ANNIHILATION=, =MUTANT_UNNORMALIZED_QUOTIENT_COMMIT=, =MUTANT_OVER_OCCUPANCY_SPIN_DEADLOCK=, =MUTANT_MISSING_COHERENT_DEVICE_FENCE=, =MUTANT_UNTICKETED_RING_ABA=, =MUTANT_UNSPLIT_MIMO_EXPERT_LEAK=, =MUTANT_MIMO_ALIEN_KV_THRASH=, =MUTANT_EGRAPH_FP_REASSOCIATE=, =MUTANT_UNVERIFIED_TRACE_JIT_SPLICE=).
+- *Quint Temporal Model Checking & 12-Trace Adversarial Suite* ([[file:../../dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth.qnt][four_dim_beyond_bandwidth.qnt]] & [[file:../../dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth_adversarial.qnt][four_dim_beyond_bandwidth_adversarial.qnt]]): =10= end-to-end invariants (=invAll=) verified across =12 / 12= passing positive & Red-Team adversarial traces plus =2,000= random temporal simulations $\times 25$ steps (=50,000= transitions, =0= violations).
+- *Executable Pure-Scheme POO Prototype & Live =f32vector= Red-Blue Verification* ([[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss][egraph-cps-mimo-crucible.ss]] & [[file:../../t/yanxu/Kernel/tile-crucible/egraph-cps-mimo-crucible-test.ss][egraph-cps-mimo-crucible-test.ss]]): =run-four-dim-crucible-red-blue-verification!= passes =100%= of positive and adversarial checks live (=affine-vs-isotropic: -4.00 vs +43.08=, =quotient-wave-gain: 2 -> 6=, =egraph-merges-and-cost: 3 merges, 194 -> 154=, =metal-vs-cuda-super-stages: 4 vs 1=, =mimo-utilization-pct: 100.0%=).

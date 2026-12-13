@@ -186,6 +186,9 @@
         kv-scope:                    [Object optional: #t]
         graph-kv-session:            [Object optional: #t]
         lineage-session:             [Object optional: #t]
-        prompt-prefix-cache:         [Object optional: #t])
+        prompt-prefix-cache:         [Object optional: #t]
+        kv-slice-worker:             [Object optional: #t]
+        kv-tiering:                  [Object optional: #t]
+        kv-disk-store:               [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

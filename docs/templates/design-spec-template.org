@@ -2,45 +2,41 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Engineering Design Spec: <Track ID & Concise Subsystem Name>
+#+TITLE: Engineering Design Spec: <Concise Subsystem Name>
 #+PROPERTY: ARTIFACT_CLASS template
 #+OPTIONS: toc:3
 
-* Engineering Design Spec: <Track ID & Concise Subsystem Name> :template:design:sdd:
+* Engineering Design Spec: <Concise Subsystem Name> :template:design:sdd:
 :PROPERTIES:
 :ID: kont-template-design
 :ARTIFACT_KIND: template
+:PROPERTY_SCHEMA: kontinuum.sdd.template.v1
 :SDD_KIND: design
 :SDD_STATUS: draft
 :SDD_VIEWPOINT: runtime
 :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
 :SYSML_PACKAGE: KontinuumSingleHostSiliconConcurrencyProtocols
+:IMPL_INTERFACE: runtime/concurrency/interface.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Docs/org-contract-adversarial-test.ss
 :END:
 
-Copy this template into =docs/designs/<slug>.org=, change =:ARTIFACT_KIND: design=,
-=:ID: kont-design-<slug>=, add =:PROPERTY_SCHEMA: kontinuum.sdd.design.v1=, bind
-=:SYSML_PACKAGE:= and each =Requirement:= =:SYSML_REQ:= to real SysML v2
-declarations under =dev/sysml/=, and validate with =just verify-docs=.
-
-Optional formal-scope properties (neither =:LEAN_PROOF:= nor =:QUINT_SPEC:= is
-mandatory; declare =:FORMAL_SCOPE:= to pin verifier ownership and avoid
-duplicate Lean/Quint modeling):
-- =:FORMAL_SCOPE: algebraic-lean= -> Lean 4 owns unbounded algebra/geometry/pure
-  functions (optional =:LEAN_PROOF: dev/proofs/lean/...=; =:QUINT_SPEC:= forbidden).
-- =:FORMAL_SCOPE: protocol-quint= -> Quint owns concurrent stateful protocols &
-  interleavings (optional =:QUINT_SPEC: dev/proofs/quint/...=; =:LEAN_PROOF:= forbidden).
-- =:FORMAL_SCOPE: structural-sysml= -> SysML v2 structural contract only (omit both).
-- =:FORMAL_SCOPE: hybrid-disjoint= -> both optional, strictly non-overlapping layers.
+Copy into =docs/specs/<slug>.org=, switch =:ARTIFACT_KIND: design=,
+=:ID: kont-design-<slug>=, =:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1=,
+=:CONTRACT_REF: kontinuum.settled-spec.v1=, bind =:SYSML_PACKAGE:=,
+=:IMPL_INTERFACE:=, and =:SETTLEMENT_FIXTURE:= to live repository artifacts
+(keeping settled document length at most 600 lines with zero Wave/Phase process
+logs), and validate with =just verify-docs=.
 
 ** 1. Scope & Owning Decisions
 
-State the exact engineering scope, owning ADR/RFC links, and explicit non-goals.
+State the exact timeless subsystem invariants, owning ADR/RFC links, and
+explicit non-goals.
 
 ** 2. Module Decomposition, POO/MOP Interfaces & ABI Budget
 
-| Module | Owner Layer | Current / Budget Lines | Responsibility |
-|--------+-------------+------------------------+----------------|
-| =server/...= | Scheme POO | < 800L | ... |
+| Module | Owner Layer | Budget Lines | Responsibility |
+|--------+-------------+--------------+----------------|
+| =runtime/concurrency/interface.ss= | Scheme POO | <= 650L | Authoritative Yuanxu interface |
 
 ** 3. Requirements & Scenarios (1-to-1 SysML v2 Bound)
 
@@ -61,9 +57,9 @@ The implementation MUST uphold the exact invariant defined by =REQ-SHSC-8=.
 
 | Failure Mode | Trigger / Mutant | Fail-Closed Mechanism |
 |--------------+------------------+-----------------------|
-| ... | ... | ... |
+| Stale epoch | Replay old ticket | Rejected before allocation |
 
-** 5. Verification & Hardware Exit Criteria
+** 5. Verification & Settlement Fixtures
 
-- SysML v2 package: [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::package KontinuumSingleHostSiliconConcurrencyProtocols][Single-Host Silicon Concurrency Protocols]]
-- Formal proof & test links go here (every relative =file:= path and =::anchor= is checked live by =dev/verify-docs-contracts.ss=).
+- SysML v2 package: [[file:../../dev/sysml/compiler/structural-context/single-host-silicon-concurrency-protocols.sysml::package KontinuumSingleHostSiliconConcurrencyProtocols][KontinuumSingleHostSiliconConcurrencyProtocols]]
+- Implementation interface: [[file:../../runtime/concurrency/interface.ss][runtime/concurrency/interface.ss]]

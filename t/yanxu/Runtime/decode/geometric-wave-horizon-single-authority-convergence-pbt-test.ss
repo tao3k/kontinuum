@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
         :tao3k/kontinuum/runtime/decode/types

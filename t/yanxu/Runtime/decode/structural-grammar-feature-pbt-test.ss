@@ -29,12 +29,22 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/decode/interface
         :tao3k/kontinuum/runtime/decode/types
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/packs
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-actor
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/objects
         (prefix-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/interface sgf.)
+        :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
+        :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
+        :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle)
 
@@ -51,7 +61,7 @@
             (lp (fx+ i 1) (cons (fx+ 100 (char->integer (string-ref s i))) acc))))))
     (lambda ((toks : :list))
       (list->string
-        (map (lambda (t) (integer->char (fxmax 32 (fx- (:- t :fixnum) 100)))) toks)))))
+        (map (lambda (t) (integer->char (fxmax 0 (fx- (:- t :fixnum) 100)))) toks)))))
 
 ;; Deliberately broken BPE codec that drops characters on decode to test
 ;; fail-closed BPE boundary mismatch rejection in R1-Hard.
@@ -479,4 +489,280 @@
               (out-s (make-s32vector 16 0)))
           ;; Shadow mode: 0 forced tokens (100% 0-ULP safe), >0 live expected LR continuations!
           (check (SpanOracleIface-probe-forced-span! oif -1 out-f 16) => 0)
-          (check (fx> (SpanOracleIface-probe-closed-set! oif -1 out-s 16) 0) => #t))))))
+          (check (fx> (SpanOracleIface-probe-closed-set! oif -1 out-s 16) 0) => #t))))
+
+    ;; ------------------------------------------------------------------------
+    ;; 7. RFC-0004 ThoughtGraphAST Native `:gerbil-parser` Public Surface PBT
+    ;; ------------------------------------------------------------------------
+    (test-case "RFC-0004 ThoughtGraphAST native gerbil-parser LanguageLoader, Unparser, UTF-8 SpanEdit, GraphQuery & R0 repair"
+      (let* ((reg   (create-grammar-catalog-registry))
+             (codec (%make-exact-char-bpe-codec))
+             (snap  (pin-turn-grammar-snapshot 'thought-graph-ast 1 reg))
+             (ov    (make-asp-marlin-turn-overlay-iface '() 1 100 1 1 '() '() '())))
+        ;; 1. Built-in `thought-graph-ast` (`repeat1` + `comma-sep`) forces 0-DRAM chain `"thought{hole"`
+        (check (grammar-turn-snapshot-promotion-stage snap) => 'r1-hard-certified)
+        (let-values (((oif _raw) (make-lr-structural-oracle-iface snap codec)))
+          (let* ((out-f (make-s32vector 32 0))
+                 (n     (StructuralGrammarOracleIface-probe-forced-span! oif -1 out-f 32))
+                 (toks  (let lp ((i 0) (acc '()))
+                          (if (fx>= i n) (reverse acc) (lp (fx+ i 1) (cons (s32vector-ref out-f i) acc))))))
+            (check (BpeCodecIface-decode-tokens codec toks) => "thought{hole")))
+
+        ;; 2. Official `thought-graph-language`, `defsyntax-corpus`, `ThoughtGraphProjection`, & ISO-BNF R1 promotion
+        (check (fx>= (string-length +thought-graph-projection-digest+) 64) => #t)
+        (check (fx>= (string-length +thought-graph-iso-bnf-digest+) 64) => #t)
+        (let-values (((ok why entry) (compile-thought-graph-ast-r1-grammar! 'thought-ast-iso reg: reg)))
+          (check ok => #t)
+          (check why => 'promoted-r1-hard)
+          (check (compiled-grammar-entry-spec-complete? entry) => #t))
+
+        ;; 3. Native `ThoughtGraphUnparserPolicy.` roundtrip + UTF-8 `[syntax-node-start, syntax-node-end)` spans
+        (let-values (((utf8-doc utf8-spanned)
+                      (render-thought-graph-ast-document
+                        (list (make-thought-ast-hole 'g1 '(root) 1 #f 0 0 'solved  "分母 x ≠ 0 ∧ ΔlnZ = 0")
+                              (make-thought-ast-hole 'g2 '(g1)   2 #f 0 0 'culprit "零除冲突 ⊥")
+                              (make-thought-ast-hole 'g3 '(g1)   4 #f 0 0 'solved  "上界收敛 ≤ 152KiB"))
+                        'g4 '(g2 g3))))
+          ;; UTF-8 byte length strictly exceeds character length (`byte-end > string-length` prefix!)
+          (check (fx> (u8vector-length (string->utf8 utf8-doc)) (string-length utf8-doc)) => #t)
+          (check (string=? (verify-thought-graph-roundtrip! utf8-doc) utf8-doc) => #t)
+          (let ((g2-utf8 (list-ref utf8-spanned 1))
+                (g3-utf8 (list-ref utf8-spanned 2)))
+            (let-values (((ed-ok? _st _dl _rep ed-res)
+                          (apply-thought-ast-culprit-edit/verified
+                            utf8-doc
+                            g2-utf8
+                            (make-thought-ast-hole 'g2 '(g1) 2 #f 0 0 'solved "非零见证 x ≠ 0"))))
+              (check ed-ok? => #t)
+              (check (.@ ed-res verified?) => #t)
+              (let-values (((re-holes gid gdeps _cst)
+                            (parse-thought-graph->holes (.@ ed-res source) utf8-spanned)))
+                (check gid => 'g4)
+                (check gdeps => '(g2 g3))
+                (check (thought-ast-hole-status (list-ref re-holes 1)) => 'solved)
+                (check (thought-ast-hole-payload (list-ref re-holes 2)) => (thought-ast-hole-payload g3-utf8))))))
+
+        ;; 4. `:gerbil-parser/graph-support/query` transitive lineage & `M-Cone` wave packing
+        (let* ((dag-holes (list (make-thought-ast-hole 'g1 '(root) 1 #f 0 0 'solved  "x_dom")
+                                (make-thought-ast-hole 'g2 '(g1)   2 #f 0 0 'pending "")
+                                (make-thought-ast-hole 'g3 '(g1)   4 #f 0 0 'culprit "div_zero")
+                                (make-thought-ast-hole 'g4 '(g3)   8 #f 0 0 'solved  "mid_step")
+                                (make-thought-ast-hole 'g5 '(g2 g4) 16 #f 0 0 'solved "two_hop_dep")))
+               (waves (partition-thought-ast-mcone-waves
+                        (list (make-thought-ast-hole 'g1 '(root) 1 #f 0 0 'solved  "x_dom")
+                              (make-thought-ast-hole 'g2 '(g1)   2 #f 0 0 'pending "")
+                              (make-thought-ast-hole 'g3 '(g1)   4 #f 0 0 'pending "")
+                              (make-thought-ast-hole 'g4 '(g1)   8 #f 0 0 'pending "")
+                              (make-thought-ast-hole 'g5 '(g1)   4 #f 0 0 'pending "")))))
+          (check (map (lambda (w) (map thought-ast-hole-id w)) waves) => '((g2 g3 g4) (g5)))
+          ;; Multi-hop diamond DAG lineage `g3 -> g4 -> g5` detected by `graph-query-lineage?` & `graph-query-select`!
+          (check (thought-hole-depends-transitively? dag-holes 'g3 'g5) => #t)
+          (check (thought-hole-depends-transitively? dag-holes 'g2 'g4) => #f)
+          (check (map thought-ast-hole-id (select-thought-culprit-descendants dag-holes 'g3 'solved))
+                 => '(g4 g5))
+          (check (fx> (string-length (thought-culprit-cone-query-source 'g3)) 20) => #t))
+
+        ;; 5. Bi-directional incremental CST `R0` culprit-only repair preserves BOTH prefix & orthogonal suffix
+        ;;    and rejects BOTH bitmask-overlapping AND 2-hop transitive-lineage suffix dependencies!
+        (let-values (((doc spanned)
+                      (render-thought-graph-ast-document
+                        (list (make-thought-ast-hole 'g1 '(root) 1 #f 0 0 'solved  "x_dom")
+                              (make-thought-ast-hole 'g2 '(g1)   2 #f 0 0 'solved  "lo_ok")
+                              (make-thought-ast-hole 'g3 '(g1)   4 #f 0 0 'culprit "div_zero")
+                              (make-thought-ast-hole 'g4 '(g1)   8 #f 0 0 'solved  "hi_ok"))
+                        'g5 '(g2 g3 g4))))
+          (let* ((g3-culprit   (list-ref spanned 2))
+                 (g4-clean     (list-ref spanned 3))
+                 (g4-overlap   (make-thought-ast-hole 'g4 '(g1) 4 #f 0 0 'solved "hi_dirty"))
+                 (g4-mid       (make-thought-ast-hole 'g4 '(g3) 8 #f 0 0 'solved "mid_from_g3"))
+                 (g5-trans     (make-thought-ast-hole 'g5 '(g4) 16 #f 0 0 'solved "two_hop_from_g3"))
+                 (rep-hole     (make-thought-ast-hole 'g3 '(g1) 4 #f 0 0 'solved "x_ne_0"))
+                 (plan-ok      (repair-thought-ast-culprit-r0
+                                 thought-graph-ast-parser doc g3-culprit rep-hole
+                                 (list g4-clean) snap codec ov "thought-cone"
+                                 all-holes: spanned))
+                 (plan-ovl     (repair-thought-ast-culprit-r0
+                                 thought-graph-ast-parser doc g3-culprit rep-hole
+                                 (list g4-overlap) snap codec ov "thought-cone"))
+                 (plan-trans   (repair-thought-ast-culprit-r0
+                                 thought-graph-ast-parser doc g3-culprit rep-hole
+                                 (list g5-trans) snap codec ov "thought-cone"
+                                 all-holes: (list g3-culprit g4-mid g5-trans))))
+            (check (thought-ast-r0-splice-plan-prefix-admitted? plan-ok) => #t)
+            (check (thought-ast-r0-splice-plan-suffix-admitted? plan-ok) => #t)
+            (check (thought-ast-r0-splice-plan-reject-reason plan-ok) => 'bi-directional-r0-admitted)
+            (check (fx> (thought-ast-r0-splice-plan-reused-prefix-tokens plan-ok) 0) => #t)
+            (check (fx> (thought-ast-r0-splice-plan-preserved-suffix-tokens plan-ok) 0) => #t)
+            ;; Direct bitmask overlap on suffix hole `g4` blocks suffix R0 reuse fail-closed!
+            (check (thought-ast-r0-splice-plan-prefix-admitted? plan-ovl) => #t)
+            (check (thought-ast-r0-splice-plan-suffix-admitted? plan-ovl) => #f)
+            (check (thought-ast-r0-splice-plan-reject-reason plan-ovl) => 'suffix-cone-overlaps-culprit)
+            ;; 2-hop transitive DAG dependency `g3 -> g4 -> g5` ALSO blocks suffix R0 reuse fail-closed!
+            (check (thought-ast-r0-splice-plan-prefix-admitted? plan-trans) => #t)
+            (check (thought-ast-r0-splice-plan-suffix-admitted? plan-trans) => #f)
+            (check (thought-ast-r0-splice-plan-reject-reason plan-trans) => 'suffix-cone-overlaps-culprit)))))
+
+    ;; ------------------------------------------------------------------------
+    ;; 8. Zero-CST `fold-graph`, `defregion-plan`, Parser Actor & 60-Bit ASCENT CEGAR Closed Loop
+    ;; ------------------------------------------------------------------------
+    (test-case "Zero-CST fold-graph, defregion-plan, parser actor & 60-bit ASCENT conformal CEGAR closed loop"
+      (let* ((reg     (create-grammar-catalog-registry))
+             (codec   (%make-exact-char-bpe-codec))
+             (snap    (pin-turn-grammar-snapshot 'thought-graph-ast 1 reg))
+             (ov      (make-asp-marlin-turn-overlay-iface '() 1 100 1 1 '() '() '()))
+             (utf8-doc
+               (string-append
+                 "thought {\n"
+                 "  hole g1 = [root] : solved(\"denom:nonzero:true\");\n"
+                 "  hole g2 = [g1] : solved(\"denom:zero:冲突⊥{a};[b]\");\n"
+                 "  hole g3 = [g2] : solved(\"mid:derived:二级污染\");\n"
+                 "  hole g4 = [g1] : solved(\"bound:within:152KiB\");\n"
+                 "  goal g5 = [g1, g4];\n"
+                 "}")))
+        ;; 1. `defregion-plan` O(1) quote-and-pair-aware scanner skips `{a};[b]` inside UTF-8 string!
+        (check (length (scan-thought-clause-regions-fast utf8-doc)) => 5)
+        ;; 2. Zero-CST `fold-thought-source->holes` equals `parse-thought-graph->holes` bit-for-bit!
+        (let-values (((cst-holes cst-gid cst-gdeps _root) (parse-thought-graph->holes utf8-doc))
+                     ((fld-holes fld-gid fld-gdeps _bndl) (fold-thought-source->holes utf8-doc)))
+          (check (equal? cst-holes fld-holes) => #t)
+          (check cst-gid => fld-gid)
+          (check (equal? cst-gdeps fld-gdeps) => #t))
+        ;; 3. Supervised `:gerbil-parser/execution/actor` roundtrips multi-byte UTF-8 document!
+        (let* ((act (spawn-thought-graph-parser-actor))
+               (art (thought-graph-actor-parse act utf8-doc)))
+          (stop-thought-graph-parser-actor! act)
+          (check (string=? (unparse-thought-graph-artifact art) utf8-doc) => #t))
+        ;; 4. Two-wave `ThoughtGraphAST <-> ASCENT` 60-bit Conformal CEGAR closed loop:
+        (let* ((spec  (make-ascent-think-spec
+                        '()
+                        '((within certified_bound))
+                        '((nonzero zero))
+                        '((denom nonzero true) (bound certified_bound 152KiB))))
+               (profs (list (make-thought-hole-risk-profile 'g1 0.99 0.005 80)
+                            (make-thought-hole-risk-profile 'g2 0.72 0.030 190)
+                            (make-thought-hole-risk-profile 'g3 0.85 0.020 120)
+                            (make-thought-hole-risk-profile 'g4 0.98 0.005 90)))
+               ;; Unified irreversible floor above `g2.byte-start` blocks rewind fail-closed!
+               (out-fl (execute-thought-graph-ascent-cegar-step!
+                         utf8-doc spec
+                         risk-profiles: profs
+                         unified-floor-byte: 500
+                         lineage-epoch: 1))
+               ;; Wave 1: localizes `g2`, invalidates 2-hop `g3`, preserves orthogonal `(g1 g4)`, bumps epoch 1 -> 2
+               (out1   (execute-thought-graph-ascent-cegar-step!
+                         utf8-doc spec
+                         risk-profiles: profs
+                         lineage-epoch: 1)))
+          (check (thought-ascent-cegar-outcome-action out-fl) => 'floor-or-irreversible-blocked)
+          (check (thought-ascent-cegar-outcome-action out1) => 'cegar-culprit-repaired)
+          (check (thought-ascent-cegar-outcome-culprit-id out1) => 'g2)
+          (check (thought-ascent-cegar-outcome-invalidated-descendant-ids out1) => '(g3))
+          (check (thought-ascent-cegar-outcome-preserved-orthogonal-ids out1) => '(g1 g4))
+          (check (thought-ascent-cegar-outcome-new-lineage-epoch out1) => 2)
+          ;; Wave 2 on `repaired-source` at epoch 2: `R^LCB = 42 <= 105` -> `'short-circuit-think`!
+          (let* ((src2 (thought-ascent-cegar-outcome-repaired-source out1))
+                 (ep2  (thought-ascent-cegar-outcome-new-lineage-epoch out1))
+                 (out2 (execute-thought-graph-ascent-cegar-step!
+                         src2 spec
+                         risk-profiles: profs
+                         lineage-epoch: ep2)))
+            (check (thought-ascent-cegar-outcome-action out2) => 'short-circuit-think)
+            (check (<= (ascent-conformal-report-total-risk-milli
+                         (thought-ascent-cegar-outcome-conformal-report out2))
+                       105) => #t)
+            (check (thought-ascent-cegar-outcome-preserved-orthogonal-ids out2) => '(g1 g4))))
+        ;; 5. Leaf culprit (zero descendants) also derives full Bi-Directional 6-Guard `R0` splice plan!
+        (let* ((ascii-doc
+                 (string-append
+                   "thought {\n"
+                   "  hole g0 = [root] : solved(\"premise:ready:true\");\n"
+                   "  hole g1 = [g0] : solved(\"denom:nonzero:true\");\n"
+                   "  hole g2 = [g1] : solved(\"denom:zero:bad\");\n"
+                   "  hole g4 = [g1] : solved(\"bound:within:152KiB\");\n"
+                   "  goal g5 = [g1, g4];\n"
+                   "}"))
+               (spec  (make-ascent-think-spec
+                        '() '((within certified_bound)) '((nonzero zero))
+                        '((denom nonzero true) (bound certified_bound 152KiB))))
+               (profs (list (make-thought-hole-risk-profile 'g0 0.99 0.005 70)
+                            (make-thought-hole-risk-profile 'g1 0.99 0.005 80)
+                            (make-thought-hole-risk-profile 'g2 0.72 0.030 190)
+                            (make-thought-hole-risk-profile 'g4 0.98 0.005 90)))
+               (meta  (list (make-thought-ast-hole 'g0 '(root) 1 #f 0 0 'solved "")
+                            (make-thought-ast-hole 'g1 '(g0)   2 #f 0 0 'solved "")
+                            (make-thought-ast-hole 'g2 '(g1)   4 #f 0 0 'solved "")
+                            (make-thought-ast-hole 'g4 '(g1)   8 #f 0 0 'solved "")))
+               (out-r0 (execute-thought-graph-ascent-cegar-step!
+                         ascii-doc spec
+                         meta-holes: meta
+                         risk-profiles: profs
+                         pinned-snapshot: snap
+                         bpe-codec: codec
+                         overlay: ov)))
+          (check (thought-ascent-cegar-outcome-action out-r0) => 'cegar-culprit-repaired)
+          (let ((plan (thought-ascent-cegar-outcome-r0-splice-plan out-r0)))
+            (check (thought-ast-r0-splice-plan? plan) => #t)
+            (check (thought-ast-r0-splice-plan-prefix-admitted? plan) => #t)
+            (check (thought-ast-r0-splice-plan-suffix-admitted? plan) => #t)))))
+
+    ;; ------------------------------------------------------------------------
+    ;; 9. Ternary `WY-Fold`, `think-trap/governor`, `L2->L0` Firewall & Multi-Wave `M-Cone` Actor
+    ;; ------------------------------------------------------------------------
+    (test-case "Ternary WY-Fold 0-ULP vs Conv1D mutant, think-trap governor, L2->L0 firewall & M-Cone Actor"
+      ;; 1. Post-softcap `mu_C^(2)` preserves mass past softcap `gamma=30`, unlike pre-softcap `rb1b`!
+      (let ((mu2 (compute-post-softcap-boltzmann-mu2 160 0.40 50.0 30.0)))
+        (check (fl> (apply-softcap-with-post-mu2 50.0 mu2 30.0) 30.0) => #t)
+        (check (fl< (apply-softcap-with-pre-ln-naive 50.0 160 30.0) 30.0) => #t))
+      ;; 2. Ternary `WY-Fold` achieves 0.0 float diff against clean reference; omitting `R_c^conv` (`rb2b`) leaks!
+      (let* ((root   (make-thought-ternary-cut-root 6 4 64 1 10))
+             (saved  (snapshot-thought-ternary-cut root))
+             (clean  (snapshot-thought-ternary-cut root))
+             (dirty  (snapshot-thought-ternary-cut root))
+             (d-vec  (f32vector 0.9 -0.7 0.5 -0.4 0.8 -0.6))
+             (l-vecs (list (f32vector 0.2 0.3 -0.1 0.4 0.1 -0.2)
+                           (f32vector -0.1 0.2 0.4 -0.2 0.3 0.1))))
+        (do ((t 0 (fx+ t 1))) ((fx>= t 24)) (step-thought-ternary-cut! dirty d-vec))
+        (for-each (lambda (v) (step-thought-ternary-cut! clean v)) l-vecs)
+        (let* ((wf  (condense-certified-subgoal-wy-fold! saved 24 l-vecs 32 unified-floor-byte: 32))
+               (mut (restore-gdn-only-without-conv-mutant saved dirty)))
+          (for-each (lambda (v) (step-thought-ternary-cut! mut v)) l-vecs)
+          (check (thought-wy-fold-outcome-admitted? wf) => #t)
+          (check (thought-wy-fold-outcome-reclaimed-kv-slots wf) => 22)
+          (check (fl= (max-f32-abs-diff (thought-ternary-cut-state-gdn-state (thought-wy-fold-outcome-folded-cut wf))
+                                        (thought-ternary-cut-state-gdn-state clean)) 0.0) => #t)
+          (check (fl> (max-f32-abs-diff (thought-ternary-cut-state-gdn-state mut)
+                                        (thought-ternary-cut-state-gdn-state clean)) 1e-4) => #t)))
+      ;; 3. Online `think-trap/governor` + `L2 -> L0` 7-Gate Firewall + Multi-Wave `M-Cone` Actor
+      (let* ((pol  (make-certified-shortcircuit-think-policy 32 3))
+             (sess (make-initial-think-trap-session pol))
+             (emmu (make-short-circuit-emmu-instance "test-mcone-l0" 32))
+             (spec (make-ascent-think-spec '() '((within certified_bound)) '((nonzero zero))
+                     '((denom nonzero true) (bound certified_bound 152KiB))))
+             (doc-hi "thought {\n  hole g1 = [root] : solved(\"denom:nonzero:true\");\n  hole g4 = [g1] : solved(\"bound:within:152KiB\");\n  goal g5 = [g1, g4];\n}")
+             (bad-p (list (make-thought-hole-risk-profile 'g1 0.65 0.04 200)
+                          (make-thought-hole-risk-profile 'g4 0.70 0.04 200)))
+             (ok-p  (list (make-thought-hole-risk-profile 'g1 0.99 0.004 70)
+                          (make-thought-hole-risk-profile 'g4 0.99 0.004 80))))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 32)) (think-trap-session-record-step! sess 'ans-a))
+        (check (thought-trap-governed-outcome-action
+                 (govern-thought-graph-trap-step! sess doc-hi spec 'ans-a risk-profiles: bad-p))
+               => 'blocked-by-ascent-conformal-risk)
+        (let ((gov-ok (govern-thought-graph-trap-step! sess doc-hi spec 'ans-a risk-profiles: ok-p)))
+          (check (thought-trap-governed-outcome-force-close-think? gov-ok) => #t)
+          (check (thought-trap-governed-outcome-close-text gov-ok) => "</think>\n\n")
+          (let ((rep (thought-ascent-cegar-outcome-conformal-report (thought-trap-governed-outcome-cegar-outcome gov-ok))))
+            (check (thought-l0-graduation-outcome-reason
+                     (promote-certified-thought-to-emmu-l0!
+                       emmu 0 (make-eva 11 1 1 3 (u64vector 1 2 3 4) 2 #f) values rep 2 1))
+                   => 'stale-lineage-epoch-mismatch)
+            (check (thought-l0-graduation-outcome-graduated-l0?
+                     (promote-certified-thought-to-emmu-l0!
+                       emmu 0 (make-eva 11 1 1 3 (u64vector 1 2 3 4) 2 #f) values rep 2 2))
+                   => #t)))
+        (let ((rows (benchmark-thought-graph-mcone-topologies)))
+          (check (length rows) => 4)
+          (for-each (lambda (r)
+                      (check (fx>= (thought-mcone-bench-row-max-ascend-meff-rows r) 16) => #t)
+                      (check (fx> (thought-mcone-bench-row-token-compression-x100 r) 800) => #t)
+                      (check (fx> (thought-mcone-bench-row-wave-speedup-x100 r) 200) => #t))
+                    rows))))))

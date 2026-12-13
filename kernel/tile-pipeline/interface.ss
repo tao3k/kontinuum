@@ -24,8 +24,6 @@
         make-canonical-decode-pipeline
         lower-pipeline-for-target
         analyze-tile-pipeline
-        run-tile-pipeline-comparison
-        run-metal-tile-pipeline-execution
         tile-pipeline-analysis-acyclic?
         tile-pipeline-analysis-wave-count
         tile-pipeline-analysis-overlap-pairs

@@ -6,14 +6,15 @@
 ;;; Feature:   DynamicConfigIo
 ;;;
 ;;; Free-layout `<config-dir>/interface.ss` sync, load, watch/poll, JSON export,
-;;; and composable HTTP Admin Dispatch (`/v1/admin/config/*`, including
-;;; `/v1/admin/config/domains` and `/v1/admin/config/models/catalog`) for
-;;; Kontinuum's unified POO Dynamic Configuration interface.
+;;; crystallized `tile-catalog` bundle status introspection, and composable HTTP
+;;; Admin Dispatch (`/v1/admin/config/*`, including `/v1/admin/config/domains`,
+;;; `/v1/admin/config/models/catalog`, and `/v1/admin/config/tile-catalog/status`)
+;;; for Kontinuum's unified POO Dynamic Configuration interface.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
 (import :std/encoding/json
         (only-in :std/misc/ports read-file-string)
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .slot? object?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/config/objects
         "config-guard.ss"
@@ -26,6 +27,7 @@
   dynamic-config-export-json-hash
   dynamic-config-export-json-string
   dynamic-config-domains-manifest-hash
+  dynamic-config-active-tile-catalog-status-hash
   dynamic-config-sync-dir!
   dynamic-config-load-dir!
   dynamic-config-watch-dir!
@@ -67,6 +69,122 @@
                              ("target" (symbol->string canon))))))))
       (config-interface-domain-ids iface))
     manifest))
+
+(def (%dcio-read-json-file path)
+  (and (string? path)
+       (file-exists? path)
+       (with-catch
+         (lambda (_e) #f)
+         (lambda ()
+           (let ((obj (string->json (read-file-string path) %dc-json-read-opts)))
+             (and (hash-table? obj) obj))))))
+
+(def (%dcio-fnv64-seal-str? v)
+  (and (string? v)
+       (fx>= (string-length v) 22)
+       (string=? (substring v 0 6) "fnv64:")))
+
+;; Rich, zero-eval `tile-catalog` domain & on-disk sealed bundle status projection
+;; for `GET /v1/admin/config/tile-catalog/status` and `kontinuum config status`.
+(def (dynamic-config-active-tile-catalog-status-hash rt)
+  (if (not (memq 'tile-catalog (dynamic-config-domain-ids rt)))
+    (hash ("ok" #f)
+          ("domain" "tile-catalog")
+          ("error" "tile-catalog domain not mounted in active configuration interface"))
+    (let* ((snap      (dynamic-config-active-snapshot rt 'tile-catalog))
+           (gen       (vector-ref snap 0))
+           (proto     (vector-ref snap 1))
+           (plat-sym  (if (and (object? proto) (.slot? proto 'target-platform-id))
+                        (.@ proto target-platform-id)
+                        'macos-apple-pro))
+           (plat-str  (symbol->string plat-sym))
+           (sram-b    (if (and (object? proto) (.slot? proto 'max-sram-ceiling-bytes))
+                        (.@ proto max-sram-ceiling-bytes)
+                        32768))
+           (bdir      (if (and (object? proto) (.slot? proto 'catalog-bundle-dir))
+                        (.@ proto catalog-bundle-dir)
+                        ""))
+           (cn-fac    (if (and (object? proto) (.slot? proto 'coalesced-narrow-factor))
+                        (.@ proto coalesced-narrow-factor)
+                        1.0))
+           (zs-fac    (if (and (object? proto) (.slot? proto 'zero-shift-factor))
+                        (.@ proto zero-shift-factor)
+                        1.0))
+           (fp-fac    (if (and (object? proto) (.slot? proto 'fp32-epilogue-factor))
+                        (.@ proto fp32-epilogue-factor)
+                        1.0))
+           (dbps      (if (and (object? proto) (.slot? proto 'drift-threshold-bps))
+                        (.@ proto drift-threshold-bps)
+                        11500))
+           (apers?    (and (object? proto) (.slot? proto 'auto-persist-cadence-promotions)
+                           (.@ proto auto-persist-cadence-promotions)))
+           (seal?     (and (object? proto) (.slot? proto 'require-bundle-digest-seal)
+                           (.@ proto require-bundle-digest-seal)))
+           (pin?      (and (object? proto) (.slot? proto 'turn-pin-catalog-snapshot)
+                           (.@ proto turn-pin-catalog-snapshot)))
+           (noev?     (and (object? proto) (.slot? proto 'zero-hot-path-eval)
+                           (.@ proto zero-hot-path-eval)))
+           (has-bdir? (and (string? bdir) (fx> (string-length bdir) 0)))
+           (man-path  (and has-bdir? (path-expand "catalog-manifest.json" bdir)))
+           (cal-path  (and has-bdir? (path-expand "hardware-calibration.json" bdir)))
+           (man-ht    (and man-path (%dcio-read-json-file man-path)))
+           (cal-ht    (and cal-path (%dcio-read-json-file cal-path)))
+           (b-dig     (or (and (hash-table? man-ht) (hash-get man-ht "bundle_digest")) ""))
+           (m-cal-dig (or (and (hash-table? man-ht) (hash-get man-ht "calibration_digest")) ""))
+           (c-cal-dig (or (and (hash-table? cal-ht) (hash-get cal-ht "calibration_digest")) ""))
+           (m-plat    (or (and (hash-table? man-ht) (hash-get man-ht "platform_id")) ""))
+           (cap-src   (or (and (hash-table? cal-ht) (hash-get cal-ht "capture_source")) "built-in-default"))
+           (ep-cnt    (or (and (hash-table? man-ht) (hash-get man-ht "epoch_count")) 0))
+           (u-ops     (or (and (hash-table? man-ht) (hash-get man-ht "unique_op_count")) 0))
+           (cks       (or (and (hash-table? man-ht) (hash-get man-ht "promoted_content_keys")) '()))
+           (plat-ok?  (or (not has-bdir?)
+                          (and (string? m-plat) (string=? m-plat plat-str))))
+           (seal-ok?  (and (eq? seal? #t)
+                           (eq? pin? #t)
+                           (eq? noev? #t)
+                           (or (not has-bdir?)
+                               (and (hash-table? man-ht)
+                                    (hash-table? cal-ht)
+                                    (equal? (hash-get man-ht "schema")
+                                            "dsl/crystallized-catalog-bundle")
+                                    (%dcio-fnv64-seal-str? b-dig)
+                                    (%dcio-fnv64-seal-str? m-cal-dig)
+                                    (string=? m-cal-dig c-cal-dig)
+                                    plat-ok?)))))
+      (hash ("ok" seal-ok?)
+            ("domain" "tile-catalog")
+            ("active_gen" gen)
+            ("target_platform_id" plat-str)
+            ("max_sram_ceiling_bytes" sram-b)
+            ("cold_slots" '("target-platform-id" "max-sram-ceiling-bytes"))
+            ("catalog_bundle_dir" bdir)
+            ("bundle_configured" has-bdir?)
+            ("drift_threshold_bps" dbps)
+            ("auto_persist_cadence_promotions" apers?)
+            ("solver_calibration"
+             (hash ("coalesced_narrow_factor" cn-fac)
+                   ("zero_shift_factor" zs-fac)
+                   ("fp32_epilogue_factor" fp-fac)))
+            ("formal_seals"
+             (hash ("require_bundle_digest_seal" seal?)
+                   ("turn_pin_catalog_snapshot" pin?)
+                   ("zero_hot_path_eval" noev?)))
+            ("on_disk_bundle"
+             (hash ("manifest_present" (hash-table? man-ht))
+                   ("calibration_present" (hash-table? cal-ht))
+                   ("bundle_digest" b-dig)
+                   ("calibration_digest" (if (fx> (string-length m-cal-dig) 0) m-cal-dig c-cal-dig))
+                   ("calibration_digests_match"
+                    (or (not has-bdir?)
+                        (and (fx> (string-length m-cal-dig) 0)
+                             (string=? m-cal-dig c-cal-dig))))
+                   ("manifest_platform_id" m-plat)
+                   ("platform_homogeneous_match" plat-ok?)
+                   ("capture_source" cap-src)
+                   ("epoch_count" ep-cnt)
+                   ("unique_op_count" u-ops)
+                   ("promoted_content_keys" cks)
+                   ("preflight_sealed_ok" seal-ok?)))))))
 
 ;; Sync `.synced-domains.json`, read-only `defaults/<id>.json`, and generate a
 ;; starter `<config-dir>/interface.ss` ONLY if one does not already exist.
@@ -237,6 +355,13 @@
                  (and (string? d) (fx> (string-length d) 0) d))))))
     #f))
 
+(def (%dcio-notify-change! cb rt domain-sym action-sym)
+  (if (procedure? cb)
+    (with-catch
+      (lambda (_e) #f)
+      (lambda () (cb rt domain-sym action-sym)))
+    #f))
+
 ;; Composable HTTP Admin Dispatch for `kontinuum serve --config-dir <DIR>` & `mesh-gateway`:
 ;;   - `GET  /v1/admin/config/domains`
 ;;   - `GET  /v1/admin/config/doctor`
@@ -244,6 +369,7 @@
 ;;   - `POST /v1/admin/config/presets/<id>/plan`
 ;;   - `POST /v1/admin/config/presets/<id>/apply`
 ;;   - `GET  /v1/admin/config/models/catalog`
+;;   - `GET  /v1/admin/config/tile-catalog/status`
 ;;   - `GET  /v1/admin/config/bundle/export`
 ;;   - `POST /v1/admin/config/bundle/plan`
 ;;   - `POST /v1/admin/config/bundle/apply`
@@ -257,7 +383,7 @@
 ;;   - `POST /v1/admin/config/<domain>/scheme`
 ;;   - `POST /v1/admin/config/<domain>/rollback`
 ;;   - `POST /v1/admin/config/sync`
-(def (make-dynamic-config-http-dispatch rt)
+(def (make-dynamic-config-http-dispatch rt on-domain-change!: (on-domain-change! #f))
   (lambda (method path body-str)
     (let ((segs (dc-str-split-slash path)))
       (cond
@@ -299,6 +425,8 @@
               (values code "application/json" (json->string res))))
            ((string=? act "apply")
             (let-values (((ok? res) (dynamic-config-apply-preset! rt pid expected-digest: edig)))
+              (when ok?
+                (%dcio-notify-change! on-domain-change! rt 'all 'preset-apply))
               (let ((code (cond
                            (ok? 200)
                            ((hash-get res "not_found") 404)
@@ -318,6 +446,8 @@
           (values (if ok? 200 422) "application/json" (json->string res))))
        ((and (string=? method "POST") (equal? segs '("v1" "admin" "config" "bundle" "apply")))
         (let-values (((ok? res) (dynamic-config-apply-bundle! rt body-str)))
+          (when ok?
+            (%dcio-notify-change! on-domain-change! rt 'all 'bundle-apply))
           (let ((code (cond
                        (ok? 200)
                        ((hash-get res "conflict") 409)
@@ -329,7 +459,7 @@
              (string=? (caddr segs) "config"))
         (let* ((did (string->symbol (cadddr segs)))
                (sub (if (fx>= (length segs) 5) (car (cddddr segs)) #f)))
-          (let-values (((_canon ent dom-err)
+          (let-values (((canon ent dom-err)
                         (with-catch
                           (lambda (e)
                             (values #f #f (call-with-output-string (lambda (p) (display-exception e p)))))
@@ -342,6 +472,12 @@
               (cond
                ((and (string=? method "GET") (not sub))
                 (values 200 "application/json" (dynamic-config-export-json-string rt did)))
+               ((and (string=? method "GET")
+                     (equal? sub "status")
+                     (eq? canon 'tile-catalog))
+                (let* ((st (dynamic-config-active-tile-catalog-status-hash rt))
+                       (ok? (hash-get st "ok")))
+                  (values (if ok? 200 422) "application/json" (json->string st))))
                ((and (string=? method "GET") (equal? sub "schema"))
                 (values 200 "application/json" (json->string (dynamic-config-domain-schema-hash rt did))))
                ((and (string=? method "GET") (equal? sub "explain"))
@@ -358,16 +494,22 @@
                   (values (if ok? 200 422) "application/json" (json->string res))))
                ((and (string=? method "POST") (equal? sub "json"))
                 (let-values (((ok? gen info) (dynamic-config-reload-json! rt did body-str)))
+                  (when ok?
+                    (%dcio-notify-change! on-domain-change! rt canon 'json-reload))
                   (values (if ok? 200 422) "application/json"
                           (json->string (hash ("ok" ok?) ("active_gen" gen)
                                               ("detail" (if ok? "json-swapped" info)))))))
                ((and (string=? method "POST") (equal? sub "scheme"))
                 (let-values (((ok? gen info) (dynamic-config-reload-scheme! rt did body-str)))
+                  (when ok?
+                    (%dcio-notify-change! on-domain-change! rt canon 'scheme-reload))
                   (values (if ok? 200 422) "application/json"
                           (json->string (hash ("ok" ok?) ("active_gen" gen)
                                               ("detail" (if ok? "scheme-swapped" info)))))))
                ((and (string=? method "POST") (equal? sub "rollback"))
                 (let-values (((ok? gen info) (dynamic-config-rollback! rt did)))
+                  (when ok?
+                    (%dcio-notify-change! on-domain-change! rt canon 'rollback))
                   (values (if ok? 200 409) "application/json"
                           (json->string (hash ("ok" ok?) ("active_gen" gen)
                                               ("detail" (if ok? "rolled-back" info)))))))

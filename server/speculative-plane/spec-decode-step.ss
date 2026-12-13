@@ -20,7 +20,7 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         "spec-egress-broker.ss")
 

@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec)

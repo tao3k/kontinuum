@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 54.02 Shannon Predictive Entropy Law, BPAT Metric & Entropy-Gated Tree Decoding Decisions
+#+PROPERTY: ARTIFACT_CLASS adr
+#+PROPERTY: header-args :eval never-export
+
+* 54.02 Shannon Predictive Entropy Law, BPAT Metric & Entropy-Gated Tree Decoding Decisions :adr:sdd:binding:entropy:
+:PROPERTIES:
+:ID: kont-adr-0246-shannon-predictive-entropy-law-bpat
+:CUSTOM_ID: jd-54-02
+:JD_AREA: 50-59
+:JD_ID: 54.02
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:CONTRACT_REF: kontinuum.adr-strict.v1
+:SDD_KIND: decision
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: decode
+:SDD_PARENT: [[id:kont-adr-0097][54.01 OOPP Pyramidal Prefill, Mega-Wave SLC Scheduling, Super32 & Chunked-WY GDN Decisions]]
+:SYSML_PACKAGE: KontinuumShannonEntropyBpatRedBlue
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/shannon_entropy_bpat_red_blue_spec.qnt
+:IMPL_INTERFACE: std/algorithms/entropy-tree-governor.ss
+:END:
+
+:RELATIONS:
+- UPSTREAM_RFC :: [[id:kont-adr-0097][54.01 OOPP Pyramidal Prefill, Mega-Wave SLC Scheduling, Super32 & Chunked-WY GDN Decisions]]
+- SETTLED_SPEC_SECTION :: [[file:../40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org::#jd-45-01-10][45.01.10 Tile Crucible & Shannon Boundary]]
+- CODE_CONTRACT :: [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean][ShannonEntropyBpatRedBlueSafety.lean]]
+:END:
+
+** 54.02.10 Context & Core First Law
+:PROPERTIES:
+:CUSTOM_ID: jd-54-02-10
+:END:
+
+#+begin_invariant
+Memory traffic and compute MUST pay exclusively for irreducible predictive information gain (surprisal), never for syntactic or semantic redundancy:
+BPAT = (Bytes_wave + Bytes_observer) / E[L_acc] scales with H(P_target | K) + D_KL(P_target || Q_draft).
+All decode paths MUST enforce 0-ULP target distribution sanctity and the Maxwell's Demon observer cost bound.
+#+end_invariant
+
+Single-token hardware rooflines treat zero-entropy syntax tokens and high-surprisal semantic forks identically, capping decode throughput at a serial weight-sweep ceiling and encouraging blind verification waves. Kontinuum's span-first, continuation-driven runtime operates under the *Shannon Predictive Entropy Law* as its Core First Law: causal context, formal grammar structures (=gerbil-parser= / =ASP x Marlin=), lineage suffix tries, and hidden-state manifold drafters collapse conditional uncertainty far below uniform full-vocabulary entropy. =BPAT= (*Bytes-per-Accepted-Token*) permanently replaces single-token =GB/s= utilization as Kontinuum's primary decode efficiency metric.
+
+** 54.02.20 Binding Decisions & Four-Tier Entropy-Cascaded Architecture
+:PROPERTIES:
+:CUSTOM_ID: jd-54-02-20
+:END:
+
+1. *Four-Tier Entropy-Cascaded Decode Scheduler* unified over =EmmuKvBranchingTree.= (=is_tree = 1=) and Zero-Blit GDN Tree-WY:
+   - *Tier 0 ($H_t \approx 0$ bits)*: =ASP x Marlin= =R0= causal reuse and =gerbil-parser= =R1= deterministic spans with lazy terminal GPU sync (folding terminal =want-lm? = #f= spans directly into Turn $k+1$ prefill).
+   - *Tier 1 ($0 < H_t \le 1.0$ bits)*: 16K prefix-trie suffix and lineage retrieval spans (=B in {8, 16}=).
+   - *Tier 2 ($1.0 < H_t \le 3.5$ bits — Pure Prose Manifold)*: GPU-native endogenous semantic tree drafter (=1-Layer EAGLE-3= fused at Verify-CB tail over live =(h_{L/3}, h_{2L/3}, h_L)= with zero-copy =72 KiB= =FR-Spec 18K= sliced vocabulary, total extra RAM =<= 110 MB=) feeding dynamic probability trees (=B in {4, 8, 12}=) with Root-Exact, Branch-Capped MoE Affinity-Union budgeting.
+   - *Tier 3 ($H_t > 3.5$ bits — High-Surprisal Bifurcation)*: Gate cleanly to narrow tree or =B = 1= (=1-CB ExactBitplaneLmHeadPruner.= / =MoECertifiedSparseDriver.=) to prevent negative-ROI verify spikes.
+
+2. *Exact Linearity-of-Expectation Entropy-Gated Tree Width (=EntropyTreeGovernor.=)*:
+   Given calibrated node path-acceptance probabilities $\pi_0 = 1$, $\pi_v = \pi_{\text{parent}(v)} \cdot \hat{\alpha}(v)$, exact expected accepted length is $\mathbb{E}[L(T)] = 1 + \sum_{v \in T \setminus \{0\}} \pi_v$. The governor selects $B^* = \arg\max_{B \in \mathcal{B}_{\text{hw}}} \frac{\mathbb{E}[L(T_B)]}{\tau(B) + c_{\text{obs}}(K(B)) / t_1}$ (falling back to $B^* = 1$ unless gain strictly exceeds $1 + \epsilon$), ranking MoE tree nodes by marginal expected token gain per marginal unique expert byte $\pi_v / (1 + \lambda_{\text{moe}} \Delta U(v))$.
+
+3. *11-Kernel Pareto-Optimal =Q4_0_GPU= Cold-Arena Layout & 112-Fusion Runway*:
+   Replaces misaligned 18-byte CPU row-major =Q4_0= reads, slower N-major =Q4GpuVec= kernels, and reg-spilled =Q4GpuReg* m8= kernels across all 5 GPU backends (=Metal/CUDA/ROCm/Ascend/Vulkan=):
+   - =B=2..4=: zero-barrier FP32 register-tile =Q4GpuRegLinearOp.= / =Q4GpuRegGluOp.= / =Q4GpuRegLmHeadOp.= (=m4=, zero =sA=/=sB=, zero loop barriers).
+   - =B=5..16=: K-major pre-transposed =1,152 B= (=9 x 128 B=, =0%= bloat) non-transposed FP32 =0-ULP= MMA (=Q4GpuTilePackOp.=, =Q4GpuTileLinearOp.=, =Q4GpuTileGluOp.=, =Q4GpuTileLmHeadOp.=).
+   - Static O(1) fusion planner in [[file:../../runtime/decode/gpu-native-weight-arena.ss][gpu-native-weight-arena.ss]] eliminates =112= redundant dispatches/wave (=64 LINEAR+ADD= + =24 Q4+CONCAT= + =24 F32+CONCAT= via =F32DualConcatLinearOp.=), cutting =B=8= from =51.32 ms= (=camx=) to =34.71 ms= at =100%= =0-ULP=.
+
+4. *Pure-Scheme 5-Backend Full-BPTT Vertical-Domain Self-Distiller & Composable POO 1-CB Rollout*:
+   - Mainline inference loads community EAGLE-3 heads (=GGUF/Safetensors/KEG3=) via [[file:../../runtime/decode/eagle-safetensors-loader.ss][eagle-safetensors-loader.ss]]; bounded enterprise domains run Kontinuum's 100% pure-Scheme, zero-Python 5-backend Full-BPTT GPU self-distiller ([[file:../../kernel/tile-pipeline/graph-ast/eagle-distill-tiles.ss][eagle-distill-tiles.ss]] + [[file:../../runtime/decode/eagle-self-distiller.ss][eagle-self-distiller.ss]], 15 portable kernels, =eagle-distiller-seed-from-target-layer!= + =11.5x=-faster =eagle-distiller-harvest-flat!=, off-peak workspace =<= 768 MiB=, runtime =KEG3= + KV + taps =<= 53 MiB=).
+   - First-class composable POO rollout topology algebra in [[file:../../runtime/decode/eagle-keg3-codec.ss][eagle-keg3-codec.ss]] (=EagleRolloutTopologyBase.=, =EagleNarrowProbeTopology.=, =EagleBushyProseTopology.=, =EagleBalancedBranchTopology.=, =EagleDeepSpineTopology.=, =EagleEntropyTopologyPolicy.=, =compile-eagle-rollout-plan=) + =EagleSelectTokOp.= execute dynamic trees in ONE CommandBuffer submit/wait (=0.48--1.44 ms=, =obs/t1 <= 0.09=), feeding exact observer time into [[file:../../std/algorithms/entropy-tree-governor.ss][entropy-tree-governor.ss]].
+
+5. *Silicon-Refuted Legacy Purge Ledger & Cold-Prose Necessity Law (Theorems 16--18)*:
+   - Permanently purged dead/legacy wide-batch kernels (=coal-amx-tiles.ss=, =exact-lloyd-lmhead-pruning-tiles.ss= & dead =q40?= branch in =exact-lmhead-pruner.ss=, N-major =Q4GpuVec=, hardcoded =+eagle-rollout-plan-7+= / obsolete ='hybrid= mode, 12 dead fallback branches in =graph-dispatch-encoder.ss=, legacy filenames =silicon-ceiling-*.ss=).
+   - Permanently purged Maxwell's-Demon violators (=ffn-dead-neuron-pruner.ss=, =ffn-bitplane-pruning-tiles.ss=, =self-draft-engine.ss=, =bitplane-self-draft-tiles.ss=, naive early-exit / layer-skipping; Logit-Lens =L<=19: 0%=, =L=23: 15.6%=, =L=30: 64.1%=).
+   - Rejected alternatives: hardware bandwidth utilization as primary decode target, co-resident external =0.5B--0.8B= draft models, eager short-burst MoE dirty-KV flushing, full-depth serial self-drafting, and lossy unverified logit/expert truncation.
+
+** 54.02.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-54-02-30
+:END:
+
+*** Requirement: Target Distribution Sanctity & Maxwell's Demon Observer Cost Guard (54.02)
+Every speculative wave, drafter, pruner, and entropy estimator governed by =54.02= SHALL preserve =0-ULP= exact target distribution sanctity and satisfy $C_{\text{observer}} / C_{\text{full-model}} \ll \Delta \mathbb{E}[L] / \mathbb{E}[L]$, throttling automatically to $B^* = 1$ whenever predicted net gain does not exceed $1 + \epsilon$.
+
+**** Scenario: High-Surprisal Cold Prose or Heavy Observer Violation
+- WHEN local conditional entropy $H_t > 3.5$ bits or online observer latency violates the Maxwell's Demon inequality
+- THEN =EntropyTreeGovernor.= SHALL gate cleanly to $B^* = 1$ with zero target logit distortion and zero =NaN=/=Inf=.
+
+** 54.02.40 Verification, Empirical Ledger & Formal Evidence
+:PROPERTIES:
+:CUSTOM_ID: jd-54-02-40
+:END:
+
+- Primary Lean 4 Proof (Theorems 1--18 incl. =bt8l=--=bt8n=): [[file:../../dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean][ShannonEntropyBpatRedBlueSafety.lean]]
+- Primary Quint State Machine: [[file:../../dev/proofs/quint/shannon_entropy_bpat_red_blue_spec.qnt][shannon_entropy_bpat_red_blue_spec.qnt]]
+- SysML v2 Structural Contract: [[file:../../dev/sysml/compiler/structural-context/shannon-entropy-bpat-tree-red-blue.sysml][shannon-entropy-bpat-tree-red-blue.sysml]]
+- Production Code Anchors: [[file:../../std/algorithms/entropy-tree-governor.ss][entropy-tree-governor.ss]], [[file:../../runtime/decode/gpu-native-weight-arena.ss][gpu-native-weight-arena.ss]], [[file:../../runtime/decode/eagle-keg3-codec.ss][eagle-keg3-codec.ss]], [[file:../../runtime/decode/eagle-tree-draft-engine.ss][eagle-tree-draft-engine.ss]], [[file:../../runtime/decode/eagle-self-distiller.ss][eagle-self-distiller.ss]], [[file:../../kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles.ss][gpu-native-quant-tiles.ss]], [[file:../../kernel/tile-pipeline/graph-ast/eagle-distill-tiles.ss][eagle-distill-tiles.ss]]
+
+| Workload & Configuration | Throughput / Latency | =tok/wave= | =BPAT= (Reduction) | Fidelity & RAM |
+|--------------------------+----------------------+------------+--------------------+----------------|
+| =OpenJEV-4B= Pareto =Q4_0_GPU= Fused Runway (=B=1/2/3/4/8/16=, 112 fusions) | =17.55 / 20.7 / 29.09 / 32.61 / 34.71 / 57.74 ms= (vs =camx= =49.08 / 51.32 ms= at =B=4/8=) | =B=8= ceiling =230.5 tok/s=, =B=16= =277.1 tok/s= | =tau(2)=1.18=, =tau(3)=1.66=, =tau(4)=1.86=, =tau(8)=1.98= | =100%= =0-ULP= (=1/1..16/16=) |
+| =OpenJEV-4B= Composable POO 1-CB EAGLE-3 Rollout (=K_fr=8K=) | =0.48--1.44 ms= (=2..6= steps via =EagleEntropyTopologyPolicy.=) | Dynamic =narrow/bushy/balanced/deep= in 1 CB wait | =obs/t1 <= 0.09= | Bit-exact vs step-by-step; =32.8 / 52.8 MiB= (=Q4/Q8=) |
+| =OpenJEV-4B= 5-Turn Real Chat (=6.5K= ctx, Pareto =Q4_0_GPU= + Lazy R1) | Prefill =6,318.9 tok/s= / Decode =110.9--123.2 tok/s= | =2.94= | =1.13--1.17 GB/tok= (=2.03--2.11x=) | =5/5= =0-ULP=, =nan=0= |
+| =Gemma-4-26B-A4B= 5-Turn Real Chat (=6.5K= ctx, =Q6_K= Pruner + Lazy R1, post-Lloyd purge) | Prefill =4,718.3--5,118.5 tok/s= / Decode =70.7--89.5 tok/s= | =3.85= | =1.28--1.29 GB/tok= (=1.85--1.86x=) | =5/5= =0-ULP=, =nan=0= |
+| =OpenJEV-4B= Vertical Enterprise Distiller (Held-Out =54.02=, POO Topology + =Q8_0=) | =175.8--202.1 tok/s= (5-file avg =82.8 tok/s=) | =6.74= (vs =5.57= base, =+21%=) | =0.71 GB/tok= (=3.35x=) | =5/5= =0-ULP=, =nan=0=, =52.8 MiB= (=Q8_0=) |
+| =OpenJEV-4B= Held-Out Open-Domain Cold Prose (=22K=-tok pilot + Logit-Lens) | =54.3 tok/s= base / =52.0 tok/s= (=Q4_0=); Logit-Lens =L<=19: 0%=, =L=30: 64.1%= | =1.00= | =2.45 GB/tok= | =5/5= =0-ULP=, =nan=0= (proves sample-complexity & Logit-Lens law) |

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/contract
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/std/algorithms/utf-bpe-normalizer
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec

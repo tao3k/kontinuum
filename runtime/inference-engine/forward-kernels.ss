@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  looped-cd-hidden-eval-f32!)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
-        :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset
+        :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects)
 

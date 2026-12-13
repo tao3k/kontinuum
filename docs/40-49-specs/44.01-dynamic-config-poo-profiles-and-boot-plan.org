@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 44.01 Four-Layer DynamicConfig, Live POO Profile Evolution & Deterministic Boot Plan
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 44.01 Four-Layer DynamicConfig, Live POO Profile Evolution & Deterministic Boot Plan :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-44-01-dynamic-config-poo-profiles-and-boot-plan
+:CUSTOM_ID: jd-44-01
+:JD_AREA: 40-49
+:JD_ID: 44.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-adr-0126][56.01 IDWR Decision Heads & DynamicConfig Decisions]]
+:SYSML_PACKAGE: DynamicConfigModelCatalogContext
+:IMPL_INTERFACE: profiles/platforms/types.ss::MachineProfileSpecContract
+:SETTLEMENT_FIXTURE: t/yanxu/Profiles/platforms/platforms-test.ss
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/DynamicConfigCoupledPresetsSafety.lean
+:QUINT_SPEC: dev/proofs/quint/dynamic_config_coupled_presets_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0126][56.01 IDWR Decision Heads & DynamicConfig Decisions]]
+- PEER_SECTION :: [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-10][21.01.10 Declarative json-proto Profiles]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/DynamicConfigCoupledPresetsSafety.lean][DynamicConfigCoupledPresetsSafety.lean]]
+:END:
+
+Consolidates 7 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 44.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-44-01-10
+:END:
+
+#+begin_invariant
+Four-layer configuration precedence (CLI/env > --config-dir > workload preset > base defaults) and UserCase > Evolution lock masks MUST resolve deterministically at boot and commit hot updates strictly at turn-quiescent Epoch-CAS boundaries.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =profiles/config/objects.ss= | Declarative json-proto configuration domains & coupled doctor preflight | 520L |
+| =runtime/config/dynamic-config-coupled.ss= | Turn-quiescent shadow evolution & coupled invariant obligations | 480L |
+| =server/http-plane/serve-boot-config.ss= | Deterministic boot plan solver & --dry-run-boot admission gate | 520L |
+
+Governed SysML v2 packages: =DynamicConfigModelCatalogContext=, =LivePooJsonProfileEvolution=, =TurnQuiescentConfigAndShadowEvolution=.
+
+** 44.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-44-01-20
+:END:
+
+*** Requirement: REQ-LPPE-1 — Zero Weight Reloads via `LeanPoo.Proof.Patch.frame`
+:PROPERTIES:
+:ID: kont-design-44-01-req-lppe-1
+:SYSML_REQ: REQ-LPPE-1
+:REQ_MODALITY: MUST
+:END:
+Every live JSON-Proto or Scheme POO overlay patch MUST exclude `.weightHandle`
+**** Scenario: Verified Execution Under REQ-LPPE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LPPE-1=
+- THEN all state transitions MUST preserve =REQ-LPPE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LPPE-2 — Single-Source `json-proto` & Orthogonal `$computed(self, super)` POO
+:PROPERTIES:
+:ID: kont-design-44-01-req-lppe-2
+:SYSML_REQ: REQ-LPPE-2
+:REQ_MODALITY: MUST
+:END:
+Live JSON hot-reloads MUST decode through the profile's canonical `ProtoRecord`
+**** Scenario: Verified Execution Under REQ-LPPE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LPPE-2=
+- THEN all state transitions MUST preserve =REQ-LPPE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LPPE-3 — Atomic `ComponentPublication` & In-Flight Wave Pinning
+:PROPERTIES:
+:ID: kont-design-44-01-req-lppe-3
+:SYSML_REQ: REQ-LPPE-3
+:REQ_MODALITY: MUST
+:END:
+Shadow-staged generations MUST publish via serialized head and contract
+**** Scenario: Verified Execution Under REQ-LPPE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LPPE-3=
+- THEN all state transitions MUST preserve =REQ-LPPE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LPPE-4 — Closed-Loop Case-Adaptive Evolution M7 & Host-Jitter Firewall
+:PROPERTIES:
+:ID: kont-design-44-01-req-lppe-4
+:SYSML_REQ: REQ-LPPE-4
+:REQ_MODALITY: MUST
+:END:
+Closed-loop Evolution trials MUST promote ONLY candidates satisfying verified
+**** Scenario: Verified Execution Under REQ-LPPE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LPPE-4=
+- THEN all state transitions MUST preserve =REQ-LPPE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+** 44.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-44-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =DynamicConfigModelCatalogContext= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =DynamicConfigCoupledPresetsSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 44.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-44-01-40
+:END:
+
+- Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Profiles/platforms/platforms-test.ss][t/yanxu/Profiles/platforms/platforms-test.ss]]
+- [[file:../../dev/proofs/lean/DynamicConfigCoupledPresetsSafety.lean][DynamicConfigCoupledPresetsSafety.lean]]
+- [[file:../../dev/proofs/lean/DynamicConfigModelCatalogSafety.lean][DynamicConfigModelCatalogSafety.lean]]
+- [[file:../../dev/proofs/lean/DynamicConfigScientificInterfaceSafety.lean][DynamicConfigScientificInterfaceSafety.lean]]
+- [[file:../../dev/proofs/lean/JsonProfileHotReloadSafety.lean][JsonProfileHotReloadSafety.lean]]
+- [[file:../../dev/proofs/lean/TurnQuiescentConfigAndShadowEvolutionSafety.lean][TurnQuiescentConfigAndShadowEvolutionSafety.lean]]
+- [[file:../../dev/proofs/quint/dynamic_config_coupled_presets_spec.qnt][dynamic_config_coupled_presets_spec.qnt]]
+- [[file:../../dev/proofs/quint/dynamic_config_model_catalog_spec.qnt][dynamic_config_model_catalog_spec.qnt]]
+- [[file:../../dev/proofs/quint/dynamic_config_scientific_interface_spec.qnt][dynamic_config_scientific_interface_spec.qnt]]
+- [[file:../../dev/proofs/quint/json_profile_hot_reload_spec.qnt][json_profile_hot_reload_spec.qnt]]
+- [[file:../../dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt][turn_quiescent_config_shadow_evolution_spec.qnt]]

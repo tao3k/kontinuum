@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge

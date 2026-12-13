@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss")
 
 (export

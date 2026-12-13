@@ -7,9 +7,11 @@
 ;;;
 ;;; Strictly pure declarative `deflanguage` packs compiled into conflict-free
 ;;; LALR(1) parser machines for JSON objects, structured tool calls, plan DSLs,
-;;; and arbitrary-depth S-expression code. ZERO C/FFI, ZERO `Any`.
+;;; arbitrary-depth S-expression code, and RFC-0004 `thought-graph-ast`
+;;; (`defgrammar-syntax` + `repeat1` flat CST topology). ZERO C/FFI, ZERO `Any`.
 
-(import :gerbil-parser/language-support/grammar)
+(import (only-in :gerbil-parser/language-support/grammar
+                 deflanguage defgrammar-syntax))
 
 (export
   json-object-grammar
@@ -19,7 +21,14 @@
   plan-dsl-grammar
   plan-dsl-parser
   sexpr-code-grammar
-  sexpr-code-parser)
+  sexpr-code-parser
+  thought-graph-ast-syntax
+  thought-graph-ast-grammar
+  thought-graph-ast-parser-ir
+  thought-graph-ast-parser)
+
+(defgrammar-syntax (comma-sep item)
+  (seq item (repeat (seq (literal ",") item))))
 
 (deflanguage json-object
   (syntax
@@ -189,3 +198,45 @@
       (choice
         (node FormCons (seq (field head form) (field tail form-list)))
         form))))
+
+;; Conflict-free LALR(1) Coarse-to-Fine `<think>` Subgoal DAG Grammar (`RFC 0004 §3.4`).
+;; Uses `:gerbil-parser` `repeat1` + `defgrammar-syntax (comma-sep ...)` so
+;; `parse-artifact->cst` yields flat `HoleDecl` / `GoalDecl` CST nodes with exact
+;; `[syntax-node-start, syntax-node-end)` UTF-8 byte spans while preserving the
+;; deterministic 0-DRAM `R1-Hard` forced prefix chain `"thought{hole"`.
+(deflanguage thought-graph-ast
+  (syntax
+    (lexical
+      (root thought-doc)
+      (lex
+        (whitespace  Whitespace  (whitespace+))
+        (str         String      (quoted-string "\""))
+        (identifier  Identifier  (identifier))
+        (punctuation Punctuation (literals "{" "}" "[" "]" "=" ":" ";" "," "(" ")"))
+        (unknown     Unknown     (fallback)))
+      (extras whitespace)
+      (keywords "thought" "hole" "goal" "pending" "solved" "culprit")
+      (recoveries)
+      (conflicts reject)
+      (case-insensitive #f)))
+  (rules
+    (thought-doc
+      (node ThoughtDoc
+            (seq (literal "thought") (literal "{")
+                 (field holes (repeat1 hole-decl))
+                 (field target goal-decl)
+                 (literal "}"))))
+    (hole-decl
+      (node HoleDecl
+            (seq (literal "hole") (field id identifier) (literal "=")
+                 (literal "[") (field deps (comma-sep identifier)) (literal "]")
+                 (literal ":") (field state hole-state) (literal ";"))))
+    (hole-state
+      (choice
+        (node PendingHole (literal "pending"))
+        (node SolvedHole  (seq (literal "solved") (literal "(") (field lemma str) (literal ")")))
+        (node CulpritHole (seq (literal "culprit") (literal "(") (field conflict str) (literal ")")))))
+    (goal-decl
+      (node GoalDecl
+            (seq (literal "goal") (field id identifier) (literal "=")
+                 (literal "[") (field deps (comma-sep identifier)) (literal "]") (literal ";"))))))

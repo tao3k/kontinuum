@@ -15,7 +15,7 @@
 
 (import :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
-        :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset)
+        :tao3k/kontinuum/std/algorithms/vocab-bitset)
 
 (export
   radix-cache

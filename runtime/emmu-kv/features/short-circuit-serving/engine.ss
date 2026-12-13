@@ -30,7 +30,7 @@
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         "./types.ss"

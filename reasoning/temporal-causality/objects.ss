@@ -15,6 +15,7 @@
         "causal-cert-verifier.ss"
         "context-ledger.ss"
         "expert-trigger.ss"
+        "think-risk-semiring.ss"
         "think-deduction.ss"
         "think-stream.ss"
         "decision-head.ss"
@@ -27,6 +28,7 @@
         (import: "causal-cert-verifier.ss")
         (import: "context-ledger.ss")
         (import: "expert-trigger.ss")
+        (import: "think-risk-semiring.ss")
         (import: "think-deduction.ss")
         (import: "think-stream.ss")
         (import: "decision-head.ss")

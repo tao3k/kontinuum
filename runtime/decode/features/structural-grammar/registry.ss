@@ -49,6 +49,8 @@
   plan-dsl-parser
   sexpr-code-grammar
   sexpr-code-parser
+  thought-graph-ast-grammar
+  thought-graph-ast-parser
   ;; Core structs
   (struct-out lr-state-expectation)
   (struct-out compiled-grammar-entry)
@@ -416,8 +418,9 @@
   (let ((ht (make-hash-table-eq)))
     (hash-put! ht 'json-object    (%build-builtin-entry 'json-object    json-object-parser    'r1-hard-certified))
     (hash-put! ht 'tool-call-json (%build-builtin-entry 'tool-call-json tool-call-json-parser 'r1-hard-certified))
-    (hash-put! ht 'plan-dsl       (%build-builtin-entry 'plan-dsl       plan-dsl-parser       'r1-hard-certified))
-    (hash-put! ht 'sexpr-code     (%build-builtin-entry 'sexpr-code     sexpr-code-parser     'r1-soft-shadow))
+    (hash-put! ht 'plan-dsl          (%build-builtin-entry 'plan-dsl          plan-dsl-parser          'r1-hard-certified))
+    (hash-put! ht 'sexpr-code        (%build-builtin-entry 'sexpr-code        sexpr-code-parser        'r1-soft-shadow))
+    (hash-put! ht 'thought-graph-ast (%build-builtin-entry 'thought-graph-ast thought-graph-ast-parser 'r1-hard-certified))
     ht))
 
 (def (%clone-hash-table-eq src)

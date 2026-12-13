@@ -92,7 +92,7 @@
 
 ;; Holds either `#f` (standalone healthy fallback) or a zero-arg thunk returning
 ;; `(values admit-gpu? pressure-level mem-admit?)`. Registered by
-;; `server/scheduler-plane/residency-wave-guard.ss` at startup with zero cycles.
+;; `runtime/residency/features/residency-wave-guard/guard.ss` at startup with zero cycles.
 (def %srg-horizon-probe-box (make-atomic-box #f))
 (def %srg-active-footprint-bytes (make-atomic-fxbox +srg-default-active-footprint-bytes+))
 

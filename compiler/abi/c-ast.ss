@@ -6,7 +6,7 @@
 ;;;   Lowers ALL C surfaces in Kontinuum into ONE canonical `compiler/abi/c/` CST:
 ;;;     1. C11 headers (`c-header->c-tree`, `render-c-ast` — zero raw `display`!)
 ;;;     2. Compile-time hygienic GPU DSL (`compiler/abi/gpu-dsl.ss`)
-;;;     3. Legacy S-expression GPU IR (`msl-staging.ss`, `ssm-ast.ss`, `tile-algebra.ss`)
+;;;     3. Portable & Legacy S-expression GPU IR (`tile-lang`, `msl-staging.ss`, `ssm-ast.ss`)
 ;;; Compiled AOT Actor-Fanout AST module (composable with POO prototypes & `:gerbil-parser`).
 
 (import "./c/tree.ss")
@@ -39,8 +39,10 @@
   c-lower-pragma-unroll
   c-lower-unroll-for
   c-lower-kernel
+  c-lower-vendor-kernel
   c-lower-unit
   sexpr->c-tree
+  tile-kernel-ast->c-tree
   render-msl-ast
   render-cuda-ast
   render-gpu-ast)
@@ -99,15 +101,26 @@
        (values (string->symbol (substring s 0 (fx- n 1))) '&))
       (else (values sym #f)))))
 
+(def (%normalize-space-token tok)
+  (case tok
+    ((device constant threadgroup thread __gm__ __ubuf__) tok)
+    ((vk-ssbo-ro)   'vk_ssbo_ro)
+    ((vk-ssbo-rw)   'vk_ssbo_rw)
+    ((vk-shared-ro) 'vk_shared_ro)
+    ((vk-shared-rw) 'vk_shared_rw)
+    ((vk-push)      'vk_push)
+    (else #f)))
+
 (def (c-parse-type-tokens ty)
   (let lp ((xs (if (pair? ty) ty (list ty)))
            (space #f) (const? #f) (vol? #f) (base #f) (pr #f))
     (if (null? xs)
       (begin (unless base (error "C/GPU type missing base identifier" ty))
              (values space const? vol? base pr))
-      (let ((tok (car xs)))
+      (let* ((tok (car xs))
+             (sp  (%normalize-space-token tok)))
         (cond
-          ((memq tok '(device constant threadgroup thread)) (lp (cdr xs) tok const? vol? base pr))
+          (sp                  (lp (cdr xs) sp const? vol? base pr))
           ((eq? tok 'const)    (lp (cdr xs) space #t vol? base pr))
           ((eq? tok 'volatile) (lp (cdr xs) space const? #t base pr))
           ((eq? tok '*)        (lp (cdr xs) space const? vol? base '*))
@@ -140,9 +153,10 @@
                 ((not attr) (c-param tspec name #f))
                 ((and (symbol? attr) (memq attr +gpu-builtin-attrs+))
                  (c-param tspec name (c-metal-attr attr #f)))
-                ((and (pair? attr) (eq? (car attr) 'buffer) (pair? (cdr attr)) (null? (cddr attr))
+                ((and (pair? attr) (memq (car attr) '(buffer binding offset))
+                      (pair? (cdr attr)) (null? (cddr attr))
                       (integer? (cadr attr)) (>= (cadr attr) 0))
-                 (c-param tspec name (c-metal-attr 'buffer (cadr attr))))
+                 (c-param tspec name (c-metal-attr (car attr) (cadr attr))))
                 (else (error "Invalid GPU parameter attribute" name attr))) :- c-node)
       r)))
 
@@ -376,7 +390,15 @@
                    ((call)       (c-lower-call (cadr expr) (map (lambda (a) (%sexpr->expr a cuda?)) (cddr expr)) cuda?))
                    ((call-t)     (c-lower-call-t (cadr expr) (caddr expr)
                                                  (map (lambda (a) (%sexpr->expr a cuda?)) (cdddr expr)) cuda?))
-                   (else (error "Unsupported C/GPU expression operator" op expr)))))
+                   (else
+                    (cond
+                      ((eq? op '?)
+                       (c-cond (%sexpr->expr (cadr expr) cuda?)
+                               (%sexpr->expr (caddr expr) cuda?)
+                               (%sexpr->expr (cadddr expr) cuda?)))
+                      ((eq? op 'idx)
+                       (c-index (%sexpr->expr (cadr expr) cuda?) (%sexpr->expr (caddr expr) cuda?)))
+                      (else (error "Unsupported C/GPU expression operator" op expr)))))))
               ((string? expr) (c-string (string-append "\"" expr "\"")))
               (else (error "Unsupported C/GPU expression" expr))) :- c-node)
     r))
@@ -626,18 +648,57 @@
                                (c-flatten-stmts (map (lambda (s) (%sexpr->stmts s cuda?)) (cddddr form))))))
                  ((warp-reduce-sum-32)   (%sexpr->warp-reduce (cadr form) cuda?))
                  ((simd-tree-reduce-256) (%sexpr->tree-reduce-256 (cadr form) (caddr form) cuda?))
-                 (else (error "Unknown C/GPU statement form" form))))
+                 (else
+                  (cond
+                    ((eq? (car form) 'cuda-global-kernel)
+                     (list (c-lower-kernel (cadr form) (caddr form)
+                                           (map (lambda (s) (%sexpr->stmts s #t)) (cdddr form)) #t)))
+                    ((eq? (car form) 'cuda-shared-array)
+                     (list (c-shared-array #t (c-target-type-sym (cadr form) #t) (caddr form) (cadddr form) #f)))
+                    ((eq? (car form) 'ascend-aicore-kernel)
+                     (list (c-lower-vendor-kernel '(__global__ __aicore__) (cadr form) (caddr form)
+                                                  (map (lambda (s) (%sexpr->stmts s #f)) (cdddr form)) #f)))
+                    ((eq? (car form) 'ascend-ub-array)
+                     (list (c-shared-array-space '__ubuf__ (cadr form) (caddr form) (cadddr form) #f)))
+                    ((eq? (car form) 'vk-compute-kernel)
+                     (list (c-lower-vendor-kernel '(kont_vk_kernel) (cadr form) (caddr form)
+                                                  (map (lambda (s) (%sexpr->stmts s #f)) (cdddr form)) #f)))
+                    ((eq? (car form) 'vk-shared-array)
+                     (list (c-shared-array-space 'shared (cadr form) (caddr form) (cadddr form) #f)))
+                    (else (error "Unknown C/GPU statement form" form))))))
               (else (error "Expected c-node or structural S-expr" form))) :- :list)
     r))
+
+(def (c-lower-vendor-kernel (quals : :list) name (param-specs : :list) (body-stmts : :list) (cuda-types? : :boolean)) => c-node
+  (let ((cparams (map (lambda (sp)
+                        (c-lower-param (car sp) (cadr sp) (if (pair? (cddr sp)) (caddr sp) #f) cuda-types? #f))
+                      param-specs)))
+    (c-kernel-qual quals name cparams (c-flatten-stmts body-stmts))))
 
 (def (sexpr->c-tree form (cuda? : :boolean := #f)) => c-node
   (using (r (cond
               ((c-node-of? form 'TranslationUnit) form)
-              ((and (pair? form) (memq (car form) '(gpu-unit msl-unit cuda-unit)))
-               (let ((kind (case (car form) ((gpu-unit) 'portable) ((msl-unit) 'msl) ((cuda-unit) 'cuda))))
+              ((and (pair? form) (memq (car form) '(gpu-unit msl-unit cuda-unit ascend-unit vulkan-unit)))
+               (let ((kind (case (car form)
+                             ((gpu-unit)    'portable)
+                             ((msl-unit)    'msl)
+                             ((cuda-unit)   'cuda)
+                             ((ascend-unit) 'ascend)
+                             ((vulkan-unit) 'vulkan))))
                  (c-lower-unit kind (map (lambda (s) (%sexpr->stmts s cuda? #t)) (cdr form)) cuda?)))
               (else (error "Top-level C/GPU IR must be a c-node TranslationUnit or unit S-expr" form))) :- c-node)
     r))
+
+(def (tile-kernel-ast->c-tree (backend-id : :string) kernel-ast) => c-node
+  (cond
+    ((or (string=? backend-id "cuda") (string=? backend-id "rocm"))
+     (sexpr->c-tree (list 'cuda-unit kernel-ast) #t))
+    ((string=? backend-id "ascend")
+     (sexpr->c-tree (list 'ascend-unit kernel-ast) #f))
+    ((string=? backend-id "vulkan")
+     (sexpr->c-tree (list 'vulkan-unit kernel-ast) #f))
+    (else
+     (sexpr->c-tree (list 'msl-unit kernel-ast) #f))))
 
 (def (render-msl-ast ir) => :string
   (c-tree->string (if (c-node? ir) ir (sexpr->c-tree ir #f))))
@@ -647,5 +708,5 @@
 
 (def (render-gpu-ast ir (target : :symbol)) => :string
   (case target
-    ((cuda cuda-sm89 cuda-sm90) (render-cuda-ast ir))
-    (else                       (render-msl-ast ir))))
+    ((cuda cuda-sm89 cuda-sm90 rocm) (render-cuda-ast ir))
+    (else                            (render-msl-ast ir))))

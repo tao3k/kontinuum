@@ -78,5 +78,22 @@ paper id="":
     @KONTINUUM_PAPER={{ quote(id) }} {{ run_env }} gerbil env gxi -e '(import :clan/poo/object "./init.ss") (display ((.get (.get Dev paper) report) (getenv "KONTINUUM_PAPER")))'
 
 [group('proofs')]
-verify-docs +dirs="docs/templates docs/rfcs docs/designs":
-    @{{ run_env }} gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" dev/verify-docs-funflow.ss --workers "{{ formal_workers }}" --gxi "$(command -v gxi)" --gerbil-path "{{ GERBIL_PATH }}" {{ dirs }}
+verify-docs *dirs:
+    @{{ run_env }} GERBIL_LOADPATH="{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" \
+      gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" dev/verify-docs-funflow.ss \
+      --workers "{{ formal_workers }}" --gxi "$(command -v gxi)" \
+      --gerbil-path "{{ GERBIL_PATH }}" \
+      --gerbil-loadpath "{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" {{ dirs }}
+
+[group('proofs')]
+plan-docs-settlement *args:
+    @{{ run_env }} GERBIL_LOADPATH="{{ GERBIL_PATH }}/smp-lib:{{ GERBIL_PATH }}/smp-home/lib:{{ GERBIL_PATH }}/lib" \
+      gerbil env gxi "-:p{{ formal_workers }},max-heap={{ gerbil_max_heap }}" dev/docs-settlement-plan.ss {{ args }}
+
+[group('proofs')]
+verify-shannon-adversarial:
+    @python3 "{{ justfile_directory() }}/dev/proofs/quint/verify_shannon_boundary_adversarial.py"
+
+[group('proofs')]
+verify-openapi-contract-gate:
+    @python3 "{{ justfile_directory() }}/dev/verify_openapi_contract_gate.py"

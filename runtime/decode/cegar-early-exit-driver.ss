@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         "device-program.ss"
         "graph-dispatch-encoder.ss"
-        "platform-profile.ss"
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "continuation-batch.ss"
         (only-in "exact-lmhead-pruner.ss"
                  exact-lmhead-pruner?

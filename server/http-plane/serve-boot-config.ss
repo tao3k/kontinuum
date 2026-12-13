@@ -136,7 +136,9 @@
   prefill-chunk:        64
   prefill-chunk-mode:   "adaptive"
   prefill-chunk-max:    256
-  spec-verify-rows:     384)
+  spec-verify-rows:     384
+  tile-catalog-dir:     ""
+  crucible-drift-bps:   11500)
 
 (def (%sbc-nonempty? s)
   (and (string? s) (fx> (string-length s) 0)))
@@ -189,6 +191,13 @@
 (def (%sbc-serving-slot-val rt slot-sym)
   (let ((p (and rt (memq 'serving (dynamic-config-domain-ids rt))
                 (dynamic-config-active-proto rt 'serving))))
+    (if (and p (.slot? p slot-sym))
+      (.ref p slot-sym)
+      'absent)))
+
+(def (%sbc-tile-catalog-slot-val rt slot-sym)
+  (let ((p (and rt (memq 'tile-catalog (dynamic-config-domain-ids rt))
+                (dynamic-config-active-proto rt 'tile-catalog))))
     (if (and p (.slot? p slot-sym))
       (.ref p slot-sym)
       'absent)))
@@ -254,6 +263,14 @@
                 #f)
         (let ((preset-max-batch (if (%sbc-nonempty? preset)
                                   (%sbc-serving-slot-val rt 'max-concurrent-seqs)
+                                  'absent))
+              (preset-tc-dir    (if (and (%sbc-nonempty? preset)
+                                         (%sbc-domain-layer-present? rt 'tile-catalog))
+                                  (%sbc-tile-catalog-slot-val rt 'catalog-bundle-dir)
+                                  'absent))
+              (preset-drift-bps (if (and (%sbc-nonempty? preset)
+                                         (%sbc-domain-layer-present? rt 'tile-catalog))
+                                  (%sbc-tile-catalog-slot-val rt 'drift-threshold-bps)
                                   'absent)))
           (let-values (((dir-ok? dir-err loaded-leaves) (%sbc-apply-optional-dir! rt cfg-dir)))
             (if (not dir-ok?)
@@ -274,6 +291,18 @@
                                            (not (equal? (%sbc-serving-slot-val rt 'max-concurrent-seqs)
                                                         preset-max-batch)))
                                     (%sbc-serving-slot-val rt 'max-concurrent-seqs)
+                                    'absent))
+                     (dir-tc-dir  (if (and (%sbc-nonempty? cfg-dir)
+                                           (%sbc-domain-layer-present? rt 'tile-catalog)
+                                           (not (equal? (%sbc-tile-catalog-slot-val rt 'catalog-bundle-dir)
+                                                        preset-tc-dir)))
+                                    (%sbc-tile-catalog-slot-val rt 'catalog-bundle-dir)
+                                    'absent))
+                     (dir-drift-b (if (and (%sbc-nonempty? cfg-dir)
+                                           (%sbc-domain-layer-present? rt 'tile-catalog)
+                                           (not (equal? (%sbc-tile-catalog-slot-val rt 'drift-threshold-bps)
+                                                        preset-drift-bps)))
+                                    (%sbc-tile-catalog-slot-val rt 'drift-threshold-bps)
                                     'absent))
                      (params      (make-hash-table))
                      (prov        (make-hash-table))
@@ -382,6 +411,10 @@
                                     (env-str-opt "KONTINUUM_TOKENIZER_PATH") 'absent 'absent #f))
                      (_svr        (%sbc-resolve-param! params prov "spec_verify_rows"
                                     (env-int-opt "KONTINUUM_SPEC_VERIFY_ROWS") 'absent 'absent (.@ base-proto spec-verify-rows)))
+                     (tc-dir      (%sbc-resolve-param! params prov "tile_catalog_dir"
+                                    (env-str-opt "KONTINUUM_TILE_CATALOG_DIR") dir-tc-dir preset-tc-dir (.@ base-proto tile-catalog-dir)))
+                     (_tc-drift   (%sbc-resolve-param! params prov "crucible_drift_bps"
+                                    (env-int-opt "KONTINUUM_CRUCIBLE_DRIFT_BPS") dir-drift-b preset-drift-bps (.@ base-proto crucible-drift-bps)))
                      (bounds-err  (cond
                                    ((or (not (fixnum? port)) (fx< port 1) (fx> port 65535))
                                     "port must be in [1, 65535]")
@@ -393,6 +426,10 @@
                                     "tokens_per_block must be >= 1")
                                    ((not (%sbc-nonempty? model-dir))
                                     "model_dir must be non-empty")
+                                   ((and (%sbc-nonempty? tc-dir)
+                                         (not (and (file-exists? (path-expand "catalog-manifest.json" tc-dir))
+                                                   (file-exists? (path-expand "hardware-calibration.json" tc-dir)))))
+                                    "tile_catalog_dir must contain sealed catalog-manifest.json and hardware-calibration.json")
                                    ((and strict-doctor? (not doctor-ok?))
                                     "cross-domain coupled doctor preflight failed")
                                    (else #f)))

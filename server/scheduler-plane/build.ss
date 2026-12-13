@@ -11,7 +11,6 @@
         "epistemic-bridge-telemetry"
         "epistemic-bridge"
         "epistemic-pipeline"
-        "residency-wave-guard"
         "substrate-wave-actuator"
         "scheduler-admission"
         "scheduler-ingress-admit"
@@ -24,4 +23,6 @@
         "online-profile-tuner"
         "runtime-profile"
         "hw-calibration"
+        "crucible-cadence-stage"
+        "crucible-federated-gossip"
         "cadence-evolution-bootstrap")))

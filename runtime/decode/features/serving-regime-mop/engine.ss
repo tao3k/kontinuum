@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         "types.ss")
 

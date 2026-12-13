@@ -18,7 +18,7 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "../inference/types.ss")
 
 (export

@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache

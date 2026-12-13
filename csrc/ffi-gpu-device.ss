@@ -6,7 +6,10 @@
 ;;; (`csrc/ffi-gpu-device.ss` -> `csrc/include/kont_gpu_device.h`, ADR-0207).
 ;;;
 ;;; Strictly 13 raw GPU hardware primitives across the entire repository
-;;; (ZERO GGUF parsing, ZERO SHM/OS/CPU FFI, ZERO graph, ZERO opcodes):
+;;; (ZERO GGUF parsing, ZERO SHM/OS/CPU FFI, ZERO graph, ZERO opcodes,
+;;; ZERO raw hand-written C shim strings — all homogeneous vector & 256B
+;;; blind-tape bounds shims are lowered and audited at macro-expansion time
+;;; via `compiler/abi/c/` CST!):
 ;;;   - Device lifecycle & UMA/private buffers + polymorphic vector read/write/copy
 ;;;   - Zero-copy file byte-range weight binding (`c-kont-gpu-dev-bind-file-range`)
 ;;;   - Dynamic shader libraries/PSOs & blind 256B dispatch/blit tape tickets
@@ -31,31 +34,57 @@
       int32_t  kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t tk) { (void)d;(void)tk; return -1; }
       int32_t  kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t tk) { (void)d;(void)tk; return -1; }
       void     kont_gpu_dev_release_tickets(kont_gpu_device_t *d) { (void)d; }
-     #endif"
-    "static int gd_homog_vec_span(___SCMOBJ v, void **ptr, uint64_t *nbytes) {
-      ___SCMOBJ ___temp; (void)___temp;
-      if (___U8VECTORP(v))  { *ptr = ___BODY_AS(v, ___tU8VECTOR);  *nbytes = (uint64_t)___U8VECTORSIZE(v); return 1; }
-      if (___U32VECTORP(v)) { *ptr = ___BODY_AS(v, ___tU32VECTOR); *nbytes = (uint64_t)___U32VECTORSIZE(v) * 4ULL; return 1; }
-      if (___S32VECTORP(v)) { *ptr = ___BODY_AS(v, ___tS32VECTOR); *nbytes = (uint64_t)___S32VECTORSIZE(v) * 4ULL; return 1; }
-      if (___F32VECTORP(v)) { *ptr = ___BODY_AS(v, ___tF32VECTOR); *nbytes = (uint64_t)___F32VECTORSIZE(v) * 4ULL; return 1; }
-      if (___U64VECTORP(v)) { *ptr = ___BODY_AS(v, ___tU64VECTOR); *nbytes = (uint64_t)___U64VECTORSIZE(v) * 8ULL; return 1; }
-      return 0;
-    }"
-    "static int32_t gd_write_buf_shim(kont_gpu_device_t *d, uint32_t bid, uint64_t off, ___SCMOBJ src, uint64_t nb) {
-      void *p = NULL; uint64_t cap = 0ULL;
-      if (!d || !gd_homog_vec_span(src, &p, &cap) || nb > cap) return -1;
-      return kont_gpu_dev_write_buf(d, bid, off, p, nb);
-    }"
-    "static int32_t gd_read_buf_shim(kont_gpu_device_t *d, uint32_t bid, uint64_t off, ___SCMOBJ dst, uint64_t nb) {
-      void *p = NULL; uint64_t cap = 0ULL;
-      if (!d || !gd_homog_vec_span(dst, &p, &cap) || nb > cap) return -1;
-      return kont_gpu_dev_read_buf(d, bid, off, p, nb);
-    }"
-    "static int32_t gd_submit_tape_shim(kont_gpu_device_t *d, ___SCMOBJ tape_u8, uint32_t nd) {
-      ___SCMOBJ ___temp; (void)___temp;
-      if (!d || !___U8VECTORP(tape_u8) || (size_t)nd * KONT_GPU_DISP_BYTES > (size_t)___U8VECTORSIZE(tape_u8)) return -1;
-      return kont_gpu_dev_submit_tape(d, ___CAST(const void*, ___BODY_AS(tape_u8, ___tU8VECTOR)), nd);
-    }")
+     #endif")
+  (c-ast
+    (c-inline-fn (void *) gd_homog_vec_ptr ((___SCMOBJ v))
+      (decl ___SCMOBJ ___temp v)
+      (expr-stmt (cast void ___temp))
+      (if (call ___U8VECTORP v)  ((return (cast (void *) (call ___BODY_AS v ___tU8VECTOR)))))
+      (if (call ___U32VECTORP v) ((return (cast (void *) (call ___BODY_AS v ___tU32VECTOR)))))
+      (if (call ___S32VECTORP v) ((return (cast (void *) (call ___BODY_AS v ___tS32VECTOR)))))
+      (if (call ___F32VECTORP v) ((return (cast (void *) (call ___BODY_AS v ___tF32VECTOR)))))
+      (if (call ___U64VECTORP v) ((return (cast (void *) (call ___BODY_AS v ___tU64VECTOR)))))
+      (return (cast (void *) (int 0))))
+
+    (c-inline-fn uint64_t gd_homog_vec_nbytes ((___SCMOBJ v))
+      (decl ___SCMOBJ ___temp v)
+      (expr-stmt (cast void ___temp))
+      (if (call ___U8VECTORP v)  ((return (cast uint64_t (call ___U8VECTORSIZE v)))))
+      (if (call ___U32VECTORP v) ((return (* (cast uint64_t (call ___U32VECTORSIZE v)) (cast uint64_t (u 4))))))
+      (if (call ___S32VECTORP v) ((return (* (cast uint64_t (call ___S32VECTORSIZE v)) (cast uint64_t (u 4))))))
+      (if (call ___F32VECTORP v) ((return (* (cast uint64_t (call ___F32VECTORSIZE v)) (cast uint64_t (u 4))))))
+      (if (call ___U64VECTORP v) ((return (* (cast uint64_t (call ___U64VECTORSIZE v)) (cast uint64_t (u 8))))))
+      (return (cast uint64_t (u 0))))
+
+    (c-inline-fn int32_t gd_write_buf_shim
+      (((kont_gpu_device_t *) d) (uint32_t bid) (uint64_t off) (___SCMOBJ src) (uint64_t nb))
+      (decl (void *) p (call gd_homog_vec_ptr src))
+      (decl uint64_t cap (call gd_homog_vec_nbytes src))
+      (if (or (not d) (or (not p) (> nb cap)))
+        ((return (int -1))))
+      (return (call kont_gpu_dev_write_buf d bid off p nb)))
+
+    (c-inline-fn int32_t gd_read_buf_shim
+      (((kont_gpu_device_t *) d) (uint32_t bid) (uint64_t off) (___SCMOBJ dst) (uint64_t nb))
+      (decl (void *) p (call gd_homog_vec_ptr dst))
+      (decl uint64_t cap (call gd_homog_vec_nbytes dst))
+      (if (or (not d) (or (not p) (> nb cap)))
+        ((return (int -1))))
+      (return (call kont_gpu_dev_read_buf d bid off p nb)))
+
+    (c-inline-fn int32_t gd_submit_tape_shim
+      (((kont_gpu_device_t *) d) (___SCMOBJ tape_u8) (uint32_t nd))
+      (decl ___SCMOBJ ___temp tape_u8)
+      (expr-stmt (cast void ___temp))
+      (if (or (not d)
+              (or (not (call ___U8VECTORP tape_u8))
+                  (> (* (cast uint64_t nd) (cast uint64_t KONT_GPU_DISP_BYTES))
+                     (cast uint64_t (call ___U8VECTORSIZE tape_u8)))))
+        ((return (int -1))))
+      (return (call kont_gpu_dev_submit_tape
+                    d
+                    (cast (const void *) (call ___BODY_AS tape_u8 ___tU8VECTOR))
+                    nd))))
   (fns
     ;; Sole 13 blind GPU hardware primitives across the entire repository
     (c-kont-gpu-dev-create          () kont_gpu_device_t* "kont_gpu_dev_create")

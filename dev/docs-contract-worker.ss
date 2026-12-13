@@ -3,10 +3,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Persistent Warm Org-SDD / Org-Contract Worker (`dev/docs-contract-worker.ss`):
-;;;   Imports `orgize` & `verify-docs-contracts` ONCE at worker startup and serves
-;;;   arbitrary S-expression verification requests over stdin/stdout so FunFlow's
-;;;   Actor-Fanout frontier amortizes cold import overhead across all 18+ DAG nodes.
+;;; Persistent Warm Org-SDD / Johnny.Decimal / Org-Contract Worker (`dev/docs-contract-worker.ss`).
 
 (import :tao3k/kontinuum/dev/verify-docs-contracts
         :tao3k/kontinuum/t/yanxu/Docs/org-contract-adversarial-test)
@@ -28,11 +25,16 @@
             ((graph-only)
              (let-values (((nf ni np) (verify-sdd-parent-edges! "docs")))
                (displayln "SDD_GRAPH_OK files=" nf " unique_ids=" ni " parent_edges=" np))
-             (let-values (((cp cr ns) (verify-sysml-bindings! "docs" ".")))
-               (displayln "SYSML_TRACE_OK sysml_files=" ns " bound_packages=" cp " bound_reqs=" cr))
-             (when (file-exists? "docs/designs")
-               (let-values (((cl ca) (verify-active-file-links! "docs/designs")))
-                 (displayln "ACTIVE_LINKS_OK checked_links=" cl " checked_anchors=" ca)))
+             (let-values (((cp cr ns) (verify-sysml-bindings! "docs" "." unique-package-owners?: #t)))
+               (displayln "SYSML_TRACE_OK dir=docs sysml_files=" ns
+                          " bound_packages=" cp " bound_reqs=" cr))
+             (for-each
+               (lambda (active-dir)
+                 (when (file-exists? active-dir)
+                   (let-values (((cl ca) (verify-active-file-links! active-dir)))
+                     (displayln "ACTIVE_LINKS_OK dir=" active-dir
+                                " checked_links=" cl " checked_anchors=" ca))))
+               '("docs"))
              (displayln "DOCS_CONTRACTS_VERIFIED_OK"))
             ((contract-file)
              (let-values (((nfiles nevals _) (verify-single-org-file! arg)))

@@ -34,6 +34,7 @@
           types: (.o positive-int: impl.PositiveInt
                      non-negative-int: impl.NonNegativeInt
                      positive-real: impl.PositiveReal
+                     non-negative-real: impl.NonNegativeReal
                      unit-interval-real: impl.UnitIntervalReal
                      quant-dtype-symbol: impl.QuantDtypeSymbol
                      accumulator-precision-symbol: impl.AccumulatorPrecisionSymbol

@@ -21,7 +21,7 @@
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset
+        (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset? vocab-bitset-vocab-size vocab-bitset-ban!))
 
 (export

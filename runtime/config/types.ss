@@ -47,6 +47,8 @@
                [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [(OrFalse String)])]
                dynamic-config-active-model-catalog-hash:
                [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigValueType])]
+               dynamic-config-active-tile-catalog-status-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigValueType])]
                dynamic-config-domain-schema-hash:
                [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol] outputs: [ConfigValueType])]
                dynamic-config-explain-domain-hash:

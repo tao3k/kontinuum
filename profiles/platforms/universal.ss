@@ -14,7 +14,7 @@
         :tao3k/kontinuum/models/gemma/profiles
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss"
         "./funcs.ss")
 

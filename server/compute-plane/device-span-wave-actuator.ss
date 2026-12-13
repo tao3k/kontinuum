@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)

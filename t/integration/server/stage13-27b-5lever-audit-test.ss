@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
 (export stage13-27b-5lever-audit-test)

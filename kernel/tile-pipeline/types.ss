@@ -119,8 +119,6 @@
   (.cc (Record make-canonical-decode-pipeline: [(.cc Function. inputs: [] outputs: [TilePipelineIrType])]
                lower-pipeline-for-target: [(.cc Function. inputs: [TilePipelineIrType TileTargetSymbol] outputs: [(List Symbol)])]
                analyze-tile-pipeline: [(.cc Function. inputs: [TilePipelineIrType (List Integer)] outputs: [TilePipelineAnalysisType])]
-               run-tile-pipeline-comparison: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [TilePipelineComparisonReportType])]
-               run-metal-tile-pipeline-execution: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [MetalTileExecutionReportType])]
                tile-pipeline-analysis-acyclic?: [(.cc Function. inputs: [TilePipelineAnalysisType] outputs: [Bool])]
                tile-pipeline-analysis-wave-count: [(.cc Function. inputs: [TilePipelineAnalysisType] outputs: [Integer])]
                tile-pipeline-analysis-overlap-pairs: [(.cc Function. inputs: [TilePipelineAnalysisType] outputs: [(List (List Integer))])]

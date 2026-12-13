@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)

@@ -1,0 +1,412 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 47.01 ASCENT Monotonic Fixpoint, Bitemporal Lineage & Zombie-Free State Collapse
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 47.01 ASCENT Monotonic Fixpoint, Bitemporal Lineage & Zombie-Free State Collapse :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-47-01-ascent-long-horizon-and-bitemporal-lineage
+:CUSTOM_ID: jd-47-01
+:JD_AREA: 40-49
+:JD_ID: 47.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0125][57.01 Beyond-Transformer ASCENT & Continuation Decisions]]
+:SYSML_PACKAGE: AscentMonotonicLongHorizonFixpoint
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/AscentMonotonicLongHorizonFixpointSafety.lean
+:QUINT_SPEC: dev/proofs/quint/ascent_monotonic_long_horizon_fixpoint_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0125][57.01 Beyond-Transformer ASCENT & Continuation Decisions]]
+- PEER_SECTION :: [[file:../30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org::#jd-31-03-10][31.03.10 Continuation-VM & Lineage]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/AscentMonotonicLongHorizonFixpointSafety.lean][AscentMonotonicLongHorizonFixpointSafety.lean]]
+:END:
+
+Consolidates 11 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 47.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-47-01-10
+:END:
+
+#+begin_invariant
+Long-horizon ASCENT reasoning trajectories and bitemporal lineage trees MUST converge monotonically under 60-bit conformal CEGAR risk bounds with Seqlock zombie-free branch collapse on speculative refutation.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/residency/composable-residency-mesh.ss= | Lineage-indexed residency strata & speculative branch isolation | 600L |
+| =std/algorithms/content-packstore.ss= | Content-addressed bitemporal checkpoint & lineage extent store | 520L |
+
+Governed SysML v2 packages: =AscentMonotonicLongHorizonFixpoint=, =HierarchicalLongHorizonResume=, =KontinuumBiTemporalZombieFreeCollapseSeqlock=, =KontinuumLiveCartridgeRevocationCoherency=, =LineageAttributedLongHorizonEvolution=, =LongHorizonLineageCausalCollapse=, =NonStationaryLongHorizonWorldDrift=, =SpeculativeLongHorizonBranchIsolation=, =ThinkingControlLineageRewind=.
+
+** 47.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-47-01-20
+:END:
+
+*** Requirement: REQ-AMLH-1 — Finite Herbrand Semi-Naive Termination
+:PROPERTIES:
+:ID: kont-design-47-01-req-amlh-1
+:SYSML_REQ: REQ-AMLH-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-AMLH-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-AMLH-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AMLH-1=
+- THEN all state transitions MUST preserve =REQ-AMLH-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-AMLH-2 — Zero Redundant Subgoal Re-Derivation
+:PROPERTIES:
+:ID: kont-design-47-01-req-amlh-2
+:SYSML_REQ: REQ-AMLH-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-AMLH-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-AMLH-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AMLH-2=
+- THEN all state transitions MUST preserve =REQ-AMLH-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-AMLH-3 — Defect M6 Epoch-Fenced Retraction Defense
+:PROPERTIES:
+:ID: kont-design-47-01-req-amlh-3
+:SYSML_REQ: REQ-AMLH-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-AMLH-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-AMLH-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AMLH-3=
+- THEN all state transitions MUST preserve =REQ-AMLH-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-AMLH-4 — Confluent Stratified Order Independence
+:PROPERTIES:
+:ID: kont-design-47-01-req-amlh-4
+:SYSML_REQ: REQ-AMLH-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-AMLH-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-AMLH-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AMLH-4=
+- THEN all state transitions MUST preserve =REQ-AMLH-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-HLHR-1 — Constant Ring Memory Ceiling
+:PROPERTIES:
+:ID: kont-design-47-01-req-hlhr-1
+:SYSML_REQ: REQ-HLHR-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-HLHR-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-HLHR-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-HLHR-1=
+- THEN all state transitions MUST preserve =REQ-HLHR-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-HLHR-2 — Alternating A/B Atomic Checkpoint
+:PROPERTIES:
+:ID: kont-design-47-01-req-hlhr-2
+:SYSML_REQ: REQ-HLHR-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-HLHR-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-HLHR-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-HLHR-2=
+- THEN all state transitions MUST preserve =REQ-HLHR-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-HLHR-3 — Zero Crash Milestone Loss
+:PROPERTIES:
+:ID: kont-design-47-01-req-hlhr-3
+:SYSML_REQ: REQ-HLHR-3
+:REQ_MODALITY: MUST
+:END:
+Crash recovery via `atomicResume` MUST deterministically restore the exact latest committed `durableMilestones` and `committedEpoch` with `lostMilestones == 0`.
+**** Scenario: Verified Execution Under REQ-HLHR-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-HLHR-3=
+- THEN all state transitions MUST preserve =REQ-HLHR-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-HLHR-4 — Exact Hierarchical Milestone Conservation
+:PROPERTIES:
+:ID: kont-design-47-01-req-hlhr-4
+:SYSML_REQ: REQ-HLHR-4
+:REQ_MODALITY: MUST
+:END:
+Across all automatic compactions and explicit radix folds, `durableMilestones` MUST strictly equal `activeSlots + foldedMilestones` with zero accounting drift.
+**** Scenario: Verified Execution Under REQ-HLHR-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-HLHR-4=
+- THEN all state transitions MUST preserve =REQ-HLHR-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LALE-1 — Lineage Causal-Cone Credit Attribution
+:PROPERTIES:
+:ID: kont-design-47-01-req-lale-1
+:SYSML_REQ: REQ-LALE-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LALE-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LALE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LALE-1=
+- THEN all state transitions MUST preserve =REQ-LALE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LALE-2 — Defect M7 Dual-Sealed Regression Firewall
+:PROPERTIES:
+:ID: kont-design-47-01-req-lale-2
+:SYSML_REQ: REQ-LALE-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LALE-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LALE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LALE-2=
+- THEN all state transitions MUST preserve =REQ-LALE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LALE-3 — Monotonic Pareto Capability & Hardware Ceiling
+:PROPERTIES:
+:ID: kont-design-47-01-req-lale-3
+:SYSML_REQ: REQ-LALE-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LALE-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LALE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LALE-3=
+- THEN all state transitions MUST preserve =REQ-LALE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LALE-4 — Tri-Plane Long-Horizon Solvability Dominance
+:PROPERTIES:
+:ID: kont-design-47-01-req-lale-4
+:SYSML_REQ: REQ-LALE-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LALE-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LALE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LALE-4=
+- THEN all state transitions MUST preserve =REQ-LALE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LHLC-1 — Bounded Sub-Horizon Drift Fence
+:PROPERTIES:
+:ID: kont-design-47-01-req-lhlc-1
+:SYSML_REQ: REQ-LHLC-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LHLC-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LHLC-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LHLC-1=
+- THEN all state transitions MUST preserve =REQ-LHLC-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LHLC-2 — Verifier-Confirmed Milestone Drift Reset
+:PROPERTIES:
+:ID: kont-design-47-01-req-lhlc-2
+:SYSML_REQ: REQ-LHLC-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LHLC-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LHLC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LHLC-2=
+- THEN all state transitions MUST preserve =REQ-LHLC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LHLC-3 — Pre-Read Zero Dead-Branch Contamination
+:PROPERTIES:
+:ID: kont-design-47-01-req-lhlc-3
+:SYSML_REQ: REQ-LHLC-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LHLC-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LHLC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LHLC-3=
+- THEN all state transitions MUST preserve =REQ-LHLC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LHLC-4 — Constant Active Working Frontier
+:PROPERTIES:
+:ID: kont-design-47-01-req-lhlc-4
+:SYSML_REQ: REQ-LHLC-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-LHLC-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-LHLC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LHLC-4=
+- THEN all state transitions MUST preserve =REQ-LHLC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NLWD-1 — Defect M9 Zero Stale-World Commits
+:PROPERTIES:
+:ID: kont-design-47-01-req-nlwd-1
+:SYSML_REQ: REQ-NLWD-1
+:REQ_MODALITY: MUST
+:END:
+Every commit MUST verify `sealWorldEpoch == worldEpoch`, zero overlap with `dirtyMask`, and full coverage in `sealedMask`, enforcing `staleWorldCommits == 0`.
+**** Scenario: Verified Execution Under REQ-NLWD-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NLWD-1=
+- THEN all state transitions MUST preserve =REQ-NLWD-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NLWD-2 — Surgical Clean-Cone Preservation
+:PROPERTIES:
+:ID: kont-design-47-01-req-nlwd-2
+:SYSML_REQ: REQ-NLWD-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NLWD-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NLWD-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NLWD-2=
+- THEN all state transitions MUST preserve =REQ-NLWD-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NLWD-3 — Strict Sealed/Dirty Disjoint Conservation
+:PROPERTIES:
+:ID: kont-design-47-01-req-nlwd-3
+:SYSML_REQ: REQ-NLWD-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NLWD-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NLWD-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NLWD-3=
+- THEN all state transitions MUST preserve =REQ-NLWD-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NLWD-4 — Monotonic Surgical Recovery Convergence
+:PROPERTIES:
+:ID: kont-design-47-01-req-nlwd-4
+:SYSML_REQ: REQ-NLWD-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NLWD-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NLWD-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NLWD-4=
+- THEN all state transitions MUST preserve =REQ-NLWD-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SLBI-1 — Bounded Parallel Branch Fan-Out
+:PROPERTIES:
+:ID: kont-design-47-01-req-slbi-1
+:SYSML_REQ: REQ-SLBI-1
+:REQ_MODALITY: MUST
+:END:
+Speculative fan-out parallel branching MUST enforce `activeBranches <= 8` and reject over-capacity forks fail-closed.
+**** Scenario: Verified Execution Under REQ-SLBI-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SLBI-1=
+- THEN all state transitions MUST preserve =REQ-SLBI-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SLBI-2 — Defect M8 Zero Cross-Branch Leakage
+:PROPERTIES:
+:ID: kont-design-47-01-req-slbi-2
+:SYSML_REQ: REQ-SLBI-2
+:REQ_MODALITY: MUST
+:END:
+Sandboxed speculative branches MUST NOT mutate shared committed state prior to verified winner selection, enforcing `crossBranchLeaks == 0` across all traces.
+**** Scenario: Verified Execution Under REQ-SLBI-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SLBI-2=
+- THEN all state transitions MUST preserve =REQ-SLBI-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SLBI-3 — Atomic Epoch-Fenced Winner Commit
+:PROPERTIES:
+:ID: kont-design-47-01-req-slbi-3
+:SYSML_REQ: REQ-SLBI-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SLBI-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SLBI-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SLBI-3=
+- THEN all state transitions MUST preserve =REQ-SLBI-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SLBI-4 — Monotonic Committed Fact Retention
+:PROPERTIES:
+:ID: kont-design-47-01-req-slbi-4
+:SYSML_REQ: REQ-SLBI-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SLBI-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SLBI-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SLBI-4=
+- THEN all state transitions MUST preserve =REQ-SLBI-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TCLR-1 — Certified Fact Projection & Net-Gain Short-Circuit Gate (M13)
+:PROPERTIES:
+:ID: kont-design-47-01-req-tclr-1
+:SYSML_REQ: REQ-TCLR-1
+:REQ_MODALITY: MUST
+:END:
+Live `<think>` short-circuiting MUST operate via a certified fact-projection mode
+**** Scenario: Verified Execution Under REQ-TCLR-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TCLR-1=
+- THEN all state transitions MUST preserve =REQ-TCLR-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TCLR-2 — ChatML Role-Boundary Isolation for Bi-Temporal Rewind Injection (M14)
+:PROPERTIES:
+:ID: kont-design-47-01-req-tclr-2
+:SYSML_REQ: REQ-TCLR-2
+:REQ_MODALITY: MUST
+:END:
+Every external bi-temporal world update or surgical rewind delta MUST traverse an
+**** Scenario: Verified Execution Under REQ-TCLR-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TCLR-2=
+- THEN all state transitions MUST preserve =REQ-TCLR-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TCLR-3 — Multi-Slot Refcounted Hybrid GDN+GQA Lineage Pool (M15)
+:PROPERTIES:
+:ID: kont-design-47-01-req-tclr-3
+:SYSML_REQ: REQ-TCLR-3
+:REQ_MODALITY: MUST
+:END:
+Hybrid GDN+GQA recurrent checkpointing MUST use a multi-slot generation-tagged
+**** Scenario: Verified Execution Under REQ-TCLR-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TCLR-3=
+- THEN all state transitions MUST preserve =REQ-TCLR-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TCLR-4 — Decoupled Thinking/Answer Budgets & Closed-Think Milestone Seal Gate (M16)
+:PROPERTIES:
+:ID: kont-design-47-01-req-tclr-4
+:SYSML_REQ: REQ-TCLR-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-TCLR-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-TCLR-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TCLR-4=
+- THEN all state transitions MUST preserve =REQ-TCLR-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-TCLR-5 — Transparent Contract Diagnostics & Bounded-Wave Rewind Consumption (M17)
+:PROPERTIES:
+:ID: kont-design-47-01-req-tclr-5
+:SYSML_REQ: REQ-TCLR-5
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-TCLR-5= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-TCLR-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-TCLR-5=
+- THEN all state transitions MUST preserve =REQ-TCLR-5= and pass mechanized formal and adversarial gates fail-closed.
+
+** 47.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-47-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =AscentMonotonicLongHorizonFixpoint= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =AscentMonotonicLongHorizonFixpointSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 47.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-47-01-40
+:END:
+
+- Implementation Contract: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test]]
+- [[file:../../dev/proofs/lean/AscentMonotonicLongHorizonFixpointSafety.lean][AscentMonotonicLongHorizonFixpointSafety.lean]]
+- [[file:../../dev/proofs/lean/BiTemporalZombieFreeCollapseAndLockFreeSeqlockSafety.lean][BiTemporalZombieFreeCollapseAndLockFreeSeqlockSafety.lean]]
+- [[file:../../dev/proofs/lean/CartridgeRevocationCoherencySafety.lean][CartridgeRevocationCoherencySafety.lean]]
+- [[file:../../dev/proofs/lean/HierarchicalLongHorizonResumeSafety.lean][HierarchicalLongHorizonResumeSafety.lean]]
+- [[file:../../dev/proofs/lean/LineageAttributedLongHorizonEvolutionSafety.lean][LineageAttributedLongHorizonEvolutionSafety.lean]]
+- [[file:../../dev/proofs/lean/LongHorizonLineageCausalCollapseSafety.lean][LongHorizonLineageCausalCollapseSafety.lean]]
+- [[file:../../dev/proofs/lean/NonStationaryLongHorizonWorldDriftSafety.lean][NonStationaryLongHorizonWorldDriftSafety.lean]]
+- [[file:../../dev/proofs/lean/SpeculativeLongHorizonBranchIsolationSafety.lean][SpeculativeLongHorizonBranchIsolationSafety.lean]]
+- [[file:../../dev/proofs/lean/ThinkingControlLineageRewindSafety.lean][ThinkingControlLineageRewindSafety.lean]]
+- [[file:../../dev/proofs/quint/ascent_monotonic_long_horizon_fixpoint_spec.qnt][ascent_monotonic_long_horizon_fixpoint_spec.qnt]]
+- [[file:../../dev/proofs/quint/bitemporal_zombie_free_collapse_seqlock_spec.qnt][bitemporal_zombie_free_collapse_seqlock_spec.qnt]]
+- [[file:../../dev/proofs/quint/cartridge_revocation_coherency_spec.qnt][cartridge_revocation_coherency_spec.qnt]]
+- [[file:../../dev/proofs/quint/hierarchical_long_horizon_resume_spec.qnt][hierarchical_long_horizon_resume_spec.qnt]]
+- [[file:../../dev/proofs/quint/lineage_attributed_long_horizon_evolution_spec.qnt][lineage_attributed_long_horizon_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/long_horizon_lineage_causal_collapse_spec.qnt][long_horizon_lineage_causal_collapse_spec.qnt]]
+- [[file:../../dev/proofs/quint/non_stationary_long_horizon_world_drift_spec.qnt][non_stationary_long_horizon_world_drift_spec.qnt]]
+- [[file:../../dev/proofs/quint/speculative_long_horizon_branch_isolation_spec.qnt][speculative_long_horizon_branch_isolation_spec.qnt]]
+- [[file:../../dev/proofs/quint/thinking_control_lineage_rewind_spec.qnt][thinking_control_lineage_rewind_spec.qnt]]

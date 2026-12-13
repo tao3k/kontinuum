@@ -21,7 +21,8 @@
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile list-model-profiles)
         "types.ss"
-        "grammar-catalog.ss")
+        "grammar-catalog.ss"
+        "tile-catalog.ss")
 
 (export
   (struct-out host-symbiotic-serving-desc)
@@ -47,6 +48,13 @@
   GrammarCatalogProfile.
   validate-grammar-catalog-proto!
   GrammarCatalogConfigDomain.
+  (struct-out tile-catalog-desc)
+  TileCatalogContract
+  tile-catalog-proto->desc
+  TileCatalogJson
+  TileCatalogProfile.
+  validate-tile-catalog-proto!
+  TileCatalogConfigDomain.
   DefaultConfigInterface.
   config-interface-domain-ids
   resolve-config-domain-entry)
@@ -373,14 +381,17 @@
   concurrency:           ConcurrencyConfigDomain.
   models:                ModelCatalogConfigDomain.
   grammars:              GrammarCatalogConfigDomain.
+  tile-catalog:          TileCatalogConfigDomain.
   ;; Declarative domain-level migrations (renamed domain -> target domain):
   serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
   model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
   grammar-catalog:       (make-config-domain-alias 'grammars "Consolidated into canonical `grammars` domain")
+  operator-catalog:      (make-config-domain-alias 'tile-catalog "Consolidated into canonical `tile-catalog` domain")
   ;; Declarative retired domain tombstones:
   static-beam:           (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving)
   hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models)
-  regex-dfa-grammar:     (make-config-domain-retired "Replaced by gerbil-parser `grammars` domain" 'grammars))
+  regex-dfa-grammar:     (make-config-domain-retired "Replaced by gerbil-parser `grammars` domain" 'grammars)
+  static-tile-mount:     (make-config-domain-retired "Replaced by four-layer governed `tile-catalog` domain" 'tile-catalog))
 
 (def (config-interface-domain-ids (iface DefaultConfigInterface.))
   (.all-slots iface))

@@ -39,7 +39,9 @@
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         (only-in :tao3k/kontinuum/runtime/residency/slice-residency-governor
-                 slice-residency-live-state))
+                 slice-residency-live-state)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
+                 actor-exec-register-residency-policy!))
 
 (export
   +frg-subblock-ttl-normal-ms+
@@ -468,3 +470,11 @@
   (%zero-box! (.@ gov actor-breaker-denials-b))
   (%zero-box! (.@ gov zero-gpu-bypasses-b))
   (void))
+
+;; Register residency admission/throttling policy into lower `runtime/concurrency`
+;; actor executor so `runtime/concurrency` stays strictly below `runtime/residency`.
+(actor-exec-register-residency-policy!
+  fabric-residency-live-state
+  fabric-residency-effective-workers
+  fabric-residency-io-submit-admissible?
+  fabric-residency-governor-record-worker-throttle!)

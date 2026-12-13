@@ -25,12 +25,12 @@
                  memory-floor-gov?
                  floor-governor-acquire-wave-borrow!
                  floor-governor-release-wave-borrow!)
-        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
                  memory-governor-budget-mb
                  memory-governor-pressure-level)
-        (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
                  residency-wave-guard-execute!)
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse

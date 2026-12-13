@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-05-red-blue-paradigm-audit-and-formal-verification
+:CUSTOM_ID: jd-31-05
+:JD_AREA: 30-39
+:JD_ID: 31.05
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: audit
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: verification
+:SDD_PARENT: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+:SYSML_PACKAGE: KontinuumEpistemicGainCalibration
+:IMPL_INTERFACE: dev/verify-docs-contracts.ss::verify-docs-directory!
+:LEAN_PROOF: dev/proofs/lean/ActorServiceClock.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-adr-0008][58.01 Distributed Federation & Formal Verification Decisions]]
+- PEER_SECTION :: [[file:../20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org::#jd-24-01-30][24.01.30 Mechanized Settlement Gates]]
+- CODE_CONTRACT :: [[file:../../dev/verify-docs-contracts.ss::verify-docs-directory!][verify-docs-directory!]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorServiceClock.lean][ActorServiceClock.lean]]
+:END:
+
+Consolidates 6 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.05.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-05-10
+:END:
+
+#+begin_invariant
+No architectural law is accepted without four-layer mechanized falsification closure: SysML v2 structural bijection, Lean 4 zero-sorry algebraic theorems, Quint temporal state-machine invariants, and 100% Red-Blue adversarial mutant kill rate.
+#+end_invariant
+
+** 31.05.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-05-20
+:END:
+
+- Primary Implementation Contract: [[file:../../dev/verify-docs-contracts.ss::verify-docs-directory!][dev/verify-docs-contracts.ss::verify-docs-directory!]]
+- SysML v2 Structural Package: =KontinuumEpistemicGainCalibration= (plus =KontinuumEpistemicGainCalibration=, =KontinuumRedBlueCeilingBreakAudit=)
+
+** 31.05.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-05-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorServiceClock.lean][ActorServiceClock.lean]]
+- [[file:../../dev/proofs/README.org][README.org]]
+- [[file:../../dev/proofs/lean/AgentTopologyBatchRetention.lean][AgentTopologyBatchRetention.lean]]
+- [[file:../../dev/proofs/lean/AscentParentRank.lean][AscentParentRank.lean]]
+- [[file:../../dev/proofs/lean/ClauseSuffixRejoin.lean][ClauseSuffixRejoin.lean]]
+- [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+- [[file:../../dev/proofs/lean/DecodeFeedback.lean][DecodeFeedback.lean]]
+- [[file:../../dev/proofs/lean/DemandedPlanCertificate.lean][DemandedPlanCertificate.lean]]
+- [[file:../../dev/proofs/lean/DescendantCowJoin.lean][DescendantCowJoin.lean]]
+- [[file:../../dev/proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]]
+- [[file:../../dev/proofs/lean/EngineOptimizationComposition.lean][EngineOptimizationComposition.lean]]
+- [[file:../../dev/proofs/lean/EngineRefinement.lean][EngineRefinement.lean]]
+- [[file:../../dev/proofs/lean/EpistemicGainCalibrationAndRegimeOptimality.lean][EpistemicGainCalibrationAndRegimeOptimality.lean]]
+- [[file:../../dev/proofs/lean/FlashTileVersions.lean][FlashTileVersions.lean]]
+- [[file:../../dev/proofs/lean/GambitActorHandoff.lean][GambitActorHandoff.lean]]
+- [[file:../../dev/proofs/lean/GraphCancelCustody.lean][GraphCancelCustody.lean]]
+- [[file:../../dev/proofs/lean/GraphKvChoiceRelations.lean][GraphKvChoiceRelations.lean]]
+- [[file:../../dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]
+- [[file:../../dev/proofs/lean/GraphKvSlotEdit.lean][GraphKvSlotEdit.lean]]
+- [[file:../../dev/proofs/lean/HiddenScratch.lean][HiddenScratch.lean]]
+- [[file:../../dev/proofs/lean/HomeEntryRead.lean][HomeEntryRead.lean]]
+- [[file:../../dev/proofs/lean/HomeReadReceipt.lean][HomeReadReceipt.lean]]
+- [[file:../../dev/proofs/lean/HostDeviceOverlap.lean][HostDeviceOverlap.lean]]
+- [[file:../../dev/proofs/lean/HybridCheckpoint.lean][HybridCheckpoint.lean]]
+- [[file:../../dev/proofs/lean/LineagePrefixGeometry.lean][LineagePrefixGeometry.lean]]
+- [[file:../../dev/proofs/lean/MaskedHeadLowering.lean][MaskedHeadLowering.lean]]
+- [[file:../../dev/proofs/lean/OrgFrontierRegistration.lean][OrgFrontierRegistration.lean]]
+- [[file:../../dev/proofs/lean/PackedRecovery.lean][PackedRecovery.lean]]
+- [[file:../../dev/proofs/lean/PlanStartup.lean][PlanStartup.lean]]
+- [[file:../../dev/proofs/lean/PoolAdmissionWake.lean][PoolAdmissionWake.lean]]
+- [[file:../../dev/proofs/lean/PostBandwidthProseMoeRedBlueSafety.lean][PostBandwidthProseMoeRedBlueSafety.lean]]
+- [[file:../../dev/proofs/lean/QwenPlanStartup.lean][QwenPlanStartup.lean]]
+- [[file:../../dev/proofs/lean/RedBlueCeilingBreakAndAdversarialAuditSafety.lean][RedBlueCeilingBreakAndAdversarialAuditSafety.lean]]
+- [[file:../../dev/proofs/lean/ReplayAdmission.lean][ReplayAdmission.lean]]
+- [[file:../../dev/proofs/lean/ReservedHead.lean][ReservedHead.lean]]
+- [[file:../../dev/proofs/lean/RopeScatter.lean][RopeScatter.lean]]
+- [[file:../../dev/proofs/lean/SegmentedDevicePageTable.lean][SegmentedDevicePageTable.lean]]
+- [[file:../../dev/proofs/lean/SharedOrgDocumentOrder.lean][SharedOrgDocumentOrder.lean]]
+- [[file:../../dev/proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]]
+- [[file:../../dev/proofs/lean/SparseSlotRepair.lean][SparseSlotRepair.lean]]
+- [[file:../../dev/proofs/lean/SpeculativeReturn.lean][SpeculativeReturn.lean]]
+- [[file:../../dev/proofs/lean/SpeculativeTreeBudget.lean][SpeculativeTreeBudget.lean]]
+- [[file:../../dev/proofs/lean/SpeculativeTreePages.lean][SpeculativeTreePages.lean]]
+- [[file:../../dev/proofs/lean/SpeculativeWinnerPage.lean][SpeculativeWinnerPage.lean]]
+- [[file:../../dev/proofs/lean/SuperPhysicalCeilingBreakRedBlueSafety.lean][SuperPhysicalCeilingBreakRedBlueSafety.lean]]

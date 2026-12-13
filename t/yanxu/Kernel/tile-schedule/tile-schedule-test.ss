@@ -5,7 +5,8 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/kernel/tile-schedule/objects)
+        :tao3k/kontinuum/kernel/tile-schedule/objects
+        "../../../../kernel/tile-schedule/ascend-davinci-ub-cube-router.ss")
 (export tile-schedule-test)
 
 (def tile-schedule-test
@@ -129,4 +130,26 @@
         (check (metal-exec-plan-cut-policy mplan) => 'keep)
         (check (metal-exec-plan-dispatch-width mplan) => 'paired)
         (check (metal-exec-plan-static-eliminated-ops mplan) => 1)
-        (check (metal-exec-plan-runtime-cut-count mplan) => 1)))))
+        (check (metal-exec-plan-runtime-cut-count mplan) => 1)))
+
+    (test-case "RFC-0004 Ascend DaVinci GQA-folded M_eff >= 16 Vector/UB vs 2-Bank Ping-Pong UB-Cube J/VCA router"
+      ;; 1. GQA head-folding (`32Q / 4KV -> G = 8`): B_Q=2 parallel holes saturate a full 16-row Cube fractal tile
+      (check (ascend-gqa-effective-query-rows 1 32 4 #t) => 8)
+      (check (ascend-gqa-effective-query-rows 2 32 4 #t) => 16)
+      ;; 2. Narrow decode (`B_Q = 1`, `M_eff = 8 < 16`) stays on `asymmetric-vector-ub` (`341.9 uJ < 1252 uJ`)
+      (let ((p1 (solve-ascend-davinci-attn-island 1 32 4 32 128 stage-idx: 3)))
+        (check (ascend-ub-cube-dispatch-plan-island p1) => 'asymmetric-vector-ub)
+        (check (ascend-ub-cube-dispatch-plan-cube-read-bank p1) => 1)
+        (check (ascend-ub-cube-dispatch-plan-vector-write-bank p1) => 0)
+        (check (<= (ascend-ub-cube-dispatch-plan-ub-used-kib p1) +ascend-ub-max-kib+) => #t))
+      ;; 3. Above HBM J/VCA knee (`B_Q = 16`) OR L1-spine `M-Cone` (`B_Q = 5`, `M_eff = 40 >= 16`) wakes Ping-Pong UB-Cube
+      (let ((p16-hbm (solve-ascend-davinci-attn-island 16 32 4 32 128 stage-idx: 4 kv-residency: 'hbm))
+            (p5-l1   (solve-ascend-davinci-attn-island 5  32 4 32 128 stage-idx: 5 kv-residency: 'l1-spine)))
+        (check (ascend-ub-cube-dispatch-plan-island p16-hbm) => 'ping-pong-ub-packed-cube)
+        (check (< (ascend-ub-cube-dispatch-plan-cube-uj p16-hbm) (ascend-ub-cube-dispatch-plan-vector-uj p16-hbm)) => #t)
+        (check (ascend-ub-cube-dispatch-plan-island p5-l1) => 'ping-pong-ub-packed-cube)
+        (check (not (= (ascend-ub-cube-dispatch-plan-cube-read-bank p5-l1)
+                       (ascend-ub-cube-dispatch-plan-vector-write-bank p5-l1))) => #t))
+      ;; 4. Thermal cap below 31,000 mW (`20,000 mW`) auto-demotes fail-safe to `asymmetric-vector-ub`
+      (let ((p-therm (solve-ascend-davinci-attn-island 32 32 4 32 128 thermal-cap-mw: 20000)))
+        (check (ascend-ub-cube-dispatch-plan-island p-therm) => 'asymmetric-vector-ub)))))

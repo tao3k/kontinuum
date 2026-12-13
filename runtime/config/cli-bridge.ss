@@ -6,9 +6,10 @@
 ;;; Feature:   DynamicConfigCliBridge
 ;;;
 ;;; Unified `kontinuum` CLI & Server Bridge for `Runtime.config`:
-;;; connects `serve --config-dir <DIR>` and `config sync|show|check` to
-;;; `Runtime.config`'s declarative `<DIR>/interface.ss` loader with lock-free
-;;; `:std/sync/atomic` hot-path caches for both `serving` and `models` domains.
+;;; connects `serve --config-dir <DIR>` and `config sync|show|status|reload|rollback|check`
+;;; to `Runtime.config`'s declarative `<DIR>/interface.ss` loader with lock-free
+;;; `:std/sync/atomic` hot-path caches for `serving`, `models`, `grammars`, and
+;;; `tile-catalog` domains.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
 (import :std/encoding/json
@@ -32,6 +33,13 @@
   active-serve-config-desc
   active-serve-models-desc
   active-serve-grammars-desc
+  active-serve-tile-catalog-desc
+  active-tile-catalog-platform-id
+  active-tile-catalog-sram-ceiling-bytes
+  active-tile-catalog-bundle-dir
+  active-tile-catalog-drift-threshold-bps
+  active-tile-catalog-auto-persist?
+  active-tile-catalog-calibration-factors
   active-grammar-max-lr-states
   active-grammar-max-productions
   active-grammar-max-compile-ms
@@ -59,12 +67,13 @@
 (def *active-serve-dynamic-config* (box #f))
 
 ;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
-(def *active-serving-snapshot-ab*  (make-atomic-box #f))
-(def *active-models-snapshot-ab*   (make-atomic-box #f))
-(def *active-grammars-snapshot-ab* (make-atomic-box #f))
-(def *active-serve-preset-ab*      (make-atomic-box #f))
-(def *serve-config-ticks-af*      (make-atomic-fxbox 0))
-(def *serve-config-stride-af*     (make-atomic-fxbox 64))
+(def *active-serving-snapshot-ab*      (make-atomic-box #f))
+(def *active-models-snapshot-ab*       (make-atomic-box #f))
+(def *active-grammars-snapshot-ab*     (make-atomic-box #f))
+(def *active-tile-catalog-snapshot-ab* (make-atomic-box #f))
+(def *active-serve-preset-ab*          (make-atomic-box #f))
+(def *serve-config-ticks-af*          (make-atomic-fxbox 0))
+(def *serve-config-stride-af*         (make-atomic-fxbox 64))
 
 (def (active-serve-dynamic-config-runtime)
   (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
@@ -98,11 +107,17 @@
                (bundle (make-serve-config-snapshot
                          rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
           (atomic-box-set! *active-grammars-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'tile-catalog dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'tile-catalog))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-tile-catalog-snapshot-ab* bundle (memory-order release))))
       #t)
     (begin
       (atomic-box-set! *active-serving-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-models-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-tile-catalog-snapshot-ab* #f (memory-order release))
       #f)))
 
 (def (refresh-serve-dynamic-config-cache! (rt-override #f))
@@ -159,6 +174,18 @@
                (not (and snap
                          (eq? (serve-config-snapshot-rt snap) rt)
                          (fx= (dynamic-config-active-gen rt 'models)
+                              (serve-config-snapshot-gen snap))))))
+        (and (memq 'grammars dids)
+             (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'grammars)
+                              (serve-config-snapshot-gen snap))))))
+        (and (memq 'tile-catalog dids)
+             (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'tile-catalog)
                               (serve-config-snapshot-gen snap)))))))))
 
 (def (poll-serve-dynamic-config!)
@@ -206,6 +233,20 @@
                 (serve-config-snapshot-proto snap)
                 (serve-config-snapshot-desc snap))
         (values -1 #f #f))))
+   ((eq? domain-id 'grammars)
+    (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
+   ((or (eq? domain-id 'tile-catalog) (eq? domain-id 'operator-catalog))
+    (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (if rt
@@ -225,6 +266,9 @@
    ((eq? domain-id 'grammars)
     (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
+   ((or (eq? domain-id 'tile-catalog) (eq? domain-id 'operator-catalog))
+    (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-proto rt domain-id))))))
@@ -240,6 +284,9 @@
    ((eq? domain-id 'grammars)
     (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
+   ((or (eq? domain-id 'tile-catalog) (eq? domain-id 'operator-catalog))
+    (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-desc rt domain-id))))))
@@ -251,6 +298,48 @@
 (def (active-serve-grammars-desc)
   (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-tile-catalog-desc)
+  (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-tile-catalog-platform-id (fallback 'macos-apple-pro))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (tile-catalog-desc-target-platform-id d)
+      fallback)))
+
+(def (active-tile-catalog-sram-ceiling-bytes (fallback 32768))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (tile-catalog-desc-max-sram-ceiling-bytes d)
+      fallback)))
+
+(def (active-tile-catalog-bundle-dir (fallback ""))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (tile-catalog-desc-catalog-bundle-dir d)
+      fallback)))
+
+(def (active-tile-catalog-drift-threshold-bps (fallback 11500))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (tile-catalog-desc-drift-threshold-bps d)
+      fallback)))
+
+(def (active-tile-catalog-auto-persist? (fallback #t))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (tile-catalog-desc-auto-persist-cadence-promotions d)
+      fallback)))
+
+(def (active-tile-catalog-calibration-factors (fallback '(1.0 1.0 1.0)))
+  (let ((d (active-serve-tile-catalog-desc)))
+    (if (tile-catalog-desc? d)
+      (list (tile-catalog-desc-coalesced-narrow-factor d)
+            (tile-catalog-desc-zero-shift-factor d)
+            (tile-catalog-desc-fp32-epilogue-factor d))
+      fallback)))
 
 (def (active-grammar-max-lr-states (fallback 4096))
   (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
@@ -407,6 +496,7 @@
       (displayln "Usage:")
       (displayln "  kontinuum config sync        --config-dir <DIR>")
       (displayln "  kontinuum config show        --config-dir <DIR> [--domain <id>]")
+      (displayln "  kontinuum config status      --config-dir <DIR>")
       (displayln "  kontinuum config check       --config-dir <DIR>")
       (displayln "  kontinuum config domains     --config-dir <DIR>")
       (displayln "  kontinuum config doctor      --config-dir <DIR>")
@@ -417,6 +507,8 @@
       (displayln "  kontinuum config explain     --config-dir <DIR> [--domain <id>]")
       (displayln "  kontinuum config history     --config-dir <DIR> [--domain <id>]")
       (displayln "  kontinuum config plan        --config-dir <DIR> [--domain <id>] (--patch-json <JSON> | --patch-file <FILE>)")
+      (displayln "  kontinuum config reload      --config-dir <DIR> --domain <id> (--patch-json <JSON> | --patch-file <FILE>)")
+      (displayln "  kontinuum config rollback    --config-dir <DIR> --domain <id>")
       0)
     (let ((action (car args)))
       (let-values (((dir dom patch-json patch-file preset) (%parse-config-dir-arg (cdr args))))
@@ -438,6 +530,12 @@
                     (displayln "[" d "] " (dynamic-config-export-json-string rt d)))
                   dids))
               0)
+             ((string=? action "status")
+              (dynamic-config-load-dir! rt dir)
+              (let* ((res (dynamic-config-active-tile-catalog-status-hash rt))
+                     (ok? (hash-get res "ok")))
+                (displayln (json->string res))
+                (if ok? 0 2)))
              ((string=? action "domains")
               (dynamic-config-load-dir! rt dir)
               (displayln (json->string (dynamic-config-domains-manifest-hash rt)))
@@ -506,6 +604,35 @@
                          (ok? (hash-get res "ok")))
                     (displayln (json->string res))
                     (if ok? 0 2)))))
+             ((string=? action "reload")
+              (dynamic-config-load-dir! rt dir)
+              (let ((payload (cond
+                              ((string? patch-json) patch-json)
+                              ((and (string? patch-file) (file-exists? patch-file))
+                               (read-file-string patch-file))
+                              (else #f))))
+                (if (or (not dom) (not payload))
+                  (begin
+                    (displayln "ERROR: reload requires --domain <id> and (--patch-json <JSON> | --patch-file <FILE>)")
+                    2)
+                  (let-values (((ok? gen info) (dynamic-config-reload-json! rt dom payload)))
+                    (displayln (json->string (hash ("ok" ok?)
+                                                   ("domain" (symbol->string dom))
+                                                   ("active_gen" gen)
+                                                   ("detail" (if ok? "json-swapped" info)))))
+                    (if ok? 0 2)))))
+             ((string=? action "rollback")
+              (dynamic-config-load-dir! rt dir)
+              (if (not dom)
+                (begin
+                  (displayln "ERROR: rollback requires --domain <id>")
+                  2)
+                (let-values (((ok? gen info) (dynamic-config-rollback! rt dom)))
+                  (displayln (json->string (hash ("ok" ok?)
+                                                 ("domain" (symbol->string dom))
+                                                 ("active_gen" gen)
+                                                 ("detail" (if ok? "rolled-back" info)))))
+                  (if ok? 0 2))))
              ((string=? action "check")
               (with-catch
                 (lambda (e)

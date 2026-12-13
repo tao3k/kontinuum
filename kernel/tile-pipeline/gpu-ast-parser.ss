@@ -64,7 +64,7 @@
   .element?: (lambda (v) (and (exact-integer? v) (>= v 0))))
 
 (define-type (ParsedBackendId @ Symbol)
-  .element?: (lambda (v) (and (memq v '(c11 apple-metal cuda unknown)) #t)))
+  .element?: (lambda (v) (and (memq v '(c11 apple-metal cuda ascend vulkan unknown)) #t)))
 
 (def SymbolList (List Symbol))
 
@@ -204,6 +204,9 @@
                   (lp (fx+ j (string-length close-tok))
                       (cons (substring src body-start j) acc)))))))))))
 
+(def (%strip-c-comments-and-strings (src : :string)) => :string
+  (c-strip-comments-and-strings src))
+
 (def (%scan-forbidden-patterns (text : :string)) => :list
   (let ((patterns '("fast::" "__expf(" "__fdividef(" "__frsqrt_rn(" "__fsqrt_rn("
                     "__fadd_rz(" "__fmul_rz(" "__fmaf_rz(" "__logf(" "__sinf(" "__cosf(" "__powf(")))
@@ -223,19 +226,40 @@
           cnt
           (lp (fx+ i mlen) (fx+ cnt 1)))))))
 
+(def (%try-parse-shader-cst (body : :string))
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((art (parse-c-phase2 body)))
+        (and (parse-artifact-success? art)
+             (c-tree-summary (parse-artifact->c-tree art)))))))
+
 (def (audit-shader-file (path : :string)) => :list
   (let* ((raw       (%read-file-text path))
+         (raw-code  (%strip-c-comments-and-strings raw))
          (blocks    (%extract-msl-raw-blocks raw))
          (is-msl?   (pair? blocks))
          (body      (if is-msl? (apply string-append blocks) raw))
+         (cst-sum   (%try-parse-shader-cst body))
+         (code-body (if cst-sum "" (%strip-c-comments-and-strings body)))
          (marker    (if is-msl? "kernel void " "__global__ void "))
-         (kcount    (%count-kernel-entries body marker))
-         (forb      (%scan-forbidden-patterns body))
-         (fast-opt? (if (%string-find-sub raw "fastMathEnabled = YES" 0) #t #f)))
+         (kcount    (if cst-sum
+                      (length (cdr (assq 'kernel-names cst-sum)))
+                      (%count-kernel-entries code-body marker)))
+         (forb      (if cst-sum
+                      (cdr (assq 'forbidden-calls cst-sum))
+                      (%scan-forbidden-patterns code-body)))
+         (sram-b    (if cst-sum (cdr (assq 'shared-sram-bytes cst-sum)) 0))
+         (fast-opt? (if (%string-find-sub raw-code "fastMathEnabled = YES" 0) #t #f)))
     `((path . ,path)
-      (backend . ,(if is-msl? 'apple-metal 'cuda))
+      (backend . ,(if cst-sum
+                    (let ((b (cdr (assq 'backend cst-sum))))
+                      (if (eq? b 'c11) (if is-msl? 'apple-metal 'cuda) b))
+                    (if is-msl? 'apple-metal 'cuda)))
+      (parsed-via-cst? . ,(if cst-sum #t #f))
       (msl-raw-blocks . ,(length blocks))
       (kernel-entries . ,kcount)
+      (shared-sram-bytes . ,sram-b)
       (fastmath-library-flag? . ,fast-opt?)
       (forbidden-fastmath . ,forb)
       (audit-0ulp-clean? . ,(and (null? forb) (not fast-opt?))))))

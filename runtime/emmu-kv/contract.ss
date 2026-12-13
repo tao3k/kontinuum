@@ -238,7 +238,8 @@
          '("kernel/tile-pipeline/graph-ast"
            "kernel/tile-pipeline/vpt-shaders"
            "kernel/tile-pipeline/profiles"
-           "runtime/decode/platforms"))
+           "runtime/decode/platforms"
+           "profiles/platforms/specs"))
        ;; 5. Three Mechanical Anti-C-Escape Hard Boundaries:
        (let ((forb-imps (.@ self forbidden-cpu-cast-imports)))
          (for-each

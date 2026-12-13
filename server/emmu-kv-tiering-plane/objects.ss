@@ -23,5 +23,8 @@
     strata-residency
     fabric-session
     mesh-serving-sync-governor
-    dram-residency))
-(def library-roots '("emmu-kv-server-plane" "kv-tiering" "kv-disk-store" "memory-governor"))
+    dram-residency
+    kv-slice-worker
+    kv-tiering
+    kv-disk-store))
+(def library-roots '("emmu-kv-server-plane"))

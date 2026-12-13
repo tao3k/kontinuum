@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 
 (export unified-actor-executor-and-continuation-test)

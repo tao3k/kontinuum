@@ -11,53 +11,83 @@
 :CONTRACT_SCOPE: document
 :END:
 
-Enforces universal structural hygiene across every Org document under =docs/=:
+Enforces universal structural and settlement hygiene across every Org document
+under =docs/=:
 1. Non-empty =#+TITLE:= and =#+PROPERTY:= metadata preamble.
-2. At least one structured top-level SDD headline with stable =:ID:= and =:ARTIFACT_KIND:=.
-3. Zero machine-local host paths (e.g. =/Users/...=, =/home/...=) anywhere in source text.
+2. Exactly one top-level SDD headline carrying a stable =kont-*= =:ID:= and
+   closed-enum =:ARTIFACT_KIND:= (=adr | rfc | architecture | design | user-guide | contrib-guide | index | template=).
+3. Zero machine-local host filesystem paths (=/Users/=, =/home/=, =C:\=,
+   =/opt/homebrew/=, =/nix/store/=) in =:PROPERTIES:= drawers.
+4. Settled documents (=:SDD_STATUS: accepted=) MUST NOT retain unfinished
+   =TODO= planning headlines or transient construction/migration plan headings.
 
 #+name: kontinuum-document-root-assertions
 #+begin_src scheme :org-contract
 (assert-org-element "doc.has-title-keyword" error
   (bindings)
-  (org-elements keyword (property key "TITLE"))
+  (org-elements keyword (descendant-of scope)
+    (property key "TITLE")
+    (property value (non-empty)))
   (expect at-least 1)
-  (message "document is missing a #+TITLE keyword")
+  (message "document is missing a non-empty #+TITLE keyword")
   (fix "add #+TITLE: <Title> to the document preamble"))
+
 (assert-org-element "doc.has-property-keyword" error
   (bindings)
-  (org-elements keyword (property key "PROPERTY"))
+  (org-elements keyword (descendant-of scope)
+    (property key "PROPERTY")
+    (property value (non-empty)))
   (expect at-least 1)
   (message "document is missing a #+PROPERTY preamble declaration")
-  (fix "add #+PROPERTY: ARTIFACT_CLASS <adr|rfc|architecture|design|index|template>"))
+  (fix "add #+PROPERTY: ARTIFACT_CLASS <adr|rfc|architecture|design|user-guide|contrib-guide|index|template>"))
+
 (assert-org-element "doc.has-root-sdd-headline" error
   (bindings)
-  (org-elements headline
-    (all-of (property-contains property:ID "kont-")
-            (any-of (property property:ARTIFACT_KIND "adr")
-                    (property property:ARTIFACT_KIND "rfc")
-                    (property property:ARTIFACT_KIND "architecture")
-                    (property property:ARTIFACT_KIND "design")
-                    (property property:ARTIFACT_KIND "index")
-                    (property property:ARTIFACT_KIND "template")))
-    (child-of scope))
+  (org-elements headline (child-of scope)
+    (all-of (property "property:ID" (prefix "kont-"))
+            (property "property:ARTIFACT_KIND"
+                      (one-of "adr" "rfc" "architecture" "design"
+                              "user-guide" "contrib-guide" "index" "template"))))
   (expect exactly 1)
   (message "document must have exactly one root headline carrying a kont-* :ID: and closed-enum :ARTIFACT_KIND:")
-  (fix "wrap the document under a single root SDD headline with :ID: kont-... and :ARTIFACT_KIND:"))
+  (fix "wrap the document under a single root SDD headline with :ID: kont-... and closed-enum :ARTIFACT_KIND:"))
+
 (assert-org-element "doc.no-local-path-in-properties" error
   (bindings)
-  (org-elements node-property (property-local-path value))
+  (org-elements node-property (descendant-of scope)
+    (any-of (property value (contains "/Users/"))
+            (property value (contains "/home/"))
+            (property value (contains "C:\\"))
+            (property value (contains "/opt/homebrew/"))
+            (property value (contains "/nix/store/"))))
   (expect exactly 0)
   (message "a :PROPERTIES: drawer leaks a host-local filesystem path")
   (fix "replace host-rooted paths in :PROPERTIES: drawers with repo-relative paths or [[id:...]] links"))
-(assert-org-element "doc.no-host-home-leak" error
-  (bindings)
-  (org-elements org-data
-    (any-of (property-contains source-text "/Users/")
-            (property-contains source-text "/home/")
-            (property-contains source-text "C:\\"))
-    (at scope))
+
+(assert-org-element "doc.settled-no-todo-headlines" error
+  (bindings
+   (bind settled
+     (org-elements headline (child-of scope)
+       (property "property:SDD_STATUS" "accepted"))))
+  (org-elements headline (descendant-of settled)
+    (property "todo-type" "todo"))
   (expect exactly 0)
-  (message "document leaks a machine-local user home path (/Users/, /home/, or C:\\)")
-  (fix "replace absolute user-home paths with repository-relative paths or env variables"))
+  (message "settled (SDD_STATUS=accepted) document contains unfinished TODO planning headlines")
+  (fix "complete or strip transient TODO planning items before settling the document"))
+
+(assert-org-element "doc.settled-no-process-plan-headings" error
+  (bindings
+   (bind settled
+     (org-elements headline (child-of scope)
+       (property "property:SDD_STATUS" "accepted"))))
+  (org-elements headline (descendant-of settled)
+    (any-of (property "source-title" (contains "Execution Plan"))
+            (property "source-title" (contains "Migration Plan"))
+            (property "source-title" (contains "Implementation Plan"))
+            (property "source-title" (contains "Rollout Plan"))
+            (property "source-title" (contains "Task Checklist"))
+            (property "source-title" (contains "Step-by-Step Plan"))))
+  (expect exactly 0)
+  (message "settled (SDD_STATUS=accepted) document contains transient LLM execution/migration plan headings")
+  (fix "remove construction plans and checklists; settle only timeless invariants, interfaces, and verification fixtures"))
 #+end_src

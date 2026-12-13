@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export hw-calibrated?

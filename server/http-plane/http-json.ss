@@ -12,6 +12,7 @@
         :std/log
         :std/encoding/json
         :std/net/http/server
+        (only-in :tao3k/kontinuum/std/ops/clock now-s now-ms now-epoch-s)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
         (only-in :tao3k/kontinuum/std/codec/objects
                  still-wire-ring-try-borrow-slot!
@@ -57,18 +58,6 @@
         resolve-chat-dialect
         format-chat-prompt
         (import: :tao3k/kontinuum/server/http-plane/route-contract))
-
-(def (now-s)
-  => :flonum
-  (:- (##current-time-point) :flonum))
-
-(def (now-ms)
-  => :integer
-  (:- (inexact->exact (floor (* (now-s) 1000.0))) :integer))
-
-(def (now-epoch-s)
-  => :integer
-  (:- (inexact->exact (floor (now-s))) :integer))
 
 (def (encode-to-vector (tok : :t) (text : :string))
   => :vector

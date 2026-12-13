@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 

@@ -128,6 +128,7 @@
          (s-proto (%dcc-domain-proto rt 'serving proto-overrides))
          (h-proto (%dcc-domain-proto rt 'headroom proto-overrides))
          (c-proto (%dcc-domain-proto rt 'concurrency proto-overrides))
+         (t-proto (%dcc-domain-proto rt 'tile-catalog proto-overrides))
          (act-ids (if (and (object? m-proto) (.slot? m-proto 'active-profile-ids))
                     (.@ m-proto active-profile-ids)
                     '()))
@@ -224,6 +225,30 @@
                                    " models) requires concurrency.kv-slice-slabs >= "
                                    (number->string req) " (got " (number->string kv) ")"))
                   "Increase concurrency.kv-slice-slabs to at least 32 * active model count or reduce active-profile-ids.")
+                rows))))
+
+    ;; Obligation E: tile-catalog seal invariants & on-disk crystallized bundle preflight when configured
+    (when (object? t-proto)
+      (let* ((bdir   (if (.slot? t-proto 'catalog-bundle-dir) (.@ t-proto catalog-bundle-dir) ""))
+             (seal?  (and (.slot? t-proto 'require-bundle-digest-seal) (.@ t-proto require-bundle-digest-seal)))
+             (pin?   (and (.slot? t-proto 'turn-pin-catalog-snapshot) (.@ t-proto turn-pin-catalog-snapshot)))
+             (noev?  (and (.slot? t-proto 'zero-hot-path-eval) (.@ t-proto zero-hot-path-eval)))
+             (has-b? (and (string? bdir) (fx> (string-length bdir) 0)))
+             (b-ok?  (or (not has-b?)
+                         (and (file-exists? (path-expand "catalog-manifest.json" bdir))
+                              (file-exists? (path-expand "hardware-calibration.json" bdir)))))
+             (ok?    (and (eq? seal? #t) (eq? pin? #t) (eq? noev? #t) b-ok?)))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "tile-catalog-seal-and-bundle-preflight"
+                  ok?
+                  '("tile-catalog.catalog-bundle-dir" "tile-catalog.require-bundle-digest-seal")
+                  (if ok?
+                    (if has-b?
+                      (string-append "crystallized tile-catalog bundle preflight verified at " bdir)
+                      "default platform tile-catalog active with FNV-1a seal & turn-pin guards")
+                    (string-append "tile-catalog bundle directory missing sealed manifest/calibration: " bdir))
+                  "Point tile-catalog.catalog-bundle-dir to an FNV-1a-sealed bundle directory (or leave empty for built-in platform catalog).")
                 rows))))
 
     (let* ((ordered (reverse rows))

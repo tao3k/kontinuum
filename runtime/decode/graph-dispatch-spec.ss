@@ -19,7 +19,7 @@
                  head-role-split-plan-retrieval-head-mask
                  head-role-split-plan-sink-blocks
                  head-role-split-plan-local-blocks)
-        "platform-profile.ss"
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "epistemic-wave-governor.ss"
         "unified-wave-compiler.ss")
 

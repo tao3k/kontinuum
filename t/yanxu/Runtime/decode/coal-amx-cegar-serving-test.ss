@@ -31,7 +31,7 @@
         :tao3k/kontinuum/models/qwen/module
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver)

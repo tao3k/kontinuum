@@ -36,6 +36,9 @@
           GrammarCatalogContract: impl.GrammarCatalogContract
           GrammarCatalogProfile.: impl.GrammarCatalogProfile.
           GrammarCatalogConfigDomain.: impl.GrammarCatalogConfigDomain.
+          TileCatalogContract: impl.TileCatalogContract
+          TileCatalogProfile.: impl.TileCatalogProfile.
+          TileCatalogConfigDomain.: impl.TileCatalogConfigDomain.
           DefaultConfigInterface.: impl.DefaultConfigInterface.
           config-interface-domain-ids: impl.config-interface-domain-ids
           resolve-config-domain-entry: impl.resolve-config-domain-entry

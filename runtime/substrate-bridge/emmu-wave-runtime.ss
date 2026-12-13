@@ -15,7 +15,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine

@@ -39,6 +39,8 @@
         "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
         "http-five-tier-router"
+        "tile-crucible-openapi"
+        "tile-crucible-serving"
         "metrics-routes"
         "agent-context-shield"
         "emmu-resumable-silicon-serving"

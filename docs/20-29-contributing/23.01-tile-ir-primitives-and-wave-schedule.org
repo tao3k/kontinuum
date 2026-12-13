@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-23-01-tile-ir-primitives
+:CUSTOM_ID: jd-23-01
+:JD_AREA: 20-29
+:JD_ID: 23.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:ABSTRACTION_LEVEL: tile-ir-primitive
+:POO_CONTRACT: kernel/tile-crucible/interface.ss::TileCrucible
+:SETTLEMENT_FIXTURE: t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.03-emmu-apple-amx-moe-and-fused-routers.org::#jd-41-03-10][41.03.10 Apple AMX MoE & Fused Routers]]
+- POO_PROTOTYPE :: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss][tile-crucible-test.ss]]
+:END:
+
+Johnny.Decimal =23.01= (=tile-ir-primitive=) governs authoring brand-new tensor/quantization
+kernel primitives, fused epilogues, and hardware tile schedules in Kontinuum's
+single-source pure-Scheme =Tile-IR= DSL, lowered deterministically to Metal
+Shading Language, CUDA, and portable SIMD targets.
+
+** 23.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-23-01-10
+:END:
+
+#+begin_invariant
+Category 23 (tile-ir-primitive) kernels MUST satisfy Linear Destination-Passing Style (0 hidden heap allocations), WaveScheduleSolver register/32 KiB SRAM bounds, and 0-ULP TileCrucible parity.
+#+end_invariant
+
+- *Hygienic =defrules= Tile-IR Only*: Author new kernel ASTs in =kernel/tile-pipeline/=
+  against [[file:../../kernel/tile-pipeline/tile-algebra.ss::+apple-max-tg-sram-bytes+][tile-algebra.ss]];
+  hand-written `.metal` or `.cu` source files are forbidden.
+- *Linear Destination-Passing Style (DPS) & Symmetric Epilogue Bijection*: Every
+  fused tile primitive MUST write outputs through explicit linear destination
+  ports with zero hidden scratch allocation, proven in
+  [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]].
+- *Four-Gate =TileCrucible= Qualification*: Every primitive MUST clear SRAM/register
+  bounds (=+apple-max-tg-sram-bytes+= = 32,768 B), 0-ULP / bounded-ULP reference
+  equivalence, formal CAS digesting, and wave-timing calibration in
+  [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]].
+
+** 23.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-23-01-20
+:END:
+
+#+name: jd-23-01-src-1
+#+begin_src scheme
+(import (only-in :clan/poo/object .o)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
+                 +apple-max-tg-sram-bytes+)
+        (only-in :tao3k/kontinuum/kernel/tile-crucible/interface
+                 TileCrucible))
+
+(def (make-rmsnorm-sw8-tile-spec tile-m tile-k tg-sram-bytes)
+  (when (> tg-sram-bytes +apple-max-tg-sram-bytes+)
+    (error "Tile exceeds 32 KiB Apple Silicon threadgroup SRAM ceiling" tg-sram-bytes))
+  (.o bind-these: #f
+      op-family: 'fused-rmsnorm-sw8-gemv
+      tile-m: tile-m
+      tile-k: tile-k
+      sram-bytes: tg-sram-bytes
+      dps-linear?: #t))
+#+end_src
+
+** 23.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-23-01-30
+:END:
+
+New L3 primitives settle only when all 4 =TileCrucible= gates and property-based
+linear-DPS tests pass in
+[[file:../../t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss][tile-crucible-test.ss]]
+and [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]].
+

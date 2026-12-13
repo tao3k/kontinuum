@@ -33,6 +33,8 @@
         memory-governor-policy: [Object optional: #t]
         checkpoint-protocol: [Object optional: #t]
         serving-session-records: [Object optional: #t]
-        scheduler-credit: [Object optional: #t])
+        scheduler-credit: [Object optional: #t]
+        memory-governor: [Object optional: #t]
+        residency-wave-guard: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

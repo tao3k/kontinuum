@@ -118,4 +118,7 @@
               kv-scope
               graph-kv-session
               lineage-session
-              prompt-prefix-cache))
+              prompt-prefix-cache
+              kv-slice-worker
+              kv-tiering
+              kv-disk-store))

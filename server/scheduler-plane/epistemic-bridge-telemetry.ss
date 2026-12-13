@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard

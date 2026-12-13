@@ -9,7 +9,7 @@
 (import :std/interface
         (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Record Exactly)
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa)
+        :tao3k/kontinuum/std/algorithms/byte-dfa)
 
 (export
   (interface-out SpanOracleIface)

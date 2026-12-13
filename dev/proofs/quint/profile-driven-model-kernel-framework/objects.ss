@@ -33,7 +33,7 @@
                    "models/spec/objects.ss"
                    "models/hybrid-ssm/objects.ss"
                    "kernel/tile-pipeline/tile-algebra.ss"
-                   "kernel/tile-pipeline/tile-prototypes.ss"
+                   "profiles/platforms/tile-prototypes.ss"
                    "kernel/tile-pipeline/objects.ss"
                    "compiler/graph-ir/plan-bytecode.ss"
                    "csrc/include/kont_plan_bytecode.h"

@@ -1,0 +1,444 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Pareto-Optimal Tile Operator Self-Crystallization Engine
+;;; (`kernel/tile-crucible/crystallize.ss`).
+;;;
+;;; Turns verified Pareto-winning operator candidates from a `def-tile-crucible`
+;;; sweep into:
+;;;   1. Canonical native POO prototype definitions (`(.def ...)` / `(.mix ...)`
+;;;      with automatic `(.cc ...)` slot overrides when specialized)
+;;;   2. Round-trip `dsl/tile-op-spec-v1` JSON descriptors preserving the exact
+;;;      FNV-1a `content-key`, `pso-name`, `sram-bytes`, and `live-mmas`
+;;;   3. Complete REUSE-compliant Gerbil `.ss` catalog modules carrying both the
+;;;      crystallized Pareto prototypes and fitted `tile-solver-calibration`
+;;;
+;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO `eval`.
+
+(import :std/encoding/json
+        :std/sync/spinlock
+        (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
+        (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        "./crucible.ss")
+
+(export
+  CrystallizedWinnerEntryContract
+  CrystallizedModuleArtifactContract
+  resolve-op-mixin-symbols
+  tile-op->dsl-spec-hash
+  tile-op->dsl-spec-json
+  tile-op->poo-def-sexpr-string
+  crystallize-pareto-winner
+  crystallize-crucible-pareto-module
+  write-crystallized-pareto-module!)
+
+;; ---------------------------------------------------------------------------
+;; 1. Composable `Record` Contracts (ZERO `Any`)
+;; ---------------------------------------------------------------------------
+
+(define-type CrystallizedWinnerEntryContract
+  (.cc (Record proto-name:      [Symbol]
+               pso-name:        [String]
+               content-key:     [String]
+               batch-m:         [PositiveInt]
+               dim-n:           [PositiveInt]
+               dim-k:           [PositiveInt]
+               measured-us:     [PositiveReal]
+               dram-roof-pct:   [PositiveReal]
+               precision-proto: [Symbol]
+               prologue-proto:  [Symbol]
+               quantizer-proto: [Symbol]
+               schedule-proto:  [Symbol]
+               epilogue-proto:  [Symbol]
+               skeleton-proto:  [Symbol]
+               sexpr-source:    [String]
+               dsl-spec-json:   [String])
+       identity: 'kontinuum.kernel.tile-crucible.crystallized-winner-entry))
+
+(define-type CrystallizedModuleArtifactContract
+  (.cc (Record module-id:         [Symbol]
+               crucible-id:       [Symbol]
+               dag-digest:        [String]
+               winner-count:      [NonNegativeInt]
+               unique-op-count:   [NonNegativeInt]
+               entries:           [(List CrystallizedWinnerEntryContract)]
+               calibration-sexpr: [String]
+               module-source:     [String])
+       identity: 'kontinuum.kernel.tile-crucible.crystallized-module-artifact))
+
+(def +crystallize-nonce-lock+ (SpinLock))
+(def +crystallize-nonce+ 0)
+
+(def (%next-crystallize-nonce!) => :fixnum
+  (:- (with-spin-lock +crystallize-nonce-lock+
+        (lambda ()
+          (set! +crystallize-nonce+ (fx+ +crystallize-nonce+ 1))
+          +crystallize-nonce+))
+      :fixnum))
+
+;; ---------------------------------------------------------------------------
+;; 2. Canonical POO Mixin Symbol & `dsl/tile-op-spec-v1` Round-Trip Projection
+;; ---------------------------------------------------------------------------
+
+(def (%precision-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((fp32-zero-ulp) 'Fp32ZeroUlp.)
+    (else            'Fp16HighThroughput.)))
+
+(def (%prologue-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((rmsnorm-q8)          'RmsNormQ8Prologue.)
+    ((rope-rotate)         'RopeRotatePrologue.)
+    ((sparse-index-gather) 'SparseIndexGatherPrologue.)
+    (else                  'IdentityPrologue.)))
+
+(def (%quant-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((fp16)    'QuantFp16.)
+    ((q8_0)    'QuantQ8_0.)
+    ((q4_k)    'QuantQ4_K.)
+    ((q5_k)    'QuantQ5_K.)
+    ((q6_k)    'QuantQ6_K.)
+    ((iq4_xs)  'QuantIQ4_XS.)
+    ((q2_lm64) 'QuantQ2Lm64.)
+    (else      'QuantQ4_0.)))
+
+(def (%profile-sym->canonical op) => :symbol
+  (let ((pid (if (.has? op profile-id) (.@ op profile-id) 'narrow-verify-8-pad4)))
+    (if (and (symbol? pid) (resolve-schedule-profile-proto pid))
+      (:- pid :symbol)
+      'narrow-verify-8-pad4)))
+
+(def (%schedule-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((narrow-verify-16-pad4) 'NarrowVerify16Pad4Schedule.)
+    ((narrow-verify-32-pad4) 'NarrowVerify32Pad4Schedule.)
+    ((mega-prefill-64)       'MegaPrefill64Schedule.)
+    ((hoisted-gemv-1)        'HoistedGemv1Schedule.)
+    ((hoisted-gemv-2)        'HoistedGemv2Schedule.)
+    ((hoisted-gemv-4)        'HoistedGemv4Schedule.)
+    ((narrow-verify-16-pad8) 'NarrowVerify16Pad8Schedule.)
+    ((narrow-verify-8-w4)    'NarrowVerify8W4Schedule.)
+    ((narrow-verify-16-pad0) 'NarrowVerify16Pad0Schedule.)
+    (else                    'NarrowVerify8Pad4Schedule.)))
+
+(def (%epilogue-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((swiglu)               'SwiGluEpilogue.)
+    ((warp-argmax)          'WarpArgmaxEpilogue.)
+    ((softcap-argmax)       'SoftcapArgmaxEpilogue.)
+    ((closed-set-shortlist) 'ClosedSetShortlistEpilogue.)
+    (else                   'LinearStoreEpilogue.)))
+
+(def (%family-sym->proto-sym (s : :symbol)) => :symbol
+  (case s
+    ((paired-k-mega)             'PairedKMegaMatrixOp.)
+    ((zero-shift-hoisted)        'ZeroShiftHoistedGemvOp.)
+    ((recurrent-gdn)             'RecurrentGdnTileOp.)
+    ((epistemic-super-attention) 'AttentionSuperTileOp.)
+    (else                        'PairedKVerifyMatrixOp.)))
+
+(def (%family-sym->base-proto (s : :symbol))
+  (case s
+    ((paired-k-mega)             PairedKMegaMatrixOp.)
+    ((zero-shift-hoisted)        ZeroShiftHoistedGemvOp.)
+    ((recurrent-gdn)             RecurrentGdnTileOp.)
+    ((epistemic-super-attention) AttentionSuperTileOp.)
+    (else                        PairedKVerifyMatrixOp.)))
+
+(def (resolve-op-mixin-symbols op) => :list
+  (let ((prof-id (%profile-sym->canonical op)))
+    `((precision . ,(%precision-sym->proto-sym (.@ op accum-prec)))
+      (prologue  . ,(%prologue-sym->proto-sym  (.@ op prologue-id)))
+      (quantizer . ,(%quant-sym->proto-sym     (.@ op dtype-sym)))
+      (schedule  . ,(%schedule-sym->proto-sym  prof-id))
+      (epilogue  . ,(%epilogue-sym->proto-sym  (.@ op epilogue-id)))
+      (skeleton  . ,(%family-sym->proto-sym    (.@ op op-family))))))
+
+(def (%reconstruct-base-mix op)
+  (let* ((prof-id  (%profile-sym->canonical op))
+         (pc-proto (or (resolve-precision-mixin (.@ op accum-prec)) Fp16HighThroughput.))
+         (pr-proto (or (resolve-prologue-proto (.@ op prologue-id)) IdentityPrologue.))
+         (q-proto  (or (resolve-quantizer-proto (.@ op dtype-sym)) QuantQ4_0.))
+         (sc-proto (or (resolve-schedule-profile-proto prof-id) NarrowVerify8Pad4Schedule.))
+         (ep-proto (or (resolve-epilogue-proto (.@ op epilogue-id)) LinearStoreEpilogue.))
+         (sk-proto (%family-sym->base-proto (.@ op op-family))))
+    (.mix pc-proto pr-proto q-proto sc-proto ep-proto sk-proto)))
+
+(def (%compute-op-overrides op base-op)
+  (let ((ovs '()))
+    (when (not (fx= (.@ op bm) (.@ base-op bm)))
+      (set! ovs (cons (list "bm" 'bm: (.@ op bm)) ovs)))
+    (when (not (fx= (.@ op bn) (.@ base-op bn)))
+      (set! ovs (cons (list "bn" 'bn: (.@ op bn)) ovs)))
+    (when (not (fx= (.@ op bk) (.@ base-op bk)))
+      (set! ovs (cons (list "bk" 'bk: (.@ op bk)) ovs)))
+    (when (not (fx= (.@ op bank-pad) (.@ base-op bank-pad)))
+      (set! ovs (cons (list "bank_pad" 'bank-pad: (.@ op bank-pad)) ovs)))
+    (when (not (fx= (.@ op warps) (.@ base-op warps)))
+      (set! ovs (cons (list "warps" 'warps: (.@ op warps)) ovs)))
+    (when (not (fx= (.@ op min-batch) (.@ base-op min-batch)))
+      (set! ovs (cons (list "min_batch" 'min-batch: (.@ op min-batch)) ovs)))
+    (when (not (fx= (.@ op max-batch) (.@ base-op max-batch)))
+      (set! ovs (cons (list "max_batch" 'max-batch: (.@ op max-batch)) ovs)))
+    (when (and (.has? op custom-tag) (.@ op custom-tag)
+               (not (equal? (.@ op custom-tag) (.@ base-op custom-tag))))
+      (set! ovs (cons (list "custom_tag" 'custom-tag: (.@ op custom-tag)) ovs)))
+    (reverse ovs)))
+
+(def (%transform-step->json-hash step)
+  (let ((op-sym (if (pair? step) (car step) step)))
+    (case op-sym
+      ((relu relu2 silu tanh)
+       (hash ("op" (symbol->string op-sym))))
+      ((scale)
+       (hash ("op" "scale") ("alpha" (exact->inexact (cadr step)))))
+      ((bias)
+       (hash ("op" "bias") ("value" (exact->inexact (cadr step)))))
+      ((softcap)
+       (hash ("op" "softcap") ("cap" (exact->inexact (cadr step)))))
+      ((clamp)
+       (hash ("op" "clamp")
+             ("lo" (exact->inexact (cadr step)))
+             ("hi" (exact->inexact (caddr step)))))
+      (else
+       (hash ("op" (symbol->string op-sym)))))))
+
+(def (tile-op->dsl-spec-hash op)
+  (let* ((prof-id (%profile-sym->canonical op))
+         (base-op (%reconstruct-base-mix op))
+         (ovs     (%compute-op-overrides op base-op))
+         (xfs     (.@ op transforms))
+         (h       (hash ("schema"     +tile-op-spec-schema-id+)
+                        ("base_op"    (symbol->string (.@ op op-family)))
+                        ("prologue"   (symbol->string (.@ op prologue-id)))
+                        ("quant"      (symbol->string (.@ op dtype-sym)))
+                        ("epilogue"   (symbol->string (.@ op epilogue-id)))
+                        ("profile"    (symbol->string prof-id))
+                        ("accum_prec" (symbol->string (.@ op accum-prec))))))
+    (when (pair? xfs)
+      (hash-put! h "fused_transforms" (map %transform-step->json-hash xfs)))
+    (when (pair? ovs)
+      (let ((oh (make-hash-table)))
+        (for-each (lambda (entry) (hash-put! oh (car entry) (caddr entry))) ovs)
+        (hash-put! h "overrides" oh)))
+    h))
+
+(def (tile-op->dsl-spec-json op) => :string
+  (:- (json->string (tile-op->dsl-spec-hash op)) :string))
+
+;; ---------------------------------------------------------------------------
+;; 3. Native POO Source Emitter & Deterministic Prototype Identifier Synthesis
+;; ---------------------------------------------------------------------------
+
+(def (%pascal-segment (raw : :string)) => :string
+  (let ((n (string-length raw)))
+    (let lp ((i 0) (cap? #t) (acc '()))
+      (if (fx>= i n)
+        (list->string (reverse acc))
+        (let ((c (string-ref raw i)))
+          (cond
+            ((or (char=? c #\-) (char=? c #\_) (char=? c #\.))
+             (lp (fx+ i 1) #t acc))
+            ((and (char>=? c #\a) (char<=? c #\z))
+             (lp (fx+ i 1) #f
+                 (cons (if cap? (char-upcase c) c) acc)))
+            ((or (and (char>=? c #\A) (char<=? c #\Z))
+                 (and (char>=? c #\0) (char<=? c #\9)))
+             (lp (fx+ i 1) #f (cons c acc)))
+            (else
+             (lp (fx+ i 1) cap? acc))))))))
+
+(def (%default-winner-proto-name op) => :symbol
+  (let* ((pro  (%pascal-segment (symbol->string (.@ op prologue-id))))
+         (ep   (%pascal-segment (symbol->string (.@ op epilogue-id))))
+         (qt   (%pascal-segment (symbol->string (.@ op dtype-sym))))
+         (bm-s (number->string (.@ op bm)))
+         (ck   (.@ op content-key))
+         (sfx  (substring ck 0 (min 6 (string-length ck)))))
+    (string->symbol
+      (string-append "Crystallized" pro ep qt "M" bm-s "_" sfx "Op."))))
+
+(def (tile-op->poo-def-sexpr-string op (proto-name : :symbol)) => :string
+  (let* ((syms    (resolve-op-mixin-symbols op))
+         (base-op (%reconstruct-base-mix op))
+         (ovs     (%compute-op-overrides op base-op))
+         (xfs     (.@ op transforms))
+         (mix-str (string-append
+                    "(.mix "
+                    (symbol->string (cdr (assq 'precision syms))) " "
+                    (symbol->string (cdr (assq 'prologue syms))) "\n"
+                    "        "
+                    (symbol->string (cdr (assq 'quantizer syms))) " "
+                    (symbol->string (cdr (assq 'schedule syms))) "\n"
+                    "        "
+                    (symbol->string (cdr (assq 'epilogue syms))) " "
+                    (symbol->string (cdr (assq 'skeleton syms))) ")")))
+    (if (and (null? xfs) (null? ovs))
+      (string-append "(def " (symbol->string proto-name) "\n  " mix-str ")")
+      (call-with-output-string
+        (lambda (p)
+          (display "(def " p)
+          (display (symbol->string proto-name) p)
+          (display "\n  (.cc " p)
+          (display mix-str p)
+          (when (pair? xfs)
+            (display "\n    transforms: '" p)
+            (write xfs p))
+          (for-each
+            (lambda (entry)
+              (display "\n    " p)
+              (display (symbol->string (cadr entry)) p)
+              (display " " p)
+              (write (caddr entry) p))
+            ovs)
+          (display "))" p))))))
+
+;; ---------------------------------------------------------------------------
+;; 4. Single-Winner & Full-Module Pareto Crystallization API
+;; ---------------------------------------------------------------------------
+
+(def (crystallize-pareto-winner winner op proto-name: (pname-opt #f))
+  (let* ((pname (or pname-opt (%default-winner-proto-name op)))
+         (syms  (resolve-op-mixin-symbols op))
+         (sexpr (tile-op->poo-def-sexpr-string op pname))
+         (jstr  (tile-op->dsl-spec-json op)))
+    (.o proto-name:      pname
+        pso-name:        (.@ op pso-name)
+        content-key:     (.@ op content-key)
+        batch-m:         (.@ winner batch-m)
+        dim-n:           (.@ winner dim-n)
+        dim-k:           (.@ winner dim-k)
+        measured-us:     (.@ winner measured-us)
+        dram-roof-pct:   (.@ winner dram-roof-pct)
+        precision-proto: (cdr (assq 'precision syms))
+        prologue-proto:  (cdr (assq 'prologue syms))
+        quantizer-proto: (cdr (assq 'quantizer syms))
+        schedule-proto:  (cdr (assq 'schedule syms))
+        epilogue-proto:  (cdr (assq 'epilogue syms))
+        skeleton-proto:  (cdr (assq 'skeleton syms))
+        sexpr-source:    sexpr
+        dsl-spec-json:   jstr)))
+
+(def (%format-calibration-sexpr (cal-sym : :symbol) (cal : tile-solver-calibration)) => :string
+  (call-with-output-string
+    (lambda (p)
+      (display "(def " p)
+      (display (symbol->string cal-sym) p)
+      (display "\n  (make-tile-solver-calibration " p)
+      (write (tile-solver-calibration-coalesced-narrow-factor cal) p)
+      (display " " p)
+      (write (tile-solver-calibration-zero-shift-factor cal) p)
+      (display " " p)
+      (write (tile-solver-calibration-fp32-epilogue-factor cal) p)
+      (display "))" p))))
+
+(def (crystallize-crucible-pareto-module
+       spec
+       report
+       module-id:        (mod-id-opt #f)
+       base-calibration: (base-cal +default-tile-solver-calibration+))
+  (unless (and (element? TileCrucibleReportContract report)
+               (.@ report admitted?))
+    (error "crystallize-crucible-pareto-module: crucible report is not admitted"
+           (.@ report crucible-id) (.@ report reason)))
+  (let* ((cid       (.@ report crucible-id))
+         (mod-id    (or mod-id-opt
+                        (string->symbol
+                          (string-append "crystallized-"
+                                         (symbol->string cid)))))
+         (cands     (if (list? spec) spec (.call spec .candidates)))
+         (by-ck     (make-hash-table))
+         (_fill     (for-each (lambda (op) (hash-put! by-ck (.@ op content-key) op)) cands))
+         (winners   (.@ report pareto-winners))
+         (seen-ck   (make-hash-table))
+         (uniq-defs '())
+         (uniq-syms '())
+         (entries   '()))
+    (for-each
+      (lambda (w)
+        (let* ((ck (:- (.@ w winner-content-key) :string))
+               (op (hash-get by-ck ck)))
+          (unless op
+            (error "crystallize-crucible-pareto-module: winner content-key missing from candidates"
+                   ck))
+          (let* ((existing-sym (hash-get seen-ck ck))
+                 (pname        (or existing-sym (%default-winner-proto-name op)))
+                 (ent          (crystallize-pareto-winner w op proto-name: pname)))
+            (unless existing-sym
+              (hash-put! seen-ck ck pname)
+              (set! uniq-syms (cons pname uniq-syms))
+              (set! uniq-defs (cons (.@ ent sexpr-source) uniq-defs)))
+            (set! entries (cons ent entries)))))
+      winners)
+    (let* ((entries*  (reverse entries))
+           (syms*     (reverse uniq-syms))
+           (defs*     (reverse uniq-defs))
+           (cal       (calibrate-solver-from-crucible-report report base-cal))
+           (cat-sym   (string->symbol (string-append "+" (symbol->string mod-id) "-pareto-catalog+")))
+           (cal-sym   (string->symbol (string-append "+" (symbol->string mod-id) "-solver-calibration+")))
+           (cal-sexpr (%format-calibration-sexpr cal-sym cal))
+           (dag-dig   (.@ (.@ report formal-gate) dag-digest))
+           (src
+             (call-with-output-string
+               (lambda (p)
+                 (display ";;; -*- Gerbil -*-\n" p)
+                 (display ";;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors\n" p)
+                 (display ";;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" p)
+                 (display ";;;\n" p)
+                 (display ";;; Auto-Crystallized Pareto-Optimal POO Tile Operator Catalog\n" p)
+                 (display ";;; Source Crucible : " p) (display (symbol->string cid) p) (newline p)
+                 (display ";;; FunFlow Digest  : " p) (display dag-dig p) (newline p)
+                 (newline p)
+                 (display "(import (only-in :clan/poo/object .mix .cc)\n" p)
+                 (display "        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes\n" p)
+                 (display "        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)\n\n" p)
+                 (display "(export\n" p)
+                 (for-each
+                   (lambda (s)
+                     (display "  " p) (display (symbol->string s) p) (newline p))
+                   syms*)
+                 (display "  " p) (display (symbol->string cat-sym) p) (newline p)
+                 (display "  " p) (display (symbol->string cal-sym) p) (display ")\n\n" p)
+                 (for-each
+                   (lambda (d)
+                     (display d p) (display "\n\n" p))
+                   defs*)
+                 (display "(def " p) (display (symbol->string cat-sym) p) (display "\n  (list" p)
+                 (for-each
+                   (lambda (s)
+                     (display " " p) (display (symbol->string s) p))
+                   syms*)
+                 (display "))\n\n" p)
+                 (display cal-sexpr p)
+                 (newline p)))))
+      (.o module-id:         mod-id
+          crucible-id:       cid
+          dag-digest:        dag-dig
+          winner-count:      (length entries*)
+          unique-op-count:   (length syms*)
+          entries:           entries*
+          calibration-sexpr: cal-sexpr
+          module-source:     src))))
+
+(def (write-crystallized-pareto-module! artifact (target-path : :string)) => :string
+  (unless (element? CrystallizedModuleArtifactContract artifact)
+    (error "write-crystallized-pareto-module!: invalid CrystallizedModuleArtifactContract"))
+  (let ((tmp (string-append target-path ".tmp." (number->string (%next-crystallize-nonce!)))))
+    (with-catch
+      (lambda (exn)
+        (when (file-exists? tmp)
+          (with-catch void (lambda () (delete-file tmp))))
+        (raise exn))
+      (lambda ()
+        (call-with-output-file tmp
+          (lambda (port)
+            (display (.@ artifact module-source) port)
+            (force-output port)))
+        (rename-file tmp target-path)
+        target-path))))

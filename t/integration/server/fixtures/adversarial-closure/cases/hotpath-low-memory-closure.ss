@@ -9,7 +9,7 @@
 ;;; AND hybrid CPU-NEON/bitplane/sub-bit compression across:
 ;;;   - `runtime/residency/cold-kv-subbit-compactor.ss`
 ;;;   - `runtime/residency/hybrid-compute-offload-router.ss`
-;;;   - `server/emmu-kv-tiering-plane/memory-governor.ss`
+;;;   - `runtime/residency/features/memory-governor/governor.ss`
 ;;;   - `server/emmu-kv-tiering-plane/moe-strata-cache.ss`
 ;;;   - `server/scheduler-plane/kbp-bilinear-decoder.ss`
 ;;;   - `server/http-plane/single-machine-residency-bootstrap.ss`
@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)

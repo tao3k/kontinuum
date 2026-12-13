@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-01-six-layer-pure-scheme-and-poo-mop-foundation
+:CUSTOM_ID: jd-31-01
+:JD_AREA: 30-39
+:JD_ID: 31.01
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: system
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+:SYSML_PACKAGE: KontinuumSynapticLiveEvolution
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:LEAN_PROOF: dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+- PEER_SECTION :: [[file:../20-29-contributing/22.01-poo-composite-operators-and-strata.org::#jd-22-01-10][22.01.10 POO Composite Operators]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]]
+:END:
+
+Consolidates 8 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.01.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-10
+:END:
+
+#+begin_invariant
+Kontinuum's control plane, compiler, residency solver, and serving spine MUST remain 100% pure Gerbil Scheme (< 800L per module, native :clan/poo/object & :std/sugar, zero embedded LLM loops, zero v1/v2 shims) separated from blind hardware actuators by a 13-binding FFI wall.
+#+end_invariant
+
+** 31.01.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-20
+:END:
+
+- Primary Implementation Contract: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.]]
+- SysML v2 Structural Package: =KontinuumSynapticLiveEvolution= (plus =KontinuumSynapticLiveEvolution=)
+
+** 31.01.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]]
+- [[file:../../dev/proofs/README.org][README.org]]
+- [[file:../../dev/proofs/ascent/conditional-labels.ss][conditional-labels.ss]]
+- [[file:../../dev/proofs/ascent/policy-panel.ss][policy-panel.ss]]
+- [[file:../../dev/proofs/ascent/scoped-report.ss][scoped-report.ss]]
+- [[file:../../dev/proofs/ascent/wave-cuts.ss][wave-cuts.ss]]
+- [[file:../../dev/proofs/lean/AscentParentRank.lean][AscentParentRank.lean]]
+- [[file:../../dev/proofs/lean/AscentWaveCuts.lean][AscentWaveCuts.lean]]
+- [[file:../../dev/proofs/lean/CapabilitySharing.lean][CapabilitySharing.lean]]
+- [[file:../../dev/proofs/lean/CausalChunk.lean][CausalChunk.lean]]
+- [[file:../../dev/proofs/lean/ConditionalLabels.lean][ConditionalLabels.lean]]
+- [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+- [[file:../../dev/proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]]
+- [[file:../../dev/proofs/lean/FlashRowPacking.lean][FlashRowPacking.lean]]
+- [[file:../../dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]
+- [[file:../../dev/proofs/lean/HomeReadReceipt.lean][HomeReadReceipt.lean]]
+- [[file:../../dev/proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]
+- [[file:../../dev/proofs/lean/LineagePrefixGeometry.lean][LineagePrefixGeometry.lean]]
+- [[file:../../dev/proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]]
+- [[file:../../dev/proofs/lean/PolicyPanel.lean][PolicyPanel.lean]]
+- [[file:../../dev/proofs/lean/PrefillService.lean][PrefillService.lean]]
+- [[file:../../dev/proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]]
+- [[file:../../dev/proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]]
+- [[file:../../dev/proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]]
+- [[file:../../dev/proofs/lean/SynapticCondensationEvolutionSafety.lean][SynapticCondensationEvolutionSafety.lean]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt][causal_chunk.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt][continuous_decode.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt][flash_row_packing.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt][lineage_prefix_geometry.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt][tool_prefill_decode.qnt]]
+- [[file:../../dev/proofs/quint/scheme-dag-lowering/scheme_dag_lowering.qnt][scheme_dag_lowering.qnt]]
+- [[file:../../dev/proofs/quint/synaptic_condensation_evolution_spec.qnt][synaptic_condensation_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/actor_fanout_event_wakeup.qnt][actor_fanout_event_wakeup.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt][ascent_parent_rank.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][branch_slot_reuse.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt][distributed_actor_cluster.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]]

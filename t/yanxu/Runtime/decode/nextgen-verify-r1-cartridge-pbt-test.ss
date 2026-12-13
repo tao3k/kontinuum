@@ -31,7 +31,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner

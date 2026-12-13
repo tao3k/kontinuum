@@ -2,47 +2,74 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: RFC-NNNN: <Capability Proposal Title>
+#+TITLE: 01.00 Capability RFC Template: Constitutional Engine Axioms & Formal Closure
 #+PROPERTY: ARTIFACT_CLASS template
-#+OPTIONS: toc:3
+#+PROPERTY: header-args :eval never-export
 
-* RFC-NNNN: <Capability Proposal Title> :template:rfc:sdd:
+* 01.00 Capability RFC Template: Constitutional Engine Axioms & Formal Closure :template:sdd:
 :PROPERTIES:
 :ID: kont-template-rfc
+:CUSTOM_ID: jd-01-00
+:JD_AREA: 00-09
+:JD_ID: 01.00
 :ARTIFACT_KIND: template
+:PROPERTY_SCHEMA: kontinuum.sdd.template.v1
 :SDD_KIND: capability
 :SDD_STATUS: draft
 :SDD_VIEWPOINT: runtime
-:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:FORMAL_SCOPE: algebraic-lean
+:LEAN_PROOF: dev/proofs/lean/EmmuTheory.lean
 :END:
 
-Copy this template into =docs/rfcs/<slug>.org=, change =:ARTIFACT_KIND: rfc=,
-=:ID: kont-rfc-NNNN=, add =:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1=, and validate
-with =just verify-docs=.
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- ARCH_VIEW_SECTION :: [[file:../30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01-10][31.01.10 Six-Layer Pure-Scheme Foundation]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]
+:END:
 
-** Motivation
+** 01.00.10 Core Thesis & Engine Responsibility Boundary
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-10
+:END:
 
-Describe the systemic capability gap and why incremental patches are insufficient.
+#+begin_invariant
+Every Capability RFC in =docs/00-09-rfcs/01.NN-<slug>.org= (=:ID: kont-rfc-00NN=)
+MUST stay strictly inside the pure-Scheme inference engine boundary, declare
+first-class =:RELATIONS:= edges across SDD, peer =::#jd-...= sections, POO
+prototypes, and four-layer mechanized proofs, and contain zero chronological
+=Wave-N= / =Phase N= construction logs.
+#+end_invariant
 
-** Architecture & Interfaces
+** 01.00.20 Mathematical Axioms & Subsystem Architecture
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-20
+:END:
 
-Specify the cross-layer interfaces, POO contracts, and failure/rollback semantics.
+State timeless mathematical definitions, state-machine laws, and POO/CST boundaries.
 
-** Requirements & Scenarios
+** 01.00.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-30
+:END:
 
-*** Requirement: <Behavior-Facing Capability>
+*** Requirement: Certified Capability Invariant
 :PROPERTIES:
 :ID: kont-template-rfc-req-1
-:REQ_ID: REQ-RFC-NNNN-1
 :END:
 
-The system SHALL provide <observable capability>.
+The engine capability SHALL uphold bit-exact and risk-bounded invariants across all hardware backends.
 
-**** Scenario: <Primary / Fault Scenario>
-- WHEN <system event or fault occurs>
-- THEN <exact fail-closed or recovery behavior>.
+**** Scenario: Adversarial Violation Attempt
+- WHEN an uncertified or out-of-bounds state transition is proposed
+- THEN the admission gate SHALL reject the transition fail-closed before accelerator dispatch.
 
-** Verification & Evidence
+** 01.00.40 Verification & Four-Layer Formal Proofs
+:PROPERTIES:
+:CUSTOM_ID: jd-01-00-40
+:END:
 
-- System model: [[file:../../project.sysml][SysML v2 System Model]]
-- Contract gate: [[file:../contracts/rfc-contract.org][RFC Org-SDD Contract]]
+- SysML v2 Package: [[file:../../project.sysml][project.sysml]]
+- Lean 4 Theorem Suite: [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]

@@ -30,7 +30,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
                  exec-residency-live-ticket-wait-continue?)
-        "platform-profile.ss")
+        :tao3k/kontinuum/profiles/platforms/platform-profile)
 
 (export
   ;; 3-in-1 json-proto policy contract & active profile

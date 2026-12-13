@@ -16,6 +16,7 @@
         :std/sync/completion
         :std/sync/mutex-guard
         "store.ss"
+        "think-risk-semiring.ss"
         "think-deduction.ss")
 
 (export (struct-out ascent-think-stream)
@@ -32,6 +33,8 @@
         ascent-think-set-frontier!
         ascent-think-advance-floors!
         ascent-think-unified-rewind-floor
+        ascent-think-last-culprit-cut-pos
+        ascent-think-bump-lineage-epoch!
         ascent-think-request-rewind!
         ascent-think-sync-effect-ledger!
         ascent-think-guarded-rewind-with-ledger!
@@ -39,6 +42,7 @@
         ascent-think-consume-pending-rewind!
         temporal-causality-retract-and-rewind-think!
         ascent-think-observe-certified-fact!
+        ascent-think-observe-conformal-fact!
         ascent-think-observe-live-piece!
         ascent-think-observe-live-token!
         ascent-think-stage-forced-drafts!
@@ -78,7 +82,9 @@
    (sse-flushed-pos     :- :fixnum)
    (committed-tool-pos  :- :fixnum)
    (rewinds-used        :- :fixnum)
-   (max-rewinds         :- :fixnum))
+   (max-rewinds         :- :fixnum)
+   (lineage-epoch       :- :fixnum)
+   (last-culprit-cut-pos :- :fixnum))
   final: #t
   id: tao3k/kontinuum#ascent-think-stream)
 
@@ -289,7 +295,7 @@
               (make-mutex 'kont-ascent-think-stream)
               spec audit-0ulp? #f #f "" '()
               (make-fx-counter 0) #f #f '() #f #f
-              #t #f 0 0 0 (fxmax 0 max-rewinds))))
+              #t #f 0 0 0 (fxmax 0 max-rewinds) 1 0)))
     (with-owned-mutex-wait *at-streams-mu*
       (unless (hash-get *at-streams* req-id)
         (fx-counter-add! *at-streams-count* 1))
@@ -497,6 +503,76 @@
                         s.audit-0ulp? fc? opq? rused rmax)))
               (%apply-stream-verdict! s vd encode-fn))))))))
 
+(def (ascent-think-last-culprit-cut-pos (req-id : :string)) => :fixnum
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      0
+      (using (s st :- ascent-think-stream)
+        (:- (with-owned-mutex-wait s.mu s.last-culprit-cut-pos) :fixnum)))))
+
+(def (ascent-think-bump-lineage-epoch! (req-id : :string)) => :fixnum
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      0
+      (using (s st :- ascent-think-stream)
+        (:- (with-owned-mutex-wait s.mu
+              (set! s.lineage-epoch (bitwise-and (fx+ s.lineage-epoch 1) #xFFF))
+              (when (fx= s.lineage-epoch 0) (set! s.lineage-epoch 1))
+              s.lineage-epoch)
+            :fixnum)))))
+
+;; RFC-0004 Axiom III+: Live Conformal-Semiring Fact Ingestion & Culprit-Directed Surgical Rewind.
+(def (ascent-think-observe-conformal-fact!
+       (req-id : :string)
+       (fact-tuple : :list)
+       (projection-mode : :symbol)
+       (est-remaining : :fixnum)
+       (inject-cost : :fixnum)
+       (answer-overhead : :fixnum)
+       tau-cert-milli:       (tau-cert-milli : :integer := +ascent-tau-cert-default-milli+)
+       completeness-witness?: (completeness-witness? : :boolean := #t)
+       omit-risk-milli:      (omit-risk-milli : :integer := 280)
+       encode-fn:            (encode-fn #f))
+  => :symbol
+  (let ((st (lookup-req-ascent-think-stream req-id)))
+    (if (not (ascent-think-stream? st))
+      'none
+      (using (s st :- ascent-think-stream)
+        (let-values (((closed? facts fc? opq? rused rmax ep floor)
+                      (with-owned-mutex-wait s.mu
+                        (if s.closed?
+                          (values #t '() #f #f 0 0 1 0)
+                          (begin
+                            (when (not s.in-think?) (set! s.in-think? #t))
+                            (set! s.extracted-facts (append s.extracted-facts (list fact-tuple)))
+                            (fx-counter-add! *at-live-clauses* 1)
+                            (values #f s.extracted-facts s.frontier-closed? s.opaque-frame?
+                                    s.rewinds-used s.max-rewinds s.lineage-epoch
+                                    (fxmax s.sse-flushed-pos s.committed-tool-pos)))))))
+          (if closed?
+            'closed
+            (let-values (((vd rep)
+                          (ascent-deduce-conformal-think-state
+                            s.spec facts projection-mode
+                            est-remaining inject-cost answer-overhead
+                            lineage-epoch: ep
+                            tau-cert-milli: tau-cert-milli
+                            completeness-witness?: completeness-witness?
+                            omit-risk-milli: omit-risk-milli
+                            audit-0ulp?: s.audit-0ulp?
+                            frontier-closed?: fc?
+                            opaque-frame?: opq?
+                            rewinds-used: rused
+                            max-rewinds: rmax)))
+              (using (r rep :- ascent-conformal-report)
+                (when r.unsat?
+                  (with-owned-mutex-wait s.mu
+                    (set! s.last-culprit-cut-pos (fxmax floor r.culprit-cut-pos))))
+                (let ((act (%apply-stream-verdict! s vd encode-fn)))
+                  (when (eq? act 'early-rewind-contradiction)
+                    (ascent-think-bump-lineage-epoch! req-id))
+                  act)))))))))
+
 (def (detach-req-ascent-think-stream! (req-id : :string)) => :void
   (when (fx> (fx-counter-ref *at-streams-count*) 0)
     (with-owned-mutex-wait *at-streams-mu*
@@ -691,6 +767,8 @@
           ("rewind_budget_exhausted" (fx-counter-ref *at-rewind-budget-exhausted*))
           ("uncertified_blocks"      (fx-counter-ref *at-uncertified-blocks*))
           ("net_negative_blocks"     (fx-counter-ref *at-net-negative-blocks*))
+          ("conformal_risk_blocks"   (fx-counter-ref *at-conformal-risk-blocks*))
+          ("culprit_rewinds"         (fx-counter-ref *at-culprit-rewinds*))
           ("receipt_hits"            (fx-counter-ref *at-receipt-hits*))
           ("receipt_misses"   (fx-counter-ref *at-receipt-misses*))
           ("receipt_ambig"    (fx-counter-ref *at-receipt-ambig*)))))

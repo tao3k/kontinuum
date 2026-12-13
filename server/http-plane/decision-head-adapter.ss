@@ -28,8 +28,8 @@
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/decision-head-eval
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
 
 (export
   (import: :tao3k/kontinuum/server/http-plane/decision-head-runtime)

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/spec-roofline
         :tao3k/kontinuum/std/algorithms/plas-tree-reshaper
-        :tao3k/kontinuum/runtime/decode/platform-profile)
+        :tao3k/kontinuum/profiles/platforms/platform-profile)
 
 (export
   std-testing-framework-soundness-test

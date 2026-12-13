@@ -33,6 +33,7 @@
           dynamic-config-active-model-profiles: dc.dynamic-config-active-model-profiles
           dynamic-config-default-model-id: dc.dynamic-config-default-model-id
           dynamic-config-active-model-catalog-hash: dc.dynamic-config-active-model-catalog-hash
+          dynamic-config-active-tile-catalog-status-hash: dc.dynamic-config-active-tile-catalog-status-hash
           dynamic-config-domain-schema-hash: dc.dynamic-config-domain-schema-hash
           dynamic-config-explain-domain-hash: dc.dynamic-config-explain-domain-hash
           dynamic-config-history-hash: dc.dynamic-config-history-hash

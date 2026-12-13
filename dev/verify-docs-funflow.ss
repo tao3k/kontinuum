@@ -3,25 +3,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Declarative Actor-Fanout Org-SDD & Org-Contract Verification Driver powered by
-;;; `tao3k/agentic-ai-lab/modules/funflow/durable-dag`:
-;;;   - Decomposes Org-SDD verification into atomic `FunflowNode.` (`PureCAS.`)
-;;;     leaves:
-;;;       1. `docs/graph-sysml-links` (SDD DAG + SysML v2 traceability + active anchors)
-;;;       2. `docs/contracts/<dir>`   (per-directory `org-directory-validate`)
-;;;       3. `docs/adversarial/<shard>` (5 parallel shards covering all 2 synthetic
-;;;          positive specs + 13 hostile negative mutants)
-;;;   - Schedules ready leaves across Actor-Fanout Gambit worker threads (`-:pN`) via
+;;; Declarative Actor-Fanout Org-SDD, Johnny.Decimal & Org-Contract Verification Driver
+;;; powered by `tao3k/agentic-ai-lab/modules/funflow/durable-dag`:
+;;;   - Decomposes Org-SDD, Johnny.Decimal & Multi-Relational Settlement verification
+;;;     into atomic `PureCAS.` leaves:
+;;;       1. `docs/graph-sysml-links` (SysML v2 traceability + active `::#custom-id` / `::Symbol` anti-drift)
+;;;       2. `docs/contract/<file>`   (per-file S-expression contract + Johnny.Decimal + `:RELATIONS:` + schema)
+;;;       3. `docs/adversarial/<shard>` (7 parallel shards covering all synthetic settled
+;;;          archetypes + 30 hostile negative mutants + conservation checks)
+;;;   - Schedules ready leaves across warm Gambit worker processes via
 ;;;     `ParallelFrontierStrategy.` + `funflow-resume-plan` + `strategy-admit-frontier`.
-;;;   - Caches passing receipts in crash-atomic SHA-256 CAS (`.cache/docs-cas/`)
-;;;     so unchanged contract dirs & adversarial shards hit in 0 ms!
+;;;   - Caches passing receipts in crash-atomic SHA-256 CAS (`.cache/docs-cas/`).
 
 (import (only-in :clan/poo/object .o .ref)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :std/list/list filter)
-        (only-in :std/misc/ports read-file-string read-file-u8vector)
-        (only-in :std/os/signal kill SIGKILL)
+        (only-in :std/misc/ports read-file-u8vector)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  PureCAS.
                  ParallelFrontierStrategy.
@@ -51,15 +49,17 @@
   (let ((fl (string-length suf)) (sl (string-length s)))
     (and (<= fl sl) (string=? (substring s (- sl fl) sl) suf))))
 
-(def (collect-files root exts)
+(def (collect-files root exts (skip-contracts? #f))
   (if (not (file-exists? root))
     '()
     (let walk ((p root))
       (case (file-info-type (file-info p #f))
         ((directory)
-         (apply append
-           (map (lambda (n) (walk (path-expand n p)))
-                (list-sort string<? (directory-files p)))))
+         (if (and skip-contracts? (string=? (path-strip-directory p) "contracts"))
+           '()
+           (apply append
+             (map (lambda (n) (walk (path-expand n p)))
+                  (list-sort string<? (directory-files p))))))
         ((regular)
          (if (or (null? exts) (let lp ((es exts))
                                 (and (pair? es) (or (str-suffix? (car es) p) (lp (cdr es))))))
@@ -67,50 +67,30 @@
            '()))
         (else '())))))
 
-(def (extract-linked-targets design-dir)
-  (let ((seen (make-hash-table)) (out '()))
-    (for-each
-      (lambda (p)
-        (let ((base (path-directory p))
-              (txt  (read-file-string p)))
-          (let lp ((pos 0))
-            (let ((i (str-contains txt "[[file:" pos)))
-              (when i
-                (let ((j (str-contains txt "]" (+ i 7))))
-                  (when j
-                    (let* ((raw (substring txt (+ i 7) j))
-                           (sep (str-contains raw "::"))
-                           (rel (if sep (substring raw 0 sep) raw)))
-                      (unless (and (> (string-length rel) 0) (char=? (string-ref rel 0) #\/))
-                        (let ((tgt (path-normalize (path-expand rel base))))
-                          (when (and (file-exists? tgt)
-                                     (eq? (file-info-type (file-info tgt #f)) 'regular)
-                                     (not (hash-get seen tgt)))
-                            (hash-put! seen tgt #t)
-                            (set! out (cons tgt out))))))
-                    (lp (+ j 1)))))))))
-      (collect-files design-dir '(".org")))
-    (list-sort string<? out)))
-
-(def (file-sha256-cached path cache mu)
+(def (file-sha256-cached path cache)
   (let ((norm (path-normalize path)))
-    (mutex-lock! mu)
-    (let ((hit (hash-get cache norm)))
-      (mutex-unlock! mu)
-      (or hit
-          (let ((h (if (file-exists? norm)
-                     (hex-encode (sha256 (read-file-u8vector norm)))
-                     "MISSING")))
-            (mutex-lock! mu)
-            (hash-put! cache norm h)
-            (mutex-unlock! mu)
-            h)))))
+    (or (hash-get cache norm)
+        (let ((h (if (file-exists? norm)
+                   (hex-encode (sha256 (read-file-u8vector norm)))
+                   "MISSING")))
+          (hash-put! cache norm h)
+          h))))
 
-(def (hash-file-set files cache mu)
-  (map (lambda (f) (list f (file-sha256-cached f cache mu)))
+(def (hash-file-set files cache)
+  (map (lambda (f) (list f (file-sha256-cached f cache)))
        (list-sort string<? files)))
 
-(def (ensure-dir! p) (unless (file-exists? p) (create-directory* p)))
+(def (ensure-cas-dir! cas-dir)
+  (with-catch
+    (lambda (_)
+      (let ((fb (path-expand "kontinuum-docs-cas" (or (getenv "TMPDIR" #f) "/tmp"))))
+        (unless (file-exists? (string-append fb "/nodes"))
+          (create-directory* (string-append fb "/nodes")))
+        fb))
+    (lambda ()
+      (unless (file-exists? (string-append cas-dir "/nodes"))
+        (create-directory* (string-append cas-dir "/nodes")))
+      cas-dir)))
 
 (def (cas-node-path cas-dir fp)
   (let ((s (if (u8vector? fp) (hex-encode fp) (object->string fp))))
@@ -125,71 +105,33 @@
                 (equal? (assq 'fingerprint rec) (cons 'fingerprint fp))
                 (equal? (assq 'status rec) '(status . ok)))))))
 
-(def (atomic-write-sexp! path obj nonce)
-  (let ((tmp (string-append path ".tmp." (number->string nonce))))
+(def (atomic-write-sexp! path obj tag)
+  (let ((tmp (string-append path ".tmp." tag)))
     (call-with-output-file tmp
       (lambda (port) (write obj port) (newline port) (force-output port)))
     (rename-file tmp path)))
 
 (def (build-worker-env gpath gloadpath)
-  (let* ((drop '("SDKROOT" "DEVELOPER_DIR" "GERBIL_PATH" "GERBIL_LOADPATH"
+  (let* ((eff-load (if (or (not gloadpath) (string=? gloadpath ""))
+                     (string-append gpath "/smp-lib:" gpath "/smp-home/lib:" gpath "/lib")
+                     gloadpath))
+         (drop '("SDKROOT" "DEVELOPER_DIR" "GERBIL_PATH" "GERBIL_LOADPATH"
                  "GERBIL_HOME" "GERBIL_GSC" "DYLD_FALLBACK_LIBRARY_PATH"))
          (base (map (lambda (kv) (string-append (car kv) "=" (cdr kv)))
                     (filter (lambda (kv) (not (member (car kv) drop)))
                             (get-environment-variables)))))
     (append base
             (list (string-append "GERBIL_PATH=" gpath)
-                  (string-append "GERBIL_LOADPATH=" gloadpath)
+                  (string-append "GERBIL_LOADPATH=" eff-load)
                   "COMPILER_PATH=/usr/bin"))))
-
-(def (run-proc-with-watchdog! exe args env-list timeout-s)
-  (let* ((t0 (now-ms))
-         (p  (open-process (list path: exe
-                                 arguments: args
-                                 environment: env-list
-                                 stdin-redirection: #f
-                                 stdout-redirection: #t
-                                 stderr-redirection: #t)))
-         (lines '())
-         (reader (thread-start!
-                  (make-thread
-                   (lambda ()
-                     (with-catch void
-                       (lambda ()
-                         (let lp ((ln (read-line p)))
-                           (unless (eof-object? ln)
-                             (set! lines (cons ln lines))
-                             (lp (read-line p))))))))))
-         (deadline (+ t0 (* timeout-s 1000)))
-         (status-raw
-          (let wait ()
-            (let ((st (process-status p 0.05 'timeout)))
-              (cond
-               ((not (eq? st 'timeout)) st)
-               ((>= (now-ms) deadline)
-                (with-catch void (lambda () (kill (process-pid p) SIGKILL)))
-                'timeout)
-               (else (wait)))))))
-    (with-catch void (lambda () (thread-join! reader 1.0 'ok)))
-    (with-catch void (lambda () (close-port p)))
-    (let* ((ms (- (now-ms) t0))
-           (tail (reverse lines)))
-      (if (eq? status-raw 'timeout)
-        (list 'timeout -1 ms tail)
-        (let ((rc (if (fixnum? status-raw)
-                    (if (= (bitwise-and status-raw #x7f) 0)
-                      (arithmetic-shift status-raw -8)
-                      (+ 128 (bitwise-and status-raw #x7f)))
-                    1)))
-          (list (if (= rc 0) 'ok 'fail) rc ms tail))))))
 
 (def (make-docs-task id req inputs timeout-s)
   (let* ((code-dig (funflow-canonical-sha256 (list id req)))
          (in-dig   (funflow-canonical-sha256 inputs))
-         (env-dig  (funflow-canonical-sha256 '(kontinuum-docs-warm-v1)))
+         (env-dig  (funflow-canonical-sha256 '(kontinuum-docs-warm-jd-v1)))
          (node (funflow-dag-node id
                                  needs: '()
-                                 source-cut: "kontinuum-docs.v1"
+                                 source-cut: "kontinuum-docs.jd.v1"
                                  step-code-digest: code-dig
                                  env-digest: env-dig
                                  input-digest: in-dig
@@ -205,40 +147,42 @@
         (lp (+ i 1) (+ i 1) (cons (substring s start i) acc)))
        (else (lp (+ i 1) start acc))))))
 
-;; Persistent warm worker pool: spawns `min(workers, length(ready))` warm gxi
-;; processes (each imports `orgize` ONCE) and drives all FunFlow frontier tasks
-;; through `strategy-admit-frontier` across Actor-Fanout Gambit threads.
+(def (partition-round-robin xs k)
+  (let ((buckets (make-vector k '())))
+    (let lp ((rest xs) (idx 0))
+      (unless (null? rest)
+        (let ((b (modulo idx k)))
+          (vector-set! buckets b (cons (car rest) (vector-ref buckets b)))
+          (lp (cdr rest) (+ idx 1)))))
+    (let mk ((i (- k 1)) (acc '()))
+      (if (< i 0) acc (mk (- i 1) (cons (reverse (vector-ref buckets i)) acc))))))
+
 (def (execute-frontier-fanout! ready-ids task-map fp-table strategy cas-dir workers gxi-exe env-list)
-  (let* ((mu (make-mutex 'docs-frontier))
-         (pending (map (lambda (id) (.ref (hash-ref task-map id) 'node)) ready-ids))
-         (pool-size (min workers (length ready-ids)))
-         (nonce 0)
+  (let* ((nodes (map (lambda (id) (.ref (hash-ref task-map id) 'node)) ready-ids))
+         (adm (strategy-admit-frontier (.o (:: @ strategy) max-concurrency: (max 1 (length nodes)))
+                                       nodes (.o)))
+         (ordered (append (.ref adm 'selected) (.ref adm 'deferred)))
+         (pool-size (max 1 (min workers (length ordered))))
+         (shards (partition-round-robin ordered pool-size))
          (results (make-hash-table-eq)))
-    (def (next-node!)
-      (mutex-lock! mu)
-      (let ((res (if (null? pending)
-                   #f
-                   (let* ((adm (strategy-admit-frontier (.o (:: @ strategy) max-concurrency: 1)
-                                                        pending (.o)))
-                          (sel (.ref adm 'selected)))
-                     (set! pending (.ref adm 'deferred))
-                     (car sel)))))
-        (mutex-unlock! mu)
-        res))
-    (def (worker-loop!)
-      (let ((p (open-process (list path: gxi-exe
-                                   arguments: '("dev/docs-contract-worker.ss")
-                                   environment: env-list
-                                   stdin-redirection: #t
-                                   stdout-redirection: #t
-                                   stderr-redirection: #t))))
-        (try
-          (let ((banner (read p)))
-            (unless (equal? banner '(worker-ready))
-              (error "Warm docs worker failed startup" banner)))
-          (let lp ()
-            (let ((node (next-node!)))
-              (when node
+    (def (run-worker-shard! wid shard-nodes)
+      (if (null? shard-nodes)
+        '()
+        (let ((p (open-process (list path: gxi-exe
+                                     arguments: '("dev/docs-contract-worker.ss")
+                                     environment: env-list
+                                     stdin-redirection: #t
+                                     stdout-redirection: #t
+                                     stderr-redirection: #t)))
+              (out-list '())
+              (seq 0))
+          (try
+            (let ((banner (read p)))
+              (unless (equal? banner '(worker-ready))
+                (error "Warm docs worker failed startup" banner)))
+            (for-each
+              (lambda (node)
+                (set! seq (+ seq 1))
                 (let* ((id (.ref node 'id))
                        (t  (hash-ref task-map id))
                        (fp (hash-ref fp-table id))
@@ -256,30 +200,40 @@
                          (tail (split-lines txt))
                          (rec `((id . ,id) (status . ,st) (rc . ,(if ok? 0 1)) (elapsed-ms . ,ms)
                                 (cas-hit . #f) (fingerprint . ,fp))))
-                    (mutex-lock! mu)
-                    (set! nonce (+ nonce 1))
-                    (let ((n nonce))
-                      (mutex-unlock! mu)
-                      (when ok?
-                        (atomic-write-sexp! (cas-node-path cas-dir fp) rec n)))
-                    (mutex-lock! mu)
-                    (hash-put! results id (cons rec tail))
-                    (displayln (if ok? "[OK   " "[FAIL ") (fmt-sec ms) "s] " id)
-                    (for-each (lambda (ln) (displayln "    | " ln))
-                              (if ok?
-                                (filter (lambda (l) (or (str-contains l "_OK") (str-contains l "CONTRACT_FAIL"))) tail)
-                                tail))
-                    (force-output)
-                    (mutex-unlock! mu)))
-                (lp))))
-          (finally
-            (close-port p)
-            (process-status p)))))
-    (let ((threads (let mk ((k pool-size) (acc '()))
-                     (if (<= k 0) acc
-                         (mk (- k 1) (cons (thread-start! (make-thread worker-loop!)) acc))))))
-      (for-each thread-join! threads))
-    results))
+                    (when ok?
+                      (atomic-write-sexp! (cas-node-path cas-dir fp) rec
+                                          (string-append (number->string wid) "-" (number->string seq))))
+                    (set! out-list (cons (list id rec tail ok? ms) out-list)))))
+              shard-nodes)
+            (reverse out-list)
+            (finally
+              (close-port p)
+              (process-status p))))))
+    (let* ((threads
+            (let lp ((shs shards) (wid 0) (acc '()))
+              (if (null? shs)
+                (reverse acc)
+                (let ((sh (car shs)) (w wid))
+                  (lp (cdr shs) (+ wid 1)
+                      (cons (thread-start! (make-thread (lambda () (run-worker-shard! w sh))))
+                            acc))))))
+           (all-items (apply append (map thread-join! threads))))
+      (for-each
+        (lambda (item)
+          (let ((id (list-ref item 0))
+                (rec (list-ref item 1))
+                (tail (list-ref item 2))
+                (ok? (list-ref item 3))
+                (ms (list-ref item 4)))
+            (hash-put! results id (cons rec tail))
+            (displayln (if ok? "[OK   " "[FAIL ") (fmt-sec ms) "s] " id)
+            (for-each (lambda (ln) (displayln "    | " ln))
+                      (if ok?
+                        (filter (lambda (l) (or (str-contains l "_OK") (str-contains l "CONTRACT_FAIL"))) tail)
+                        tail))))
+        all-items)
+      (force-output)
+      results)))
 
 (def (main . args)
   (let* ((t0 (now-ms))
@@ -303,40 +257,42 @@
            ((string=? a "--no-adversarial") (set! no-adv? #t) (lp (cdr xs)))
            ((string=? a "--list") (set! list-only? #t) (lp (cdr xs)))
            (else (set! dirs (cons a dirs)) (lp (cdr xs)))))))
-    (set! dirs (if (null? dirs) '("docs/templates" "docs/rfcs" "docs/designs") (reverse dirs)))
+    (set! dirs (if (null? dirs) '("docs") (reverse dirs)))
     (let* ((env-list (build-worker-env gpath gload))
            (sha-cache (make-hash-table))
-           (sha-mu (make-mutex 'docs-sha))
            (contract-files (collect-files "docs/contracts" '(".org" ".json")))
-           (verifier-files (list "dev/verify-docs-contracts.ss" "dev/docs-contract-worker.ss"))
-           (adv-files (append verifier-files contract-files (list "t/yanxu/Docs/org-contract-adversarial-test.ss")))
+           (verifier-files (list "dev/docs-contract-helpers.ss"
+                                 "dev/verify-docs-contracts.ss"
+                                 "dev/docs-settlement-plan.ss"
+                                 "dev/docs-contract-worker.ss"))
+           (adv-files (append verifier-files contract-files
+                              (list "t/yanxu/Docs/org-contract-adversarial-test.ss")))
            (graph-files (append verifier-files
                                 (list "project.sysml")
                                 (collect-files "dev/sysml" '(".sysml"))
-                                (collect-files "docs" '(".org"))
-                                (extract-linked-targets "docs/designs")))
+                                (apply append (map (lambda (d) (collect-files d '(".org") #t)) dirs))))
            (tasks
             (append
-              (list (make-docs-task 'docs/graph-sysml-links '(graph-only #f)
-                                    (hash-file-set graph-files sha-cache sha-mu) timeout-s))
+              (list (make-docs-task 'docs/graph-sysml-links (list 'graph-only dirs)
+                                    (hash-file-set graph-files sha-cache) timeout-s))
               (apply append
                 (map (lambda (d)
-                       (let ((org-fs (collect-files d '(".org"))))
+                       (let ((org-fs (collect-files d '(".org") #t)))
                          (map (lambda (f)
                                 (let ((tid (string->symbol (string-append "docs/contract/" f)))
                                       (fs  (append verifier-files contract-files (list f))))
                                   (make-docs-task tid (list 'contract-file f)
-                                                  (hash-file-set fs sha-cache sha-mu) timeout-s)))
+                                                  (hash-file-set fs sha-cache) timeout-s)))
                               org-fs)))
                      dirs))
               (if no-adv?
                 '()
-                (let ((adv-hashes (hash-file-set adv-files sha-cache sha-mu)))
+                (let ((adv-hashes (hash-file-set adv-files sha-cache)))
                   (map (lambda (sh)
                          (let ((tid (string->symbol (string-append "docs/adversarial/" (symbol->string sh)))))
                            (make-docs-task tid (list 'adversarial-shard sh) adv-hashes timeout-s)))
-                       '(synth m1-3 m4-6 m7-9 m10-13)))))))
-      (ensure-dir! (string-append cas-dir "/nodes"))
+                       '(synth m1-4 m5-8 m9-13 m14-18 m19-24 m25-30 m31-34)))))))
+      (set! cas-dir (ensure-cas-dir! cas-dir))
       (let* ((strategy (.o (:: @ ParallelFrontierStrategy.)
                            name: 'kontinuum-docs-fanout-frontier
                            max-concurrency: workers))

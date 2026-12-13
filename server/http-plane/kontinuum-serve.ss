@@ -18,7 +18,7 @@
                  make-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :std/os/device
         :std/os/fcntl
         :std/os/pipe
@@ -33,12 +33,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
@@ -56,6 +56,7 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
+        :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
@@ -134,6 +135,7 @@
   (using (s st :- server-state)
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
+    (def _qcrucible (install-server-quiescent-crucible-coordinator! evo-engine: evo-engine))
     ;; REQ-EZPR-5 Boot Barrier: hydrate durable epistemic slab & open short-circuit plane.
     (let ((br (default-epistemic-bridge)))
       (unless (epistemic-serving-online? br)
@@ -341,7 +343,7 @@
                                   (call-with-output-string (lambda (p) (display-exception e p)))
                                   "invalid_request_error"
                                   "canonical_entrypoint_compile_error"))
-                              (lambda ()
+                              (lambda () (with-http-quiescent-serving-turn! (and tool-spec #t) (lambda (_qsnap _qcoord)
                                 (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
                                               (cond
                                                ((hash-table? ctx-graph)
@@ -440,7 +442,7 @@
                                                   live-prod-key spec-w spec-b ad-cut verify-logits?
                                                   eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
                                                   stop-seqs include-usage? sampling prio-boost scope
-                                                  l2-distill-cb))))))))))))))))))))))))))
+                                                  l2-distill-cb))))))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

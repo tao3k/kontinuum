@@ -20,15 +20,15 @@
                    (emmu-arena-create %emmu-arena-create-raw))
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
-        :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa)
+        :tao3k/kontinuum/std/algorithms/vocab-bitset
+        :tao3k/kontinuum/std/algorithms/byte-dfa)
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab)
         (import: :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu)
         (import: :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank)
         (import: :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store)
-        (import: :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset)
-        (import: :tao3k/kontinuum/runtime/emmu-kv/byte-dfa)
+        (import: :tao3k/kontinuum/std/algorithms/vocab-bitset)
+        (import: :tao3k/kontinuum/std/algorithms/byte-dfa)
         ;; Arena & Seq re-exports with POSIX mmap default backing for Metal zero-copy
         (struct-out emmu-slab-arena)
         (struct-out emmu-pt-seg)

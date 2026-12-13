@@ -3,8 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Production `kontinuum-serve` Live Open-Cadence Self-Evolution, Physical
-;;; KV-DRAM Lane Actuator & Ensemble mTLS Federated Bootstrap
-;;; (`server/scheduler-plane/cadence-evolution-bootstrap.ss`, ADR-0074 Phase 30).
+;;; KV-DRAM Lane Actuator, Turn-Quiescent Tile-Crucible Calibration & Ensemble
+;;; mTLS Federated Bootstrap (`server/scheduler-plane/cadence-evolution-bootstrap.ss`,
+;;; ADR-0074 Phase 30).
 ;;;
 ;;; Unifies on EVERY running `kontinuum-serve` instance (dense OR MoE):
 ;;;   1. Lock-free `wave-meter` receiving every decode wave from `scheduler-core.ss`
@@ -15,8 +16,13 @@
 ;;;   3. Open `host-lane-actuators` stage (`make-host-lane-actuator-stage`) wired
 ;;;      to live C11 KV Arena (`make-kv-dram-lane-actuator`) scaling DRAM KV block
 ;;;      caps dynamically from evolved `'kv-paged` weights & host-safe headroom.
-;;;   4. Optional encrypted mTLS federated strategy shadow-eval + gossip stage
-;;;      when a `serve-ensemble-handle` is active (`attach-ensemble-federated-evolution!`).
+;;;   4. Optional `crucible-roofline-calibration` stage (`make-crucible-roofline-cadence-stage`)
+;;;      observing batch-regime Roofline drift, running shadow `Kernel.tile-crucible`
+;;;      adaptation off the GPU hot path, promoting strictly at turn-quiescent
+;;;      boundaries, and coupling `.set-on-rollback!` with `quiescent-coord-rollback!`.
+;;;   5. Optional encrypted mTLS federated strategy shadow-eval + gossip stage AND
+;;;      `R2-2` homogeneous-silicon FNV-1a-sealed `tile-catalog` capsule gossip stage
+;;;      when a `serve-ensemble-handle` (or `crucible-federated-inbox`) is active.
 ;;; ZERO hardcoded machine specs, GiB floors, model names, or fixed cadence counts.
 
 (import
@@ -34,9 +40,13 @@
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-dynamic-config-runtime)
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage
+        :tao3k/kontinuum/server/scheduler-plane/crucible-federated-gossip
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
@@ -126,6 +136,19 @@
        on-emmu-budget-update!: (on-emmu-budget-update! #f)
        on-stratum-threshold-update!: (on-stratum-threshold-update! #f)
        vpt-migration-stage: (vpt-migration-stage #f)
+       enable-crucible-cadence?: (enable-crucible-cadence? #f)
+       crucible-coordinator:     (crucible-coordinator #f)
+       crucible-cadence-every:   (crucible-cadence-every #f)
+       crucible-drift-bps:       (crucible-drift-bps 11500)
+       crucible-hysteresis:      (crucible-hysteresis 2)
+       crucible-cooldown:        (crucible-cooldown 4)
+       crucible-expected-us-fn:  (crucible-expected-us-fn #f)
+       crucible-preset-selector: (crucible-preset-selector default-regime-crucible-preset)
+       crucible-actuator:           (crucible-actuator #f)
+       crucible-persist-bundle-dir: (crucible-persist-bundle-dir #f)
+       crucible-dynamic-config:     (crucible-dynamic-config #f)
+       crucible-federated-inbox:    (crucible-federated-inbox #f)
+       crucible-federated-broadcast-fn: (crucible-federated-broadcast-fn #f)
        lane-weights:     (lane-weights #f)
        ema-alpha-x100:   (ema-alpha-x100 #f)
        max-wave-us:      (max-wave-us #f)
@@ -379,9 +402,63 @@
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))
                            probe-fn actuator-every 'host-lane-actuators))
-           (init-stages  (if vpt-migration-stage
+           (eff-cr-en?   (or enable-crucible-cadence?
+                             (equal? (getenv "KONTINUUM_CRUCIBLE_CADENCE" "0") "1")))
+           (eff-cr-cad   (if (and (fixnum? crucible-cadence-every) (fx> crucible-cadence-every 0))
+                           crucible-cadence-every
+                           eff-cad))
+           (eff-cr-dcfg  (or crucible-dynamic-config
+                             (active-serve-dynamic-config-runtime)))
+           (_sync-cr-cfg (when (and eff-cr-en? eff-cr-dcfg)
+                           (with-catch
+                             void
+                             (lambda ()
+                               (sync-quiescent-crucible-from-config-runtime!
+                                 eff-cr-dcfg
+                                 coordinator:  crucible-coordinator
+                                 override-dir: crucible-persist-bundle-dir)))))
+           (cruc-stage   (and eff-cr-en?
+                              (make-crucible-roofline-cadence-stage
+                                coordinator:            crucible-coordinator
+                                cadence-events:         eff-cr-cad
+                                drift-threshold-bps:    crucible-drift-bps
+                                hysteresis-windows:     crucible-hysteresis
+                                cooldown-windows:       crucible-cooldown
+                                expected-wave-us-fn:    crucible-expected-us-fn
+                                probe-fn:               probe-fn
+                                regime-preset-selector: crucible-preset-selector
+                                actuator:               crucible-actuator
+                                persist-bundle-dir:     crucible-persist-bundle-dir
+                                dynamic-config-rt:      eff-cr-dcfg)))
+           (_bind-rb     (when cruc-stage
+                           (bind-evolution-rollback-to-crucible! evo-stage cruc-stage)))
+           (eff-fc-inbox (cond
+                           ((federated-tile-catalog-inbox? crucible-federated-inbox)
+                            crucible-federated-inbox)
+                           ((and eff-cr-en? (serve-ensemble-handle? ens-hdl))
+                            (make-federated-tile-catalog-inbox
+                              (serve-ensemble-handle-did ens-hdl) 16))
+                           (else #f)))
+           (eff-peers    (if (pair? peer-dids)
+                           peer-dids
+                           (parse-ensemble-federated-peers-env)))
+           (fc-stage     (and eff-fc-inbox
+                              (make-crucible-federated-gossip-stage
+                                eff-fc-inbox
+                                coordinator:       crucible-coordinator
+                                dynamic-config-rt: eff-cr-dcfg
+                                trusted-peer-dids: eff-peers
+                                cadence-events:    (fxmax 1 gossip-every)
+                                broadcast-fn:      crucible-federated-broadcast-fn)))
+           (stages-1     (if vpt-migration-stage
                            (list wm-stage evo-stage act-stage vpt-migration-stage)
                            (list wm-stage evo-stage act-stage)))
+           (stages-2     (if cruc-stage
+                           (append stages-1 (list cruc-stage))
+                           stages-1))
+           (init-stages  (if fc-stage
+                           (append stages-2 (list fc-stage))
+                           stages-2))
            (orch         (make-cadence-orchestrator
                            #f init-stages wire-metrics?)))
       (when (serve-ensemble-handle? ens-hdl)
@@ -396,12 +473,14 @@
   (if (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
     #f
     (let* ((act-every (%env-pos-int "KONTINUUM_ACTUATOR_EVERY" 8))
-           (async?    (not (equal? (getenv "KONTINUUM_CADENCE_ASYNC" "1") "0"))))
+           (async?    (not (equal? (getenv "KONTINUUM_CADENCE_ASYNC" "1") "0")))
+           (cruc-en?  (not (equal? (getenv "KONTINUUM_CRUCIBLE_CADENCE" "1") "0"))))
       (let-values (((orch ctrl)
                     (build-live-server-cadence-orchestrator
                       st ens-hdl
-                      actuator-every: act-every
-                      wire-metrics?: #t)))
+                      actuator-every:           act-every
+                      enable-crucible-cadence?: cruc-en?
+                      wire-metrics?:            #t)))
         (set-box! *live-server-evo-ctrl* ctrl)
         (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: async?)
         orch))))

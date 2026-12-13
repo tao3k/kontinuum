@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge

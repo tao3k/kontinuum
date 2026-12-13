@@ -32,7 +32,7 @@
                    "csrc/backends/cuda/cuda_exec.cuh"
                    "csrc/include/kont_dag_desc.h"
                    "compiler/graph-ir/dag-lowerer.ss"
-                   "server/emmu-kv-tiering-plane/kv-disk-store.ss"
+                   "runtime/emmu-kv/features/kv-disk-store/store.ss"
                    "models/oracles/frontier-tiered-and-cuda-oracles.ss")
     quint-spec: "dev/proofs/quint/frontier-loaders-tier3-fanout-and-cuda-split-mla-q8/frontier_loaders_tier3_fanout_and_cuda_split_mla_q8.qnt"
     quint-adversarial: "dev/proofs/quint/frontier-loaders-tier3-fanout-and-cuda-split-mla-q8/frontier_loaders_tier3_fanout_and_cuda_split_mla_q8_adversarial.qnt"

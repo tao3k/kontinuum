@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.03 Continuation-VM Execution, Lineage Attention & Clause Demand Elimination
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.03 Continuation-VM Execution, Lineage Attention & Clause Demand Elimination :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-03-continuation-vm-lineage-and-demand-elimination
+:CUSTOM_ID: jd-31-03
+:JD_AREA: 30-39
+:JD_ID: 31.03
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: capability
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-rfc-0004][RFC-0004 Beyond-Transformer Pure-Scheme Thinking Engine]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.
+:LEAN_PROOF: dev/proofs/lean/ActorPermitCalendar.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-rfc-0004][RFC-0004 Beyond-Transformer Pure-Scheme Thinking Engine]]
+- PEER_SECTION :: [[file:../40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org::#jd-47-01-10][47.01.10 ASCENT & Bitemporal Lineage]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorPermitCalendar.lean][ActorPermitCalendar.lean]]
+:END:
+
+Consolidates 7 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.03.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-03-10
+:END:
+
+#+begin_invariant
+First-class delimited continuations and ThoughtGraphAST fold-graphs MUST share immutable CoW KV/GDN prefixes in O(1), pruning refuted M-Cone branches and eliminating dead demand clauses without recomputing shared stems.
+#+end_invariant
+
+** 31.03.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-03-20
+:END:
+
+- Primary Implementation Contract: [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.]]
+- SysML v2 Structural Package: =KontinuumEpistemicMmu=
+
+** 31.03.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-03-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorPermitCalendar.lean][ActorPermitCalendar.lean]]
+- [[file:../../dev/proofs/check_continuation_choice_source.py][check_continuation_choice_source.py]]
+- [[file:../../dev/proofs/check_continuation_demand_source.py][check_continuation_demand_source.py]]
+- [[file:../../dev/proofs/lean/ActorServiceClock.lean][ActorServiceClock.lean]]
+- [[file:../../dev/proofs/lean/BranchSampling.lean][BranchSampling.lean]]
+- [[file:../../dev/proofs/lean/C4ContextPrefix.lean][C4ContextPrefix.lean]]
+- [[file:../../dev/proofs/lean/ContinuationChoiceElimination.lean][ContinuationChoiceElimination.lean]]
+- [[file:../../dev/proofs/lean/ContinuationDecisionDemand.lean][ContinuationDecisionDemand.lean]]
+- [[file:../../dev/proofs/lean/ContinuationDemandSummary.lean][ContinuationDemandSummary.lean]]
+- [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+- [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean][ContinuationRegionDemand.lean]]
+- [[file:../../dev/proofs/lean/CutRecovery.lean][CutRecovery.lean]]
+- [[file:../../dev/proofs/lean/DecodeFeedback.lean][DecodeFeedback.lean]]
+- [[file:../../dev/proofs/lean/DenseMaskHandoff.lean][DenseMaskHandoff.lean]]
+- [[file:../../dev/proofs/lean/DirectMaskReservation.lean][DirectMaskReservation.lean]]
+- [[file:../../dev/proofs/lean/EncodedProjection.lean][EncodedProjection.lean]]
+- [[file:../../dev/proofs/lean/EngineRefinement.lean][EngineRefinement.lean]]
+- [[file:../../dev/proofs/lean/ForcedDecodeSpan.lean][ForcedDecodeSpan.lean]]
+- [[file:../../dev/proofs/lean/GambitActorHandoff.lean][GambitActorHandoff.lean]]
+- [[file:../../dev/proofs/lean/GraphCancelCustody.lean][GraphCancelCustody.lean]]
+- [[file:../../dev/proofs/lean/GraphKvAttentionReplay.lean][GraphKvAttentionReplay.lean]]
+- [[file:../../dev/proofs/lean/GraphKvChoiceRelations.lean][GraphKvChoiceRelations.lean]]
+- [[file:../../dev/proofs/lean/GraphKvDonorChoice.lean][GraphKvDonorChoice.lean]]
+- [[file:../../dev/proofs/lean/GraphKvLayerRepair.lean][GraphKvLayerRepair.lean]]
+- [[file:../../dev/proofs/lean/GraphKvRegionReuse.lean][GraphKvRegionReuse.lean]]
+- [[file:../../dev/proofs/lean/GraphKvSlotEdit.lean][GraphKvSlotEdit.lean]]
+- [[file:../../dev/proofs/lean/GraphKvTransitionReuse.lean][GraphKvTransitionReuse.lean]]
+- [[file:../../dev/proofs/lean/GreedyScoreReturn.lean][GreedyScoreReturn.lean]]
+- [[file:../../dev/proofs/lean/GuardedHeadCells.lean][GuardedHeadCells.lean]]
+- [[file:../../dev/proofs/lean/HiddenScratch.lean][HiddenScratch.lean]]
+- [[file:../../dev/proofs/lean/HybridCheckpoint.lean][HybridCheckpoint.lean]]
+- [[file:../../dev/proofs/lean/InheritedGraphQuery.lean][InheritedGraphQuery.lean]]
+- [[file:../../dev/proofs/lean/LineageAttention.lean][LineageAttention.lean]]
+- [[file:../../dev/proofs/lean/MaskShardPublication.lean][MaskShardPublication.lean]]
+- [[file:../../dev/proofs/lean/MaskWorkerCrew.lean][MaskWorkerCrew.lean]]
+- [[file:../../dev/proofs/lean/MaskedHeadLowering.lean][MaskedHeadLowering.lean]]
+- [[file:../../dev/proofs/lean/MetalReceiptCustody.lean][MetalReceiptCustody.lean]]
+- [[file:../../dev/proofs/lean/MetalRowOrder.lean][MetalRowOrder.lean]]
+- [[file:../../dev/proofs/lean/MixedResult.lean][MixedResult.lean]]
+- [[file:../../dev/proofs/lean/OrderedPoolRetirement.lean][OrderedPoolRetirement.lean]]
+- [[file:../../dev/proofs/lean/PeerPrefixRetirement.lean][PeerPrefixRetirement.lean]]
+- [[file:../../dev/proofs/lean/PhaseShardAdmission.lean][PhaseShardAdmission.lean]]
+- [[file:../../dev/proofs/lean/PoolAdmissionWake.lean][PoolAdmissionWake.lean]]
+- [[file:../../dev/proofs/lean/PoolIssuerRestart.lean][PoolIssuerRestart.lean]]
+- [[file:../../dev/proofs/lean/PoolRetirementBatch.lean][PoolRetirementBatch.lean]]

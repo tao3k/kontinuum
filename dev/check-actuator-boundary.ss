@@ -204,7 +204,8 @@
       '("kernel/tile-pipeline/graph-ast"
         "kernel/tile-pipeline/vpt-shaders"
         "kernel/tile-pipeline/profiles"
-        "runtime/decode/platforms"))
+        "runtime/decode/platforms"
+        "profiles/platforms/specs"))
     ;; 5. Pure-Scheme boundary: BOTH `std/` and `runtime/emmu-kv/` have 0 `csrc/ffi` imports
     (%for-each-ss (string-append srcdir "/std") "std"
       (lambda (full rel)
@@ -357,10 +358,13 @@
                                 (set! leaks (cons (string-append "KERNEL_DAG_BACK_EDGE: " rel ":" (number->string line-no) " :: " forb) leaks))))
                             forb-list))
                         (lp (+ line-no 1)))))))))))
-      '(("kernel/tile-lang"     "kernel/tile-pipeline" "kernel/tile-schedule" "kernel/tile-crucible" "runtime/" "server/" "csrc/ffi")
-        ("kernel/tile-pipeline" "kernel/tile-schedule" "kernel/tile-crucible")
-        ("kernel/tile-schedule" "kernel/tile-crucible")
-        ("runtime"              "kernel/tile-crucible")))
+      '(("kernel/tile-lang"          "kernel/tile-pipeline" "kernel/tile-schedule" "kernel/tile-crucible" "runtime/" "server/" "csrc/ffi")
+        ("kernel/tile-pipeline"      "kernel/tile-schedule" "kernel/tile-crucible" "profiles/platforms" ":tao3k/kontinuum/runtime/" ":tao3k/kontinuum/server/")
+        ("kernel/tile-schedule"      "kernel/tile-crucible" "profiles/" ":tao3k/kontinuum/runtime/" ":tao3k/kontinuum/server/" "models/" "reasoning/")
+        ("profiles/platforms"        "runtime/decode")
+        ("compiler/contract-decoder" "runtime/substrate-bridge" "runtime/emmu-kv" "runtime/decode" "runtime/residency" ":tao3k/kontinuum/server/")
+        ("runtime/concurrency"       "runtime/residency" "runtime/continuation" "runtime/decode" ":tao3k/kontinuum/server/")
+        ("runtime"                   "kernel/tile-crucible")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.
     (for-each
       (lambda (sub)
@@ -534,7 +538,13 @@
         "server/emmu-kv-tiering-plane/prompt-prefix-cache.ss"
         "server/compute-plane/worker-pool.ss"
         "server/compute-plane/worker-continuation-lane.ss"
-        "server/compute-plane/worker-executor.ss"))
+        "server/compute-plane/worker-executor.ss"
+        "server/emmu-kv-tiering-plane/kv-slice-worker.ss"
+        "server/emmu-kv-tiering-plane/kv-offload.ss"
+        "server/emmu-kv-tiering-plane/kv-tiering.ss"
+        "server/emmu-kv-tiering-plane/kv-disk-store.ss"
+        "server/emmu-kv-tiering-plane/memory-governor.ss"
+        "server/scheduler-plane/residency-wave-guard.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

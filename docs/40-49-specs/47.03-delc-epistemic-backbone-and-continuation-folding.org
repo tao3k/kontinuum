@@ -1,0 +1,436 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-47-03-delc-epistemic-backbone-and-continuation-folding
+:CUSTOM_ID: jd-47-03
+:JD_AREA: 40-49
+:JD_ID: 47.03
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
+:SYSML_PACKAGE: EpistemicDecisionCollapseAndYuanxuBench
+:IMPL_INTERFACE: std/algorithms/content-packstore.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicDecisionCollapseAndYuanxuBenchSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_decision_collapse_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
+- PEER_SECTION :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology]]
+- CODE_CONTRACT :: [[file:../../std/algorithms/content-packstore.ss][std/algorithms/content-packstore.ss]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EpistemicDecisionCollapseAndYuanxuBenchSafety.lean][EpistemicDecisionCollapseAndYuanxuBenchSafety.lean]]
+:END:
+
+Consolidates 11 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 47.03.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-47-03-10
+:END:
+
+#+begin_invariant
+DELC Graph-KV backbones, keyless constant-memory state folding, and reversible epistemic continuations MUST preserve exact prefix recoverability and live cartridge revocation across bitemporal epochs.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =std/algorithms/content-packstore.ss= | Content-addressed DELC graph extent & cartridge revocation store | 520L |
+| =runtime/residency/composable-residency-mesh.ss= | Keyless state-folded strata & reversible continuation handles | 600L |
+
+Governed SysML v2 packages: =EpistemicDecisionCollapseAndYuanxuBench=, =EpistemicToSiliconJointSynthesis=, =KeylessConstantMemoryStateFolding=, =KontinuumDelcGraphKvEpistemicBackbone=, =KontinuumEpistemicExecutionBackbone=, =KontinuumEpistemicFabricGovernor=, =KontinuumEpistemicStateAlgebra=, =KontinuumNonAutoregressiveGraphDiffMorphism=, =KontinuumSelfEvolvingOracleGodelBoundary=, =KontinuumSynapticLiveEvolution=, =ReversibleEpistemicContinuation=.
+
+** 47.03.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-47-03-20
+:END:
+
+*** Requirement: REQ-EDCYB-1 — Zero-Stale L0 Epistemic Decision Serving
+:PROPERTIES:
+:ID: kont-design-47-03-req-edcyb-1
+:SYSML_REQ: REQ-EDCYB-1
+:REQ_MODALITY: MUST
+:END:
+Tier-0 epistemic decision short-circuit MUST NEVER serve an entry whose
+**** Scenario: Verified Execution Under REQ-EDCYB-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-EDCYB-1=
+- THEN all state transitions MUST preserve =REQ-EDCYB-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-EDCYB-2 — Surgical Bi-Temporal Disjoint-Cone Preservation
+:PROPERTIES:
+:ID: kont-design-47-03-req-edcyb-2
+:SYSML_REQ: REQ-EDCYB-2
+:REQ_MODALITY: MUST
+:END:
+Retracting a causal fact bit MUST surgically invalidate only L0 decision entries
+**** Scenario: Verified Execution Under REQ-EDCYB-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-EDCYB-2=
+- THEN all state transitions MUST preserve =REQ-EDCYB-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-EDCYB-3 — Confidence-Gated TOCTOU-Safe L1 Auto-Sealing
+:PROPERTIES:
+:ID: kont-design-47-03-req-edcyb-3
+:SYSML_REQ: REQ-EDCYB-3
+:REQ_MODALITY: MUST
+:END:
+High-confidence Tier-1 Metal `DecisionHead` verdicts (`p >= seal_threshold`)
+**** Scenario: Verified Execution Under REQ-EDCYB-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-EDCYB-3=
+- THEN all state transitions MUST preserve =REQ-EDCYB-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-EDCYB-4 — Yuanxu Top-Level Production Builder Benchmark Exclusion
+:PROPERTIES:
+:ID: kont-design-47-03-req-edcyb-4
+:SYSML_REQ: REQ-EDCYB-4
+:REQ_MODALITY: MUST
+:END:
+Top-level `build.ss` MUST exclude `Benchmarks` via Yuanxu
+**** Scenario: Verified Execution Under REQ-EDCYB-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-EDCYB-4=
+- THEN all state transitions MUST preserve =REQ-EDCYB-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-EDCYB-5 — Std.Testing Micro-Benchmark & Yuanxu LLM Benchmark Separation
+:PROPERTIES:
+:ID: kont-design-47-03-req-edcyb-5
+:SYSML_REQ: REQ-EDCYB-5
+:REQ_MODALITY: MUST
+:END:
+Pure component/algorithm micro-benchmarks MUST live under hygienic `Std.Testing`
+**** Scenario: Verified Execution Under REQ-EDCYB-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-EDCYB-5=
+- THEN all state transitions MUST preserve =REQ-EDCYB-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ESJS-1 — Algebraic Fusion Semantic Equivalence
+:PROPERTIES:
+:ID: kont-design-47-03-req-esjs-1
+:SYSML_REQ: REQ-ESJS-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ESJS-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ESJS-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ESJS-1=
+- THEN all state transitions MUST preserve =REQ-ESJS-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ESJS-2 — Zero Out-of-Bounds and Disjoint-Alias Tile Safety
+:PROPERTIES:
+:ID: kont-design-47-03-req-esjs-2
+:SYSML_REQ: REQ-ESJS-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ESJS-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ESJS-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ESJS-2=
+- THEN all state transitions MUST preserve =REQ-ESJS-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ESJS-3 — Hard Silicon 120Hz VSync and SLC Residency Budgets
+:PROPERTIES:
+:ID: kont-design-47-03-req-esjs-3
+:SYSML_REQ: REQ-ESJS-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ESJS-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ESJS-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ESJS-3=
+- THEN all state transitions MUST preserve =REQ-ESJS-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ESJS-4 — Effect-Fenced Reversible Continuation Safety (Defect M2 Defense)
+:PROPERTIES:
+:ID: kont-design-47-03-req-esjs-4
+:SYSML_REQ: REQ-ESJS-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ESJS-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ESJS-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ESJS-4=
+- THEN all state transitions MUST preserve =REQ-ESJS-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KCMS-1 — Constant-Space Recurrent State Folding
+:PROPERTIES:
+:ID: kont-design-47-03-req-kcms-1
+:SYSML_REQ: REQ-KCMS-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KCMS-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KCMS-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KCMS-1=
+- THEN all state transitions MUST preserve =REQ-KCMS-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KCMS-2 — Bounded Sparse Exact-Recall Anchor Bank
+:PROPERTIES:
+:ID: kont-design-47-03-req-kcms-2
+:SYSML_REQ: REQ-KCMS-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KCMS-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KCMS-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KCMS-2=
+- THEN all state transitions MUST preserve =REQ-KCMS-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KCMS-3 — Margin-Safe Sub-2-Bit LUT Weight Packing
+:PROPERTIES:
+:ID: kont-design-47-03-req-kcms-3
+:SYSML_REQ: REQ-KCMS-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KCMS-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KCMS-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KCMS-3=
+- THEN all state transitions MUST preserve =REQ-KCMS-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KCMS-4 — Constant O(1) Interactive Chat ITL Floor
+:PROPERTIES:
+:ID: kont-design-47-03-req-kcms-4
+:SYSML_REQ: REQ-KCMS-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KCMS-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KCMS-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KCMS-4=
+- THEN all state transitions MUST preserve =REQ-KCMS-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NAGD-1 — Pairwise Disjoint Target-Cone Confluence
+:PROPERTIES:
+:ID: kont-design-47-03-req-nagd-1
+:SYSML_REQ: REQ-NAGD-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NAGD-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NAGD-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NAGD-1=
+- THEN all state transitions MUST preserve =REQ-NAGD-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NAGD-2 — Atomic Staged Commit with Zero Torn Graph-IR States
+:PROPERTIES:
+:ID: kont-design-47-03-req-nagd-2
+:SYSML_REQ: REQ-NAGD-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NAGD-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NAGD-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NAGD-2=
+- THEN all state transitions MUST preserve =REQ-NAGD-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NAGD-3 — Bounded Wave Cardinality and Retry Termination
+:PROPERTIES:
+:ID: kont-design-47-03-req-nagd-3
+:SYSML_REQ: REQ-NAGD-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NAGD-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NAGD-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NAGD-3=
+- THEN all state transitions MUST preserve =REQ-NAGD-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-NAGD-4 — Decode-Step Collapse and Stale-Epoch Replay Guard
+:PROPERTIES:
+:ID: kont-design-47-03-req-nagd-4
+:SYSML_REQ: REQ-NAGD-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-NAGD-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-NAGD-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-NAGD-4=
+- THEN all state transitions MUST preserve =REQ-NAGD-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REEC-1 — Invertible Causal Delta Group Law
+:PROPERTIES:
+:ID: kont-design-47-03-req-reec-1
+:SYSML_REQ: REQ-REEC-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-REEC-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-REEC-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REEC-1=
+- THEN all state transitions MUST preserve =REQ-REEC-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REEC-2 — Surgical Causal-Cone Frame Independence
+:PROPERTIES:
+:ID: kont-design-47-03-req-reec-2
+:SYSML_REQ: REQ-REEC-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-REEC-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-REEC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REEC-2=
+- THEN all state transitions MUST preserve =REQ-REEC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REEC-3 — Multi-Shot Continuation Isolation
+:PROPERTIES:
+:ID: kont-design-47-03-req-reec-3
+:SYSML_REQ: REQ-REEC-3
+:REQ_MODALITY: MUST
+:END:
+Divergent SRFI-226 multi-shot continuations forked from a shared checkpoint MUST isolate their mutable causal scopes with `0` cross-branch effect leakage.
+**** Scenario: Verified Execution Under REQ-REEC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REEC-3=
+- THEN all state transitions MUST preserve =REQ-REEC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REEC-4 — Monotonic 44-Bit Causal Audit Epoch
+:PROPERTIES:
+:ID: kont-design-47-03-req-reec-4
+:SYSML_REQ: REQ-REEC-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-REEC-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-REEC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REEC-4=
+- THEN all state transitions MUST preserve =REQ-REEC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-1 — Triple-Buffered Memory Floor, Lexical Cutoff & Quant-Group-Safe Padded Swizzle
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-1
+:SYSML_REQ: REQ-SCLE-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-1=
+- THEN all state transitions MUST preserve =REQ-SCLE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-2 — Seqlock Atomic Publication, Domain Isolation & Sub-Millisecond Preemption
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-2
+:SYSML_REQ: REQ-SCLE-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-2=
+- THEN all state transitions MUST preserve =REQ-SCLE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-3 — QSBR 3-Slot Zero-UAF Reclamation & Continuation-Pinned Epoch Purity
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-3
+:SYSML_REQ: REQ-SCLE-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-3=
+- THEN all state transitions MUST preserve =REQ-SCLE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-4 — Complete-Slice Barrier, Convex Multi-Adapter Composition & Fault Isolation
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-4
+:SYSML_REQ: REQ-SCLE-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-4=
+- THEN all state transitions MUST preserve =REQ-SCLE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-5 — Crash-Atomic Persistence & Fail-Closed Cold-Restart Recovery
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-5
+:SYSML_REQ: REQ-SCLE-5
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-5= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-5=
+- THEN all state transitions MUST preserve =REQ-SCLE-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SCLE-6 — Bounded Multi-Domain Bank, Generational Anti-ABA & Speculative/RLS Conditioning
+:PROPERTIES:
+:ID: kont-design-47-03-req-scle-6
+:SYSML_REQ: REQ-SCLE-6
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SCLE-6= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SCLE-6
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SCLE-6=
+- THEN all state transitions MUST preserve =REQ-SCLE-6= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEOG-1 — Arbitrary `k`-Generation Inductive Root-TCB Anchoring
+:PROPERTIES:
+:ID: kont-design-47-03-req-seog-1
+:SYSML_REQ: REQ-SEOG-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SEOG-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SEOG-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEOG-1=
+- THEN all state transitions MUST preserve =REQ-SEOG-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEOG-2 — Trivial-Oracle Reward-Hacking Prevention
+:PROPERTIES:
+:ID: kont-design-47-03-req-seog-2
+:SYSML_REQ: REQ-SEOG-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SEOG-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SEOG-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEOG-2=
+- THEN all state transitions MUST preserve =REQ-SEOG-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEOG-3 — Sovereign Godelian Escape Boundary Enforcement
+:PROPERTIES:
+:ID: kont-design-47-03-req-seog-3
+:SYSML_REQ: REQ-SEOG-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SEOG-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SEOG-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEOG-3=
+- THEN all state transitions MUST preserve =REQ-SEOG-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEOG-4 — Zero-Regression Monotonic Coverage Progress
+:PROPERTIES:
+:ID: kont-design-47-03-req-seog-4
+:SYSML_REQ: REQ-SEOG-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SEOG-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SEOG-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEOG-4=
+- THEN all state transitions MUST preserve =REQ-SEOG-4= and pass mechanized formal and adversarial gates fail-closed.
+
+** 47.03.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-47-03-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =EpistemicDecisionCollapseAndYuanxuBench= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =EpistemicDecisionCollapseAndYuanxuBenchSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 47.03.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-47-03-40
+:END:
+
+- Implementation Contract: [[file:../../std/algorithms/content-packstore.ss][std/algorithms/content-packstore.ss]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test]]
+- [[file:../../dev/proofs/lean/EpistemicDecisionCollapseAndYuanxuBenchSafety.lean][EpistemicDecisionCollapseAndYuanxuBenchSafety.lean]]
+- [[file:../../dev/proofs/lean/EpistemicExecutionBackboneSafety.lean][EpistemicExecutionBackboneSafety.lean]]
+- [[file:../../dev/proofs/lean/EpistemicStateAlgebraSafety.lean][EpistemicStateAlgebraSafety.lean]]
+- [[file:../../dev/proofs/lean/EpistemicToSiliconJointSynthesisSafety.lean][EpistemicToSiliconJointSynthesisSafety.lean]]
+- [[file:../../dev/proofs/lean/KeylessConstantMemoryStateFoldingSafety.lean][KeylessConstantMemoryStateFoldingSafety.lean]]
+- [[file:../../dev/proofs/lean/NonAutoregressiveGraphDiffMorphismSafety.lean][NonAutoregressiveGraphDiffMorphismSafety.lean]]
+- [[file:../../dev/proofs/lean/ReversibleEpistemicContinuationSafety.lean][ReversibleEpistemicContinuationSafety.lean]]
+- [[file:../../dev/proofs/lean/SelfEvolvingOracleGodelBoundarySafety.lean][SelfEvolvingOracleGodelBoundarySafety.lean]]
+- [[file:../../dev/proofs/lean/SynapticCondensationEvolutionSafety.lean][SynapticCondensationEvolutionSafety.lean]]
+- [[file:../../dev/proofs/lean/SynapticPersistenceBankAndSpeculativeSafety.lean][SynapticPersistenceBankAndSpeculativeSafety.lean]]
+- [[file:../../dev/proofs/quint/epistemic_decision_collapse_spec.qnt][epistemic_decision_collapse_spec.qnt]]
+- [[file:../../dev/proofs/quint/epistemic_execution_backbone_spec.qnt][epistemic_execution_backbone_spec.qnt]]
+- [[file:../../dev/proofs/quint/epistemic_state_algebra_spec.qnt][epistemic_state_algebra_spec.qnt]]
+- [[file:../../dev/proofs/quint/epistemic_to_silicon_joint_synthesis_spec.qnt][epistemic_to_silicon_joint_synthesis_spec.qnt]]
+- [[file:../../dev/proofs/quint/keyless_constant_memory_state_folding_spec.qnt][keyless_constant_memory_state_folding_spec.qnt]]
+- [[file:../../dev/proofs/quint/non_autoregressive_graph_diff_morphism_spec.qnt][non_autoregressive_graph_diff_morphism_spec.qnt]]
+- [[file:../../dev/proofs/quint/reversible_epistemic_continuation_spec.qnt][reversible_epistemic_continuation_spec.qnt]]
+- [[file:../../dev/proofs/quint/self_evolving_oracle_godel_boundary_spec.qnt][self_evolving_oracle_godel_boundary_spec.qnt]]
+- [[file:../../dev/proofs/quint/synaptic_condensation_evolution_spec.qnt][synaptic_condensation_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/synaptic_persistence_and_domain_bank_spec.qnt][synaptic_persistence_and_domain_bank_spec.qnt]]

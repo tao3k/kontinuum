@@ -24,7 +24,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
                  exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
         "types.ss"
-        "platform-profile.ss"
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "device-wave-actuator.ss"
         "causal-spec.ss"
         "continuation-batch.ss"

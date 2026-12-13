@@ -21,10 +21,10 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
                  memory-floor-gov?
                  floor-governor-aux-track-binding)
-        (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
                  residency-wave-guard-execute!
                  residency-wave-guard-circuit-breaker)
-        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
                  memory-governor-budget-mb

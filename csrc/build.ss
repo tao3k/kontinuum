@@ -31,10 +31,15 @@
                        (directory-files (path-expand "csrc" %root))))
          (mods (list-sort string<? (map (lambda (f) (string-append "csrc/" (path-strip-extension f))) raw)))
          (mid  (filter (lambda (m) (not (member m '("csrc/ffi-syntax" "csrc/ffi")))) mods)))
-    (cons '(gxc: "compiler/abi/spec-tables")
-          (map %ffi-row (append (if (member "csrc/ffi-syntax" mods) '("csrc/ffi-syntax") '())
-                                mid
-                                (if (member "csrc/ffi" mods) '("csrc/ffi") '()))))))
+    (append
+      '((gxc: "compiler/abi/c/tree")
+        (gxc: "compiler/abi/c/audit")
+        (gxc: "compiler/abi/c-ast")
+        (gxc: "compiler/abi/gvm-c-inline")
+        (gxc: "compiler/abi/spec-tables"))
+      (map %ffi-row (append (if (member "csrc/ffi-syntax" mods) '("csrc/ffi-syntax") '())
+                            mid
+                            (if (member "csrc/ffi" mods) '("csrc/ffi") '()))))))
 
 (def %scheme-cc (string-append "-D___SINGLE_HOST_LIMIT=512" %darwin-cc))
 (def (%scheme-row m extra)

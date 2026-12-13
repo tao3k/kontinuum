@@ -9,6 +9,7 @@
         :tao3k/kontinuum/models/profile/objects
         "../../../../reasoning/temporal-causality/decision-head-core.ss"
         "../../../../reasoning/temporal-causality/store.ss"
+        "../../../../reasoning/temporal-causality/think-risk-semiring.ss"
         "../../../../reasoning/temporal-causality/think-deduction.ss")
 (export temporal-causality-test)
 
@@ -124,4 +125,50 @@
         (when (file-exists? qwen4-dir)
           (check (decision-head-discover qwen4-dir) => #f))
         (when (file-exists? gemma4-dir)
-          (check (decision-head-discover gemma4-dir) => #f))))))
+          (check (decision-head-discover gemma4-dir) => #f))))
+
+    (test-case "RFC-0004 Axiom III+: 60-bit unboxed Conformal Risk Semiring, Open-World CompletenessWitness & Culprit cut-pos"
+      ;; 1. 60-bit provenance tuple fits strictly inside unboxed 64-bit Gambit fixnum (`< 2^60`)
+      (let ((w (ascent-pack-provenance-60 4095 65535 +ascent-risk-top32+)))
+        (check (fixnum? w) => #t)
+        (check (< w +ascent-gambit-fixnum-ceiling60+) => #t)
+        (check (ascent-provenance-epoch w) => 4095)
+        (check (ascent-provenance-cut-pos w) => 65535)
+        (check (ascent-provenance-risk-milli w) => +ascent-risk-top32+))
+      ;; 2. Mahalanobis OOD (`420 > 300`) fails closed to `+ascent-risk-top32+`
+      (check (ascent-conformal-lcb-risk-milli 0.99 0.01 420 300) => +ascent-risk-top32+)
+      ;; 3. 20-hop Min-Margin Mirage (`20 * 73 = 1460 > 105`) is rejected by tropical union risk!
+      (let* ((r-step (ascent-conformal-lcb-risk-milli 0.95 0.02 120 300))
+             (p20    (let lp ((i 0) (acc '()))
+                       (if (= i 20) acc
+                           (lp (+ i 1)
+                               (cons (list (string->symbol (string-append "G" (number->string i)))
+                                           'solved 'ok
+                                           (ascent-pack-provenance-60 2 (+ 100 (* i 10)) r-step))
+                                     acc)))))
+             (g20    (map (lambda (x) (list (car x) (cadr x) (caddr x))) p20))
+             (rep20  (ascent-evaluate-conformal-semiring '() p20 '() '() g20 lineage-epoch: 2)))
+        (check (> (ascent-conformal-report-total-risk-milli rep20) +ascent-tau-cert-default-milli+) => #t)
+        (check (ascent-conformal-report-admitted? rep20) => #f))
+      ;; 4. Open-World Stratified Negation blocks uncertified `!conflict` when `completeness-witness? = #f`
+      (let* ((f-clean (list 'nodeA 'safe 'yes (ascent-pack-provenance-60 3 64 20)))
+             (rep-ow  (ascent-evaluate-conformal-semiring
+                        '() (list f-clean) '() '((safe poisoned)) '((nodeA safe yes))
+                        lineage-epoch: 3 completeness-witness?: #f omit-risk-milli: 280))
+             (rep-cw  (ascent-evaluate-conformal-semiring
+                        '() (list f-clean) '() '((safe poisoned)) '((nodeA safe yes))
+                        lineage-epoch: 3 completeness-witness?: #t omit-risk-milli: 280)))
+        (check (ascent-conformal-report-admitted? rep-ow) => #f)
+        (check (ascent-conformal-report-admitted? rep-cw) => #t)
+        (check (ascent-conformal-report-total-risk-milli rep-cw) => 20))
+      ;; 5. Defect M6 stale-epoch drop + Maximal-Risk `UNSAT` Culprit `cut-pos` (`argmax r_j^LCB`)
+      (let* ((f-stale (list 'x 'zero 'true  (ascent-pack-provenance-60 4 32 950)))
+             (f-low   (list 'x 'nonzero 'true (ascent-pack-provenance-60 5 80 15)))
+             (f-high  (list 'x 'zero 'true  (ascent-pack-provenance-60 5 312 640)))
+             (rep-u   (ascent-evaluate-conformal-semiring
+                        '() (list f-stale f-low f-high) '() '((zero nonzero)) '((x nonzero true))
+                        lineage-epoch: 5)))
+        (check (ascent-conformal-report-stale-epoch-dropped rep-u) => 1)
+        (check (ascent-conformal-report-unsat? rep-u) => #t)
+        (check (ascent-conformal-report-culprit-cut-pos rep-u) => 312)
+        (check (ascent-conformal-report-culprit-risk-milli rep-u) => 640)))))

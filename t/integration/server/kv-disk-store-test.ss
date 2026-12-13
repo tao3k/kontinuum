@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme Actor-Fanout unit suite for Tier-3 Content-Addressed Persistent
-;;; Disk KV Store (`server/emmu-kv-tiering-plane/kv-disk-store.ss` + `csrc/core/arena_disk.c`).
+;;; Disk KV Store (`runtime/emmu-kv/features/kv-disk-store/store.ss` + `csrc/core/arena_disk.c`).
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store)
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store)
 
 (export kv-disk-store-test)
 

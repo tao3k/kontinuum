@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 21.01 Declarative Machine Envelopes & json-proto Profiles
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 21.01 Declarative Machine Envelopes & json-proto Profiles :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-21-01-declarative-profiles
+:CUSTOM_ID: jd-21-01
+:JD_AREA: 20-29
+:JD_ID: 21.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:ABSTRACTION_LEVEL: declarative-config
+:POO_CONTRACT: profiles/platforms/types.ss::MachineProfileSpecContract
+:SETTLEMENT_FIXTURE: t/yanxu/Profiles/platforms/platforms-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_USER_SECTION :: [[file:../10-19-users/11.01-apple-silicon-workstation-bundle.org::#jd-11-01-10][11.01.10 Hardware Envelope Matrix]]
+- POO_PROTOTYPE :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Profiles/platforms/platforms-test.ss][platforms-test.ss]]
+:END:
+
+Johnny.Decimal =21.01= (=declarative-config=) enables hardware integrators and ML engineers to
+contribute new machine envelopes, model presets, and residency overlays purely
+through typed =json-proto= declarations without touching kernel IR or runtime
+concurrency internals.
+
+** 21.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-21-01-10
+:END:
+
+#+begin_invariant
+Category 21 (declarative-config) contributions MUST express hardware envelopes and model presets strictly through MachineProfileSpecContract and json-proto schemas with zero imperative kernel or C11 changes.
+#+end_invariant
+
+| Owned by L1 Contributors | Sealed by Lower Layers (L2-L5) |
+|--------------------------+--------------------------------|
+| =profiles/platforms/*.ss= hardware descriptors & JSON presets | =kernel/tile-pipeline/= Tile-IR lowering & shader codegen |
+| =ProtoRecord=, =proto-compose=, and =record-extend= overlays | =runtime/= lock-free SPSC, Seqlock, and EMMU slab arenas |
+| Memory ceiling, SRAM limit, and quantization tier defaults | =csrc/= 256-byte blind GPU dispatch actuator substrate |
+
+Every L1 profile is validated at load time against
+[[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+using the typed codec in
+[[file:../../profiles/inference/json-proto-codec.ss::proto-compose][json-proto-codec.ss]].
+Unknown fields or out-of-range memory ceilings fail closed immediately.
+
+** 21.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-21-01-20
+:END:
+
+Compose a new machine or workload preset by extending an existing verified base
+profile via =proto-compose= or =record-extend= rather than duplicating fields:
+
+#+name: jd-21-01-src-1
+#+begin_src scheme
+(import (only-in :tao3k/kontinuum/profiles/platforms/types
+                 MachineProfileSpecContract)
+        (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec
+                 json-proto-datum
+                 proto-compose))
+
+(def (make-studio-128g-profile base-apple-profile)
+  (proto-compose
+    '((profile-id . "apple-m4-max-128g")
+      (max-threadgroup-sram-bytes . 32768)
+      (recommended-wired-mb . 98304)
+      (default-kv-dtype . "fp16"))
+    base-apple-profile))
+#+end_src
+
+** 21.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-21-01-30
+:END:
+
+Every L1 contribution MUST pass typed contract decoding and negative-mutant
+bounds checks in
+[[file:../../t/yanxu/Profiles/platforms/platforms-test.ss][platforms-test.ss]]
+and [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+before merge.
+

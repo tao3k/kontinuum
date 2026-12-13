@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
 
 (export
   epistemic-string-hash-unboxed

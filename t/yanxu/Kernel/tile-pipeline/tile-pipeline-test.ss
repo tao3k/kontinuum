@@ -17,11 +17,12 @@
         :tao3k/kontinuum/kernel/tile-pipeline/gpu-ast-parser
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-prototypes
+        :tao3k/kontinuum/profiles/platforms/tile-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/kernels
         :tao3k/kontinuum/kernel/tile-pipeline/kernel-pipeline
         :tao3k/kontinuum/kernel/tile-pipeline/kernel-synthesis
-        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
+        :tao3k/kontinuum/runtime/decode/tile-pipeline-runner)
 (export tile-pipeline-test)
 
 (def tile-pipeline-test
@@ -33,7 +34,7 @@
              (metal ((.get mod lower-pipeline-for-target) pipe 'apple-metal))
              (cuda ((.get mod lower-pipeline-for-target) pipe 'cuda-sm90))
              (ana  ((.get mod analyze-tile-pipeline) pipe '(2 3)))
-             (rep  ((.get mod run-tile-pipeline-comparison) 32 6)))
+             (rep  (run-tile-pipeline-comparison 32 6)))
         (check (car amx) => 'amx.cblas-sgemm)
         (check (car metal) => 'metal.mps-matrix-mul)
         (check (car cuda) => 'cuda.cutlass-wgmma-tma)
@@ -52,7 +53,7 @@
 
     (test-case "AppleMetalTarget executes live on Metal GPU over zero-copy C11 COW arena with 0-ULP invariance and zero leaks"
       (let* ((mod (.get Kernel tile-pipeline))
-             (mrep ((.get mod run-metal-tile-pipeline-execution) 32 4)))
+             (mrep (run-metal-tile-pipeline-execution 32 4)))
         (when ((.get mod metal-tile-execution-report-metal-available?) mrep)
           (check (string? ((.get mod metal-tile-execution-report-device-name) mrep)) => #t)
           (check ((.get mod metal-tile-execution-report-zero-copy-arena?) mrep) => #t)

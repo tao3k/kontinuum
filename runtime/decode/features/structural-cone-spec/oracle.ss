@@ -370,8 +370,15 @@
            (rft    (and rf (%jget rf "type")))
            (jschem (and rf (%jget rf "json_schema")))
            (schema (and jschem (or (%jget jschem "schema") jschem)))
-           (tools  (and obj (%jget obj "tools"))))
+           (tools  (and obj (%jget obj "tools")))
+           (tgram  (and obj (%jget obj "thinking_grammar"))))
       (cond
+        ((or (and (string? tgram) (string=? tgram "thought-graph-ast"))
+             (eq? tgram 'thought-graph-ast))
+         (let ((oif (compile-request-lr-structural-oracle
+                      'thought-graph-ast encode-text-fn-opt decode-tokens-fn-opt asp-overlay-opt)))
+           (%r01-rec! 5 1)
+           oif))
         ((and (string? rft) (string=? rft "json_schema") schema)
          (let ((keys (%extract-schema-required-keys schema)))
            (if (pair? keys)

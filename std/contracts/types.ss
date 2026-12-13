@@ -23,10 +23,12 @@
   PositiveInt
   NonNegativeInt
   PositiveReal
+  NonNegativeReal
   UnitIntervalReal
   QuantDtypeSymbol
   AccumulatorPrecisionSymbol
   ScalarValueType
+  ProcedureType
   HashTableType
   VectorType
   StructRecordType
@@ -68,6 +70,10 @@
   identity: 'std/positive-real
   .element?: (lambda (x) (and (real? x) (> x 0.0))))
 
+(define-type (NonNegativeReal @ Type.)
+  identity: 'std/non-negative-real
+  .element?: (lambda (x) (and (real? x) (>= x 0.0))))
+
 (define-type (UnitIntervalReal @ Type.)
   identity: 'std/unit-interval-real
   .element?: (lambda (x) (and (real? x) (>= x 0.0) (<= x 1.0))))
@@ -91,6 +97,10 @@
 (define-type ScalarValueType
   (Or Bool Symbol String Integer Real))
 
+(define-type (ProcedureType @ Type.)
+  identity: 'std/procedure
+  .element?: procedure?)
+
 (define-type (HashTableType @ Type.)
   identity: 'std/hash-table
   .element?: hash-table?)
@@ -106,7 +116,7 @@
   .element?: (lambda (x) (and (##structure? x) (not (object? x)))))
 
 (define-type DomainValueType
-  (Or ScalarValueType Object Type StructRecordType VectorType HashTableType))
+  (Or ScalarValueType ProcedureType Object Type StructRecordType VectorType HashTableType))
 
 (define-type DiagnosticEntryType
   (Pair Symbol (Or ScalarValueType (List ScalarValueType))))
@@ -217,6 +227,7 @@
                [(.cc (Record positive-int: [Type]
                              non-negative-int: [Type]
                              positive-real: [Type]
+                             non-negative-real: [Type]
                              unit-interval-real: [Type]
                              quant-dtype-symbol: [Type]
                              accumulator-precision-symbol: [Type]

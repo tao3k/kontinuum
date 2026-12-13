@@ -12,8 +12,8 @@
 ;;;   - `dynamic-config-state.ss` (lock-free `:std/sync/atomic` reads, exception-safe
 ;;;     `:std/sync/mutex-guard` writers, CAS shadow promotion, `O(1)` rollback ring,
 ;;;     and `models` catalog queries)
-;;;   - `dynamic-config-io.ss`    (free-layout `<config-dir>` sync/load/watch/poll and
-;;;     composable `/v1/admin/config/*` HTTP dispatch)
+;;;   - `dynamic-config-io.ss`    (free-layout `<config-dir>` sync/load/watch/poll,
+;;;     `tile-catalog` status introspection, and `/v1/admin/config/*` HTTP dispatch)
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
 (import "dynamic-config-codec.ss"
@@ -55,6 +55,7 @@
   dynamic-config-active-model-profiles
   dynamic-config-default-model-id
   dynamic-config-active-model-catalog-hash
+  dynamic-config-active-tile-catalog-status-hash
   dynamic-config-domain-schema-hash
   dynamic-config-explain-domain-hash
   dynamic-config-history-hash

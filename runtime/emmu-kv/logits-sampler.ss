@@ -19,7 +19,7 @@
 
 (import (only-in :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
                  sampler-uniform)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/vocab-bitset
+        (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset?
                  vocab-bitset-words
                  vocab-bitset-vocab-size))

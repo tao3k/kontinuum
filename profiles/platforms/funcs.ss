@@ -15,13 +15,14 @@
         :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
+        :std/sync/atomic
         :std/sync/spinlock
         (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec json-proto-datum)
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss")
 
 (export
@@ -44,6 +45,9 @@
   registered-machine-profiles
   try-load-machine-profile
   load-machine-profile
+  authoritative-machine-profile
+  publish-authoritative-machine-profile!
+  clear-authoritative-machine-profile!
   active-machine-profile
   set-active-machine-profile!
   with-machine-profile)
@@ -166,6 +170,7 @@
 
 (def *active-machine-profile* (make-parameter #f))
 (def +default-active-machine+ #f)
+(def +authoritative-active-machine-box+ (make-atomic-box #f))
 
 (def (register-machine-profile! mach)
   (validate-machine-profile! mach)
@@ -402,8 +407,24 @@
       (error "load-machine-profile: contract admission failed" res))
     res))
 
+(def (authoritative-machine-profile)
+  (or (atomic-box-ref +authoritative-active-machine-box+ (memory-order acquire))
+      +default-active-machine+
+      (resolve-machine-profile 'macos-apple-pro)
+      (%universal-base)))
+
+(def (publish-authoritative-machine-profile! mach)
+  (validate-machine-profile! mach)
+  (atomic-box-set! +authoritative-active-machine-box+ mach (memory-order release))
+  mach)
+
+(def (clear-authoritative-machine-profile!) => :void
+  (atomic-box-set! +authoritative-active-machine-box+ #f (memory-order release))
+  (void))
+
 (def (active-machine-profile)
   (or (*active-machine-profile*)
+      (atomic-box-ref +authoritative-active-machine-box+ (memory-order acquire))
       (let ((env-p (getenv "KONT_MACHINE_PLATFORM" #f))
             (env-a (getenv "KONT_ACCEL_PROFILE" #f)))
         (cond

@@ -15,53 +15,63 @@
 
 Applies automatically to every subtree whose =:PROPERTIES:= drawer declares
 =:ARTIFACT_KIND: adr=. All property predicates bind strictly =(at scope)= so a
-child subtree cannot spoof the ADR root's governance metadata.
+child subtree cannot spoof the ADR root's governance metadata. Superseded ADRs
+must carry a semantic =:SUPERSEDED_BY: [[id:...]]= pointer to their active
+replacement.
 
 #+name: kontinuum-adr-assertions
 #+begin_src scheme :org-contract
 (assert-org-element "adr.id-prefix" error
   (bindings)
-  (org-elements headline (property-contains property:ID "kont-adr-") (at scope))
+  (org-elements headline (at scope)
+    (property "property:ID" (prefix "kont-adr-")))
   (expect exactly 1)
   (message "ADR root :ID: must use the kont-adr- prefix")
   (fix "set :ID: kont-adr-NNNN on the ADR root headline"))
+
 (assert-org-element "adr.sdd-kind-decision" error
   (bindings)
-  (org-elements headline (property property:SDD_KIND "decision") (at scope))
+  (org-elements headline (at scope)
+    (property "property:SDD_KIND" "decision"))
   (expect exactly 1)
   (message "ADR root must declare :SDD_KIND: decision")
   (fix "set :SDD_KIND: decision in the ADR root :PROPERTIES: drawer"))
+
 (assert-org-element "adr.sdd-status-enum" error
   (bindings)
-  (org-elements headline
-    (any-of (property property:SDD_STATUS "draft")
-            (property property:SDD_STATUS "review")
-            (property property:SDD_STATUS "accepted")
-            (property property:SDD_STATUS "superseded"))
-    (at scope))
+  (org-elements headline (at scope)
+    (property "property:SDD_STATUS" (one-of "draft" "review" "accepted" "superseded")))
   (expect exactly 1)
   (message "ADR :SDD_STATUS: must be one of draft|review|accepted|superseded")
   (fix "set :SDD_STATUS: to a closed-enum lifecycle value"))
+
 (assert-org-element "adr.sdd-viewpoint-enum" error
   (bindings)
-  (org-elements headline
-    (any-of (property property:SDD_VIEWPOINT "runtime")
-            (property property:SDD_VIEWPOINT "kernel")
-            (property property:SDD_VIEWPOINT "compiler")
-            (property property:SDD_VIEWPOINT "memory")
-            (property property:SDD_VIEWPOINT "protocol")
-            (property property:SDD_VIEWPOINT "verification")
-            (property property:SDD_VIEWPOINT "governance"))
-    (at scope))
+  (org-elements headline (at scope)
+    (property "property:SDD_VIEWPOINT"
+              (one-of "runtime" "kernel" "compiler" "memory"
+                      "protocol" "verification" "governance")))
   (expect exactly 1)
   (message "ADR :SDD_VIEWPOINT: must belong to the controlled 7-viewpoint taxonomy")
   (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+
 (assert-org-element "adr.sdd-parent-id-edge" error
   (bindings)
-  (org-elements headline (property-contains property:SDD_PARENT "[[id:") (at scope))
+  (org-elements headline (at scope)
+    (property "property:SDD_PARENT" (contains "[[id:")))
   (expect exactly 1)
   (message "ADR :SDD_PARENT: must carry a semantic [[id:...]] link")
   (fix "set :SDD_PARENT: [[id:kont-rfc-0001][RFC-0001]] or parent ADR/index ID"))
+
+(assert-org-element "adr.superseded-requires-target" error
+  (bindings)
+  (org-elements headline (at scope)
+    (all-of (property "property:SDD_STATUS" "superseded")
+            (not (property "property:SUPERSEDED_BY" (contains "[[id:")))))
+  (expect exactly 0)
+  (message "superseded ADR must declare :SUPERSEDED_BY: [[id:...]] pointing to its active replacement")
+  (fix "add :SUPERSEDED_BY: [[id:kont-adr-NNNN][ADR-NNNN]] to the root :PROPERTIES: drawer"))
+
 (assert-org-element "adr.has-structured-sections" error
   (bindings)
   (org-elements headline (child-of scope))

@@ -23,11 +23,13 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/concurrency/continuation-core
-        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/concurrency/continuation-core)
 
 (export
   with-sched-lock
+  fiber-lane-register-effect-handlers!
+  fiber-lane-effect-handler-installed?
+  fiber-lane-effect-handler-metrics
   +FIBER-PENDING+
   +FIBER-RESUMED+
   +FIBER-ABORTED+
@@ -291,7 +293,7 @@
       (when crossed
         (%lane-c-add! %lane-c-slot-barriers 1)
         (raise (make-commit-barrier-error (:- crossed :symbol) 'fiber-yield reason))))
-    (let* ((cap-ep    (current-continuation-epoch))
+    (let* ((cap-ep    (:- ((%fiber-effect-hooks-current-epoch (%effect-hooks))) :fixnum))
            (resources (capture-continuation-resources sc.prompt-token))
            (demand    (capture-frame-demand-descriptor sc.prompt-token resources)))
       (shift-one-shot-to-control-prompt
@@ -299,15 +301,61 @@
         (lambda (k promote-fn)
           (vector reason payload k promote-fn resources demand cap-ep))))))
 
+;; Wait-free dependency-inversion hook box populated at load time by
+;; `runtime/continuation/features/effect-handlers/handlers.ss` so
+;; `runtime/concurrency` stays strictly below `runtime/continuation` (zero cycle).
+(defstruct %fiber-effect-hooks
+  (with-handlers with-tail-handlers perform resume tail-handler installed? reset-metrics current-epoch metrics)
+  final: #t)
+
+(def %fiber-effect-hooks-box
+  (make-atomic-box
+    (make-%fiber-effect-hooks
+      (lambda (_ht _thunk _pn) (error "effect-handlers module not loaded"))
+      (lambda (_ht _thunk _pn) (error "effect-handlers module not loaded"))
+      (lambda (tag _payload)   (error "effect-handlers module not loaded" tag))
+      (lambda (_ek _val)       (error "effect-handlers module not loaded"))
+      (lambda (_fn)            (error "effect-handlers module not loaded"))
+      (lambda (_tag) #f)
+      (lambda () (void))
+      (lambda () 0)
+      (lambda () '()))))
+
+(def (fiber-lane-register-effect-handlers! (with-h : :procedure)
+                                           (with-tail-h : :procedure)
+                                           (perf : :procedure)
+                                           (res : :procedure)
+                                           (mk-tail : :procedure)
+                                           (inst? : :procedure)
+                                           (rst : :procedure)
+                                           (cur-ep : :procedure)
+                                           (metrics-fn : :procedure))
+  => :void
+  (atomic-box-set! %fiber-effect-hooks-box
+    (make-%fiber-effect-hooks with-h with-tail-h perf res mk-tail inst? rst cur-ep metrics-fn)
+    (memory-order release))
+  (void))
+
+(def (%effect-hooks) => %fiber-effect-hooks
+  (:- (atomic-box-ref %fiber-effect-hooks-box (memory-order acquire))
+      %fiber-effect-hooks))
+
+(def (fiber-lane-effect-handler-installed? (tag : :symbol)) => :boolean
+  (let ((h (%effect-hooks)))
+    (not (not ((%fiber-effect-hooks-installed? h) tag)))))
+
+(def (fiber-lane-effect-handler-metrics)
+  ((%fiber-effect-hooks-metrics (%effect-hooks))))
+
 (def (actor-exec-with-effect-handlers (handler-table :~ hash-table?)
                                     (thunk : :procedure)
                                     (prompt-name : :symbol := 'kont-lane-c-effect))
-  (with-effect-handlers handler-table thunk prompt-name))
+  ((%fiber-effect-hooks-with-handlers (%effect-hooks)) handler-table thunk prompt-name))
 
 (def (actor-exec-with-tail-effect-handlers (handler-table :~ hash-table?)
                                          (thunk : :procedure)
                                          (prompt-name : :symbol := 'kont-lane-c-effect))
-  (with-effect-handlers/kind 'tail handler-table thunk prompt-name #t))
+  ((%fiber-effect-hooks-with-tail-handlers (%effect-hooks)) handler-table thunk prompt-name))
 
 (def (actor-exec-record-lane-c-resume!) => :void
   (%lane-c-add! %lane-c-slot-resumes 1)
@@ -317,14 +365,14 @@
   (%lane-c-add! %lane-c-slot-yields 1)
   (when (eq? tag 'mem-pressure)
     (%lane-c-add! %lane-c-slot-preempts 1))
-  (perform! tag payload))
+  ((%fiber-effect-hooks-perform (%effect-hooks)) tag payload))
 
-(def (actor-exec-resume-effect! (ek : effect-continuation) val)
+(def (actor-exec-resume-effect! ek val)
   (%lane-c-add! %lane-c-slot-resumes 1)
-  (resume-effect-k! ek val))
+  ((%fiber-effect-hooks-resume (%effect-hooks)) ek val))
 
-(def (actor-exec-tail-handler (fn : :procedure)) => tail-effect-handler
-  (make-tail-effect-handler
+(def (actor-exec-tail-handler (fn : :procedure))
+  ((%fiber-effect-hooks-tail-handler (%effect-hooks))
     (lambda (payload)
       (let ((res (fn payload)))
         (%lane-c-add! %lane-c-slot-resumes 1)
@@ -601,7 +649,7 @@
 
 (def (actor-exec-reset-continuation-counters!) => :void
   (atomic-box-set! %lane-c-sink-box (%make-lane-c-sink) (memory-order release))
-  (reset-effect-handler-metrics!)
+  ((%fiber-effect-hooks-reset-metrics (%effect-hooks)))
   (void))
 
 (defstruct %fiber-continuation-lane-adapter () final: #t)

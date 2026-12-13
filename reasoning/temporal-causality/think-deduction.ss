@@ -13,9 +13,11 @@
 (import :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :gerbil-ascent/program/api)
+        :gerbil-ascent/program/api
+        "./think-risk-semiring.ss")
 
-(export (struct-out ascent-think-spec)
+(export (import: "./think-risk-semiring.ss")
+        (struct-out ascent-think-spec)
         (struct-out ascent-think-verdict)
         set-ascent-think-effect-dispatcher!
         ascent-think-dispatch-effect!
@@ -27,6 +29,7 @@
         ascent-think-post-close-echo-token?
         ascent-think-sanitize-post-close-answer
         ascent-deduce-certified-think-state
+        ascent-deduce-conformal-think-state
         ascent-decide-from-receipts
         ascent-use-dred-incremental?
         ascent-think-step-with-effects!
@@ -42,6 +45,8 @@
         *at-uncertified-blocks*
         *at-net-negative-blocks*
         *at-echo-tags-suppressed*
+        *at-conformal-risk-blocks*
+        *at-culprit-rewinds*
         reset-ascent-think-deduction-metrics!)
 
 ;; Declarative task knowledge specification for in-flight `<think>` deduction:
@@ -81,6 +86,8 @@
 (def *at-uncertified-blocks*      (make-fx-counter 0))
 (def *at-net-negative-blocks*     (make-fx-counter 0))
 (def *at-echo-tags-suppressed*    (make-fx-counter 0))
+(def *at-conformal-risk-blocks*   (make-fx-counter 0))
+(def *at-culprit-rewinds*         (make-fx-counter 0))
 
 ;; Dependency-inverted wait-free atomic effect dispatcher: `(fn tag payload default-thunk)`.
 (def *at-effect-dispatcher-box* (make-atomic-box #f))
@@ -110,6 +117,8 @@
   (fx-counter-set! *at-uncertified-blocks* 0)
   (fx-counter-set! *at-net-negative-blocks* 0)
   (fx-counter-set! *at-echo-tags-suppressed* 0)
+  (fx-counter-set! *at-conformal-risk-blocks* 0)
+  (fx-counter-set! *at-culprit-rewinds* 0)
   (void))
 
 ;;; =========================================================================
@@ -479,6 +488,77 @@
               (make-ascent-think-verdict
                 'net-negative-short-circuit-blocked v.solved-goals v.conflicts v.derived-count "")))
           vd)))))
+
+;; RFC-0004 Axiom III+: Conformal Risk Semiring + Open-World `CompletenessWitness` + Culprit Rewind Gate.
+;; Returns `(values ascent-think-verdict ascent-conformal-report)`.
+(def (ascent-deduce-conformal-think-state
+       (spec : ascent-think-spec)
+       (clause-facts : :list)
+       (projection-mode : :symbol)
+       (est-remaining : :fixnum)
+       (inject-cost : :fixnum)
+       (answer-overhead : :fixnum)
+       lineage-epoch:        (lineage-epoch : :fixnum := 1)
+       tau-cert-milli:       (tau-cert-milli : :integer := +ascent-tau-cert-default-milli+)
+       completeness-witness?: (completeness-witness? : :boolean := #t)
+       omit-risk-milli:      (omit-risk-milli : :integer := 280)
+       audit-0ulp?:          (audit-0ulp? : :boolean := #f)
+       frontier-closed?:     (frontier-closed? : :boolean := #t)
+       opaque-frame?:        (opaque-frame? : :boolean := #f)
+       rewinds-used:         (rewinds-used : :fixnum := 0)
+       max-rewinds:          (max-rewinds : :fixnum := 3))
+  (fx-counter-add! *at-probes* 1)
+  (cond
+   (audit-0ulp?
+    (fx-counter-add! *at-audit-blocks* 1)
+    (values (make-ascent-think-verdict 'custody-audit-blocked '() '() 0 "")
+            (make-ascent-conformal-report #f #f +ascent-risk-top32+ 0 0 0 '() '())))
+   ((not (ascent-certified-projection-mode? projection-mode))
+    (fx-counter-add! *at-uncertified-blocks* 1)
+    (values (make-ascent-think-verdict 'uncertified-projection-blocked '() '() 0 "")
+            (make-ascent-conformal-report #f #f +ascent-risk-top32+ 0 0 0 '() '())))
+   (else
+    (using (sp spec :- ascent-think-spec)
+      (let ((rep (ascent-evaluate-conformal-semiring
+                   sp.known-facts clause-facts sp.implications sp.contradictions sp.goals
+                   lineage-epoch: lineage-epoch
+                   tau-cert-milli: tau-cert-milli
+                   frontier-closed?: frontier-closed?
+                   opaque-frame?: opaque-frame?
+                   completeness-witness?: completeness-witness?
+                   omit-risk-milli: omit-risk-milli)))
+        (using (r rep :- ascent-conformal-report)
+          (let ((dcnt (length r.solved-goals)))
+            (cond
+             (r.unsat?
+              (if (fx>= rewinds-used max-rewinds)
+                (begin
+                  (fx-counter-add! *at-rewind-budget-exhausted* 1)
+                  (values (make-ascent-think-verdict 'rewind-budget-exhausted r.solved-goals r.conflicts dcnt "")
+                          rep))
+                (begin
+                  (fx-counter-add! *at-early-rewinds* 1)
+                  (fx-counter-add! *at-culprit-rewinds* 1)
+                  (values (make-ascent-think-verdict 'early-rewind-contradiction r.solved-goals r.conflicts dcnt "")
+                          rep))))
+             ((and (pair? sp.goals) (fx>= (length r.solved-goals) (length sp.goals)))
+              (cond
+               ((and (pair? sp.contradictions) (or (not frontier-closed?) opaque-frame?))
+                (fx-counter-add! *at-frontier-blocks* 1)
+                (values (make-ascent-think-verdict 'await-frontier-closed r.solved-goals '() dcnt "") rep))
+               ((> r.total-risk-milli tau-cert-milli)
+                (fx-counter-add! *at-conformal-risk-blocks* 1)
+                (values (make-ascent-think-verdict 'conformal-risk-exceeded r.solved-goals '() dcnt "") rep))
+               ((not (ascent-short-circuit-net-gain? est-remaining inject-cost answer-overhead))
+                (fx-counter-add! *at-net-negative-blocks* 1)
+                (values (make-ascent-think-verdict 'net-negative-short-circuit-blocked r.solved-goals '() dcnt "") rep))
+               (else
+                (fx-counter-add! *at-short-circuits* 1)
+                (values (make-ascent-think-verdict 'short-circuit-think r.solved-goals '() dcnt
+                                                   (ascent-format-clean-think-close))
+                        rep))))
+             (else
+              (values (make-ascent-think-verdict 'continue r.solved-goals '() dcnt "") rep))))))))))
 
 ;;; Execute one Lane-B Ascent probe and dispatch algebraic effects
 ;;; (`'ascent-subgoal-solved` or `'ascent-contradiction`) via the injected handler.

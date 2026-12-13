@@ -46,4 +46,6 @@
               memory-governor-policy
               checkpoint-protocol
               serving-session-records
-              scheduler-credit))
+              scheduler-credit
+              memory-governor
+              residency-wave-guard))

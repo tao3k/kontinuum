@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor)
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor)
 
 (export memory-governor-4g-5g-test)
 

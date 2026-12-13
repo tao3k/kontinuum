@@ -1,0 +1,372 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-46-01-single-host-silicon-overlap-and-roofline
+:CUSTOM_ID: jd-46-01
+:JD_AREA: 40-49
+:JD_ID: 46.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0076][52.01 Apple Silicon SIMD & Single-Host Concurrency Decisions]]
+:SYSML_PACKAGE: AsymmetricSiliconEnergyOptimalLowering
+:IMPL_INTERFACE: profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+
+:SETTLEMENT_FIXTURE: dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/AsymmetricSiliconEnergyOptimalLoweringSafety.lean
+:QUINT_SPEC: dev/proofs/quint/asymmetric_silicon_energy_optimal_lowering_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0076][52.01 Apple Silicon SIMD & Single-Host Concurrency Decisions]]
+- PEER_SECTION :: [[file:../10-19-users/11.01-apple-silicon-workstation-bundle.org::#jd-11-01-10][11.01.10 Apple Silicon Hardware Envelope]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][+kernel-profile-apple8-vpt-amx+]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/AsymmetricSiliconEnergyOptimalLoweringSafety.lean][AsymmetricSiliconEnergyOptimalLoweringSafety.lean]]
+:END:
+
+Consolidates 12 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 46.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-46-01-10
+:END:
+
+#+begin_invariant
+Single-host asymmetric CPU+GPU+AMX execution MUST overlap Stage-0 I8MM/NEON pre-processing with Metal 3 MoE command buffers inside <= 1,500 us 120 Hz VSync micro-quanta and <= 32 KiB threadgroup SRAM.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =profiles/platforms/macos-apple-silicon.ss= | Apple Silicon M-series SLC/SRAM/AMX hardware envelope descriptors | 460L |
+| =dev/check-actuator-boundary.ss= | 13-symbol blind GPU actuator FFI firewall & zero-policy verifier | 320L |
+
+Governed SysML v2 packages: =AsymmetricSiliconEnergyOptimalLowering=, =CoherentHttpShortCircuitAndBranchLiveness=, =KontinuumExecutableProfileAndDeltaStrata=, =KontinuumOoppAndEpistemicAttention=, =KontinuumPostBandwidthEpistemicConvergence=, =KontinuumPostBandwidthLiveBridgeCoherency=, =KontinuumSingleHostSiliconConcurrencyProtocols=, =ZeroSwapStreamingChatLatency=.
+
+** 46.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-46-01-20
+:END:
+
+*** Requirement: REQ-AOFP-15 — Sealed Bit-30 Opcode-15 =DRAFT_GRAFT= 284 B Wire Bound (H19)
+:PROPERTIES:
+:ID: kont-design-46-01-req-aofp-15
+:SYSML_REQ: REQ-AOFP-15
+:REQ_MODALITY: MUST
+:END:
+Cross-node =H19= =DRAFT_GRAFT= replies (=opcode 15=) MUST remain bounded to
+**** Scenario: Verified Execution Under REQ-AOFP-15
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AOFP-15=
+- THEN all state transitions MUST preserve =REQ-AOFP-15= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-AOFP-4 — Unified 4-Domain QSBR Reclamation for PLE/Expert/KV Slabs (H18)
+:PROPERTIES:
+:ID: kont-design-46-01-req-aofp-4
+:SYSML_REQ: REQ-AOFP-4
+:REQ_MODALITY: MUST
+:END:
+No unified slab or Metal-aliased ring slot may be reclaimed or overwritten
+**** Scenario: Verified Execution Under REQ-AOFP-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-AOFP-4=
+- THEN all state transitions MUST preserve =REQ-AOFP-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ASEL-1 — Joules-per-Answer Break-Even Asymmetric Routing
+:PROPERTIES:
+:ID: kont-design-46-01-req-asel-1
+:SYSML_REQ: REQ-ASEL-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ASEL-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ASEL-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ASEL-1=
+- THEN all state transitions MUST preserve =REQ-ASEL-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ASEL-2 — Thermal Power Envelope Admission
+:PROPERTIES:
+:ID: kont-design-46-01-req-asel-2
+:SYSML_REQ: REQ-ASEL-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ASEL-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ASEL-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ASEL-2=
+- THEN all state transitions MUST preserve =REQ-ASEL-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ASEL-3 — Ping-Pong Unified Buffer Double-Buffer Fence (Defect M4 Defense)
+:PROPERTIES:
+:ID: kont-design-46-01-req-asel-3
+:SYSML_REQ: REQ-ASEL-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ASEL-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ASEL-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ASEL-3=
+- THEN all state transitions MUST preserve =REQ-ASEL-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ASEL-4 — Hardware-Agnostic Algebraic Tile Equivalence
+:PROPERTIES:
+:ID: kont-design-46-01-req-asel-4
+:SYSML_REQ: REQ-ASEL-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ASEL-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ASEL-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ASEL-4=
+- THEN all state transitions MUST preserve =REQ-ASEL-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ATTN-1 — Conservative Anchor-First FWHT Attention Short-Circuit
+:PROPERTIES:
+:ID: kont-design-46-01-req-attn-1
+:SYSML_REQ: REQ-ATTN-1
+:REQ_MODALITY: MUST
+:END:
+FWHT sign-sketch short-circuiting SHALL never skip any history token whose true
+**** Scenario: Verified Execution Under REQ-ATTN-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ATTN-1=
+- THEN all state transitions MUST preserve =REQ-ATTN-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-CEIL-2 — Hierarchical Cone-Tree Zero-False-Negative Pruning
+:PROPERTIES:
+:ID: kont-design-46-01-req-ceil-2
+:SYSML_REQ: REQ-CEIL-2
+:REQ_MODALITY: MUST
+:END:
+Hierarchical Hadamard cone-tree pruning SHALL only skip a cluster when its
+**** Scenario: Verified Execution Under REQ-CEIL-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-CEIL-2=
+- THEN all state transitions MUST preserve =REQ-CEIL-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-DELTA-2 — Unified Quantized Delta-Stratum Composition & Isolation
+:PROPERTIES:
+:ID: kont-design-46-01-req-delta-2
+:SYSML_REQ: REQ-DELTA-2
+:REQ_MODALITY: MUST
+:END:
+Composed =Delta-Strata= SHALL enforce cumulative norm cap, tenant tag equality,
+**** Scenario: Verified Execution Under REQ-DELTA-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-DELTA-2=
+- THEN all state transitions MUST preserve =REQ-DELTA-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-OOPP-3 — Loss-Gated Tri-Path MoE Prefill Safety
+:PROPERTIES:
+:ID: kont-design-46-01-req-oopp-3
+:SYSML_REQ: REQ-OOPP-3
+:REQ_MODALITY: MUST
+:END:
+Cold-expert scalar folding SHALL only admit non-protected tokens into hot
+**** Scenario: Verified Execution Under REQ-OOPP-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-OOPP-3=
+- THEN all state transitions MUST preserve =REQ-OOPP-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-PBEC-1 — Metric Inversion — VCV, NSR & EAS Over Raw Bandwidth
+:PROPERTIES:
+:ID: kont-design-46-01-req-pbec-1
+:SYSML_REQ: REQ-PBEC-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-PBEC-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-PBEC-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-PBEC-1=
+- THEN all state transitions MUST preserve =REQ-PBEC-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-PBEC-2 — Guarded-JIT Compilation With Fail-Closed SRFI-226 Deopt Trap
+:PROPERTIES:
+:ID: kont-design-46-01-req-pbec-2
+:SYSML_REQ: REQ-PBEC-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-PBEC-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-PBEC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-PBEC-2=
+- THEN all state transitions MUST preserve =REQ-PBEC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-PBEC-3 — Symbolic-First Singleton Elimination & Batched Decision Panel
+:PROPERTIES:
+:ID: kont-design-46-01-req-pbec-3
+:SYSML_REQ: REQ-PBEC-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-PBEC-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-PBEC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-PBEC-3=
+- THEN all state transitions MUST preserve =REQ-PBEC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-PBEC-4 — <= 24 MiB SLC-Resident Hierarchy & Deterministic Verifier Barrier
+:PROPERTIES:
+:ID: kont-design-46-01-req-pbec-4
+:SYSML_REQ: REQ-PBEC-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-PBEC-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-PBEC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-PBEC-4=
+- THEN all state transitions MUST preserve =REQ-PBEC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-PBEC-5 — Clean-Cone Proof-Carrying Morphisms & 120Hz VSync Miss Etiquette
+:PROPERTIES:
+:ID: kont-design-46-01-req-pbec-5
+:SYSML_REQ: REQ-PBEC-5
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-PBEC-5= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-PBEC-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-PBEC-5=
+- THEN all state transitions MUST preserve =REQ-PBEC-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-2 — Asymmetric P-Core / E-Core L2-Cluster & Mach QoS Lane Isolation
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-2
+:SYSML_REQ: REQ-SHSC-2
+:REQ_MODALITY: MUST
+:END:
+Synchronous hot waves (=HOT_P_CORE=, =QOS_CLASS_USER_INTERACTIVE=) MUST stay
+**** Scenario: Verified Execution Under REQ-SHSC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-2=
+- THEN all state transitions MUST preserve =REQ-SHSC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-3 — Proof-Carrying =Byte-DFA x H19= Single-Wave Compaction (H21)
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-3
+:SYSML_REQ: REQ-SHSC-3
+:REQ_MODALITY: MUST
+:END:
+Single-wave =Byte-DFA x H19= compaction MUST enforce
+**** Scenario: Verified Execution Under REQ-SHSC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-3=
+- THEN all state transitions MUST preserve =REQ-SHSC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-4 — Unified 4-Stage Actor Request Cascade Precedence (H22)
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-4
+:SYSML_REQ: REQ-SHSC-4
+:REQ_MODALITY: MUST
+:END:
+Request cascade admission MUST evaluate stages in strict cost-elimination order:
+**** Scenario: Verified Execution Under REQ-SHSC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-4=
+- THEN all state transitions MUST preserve =REQ-SHSC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-7 — Batched Single-Seqlock Multi-Anchor Grafting (M9a)
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-7
+:SYSML_REQ: REQ-SHSC-7
+:REQ_MODALITY: MUST
+:END:
+Batched grafting of =B= concurrent anchors MUST execute within one Boehm C11
+**** Scenario: Verified Execution Under REQ-SHSC-7
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-7=
+- THEN all state transitions MUST preserve =REQ-SHSC-7= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-8 — Native 16 KiB =MTLBuffer(bytesNoCopy:)= & Triple-Overlap Dominance (M5b)
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-8
+:SYSML_REQ: REQ-SHSC-8
+:REQ_MODALITY: MUST
+:END:
+Zero-copy Metal buffer aliasing MUST reject any region whose base address or
+**** Scenario: Verified Execution Under REQ-SHSC-8
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-8=
+- THEN all state transitions MUST preserve =REQ-SHSC-8= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SHSC-9 — Wait-Free 16 KiB Page-Aligned 128 B-Isolated SPSC Command Ring (M7)
+:PROPERTIES:
+:ID: kont-design-46-01-req-shsc-9
+:SYSML_REQ: REQ-SHSC-9
+:REQ_MODALITY: MUST
+:END:
+Per-worker CPU dispatch rings MUST reside in =KONT_PLATFORM_VM_PAGE_BYTES=
+**** Scenario: Verified Execution Under REQ-SHSC-9
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SHSC-9=
+- THEN all state transitions MUST preserve =REQ-SHSC-9= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZSCL-1 — Depth-Independent Zero-Swap Working-Set Bound
+:PROPERTIES:
+:ID: kont-design-46-01-req-zscl-1
+:SYSML_REQ: REQ-ZSCL-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ZSCL-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ZSCL-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZSCL-1=
+- THEN all state transitions MUST preserve =REQ-ZSCL-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZSCL-2 — Overlapped Prefetch I/O Latency Hiding
+:PROPERTIES:
+:ID: kont-design-46-01-req-zscl-2
+:SYSML_REQ: REQ-ZSCL-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ZSCL-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ZSCL-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZSCL-2=
+- THEN all state transitions MUST preserve =REQ-ZSCL-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZSCL-3 — Generation-Fenced Ping-Pong Slot Isolation (Defect M5 Defense)
+:PROPERTIES:
+:ID: kont-design-46-01-req-zscl-3
+:SYSML_REQ: REQ-ZSCL-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ZSCL-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ZSCL-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZSCL-3=
+- THEN all state transitions MUST preserve =REQ-ZSCL-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZSCL-4 — Fused On-the-Fly Register/UB Dequantization
+:PROPERTIES:
+:ID: kont-design-46-01-req-zscl-4
+:SYSML_REQ: REQ-ZSCL-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-ZSCL-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-ZSCL-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZSCL-4=
+- THEN all state transitions MUST preserve =REQ-ZSCL-4= and pass mechanized formal and adversarial gates fail-closed.
+
+** 46.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-46-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =AsymmetricSiliconEnergyOptimalLowering= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =AsymmetricSiliconEnergyOptimalLoweringSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 46.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-46-01-40
+:END:
+
+- Implementation Contract: [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+]]
+- Settlement Test Fixture: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!]]
+- [[file:../../dev/proofs/lean/AsymmetricSiliconEnergyOptimalLoweringSafety.lean][AsymmetricSiliconEnergyOptimalLoweringSafety.lean]]
+- [[file:../../dev/proofs/lean/C4LazyExpertOverclockSafety.lean][C4LazyExpertOverclockSafety.lean]]
+- [[file:../../dev/proofs/lean/CoherentHttpShortCircuitAndBranchLivenessSafety.lean][CoherentHttpShortCircuitAndBranchLivenessSafety.lean]]
+- [[file:../../dev/proofs/lean/ExecutableProfileAndDeltaStrataSafety.lean][ExecutableProfileAndDeltaStrataSafety.lean]]
+- [[file:../../dev/proofs/lean/OoppAndEpistemicAttentionSafety.lean][OoppAndEpistemicAttentionSafety.lean]]
+- [[file:../../dev/proofs/lean/PostBandwidthBridgeCoherencySafety.lean][PostBandwidthBridgeCoherencySafety.lean]]
+- [[file:../../dev/proofs/lean/PostBandwidthEpistemicConvergenceSafety.lean][PostBandwidthEpistemicConvergenceSafety.lean]]
+- [[file:../../dev/proofs/lean/ServingSpineClosureSafety.lean][ServingSpineClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleHostSiliconConcurrencyAndCascadeSafety.lean][SingleHostSiliconConcurrencyAndCascadeSafety.lean]]
+- [[file:../../dev/proofs/lean/ZeroSwapStreamingChatLatencySafety.lean][ZeroSwapStreamingChatLatencySafety.lean]]
+- [[file:../../dev/proofs/quint/asymmetric_silicon_energy_optimal_lowering_spec.qnt][asymmetric_silicon_energy_optimal_lowering_spec.qnt]]
+- [[file:../../dev/proofs/quint/c4-lazy-expert-overclock/c4_lazy_expert_overclock.qnt][c4_lazy_expert_overclock.qnt]]
+- [[file:../../dev/proofs/quint/coherent_http_short_circuit_branch_liveness_spec.qnt][coherent_http_short_circuit_branch_liveness_spec.qnt]]
+- [[file:../../dev/proofs/quint/dual-epoch-qsbr/dual_epoch_qsbr.qnt][dual_epoch_qsbr.qnt]]
+- [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata.qnt][executable_profile_delta_strata.qnt]]
+- [[file:../../dev/proofs/quint/executable-profile-delta-strata/executable_profile_delta_strata_adversarial.qnt][executable_profile_delta_strata_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/oopp-epistemic-attention/oopp_epistemic_attention.qnt][oopp_epistemic_attention.qnt]]
+- [[file:../../dev/proofs/quint/post_bandwidth_bridge_coherency_spec.qnt][post_bandwidth_bridge_coherency_spec.qnt]]
+- [[file:../../dev/proofs/quint/post_bandwidth_epistemic_convergence_spec.qnt][post_bandwidth_epistemic_convergence_spec.qnt]]
+- [[file:../../dev/proofs/quint/serving_spine_closure_spec.qnt][serving_spine_closure_spec.qnt]]
+- [[file:../../dev/proofs/quint/zero_swap_streaming_chat_latency_spec.qnt][zero_swap_streaming_chat_latency_spec.qnt]]

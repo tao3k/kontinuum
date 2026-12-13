@@ -1,0 +1,283 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 42.01 Off-Heap Actor Data Plane, Seqlock Lifecycle & Zero-Mutex Serving Sync
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 42.01 Off-Heap Actor Data Plane, Seqlock Lifecycle & Zero-Mutex Serving Sync :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-42-01-actor-data-plane-and-waitfree-sync
+:CUSTOM_ID: jd-42-01
+:JD_AREA: 40-49
+:JD_ID: 42.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0075][55.01 Zero-Copy Actor Fabric & Zero-Mutex Server Decisions]]
+:SYSML_PACKAGE: KontinuumComputePlaneExecutorLifecycle
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean
+:QUINT_SPEC: dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0075][55.01 Zero-Copy Actor Fabric & Zero-Mutex Server Decisions]]
+- PEER_SECTION :: [[file:../20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org::#jd-24-01-10][24.01.10 Pure-Scheme Subsystems]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean][ActorDataPlaneLifecycleProtocolSafety.lean]]
+:END:
+
+Consolidates 44 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 42.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-42-01-10
+:END:
+
+#+begin_invariant
+All serving actors, off-heap lane pipelines, SPSC/SHM rings, and Seqlock A/B hydrate arenas MUST execute with zero raw OS mutex locks on hot request paths and reclaim memory strictly across quiescent epochs.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =server/http-plane/kontinuum-serve.ss= | Zero-mutex HTTP/SSE serving spine & direct-reply actor dispatch | 650L |
+| =runtime/residency/composable-residency-mesh.ss= | Pin-safe deferred retire cache, Seqlock strata & async blit promotion | 600L |
+
+Governed SysML v2 packages: =KontinuumComputePlaneExecutorLifecycle=, =KontinuumFrontierDepthExitVsyncClosure=, =KontinuumKernelVsyncRooflineSlcMicroCore=, =KontinuumRefcountSafeEngineHotswapAndCasTicket=, =KontinuumSpeculativePipelineVsyncLifecycle=, =LayerStreamCoherency=, =MonotonicPrefixPromotionAsyncBlit=, =StdAlgorithmsGovernorSlabPipelineConvergence=.
+
+** 42.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-42-01-20
+:END:
+
+*** Requirement: REQ-KVRS-1 — `[800, 1500] us` VSync Pareto Micro-Quantum Envelope
+:PROPERTIES:
+:ID: kont-design-42-01-req-kvrs-1
+:SYSML_REQ: REQ-KVRS-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KVRS-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KVRS-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KVRS-1=
+- THEN all state transitions MUST preserve =REQ-KVRS-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KVRS-2 — Mandatory `No-Allocate` SLC Bypass on L3 DRAM Dispatches
+:PROPERTIES:
+:ID: kont-design-42-01-req-kvrs-2
+:SYSML_REQ: REQ-KVRS-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KVRS-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KVRS-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KVRS-2=
+- THEN all state transitions MUST preserve =REQ-KVRS-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KVRS-3 — `<= 12 MiB` Looped Micro-Core On-Chip Residency
+:PROPERTIES:
+:ID: kont-design-42-01-req-kvrs-3
+:SYSML_REQ: REQ-KVRS-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KVRS-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KVRS-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KVRS-3=
+- THEN all state transitions MUST preserve =REQ-KVRS-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-KVRS-4 — Tier-1 Zero-DRAM Structural & Copy Drafting
+:PROPERTIES:
+:ID: kont-design-42-01-req-kvrs-4
+:SYSML_REQ: REQ-KVRS-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-KVRS-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-KVRS-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-KVRS-4=
+- THEN all state transitions MUST preserve =REQ-KVRS-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MPAB-1 — Monotonic Ping-Pong Prefix Promotion
+:PROPERTIES:
+:ID: kont-design-42-01-req-mpab-1
+:SYSML_REQ: REQ-MPAB-1
+:REQ_MODALITY: MUST
+:END:
+Multi-turn decision-head prefix caching MUST monotonically promote its pinned
+**** Scenario: Verified Execution Under REQ-MPAB-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MPAB-1=
+- THEN all state transitions MUST preserve =REQ-MPAB-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MPAB-2 — Queue-Ordered Async Metal GDN Blit & Handoff Pipelining
+:PROPERTIES:
+:ID: kont-design-42-01-req-mpab-2
+:SYSML_REQ: REQ-MPAB-2
+:REQ_MODALITY: MUST
+:END:
+GDN pool snapshot/restore blits and GPU-to-GPU hidden-state copies MUST enqueue
+**** Scenario: Verified Execution Under REQ-MPAB-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MPAB-2=
+- THEN all state transitions MUST preserve =REQ-MPAB-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MPAB-3 — Live HTTP/SSE M19 Post-Close Think De-Echo
+:PROPERTIES:
+:ID: kont-design-42-01-req-mpab-3
+:SYSML_REQ: REQ-MPAB-3
+:REQ_MODALITY: MUST
+:END:
+Live HTTP/SSE `/v1/chat/completions` streaming and synchronous responders MUST
+**** Scenario: Verified Execution Under REQ-MPAB-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MPAB-3=
+- THEN all state transitions MUST preserve =REQ-MPAB-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MPAB-4 — Multi-Model Profile & Yuanxu Cold-Qualification Gate
+:PROPERTIES:
+:ID: kont-design-42-01-req-mpab-4
+:SYSML_REQ: REQ-MPAB-4
+:REQ_MODALITY: MUST
+:END:
+Generic `Models.profile` and all four `Reasoning` DI modules MUST qualify
+**** Scenario: Verified Execution Under REQ-MPAB-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MPAB-4=
+- THEN all state transitions MUST preserve =REQ-MPAB-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REHC-1 — Pin-Once Atomic Plan Acquisition (Zero TOCTOU UAF)
+:PROPERTIES:
+:ID: kont-design-42-01-req-rehc-1
+:REQ_MODALITY: MUST
+:END:
+All sync and async execution paths MUST retain the active `exec-plan` inside `plan-mu`
+**** Scenario: Verified Execution Under REQ-REHC-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REHC-1=
+- THEN all state transitions MUST preserve =REQ-REHC-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REHC-2 — CAS-Once Async Ticket Await & 3-Way Plan Conservation
+:PROPERTIES:
+:ID: kont-design-42-01-req-rehc-2
+:REQ_MODALITY: MUST
+:END:
+Competing `engine-batch-await!` calls on the same `exec-ticket` MUST claim completion
+**** Scenario: Verified Execution Under REQ-REHC-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REHC-2=
+- THEN all state transitions MUST preserve =REQ-REHC-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REHC-3 — Sticky Destroy-Fence & Atomic DAG/Bytecode Merge
+:PROPERTIES:
+:ID: kont-design-42-01-req-rehc-3
+:REQ_MODALITY: MUST
+:END:
+Once `engine-destroy!` executes, `engine-destroyed?` MUST remain `#t` permanently and
+**** Scenario: Verified Execution Under REQ-REHC-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REHC-3=
+- THEN all state transitions MUST preserve =REQ-REHC-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REHC-4 — Typed Atomic Engine State & Wait-Free Telemetry
+:PROPERTIES:
+:ID: kont-design-42-01-req-rehc-4
+:REQ_MODALITY: MUST
+:END:
+`engine-runtime-state` MUST store concurrency-sensitive lifecycle and batch counters in
+**** Scenario: Verified Execution Under REQ-REHC-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REHC-4=
+- THEN all state transitions MUST preserve =REQ-REHC-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-REHC-5 — Modularity Cap (`< 800L`), `defmethod/tracked` & Zero-`Any` Scope
+:PROPERTIES:
+:ID: kont-design-42-01-req-rehc-5
+:REQ_MODALITY: MUST
+:END:
+Every module under `runtime/inference-engine/` MUST remain strictly `< 800L` with `0`
+**** Scenario: Verified Execution Under REQ-REHC-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-REHC-5=
+- THEN all state transitions MUST preserve =REQ-REHC-5= and pass mechanized formal and adversarial gates fail-closed.
+
+** 42.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-42-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =KontinuumComputePlaneExecutorLifecycle= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =ActorDataPlaneLifecycleProtocolSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 42.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-42-01-40
+:END:
+
+- Implementation Contract: [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test]]
+- [[file:../../dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean][ActorDataPlaneLifecycleProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorLockFreeCoordinationProtocolSafety.lean][ActorLockFreeCoordinationProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorOffheapLanePipelineProtocolSafety.lean][ActorOffheapLanePipelineProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorProtocolSyncConvergenceSafety.lean][ActorProtocolSyncConvergenceSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorProtocolZeroMutexClosureSafety.lean][ActorProtocolZeroMutexClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean][ActorRaceQuorumStreamProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorServingPlaneProtocolSafety.lean][ActorServingPlaneProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorTransportStageProtocolSafety.lean][ActorTransportStageProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorTransportWireDirectReplyProtocolSafety.lean][ActorTransportWireDirectReplyProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/ActorZeroAllocProtocolSafety.lean][ActorZeroAllocProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/AdaptiveSupervisedActorProtocolSafety.lean][AdaptiveSupervisedActorProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/CompilerControlPlaneSyncSafety.lean][CompilerControlPlaneSyncSafety.lean]]
+- [[file:../../dev/proofs/lean/ComputePlaneExecutorLifecycleSafety.lean][ComputePlaneExecutorLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/DecisionHeadAdapterSyncAndLifecycleSafety.lean][DecisionHeadAdapterSyncAndLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/DelimitedControlDynamicConfigSafety.lean][DelimitedControlDynamicConfigSafety.lean]]
+- [[file:../../dev/proofs/lean/DeltaStrataSyncSafety.lean][DeltaStrataSyncSafety.lean]]
+- [[file:../../dev/proofs/lean/FrontierDepthExitVsyncClosureSafety.lean][FrontierDepthExitVsyncClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/HttpPlaneSyncSafety.lean][HttpPlaneSyncSafety.lean]]
+- [[file:../../dev/proofs/lean/IdwrMeshSyncSafety.lean][IdwrMeshSyncSafety.lean]]
+- [[file:../../dev/proofs/lean/KernelVsyncRooflineAndSlcMicroCoreSafety.lean][KernelVsyncRooflineAndSlcMicroCoreSafety.lean]]
+- [[file:../../dev/proofs/lean/LayerStreamCoherencySafety.lean][LayerStreamCoherencySafety.lean]]
+- [[file:../../dev/proofs/lean/MeshGatewaySyncLifecycleSafety.lean][MeshGatewaySyncLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/MonotonicPrefixPromotionAndAsyncBlitSafety.lean][MonotonicPrefixPromotionAndAsyncBlitSafety.lean]]
+- [[file:../../dev/proofs/lean/PinSafeDeferredRetireCacheAndToctouFreeKvSafety.lean][PinSafeDeferredRetireCacheAndToctouFreeKvSafety.lean]]
+- [[file:../../dev/proofs/lean/RefcountSafeEngineHotswapAndCasTicketSafety.lean][RefcountSafeEngineHotswapAndCasTicketSafety.lean]]
+- [[file:../../dev/proofs/lean/RuntimeSyncPublicationSafety.lean][RuntimeSyncPublicationSafety.lean]]
+- [[file:../../dev/proofs/lean/SchedulerCoreSyncAndVsyncLifecycleSafety.lean][SchedulerCoreSyncAndVsyncLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/SeqlockConsistentAbPackstoreAndAtomicHydrateSafety.lean][SeqlockConsistentAbPackstoreAndAtomicHydrateSafety.lean]]
+- [[file:../../dev/proofs/lean/ServerCorePlanesZeroMutexClosureSafety.lean][ServerCorePlanesZeroMutexClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/SessionTimelineSyncAndSealSafety.lean][SessionTimelineSyncAndSealSafety.lean]]
+- [[file:../../dev/proofs/lean/SpeculativePipelineVsyncLifecycleSafety.lean][SpeculativePipelineVsyncLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/StandardServingProtocolSyncAndLifecycleSafety.lean][StandardServingProtocolSyncAndLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/StdAlgorithmsGovernorSlabAndPipelineConvergenceSafety.lean][StdAlgorithmsGovernorSlabAndPipelineConvergenceSafety.lean]]
+- [[file:../../dev/proofs/lean/StdSyncChannelConvergenceSafety.lean][StdSyncChannelConvergenceSafety.lean]]
+- [[file:../../dev/proofs/lean/StillArenaAndShmRingLifecycleSafety.lean][StillArenaAndShmRingLifecycleSafety.lean]]
+- [[file:../../dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt][actor_data_plane_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_lockfree_coordination_spec.qnt][actor_lockfree_coordination_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_offheap_lane_pipeline_spec.qnt][actor_offheap_lane_pipeline_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_protocol_sync_convergence_spec.qnt][actor_protocol_sync_convergence_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_protocol_zero_mutex_closure_spec.qnt][actor_protocol_zero_mutex_closure_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_race_quorum_stream_spec.qnt][actor_race_quorum_stream_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_serving_plane_spec.qnt][actor_serving_plane_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_transport_stage_spec.qnt][actor_transport_stage_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_transport_wire_direct_reply_spec.qnt][actor_transport_wire_direct_reply_spec.qnt]]
+- [[file:../../dev/proofs/quint/actor_zero_alloc_spec.qnt][actor_zero_alloc_spec.qnt]]
+- [[file:../../dev/proofs/quint/adaptive_supervised_actor_spec.qnt][adaptive_supervised_actor_spec.qnt]]
+- [[file:../../dev/proofs/quint/compiler_control_plane_sync_spec.qnt][compiler_control_plane_sync_spec.qnt]]
+- [[file:../../dev/proofs/quint/compute_plane_executor_lifecycle_spec.qnt][compute_plane_executor_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/decision_head_adapter_sync_lifecycle_spec.qnt][decision_head_adapter_sync_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/delimited_control_dynamic_config_spec.qnt][delimited_control_dynamic_config_spec.qnt]]
+- [[file:../../dev/proofs/quint/delta_strata_sync_spec.qnt][delta_strata_sync_spec.qnt]]
+- [[file:../../dev/proofs/quint/frontier_depth_exit_vsync_closure_spec.qnt][frontier_depth_exit_vsync_closure_spec.qnt]]
+- [[file:../../dev/proofs/quint/http_plane_sync_spec.qnt][http_plane_sync_spec.qnt]]
+- [[file:../../dev/proofs/quint/idwr_mesh_sync_spec.qnt][idwr_mesh_sync_spec.qnt]]
+- [[file:../../dev/proofs/quint/kernel_vsync_roofline_and_slc_microcore_spec.qnt][kernel_vsync_roofline_and_slc_microcore_spec.qnt]]
+- [[file:../../dev/proofs/quint/layer_stream_coherency_spec.qnt][layer_stream_coherency_spec.qnt]]
+- [[file:../../dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt][mesh_gateway_sync_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/monotonic_prefix_promotion_async_blit_spec.qnt][monotonic_prefix_promotion_async_blit_spec.qnt]]
+- [[file:../../dev/proofs/quint/pin_safe_deferred_retire_cache_spec.qnt][pin_safe_deferred_retire_cache_spec.qnt]]
+- [[file:../../dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_spec.qnt][refcount_safe_engine_hotswap_cas_ticket_spec.qnt]]
+- [[file:../../dev/proofs/quint/runtime_sync_publication_spec.qnt][runtime_sync_publication_spec.qnt]]
+- [[file:../../dev/proofs/quint/scheduler_core_sync_vsync_lifecycle_spec.qnt][scheduler_core_sync_vsync_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/seqlock_consistent_ab_packstore_atomic_hydrate_spec.qnt][seqlock_consistent_ab_packstore_atomic_hydrate_spec.qnt]]
+- [[file:../../dev/proofs/quint/server_core_planes_zero_mutex_spec.qnt][server_core_planes_zero_mutex_spec.qnt]]
+- [[file:../../dev/proofs/quint/session_timeline_sync_seal_spec.qnt][session_timeline_sync_seal_spec.qnt]]
+- [[file:../../dev/proofs/quint/speculative_pipeline_vsync_lifecycle_spec.qnt][speculative_pipeline_vsync_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/standard_serving_protocol_sync_lifecycle_spec.qnt][standard_serving_protocol_sync_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/std_algorithms_governor_slab_pipeline_spec.qnt][std_algorithms_governor_slab_pipeline_spec.qnt]]
+- [[file:../../dev/proofs/quint/std_sync_channel_convergence_spec.qnt][std_sync_channel_convergence_spec.qnt]]
+- [[file:../../dev/proofs/quint/still_arena_shm_ring_lifecycle_spec.qnt][still_arena_shm_ring_lifecycle_spec.qnt]]

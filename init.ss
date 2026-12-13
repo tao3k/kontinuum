@@ -203,7 +203,10 @@
       +kv-scope
       +graph-kv-session
       +lineage-session
-      +prompt-prefix-cache)
+      +prompt-prefix-cache
+      +kv-slice-worker
+      +kv-tiering
+      +kv-disk-store)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -228,7 +231,9 @@
       +memory-governor-policy
       +checkpoint-protocol
       +serving-session-records
-      +scheduler-credit)
+      +scheduler-credit
+      +memory-governor
+      +residency-wave-guard)
     (substrate-bridge)
     (wave-compiler
       +int-matmul
@@ -280,6 +285,7 @@
     (tile-schedule
       +roofline-tile-engine
       +csr-dag-analyzer)
+    (tile-crucible)
 
   ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
   :load-modules "./models"

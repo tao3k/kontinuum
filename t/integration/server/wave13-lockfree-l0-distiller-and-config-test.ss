@@ -15,7 +15,7 @@
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
-        :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
+        :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types

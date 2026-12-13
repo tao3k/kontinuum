@@ -25,15 +25,14 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane)
 
 (export
+  actor-exec-register-residency-policy!
   (struct-out exec-policy-snapshot)
   (struct-out suspended-fiber)
   (struct-out kont-fiber-scheduler)
@@ -131,16 +130,46 @@
 (def %lane-a-slot-inline   2)
 (def *exec-pressure-throttles* (make-atomic-fxbox 0))
 
+;; Wait-free dependency-inversion hook box populated at load time by
+;; `runtime/residency/fabric-residency-governor.ss` so `runtime/concurrency`
+;; stays strictly below `runtime/residency` (zero cycle).
+(defstruct %exec-residency-hooks
+  (live-state effective-workers io-submit-admissible? record-throttle)
+  final: #t)
+
+(def %exec-residency-hooks-box
+  (make-atomic-box
+    (make-%exec-residency-hooks
+      (lambda () (values #t #t 0))
+      (lambda (req-w _adm? _madm? _plvl) req-w)
+      (lambda (_tag _adm? _madm? _plvl) #t)
+      (lambda () (void)))))
+
+(def (actor-exec-register-residency-policy! (live-state-fn : :procedure)
+                                            (eff-workers-fn : :procedure)
+                                            (io-admit-fn : :procedure)
+                                            (record-throttle-fn : :procedure))
+  => :void
+  (atomic-box-set! %exec-residency-hooks-box
+    (make-%exec-residency-hooks live-state-fn eff-workers-fn io-admit-fn record-throttle-fn)
+    (memory-order release))
+  (void))
+
+(def (%residency-hooks) => %exec-residency-hooks
+  (:- (atomic-box-ref %exec-residency-hooks-box (memory-order acquire))
+      %exec-residency-hooks))
+
 (def (actor-exec-pressure-throttles) => :fixnum
   (atomic-fxbox-ref *exec-pressure-throttles* (memory-order acquire)))
 
 (def (%exec-governed-workers (req-w : :fixnum)) => :fixnum
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
-    (let ((w (fabric-residency-effective-workers req-w adm? madm? plvl)))
-      (when (and (fx> req-w 1) (fx< w req-w))
-        (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
-        (fabric-residency-governor-record-worker-throttle!))
-      w)))
+  (let ((rh (%residency-hooks)))
+    (let-values (((adm? madm? plvl) ((%exec-residency-hooks-live-state rh))))
+      (let ((w ((%exec-residency-hooks-effective-workers rh) req-w adm? madm? plvl)))
+        (when (and (fx> req-w 1) (fx< w req-w))
+          (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
+          ((%exec-residency-hooks-record-throttle rh)))
+        w))))
 
 (def (%lane-a-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
@@ -283,14 +312,15 @@
   (io-lane-channel))
 
 (def (actor-exec-io-submit! (tag : :symbol) (thunk : :procedure) (comp-opt #f))
-  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
-    (if (not (fabric-residency-io-submit-admissible? tag adm? madm? plvl))
-      (begin
-        (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
-        (fabric-residency-governor-record-worker-throttle!)
-        #f)
-      (let ((pol-lanes (using (p (actor-exec-policy) :- concurrency-profile-desc) p.io-prefetch-lanes)))
-        (io-lane-submit! tag thunk comp-opt pol-lanes)))))
+  (let ((rh (%residency-hooks)))
+    (let-values (((adm? madm? plvl) ((%exec-residency-hooks-live-state rh))))
+      (if (not ((%exec-residency-hooks-io-submit-admissible? rh) tag adm? madm? plvl))
+        (begin
+          (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
+          ((%exec-residency-hooks-record-throttle rh))
+          #f)
+        (let ((pol-lanes (using (p (actor-exec-policy) :- concurrency-profile-desc) p.io-prefetch-lanes)))
+          (io-lane-submit! tag thunk comp-opt pol-lanes))))))
 
 (def (actor-exec-shutdown-io-lanes!) => :void
   (io-lane-shutdown!))
@@ -307,7 +337,7 @@
   (if (and (actor-exec-preempt-on-hard?)
            (fx>= pressure-level 2)
            (fx<= priority 0))
-    (if (effect-handler-installed? 'mem-pressure)
+    (if (fiber-lane-effect-handler-installed? 'mem-pressure)
       (actor-exec-perform-effect! 'mem-pressure pressure-level)
       (actor-exec-fiber-yield! sched 'mem-pressure pressure-level))
     'continued))
@@ -372,7 +402,7 @@
                      ("lane_b_errors" (io-lane-error-count))
                      ("lane_b_rejected" (io-lane-rejected-count))
                      ("residency_pressure_throttles" (actor-exec-pressure-throttles))
-                     ("effect_handlers" (effect-handler-metrics)))))
+                     ("effect_handlers" (fiber-lane-effect-handler-metrics)))))
         (for-each (lambda (kv) (hash-put! h (car kv) (cdr kv))) cm)
         h))))
 

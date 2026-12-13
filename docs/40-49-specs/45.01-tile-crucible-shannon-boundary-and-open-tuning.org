@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 45.01 Declarative TileCrucible, FunFlow Formal CAS & Shannon Cross-Boundary Open Tuning
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 45.01 Declarative TileCrucible, FunFlow Formal CAS & Shannon Cross-Boundary Open Tuning :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-45-01-tile-crucible-shannon-boundary-and-open-tuning
+:CUSTOM_ID: jd-45-01
+:JD_AREA: 40-49
+:JD_ID: 45.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-adr-0005][51.01 Pure-Scheme POO & Tile-IR Foundation Decisions]]
+:SYSML_PACKAGE: KontinuumShannonEntropyBpatRedBlue
+:IMPL_INTERFACE: kernel/tile-crucible/interface.ss::TileCrucible
+:SETTLEMENT_FIXTURE: t/yanxu/Kernel/tile-crucible/shannon-wave-boundary-adversarial-test.ss
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean
+:QUINT_SPEC: dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0005][51.01 Pure-Scheme POO & Tile-IR Foundation Decisions]]
+- PEER_SECTION :: [[file:../20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org::#jd-23-01-10][23.01.10 Tile-IR Primitives & TileCrucible]]
+- CODE_CONTRACT :: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/TileCatalogGovernanceAndFederatedGossipSafety.lean][TileCatalogGovernanceAndFederatedGossipSafety.lean]]
+:END:
+
+Consolidates 4 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 45.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-10
+:END:
+
+#+begin_invariant
+Cross-boundary Tile-Lamport and register-fused wave schedules MUST conserve Shannon sufficient statistics (0 epistemic bit loss, 393,472 B staging memory saved across emmu/zero-copy-uma-map, emmu/stream-bitplane-unpack, and emmu/async-mmap-page-in), forbid CoW x CoW destructive register fusion, enforce FNV-1a-sealed catalog recovery (REQ-SEB-9, REQ-SEB-10), and govern online reloads plus R2-2 homogeneous-silicon federated capsule gossip through four-layer declarative tile-catalog configuration without bespoke entrypoint cold-mounts (REQ-SEB-11).
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =kernel/tile-crucible/wave-boundary.ss= | Shannon cross-boundary capacity gates & 4D anti-reward-hacking envelope | 540L |
+| =kernel/tile-crucible/residency-tier-timing.ss= | Cross-tier EMMU migration timing (393,472 B staging saved) | 420L |
+| =kernel/tile-crucible/hardware-calibration.ss= | Live Apple Metal 13-symbol blind-tape calibration & FNV-1a seal | 460L |
+| =kernel/tile-crucible/catalog-persistence.ss= | Crystallized POO operator catalog persistence & tamper-proof reload | 480L |
+| =kernel/tile-pipeline/tile-op-prototypes.ss= | AttentionSuperTileOp. & EpistemicSuperAttentionCrucible. prototypes | 580L |
+| =profiles/config/tile-catalog.ss= | Declarative L1 =tile-catalog= config domain, cold silicon slots & seal guards | 180L |
+| =runtime/config/cli-bridge.ss= | Lock-free atomic =tile-catalog= cache & =kontinuum config status/reload/rollback= | 580L |
+| =server/http-plane/tile-crucible-openapi.ss= | Lock-free OpenAPI 3.1 & JSON Schema 2020-12 loader, FNV-1a digest & exporter | 120L |
+| =server/http-plane/tile-crucible-serving.ss= | Coupled =/v1/admin/config/tile-catalog= quiescent sync & federated HTTP endpoint | 720L |
+| =server/scheduler-plane/crucible-federated-gossip.ss= | =R2-2= homogeneous-silicon FNV-1a capsule gossip & 5-backend shadow lowering | 620L |
+| =scenarios/federated-tile-catalog-gossip/objects.ss= | 3-node homogeneous Apple vs heterogeneous CUDA =R2-2= cluster mesh drill | 360L |
+| =dev/accept-bare-metal-tile-catalog.ss= | One-command bare-metal Metal calibration, 4-layer config & federated acceptance | 240L |
+
+Governed SysML v2 packages: =KontinuumShannonEntropyBpatRedBlue=.
+
+** 45.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-20
+:END:
+
+*** Requirement: REQ-SEB-1 — Shannon BPAT Wave-Boundary Solver and 4D Anti-Reward-Hacking Gate
+:PROPERTIES:
+:ID: kont-design-45-01-req-seb-1
+:SYSML_REQ: REQ-SEB-1
+:REQ_MODALITY: MUST
+:END:
+`WaveScheduleSolver.` and `POST /v1/tile-crucible/verify-boundary` MUST price wave
+**** Scenario: Verified Execution Under REQ-SEB-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEB-1=
+- THEN all state transitions MUST preserve =REQ-SEB-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEB-3 — Maxwell Demon Observer Bound and Normalized Dual-Speed Evolution
+:PROPERTIES:
+:ID: kont-design-45-01-req-seb-3
+:SYSML_REQ: REQ-SEB-3
+:REQ_MODALITY: MUST
+:END:
+Every speculative drafter, pruner, and background `TileCrucible` probe MUST
+**** Scenario: Verified Execution Under REQ-SEB-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEB-3=
+- THEN all state transitions MUST preserve =REQ-SEB-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEB-4 — Audit0ULP Batch Invariance and Layer-4 Chunked-M VSync Custody
+:PROPERTIES:
+:ID: kont-design-45-01-req-seb-4
+:SYSML_REQ: REQ-SEB-4
+:REQ_MODALITY: MUST
+:END:
+Under `Audit0ULP`, portable Tile AST and Layer-4 linear custody MUST guarantee
+**** Scenario: Verified Execution Under REQ-SEB-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SEB-4=
+- THEN all state transitions MUST preserve =REQ-SEB-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SEB-11 — Four-Layer TileCatalog Governance, Coupled Quiescent Admin & R2-2 Homogeneous Federated Gossip
+:PROPERTIES:
+:ID: kont-design-45-01-req-seb-11
+:SYSML_REQ: REQ-SEB-11
+:REQ_MODALITY: MUST
+:END:
+`Runtime.config` (`tile-catalog`), `/v1/admin/config/tile-catalog/*`, and `serve-ensemble` federated capsule gossip MUST resolve crystallized operator bundles via four-layer boot precedence (`cli-env > config-dir > workload-preset > base-defaults`), reject online cold-slot or unsealed bundle mutations via Obligation E, synchronize reloads and rollbacks strictly at turn-quiescent boundaries (`weight_reloads == 0`, `torn_reads == 0`), preserve `UserCase > Evolution` locks, and block cross-silicon, cross-SRAM, tampered-seal, or untrusted-DID peer capsules fail-closed (`R2-2`), backed by 10 zero-`sorry` Lean 4 theorems in `TileCatalogGovernanceAndFederatedGossipSafety.lean`.
+**** Scenario: Verified Execution Under REQ-SEB-11
+- WHEN an operator reloads `/v1/admin/config/tile-catalog/*` or an ensemble peer broadcasts a `dsl/federated-tile-catalog-capsule`
+- THEN `quiescent-catalog-coordinator` and `crucible-federated-gossip.ss` MUST verify dual FNV-1a seals, homogeneous `target-platform-id` and `max-sram-ceiling-bytes`, and 5-backend shadow lowering before staging/committing at turn quiescence.
+
+** 45.01.25 Open External Tuning Wire Protocol & JSON Schema Contract (Weaver & Marlin)
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-25
+:END:
+
+Kontinuum embeds ZERO external LLM tuning loops inside the inference runtime. External orchestrators (=Weaver= for intra/cross-boundary operator synthesis; =Marlin= for cross-node epistemic donor cuts & homogeneous capsule exchange) drive Kontinuum strictly over the 16-route OpenAPI 3.1 + JSON Schema Draft 2020-12 contract sealed in [[file:../../runtime/residency/manifests/tile-crucible-open-tuning-openapi.json][runtime/residency/manifests/tile-crucible-open-tuning-openapi.json]].
+
+| Method & Route | Request Schema | Response Schema | Quiescent & Status Semantics |
+|----------------+----------------+-----------------+------------------------------|
+| =GET /v1/tile-crucible/openapi.json= | — | =OpenApiSelfDocument= | =200= self-describing OpenAPI 3.1 + JSON Schema 2020-12 |
+| =GET /v1/tile-crucible/telemetry= | — | =QuiescentTelemetryResponse= | =200= wait-free =active_epoch_id=, =active_fence_gen=, =openapi_digest= |
+| =POST /v1/tile-crucible/verify-boundary= | =WaveBoundarySpec= | =VerifyBoundaryResponse= | =200= admitted; =422= Shannon cut or 4D anti-hacking breach |
+| =POST /v1/tile-crucible/measure-wave= | =MeasureWaveRequest= | =MeasureWaveResponse= | =200= 6-preset wave or 3-tier EMMU blind-tape profile |
+| =POST /v1/tile-crucible/capture-calibration= | =CaptureCalibrationRequest= | =HardwareCalibrationSnapshot= | =200= FNV-1a-sealed =dsl/crucible-hardware-calibration= |
+| =POST /v1/tile-crucible/recover-catalog= | =RecoverCatalogRequest= | =SwapOrDrillResponse= | =200= staged/committed; =409= stale gen; =422= tamper rejected |
+| =POST /v1/tile-crucible/adapt= | =AdaptCrucibleRequest= | =AdaptCrucibleResponse= | =200= shadow Pareto + quiescent swap; =409= CAS conflict; =422= gate fail |
+| =POST /v1/tile-crucible/stage-machine= | =StageMachineRequest= | =SwapMutationResponse= | =200= 5-backend AST verified + quiescent stage; =409= CAS; =422= reject |
+| =POST /v1/tile-crucible/rollback= | =EmptyJsonObject= | =SwapMutationResponse= | =200= prior epoch restored (=weight_reloads = 0=); =409= at base |
+| =POST /v1/tile-crucible/federated-capsule= | =FederatedCapsuleAdmissionRequest= | =FederatedCapsuleAdmissionResponse= | =200= admitted; =403= untrusted DID; =422= =R2-2=/seal/Pareto block |
+| =GET /v1/admin/config/tile-catalog= | — | =TileCatalogConfigDocument= | =200= active config (=UserCase > Evolution > Base=) |
+| =GET /v1/admin/config/tile-catalog/status= | — | =TileCatalogAdminStatusResponse= | =200= FNV-1a bundle seals + coupled =quiescent_coordinator= |
+| =GET /v1/admin/config/tile-catalog/schema= | — | =DomainSchemaMetadata= | =200= slot types, cold slots, aliases & tombstones |
+| =POST /v1/admin/config/tile-catalog/plan= | =TileCatalogConfigPatch= | =ConfigPlanReceipt= | =200= dry-run cold-slot & Obligation E pass; =422= rejected |
+| =POST /v1/admin/config/tile-catalog/json= | =TileCatalogConfigPatch= | =AdminMutationReceipt= | =200= atomic config swap + quiescent catalog sync; =422= rejected |
+| =POST /v1/admin/config/tile-catalog/rollback= | =EmptyJsonObject= | =AdminMutationReceipt= | =200= coupled config + catalog epoch rollback; =409= gen 1 |
+
+External =Weaver= / =Marlin= five-step closed-loop integration discipline:
+1. *Handshake & Pin*: Fetch =GET /v1/tile-crucible/openapi.json= and =GET /v1/tile-crucible/telemetry=, pinning =openapi_digest= and =active_fence_gen=.
+2. *Measure Real-Data Wave & Residency*: Call =POST /v1/tile-crucible/measure-wave= (=compare_all_tiers: true= when crossing =warm-uma=, =cold-bitplane=, or =packstore=) to obtain true EMMU staging and Lamport overlap timings.
+3. *Pre-Price Shannon Boundary & 4D Envelope*: Submit =WaveBoundarySpec= to =POST /v1/tile-crucible/verify-boundary= enforcing 0-ULP batch/CoW invariance, =ln_z_drift_milli <= 20=, =risk_milli_nats <= 105=, =ttft_regression_bps <= 10300=, =vsync_slice_us <= 1500=, =inflight_cmdbufs <= 2=, and =host_jitter_pct <= 15=.
+4. *Optimistic Epoch-CAS Quiescent Promotion*: Call =POST /v1/tile-crucible/adapt= (passing =expected_base_gen: active_fence_gen=) or =POST /v1/admin/config/tile-catalog/json= (omitting immutable cold slots =target-platform-id= and =max-sram-ceiling-bytes=). On HTTP =409=, re-read =/v1/tile-crucible/telemetry= and re-evaluate against the new epoch; when =swap_receipt.pending == true=, the candidate is safely staged and auto-commits when the active =<think>= / tool turn closes.
+5. *Homogeneous Gossip or Instant Rollback*: Exchange dual-FNV-1a-sealed =dsl/federated-tile-catalog-capsule= payloads exclusively among identical =(target_platform_id, max_sram_ceiling_bytes)= peers via =POST /v1/tile-crucible/federated-capsule=, or revert instantaneously via =POST /v1/admin/config/tile-catalog/rollback= (=weight_reloads == 0=, =torn_reads == 0=).
+
+** 45.01.26 Five-Backend CST Shadow Firewall, Multi-Cohort Routing & CI Schema Gatekeeper
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-26
+:END:
+
+- *Five-Backend Constitutional CST Audit (=audit-federated-op-5-backends=)*: Every incoming =dsl/federated-tile-catalog-capsule= operator spec in =server/scheduler-plane/crucible-federated-gossip.ss= is lowered across all five GPU =TileLowering= prototypes (=metal=, =cuda=, =rocm=, =ascend=, =vulkan=) into canonical =compiler/abi/c/= CSTs and verified via =c-tree-validate!=, =c-tree-audit-0ulp-clean?=, =c-tree-static-sram-bytes=, and =analyze-c-tree-resources= before turn-quiescent staging.
+- *Multi-Cohort Homogeneous Ensemble Routing*: =partition-ensemble-peers-by-silicon-cohort= and =route-federated-capsule-to-homogeneous-cohort= partition mixed-silicon =serve-ensemble= meshes into disjoint =(target-platform-id, max-sram-ceiling-bytes)= cohorts with zero cross-silicon gossip traffic and receiver-side =R2-2= defense-in-depth.
+- *Reference Wire Client & Breaking-Change CI Gatekeeper*: =dev/weaver_marlin_reference_client.py= (=just drill-weaver-marlin-wire=) enforces recursive JSON Schema Draft 2020-12 validation across all 16 HTTP/1.1 routes, while =dev/verify_openapi_contract_gate.py= (=just verify-openapi-contract-gate=) pins =openapi_digest= (=fnv64:348024dbafcff826=) and kills Red-Team schema/backend drift mutants =M25..M30=.
+
+** 45.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =KontinuumShannonEntropyBpatRedBlue= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =ShannonBoundaryCapacityAndAntiHackingSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+| Cross-Silicon or Tampered Federated Capsule (=R2-2=) | Heterogeneous =cuda-tensor= peer catalog, forged FNV-1a seal, or untrusted peer DID polluting local =macos-apple-pro= dispatch | Rejected fail-closed by 6-gate firewall in =crucible-federated-gossip.ss=, 10 Quint invariants in =tile_catalog_config_governance.qnt=, and 10 Lean theorems in =TileCatalogGovernanceAndFederatedGossipSafety.lean= |
+
+** 45.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-45-01-40
+:END:
+
+- Implementation Contract: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][kernel/tile-crucible/interface.ss::TileCrucible]]
+- OpenAPI 3.1 & JSON Schema 2020-12 Wire Contract: [[file:../../runtime/residency/manifests/tile-crucible-open-tuning-openapi.json][runtime/residency/manifests/tile-crucible-open-tuning-openapi.json]]
+- OpenAPI Contract Exporter: [[file:../../server/http-plane/tile-crucible-openapi.ss][server/http-plane/tile-crucible-openapi.ss]]
+- Weaver & Marlin Reference Wire Client: [[file:../../dev/weaver_marlin_reference_client.py][dev/weaver_marlin_reference_client.py]]
+- OpenAPI & Five-Backend CI Gatekeeper: [[file:../../dev/verify_openapi_contract_gate.py][dev/verify_openapi_contract_gate.py]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Kernel/tile-crucible/shannon-wave-boundary-adversarial-test.ss][t/yanxu/Kernel/tile-crucible/shannon-wave-boundary-adversarial-test.ss]]
+- Coupled Admin & Homogeneous Federated Gossip Fixture: [[file:../../t/yanxu/Server/tile-catalog-admin-and-federated-gossip-test.ss][t/yanxu/Server/tile-catalog-admin-and-federated-gossip-test.ss]]
+- OpenAPI Wire Contract Test Fixture: [[file:../../t/yanxu/Server/tile-crucible-openapi-contract-test.ss][t/yanxu/Server/tile-crucible-openapi-contract-test.ss]]
+- Three-Node Federated Ensemble Scenario Fixture: [[file:../../t/yanxu/Scenarios/federated-tile-catalog-gossip/federated-tile-catalog-gossip-test.ss][t/yanxu/Scenarios/federated-tile-catalog-gossip/federated-tile-catalog-gossip-test.ss]]
+- Bare-Metal Calibration & Four-Layer Injection Runner: [[file:../../dev/accept-bare-metal-tile-catalog.ss][dev/accept-bare-metal-tile-catalog.ss]]
+- [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+- [[file:../../dev/proofs/lean/TileCatalogGovernanceAndFederatedGossipSafety.lean][TileCatalogGovernanceAndFederatedGossipSafety.lean]]
+- [[file:../../dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning.qnt][shannon_boundary_open_tuning.qnt]]
+- [[file:../../dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning_adversarial.qnt][shannon_boundary_open_tuning_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/tile-catalog-config-governance/tile_catalog_config_governance.qnt][tile_catalog_config_governance.qnt]]
+- [[file:../../dev/proofs/quint/tile-catalog-config-governance/tile_catalog_config_governance_adversarial.qnt][tile_catalog_config_governance_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/verify_shannon_boundary_adversarial.py][verify_shannon_boundary_adversarial.py]]

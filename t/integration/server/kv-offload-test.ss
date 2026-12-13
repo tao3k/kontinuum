@@ -2,21 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/emmu-kv-tiering-plane/kv-offload.ss` and transparent
-;;; re-export parity via `server/emmu-kv-tiering-plane/kv-tiering.ss`:
+;;; Pure-Scheme Unit Tests for `runtime/emmu-kv/features/kv-tiering/offload.ss` and transparent
+;;; re-export parity via `runtime/emmu-kv/features/kv-tiering/tiering.ss`:
 ;;;   - `sort-lru-candidates` strict ascending timestamp ordering
 ;;;   - Phase Q2 `sort-group-coherent-lru` (Lean Theorem 71): coldest shared
 ;;;     spine group first, contiguous grouping by `spine-hash > 0`, and
 ;;;     `'spine` strictly preceding sibling `'session` entries so one spill
 ;;;     sweep drops shared HBM refcounts to 0 with 0 duplicate DRAM copies
-;;;   - Transparent re-export & stats reset parity via `server/emmu-kv-tiering-plane/kv-tiering.ss`
+;;;   - Transparent re-export & stats reset parity via `runtime/emmu-kv/features/kv-tiering/tiering.ss`
 
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-offload
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering)
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/offload
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering)
 
 (export kv-offload-test)
 

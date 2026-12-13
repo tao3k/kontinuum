@@ -41,10 +41,13 @@
                  antlr4-source-parser-grammar-rules
                  antlr4-source-parser-literals
                  antlr4-source-parser-syntax-kinds
+                 +iso-bnf-rule-overlay-schema+
                  parse-iso-bnf-source
                  iso-bnf-source-grammar-rules
+                 iso-bnf-source-grammar-rules/overrides
                  iso-bnf-source-literals
                  iso-bnf-source-syntax-kinds)
+        (only-in :gerbil-parser/graph-support/edit utf8-byte-slice)
         (only-in :gerbil-parser/src/compiler/normalize compile-grammar)
         (only-in :gerbil-parser/src/runtime/machine parser-machine? parser-machine-grammar-digest)
         (only-in :gerbil-parser/src/runtime/incremental/session make-incremental-session)
@@ -196,18 +199,54 @@
       (antlr4-source-parser-literals g4 binds)
       entrypoint-opt)))
 
+;; Build `+iso-bnf-rule-overlay-schema+` rule overrides from concise `(rule-sym . replacement-ir)` pairs.
+(def (%expand-iso-bnf-overrides (gid : :symbol) bnf (raw-overrides : :list)) => :list
+  (if (null? raw-overrides)
+    '()
+    (let* ((base-rules (iso-bnf-source-grammar-rules bnf))
+           (meta       `((schema . ,+iso-bnf-rule-overlay-schema+)
+                         (namespace . ,gid)
+                         (name . ,gid)
+                         (sourceVersion . "v1")
+                         (upstreamCommit . "live"))))
+      (let lp ((xs raw-overrides) (acc '()))
+        (if (null? xs)
+          (reverse acc)
+          (let ((ov (car xs)))
+            (if (and (list? ov) (fx= (length ov) 4))
+              (lp (cdr xs) (cons ov acc))
+              (let* ((rsym (:- (car ov) :symbol))
+                     (repl (cdr ov))
+                     (row  (assq rsym base-rules))
+                     (exp  (and row (pair? (cdr row)) (cadr row)))
+                     (kind (if (and (pair? exp) (eq? (car exp) 'alias) (pair? (cdr exp)))
+                             (cadr exp)
+                             rsym)))
+                (lp (cdr xs)
+                    (if exp
+                      (cons (list rsym meta exp `(alias ,kind ,repl)) acc)
+                      acc))))))))))
+
 ;; Lower any ISO/WG3 BNF grammar (`<rule> ::= ...`) through
-;; `:gerbil-parser/language-support/iso-bnf` + `compile-grammar` into `R1` IR.
+;; `:gerbil-parser/language-support/interface` + `compile-grammar` into `R1` IR.
 (def (iso-bnf-source->grammar-ir (gid : :symbol)
                                  (bnf-source : :string)
-                                 (entrypoint-opt #f))
+                                 (entrypoint-opt #f)
+                                 (rule-overrides : :list := '()))
   (let* ((gname (symbol->string gid))
-         (bnf   (parse-iso-bnf-source gname "v1" "live" bnf-source)))
+         (bnf   (parse-iso-bnf-source gname "v1" "live" bnf-source))
+         (ovs   (%expand-iso-bnf-overrides gid bnf rule-overrides))
+         (rules (if (pair? ovs)
+                  (iso-bnf-source-grammar-rules/overrides bnf ovs)
+                  (iso-bnf-source-grammar-rules bnf)))
+         (lits  (if (pair? ovs)
+                  (iso-bnf-source-literals bnf ovs)
+                  (iso-bnf-source-literals bnf))))
     (%compile-normalized-grammar-ir
       gid
-      (iso-bnf-source-grammar-rules bnf)
+      rules
       (iso-bnf-source-syntax-kinds bnf)
-      (iso-bnf-source-literals bnf)
+      lits
       entrypoint-opt)))
 
 (def (%register-and-promote-ir! (gid : :symbol) ir (corpus-samples : :list)
@@ -242,6 +281,7 @@
 (def (compile-iso-bnf-r1-grammar! (gid : :symbol)
                                   (bnf-source : :string)
                                   entrypoint:     (entrypoint-opt #f)
+                                  rule-overrides: (rule-overrides : :list := '())
                                   corpus-samples: (corpus-samples : :list := '())
                                   promote-hard?:  (promote-hard? : :boolean := #t)
                                   source-layer:   (source-layer : :symbol := 'domain-json)
@@ -250,7 +290,7 @@
     (lambda (_e) (values #f 'iso-bnf-compile-error #f))
     (lambda ()
       (%register-and-promote-ir!
-        gid (iso-bnf-source->grammar-ir gid bnf-source entrypoint-opt)
+        gid (iso-bnf-source->grammar-ir gid bnf-source entrypoint-opt rule-overrides)
         corpus-samples promote-hard? source-layer reg))))
 
 ;; ============================================================================
@@ -549,10 +589,11 @@
     (with-catch
       (lambda (_e) (values #f #f #f "" ""))
       (lambda ()
-        (let* ((sess0  (make-incremental-session parser-mach prev-source))
-               (ed     (make-edit edit-start-byte edit-delete-len edit-inserted))
-               (new-s  (apply-edit prev-source ed))
-               (new-n  (string-length new-s)))
+        (let* ((sess0     (make-incremental-session parser-mach prev-source))
+               (ed        (make-edit edit-start-byte edit-delete-len edit-inserted))
+               (new-s     (apply-edit prev-source ed))
+               (new-bytes (string->utf8 new-s))
+               (new-n     (u8vector-length new-bytes)))
           (let-values (((_sess1 inc-rcpt) (parse-incremental-session sess0 ed)))
             (let* ((get-fx    (lambda (k) (let ((p (assq k inc-rcpt))) (if (and p (fixnum? (cdr p))) (cdr p) 0))))
                    (get-str   (lambda (k) (let ((p (assq k inc-rcpt))) (if (and p (string? (cdr p))) (cdr p) ""))))
@@ -561,13 +602,22 @@
                    (reloc-n   (get-fx 'relocatedSuffixTokenCount))
                    (relex-s   (get-fx 'relexStartByte))
                    (relex-e   (get-fx 'relexStopByte))
+                   (relex-cnt (get-fx 'relexedByteCount))
                    (g-dig     (get-str 'grammarDigest))
                    (src-dig   (get-str 'sourceDigest))
-                   (pfx-len   (fxmax 0 (fxmin relex-s new-n)))
-                   (prefix    (if (and (fx> reused-n 0) (fx> pfx-len 0)) (substring new-s 0 pfx-len) ""))
-                   (sfx-start (fxmax pfx-len (fxmin relex-e new-n)))
+                   (pfx-edge  (if (and (fx> reused-n 0) (fx> relex-s 0))
+                                (fxmin relex-s edit-start-byte)
+                                edit-start-byte))
+                   (pfx-len   (fxmax 0 (fxmin pfx-edge new-n)))
+                   (prefix    (if (and (fx> (string-length src-dig) 0) (fx> pfx-len 0))
+                                (utf8-byte-slice new-bytes 0 pfx-len)
+                                ""))
+                   (sfx-edge  (if (and (fx> relex-cnt 0) (fx< (fx+ relex-s relex-cnt) relex-e))
+                                (fx+ relex-s relex-cnt)
+                                relex-e))
+                   (sfx-start (fxmax pfx-len (fxmin sfx-edge new-n)))
                    (suffix    (if (and (or (fx> conv-n 0) (fx> reloc-n 0)) (fx< sfx-start new-n))
-                                (substring new-s sfx-start new-n)
+                                (utf8-byte-slice new-bytes sfx-start new-n)
                                 ""))
                    (pfx-rcpt  (and (fx> (string-length prefix) 0)
                                    (%build-verified-r0-receipt

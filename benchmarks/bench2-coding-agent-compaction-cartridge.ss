@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 
@@ -65,7 +65,7 @@
         (chunk-arch (%repeat-str "ARCH: C4 Stratified Spine + COW Arena + Byte-DFA. " 8))
         (chunk-mod1 (%repeat-str "MOD1: compiler/stratum-graph-kv/core.ss linearize+rebase. " 8))
         (chunk-mod2 (%repeat-str "MOD2: server/emmu-kv-tiering-plane/graph-kv-serve.ss compaction+telemetry. " 8))
-        (chunk-mod3 (%repeat-str "MOD3: server/emmu-kv-tiering-plane/kv-disk-store.ss sha256-cartridge. " 8))
+        (chunk-mod3 (%repeat-str "MOD3: runtime/emmu-kv/features/kv-disk-store/store.ss sha256-cartridge. " 8))
         (chunk-mod4 (%repeat-str "MOD4: csrc/core/hybrid_ssm.c gdn-cow-snapshot. " 8)))
     (list
       (hash ("id" "spine-sys")  ("version" 1) ("stratum" 0) ("suffix" #t) ("parents" '())             ("payload" chunk-sys))

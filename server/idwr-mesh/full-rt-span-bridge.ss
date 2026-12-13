@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
 
 (export
   (struct-out full-rt-worker-ctx)

@@ -38,8 +38,9 @@
   description:       "Base composable POO workload preset"
   models-patch:      #f
   serving-patch:     #f
-  concurrency-patch: #f
-  headroom-patch:    #f)
+  concurrency-patch:  #f
+  headroom-patch:     #f
+  tile-catalog-patch: #f)
 
 ;; 1. Low-latency interactive serving on sparse MoE with disabled thinking overhead.
 (.def (InteractiveLowLatencyPreset. @ [WorkloadPresetBase.])
@@ -154,11 +155,13 @@
     (let ((mp (and (.slot? preset 'models-patch) (.@ preset models-patch)))
           (sp (and (.slot? preset 'serving-patch) (.@ preset serving-patch)))
           (cp (and (.slot? preset 'concurrency-patch) (.@ preset concurrency-patch)))
-          (hp (and (.slot? preset 'headroom-patch) (.@ preset headroom-patch))))
+          (hp (and (.slot? preset 'headroom-patch) (.@ preset headroom-patch)))
+          (tp (and (.slot? preset 'tile-catalog-patch) (.@ preset tile-catalog-patch))))
       (when (hash-table? mp) (hash-put! dm "models" mp))
       (when (hash-table? sp) (hash-put! dm "serving" sp))
       (when (hash-table? cp) (hash-put! dm "concurrency" cp))
-      (when (hash-table? hp) (hash-put! dm "headroom" hp)))
+      (when (hash-table? hp) (hash-put! dm "headroom" hp))
+      (when (hash-table? tp) (hash-put! dm "tile-catalog" tp)))
     dm))
 
 (def (workload-preset->summary-hash preset)

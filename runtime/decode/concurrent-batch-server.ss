@@ -18,7 +18,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
-        "platform-profile.ss"
+        :tao3k/kontinuum/profiles/platforms/platform-profile
         "continuation-batch.ss")
 
 (export

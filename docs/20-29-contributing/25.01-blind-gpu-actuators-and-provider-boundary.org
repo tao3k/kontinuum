@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-25-01-blind-gpu-actuators
+:CUSTOM_ID: jd-25-01
+:JD_AREA: 20-29
+:JD_ID: 25.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:ABSTRACTION_LEVEL: hardware-actuator
+:POO_CONTRACT: dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!
+:SETTLEMENT_FIXTURE: dev/check-actuator-boundary.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.04-emmu-wave-scheduler-and-hetero-pipeline.org::#jd-41-04-10][41.04.10 Wave Scheduler & Async CB Pipeline]]
+- BOUNDARY_GUARD :: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]
+- SETTLEMENT_GATE :: [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]]
+:END:
+
+Johnny.Decimal =25.01= (=hardware-actuator=) is Kontinuum's lowest physical execution boundary,
+governing portable C11 hardware headers (=csrc/include/=) and the blind GPU
+command-buffer actuator loaded dynamically behind a sealed 13-binding FFI wall.
+
+** 25.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-10
+:END:
+
+#+begin_invariant
+Category 25 (hardware-actuator) providers MUST act as policy-free blind command-buffer actuators behind the sealed 13-binding dlopen wall verified by assert-pure-scheme-control-plane-boundary!.
+#+end_invariant
+
+1. *Zero =.c= Files in =csrc/=* (enforced by =just verify-portable-c11=): CPU
+   logic, tokenization, BPE heaps, GGUF parsing, and scheduling live 100% in
+   compiled Gerbil Scheme. Only portable C11 header invariants under
+   =csrc/include/= and the single blind Metal Objective-C actuator
+   [[file:../../csrc/backends/metal/metal_device_actuator.m][metal_device_actuator.m]]
+   are permitted.
+2. *Fixed 256-Byte Blind Dispatch Tape*: Scheme submits pre-solved kernel
+   schedules via the immutable 256-byte =kont_gpu_dispatch_t= descriptor defined
+   in [[file:../../csrc/include/kont_gpu_dispatch.h][kont_gpu_dispatch.h]]. The
+   actuator never allocates model policy state or calls back into Scheme.
+3. *Control-Plane FFI Firewall*: Enforced at build time by
+   [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]].
+
+** 25.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-20
+:END:
+
+All C11 header additions MUST carry compile-time =_Static_assert= layout proofs
+and pure inline bounds predicates verifiable by both =cc -Wall -Wextra -Werror=
+and CBMC:
+
+#+name: jd-25-01-src-1
+#+begin_src c
+#include "kont_gpu_dispatch.h"
+
+_Static_assert(sizeof(kont_gpu_dispatch_t) == 256,
+               "256B blind GPU dispatch tape ABI invariant");
+#+end_src
+
+** 25.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-30
+:END:
+
+Every L5 modification MUST pass =just verify-portable-c11=, =just verify-cbmc=,
+and the pure-Scheme actuator boundary gate in
+[[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][dev/check-actuator-boundary.ss]].
+

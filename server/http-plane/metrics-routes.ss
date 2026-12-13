@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
@@ -34,13 +34,13 @@
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
+        :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
@@ -75,6 +75,10 @@
                  mcone-stratum-metrics-hash)
         (only-in :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
                  EpistemicBackboneTelemetryCollector.)
+        (only-in :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
+                 QuiescentCatalogSwapTelemetryCollector.)
+        (only-in :tao3k/kontinuum/server/http-plane/tile-crucible-serving
+                 server-quiescent-crucible-telemetry-hash)
         (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
                  fanout-tokenize-waves-count
                  fanout-c4-compile-waves-count))
@@ -174,7 +178,8 @@
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
           (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)
           (telemetry-prometheus-lines MconeStratumTelemetryCollector.)
-          (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)))
+          (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)
+          (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
@@ -288,6 +293,7 @@
             ("actor_executor" (actor-exec-metrics))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
+            ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
             ("agent_c4_shield" #t)
@@ -447,6 +453,7 @@
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
             ("think_trap" (think-trap-metrics-hash))
             ("mcone_stratum" (mcone-stratum-metrics-hash))
+            ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 

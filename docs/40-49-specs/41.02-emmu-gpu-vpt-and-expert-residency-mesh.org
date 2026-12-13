@@ -1,0 +1,283 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 41.02 EMMU GPU Virtual Page Table (VPT) & Composable Expert Residency Mesh
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS design
+
+* 41.02 EMMU GPU Virtual Page Table (VPT) & Composable Expert Residency Mesh :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-41-02-emmu-gpu-vpt-residency-mesh
+:CUSTOM_ID: jd-41-02
+:JD_AREA: 40-49
+:JD_ID: 41.02
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081]]
+:SYSML_PACKAGE: KontinuumComposableResidencyMesh
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuGpuVptMeshSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mmu-gpu-vpt-mesh/epistemic_mmu_gpu_vpt_mesh.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_ADR :: [[id:kont-adr-0081][ADR-0081 Epistemic MMU Architecture]]
+- PEER_CONTRIB_SECTION :: [[file:../20-29-contributing/22.01-poo-composite-operators-and-strata.org::#jd-22-01-10][22.01.10 POO Composite Strata]]
+- POO_PROTOTYPE :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuGpuVptMeshSafety.lean][EmmuGpuVptMeshSafety.lean]]
+:END:
+
+Defines the settled Plane-2 / Plane-3 Composable Residency Mesh (=ComposedStrataMesh.= & =ResidencyBoundaryContract.=), 32 GiB zero-copy =mmap= Expert VM Governor, OS-page-aligned =KEXB1= sidecar fusion (=GGUF -> KEXB1=), windowed Metal =mmap= pool with ARM64 NEON dual-tier cold-expert codecs, Open-Strata Metal 3 GPU Expert Virtual Page Table (VPT), direct on-chip mixed-dtype AMX VPT dispatch, per-tensor =IQ4_XS= / =Q4_K= superblock single-CB multi-layer pipelines, tiered =Q4_K -> Q2_EMMU= on-GPU cold-tail requantization (-39.3% model RAM), and autonomous single-CB VPT migration with atomic shadow-bank hot-swap.
+
+** 41.02.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-41-02-10
+:END:
+
+#+begin_invariant
+GPU VPT page mappings and ComposedStrataMesh strata MUST guarantee lock-free epoch-fenced residency transitions with zero unmapped page dereferences during concurrent Metal/SSD/DRAM window promotion.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/residency/composable-residency-mesh.ss= | Plane-2/Plane-3 ResidencyBoundaryContract. & ComposedStrataMesh. | 600L |
+| =runtime/oopp-prefill/tiered-vpt-ring.ss= | Tiered Q4_K -> Q2_EMMU VPT strata & N-bank disjoint async ring | 480L |
+| =runtime/oopp-prefill/vpt-migration-dag.ss= | Single-CB on-GPU cold-tail VPT migration & shadow-bank hot-swap | 480L |
+| =profiles/platforms/macos-apple-silicon.ss= | Apple Silicon VPT + AMX mixed-dtype hardware capability descriptors | 420L |
+| =csrc/include/platform/apple_silicon.h= | Compile-time VPT/AMX tile alignment predicates | 300L |
+
+Consolidated SysML v2 packages governed by this settled specification:
+- =KontinuumComposableResidencyMesh=
+- =KontinuumEmmuExpertBundle=
+- =KontinuumEmmuExpertVm=
+- =KontinuumEmmuGpuVptMesh=
+- =KontinuumEmmuMetalWindowCodec=
+- =KontinuumEmmuTieredVptRing=
+- =KontinuumEmmuVptAmxMixedDtype=
+- =KontinuumEmmuVptMigrationDag=
+- =KontinuumEmmuVptSuperblockPipeline=
+
+** 41.02.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-41-02-20
+:END:
+
+*** Requirement: REQ-EMMU-17 — Demand-Paged Zero-Copy mmap Expert VM Governor
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-17
+:SYSML_REQ: REQ-EMMU-17
+:REQ_MODALITY: MUST
+:END:
+The Expert VM Governor MUST maintain =resident_expert_bytes <=
+
+**** Scenario: Verified Execution Under REQ-EMMU-17
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-17=
+- THEN all state transitions MUST preserve the =REQ-EMMU-17= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-18 — Hardware-Adaptive Gerbil-POO Unified-Memory Residency Policy
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-18
+:SYSML_REQ: REQ-EMMU-18
+:REQ_MODALITY: MUST
+:END:
+=EmmuMemoryResidencyPolicy.=
+
+**** Scenario: Verified Execution Under REQ-EMMU-18
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-18=
+- THEN all state transitions MUST preserve the =REQ-EMMU-18= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-19 — OS-Page-Aligned Interleaved Expert-Bundle Sidecar
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-19
+:SYSML_REQ: REQ-EMMU-19
+:REQ_MODALITY: MUST
+:END:
+=kont_emmu_expert_bundle.h=
+
+*** Requirement: REQ-EMMU-20 — Lock-Free Async Cross-Layer Lookahead & Native Loader Fusion
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-20
+:SYSML_REQ: REQ-EMMU-20
+:REQ_MODALITY: MUST
+:END:
+When attached to =kont_lazy_overclock_t=, the native C11 Loader and C4 Lazy Expert
+
+*** Requirement: REQ-EMMU-21 — Windowed Multi-Buffer Zero-Copy Metal mmap Pool
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-21
+:SYSML_REQ: REQ-EMMU-21
+:REQ_MODALITY: MUST
+:END:
+=metal_mmap_pool.m=
+
+*** Requirement: REQ-EMMU-22 — ARM64 NEON Dual-Tier Cold-Expert Codec
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-22
+:SYSML_REQ: REQ-EMMU-22
+:REQ_MODALITY: MUST
+:END:
+=emmu_q2_codec.c=
+
+*** Requirement: REQ-EMMU-23 — Windowed Zero-Copy Metal Prim Executor
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-23
+:SYSML_REQ: REQ-EMMU-23
+:REQ_MODALITY: MUST
+:END:
+=metal_prim_quant_moe.m=
+
+*** Requirement: REQ-EMMU-24 — Native Multi-Shard GGUF Streaming Open-Strata KEXB1 Compiler
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-24
+:SYSML_REQ: REQ-EMMU-24
+:REQ_MODALITY: MUST
+:END:
+=emmu_gguf_kexb.c=
+
+*** Requirement: REQ-EMMU-25 — Plane-2 / Plane-3 Boundary Contract & Open Composable Residency Mesh
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-25
+:SYSML_REQ: REQ-EMMU-25
+:REQ_MODALITY: MUST
+:END:
+=composable-residency-mesh.ss=
+
+*** Requirement: REQ-EMMU-28 — Open-Strata Metal 3 GPU Expert Virtual Page Table & Bank-Flipped QSBR Hot-Swap
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-28
+:SYSML_REQ: REQ-EMMU-28
+:REQ_MODALITY: MUST
+:END:
+=kont_emmu_gpu_vpt.h=
+
+*** Requirement: REQ-EMMU-29 — Single-Pass Wave-Coalesced Multi-Strata Metal 3 MoE Dispatch & Plane-2/Plane-3 Mesh Binding
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-29
+:SYSML_REQ: REQ-EMMU-29
+:REQ_MODALITY: MUST
+:END:
+=kont_metal_vpt_moe.h=
+
+*** Requirement: REQ-EMMU-30 — Open-Dtype Direct On-Chip GPU VPT Decoding & Wave-Scoped Stratum Residency
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-30
+:SYSML_REQ: REQ-EMMU-30
+:REQ_MODALITY: MUST
+:END:
+=kont_emmu_gpu_vpt.h=,
+
+*** Requirement: REQ-EMMU-31 — Apple Silicon Platform-Scoped Metal 3 simdgroup_matrix AMX Tile-Shared MoE Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-31
+:SYSML_REQ: REQ-EMMU-31
+:REQ_MODALITY: MUST
+:END:
+=apple_silicon.h=,
+
+*** Requirement: REQ-EMMU-32 — Per-Tensor Independent Open Strata & Native IQ4_XS/Q4_K Super-Block VPT Support
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-32
+:SYSML_REQ: REQ-EMMU-32
+:REQ_MODALITY: MUST
+:END:
+=kont_emmu_gpu_vpt.h=
+
+*** Requirement: REQ-EMMU-33 — Zero-Sync Single-Command-Buffer Multi-Layer Pipelined AMX Dispatch
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-33
+:SYSML_REQ: REQ-EMMU-33
+:REQ_MODALITY: MUST
+:END:
+=kont_metal_vpt_moe.h=
+
+*** Requirement: REQ-EMMU-70 — Tiered Mixed-Precision VPT Strata & On-GPU Live Requantization
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-70
+:SYSML_REQ: REQ-EMMU-70
+:REQ_MODALITY: MUST
+:END:
+Tiered mixed-precision VPT execution MUST retain full hot-core precision (=Q4_K=)
+
+*** Requirement: REQ-EMMU-71 — Open N-Bank Disjoint Async Overlapped Mega-Wave Ring
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-71
+:SYSML_REQ: REQ-EMMU-71
+:REQ_MODALITY: MUST
+:END:
+The Mega-Wave async ring executor MUST support an open parameterized bank count
+
+*** Requirement: REQ-EMMU-72 — Autonomous Single-CB Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-72
+:SYSML_REQ: REQ-EMMU-72
+:REQ_MODALITY: MUST
+:END:
+Online cold-tail VPT migration MUST reject execution under Audit-Exact mode
+
+*** Requirement: REQ-EMMU-73 — Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG
+:PROPERTIES:
+:ID: kont-design-emmu-vpt-expert-residency-req-emmu-73
+:SYSML_REQ: REQ-EMMU-73
+:REQ_MODALITY: MUST
+:END:
+The multi-tile shared expert kernels MUST stay within the =16,384 B= half-core
+
+** 41.02.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-41-02-30
+:END:
+
+| Adversarial Mutant / Failure Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|------------------------------------+---------------+-----------------------------------|
+| Torn Shadow-Bank VPT Pointer Swap | Active MoE wave reads partially migrated Q2_EMMU cold-tail page | Prevented by atomic shadow-bank epoch barrier in EmmuVptMigrationDagSafety.lean |
+| Wired-Memory Thrash / macOS Jetsam | Unbounded expert mmap wiring exceeds unified RAM safety watermark | Clamped fail-closed by 32 GiB Expert VM Governor in EmmuExpertVmSafety.lean |
+| Misaligned KEXB1 Sidecar Extent | Sub-page tensor offset breaks zero-copy Metal buffer binding | Rejected at bundle mount by 16 KiB page-alignment gate in EmmuExpertBundleSafety.lean |
+
+** 41.02.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-41-02-40
+:END:
+
+Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors conserved across this settled domain:
+
+- [[file:../../dev/proofs/lean/EmmuExpertBundleSafety.lean][EmmuExpertBundleSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuExpertVmSafety.lean][EmmuExpertVmSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGgufKexbPipelineSafety.lean][EmmuGgufKexbPipelineSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuGpuVptMeshSafety.lean][EmmuGpuVptMeshSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuMetalWindowCodecSafety.lean][EmmuMetalWindowCodecSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuTieredVptRingSafety.lean][EmmuTieredVptRingSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuVptAmxMixedDtypeSafety.lean][EmmuVptAmxMixedDtypeSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuVptMigrationDagSafety.lean][EmmuVptMigrationDagSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuVptSuperblockPipelineSafety.lean][EmmuVptSuperblockPipelineSafety.lean]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-expert-bundle/epistemic_mmu_expert_bundle.qnt][epistemic_mmu_expert_bundle.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-expert-vm/epistemic_mmu_expert_vm.qnt][epistemic_mmu_expert_vm.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-gguf-kexb-pipeline/epistemic_mmu_gguf_kexb_pipeline.qnt][epistemic_mmu_gguf_kexb_pipeline.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-gpu-vpt-mesh/epistemic_mmu_gpu_vpt_mesh.qnt][epistemic_mmu_gpu_vpt_mesh.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-metal-window-codec/epistemic_mmu_metal_window_codec.qnt][epistemic_mmu_metal_window_codec.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-tiered-vpt-ring/epistemic_mmu_tiered_vpt_ring.qnt][epistemic_mmu_tiered_vpt_ring.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-vpt-amx-mixed-dtype/epistemic_mmu_vpt_amx_mixed_dtype.qnt][epistemic_mmu_vpt_amx_mixed_dtype.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-vpt-migration-dag/epistemic_mmu_vpt_migration_dag.qnt][epistemic_mmu_vpt_migration_dag.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-vpt-superblock-pipeline/epistemic_mmu_vpt_superblock_pipeline.qnt][epistemic_mmu_vpt_superblock_pipeline.qnt]]
+- [[file:../../csrc/include/platform/apple_silicon.h::KONT_APPLE_AMX_WAVE_GROUP_MAX][KONT_APPLE_AMX_WAVE_GROUP_MAX]]
+- [[file:../../csrc/include/platform/apple_silicon.h::kont_apple_vpt_amx_tile_ok][kont_apple_vpt_amx_tile_ok]]
+- [[file:../../csrc/include/platform/posix_generic.h::KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX][KONT_PLATFORM_HAS_METAL_SIMDGROUP_AMX]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][+kernel-profile-apple8-vpt-amx+]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss::+macos-apple-silicon-vpt-amx-specs+][+macos-apple-silicon-vpt-amx-specs+]]
+- [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]]
+- [[file:../../runtime/oopp-prefill/tiered-vpt-ring.ss][tiered-vpt-ring.ss]]
+- [[file:../../runtime/oopp-prefill/vpt-migration-dag.ss][vpt-migration-dag.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::make-vpt-migration-stage][make-vpt-migration-stage]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::mesh-register-stratum][mesh-register-stratum]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::mesh-stratum-gpu-dtype][mesh-stratum-gpu-dtype]]
+- [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+

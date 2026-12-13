@@ -1,131 +1,143 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
-#
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Kontinuum Documentation & Living Architecture Index
+#+TITLE: 00.00 Kontinuum Documentation Architecture & Johnny.Decimal Index
 #+PROPERTY: ARTIFACT_CLASS index
-#+OPTIONS: toc:2
+#+PROPERTY: header-args :eval never-export
 
-* Kontinuum Documentation & Living Architecture Index :index:sdd:
+* 00.00 Kontinuum Documentation Architecture & Johnny.Decimal Index :index:sdd:
 :PROPERTIES:
 :ID: kont-doc-root
+:CUSTOM_ID: jd-00-00
+:JD_AREA: 00-09
+:JD_ID: 00.00
 :ARTIFACT_KIND: index
-:SDD_KIND: system
+:PROPERTY_SCHEMA: kontinuum.sdd.index.v1
+:SDD_KIND: index
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: governance
 :SDD_PARENT: none
 :END:
 
-Single authoritative Org-native documentation root for Kontinuum. Every document
-under =docs/= is structurally governed by executable =orgize= =org-contract=
-declarations in [[file:contracts/document-root.org][docs/contracts/]] and
-verified fail-closed via =just verify-docs=.
+:RELATIONS:
+- FOUNDATIONAL_RFC :: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+- USER_PLANE_ENTRY :: [[file:10-19-users/11.01-apple-silicon-workstation-bundle.org::#jd-11-01-10][11.01.10 Apple Silicon Workstation Topology]]
+- CONTRIB_PLANE_ENTRY :: [[file:20-29-contributing/22.01-poo-composite-operators-and-strata.org::#jd-22-01-10][22.01.10 POO Composite Operators]]
+- ARCH_PLANE_ENTRY :: [[file:30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org::#jd-31-01-10][31.01.10 Six-Layer Pure-Scheme Foundation]]
+- SPEC_PLANE_ENTRY :: [[file:40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology & PackStore]]
+- DECISION_PLANE_ENTRY :: [[file:50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org::#jd-53-01-10][53.01.10 EMMU Architectural Decisions]]
+- VERIFIER_ENGINE :: [[file:../dev/verify-docs-contracts.ss::verify-docs-directory!][verify-docs-directory!]]
+:END:
 
-Executable engineering machinery (Justfiles, C/Metal/CUDA codegen, Lean 4 /
-Quint / CBMC proofs, and SysML v2 models) lives strictly under =dev/=,
-[[file:../project.sysml][project.sysml]], and [[file:../benchmarks/README.org][benchmarks/README.org]].
+** 00.00.10 Johnny.Decimal Coordinate System & Org-Contract Governance
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-10
+:END:
 
-** Executable Org-SDD Contracts & Authoring Templates
+#+begin_invariant
+Every settled document in =docs/= is an executable, timeless specification or operational
+fixture governed by Johnny.Decimal coordinates (=AA-BB= / =CC.ID= / =CC.ID.SS=),
+closed-world property schemas (=allowUnknownProperties: false=), first-class =:RELATIONS:=
+AST graph drawers, live =::#jd-...= section and =::Symbol= code/proof bindings, and zero
+chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
+#+end_invariant
 
-- [[file:contracts/document-root.org][Document-Root Contract]] (=kontinuum.document-root.v1= — universal metadata, single SDD root, zero host-path leakage)
-- [[file:contracts/adr-contract.org][ADR Baseline Contract]] (=kontinuum.adr.v1= — closed-enum SDD governance for all =ARTIFACT_KIND=adr=)
-- [[file:contracts/adr-strict-contract.org][ADR Strict SDD Contract]] (=kontinuum.adr-strict.v1= — mandatory Context, Decision, =Requirement:/Scenario:=, and Verification links)
-- [[file:contracts/rfc-contract.org][RFC SDD Contract]] (=kontinuum.rfc.v1= — capability SDD metadata + =Requirement:/Scenario:=)
-- [[file:contracts/architecture-spec-contract.org][Architecture Spec Contract]] (=kontinuum.arch-spec.v1= — subsystem views, audits, and design specs)
-- [[file:contracts/design-spec-contract.org][Engineering Design Spec Contract]] (=kontinuum.design-spec.v1= — SysML v2 =:SYSML_PACKAGE:= / =:SYSML_REQ:= binding, =< 800L= module budget, adversarial failure modes, and anti-drift links)
-- [[file:contracts/property-schema-registry.json][Orgize 20.03 Property Schema Registry]] (=allowUnknownProperties: false=)
-- [[file:templates/adr-template.org][ADR Template]] · [[file:templates/rfc-template.org][RFC Template]] · [[file:templates/design-spec-template.org][Engineering Design Spec Template]]
+| JD Area | Directory / Plane | S-Expression Contract & Schema | Settled Assets |
+|---------+-------------------+--------------------------------+----------------|
+| =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 5 capability RFCs (=01.01..01.05=), 10 contracts, 5 templates |
+| =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
+| =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
+| =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 5 consolidated architectural views (=31.01..31.05=) |
+| =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 14 settled subsystem specs (=41.01..48.01=, 271 SysML =REQ-*=s) |
+| =50-59= | =docs/50-59-decisions/= | =kontinuum.adr-strict.v1= / =kontinuum.sdd.adr.v1= | 8 binding domain decision records (=51.01..58.01=) |
 
-** Authoritative Binding Root Architecture (Read First)
+** 00.00.20 User Deployment & Topology Plane (10-19)
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-20
+:END:
 
-- [[file:../project.sysml][SysML v2 System Architecture Model (project.sysml)]]
-- [[file:adrs/adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073 — Neuro-Symbolic Escape-Velocity & Qwen4-35B-A3B Binding Root Architecture]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0074-open-cadence-federated-evolution-and-c4-residency.org][ADR-0074 — Open-Cadence Federated Evolution & C4-Linearized Lazy Expert Pager]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0075-zero-copy-offheap-actor-fabric-and-session-security.org][ADR-0075 — Zero-Copy Off-Heap Actor Transport Fabric & Session Security]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0076-apple-silicon-single-host-concurrency-and-platform-layer.org][ADR-0076 — Apple Silicon Single-Host Concurrency & Platform Layer]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0077-waitfree-seqlock-lineage-and-neon-spsc-batch-sampling.org][ADR-0077 — Wait-Free Seqlock Lineage Pool (M12) & 0-ULP NEON+SPSC Batch Sampling (M13)]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0078-sparse-delta-neon-sampler-and-zero-waste-logprobs-gate.org][ADR-0078 — Sparse-Delta NEON Sampler (M14a), Zero-Waste Logprobs Gate (M14b), Penalized SPSC (M14c) & Dynamic Top-K Heap (M14d)]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0079-first-byte-csr-dfa-and-neon-fp64-exp-logprobs.org][ADR-0079 — First-Byte CSR Byte-DFA (M15a), Estrin NEON FP64 Exp Pass-2 Logprobs (M15b) & SPSC Multi-State DFA Compile (M15c)]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0081-epistemic-mmu-ontology-and-de-kv-ification.org][ADR-0081 — Epistemic MMU (EMMU) Ontology & De-KV-ification of Hybrid Agent State Management]] (=kontinuum.adr-strict.v1=)
-- [[file:adrs/adr-0072-multi-stream-ptq1-k64-pretrans-amx-and-coalesced-ssm-spec.org][ADR-0072 — Multi-Stream PTQ1_0 Pre-Trans AMX, POO/MOP FastDecode & Fair-Share Speculation]] (=kontinuum.adr-strict.v1=)
+- [[file:10-19-users/11.01-apple-silicon-workstation-bundle.org][11.01 Apple Silicon Workstation Bundle & Unified-Memory Deployment]] — =workstation-operator= / =workstation-bundle= ([[file:../dev/package-workstation.sh][dev/package-workstation.sh]]).
+- [[file:10-19-users/12.01-disaggregated-cluster-and-lemma-topologies.org][12.01 Disaggregated Multi-Machine & Heterogeneous Cluster Topologies]] — =cluster-sre= / =distributed-ensemble= ([[file:../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]).
+- [[file:10-19-users/13.01-openai-wire-and-continuation-sdk.org][13.01 OpenAI-Compatible Wire Protocol & Continuation-VM SDK Integration]] — =app-developer= / =single-host-profile= ([[file:../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]]).
 
-** Engineering Delivery Design Specs (=docs/designs/=)
+** 00.00.30 Contributor POO Abstraction-Ladder Plane (20-29)
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-30
+:END:
 
-Executable, SysML-v2-bound engineering landing specifications satisfying
-=kontinuum.design-spec.v1= plus live =dev/verify-docs-contracts.ss= cross-asset
-symbol/link anti-drift checks:
+- [[file:20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org][21.01 Declarative Machine Envelopes & json-proto Profiles]] — =declarative-config= ([[file:../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]).
+- [[file:20-29-contributing/22.01-poo-composite-operators-and-strata.org][22.01 POO Composite Neural Operators & Residency Strata Assembly]] — =poo-composition= ([[file:../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]).
+- [[file:20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver]] — =tile-ir-primitive= ([[file:../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]).
+- [[file:20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org][24.01 Pure-Scheme Control-Plane Subsystems & Mechanized Formal Closure]] — =scheme-engine= ([[file:../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]).
+- [[file:20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org][25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary]] — =hardware-actuator= ([[file:../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]).
 
-- [[file:designs/m7-m5b-h18-apple-silicon-triple-overlap.org][M7 + M5b + H18 — Apple Silicon Single-Host Triple-Overlap & Unified Slab Ring]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-9/8/2=, =REQ-AOFP-4=)
-- [[file:designs/h21-h22-neuro-symbolic-cascade-and-codec-split.org][H21 + H22 — Neuro-Symbolic Byte-DFA x H19 Graft Cascade & fast-rpc-codec.ss < 800L Split]] (=KontinuumSingleHostSiliconConcurrencyProtocols=, =REQ-SHSC-3/4/7=, =REQ-AOFP-15=)
-- [[file:designs/idwr-openjev-inline-router.org][IDWR — Single-Backbone OpenJev-4B Inline Decision-Wave Router (Unified POO Transport Policy)]] (=KontinuumInlineDecisionWaveRouter=, =REQ-IDWR-1..5=)
-- [[file:designs/epistemic-mmu.org][EMMU — Epistemic Memory Management Unit for Hybrid GDN+QSA/GQA Inference (Qwen4-35B-A3B Primary)]] (=KontinuumEpistemicMmu=, =REQ-EMMU-1..5=)
-- [[file:designs/epistemic-mmu-anti-trap-firewalls.org][EMMU × IDWR Anti-Trap Defense Layer (Five Executable Firewalls)]] (=KontinuumEmmuAntiTrapFirewalls=, =REQ-TRAP-1..5=)
-- [[file:designs/epistemic-mmu-stratified-compression.org][EMMU — Head-Stratified CoW GDN Compression, NEON Ghost Scan, Universal POO Policy & Zero-Retokenization Cache]] (=KontinuumEmmuStratifiedCompression=, =REQ-EMMU-6..7=)
-- [[file:designs/epistemic-mmu-cartridge.org][EMMU — Tier-3 Zero-Copy mmap Epistemic Cartridge & ARM64 NEON Stratified GDN Codec]] (=KontinuumEmmuCartridge=, =REQ-EMMU-8..9=)
-- [[file:designs/epistemic-mmu-super32-and-frame.org][EMMU — Columnar Super32 Exact Interval Attention Pruner & Canonical 3-Repo Frame ABI]] (=KontinuumEmmuSuper32AndFrame=, =REQ-EMMU-10..11=)
-- [[file:designs/epistemic-mmu-packstore.org][EMMU — Tier-3 Unified Single-mmap Content-Addressed Pack-Store & Unified Session Coordinator]] (=KontinuumEmmuPackStore=, =REQ-EMMU-12..13=)
-- [[file:designs/epistemic-mmu-poo-policy.org][EMMU — Composable Gerbil-POO Policy Hierarchy & Dynamic Profile Inheritance (Qwen4 & Gemma-4)]] (=KontinuumEmmuPooPolicy=, =REQ-EMMU-14=)
-- [[file:designs/epistemic-mmu-escape-and-agent-protocol.org][EMMU — Closed-Loop Escape-Velocity Engine (>=1200 task-tok/s) & Marlin Agent Protocol]] (=KontinuumEmmuEscapeAndAgentProtocol=, =REQ-EMMU-15..16=)
-- [[file:designs/epistemic-mmu-expert-vm.org][EMMU — 32 GiB Zero-Copy mmap Expert VM Governor & Hardware-Adaptive POO Residency Policy]] (=KontinuumEmmuExpertVm=, =REQ-EMMU-17..18=)
-- [[file:designs/epistemic-mmu-expert-bundle.org][EMMU — Unified Native Loader, Hot/Cold Expert Reload & OS-Page-Aligned KEXB1 Sidecar Fusion]] (=KontinuumEmmuExpertBundle=, =REQ-EMMU-19..20=)
-- [[file:designs/epistemic-mmu-metal-window-codec.org][EMMU — Windowed Zero-Copy Metal mmap Pool & ARM64 NEON Dual-Tier Cold-Expert Codec]] (=KontinuumEmmuMetalWindowCodec=, =REQ-EMMU-21..22=)
-- [[file:designs/composable-residency-mesh-boundary.org][SRS & Design — Plane-2 / Plane-3 Boundary Contract, Open Composable Residency Mesh & Multi-Shard GGUF->KEXB1 Pipeline]] (=KontinuumComposableResidencyMesh=, =REQ-EMMU-23..25=)
-- [[file:designs/epistemic-mmu-ephemeral-wave-mesh.org][SRS & Design — OS-Page-Aligned QSBR Ephemeral Re-Expansion Arena & Lock-Free Speculative Wave Coalescer]] (=KontinuumEmmuEphemeralWaveMesh=, =REQ-EMMU-26..27=)
-- [[file:designs/epistemic-mmu-gpu-vpt-mesh.org][SRS & Design — Open-Strata Metal 3 GPU Expert Virtual Page Table & Multi-Strata Single-Pass MoE Dispatch]] (=KontinuumEmmuGpuVptMesh=, =REQ-EMMU-28..29=)
-- [[file:designs/epistemic-mmu-vpt-amx-mixed-dtype.org][SRS & Design — Open-Dtype Direct On-Chip GPU VPT & Apple Silicon Metal 3 AMX MoE Platform Specialization]] (=KontinuumEmmuVptAmxMixedDtype=, =REQ-EMMU-30..31=)
-- [[file:designs/epistemic-mmu-vpt-superblock-pipeline.org][SRS & Design — Per-Tensor Open Strata, Native IQ4_XS/Q4_K Super-Blocks & Single-CB Multi-Layer AMX Pipeline]] (=KontinuumEmmuVptSuperblockPipeline=, =REQ-EMMU-32..33=)
-- [[file:designs/epistemic-mmu-apple-fp16-amx-k64.org][SRS & Design — Apple Silicon FP16-Input/FP32-Acc K64 Bank-Skewed AMX & Open Pareto Split-N/Split-M VPT]] (=KontinuumEmmuAppleFp16AmxK64=, =REQ-EMMU-34..35=)
-- [[file:designs/epistemic-mmu-mesh2d-gpu-indirect.org][SRS & Design — Apple Silicon 256-Thread 4M x 2N 2D-Mesh M64xN32 AMX, FP16 Mid & GPU-Resident Indirect Coalescer]] (=KontinuumEmmuMesh2dGpuIndirect=, =REQ-EMMU-36..37=)
-- [[file:designs/epistemic-mmu-bucketed-gemv-rss-guard.org][SRS & Design — 5-Bucket Heterogeneous Indirect GEMV (M1..4) & Active-RSS / Wired-Stratum Residency Circuit-Breaker]] (=KontinuumEmmuBucketedGemvRssGuard=, =REQ-EMMU-38..39=)
-- [[file:designs/epistemic-mmu-sw8-router-async-ring.org][SRS & Design — Sub-Warp 8-Lane Block-32 IEEE-754 Bit-Twiddle GEMV (SW8-BLK32), Fused On-GPU Router-TopK-Softmax & Open N-Slot Async Ring Queue]] (=KontinuumEmmuSw8RouterAsyncRing=, =REQ-EMMU-40..41=)
-- [[file:designs/epistemic-mmu-full-ffn-wave-packer.org][SRS & Design — Single-CB Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual) & Starvation-Free Speculative Affinity Wave Packer]] (=KontinuumEmmuFullFfnWavePacker=, =REQ-EMMU-42..43=)
-- [[file:designs/epistemic-mmu-ws128-concurrent-dynk.org][SRS & Design — 6-Bucket Weight-Stationary 2-Barrier WS128 AMX, Concurrent Full-FFN Encoder & Mass-Preserving Dynamic Top-K Pruning]] (=KontinuumEmmuWs128ConcurrentDynK=, =REQ-EMMU-44..45=)
-- [[file:designs/epistemic-mmu-gpu-super32-unified-layer.org][SRS & Design — GPU Super32 Block-Sparse Flash-Attention (Decode & Br=32 AMX Prefill) & Unified Single-CB Full-Transformer Layer]] (=KontinuumEmmuGpuSuper32UnifiedLayer=, =REQ-EMMU-46..47=)
-- [[file:designs/epistemic-mmu-gpu-gdn-ws64.org][SRS & Design — Independent OOPP Prefill & Epistemic Attention Scheme Modules, GPU Chunked-WY GDN & Half-Core WS32/WS64 Concurrent Shared-Sparse Overlap]] (=KontinuumEmmuGpuGdnWs64=, =REQ-EMMU-48..49=)
-- [[file:designs/epistemic-mmu-gpu-gdn-fused-ws16.org][SRS & Design — Split-Stage Half-Core GPU Chunked-WY GDN, Single-TG Fused DynK-Coalescer & Quarter-Core WS16-2Bar AMX]] (=KontinuumEmmuGpuGdnFusedWs16=, =REQ-EMMU-50..51=)
-- [[file:designs/epistemic-mmu-oopp-epistemic-attn.org][SRS & Design — Deep OOPP-1/3 Pyramidal Prefill & GPU ExFold, ATTN-1/3/4 Head-Role Epistemic Attention, 4-SG GDN & B<=512 Fused Coalescer]] (=KontinuumEmmuOoppEpistemicAttn=, =REQ-EMMU-52..53=)
-- [[file:designs/epistemic-mmu-ws256-fwht-lmhead.org][SRS & Design — Shared-Expert Bubble-Fill Overlap, AMX GDN Gram, ATTN-1 FWHT 1-Bit Short-Circuit, EXEC-5 Sparse LM-Head & Single-Primary OS-Headroom Guardrail]] (=KontinuumEmmuWs256FwhtLmhead=, =REQ-EMMU-54..55=)
-- [[file:designs/epistemic-mmu-fused-reduce-attn2.org][SRS & Design — Zero-Barrier Fused Reduce+Next-RMSNorm, Disjoint Stage-0 Overlap, M64 FP16-Input Router, ATTN-2 Intensional Predicate & Live OS VM Pressure Oracle]] (=KontinuumEmmuFusedReduceAttn2=, =REQ-EMMU-56..57=)
-- [[file:designs/epistemic-mmu-superwave-hetero.org][SRS & Design — Parameterized Super-Wave OOPP, Weight-Stationary Router & Heterogeneous CPU-P-Core + GPU-MoE Ping-Pong Engine (5,641 tok/s E2E)]] (=KontinuumEmmuSuperwaveHetero=, =REQ-EMMU-58..59=)
-- [[file:designs/epistemic-mmu-tdp-paced-pipeline.org][SRS & Design — Power-Proportional TDP E-Core Pacing, Multi-Session Live Available-RAM Guard, Zero-Bubble 2-Bank Async CB Pipeline & Semantic POO Kernel-Family Registry (5,681.7 tok/s at ~1.2 W CPU)]] (=KontinuumEmmuTdpPacedPipeline=, =REQ-EMMU-60..61=)
-- [[file:designs/epistemic-mmu-epistemic-bypass-exfold.org][SRS & Design — Epistemic Shared-Only Bypass (K_eff=0), Wave-Local Hot-Set ExFold-2 Cold-Tail Consolidation, Parallel Simdgroup Prefix-Sum Coalescer & Entropy-Adaptive OOPP-2 Survival Control (1.53x GPU / 1.12x Audit-0ULP)]] (=KontinuumEmmuEpistemicBypassExfold=, =REQ-EMMU-62..63=)
-- [[file:designs/epistemic-mmu-online-exfold-slc.org][SRS & Design — Online Adaptive GPU ExFold Router-Centroid Self-Learning (0 B Offline Table), Cross-Wave Hot-Expert SLC Residency Pinning & Zero-Penalty Context Ceiling Governor (0.438 ms / 0 bps Error / 1.34x GPU)]] (=KontinuumEmmuOnlineExfoldSlc=, =REQ-EMMU-64..65=)
-- [[file:designs/epistemic-mmu-megawave-slc-schedule.org][SRS & Design — Layer-Stationary Weight-Amortized Mega-Wave Execution, Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling (1.37x Audit-Exact / 1.96x Full-Stack GPU)]] (=KontinuumEmmuMegawaveSlcSchedule=, =REQ-EMMU-66..67=)
-- [[file:designs/epistemic-mmu-megawave-pyramid-radix.org][SRS & Design — O(B) Linear-Time Half-Core Radix-Histogram Mega-Wave Pyramidal Compaction & Register-Hoisted Multi-Tile Execution (2.99x GPU / 1.50x over Flat Mega-Wave)]] (=KontinuumEmmuMegawavePyramidRadix=, =REQ-EMMU-68..69=)
-- [[file:designs/epistemic-mmu-tiered-vpt-ring.org][SRS & Design — Tiered Mixed-Precision VPT Strata (On-GPU Q4_K->Q2_EMMU Cold-Tail Requantizer) & Open N-Bank Disjoint Async Overlapped Mega-Wave Ring (4.05x GPU / -39.3% Model RAM)]] (=KontinuumEmmuTieredVptRing=, =REQ-EMMU-70..71=)
-- [[file:designs/epistemic-mmu-vpt-migration-dag.org][SRS & Design — Autonomous Single-CB On-GPU Cold-Tail VPT Migration & Atomic Shadow-Bank Hot-Swap + Half-Core Multi-Tile Shared Expert & Critical-Path Decoupled FFN DAG (4.5 ms Live Migration / 1.14x Q8_0 Speedup)]] (=KontinuumEmmuVptMigrationDag=, =REQ-EMMU-72..73=)
-- [[file:designs/epistemic-mmu-parallel-coalesce-zerospill.org][SRS & Design — All-Core Multi-TG Parallel Epistemic Coalescing, Zero-Spill Full-Occupancy Paired-Block Compute Tiles & Heterogeneous Zero-Penalty Context Ceiling Governor (1.23x-1.26x GPU / 187.8K tok/s / 4.63x vs 4x1024)]] (=KontinuumEmmuParallelCoalesceZeroSpill=, =REQ-EMMU-74..75=)
-- [[file:designs/epistemic-mmu-convergence-skip-compact-act.org][SRS & Design — Online Self-Measured Residual-Convergence Epistemic Depth-Skip & Unified Compact-Activation Zero-Dead-Write FFN Pipeline (1.40x-1.48x GPU / 212.2K tok/s / 5.23x vs 4x1024)]] (=KontinuumEmmuConvergenceSkipCompactAct=, =REQ-EMMU-76..77=)
-- [[file:designs/epistemic-mmu-graded-k-block-sparse.org][SRS & Design — Continuous Convergence-Modulated Graded-K Expert Budgeting & Same-Layer Activation-Energy Block-Sparse Down-Projection (1.40x-1.57x vs REQ-76..77 / 1.89x-2.72x vs Dense / Real Qwen4-35B-A3B Qualified)]] (=KontinuumEmmuGradedKBlockSparse=, =REQ-EMMU-78..79=)
-- [[file:designs/epistemic-mmu-active-shared-ctx-governor.org][SRS & Design — Convergence-Compacted Active-Token Shared Expert, Spine-Pure Disjoint Partitioning, Medium-Bucket Block-Sparse Execution & Zero-Penalty Context Ceiling Governor (1.21x-1.46x vs REQ-78..79 / 2.16x-3.71x vs Dense / 107.7K tok/s Peak Ring)]] (=KontinuumEmmuActiveSharedCtxGovernor=, =REQ-EMMU-80..81=)
-- [[file:designs/epistemic-mmu-conv-pyramid-gate-compact.org][SRS & Design — Closed-Loop Convergence-Novelty Pyramidal Compaction, Shared-Gate Adaptive Token Compaction, Warmup-Safe Router-Mass & Compact-Bucket Block-Sparse Execution (1.35x-1.50x vs REQ-80..81 / 2.81x-5.61x vs Dense / 175.4K tok/s Peak Ring)]] (=KontinuumEmmuConvPyramidGateCompact=, =REQ-EMMU-82..83=)
-- [[file:designs/poo-tile-operator-prototype-dsl-architecture.org][SRS & Design — Native POO Tile Operator Prototype Lattice, Composable Record Contracts, Hygienic defrules Tile-IR DSL & Safe 4-Gate LLM Op Synthesis Frontend]] (=ADR-0245=, =REQ-TILEOP-1..6=)
+** 00.00.40 System Architecture & RFC Capability Plane (30-39)
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-40
+:END:
 
-** Core RFCs (=docs/rfcs/=)
+Consolidated from 37 legacy architectural and audit documents alongside the 5 foundational RFCs:
 
-- [[file:rfcs/architecture-rfc.org][RFC-0001 — Continuation-Based Inference Architecture]]
-- [[file:rfcs/continuation-aware-co-design.org][RFC-0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
-- [[file:rfcs/kernel-moat-roadmap.org][RFC-0003 — Kernel Research Roadmap]]
+- [[file:30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org][31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra]]
+- [[file:30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02 Constitutional Four Laws, Fractal Tile-IR & WaveScheduleSolver Architecture]]
+- [[file:30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org][31.03 Continuation-VM Execution, Lineage Attention & Clause Demand Elimination]]
+- [[file:30-39-architecture/31.04-post-bandwidth-roofline-and-graph-kv-retrieval.org][31.04 Post-Bandwidth Memory Roofline, Graph-KV Retrieval & Regional Profile Placement]]
+- [[file:30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack]]
+- Foundational Capability RFCs (=docs/00-09-rfcs/=):
+  - [[file:00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01 RFC-0001: Continuation-Native Inference Architecture]]
+  - [[file:00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02 RFC-0002: Continuation-Aware Joint Compilation and Scheduling]]
+  - [[file:00-09-rfcs/01.03-kernel-and-neuro-symbolic-moat-roadmap.org][01.03 RFC-0003: Kernel & Neuro-Symbolic Moat Roadmap]]
+  - [[file:00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04 RFC-0004: Beyond-Transformer Inference Engine Axioms & Epistemic MVCC]]
+  - [[file:00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05 RFC-0005: Four-Dimensional MIMO Megakernel, Quotient Rate-Distortion & Ordered-Spine E-Graph Axioms]]
 
-** Architecture Decision Records (=docs/adrs/=)
+** 00.00.50 Settled Subsystem Specifications Plane (40-49)
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-50
+:END:
 
-All 244 ADRs (=adr-0002= through =adr-0245=, including deduplicated
-[[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]] and
-[[file:adrs/adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]) reside under
-=docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
-IDs and semantic =:SDD_PARENT:= edges.
+Consolidated from all 159 historical design drafts with 100% formal conservation (271 =:SYSML_REQ:= drawers, 101 SysML v2 packages, and 284 Lean 4 + Quint proof bindings):
 
-** Subsystem Architecture Specifications & Audits (=docs/architecture/=)
+- [[file:40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org][41.01 EMMU Core Ontology, Tier-3 Cartridge & Content-Addressed PackStore]]
+- [[file:40-49-specs/41.02-emmu-gpu-vpt-and-expert-residency-mesh.org][41.02 EMMU GPU Virtual Page Table (VPT) & Composable Expert Residency Mesh]]
+- [[file:40-49-specs/41.03-emmu-apple-amx-moe-and-fused-routers.org][41.03 EMMU Apple Silicon AMX MoE Kernels, Fused Routers & Zero-Spill Coalescing]]
+- [[file:40-49-specs/41.04-emmu-wave-scheduler-and-hetero-pipeline.org][41.04 EMMU Wave Scheduler, Serpentine SLC Residency & Heterogeneous Pipeline]]
+- [[file:40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org][41.05 EMMU Super32 Block-Sparse Attention, Chunked-WY GDN & Convergence Compaction]]
+- [[file:40-49-specs/42.01-actor-data-plane-and-waitfree-sync.org][42.01 Off-Heap Actor Data Plane, Seqlock Lifecycle & Zero-Mutex Serving Sync]]
+- [[file:40-49-specs/43.01-idwr-inline-router-and-decision-heads.org][43.01 Inline Decision Wave Router (IDWR), CEGAR Bitplane & UMA Decision Heads]]
+- [[file:40-49-specs/44.01-dynamic-config-poo-profiles-and-boot-plan.org][44.01 Four-Layer DynamicConfig, Live POO Profile Evolution & Deterministic Boot Plan]]
+- [[file:40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org][45.01 Declarative TileCrucible, FunFlow Formal CAS & Shannon Cross-Boundary Open Tuning]]
+- [[file:40-49-specs/46.01-single-host-silicon-overlap-and-roofline.org][46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving]]
+- [[file:40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org][47.01 ASCENT Monotonic Fixpoint, Bitemporal Lineage & Zombie-Free State Collapse]]
+- [[file:40-49-specs/47.02-causal-ir-frontier-and-adaptive-depth-exit.org][47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit]]
+- [[file:40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org][47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations]]
+- [[file:40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01 Distributed Ensemble Federation, Cluster EPP Routing & Proof-Carrying Cartridge Mesh]]
 
-All 50 subsystem specifications, runtime architecture views (=runtime/=),
-hybrid-SSM specifications (=hybrid-ssm/=), live-evolution designs
-(=live-evolution/=), and POO/MOP style guides
-([[file:architecture/poo-mop-coding-style.org][poo-mop-coding-style.org]],
-[[file:architecture/six-layer-decoupled-foundation.org][six-layer-decoupled-foundation.org]],
-[[file:architecture/hardware-backends.org][hardware-backends.org]]) reside
-under =docs/architecture/= and satisfy =kontinuum.arch-spec.v1=.
+** 00.00.60 Binding Domain Architectural Decisions Plane (50-59)
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-60
+:END:
 
-** Formal Proofs & Empirical Evidence
+Consolidated from 245 historical ADRs after excising chronological construction logs and obsolete links:
 
-- [[file:../dev/proofs/README.org][Formal Proofs Index (Lean 4 / Quint / CBMC)]]
-- [[file:../benchmarks/README.org][Benchmarks & Empirical Evidence Index]]
+- [[file:50-59-decisions/51.01-pure-scheme-poo-and-tile-ir-foundation-decisions.org][51.01 Pure-Scheme Control Plane, Dual-Layer POO/MOP & Unified Tile-IR Decisions]]
+- [[file:50-59-decisions/52.01-apple-silicon-simd-and-single-host-concurrency-decisions.org][52.01 Apple Silicon UMA, NEON/AMX Hotpath Kernels & Blind 13-Symbol GPU Actuator Decisions]]
+- [[file:50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01 Epistemic MMU Ontology, Content-Addressed PackStore & Four-Tier Residency Decisions]]
+- [[file:50-59-decisions/54.01-oopp-megawave-super32-and-gdn-kernel-decisions.org][54.01 OOPP Pyramidal Prefill, Mega-Wave SLC Scheduling, Super32 & Chunked-WY GDN Decisions]]
+- [[file:50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01 Zero-Copy Off-Heap Actor Fabric, Wait-Free Seqlock & Zero-Mutex Serving Spine Decisions]]
+- [[file:50-59-decisions/56.01-idwr-decision-heads-and-dynamic-config-decisions.org][56.01 Inline Decision Wave Router (IDWR), Subspace Heads & Four-Layer DynamicConfig Decisions]]
+- [[file:50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01 Beyond-Transformer ThoughtGraphAST, ASCENT Conformal CEGAR & M-Cone Thinking Decisions]]
+- [[file:50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org][58.01 Distributed Ensemble Federation, Lemma Capsules & Four-Layer Formal Proof Decisions]]
+
+** 00.00.70 Authoring Contracts, Templates & Verification Commands
+:PROPERTIES:
+:CUSTOM_ID: jd-00-00-70
+:END:
+
+- Contracts (=docs/contracts/=): [[file:contracts/johnny-decimal-contract.org][johnny-decimal-contract.org]], [[file:contracts/settled-spec-contract.org][settled-spec-contract.org]], [[file:contracts/user-guide-contract.org][user-guide-contract.org]], [[file:contracts/contrib-guide-contract.org][contrib-guide-contract.org]], [[file:contracts/architecture-spec-contract.org][architecture-spec-contract.org]], [[file:contracts/adr-strict-contract.org][adr-strict-contract.org]], [[file:contracts/property-schema-registry.json][property-schema-registry.json]].
+- Templates (=docs/templates/=): [[file:templates/user-guide-template.org][11.00 user-guide-template.org]], [[file:templates/contrib-guide-template.org][22.00 contrib-guide-template.org]], [[file:templates/design-spec-template.org][design-spec-template.org]], [[file:templates/adr-template.org][adr-template.org]], [[file:templates/rfc-template.org][01.00 rfc-template.org]].
+
+#+name: jd-00-00-verify-cmd
+#+begin_src sh
+just verify-docs --no-cache
+gxi dev/docs-settlement-plan.ss --summary
+#+end_src
