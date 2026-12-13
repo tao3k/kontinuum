@@ -103,7 +103,14 @@
 
 (def (%seq->u32v seq)
   (cond
-    ((u32vector? seq) seq)
+    ((u32vector? seq)
+     (let* ((n (u32vector-length seq))
+            (v (make-u32vector n 0)))
+       (let lp ((i 0))
+         (when (fx< i n)
+           (u32vector-set! v i (u32vector-ref seq i))
+           (lp (fx+ i 1))))
+       v))
     ((vector? seq)
      (let* ((n (vector-length seq))
             (v (make-u32vector n 0)))

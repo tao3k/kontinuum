@@ -36,6 +36,7 @@
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/dflash-block-drafter
+        :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
         :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
@@ -65,6 +66,8 @@
   epistemic-chat-attach-antlr4!
   epistemic-chat-clear-grammar!
   epistemic-chat-set-verify-mode!
+  epistemic-chat-export-trace-gossip
+  epistemic-chat-admit-trace-gossip!
   epistemic-chat-attach-thought-transducer!
   epistemic-chat-clear-thought-transducer!
   epistemic-chat-begin-turn-tokens!
@@ -107,6 +110,7 @@
    (super32-bank    : :t)
    (eagle-engine    : :t)
    (dflash-engine   : :t)
+   (trace-jit       : :t)
    (quotient-sess   : :t)
    (thought-tr      : :t)       ;; optional RFC-0004 `epistemic-decode-transducer`
    (thought-bypass  : :fixnum)  ;; warm capsule zero-wave `<think>` bypasses
@@ -231,7 +235,9 @@
                                  sub-ms-slot:     (sub-ms-slot #f)
                                  verify-mode:     (verify-mode : :symbol := 'strict-bit-zero-ulp)
                                  quotient-policy: (quotient-policy : :symbol := 'prose-lexical)
-                                 quotient-opt:    (quotient-opt #f))
+                                 quotient-opt:    (quotient-opt #f)
+                                 enable-trace-jit?: (enable-trace-jit? : :boolean := #t)
+                                 trace-jit-opt:   (trace-jit-opt #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
          (tenc   (make-metal-tape-encoder g))
@@ -310,7 +316,11 @@
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
                                              pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
-         (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
+         (tjb    (cond
+                   ((trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
+                   (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g))
+                   (else #f)))
+         (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp trace-jit-opt: tjb))
          (_dfgov (when dflash
                    (set! (dflash-block-engine-governor dflash)
                          (epistemic-wave-session-entropy-gov ws))
@@ -330,7 +340,7 @@
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash qsess #f 0 0 0 0 0 #f
+      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash tjb qsess #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -341,14 +351,9 @@
     (cartridge-manager-reset! d.cartridge)
     (pb-session-reset! d.wave-sess 0)
     (when d.dflash-engine (dflash-engine-reset! d.dflash-engine))
-    (set! d.cur-tok 0)
-    (set! d.turn-seq 0)
-    (set! d.last-plan #f)
-    (set! d.tape-ids '())
-    (set! d.drafter-seeded? #f)
-    (set! d.total-pf-ms 0.0)
-    (set! d.total-dec-ms 0.0)
-    (set! d.total-dec-toks 0))
+    (set! d.cur-tok 0) (set! d.turn-seq 0) (set! d.last-plan #f)
+    (set! d.tape-ids '()) (set! d.drafter-seeded? #f)
+    (set! d.total-pf-ms 0.0) (set! d.total-dec-ms 0.0) (set! d.total-dec-toks 0))
   (void))
 
 ;; Attach/clear an opt-in RFC-0004 `epistemic-decode-transducer` (`Thought-Graph-AST`
@@ -390,6 +395,23 @@
       (set! d.quotient-sess qs)
       (jacobi-metal-set-quotient! d.jdrv qs)
       mode)))
+
+(def (epistemic-chat-export-trace-gossip (drv : epistemic-chat-driver)
+                                         min-k: (min-k : :fixnum := 8)) => :list
+  (let ((tjb (epistemic-chat-driver-trace-jit drv)))
+    (if (trace-jit-wave-bridge? tjb)
+      (trace-jit-bridge-export-gossip-frames (:- tjb trace-jit-wave-bridge) min-k: min-k)
+      '())))
+
+(def (epistemic-chat-admit-trace-gossip! (drv : epistemic-chat-driver) frame-or-list)
+  (let ((tjb (epistemic-chat-driver-trace-jit drv)))
+    (cond
+      ((not (trace-jit-wave-bridge? tjb)) (values #f 'trace-jit-disabled))
+      ((u8vector? frame-or-list)
+       (trace-jit-bridge-admit-gossip-frame! (:- tjb trace-jit-wave-bridge) frame-or-list))
+      ((list? frame-or-list)
+       (trace-jit-bridge-admit-gossip-batch! (:- tjb trace-jit-wave-bridge) frame-or-list))
+      (else (values #f 'invalid-gossip-payload)))))
 
 (def (%attach-compiled-grammar! (d : epistemic-chat-driver) (gname : :symbol) (hard-r1? : :boolean)) => :boolean
   (let ((snap (pin-turn-grammar-snapshot gname (fx+ d.turn-seq 1) d.grammar-reg)))
@@ -585,10 +607,31 @@
     (let ((pids (model-session-encode-chat-tokens d.sess turns-wire enable-thinking?)))
       (epistemic-chat-begin-turn-tokens! d pids))))
 
-;; Generate up to `max-tokens` via unified `EpistemicWaveDriver.` (`R1` Zero-DRAM
-;; forced strides + Multi-Branch Tree `V ∪ J` over OOPP Compacted KV + exact pruning).
-;; Maintains exact `|live-toks| == (gpu-prog-pos prog)` for zero-re-prefill Turn `k+1`.
-;; Returns `(values text emitted-ids dec-ms nan-count)`.
+(def (%sync-injected-tokens! (d : epistemic-chat-driver) (itoks : :list)) => :fixnum
+  (let ((in-n (length itoks)))
+    (when (fx> in-n 0)
+      (let ((sync-v (make-s32vector in-n 0)))
+        (s32vector-set! sync-v 0 d.cur-tok)
+        (let flp ((xs itoks) (j 1))
+          (when (and (pair? xs) (fx< j in-n))
+            (s32vector-set! sync-v j (:- (car xs) :fixnum))
+            (flp (cdr xs) (fx+ j 1))))
+        (gpu-prog-sync-forced-span! (model-session-graph d.sess) (jacobi-metal-driver-tenc d.jdrv) sync-v in-n 0)
+        (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n))
+      (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum)))
+    in-n))
+
+(def (%finish-turn! (d : epistemic-chat-driver) (emitted : :list) (n-em : :fixnum)
+                    (t0 : :flonum) (nan-c : :fixnum) (commit-tape? : :boolean))
+  (let* ((ids (reverse emitted))
+         (ms  (flmax 0.001 (fl- (%now-ms) t0)))
+         (txt (model-session-decode-tokens->string d.sess ids)))
+    (when commit-tape? (set! d.tape-ids (append d.tape-ids ids)))
+    (set! d.total-dec-ms (fl+ d.total-dec-ms ms))
+    (set! d.total-dec-toks (fx+ d.total-dec-toks n-em))
+    (when commit-tape? (cross-turn-capture-checkpoint! d.cartridge d.cur-tok))
+    (values txt ids ms nan-c)))
+
 (def (epistemic-chat-generate-turn! (drv : epistemic-chat-driver)
                                     (max-tokens : :fixnum := 128))
   (using (d drv :- epistemic-chat-driver)
@@ -622,33 +665,14 @@
           (when (and (eq? act 'warm-capsule-bypass-think) (fx> (string-length inj) 0))
             (set! d.thought-bypass (fx+ d.thought-bypass 1))
             (let* ((itoks (model-session-encode-text d.sess inj))
-                   (in-n  (length itoks)))
+                   (in-n  (%sync-injected-tokens! d itoks)))
               (when (fx> in-n 0)
-                ;; Sync `cur-tok + inject-text[0..in-n-2]` onto GPU in 1 wave -> `cur-tok = last`!
-                (let* ((sync-v (make-s32vector in-n 0)))
-                  (s32vector-set! sync-v 0 d.cur-tok)
-                  (let flp ((xs itoks) (j 1))
-                    (when (and (pair? xs) (fx< j in-n))
-                      (s32vector-set! sync-v j (:- (car xs) :fixnum))
-                      (flp (cdr xs) (fx+ j 1))))
-                  (let ((prog (model-session-graph d.sess))
-                        (tenc (jacobi-metal-driver-tenc d.jdrv)))
-                    (gpu-prog-sync-forced-span! prog tenc sync-v in-n 0)
-                    (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n)))
-                (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum))
                 (set! init-em (reverse itoks))
                 (set! init-n in-n))))))
       (let lp ((emitted init-em) (n-em init-n) (nan-c 0) (tr-closed? (and tr (epistemic-decode-transducer-closed? tr))))
         (if (or (fx>= n-em max-tokens)
                 (and graw (fx> n-em 0) (lr-structural-oracle-accepted? graw)))
-          (let* ((ids   (reverse emitted))
-                 (ms    (flmax 0.001 (fl- (%now-ms) t0)))
-                 (txt   (model-session-decode-tokens->string d.sess ids)))
-            (set! d.tape-ids (append d.tape-ids ids))
-            (set! d.total-dec-ms (fl+ d.total-dec-ms ms))
-            (set! d.total-dec-toks (fx+ d.total-dec-toks n-em))
-            (cross-turn-capture-checkpoint! d.cartridge d.cur-tok)
-            (values txt ids ms nan-c))
+          (%finish-turn! d emitted n-em t0 nan-c #t)
           (let* ((rem (fx- max-tokens n-em))
                  (cur d.cur-tok))
             (when (super32-layer-bank? d.super32-bank)
@@ -659,12 +683,7 @@
                     pos 1 tenc: (jacobi-metal-driver-tenc d.jdrv)))))
             (let-values (((n-acc nanf reg) (pb-session-step! d.wave-sess cur acc rem)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
-                (let* ((ids (reverse emitted))
-                       (ms  (flmax 0.001 (fl- (%now-ms) t0)))
-                       (txt (model-session-decode-tokens->string d.sess ids)))
-                  (set! d.total-dec-ms (fl+ d.total-dec-ms ms))
-                  (set! d.total-dec-toks (fx+ d.total-dec-toks n-em))
-                  (values txt ids ms (fx+ nan-c (fxmax 1 nanf))))
+                (%finish-turn! d emitted n-em t0 (fx+ nan-c (fxmax 1 nanf)) #f)
                 (begin
                   ;; Record GPU-committed tokens into `cross-turn-cartridge-manager` so
                   ;; `|live-toks| == gpu-prog-pos` (lazy terminal R1 defers GPU sync to Turn k+1!).
@@ -688,34 +707,16 @@
                             (thought-ternary-cut-state-emuu-logmass-mu2 (epistemic-decode-transducer-ternary-cut tr)))
                           (if (and (eq? act 'force-close-think-r1-hard) (fx> (string-length inj) 0))
                             (let* ((itoks (model-session-encode-text d.sess inj))
-                                   (in-n  (length itoks)))
+                                   (in-n  (%sync-injected-tokens! d itoks)))
                               (set! d.thought-cuts (fx+ d.thought-cuts 1))
                               (if (fx<= in-n 0)
                                 (lp em cnt nan-c #t)
-                                (let ((sync-v (make-s32vector in-n 0))
-                                      (prog   (model-session-graph d.sess))
-                                      (tenc   (jacobi-metal-driver-tenc d.jdrv)))
-                                  (s32vector-set! sync-v 0 d.cur-tok)
-                                  (let flp ((xs itoks) (j 1))
-                                    (when (and (pair? xs) (fx< j in-n))
-                                      (s32vector-set! sync-v j (:- (car xs) :fixnum))
-                                      (flp (cdr xs) (fx+ j 1))))
-                                  (gpu-prog-sync-forced-span! prog tenc sync-v in-n 0)
-                                  (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n)
-                                  (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum))
-                                  (lp (append (reverse itoks) em) (fx+ cnt in-n) nan-c #t))))
+                                (lp (append (reverse itoks) em) (fx+ cnt in-n) nan-c #t)))
                             (lp em cnt nan-c (epistemic-decode-transducer-closed? tr))))
                         (lp em cnt nan-c tr-closed?))
                       (let ((tk (s32vector-ref acc i)))
                         (if (memv tk eos-ids)
-                          (let* ((ids (reverse em))
-                                 (ms  (flmax 0.001 (fl- (%now-ms) t0)))
-                                 (txt (model-session-decode-tokens->string d.sess ids)))
-                            (set! d.tape-ids (append d.tape-ids ids))
-                            (set! d.total-dec-ms (fl+ d.total-dec-ms ms))
-                            (set! d.total-dec-toks (fx+ d.total-dec-toks cnt))
-                            (cross-turn-capture-checkpoint! d.cartridge d.cur-tok)
-                            (values txt ids ms nan-c))
+                          (%finish-turn! d em cnt t0 nan-c #t)
                           (scan (fx+ i 1) (cons tk em) (fx+ cnt 1) (cons tk chunk-ids)))))))))))))))
 
 ;; Execute a SINGLE (`K = 1`) user request whose `Thought-Graph-AST` decomposes into `W >= 1`
@@ -772,6 +773,8 @@
                                          (super32-layer-bank-stats (:- d.super32-bank super32-layer-bank))))
           (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
           (dflash                . ,(and d.dflash-engine (dflash-engine-stats d.dflash-engine)))
+          (trace-jit             . ,(and (trace-jit-wave-bridge? d.trace-jit)
+                                         (trace-jit-bridge-stats (:- d.trace-jit trace-jit-wave-bridge))))
           (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)
                                          (quotient-session-stats (:- d.quotient-sess canonical-quotient-session))))
           (thought-graph         . ((attached?          . ,(and (epistemic-decode-transducer? d.thought-tr) #t))
