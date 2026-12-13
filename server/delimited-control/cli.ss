@@ -565,29 +565,85 @@
           (req45-ok           . ,req45)))
       (finally
         (when (unbox alive?)
-          (with-catch void (lambda () (session-close! (unbox sess-box)))))))))
+          (with-catch
+            (lambda (e)
+              (display "delimited-cli: session close warning: " (current-error-port))
+              (display-exception e (current-error-port)))
+            (lambda () (session-close! (unbox sess-box)))))))))
+
+(def (%gguf-file? name)
+  (let ((n (string-length name)))
+    (and (fx> n 5)
+         (string=? (substring name (fx- n 5) n) ".gguf"))))
+
+(def (%discover-first-gguf-in-dir dir)
+  (and (string? dir)
+       (file-exists? dir)
+       (eq? (file-info-type (file-info dir)) 'directory)
+       (let lp ((entries (directory-files dir)))
+         (cond
+          ((null? entries) #f)
+          ((%gguf-file? (car entries))
+           (path-expand (car entries) dir))
+          (else (lp (cdr entries)))))))
+
+(def (%discover-gguf-under-root root-dir match-substr)
+  (and (string? root-dir)
+       (file-exists? root-dir)
+       (eq? (file-info-type (file-info root-dir)) 'directory)
+       (let lp ((entries (directory-files root-dir)))
+         (if (null? entries)
+           #f
+           (let* ((name (car entries))
+                  (sub  (path-expand name root-dir))
+                  (hit  (and (or (not match-substr)
+                                 (string-contains (string-downcase name) match-substr))
+                             (%discover-first-gguf-in-dir sub))))
+             (or hit (lp (cdr entries))))))))
+
+(def (%parse-delimited-serve-args rest)
+  (let lp ((xs rest) (hport 19440) (model-root ".cache/models") (g-gguf #f) (q-gguf #f))
+    (if (null? xs)
+      (values hport model-root g-gguf q-gguf)
+      (let ((a (car xs)) (tl (cdr xs)))
+        (cond
+         ((and (string=? a "--model-root") (pair? tl))
+          (lp (cdr tl) hport (car tl) g-gguf q-gguf))
+         ((and (string=? a "--gemma-gguf") (pair? tl))
+          (lp (cdr tl) hport model-root (car tl) q-gguf))
+         ((and (string=? a "--qwen-gguf") (pair? tl))
+          (lp (cdr tl) hport model-root g-gguf (car tl)))
+         ((string->number a)
+          (lp tl (string->number a) model-root g-gguf q-gguf))
+         (else
+          (lp tl hport model-root g-gguf q-gguf)))))))
 
 (def (main . args)
-  ;; `kontinuum serve [http-port]` launches the OpenAI SSE gateway directly;
-  ;; `kontinuum [worker-port]` launches the interactive desktop control-plane REPL.
+  ;; `kontinuum serve [http-port] [--model-root DIR] [--gemma-gguf PATH] [--qwen-gguf PATH]`
+  ;; launches the OpenAI SSE gateway; `kontinuum [worker-port]` launches the interactive REPL.
   (if (and (pair? args) (string=? (car args) "serve"))
-    (let* ((hport (if (pair? (cdr args)) (or (string->number (cadr args)) 19440) 19440))
-           (wport (+ hport 1))
-           (tok-g (open-gguf-bpe-tokenizer ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
-           (tok-q (open-gguf-bpe-tokenizer ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
-           (sess  (make-desktop-session-controller wport))
-           (plane (make-idwr-delimited-control-plane sess))
-           (gw    (make-openai-sse-gateway hport sess plane tok-g tok-q)))
-      (try
-        (session-open-worker! sess)
-        (start-openai-sse-gateway! gw)
-        (displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
-        (force-output)
-        (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
-        (finally
-          (stop-openai-sse-gateway! gw)
-          (session-close! sess)
-          (gguf-tok-close! tok-g)
-          (gguf-tok-close! tok-q))))
+    (let-values (((hport model-root g-arg q-arg) (%parse-delimited-serve-args (cdr args))))
+      (let* ((wport  (+ hport 1))
+             (g-path (or g-arg (%discover-gguf-under-root model-root "gemma")))
+             (q-path (or q-arg (%discover-gguf-under-root model-root "qwen")))
+             (_      (unless (and g-path q-path)
+                       (error "delimited-cli serve: unable to resolve tokenizer GGUF paths; pass --gemma-gguf and --qwen-gguf or populate --model-root"
+                              model-root g-path q-path)))
+             (tok-g  (open-gguf-bpe-tokenizer g-path))
+             (tok-q  (open-gguf-bpe-tokenizer q-path))
+             (sess   (make-desktop-session-controller wport))
+             (plane  (make-idwr-delimited-control-plane sess))
+             (gw     (make-openai-sse-gateway hport sess plane tok-g tok-q)))
+        (try
+          (session-open-worker! sess)
+          (start-openai-sse-gateway! gw)
+          (displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
+          (force-output)
+          (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
+          (finally
+            (stop-openai-sse-gateway! gw)
+            (session-close! sess)
+            (gguf-tok-close! tok-g)
+            (gguf-tok-close! tok-q)))))
     (let ((port (if (pair? args) (or (string->number (car args)) 19437) 19437)))
       (run-idwr-desktop-cli! port #f))))

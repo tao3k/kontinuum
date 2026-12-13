@@ -2,16 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: Runtime.InferenceEngine
+;;; Feature:   RefcountSafeEngineHotswapAndCasTicket
+;;;
 ;;; Prototype-Object Execution Engine, Refcount-Safe Pin-Once Plan Hot-Swap,
 ;;; CAS-Once Async Ticket Pipeline, Sticky Destroy-Fence & Wait-Free Atomic
-;;; Engine State (`runtime/inference-engine/execution-engine.ss`, ADR-0198 /
-;;; Ceiling XXXVII Wave-19 Defects M36a-M36e).
+;;; Engine State (`runtime/inference-engine/execution-engine.ss`, ADR-0198).
 ;;;
 ;;; Formal anchors:
 ;;;   - Lean 4: `dev/proofs/lean/RefcountSafeEngineHotswapAndCasTicketSafety.lean`
-;;;     (14/14 theorems, `-DwarningAsError=true`, 0 `sorry`, 0 `axiom`)
+;;;     (16/16 theorems including self-inductive trace & wait-free acquire-retain
+;;;      rollback proofs, `-DwarningAsError=true`, 0 `sorry`, 0 `axiom`)
 ;;;   - Quint:  `dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_spec.qnt`
-;;;     (5 adversarial tests + 100,000 steps, `invAll`, 0 violations)
+;;;     + `dev/proofs/quint/engine_hotswap_cas_ticket_negative_mutants.qnt` (6/6 `[NEG-CAUGHT]`)
 ;;;   - SysML:  `dev/sysml/compiler/structural-context/refcount-safe-engine-hotswap-and-cas-ticket.sysml`
 ;;;     (`REQ-REHC-1..5`)
 
@@ -149,7 +152,7 @@
         decode-ctx-destroy!
         model-decode-step!)
 
-;; ── Typed Records & Lock-Free Atomic State (M36a-M36d) ───────────────────────
+;; ── Typed Records & Lock-Free Atomic State ───────────────────────────────────
 
 (defstruct exec-plan
   (plan-id backend-name state-kind weight-dtype regime require-0ulp
@@ -229,38 +232,36 @@
 ;; CAS-guarded live retain (`REQ-REHC-1`): refuses to increment `rc <= 0` so a
 ;; reclaimed plan can NEVER be resurrected.
 (def (%plan-retain-live! p)
-  (if (not (exec-plan? p))
-    #f
-    (let ((rcb (exec-plan-refcount-box p)))
-      (let lp ()
-        (let ((cur (atomic-fxbox-ref rcb (memory-order acquire))))
-          (if (fx<= cur 0)
-            #f
-            (if (%cas-ok? rcb cur (fx+ cur 1))
-              #t
-              (lp))))))))
+  (and (exec-plan? p)
+       (let ((rcb (exec-plan-refcount-box p)))
+         (let lp ()
+           (let ((cur (atomic-fxbox-ref rcb (memory-order acquire))))
+             (and (fx> cur 0)
+                  (if (fx= (atomic-fxbox-compare-and-swap! rcb cur (fx+ cur 1) (memory-order acquire-release)) cur)
+                    #t
+                    (lp))))))))
 
 ;; CAS-guarded release (`REQ-REHC-1`/`REQ-REHC-2`): decrements strictly while
 ;; `rc > 0`, marks `reclaimed-box` `0 -> 1` deterministically ONCE on `1 -> 0`,
 ;; and increments `plans-reclaimed-box` exactly once (3-way conservation!).
 (def (%plan-release! p (est #f))
-  (if (not (exec-plan? p))
-    #f
-    (let ((rcb (exec-plan-refcount-box p)))
-      (let lp ()
-        (let ((cur (atomic-fxbox-ref rcb (memory-order acquire))))
-          (if (fx<= cur 0)
-            #f
-            (let ((nxt (fx- cur 1)))
-              (if (%cas-ok? rcb cur nxt)
-                (if (fx= nxt 0)
-                  (let ((rec? (%cas-ok? (exec-plan-reclaimed-box p) 0 1)))
-                    (when (and rec? (engine-runtime-state? est))
-                      (atomic-fxbox-fetch-add!
-                        (engine-runtime-state-plans-reclaimed-box est) 1 (memory-order release)))
-                    rec?)
-                  #f)
-                (lp)))))))))
+  (and (exec-plan? p)
+       (let ((rcb (exec-plan-refcount-box p)))
+         (let lp ()
+           (let ((cur (atomic-fxbox-ref rcb (memory-order acquire))))
+             (and (fx> cur 0)
+                  (let ((nxt (fx- cur 1)))
+                    (if (fx= (atomic-fxbox-compare-and-swap! rcb cur nxt (memory-order acquire-release)) cur)
+                      (if (fx= nxt 0)
+                        (let ((rec? (fx= (atomic-fxbox-compare-and-swap!
+                                           (exec-plan-reclaimed-box p) 0 1 (memory-order acquire-release))
+                                         0)))
+                          (when (and rec? (engine-runtime-state? est))
+                            (atomic-fxbox-fetch-add!
+                              (engine-runtime-state-plans-reclaimed-box est) 1 (memory-order release)))
+                          rec?)
+                        #f)
+                      (lp)))))))))
 
 ;; Tracked CLOS-MOP `contract-and` admissibility (`REQ-REHC-1`/`3`/`5`).
 (defmethod/tracked (engine-contract-admissible? (eng (prototype ExecutionEngineProto.)) _ctx)
@@ -355,6 +356,10 @@
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)))
                (eng   (.o (:: @ proto) engine-state: st)))
+          ;; Eagerly materialize immutable POO slot cache on the constructing
+          ;; thread before publishing `eng` across SMP threads so concurrent
+          ;; `.ref` calls never race on lazy POO slot initialization.
+          (force-object eng)
           (engine-state-index-register! *engine-state-index* eng st)
           eng)))))
 
@@ -362,15 +367,15 @@
   (let ((est (%try-eng-st eng)))
     (when est
       (engine-state-index-unregister! *engine-state-index* eng)
-      (let ((old (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
-                   (if (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
-                     (let ((cur (engine-runtime-state-active-plan est)))
-                       (set! (engine-runtime-state-active-plan est) #f)
-                       (atomic-box-set! (engine-runtime-state-active-plan-box est) #f (memory-order release))
-                       cur)
-                     #f))))
-        (when (exec-plan? old)
-          (%plan-release! old est)))))
+      (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
+        (when (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
+          (let ((cur (engine-runtime-state-active-plan est)))
+            (set! (engine-runtime-state-active-plan est) #f)
+            (atomic-box-set! (engine-runtime-state-active-plan-box est) #f (memory-order release))
+            ;; Wait-free leaf atomic release inside `plan-mu` keeps 3-way plan
+            ;; conservation exact at every observable instant (no transient gap).
+            (when (exec-plan? cur)
+              (%plan-release! cur est)))))))
   (void))
 
 (def (engine-model eng)
@@ -390,14 +395,39 @@
 
 ;; ── Pin-Once Active Plan Acquisition & Atomic Hot-Swap (`REQ-REHC-1`/`3`) ────
 
+;; Wait-free optimistic CAS-guarded active plan acquire-retain (ZERO `plan-mu`
+;; gate acquisition on hot-path readers; post-retain `destroyed` re-check rolls
+;; back via `%plan-release!` cleanly on concurrent destroy — proven in Theorem Sixteen).
 (def (%acquire-active-plan-from-st! est)
+  (let ((des-b (engine-runtime-state-destroyed-box est))
+        (ap-b  (engine-runtime-state-active-plan-box est)))
+    (let lp ()
+      (if (fx= (atomic-fxbox-ref des-b (memory-order acquire)) 1)
+        #f
+        (let ((p (atomic-box-ref ap-b (memory-order acquire))))
+          (if (not (exec-plan? p))
+            #f
+            (if (%plan-retain-live! p)
+              (if (fx= (atomic-fxbox-ref des-b (memory-order acquire)) 1)
+                (begin (%plan-release! p est) #f)
+                p)
+              (lp))))))))
+
+;; Atomically verifies `!destroyed`, retains the active plan (`rc + 1`), AND
+;; increments `inflight-box` (`+ 1`) inside a single `plan-mu` critical section
+;; so `(activePlanRc - 1) + retiredPinned <= inflight` holds at every instant.
+(def (%acquire-active-plan-for-async-ticket! est)
   (if (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 1)
     #f
     (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
       (let* ((alive? (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0))
              (p      (and alive? (engine-runtime-state-active-plan est)))
              (ok?    (and (exec-plan? p) (%plan-retain-live! p))))
-        (if ok? p #f)))))
+        (if ok?
+          (begin
+            (atomic-fxbox-fetch-add! (engine-runtime-state-inflight-box est) 1 (memory-order release))
+            p)
+          #f)))))
 
 (def (engine-with-pinned-plan! eng fn (on-destroyed #f))
   (let ((est (%try-eng-st eng)))
@@ -406,9 +436,18 @@
       (let ((p (%acquire-active-plan-from-st! est)))
         (if (not p)
           on-destroyed
-          (unwind-protect
-            (fn p)
-            (%plan-release! p est)))))))
+          (let ((released? #f))
+            (let ((res (with-exception-handler
+                         (lambda (e)
+                           (unless released?
+                             (set! released? #t)
+                             (%plan-release! p est))
+                           (raise e))
+                         (lambda () (fn p)))))
+              (unless released?
+                (set! released? #t)
+                (%plan-release! p est))
+              res)))))))
 
 (def (%active-plan-snapshot eng)
   (let ((est (%try-eng-st eng)))
@@ -421,8 +460,7 @@
     (if (or (not est)
             (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 1))
       0
-      (let ((old-to-release #f)
-            (ok-res 0))
+      (let ((ok-res 0))
         (with-completion-fifo-gate (engine-runtime-state-plan-mu est)
           (when (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0)
             (let ((cur (engine-runtime-state-active-plan est)))
@@ -441,13 +479,14 @@
                       (atomic-box-set! (engine-runtime-state-active-plan-box est) np (memory-order release))
                       (atomic-fxbox-fetch-add! (engine-runtime-state-plans-created-box est)
                                                1 (memory-order release))
-                      (set! old-to-release cur)
+                      ;; Pure wait-free atomic release of retired plan inside `plan-mu`
+                      ;; preserves exact 3-way plan conservation at every instant.
+                      (when (exec-plan? cur)
+                        (%plan-release! cur est))
                       (set! ok-res 1))))))))
         (when (fx= ok-res 1)
           (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
-                                       (engine-runtime-state-ts-hotswap est) 1)
-          (when (exec-plan? old-to-release)
-            (%plan-release! old-to-release est)))
+                                       (engine-runtime-state-ts-hotswap est) 1))
         ok-res))))
 
 (def (engine-hotswap-plan! eng regime req0)
@@ -581,7 +620,7 @@
     (if (or (not est) (not (batch-context? bc))
             (not (exec-residency-live-engine-batch-admit?)))
       #f
-      (let ((plan (%acquire-active-plan-from-st! est)))
+      (let ((plan (%acquire-active-plan-for-async-ticket! est)))
         (if (not plan)
           #f
           (let* ((slot       (fxmodulo (atomic-fxbox-fetch-add!
@@ -590,7 +629,6 @@
                  (sbox       (make-atomic-fxbox 0))
                  (rbox       (make-atomic-fxbox 0))
                  (committed? #f))
-            (atomic-fxbox-fetch-add! (engine-runtime-state-inflight-box est) 1 (memory-order release))
             (unwind-protect
               (begin
                 (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)

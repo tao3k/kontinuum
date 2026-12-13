@@ -72,24 +72,28 @@
               (lp))))))))
 
 ;; 100% wait-free lookup:
-;;   1. POO fast-path FIRST (zero locks, zero table scans, O(1) slot read).
-;;   2. Lock-free acquire read on immutable COW fallback index.
+;;   1. Zero-allocation acquire read on immutable COW index for registered handles.
+;;   2. POO-slot fallback for unregistered or post-unregister POO objects.
 ;; `pred?` validates the resolved state type (e.g. `engine-runtime-state?`).
 (def (engine-state-index-lookup (idx : engine-state-index) x (pred? : :procedure))
-  (let ((fast (and (object? x)
-                   (.slot? x 'engine-state)
-                   (let ((st (.ref x 'engine-state)))
-                     (and (pred? st) st)))))
-    (if fast
+  (let* ((cur (atomic-box-ref (engine-state-index-entries-box idx) (memory-order acquire)))
+         (hit (and (pair? cur) (assq x cur))))
+    (if (and hit (pred? (cdr hit)))
       (begin
-        (atomic-fxbox-fetch-add! (engine-state-index-poo-hits-box idx) 1 (memory-order relaxed))
-        fast)
-      (let* ((cur (atomic-box-ref (engine-state-index-entries-box idx) (memory-order acquire)))
-             (hit (assq x cur)))
-        (if (and hit (pred? (cdr hit)))
+        (atomic-fxbox-fetch-add!
+          (if (object? x)
+            (engine-state-index-poo-hits-box idx)
+            (engine-state-index-cow-hits-box idx))
+          1 (memory-order relaxed))
+        (cdr hit))
+      (let ((fast (and (object? x)
+                       (.slot? x 'engine-state)
+                       (let ((st (.ref x 'engine-state)))
+                         (and (pred? st) st)))))
+        (if fast
           (begin
-            (atomic-fxbox-fetch-add! (engine-state-index-cow-hits-box idx) 1 (memory-order relaxed))
-            (cdr hit))
+            (atomic-fxbox-fetch-add! (engine-state-index-poo-hits-box idx) 1 (memory-order relaxed))
+            fast)
           #f)))))
 
 (def (engine-state-index-stats (idx : engine-state-index)) => :list

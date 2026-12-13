@@ -2,10 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Module-Owned Kontinuum IDWR Mesh Dual-Model Serving CLI &
-;;; Daemon (`server/idwr-mesh/idwr-mesh-serve.ss`, `REQ-IDWR-78`).
-;;;   Managed directly inside `server/idwr-mesh/` (NO top-level `bin/` launcher,
-;;;   NO dimension-numbered filenames, explicit CLI flags only, Pure Native EMMU Cache!).
+;;; Namespace: Server.IdwrMesh
+;;; Feature:   IdwrMeshServingDaemon
+;;;
+;;; Module-Owned Kontinuum IDWR Mesh Dual-Model Serving CLI & Daemon
+;;; (`server/idwr-mesh/idwr-mesh-serve.ss`, `REQ-IDWR-78`).
+;;;   Managed directly inside `server/idwr-mesh/` (explicit CLI flags and POO
+;;;   prototype defaults, EMMU Cache Tier-3 PackStore lifecycle).
 ;;;   Usage:
 ;;;     gxi server/idwr-mesh/idwr-mesh-serve.ss [--port 19480] [--self-check]
 ;;;         [--max-seconds 0] [--qwen-gguf PATH] [--gemma-gguf PATH]
@@ -35,18 +38,37 @@
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 
-(def DEFAULT-PORT 19480)
-(def DEFAULT-QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
-(def DEFAULT-QWEN-KIDX  (runtime-scratch-path "idwr_qwen_mesh.kidx"))
-(def DEFAULT-GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
-(def DEFAULT-GEMMA-KIDX (runtime-scratch-path "idwr_gemma_mesh.kidx"))
-(def DEFAULT-PACK-PATH  (runtime-scratch-path "idwr_mesh_serve_emmu.kpack"))
+(def (%mesh-gguf-file? name)
+  (let ((n (string-length name)))
+    (and (fx> n 5)
+         (string=? (substring name (fx- n 5) n) ".gguf"))))
+
+(def (%mesh-discover-gguf-in-root root-dir family-substr)
+  (and (string? root-dir)
+       (file-exists? root-dir)
+       (eq? (file-info-type (file-info root-dir)) 'directory)
+       (let lp ((entries (directory-files root-dir)))
+         (if (null? entries)
+           #f
+           (let* ((name (car entries))
+                  (sub  (path-expand name root-dir))
+                  (hit  (and (string-contains (string-downcase name) family-substr)
+                             (file-exists? sub)
+                             (eq? (file-info-type (file-info sub)) 'directory)
+                             (let lp2 ((fs (directory-files sub)))
+                               (cond
+                                ((null? fs) #f)
+                                ((%mesh-gguf-file? (car fs)) (path-expand (car fs) sub))
+                                (else (lp2 (cdr fs))))))))
+             (or hit (lp (cdr entries))))))))
 
 (.def (IdwrMeshServer. self)
-  engine-id:    'idwr-mesh-serve
-  cache-engine: 'emmu-cache
-  module-owned: #t
-  role:         'module-owned-co-resident-dual-model-serving-cli-daemon)
+  engine-id:         'idwr-mesh-serve
+  cache-engine:      'emmu-cache
+  module-owned:      #t
+  default-port:      19480
+  default-model-root: ".cache/models"
+  role:              'module-owned-co-resident-dual-model-serving-cli-daemon)
 
 (def (%read-all port)
   (let ((out (open-output-string)))
@@ -57,42 +79,44 @@
 
 (def (%http-probe port method path body)
   (let ((p (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
-    (display (string-append method " " path " HTTP/1.1\r\n"
-                            "Host: 127.0.0.1\r\n"
-                            (if (> (string-length body) 0)
-                              (string-append "Content-Type: application/json\r\nContent-Length: "
-                                             (number->string (string-length body)) "\r\n")
-                              "")
-                            "Connection: close\r\n\r\n"
-                            body)
-             p)
-    (force-output p)
-    (let ((raw (%read-all p)))
-      (close-port p)
-      raw)))
+    (unwind-protect
+      (begin
+        (display (string-append method " " path " HTTP/1.1\r\n"
+                                "Host: 127.0.0.1\r\n"
+                                (if (> (string-length body) 0)
+                                  (string-append "Content-Type: application/json\r\nContent-Length: "
+                                                 (number->string (string-length body)) "\r\n")
+                                  "")
+                                "Connection: close\r\n\r\n"
+                                body)
+                 p)
+        (force-output p)
+        (%read-all p))
+      (close-port p))))
 
 (def (parse-idwr-mesh-serve-args args)
-  (let lp ((xs args)
-           (p-port DEFAULT-PORT)
-           (p-q-gguf DEFAULT-QWEN-GGUF)
-           (p-q-kidx DEFAULT-QWEN-KIDX)
-           (p-g-gguf DEFAULT-GEMMA-GGUF)
-           (p-g-kidx DEFAULT-GEMMA-KIDX)
-           (p-pack DEFAULT-PACK-PATH)
-           (p-manifest #f)
-           (p-auto-reh? #f)
-           (p-ckpt-exit? #f)
-           (p-ckpt-int 0)
-           (p-ac-thresh 0)
-           (p-max-cl 0)
-           (p-policy #f)
-           (p-audit #f)
-           (p-audit-max 0)
-           (p-proto-spec #f)
-           (p-node-id #f)
-           (p-self-check? #f)
-           (p-max-sec 0)
-           (p-help? #f))
+  (let ((model-root (.@ IdwrMeshServer. default-model-root)))
+    (let lp ((xs args)
+             (p-port (.@ IdwrMeshServer. default-port))
+             (p-q-gguf (or (%mesh-discover-gguf-in-root model-root "qwen") ""))
+             (p-q-kidx (runtime-scratch-path "idwr_mesh_primary.kidx"))
+             (p-g-gguf (or (%mesh-discover-gguf-in-root model-root "gemma") ""))
+             (p-g-kidx (runtime-scratch-path "idwr_mesh_secondary.kidx"))
+             (p-pack   (runtime-scratch-path "idwr_mesh_serve_emmu.kpack"))
+             (p-manifest #f)
+             (p-auto-reh? #f)
+             (p-ckpt-exit? #f)
+             (p-ckpt-int 0)
+             (p-ac-thresh 0)
+             (p-max-cl 0)
+             (p-policy #f)
+             (p-audit #f)
+             (p-audit-max 0)
+             (p-proto-spec #f)
+             (p-node-id #f)
+             (p-self-check? #f)
+             (p-max-sec 0)
+             (p-help? #f))
     (if (null? xs)
       (.o (:: @ IdwrMeshServer.)
           port:                            p-port
@@ -158,7 +182,7 @@
          ((and (string=? a "--manifest-path") (pair? rest))
           (lp (cdr rest) p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack (car rest) p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))
          (else
-          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?)))))))
+          (lp rest p-port p-q-gguf p-q-kidx p-g-gguf p-g-kidx p-pack p-manifest p-auto-reh? p-ckpt-exit? p-ckpt-int p-ac-thresh p-max-cl p-policy p-audit p-audit-max p-proto-spec p-node-id p-self-check? p-max-sec p-help?))))))))
 
 (def (%http-extract-body raw)
   (let ((p (http-str-find-sub raw "\r\n\r\n" 0)))
@@ -222,10 +246,10 @@
       (begin
         (displayln "Kontinuum IDWR Mesh Module-Owned Server (`server/idwr-mesh/idwr-mesh-serve.ss`)")
         (displayln "  --port PORT                  TCP bind port (default 19480)")
-        (displayln "  --self-check                 Boot live dual-model daemon, run HTTP self-check, exit 0")
+        (displayln "  --self-check                 Boot dual-model daemon, run HTTP self-check, exit 0")
         (displayln "  --max-seconds N              Auto-stop daemon after N seconds (0 = serve until interrupted)")
-        (displayln "  --qwen-gguf PATH             Qwen4-35B-A3B GGUF path")
-        (displayln "  --gemma-gguf PATH            Gemma-4-26B-A4B GGUF path")
+        (displayln "  --qwen-gguf PATH             Primary MoE model GGUF path (default: discovered under .cache/models)")
+        (displayln "  --gemma-gguf PATH            Secondary MoE model GGUF path (default: discovered under .cache/models)")
         (displayln "  --pack-path PATH             EMMU Tier-3 PackStore path")
         (displayln "  --manifest-path PATH         Durable sealed manifest JSON path (default <pack-path>.manifest.json)")
         (displayln "  --auto-rehydrate             Reopen existing PackStore & verify/rehydrate sealed manifest on startup")
@@ -292,8 +316,11 @@
                           #f)))
         (start-mesh-gateway-http! gw)
         (event-latch-wait-timeout! (create-event-latch 'idwr-mesh-serve-ready) 0.1)
-        (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
-                   " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
+        (let* ((tel (mesh-gateway-telemetry-alist gw))
+               (p-gb (and (list? tel) (assoc 'co-resident-gb tel)))
+               (co-gb (if p-gb (cdr p-gb) 0.0)))
+          (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
+                     " | cache_engine=emmu-cache | co_resident_gb=" co-gb " | module=server/idwr-mesh"))
         (force-output)
         (cond
          ((.@ cfg self-check?)

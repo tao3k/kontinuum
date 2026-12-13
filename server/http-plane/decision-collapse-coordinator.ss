@@ -93,7 +93,7 @@
   (epistemic-unregister-fact-observer! obs-id)
   (void))
 
-;; 2. Build deterministic Tier-2 escalation chat wire continuing from M29 anchor.
+;; 2. Build deterministic Tier-2 escalation chat wire continuing from the epistemic wire anchor.
 (def (decision-collapse-build-escalation-wire (state-a : :t)
                                               (question : :string)
                                               (options : :list)

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Wave-19 (Ceiling XXXVII, Defects M36a-M36e) Concurrent Multi-Actor Protocol:
+// Concurrent Multi-Actor Protocol:
 // Refcount-Safe Pin-Once Execution-Engine Plan Hot-Swap, CAS-Once Async Ticket
 // Lifecycle, Sticky Destroy-Fence & Atomic DAG/Bytecode Merge
 // (`dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_spec.qnt`).
@@ -125,7 +125,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
     }
   }
 
-  // Atomic acquire-and-retain submit inside `plan-mu` (M36a closure).
+  // Atomic acquire-and-retain submit inside `plan-mu` (simultaneously pins active plan and increments inflight).
   action atomicSubmitAsync: bool = all {
     nextTicketId <= MAX_TICKETS,
     if (destroyed or activePlanId == 0) {
@@ -200,7 +200,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
     }
   }
 
-  // CAS-once await (M36b closure): competing awaits on an already-awaited ticket
+  // CAS-once await: competing awaits on an already-awaited ticket
   // fail the CAS cleanly (idempotent no-op, zero double-release, zero underflow!).
   action casAwaitTicket(tid: int): bool = all {
     tickets.keys().contains(tid),
@@ -253,7 +253,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
     }
   }
 
-  // Sticky idempotent destroy (M36c closure).
+  // Sticky idempotent destroy fence.
   action stickyDestroy: bool = all {
     if (destroyed) {
       all {
@@ -342,6 +342,11 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
     plansCreated == (if (activePlanId != 0) 1 else 0) + retiredPinnedCount(plans) + plansReclaimed and
     plansReclaimed == reclaimedIds.size()
 
+  // Self-inductive ticket-refcount conservation matching Lean 4 `engineWellFormed`:
+  // active-plan ticket refs plus retired-pinned plan count never exceed inflight!
+  val invActiveAndRetiredBoundedByInflight =
+    ((if (activePlanId != 0) plans.get(activePlanId).refcount - 1 else 0) + retiredPinnedCount(plans)) <= inflight
+
   // Exact inflight counter matches unawaited tickets
   val invInflightExact =
     inflight >= 0 and
@@ -364,6 +369,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
     invZeroFaults,
     invExactPerPlanRefcountConservation,
     invThreeWayPlanConservation,
+    invActiveAndRetiredBoundedByInflight,
     invInflightExact,
     invStickyDestroyAndZeroLeak,
     invAtomicDagBytecodeCoherence
@@ -371,7 +377,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
 
   // ── Adversarial Deterministic Tests ───────────────────────────────────────
 
-  // Test 1 (M36a): Pinned async ticket survives hotswap & destroy without UAF,
+  // Test 1: Pinned async ticket survives hotswap & destroy without UAF,
   // and reclaims plan strictly once on final await!
   run pinnedTicketSurvivesHotswapAndDestroyTest = {
     init
@@ -385,7 +391,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
       .expect(inflight == 0 and plansReclaimed == 2 and plansCreated == 2 and invAll)
   }
 
-  // Test 2 (M36b): Competing double/triple CAS awaits on same ticket never underflow!
+  // Test 2: Competing double/triple CAS awaits on same ticket never underflow!
   run competingDoubleAwaitCasIdempotentTest = {
     init
       .then(atomicSubmitAsync)
@@ -396,7 +402,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
       .expect(inflight == 0 and plans.get(1).refcount == 1 and doubleAwaitFaults == 0 and invAll)
   }
 
-  // Test 3 (M36c): Post-destroy hotswap, submit, and second destroy fail closed!
+  // Test 3: Post-destroy hotswap, submit, and second destroy fail closed!
   run postDestroyZombieResurrectionBlockedTest = {
     init
       .then(stickyDestroy)
@@ -406,7 +412,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
       .expect(destroyed and activePlanId == 0 and inflight == 0 and plansCreated == 1 and plansReclaimed == 1 and invAll)
   }
 
-  // Test 4 (M36c): Interleaved DAG + Bytecode atomic hotswaps lose zero updates!
+  // Test 4: Interleaved DAG + Bytecode atomic hotswaps lose zero updates!
   run interleavedDagAndBytecodeNoLostUpdateTest = {
     init
       .then(atomicHotswap(true, false))
@@ -416,7 +422,7 @@ module refcount_safe_engine_hotswap_cas_ticket_spec {
       .expect(plans.get(activePlanId).dagVer == 3 and plans.get(activePlanId).bcVer == 3 and lostUpdateFaults == 0 and invAll)
   }
 
-  // Test 5 (M36a+M36b+M36c): Multi-generation pinned plans drain cleanly to 0 leak!
+  // Test 5: Multi-generation pinned plans drain cleanly to 0 leak!
   run multiGenerationPinnedPlansZeroLeakTest = {
     init
       .then(atomicSubmitAsync)                  // t1 -> p1 (rc=2)
