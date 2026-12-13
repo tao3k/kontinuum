@@ -73,11 +73,11 @@
          (_sat        (egraph-saturate-ordered-zero-ulp! eg))
          (nw          (cond ((fx>= n-warps 16) 16) ((fx>= n-warps 8) 8) (else 4)))
          (tg-threads  (fx* nw 32))
-         (active-tgs  B)
+         (active-tgs  (min B (fx* gpu-cores k-resident)))
          (sram-budget (.@ KernelHardwareEnvelope. max-stage-sram-bytes))
          (cps-plan    (compile-egraph-to-cps-megakernel
                         eg root-id
-                        gpu-cores (max k-resident (quotient (+ B gpu-cores -1) gpu-cores)) active-tgs
+                        gpu-cores k-resident active-tgs
                         #f #t 1 (* L 3) 900))
          (admitted?   (.@ cps-plan admitted?)))
     (cond
@@ -190,11 +190,13 @@
 ;; ── 2. Chunked SRAM-Tiled Large-Hidden CPS Persistent FFN Megakernel ────────
 
 (def (run-chunked-cps-megakernel-live-metal-eval
-       B: (B 38) H: (H 2048) F: (F 2048) L: (L 2)
-       chunk-f: (chunk-f 1024) n-warps: (n-warps 8) iters: (iters 3))
+       B: (B (fx* (crucible-active-gpu-cores) 2)) H: (H 2048) F: (F 2048) L: (L 2)
+       chunk-f: (chunk-f 1024) n-warps: (n-warps 8) iters: (iters 3)
+       active-tgs: (active-tgs #f))
   (if (not (metal-eval-is-healthy))
     (hash (ok? #f) (reason 'metal-device-unavailable))
-    (let* ((sram-budget (.@ KernelHardwareEnvelope. max-stage-sram-bytes))
+    (let* ((launch-tgs (min B (or active-tgs (fx* (crucible-active-gpu-cores) 2))))
+           (sram-budget (.@ KernelHardwareEnvelope. max-stage-sram-bytes))
            (msl-src (emit-chunked-cps-ffn-megakernel-msl
                       n-warps h-cap: H chunk-f: chunk-f sram-budget: sram-budget))
            (p-rms   (mtl-cap-compile-pso! msl-src "kont_chunk_ref_rmsnorm"))
@@ -253,7 +255,7 @@
                 (crucible-pack-cap-op! ops-ref (+ (* 3 l) 1) p-gu   fg-tot 1 1 128 1 1 bufs-r imms)
                 (crucible-pack-cap-op! ops-ref (+ (* 3 l) 2) p-down dg-tot 1 1 128 1 1 bufs-r imms))
               (lp (fx+ l 1))))
-          (crucible-pack-cap-op! ops-cps 0 p-cps B 1 1 (* n-warps 32) 1 1 bufs-c (list B H F L eps-u32 B 0))
+          (crucible-pack-cap-op! ops-cps 0 p-cps launch-tgs 1 1 (* n-warps 32) 1 1 bufs-c (list B H F L eps-u32 launch-tgs 0))
           ;; Single-shot 0-ULP bit parity check
           (mtl-cap-cb-dispatch-batch! ops-ref n-ref 1)
           (mtl-cap-cb-dispatch-batch! ops-cps 1 1)
@@ -274,8 +276,8 @@
                   (max-diff max-d)
                   (dispatches-ref n-ref)
                   (dispatches-cps 1)
-                  (H H) (F F) (L L) (B B) (chunk-f chunk-f)
-                  (sram-bytes (* (+ H H chunk-f H 4) 4))
+                  (H H) (F F) (L L) (B B) (chunk-f chunk-f) (active-tgs launch-tgs)
+                  (sram-bytes (* (+ H H chunk-f 8) 4))
                   (ref-us ref-us)
                   (cps-us cps-us)
                   (speedup (if (> cps-us 0.0) (/ ref-us cps-us) 0.0)))))))))
@@ -302,7 +304,15 @@
                           (filter (lambda (p) (not (.@ p admitted?))) prop-res)))
          (sat-merges (egraph-saturate-ordered-zero-ulp! eg))
          (best-node  (egraph-extract-best eg root-id))
-         (frontier   '((2 . 4) (2 . 8) (2 . 16)))
+         (best-ast   (.@ best-node ast))
+         (fused-ast? (let walk ((x best-ast))
+                       (cond ((eq? x 'fused-rmsnorm-mma-ordered) #t)
+                             ((pair? x) (or (walk (car x)) (walk (cdr x))))
+                             (else #f))))
+         ;; E-Graph extracted `best-node` drives candidate schedule frontier (fail-closed if unfused)
+         (frontier   (if fused-ast?
+                       '((2 . 4) (2 . 8) (2 . 16))
+                       '()))
          (evals      (map (lambda (cfg)
                             (run-cps-megakernel-live-metal-eval
                               B H F L gpu-cores (car cfg) (cdr cfg) 3 16))
@@ -331,7 +341,8 @@
           (egraph-rejected     rejected)
           (egraph-merges       sat-merges)
           (extracted-cost      (.@ best-node cost))
-          (extracted-ast       (.@ best-node ast))
+          (extracted-ast       best-ast)
+          (egraph-fused-plan?  fused-ast?)
           (candidates-tested   (length evals))
           (candidates-0ulp     (length certified))
           (winner              winner)

@@ -265,6 +265,17 @@
         (check (rd-u32 +emmu-kv-off-spine-pos0+) => 32)
         (check (rd-u32 +emmu-kv-off-reserved+) => 64)
         (check (rd-u32 +emmu-kv-off-n-nodes+) => 4)
+        ;; Post-EOS active-mask (#b1010 = streams 1,3 active; streams 0,2 frozen -> acc_nodes[0]=1, acc_nodes[2]=1)
+        (let* ((u8m (stage-continuous-batch-plan! emmu 4 32 64 2048 depths active-mask: #b1010))
+               (rdm (lambda (off)
+                      (bitwise-ior (u8vector-ref u8m off)
+                                   (arithmetic-shift (u8vector-ref u8m (+ off 1)) 8)
+                                   (arithmetic-shift (u8vector-ref u8m (+ off 2)) 16)
+                                   (arithmetic-shift (u8vector-ref u8m (+ off 3)) 24)))))
+          (check (rdm (+ +emmu-kv-off-acc+ 0))  => 1)
+          (check (rdm (+ +emmu-kv-off-acc+ 4))  => 0)
+          (check (rdm (+ +emmu-kv-off-acc+ 8))  => 1)
+          (check (rdm (+ +emmu-kv-off-acc+ 12)) => 0))
         ;; Adversarial capacity violation: P + K*S > kv_cap MUST raise!
         (check-exception (stage-continuous-batch-plan! emmu 64 32 64 2048 0) error?)
         ;; Adversarial depth >= S MUST raise!

@@ -501,6 +501,7 @@
             (set! (ref qh d) (ref tmp d))))
         ((decl uint hkv (- h (field p n_q)))
           (if (>= hkv (field p n_kv)) ((return)))
+          (if (and (== mode (u 2)) (!= (ref (ptr-field tm acc_nodes) b) (u 0))) ((return)))
           (decl (device const float *) kh (+ (+ K_in (* b kv_stride)) (* hkv D)))
           (decl (device const float *) vh (?: has_v (+ (+ V_in (* b kv_stride)) (* hkv D)) kh))
           (decl

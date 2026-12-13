@@ -103,10 +103,10 @@
 ;; 1. Chunked F-Streaming Persistent Multi-Layer Q4_0 CPS FFN Driver
 ;; ============================================================================
 
-;; Exact per-TG SRAM footprint of `kont_cps_chunked_ffn_megakernel`:
-;;   `(tg_x[H] + tg_xn[H] + tg_h_chunk[chunkF] + tg_d_acc[H] + tg_red[4]) * 4 B`
+;; Exact per-TG SRAM footprint of `kont_cps_chunked_ffn_megakernel` (Lean Theorem 47):
+;;   `(tg_x[H] + tg_xn[H] + tg_h_chunk[chunkF] + tg_red[4] + tg_row[1] + pad[3]) * 4 B`
 (def (device-cps-sram-bytes (h-cap : :fixnum) (chunk-f : :fixnum)) => :fixnum
-  (fx* (fx+ (fx* 3 h-cap) chunk-f 4) 4))
+  (fx* (fx+ (fx* 2 h-cap) chunk-f 8) 4))
 
 ;; Hardware-parametric admission predicate matching Lean 4 `deviceCpsFfnAdmitted`.
 (def (device-cps-ffn-admit?
@@ -175,6 +175,7 @@
       (when (or (< p-cps 0) (< p-rms 0) (< p-gu 0) (< p-down 0) (< ctrl 0))
         (error "device-cps-ffn-create!: failed to resolve chunked CPS FFN PSOs"
                p-cps p-rms p-gu p-down ctrl))
+      (gpu-prog-write-u32! prog ctrl 0 (make-u32vector 16 0) 16)
       (make-device-cps-ffn-driver
         prog n-warps h-cap chunk-f gpu-cores k-res sram-budget
         p-cps p-rms p-gu p-down ctrl 0 0 0))))
@@ -192,15 +193,19 @@
        (batch : :fixnum) (hidden-dim : :fixnum)
        (ffn-dim : :fixnum) (layers : :fixnum)
        eps: (eps : :flonum := 1e-6)
-       force-reference?: (force-ref? : :boolean := #f))
+       force-reference?: (force-ref? : :boolean := #f)
+       allow-work-steal?: (allow-steal? : :boolean := #f))
   (using (d drv :- device-cps-ffn-driver)
-    (let* ((admitted? (and (not force-ref?)
-                           (device-cps-ffn-admit?
-                             batch hidden-dim ffn-dim d.chunk-f layers
-                             h-cap: d.h-cap
-                             gpu-cores: d.gpu-cores
-                             k-res: d.k-res
-                             sram-budget: d.sram-budget)))
+    (let* ((max-tgs    (fx* d.gpu-cores d.k-res))
+           (eff-batch  (if allow-steal? (fxmin batch max-tgs) batch))
+           (admitted?  (and (not force-ref?)
+                            (device-cps-ffn-admit?
+                              eff-batch hidden-dim ffn-dim d.chunk-f layers
+                              h-cap: d.h-cap
+                              gpu-cores: d.gpu-cores
+                              k-res: d.k-res
+                              sram-budget: d.sram-budget)))
+           (launch-tgs (fxmin batch max-tgs))
            (eps-u32 (f32->u32-bits eps))
            (bufs    `((0 ,(%h-dev x-a-bid))
                       (1 ,(%h-dev x-b-bid))
@@ -218,9 +223,9 @@
                        (11 ,(%u32-le ffn-dim))
                        (12 ,(%u32-le layers))
                        (13 ,(%u32-le eps-u32))
-                       (14 ,(%u32-le batch))
+                       (14 ,(%u32-le launch-tgs))
                        (15 ,(%u32-le 0)))))
-          (%pack-tg! tape 0 d.p-cps batch 1 (fx* d.n-warps 32) bufs imms)
+          (%pack-tg! tape 0 d.p-cps launch-tgs 1 (fx* d.n-warps 32) bufs imms)
           (let ((ok? (%submit-and-wait! d.prog tape 1)))
             (when ok?
               (set! d.cps-dispatches (fx+ d.cps-dispatches 1))

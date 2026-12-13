@@ -50,6 +50,22 @@
         (check (hash-ref r 'ok? #f) => #t)
         (check (hash-ref r 'zero-ulp? #f) => #t)
         (check (hash-ref r 'max-diff 1.0) => 0.0)
+        (check (<= (hash-ref r 'sram-bytes 999999) 32768) => #t)
+        ;; 2*H SRAM elimination of tg_d_acc unlocks H=2560 (OpenJEV-4B/Gemma-4) inside 32 KiB
+        ;; AND dynamic persistent work-stealing (B=12 > active-tgs=4) preserves literal 0-ULP!
+        (let ((r2560 (run-chunked-cps-megakernel-live-metal-eval
+                       B: 12 H: 2560 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 2 active-tgs: 4)))
+          (displayln "CHUNKED_CPS_H2560_STEAL ok=" (hash-ref r2560 'ok? #f)
+                     " zero_ulp=" (hash-ref r2560 'zero-ulp? #f)
+                     " max_diff=" (hash-ref r2560 'max-diff -1.0)
+                     " H=" (hash-ref r2560 'H 0) " B=" (hash-ref r2560 'B 0)
+                     " active_tgs=" (hash-ref r2560 'active-tgs 0)
+                     " sram_bytes=" (hash-ref r2560 'sram-bytes 0))
+          (check (hash-ref r2560 'ok? #f) => #t)
+          (check (hash-ref r2560 'zero-ulp? #f) => #t)
+          (check (hash-ref r2560 'max-diff 1.0) => 0.0)
+          (check (<= (hash-ref r2560 'sram-bytes 999999) 32768) => #t)
+          (check (hash-ref r2560 'active-tgs 0) => 4))
         ;; 5x deterministic repeatability verification on live Metal 3
         (let lp ((k 0))
           (when (fx< k 5)
@@ -75,5 +91,6 @@
                    " winner_cps_us=" (and w (hash-ref w 'cps-us -1.0))
                    " winner_speedup=" (and w (hash-ref w 'speedup -1.0)) "x")
         (check (hash-ref r 'ok? #f) => #t)
+        (check (hash-ref r 'egraph-fused-plan? #f) => #t)
         (check (hash-ref r 'candidates-0ulp 0) => 3)
         (check (and w (hash-ref w 'zero-ulp? #f)) => #t)))))

@@ -147,6 +147,7 @@
    (last-tick       : :fixnum)
    (canonical?      : :boolean)
    (from-gossip?    : :boolean))
+  final: #t
   id: tao3k/kontinuum#trace-cartridge)
 
 (defstruct epistemic-trace-jit
@@ -155,8 +156,9 @@
    (promote-hits      : :fixnum)
    (max-entries       : :fixnum)
    (clock-tick        : :fixnum)
-   (candidates        : :t)     ;; hash: anchor-hash -> trace-cartridge (staging)
-   (active            : :t)     ;; hash: anchor-hash -> trace-cartridge (promoted)
+   (candidates        : :t)     ;; hash: anchor-hash -> trace-cartridge (staging, LRU-bounded)
+   (active            : :t)     ;; hash: anchor-hash -> trace-cartridge (promoted, LRU-bounded)
+   (session-sets      : :t)     ;; hash: anchor-hash -> hash-table of distinct session-ids
    (proposals         : :fixnum)
    (hits              : :fixnum)
    (misses            : :fixnum)
@@ -164,6 +166,7 @@
    (accepted-tokens   : :fixnum)
    (gossip-admitted   : :fixnum)
    (gossip-rejected   : :fixnum))
+  final: #t
   id: tao3k/kontinuum#epistemic-trace-jit)
 
 (def (create-epistemic-trace-jit
@@ -180,31 +183,63 @@
     0
     (make-hash-table)
     (make-hash-table)
+    (make-hash-table)
     0 0 0 0 0 0 0))
 
+(def (%evict-lru-table-if-full! (tbl : :t) (cap : :fixnum) (sess-tbl : :t))
+  (when (fx>= (hash-length tbl) cap)
+    (let ((oldest-k #f)
+          (oldest-t #x3FFFFFFF))
+      (hash-for-each
+        (lambda (k c)
+          (let ((tk (trace-cartridge-last-tick c)))
+            (when (fx< tk oldest-t)
+              (set! oldest-t tk)
+              (set! oldest-k k))))
+        tbl)
+      (when oldest-k
+        (hash-remove! tbl oldest-k)
+        (hash-remove! sess-tbl oldest-k)))))
+
 (def (%evict-lru-if-full! (jit : epistemic-trace-jit))
-  (let ((tbl (epistemic-trace-jit-active jit))
-        (cap (epistemic-trace-jit-max-entries jit)))
-    (when (fx>= (hash-length tbl) cap)
-      (let ((oldest-k #f)
-            (oldest-t #x3FFFFFFF))
-        (hash-for-each
-          (lambda (k c)
-            (let ((tk (trace-cartridge-last-tick c)))
-              (when (fx< tk oldest-t)
-                (set! oldest-t tk)
-                (set! oldest-k k))))
-          tbl)
-        (when oldest-k (hash-remove! tbl oldest-k))))))
+  (%evict-lru-table-if-full!
+    (epistemic-trace-jit-active jit)
+    (epistemic-trace-jit-max-entries jit)
+    (epistemic-trace-jit-session-sets jit)))
+
+(def (%evict-candidates-if-full! (jit : epistemic-trace-jit))
+  (%evict-lru-table-if-full!
+    (epistemic-trace-jit-candidates jit)
+    (epistemic-trace-jit-max-entries jit)
+    (epistemic-trace-jit-session-sets jit)))
+
+;; Record a distinct session observation for `ah`. Returns `#t` iff `k-anonymity`
+;; should increment (either legacy caller with `session-id = #f`, or a newly
+;; observed distinct `session-id` — preventing single-tenant `k-anonymity` inflation).
+(def (%record-session-k-anon! (jit : epistemic-trace-jit) (ah : :integer) session-id) => :boolean
+  (if (not session-id)
+    #t
+    (let* ((ssets (epistemic-trace-jit-session-sets jit))
+           (smap  (or (hash-get ssets ah)
+                      (let ((ht (make-hash-table)))
+                        (hash-put! ssets ah ht)
+                        ht))))
+      (if (hash-key? smap session-id)
+        #f
+        (begin
+          (hash-put! smap session-id #t)
+          #t)))))
 
 ;; Record a verified deterministic token span following `anchor-context`.
 ;; Promotes into the active relocatable L2 cartridge table once confirmed across
-;; `promote-hits` independent observations.
+;; `promote-hits` independent observations. Passing `session-id:` enforces
+;; cross-session distinct `k-anonymity` accounting (Lean Theorem 50).
 (def (trace-jit-record-verified-span!
        (jit : epistemic-trace-jit)
        anchor-context
        verified-span
-       canonical?: (canonical? : :boolean := #f))
+       canonical?: (canonical? : :boolean := #f)
+       session-id: (session-id #f))
   => :symbol
   (let* ((span-u32 (%seq->u32v verified-span))
          (slen     (u32vector-length span-u32)))
@@ -224,22 +259,25 @@
                 (begin
                   (trace-cartridge-verified-hits-set! existing
                     (fx+ (trace-cartridge-verified-hits existing) 1))
-                  (trace-cartridge-k-anonymity-set! existing
-                    (fx+ (trace-cartridge-k-anonymity existing) 1))
+                  (when (%record-session-k-anon! jit ah session-id)
+                    (trace-cartridge-k-anonymity-set! existing
+                      (fx+ (trace-cartridge-k-anonymity existing) 1)))
                   (trace-cartridge-last-tick-set! existing tick)
                   'confirmed-active)
                 (let ((c (fx+ (trace-cartridge-conflicts existing) 1)))
                   (trace-cartridge-conflicts-set! existing c)
                   (when (fx>= c 2)
-                    (hash-remove! act ah))
+                    (hash-remove! act ah)
+                    (hash-remove! (epistemic-trace-jit-session-sets jit) ah))
                   'conflict-demoted)))
              (else
               (let ((c-entry (hash-get cand ah)))
                 (if (and c-entry (%u32v-equal? (trace-cartridge-tokens c-entry) span-u32))
                   (let ((hits (fx+ (trace-cartridge-verified-hits c-entry) 1)))
                     (trace-cartridge-verified-hits-set! c-entry hits)
-                    (trace-cartridge-k-anonymity-set! c-entry
-                      (fx+ (trace-cartridge-k-anonymity c-entry) 1))
+                    (when (%record-session-k-anon! jit ah session-id)
+                      (trace-cartridge-k-anonymity-set! c-entry
+                        (fx+ (trace-cartridge-k-anonymity c-entry) 1)))
                     (trace-cartridge-last-tick-set! c-entry tick)
                     (if (fx>= hits (epistemic-trace-jit-promote-hits jit))
                       (begin
@@ -248,15 +286,19 @@
                         (hash-put! act ah c-entry)
                         'promoted)
                       'staged-incremented))
-                  (let ((fresh (make-trace-cartridge ah span-u32 1 1 0 tick canonical? #f)))
-                    (if (fx<= (epistemic-trace-jit-promote-hits jit) 1)
-                      (begin
-                        (%evict-lru-if-full! jit)
-                        (hash-put! act ah fresh)
-                        'promoted)
-                      (begin
-                        (hash-put! cand ah fresh)
-                        'staged-new)))))))))))))
+                  (begin
+                    (hash-remove! (epistemic-trace-jit-session-sets jit) ah)
+                    (%record-session-k-anon! jit ah session-id)
+                    (let ((fresh (make-trace-cartridge ah span-u32 1 1 0 tick canonical? #f)))
+                      (if (fx<= (epistemic-trace-jit-promote-hits jit) 1)
+                        (begin
+                          (%evict-lru-if-full! jit)
+                          (hash-put! act ah fresh)
+                          'promoted)
+                        (begin
+                          (%evict-candidates-if-full! jit)
+                          (hash-put! cand ah fresh)
+                          'staged-new))))))))))))))
 
 ;; Propose a relocatable macro-draft cartridge at arbitrary context position.
 ;; Returns a `u32vector` of up to `max-len` draft tokens on hit, or `#f` on miss.
@@ -448,16 +490,25 @@
            (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
          (values #f 'insufficient-k-anonymity))
         (else
-         (let ((tick (fx+ (epistemic-trace-jit-clock-tick jit) 1)))
-           (epistemic-trace-jit-clock-tick-set! jit tick)
-           (trace-cartridge-last-tick-set! cart tick)
-           (%evict-lru-if-full! jit)
-           (hash-put! (epistemic-trace-jit-active jit)
-                      (trace-cartridge-anchor-hash cart)
-                      cart)
-           (epistemic-trace-jit-gossip-admitted-set! jit
-             (fx+ (epistemic-trace-jit-gossip-admitted jit) 1))
-           (values #t 'admitted)))))))
+         (let* ((act      (epistemic-trace-jit-active jit))
+                (ah       (trace-cartridge-anchor-hash cart))
+                (existing (hash-get act ah)))
+           (if (and existing
+                    (not (trace-cartridge-from-gossip? existing))
+                    (not (%u32v-equal? (trace-cartridge-tokens existing)
+                                       (trace-cartridge-tokens cart))))
+             (begin
+               (epistemic-trace-jit-gossip-rejected-set! jit
+                 (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
+               (values #f 'local-verified-conflict))
+             (let ((tick (fx+ (epistemic-trace-jit-clock-tick jit) 1)))
+               (epistemic-trace-jit-clock-tick-set! jit tick)
+               (trace-cartridge-last-tick-set! cart tick)
+               (%evict-lru-if-full! jit)
+               (hash-put! act ah cart)
+               (epistemic-trace-jit-gossip-admitted-set! jit
+                 (fx+ (epistemic-trace-jit-gossip-admitted jit) 1))
+               (values #t 'admitted)))))))))
 
 (def (trace-jit-stats (jit : epistemic-trace-jit))
   (let* ((props (epistemic-trace-jit-proposals jit))

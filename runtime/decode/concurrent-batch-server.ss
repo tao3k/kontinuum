@@ -159,23 +159,33 @@
 (def (stage-continuous-batch-plan! (emmu : emmu-kv-tree-state)
                                    (K : :fixnum) (prefix-p : :fixnum)
                                    (stream-s : :fixnum) (kv-cap : :fixnum)
-                                   depths-u32)
+                                   depths-u32
+                                   active-mask: (active-mask #f))
   (when (or (< K 1) (> K 64) (< prefix-p 0) (< stream-s 1)
             (> (+ prefix-p (* K stream-s)) kv-cap))
     (error "stage-continuous-batch-plan!: KV capacity violation P + K*S > kv_cap"
            prefix-p K stream-s kv-cap))
-  (let ((depths (emmu-kv-tree-state-depths emmu)))
+  (let ((depths (emmu-kv-tree-state-depths emmu))
+        (acc    (emmu-kv-tree-state-acc-nodes emmu)))
     (do ((s 0 (+ s 1))) ((= s K))
       (let ((d (if (u32vector? depths-u32) (u32vector-ref depths-u32 s) depths-u32)))
         (when (or (< d 0) (>= d stream-s))
           (error "stage-continuous-batch-plan!: stream depth out of [0..S-1]" s d stream-s))
-        (u32vector-set! depths s d)))
+        (u32vector-set! depths s d)
+        ;; `acc_nodes[s] == 1` freezes post-EOS stream `s` from overwriting its final KV slot (Lean Theorem 49)
+        (u32vector-set! acc s
+          (if (and (integer? active-mask)
+                   (= (bitwise-and active-mask (arithmetic-shift 1 s)) 0))
+            1 0))))
     (set! (emmu-kv-tree-state-eff-n emmu) K)
     (set! (emmu-kv-tree-state-is-chain? emmu) #f)
     (let ((u (emmu-kv-pack-plan-u8! emmu prefix-p 0)))
-      ;; Override `is_tree = 2` (Continuous Batching) and `reserved = S` (per-stream stride)!
+      ;; Override `is_tree = 2` (Continuous Batching), `reserved = S` (per-stream stride),
+      ;; and pack per-stream post-EOS freeze flags into `acc_nodes[0..K-1]` (Lean Theorem 49)!
       (%u8-put-u32-le! u +emmu-kv-off-is-tree+ 2)
       (%u8-put-u32-le! u +emmu-kv-off-reserved+ stream-s)
+      (do ((s 0 (+ s 1))) ((= s K))
+        (%u8-put-u32-le! u (+ +emmu-kv-off-acc+ (* s 4)) (u32vector-ref acc s)))
       u)))
 
 ;; Execute `steps` multi-wave independent-KV continuous batching waves across `K`
