@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index

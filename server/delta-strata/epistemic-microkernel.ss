@@ -44,7 +44,8 @@
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront
         :tao3k/kontinuum/server/delta-strata/trap-syscall
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
-        :tao3k/kontinuum/server/delta-strata/lookahead-plane)
+        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator)
 
 (export (struct-out epistemic-microkernel-env)
         new-epistemic-microkernel-env

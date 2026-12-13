@@ -251,7 +251,9 @@
       +policy-timeline
       +incremental-witness
       +cartridge-plane
-      +trap-syscall)
+      +trap-syscall
+      +lookahead-prefetch
+      +delta-strata-control)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

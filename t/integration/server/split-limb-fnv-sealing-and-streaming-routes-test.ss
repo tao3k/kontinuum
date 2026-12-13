@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
         :tao3k/kontinuum/runtime/residency/split-limb-seal-and-route-policy
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
-        :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-wave-frame

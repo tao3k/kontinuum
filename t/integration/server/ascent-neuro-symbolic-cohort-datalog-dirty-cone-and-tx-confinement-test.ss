@@ -24,7 +24,7 @@
         (only-in :clan/poo/object .call .@ .o)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/types
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/objects

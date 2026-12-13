@@ -54,6 +54,8 @@
         policy-timeline: [Object optional: #t]
         incremental-witness: [Object optional: #t]
         cartridge-plane: [Object optional: #t]
-        trap-syscall: [Object optional: #t])
+        trap-syscall: [Object optional: #t]
+        lookahead-prefetch: [Object optional: #t]
+        delta-strata-control: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

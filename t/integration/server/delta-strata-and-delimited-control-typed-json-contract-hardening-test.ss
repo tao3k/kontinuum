@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/delta-strata/trap-syscall
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
+        :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/server/delta-strata/lookahead-http
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -35,6 +36,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
         :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/runtime/residency/features/delta-strata-control/control-plane
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/server/delta-strata/timeline-binding)
 

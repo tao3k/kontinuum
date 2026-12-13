@@ -18,8 +18,7 @@
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
-        :tao3k/kontinuum/server/delta-strata/lookahead-plane
-        :tao3k/kontinuum/server/delta-strata/lookahead-http
+        :tao3k/kontinuum/runtime/residency/features/lookahead-prefetch/coordinator
         :tao3k/kontinuum/runtime/residency/features/trap-syscall/table
         :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/wavefront
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
