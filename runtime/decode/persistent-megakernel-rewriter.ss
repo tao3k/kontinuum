@@ -39,6 +39,10 @@
   +persistent-vm-max-ctrl-slots+
   persistent-megakernel-bank
   persistent-megakernel-bank?
+  persistent-megakernel-bank-gpu-cores
+  persistent-megakernel-bank-k-res
+  persistent-megakernel-bank-set-k-res!
+  persistent-megakernel-bank-reset-stats!
   persistent-megakernel-bank-create!
   persistent-megakernel-bank-free!
   persistent-megakernel-bank-install-rewriter!
@@ -503,6 +507,24 @@
       (thunk)
       (finally
         (persistent-megakernel-bank-restore-rewriter! tenc prev)))))
+
+(def (persistent-megakernel-bank-set-k-res! (bank : persistent-megakernel-bank) (k-res : :fixnum)) => :void
+  (using (b bank :- persistent-megakernel-bank)
+    (when (and (not b.freed?) (fx> k-res 0))
+      (set! b.k-res k-res)
+      (set! b.next-ctrl-slot 0)))
+  (void))
+
+(def (persistent-megakernel-bank-reset-stats! (bank : persistent-megakernel-bank)) => :void
+  (using (b bank :- persistent-megakernel-bank)
+    (set! b.next-ctrl-slot 0)
+    (set! b.ffn-chain2-hits 0)
+    (set! b.ffn-block-hits 0)
+    (set! b.qkv-block-hits 0)
+    (set! b.ops-collapsed 0)
+    (set! b.dispatches-saved 0)
+    (set! b.fallback-skips 0))
+  (void))
 
 (def (persistent-megakernel-bank-stats (bank : persistent-megakernel-bank)) => :list
   (using (b bank :- persistent-megakernel-bank)

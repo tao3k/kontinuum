@@ -34,7 +34,8 @@
         (only-in "mimo-wave-coalescer.ss"
                  mimo-coalescer-run-continuous-queue!
                  mimo-coalescer-run-heterogeneous-sessions!)
-        "persistent-megakernel-rewriter.ss")
+        "persistent-megakernel-rewriter.ss"
+        "prewarm-egraph-autolock.ss")
 
 (export
   make-metal-tape-encoder
@@ -399,6 +400,44 @@
                    (cons (cons 'enabled? (unbox pvm-on?))
                          (cons (cons 'rewriter-installed? (unbox pvm-inst?))
                                (persistent-megakernel-bank-stats (:- b persistent-megakernel-bank)))))))
+        ;; Live-silicon prewarm in-process E-Graph Top-3 PSO auto-locking on cold-resident
+        ;; weights (`Lean 4 PrewarmEgraphAutoLockSafety.lean` + Quint `[NEG 27..30]`).
+        .autotune-persistent-megakernel!:
+          (lambda (op-start: (op-start 0) op-end: (op-end -1)
+                   probe-buf: (probe-buf -1) probe-len: (probe-len 0)
+                   candidate-k-list: (candidate-k-list '(2 3 4))
+                   budget-ms: (budget-ms +prewarm-autolock-default-budget-ms+)
+                   warmup: (warmup 1) iters: (iters 5))
+            (let ((b (or (unbox pvm-bank)
+                         (let ((nb (persistent-megakernel-bank-create! prog)))
+                           (set-box! pvm-bank nb)
+                           nb))))
+              (if (not (persistent-megakernel-bank? b))
+                '((locked? . #f) (reason . bank-create-failed))
+                (let* ((was-inst? (unbox pvm-inst?))
+                       (prev-rw   (if was-inst?
+                                    (unbox pvm-prev)
+                                    (graph-tape-encoder-op-rewriter tenc)))
+                       (res       (persistent-megakernel-live-autotune!
+                                    prog tenc (:- b persistent-megakernel-bank)
+                                    op-start: op-start op-end: op-end
+                                    probe-buf: probe-buf probe-len: probe-len
+                                    candidate-k-list: candidate-k-list
+                                    budget-ms: budget-ms warmup: warmup iters: iters
+                                    lock-winner?: #t)))
+                  (if (cdr (assq 'locked? res))
+                    (begin
+                      (unless was-inst?
+                        (set-box! pvm-prev prev-rw)
+                        (set-box! pvm-inst? #t))
+                      (set-box! pvm-on? #t))
+                    (begin
+                      (set-box! pvm-on? #f)
+                      (when was-inst?
+                        (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
+                        (set-box! pvm-prev #f)
+                        (set-box! pvm-inst? #f))))
+                  res))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
@@ -557,7 +596,10 @@
 ;; Executes ZERO GPU compute waves while warming all canonical dyadic templates
 ;; (prefill B in {1,2,4,8,16,32,64}, decode B=1, linear/tree spec B in {2..32})
 ;; plus recurrent replay PSOs once per policy revision.
-(def (gpu-prog-prewarm-dyadic-waves! prog tenc (coord-opt #f))
+(def (gpu-prog-prewarm-dyadic-waves! prog tenc (coord-opt #f)
+                                     autotune-pvm?: (autotune-pvm? #f)
+                                     pvm-bank:      (pvm-bank #f)
+                                     pvm-budget-ms: (pvm-budget-ms +prewarm-autolock-default-budget-ms+))
   (if (not (exec-residency-live-prewarm-admit?))
     '(0 . 0)
     (let ((work
@@ -610,7 +652,12 @@
                              "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
                              "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b")
                            '("mg_compact_rows_by_plan" "mg_gdn_conv1d_silu_b"
-                             "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b")))))
+                             "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b"))))
+                     ;; Optional in-process E-Graph Top-3 PSO live auto-locking on cold-resident weights
+                     (when (and autotune-pvm? (persistent-megakernel-bank? pvm-bank))
+                       (persistent-megakernel-live-autotune!
+                         prog tenc (:- pvm-bank persistent-megakernel-bank)
+                         budget-ms: pvm-budget-ms lock-winner?: #t)))
                    (lambda ()
                      (set! (gpu-program-wave-save-recur-in? prog) old-save)
                      (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))
