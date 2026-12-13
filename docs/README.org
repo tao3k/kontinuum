@@ -123,6 +123,7 @@ Consolidated from 245 historical ADRs after excising chronological construction 
 - [[file:50-59-decisions/52.01-apple-silicon-simd-and-single-host-concurrency-decisions.org][52.01 Apple Silicon UMA, NEON/AMX Hotpath Kernels & Blind 13-Symbol GPU Actuator Decisions]]
 - [[file:50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01 Epistemic MMU Ontology, Content-Addressed PackStore & Four-Tier Residency Decisions]]
 - [[file:50-59-decisions/54.01-oopp-megawave-super32-and-gdn-kernel-decisions.org][54.01 OOPP Pyramidal Prefill, Mega-Wave SLC Scheduling, Super32 & Chunked-WY GDN Decisions]]
+- [[file:50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & Bounded-Pacing Adaptive Tree (BPAT) Decisions]]
 - [[file:50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01 Zero-Copy Off-Heap Actor Fabric, Wait-Free Seqlock & Zero-Mutex Serving Spine Decisions]]
 - [[file:50-59-decisions/56.01-idwr-decision-heads-and-dynamic-config-decisions.org][56.01 Inline Decision Wave Router (IDWR), Subspace Heads & Four-Layer DynamicConfig Decisions]]
 - [[file:50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01 Beyond-Transformer ThoughtGraphAST, ASCENT Conformal CEGAR & M-Cone Thinking Decisions]]
