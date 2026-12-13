@@ -36,11 +36,8 @@
 (def +gpu-op-meta-u32s+ 40)
 (def DispatchPolicy. DefaultDispatchPolicy.)
 
-(def (%env-bps name def-v)
-  (let ((v (string->number (getenv name (number->string def-v)))))
-    (if (and (fixnum? v) (fx>= v 0) (fx<= v 10000)) v def-v)))
-(def *ffn-sparse-bps* (%env-bps "KONT_FFN_SPARSE_BPS" 0))
-(def *moe-dn-mass-bps* (%env-bps "KONT_MOE_DN_MASS_BPS" 0))
+(def *ffn-sparse-bps* 0)
+(def *moe-dn-mass-bps* 0)
 
 (defstruct graph-tape-encoder
   (n-ops op-cache read-op-fn resolve-pso-fn submit-tape-fn wave-state-fn

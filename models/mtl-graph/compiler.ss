@@ -35,6 +35,12 @@
   register-model-proto!
   register-model-json-file!)
 
+(def *mtp-concat-order* (make-parameter 0))
+(def *mtp-shortlist-cap* (make-parameter 4096))
+(def *mtp-rollout-cap* (make-parameter 1))
+(def *mtp-draft-topk* (make-parameter 4))
+(def *mtp-prompt-kv-enabled* (make-parameter #t))
+
 ;; -------------------------------------------------------------------------
 ;; 1. Sparse-Expert Residency Controller & Chat Template Delegation
 ;; -------------------------------------------------------------------------
@@ -84,8 +90,7 @@
              (qd         (* n-q hd))
              (kvd        (* n-kv hd))
              (n-lm-blks  (quotient (+ vocab-size 3) 4))
-             (order-env  (getenv "KONT_MTP_CONCAT_ORDER" "0"))
-             (concat-ord (if (string=? order-env "1") 1 0))
+             (concat-ord (if (= (*mtp-concat-order*) 1) 1 0))
              ;; Buffers on lightweight 1-layer MTP graph
              (b-h4-in    (mg-alloc-scratch! mg CH-bytes))
              (b-e        (mg-alloc-scratch! mg (* H 4)))
@@ -173,8 +178,8 @@
                  (st4 (make-u32vector 4 0))
                  (tok1-s32 (make-s32vector 1 0))
                  (out1-s32 (make-s32vector 1 -1))
-                 (sl-env (or (string->number (getenv "KONT_MTP_SHORTLIST" "4096")) 4096))
-                 (sl-cap (if (> sl-env 0) (min vocab-size (max 64 sl-env)) 0))
+                 (sl-cfg (*mtp-shortlist-cap*))
+                 (sl-cap (if (> sl-cfg 0) (min vocab-size (max 64 sl-cfg)) 0))
                  (sl-buf (if (> sl-cap 0) (gpu-prog-alloc-raw-buf! mg (* sl-cap 4) 0) -1))
                  (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
                  (mg-nops (gpu-prog-op-count mg))
@@ -195,8 +200,8 @@
                 (let* ((base-p (unbox base-pos-box))
                        (lslot  (unbox last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
-                       (rcap   (or (string->number (getenv "KONT_MTP_ROLLOUT" "1")) 1))
-                       (dakb   (or (string->number (getenv "KONT_MTP_DRAFT_TOPK" "4")) 4))
+                       (rcap   (*mtp-rollout-cap*))
+                       (dakb   (*mtp-draft-topk*))
                        (cap    (min max-n (min (max 1 rcap) room))))
                   (if (<= cap 0)
                     '()
@@ -235,7 +240,7 @@
                        (bp0  (unbox base-pos-box))
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
-                       (dakb (or (string->number (getenv "KONT_MTP_DRAFT_TOPK" "4")) 4)))
+                       (dakb (*mtp-draft-topk*)))
                   ;; If `n-acc > dr` (full draft accept or suffix/B=1 step), sync the missing bonus KV slot (`run_lm=0`)
                   ;; so `blk.40` RoPE position NEVER drifts behind the main model!
                   (let ((np
@@ -281,8 +286,7 @@
                   (sync-sl! '())))
               ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot]) -> warm blk.40 Prompt KV (B=1 Q5_K, run_lm=0)!
               (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1))
-                (when (and (> n-toks 0)
-                           (not (string=? (getenv "KONT_MTP_PROMPT_KV" "1") "0")))
+                (when (and (> n-toks 0) (*mtp-prompt-kv-enabled*))
                   (let lp ((off 0))
                     (when (< off n-toks)
                       (let ((p0 (+ chunk-pos0 off)))

@@ -212,10 +212,13 @@
     (error "resolve-graph-pipeline-profile: unknown profile or missing JSON file"
            name-or-path (registered-graph-pipeline-profiles)))))
 
-;; Dynamically resolve active pipeline profile from `KONT_GRAPH_PIPELINE_PROFILE`
-;; (registered profile name OR path to any user JSON profile file; defaults to `"default"`).
+;; Declarative active pipeline profile parameter (defaults to `GraphKernelPipelineBase.`).
+(def *active-graph-pipeline-profile*
+  (make-parameter #f))
+
 (def (active-graph-pipeline-profile)
-  (let ((env-p (getenv "KONT_GRAPH_PIPELINE_PROFILE" "")))
-    (if (string=? env-p "")
-      GraphKernelPipelineBase.
-      (resolve-graph-pipeline-profile env-p))))
+  (let ((p (*active-graph-pipeline-profile*)))
+    (cond
+     ((not p) GraphKernelPipelineBase.)
+     ((string? p) (resolve-graph-pipeline-profile p))
+     (else p))))

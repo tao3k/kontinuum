@@ -22,7 +22,7 @@
         :std/sync/completion
         :std/sync/threads
         :std/actor
-        (only-in :clan/poo/object .call .@)
+        (only-in :clan/poo/object .call .@ .has? object?)
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
@@ -400,26 +400,23 @@
               (when (fx< i tk)
                 (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
                 (lp (fx+ i 1))))
-            (when mp
-              (with-catch void (lambda () (.call mp .set-phase! phase))))
+            (when (and (object? mp) (.has? mp .set-phase!))
+              (.call mp .set-phase! phase))
             (let ((receipt (moe-strata-pin-lookahead-receipt! tbl 0 ev))
                   (acquired 0))
-              (when hr
+              (when (object? hr)
                 (let ((rn (vector-length receipt)))
                   (let rlp ((i 0))
                     (when (fx< i rn)
                       (let* ((eid (:- (vector-ref receipt i) :fixnum))
-                             (dec (with-catch (lambda (_e) #f)
-                                    (lambda ()
-                                      (hybrid-router-decide-expert
-                                        hr 0 eid bt
-                                        resident-tier: 'cold-nvme
-                                        router-weight-bps: 5000
-                                        reuse-hits: 1
-                                        pressure: eff-p)))))
+                             (dec (hybrid-router-decide-expert
+                                    hr 0 eid bt
+                                    resident-tier: 'cold-nvme
+                                    router-weight-bps: 5000
+                                    reuse-hits: 1
+                                    pressure: eff-p)))
                         (when (and dec (eq? (.@ dec route) 'cpu-neon-in-place))
-                          (when (with-catch (lambda (_e) #f)
-                                  (lambda () (hybrid-router-acquire-cpu-lane! hr)))
+                          (when (hybrid-router-acquire-cpu-lane! hr)
                             (set! acquired (fx+ acquired 1))
                             (atomic-fxbox-fetch-add! *moe-strata-cpu-offloads* 1 (memory-order relaxed)))))
                       (rlp (fx+ i 1))))))
@@ -442,10 +439,8 @@
                               (dlp (fx+ i 1))))))))))
               (if prefetch?
                 (begin
-                  (when (and mp (eq? phase 'decode) (fx> nl 1) (fx> (vector-length receipt) 0))
-                    (with-catch void
-                      (lambda ()
-                        (.call mp .speculative-prefetch! 0 (:- (vector-ref receipt 0) :fixnum)))))
+                  (when (and (object? mp) (.has? mp .speculative-prefetch!) (eq? phase 'decode) (fx> nl 1) (fx> (vector-length receipt) 0))
+                    (.call mp .speculative-prefetch! 0 (:- (vector-ref receipt 0) :fixnum)))
                   (when (and peer (fx> nl 1) (not (moe-strata-closed? tbl)))
                     (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev)))
                 (begin
@@ -476,7 +471,8 @@
               (when (fx< i rn)
                 (let* ((src (:- (vector-ref receipt i) :fixnum))
                        (dst (fxmodulo (fx+ src 1) ne)))
-                  (with-catch void (lambda () (.call mp .record-coactivation! 0 src dst)))
+                  (when (and (object? mp) (.has? mp .record-coactivation!))
+                    (.call mp .record-coactivation! 0 src dst))
                   (atomic-fxbox-fetch-add! *moe-strata-coact-edges* 1 (memory-order relaxed)))
                 (clp (fx+ i 1))))))
         (atomic-fxbox-fetch-add! *moe-strata-waves* 1 (memory-order relaxed))))
@@ -500,17 +496,15 @@
       (let ((target-bytes (* take-mib 1048576))
             (reclaimed-bytes 0))
         ;; In-place mixed-precision Q4 -> Q2 demotion first.
-        (when (and mp (< reclaimed-bytes target-bytes))
-          (let ((freed (with-catch (lambda (_e) 0)
-                         (lambda () (.call mp .shrink-budget-for-arbitrage!
-                                           (- target-bytes reclaimed-bytes))))))
+        (when (and (object? mp) (.has? mp .shrink-budget-for-arbitrage!) (< reclaimed-bytes target-bytes))
+          (let ((freed (.call mp .shrink-budget-for-arbitrage!
+                              (- target-bytes reclaimed-bytes))))
             (when (and (integer? freed) (> freed 0))
               (set! reclaimed-bytes (+ reclaimed-bytes freed)))))
         ;; In-place `.kbp` Plane-1 demotion (keeping Plane-0 resident) before cold eviction.
-        (when (and hr (< reclaimed-bytes target-bytes))
-          (let ((freed (with-catch (lambda (_e) 0)
-                         (lambda () (hybrid-router-shed-plane1-bytes!
-                                      hr (- target-bytes reclaimed-bytes))))))
+        (when (and (object? hr) (< reclaimed-bytes target-bytes))
+          (let ((freed (hybrid-router-shed-plane1-bytes!
+                         hr (- target-bytes reclaimed-bytes))))
             (when (and (integer? freed) (> freed 0))
               (atomic-fxbox-fetch-add! *moe-strata-p1-sheds* 1 (memory-order relaxed))
               (set! reclaimed-bytes (+ reclaimed-bytes freed)))))
@@ -560,15 +554,12 @@
       (hash-put! base "hybrid_router_attached" (and hr #t))
       (when (c4-lazy-handle? lh)
         (hash-put! base "c4_lazy_telemetry" (c4-lazy-handle-telemetry lh)))
-      (when mp
-        (hash-put! base "mixed_precision_telemetry"
-                   (with-catch (lambda (_e) #f) (lambda () (.call mp .snapshot)))))
-      (when arb
-        (hash-put! base "arbitrator_telemetry"
-                   (with-catch (lambda (_e) #f) (lambda () (.call arb .snapshot)))))
-      (when hr
-        (hash-put! base "hybrid_router_telemetry"
-                   (with-catch (lambda (_e) #f) (lambda () (hybrid-router-telemetry hr)))))
+      (when (and (object? mp) (.has? mp .snapshot))
+        (hash-put! base "mixed_precision_telemetry" (.call mp .snapshot)))
+      (when (and (object? arb) (.has? arb .snapshot))
+        (hash-put! base "arbitrator_telemetry" (.call arb .snapshot)))
+      (when (object? hr)
+        (hash-put! base "hybrid_router_telemetry" (hybrid-router-telemetry hr)))
       (hash-put! base "c11_attached" #f)
       (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-strata-waves* (memory-order acquire)))
       (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-strata-unwinds* (memory-order acquire)))

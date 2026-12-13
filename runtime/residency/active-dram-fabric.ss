@@ -13,7 +13,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
-        (only-in :clan/poo/object .o .mix .call)
+        (only-in :clan/poo/object .o .mix .call .has? object?)
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer)
@@ -303,12 +303,10 @@
                                  (let-values (((_st f) (%compact-one-locked! (car xs) pressure-level)))
                                    (lp (cdr xs) (+ acc f)))))))))
                     (let ((a (atomic-box-ref arb-box (memory-order acquire))))
-                      (when (and a (> freed-total 0))
-                        (with-catch void
-                          (lambda ()
-                            (.call a .arbitrage-kv-to-experts!
-                                   freed-total (if (fx>= pressure-level 2) 8000 4000)
-                                   hysteresis-us-per-mib: 500)))))
+                      (when (and (object? a) (.has? a .arbitrage-kv-to-experts!) (> freed-total 0))
+                        (.call a .arbitrage-kv-to-experts!
+                               freed-total (if (fx>= pressure-level 2) 8000 4000)
+                               hysteresis-us-per-mib: 500)))
                     (values (if (> freed-total 0) 'compacted 'noop) freed-total))))
 
             .slab-gen-info:

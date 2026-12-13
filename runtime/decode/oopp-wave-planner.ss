@@ -47,8 +47,7 @@
 (def BulkWavePyramidPolicy.
   (.+ ConvergenceNoveltyPyramidPolicy. (.o min-retention-floor-bps: 625)))
 
-(def *oopp-prefill-enabled*
-  (not (string=? (getenv "KONT_OOPP_PREFILL" "1") "0")))
+(def *oopp-prefill-enabled* #t)
 
 (def (oopp-prefill-enabled?)
   (and *oopp-prefill-enabled* (not (prefill-audit-exact?))))
@@ -56,11 +55,8 @@
 (def (set-oopp-prefill-enabled! flag)
   (set! *oopp-prefill-enabled* (and flag #t)))
 
-(def (%env-int-clamp name default lo hi)
-  (let ((v (string->number (getenv name (number->string default)))))
-    (if (and (fixnum? v) (>= v lo) (<= v hi))
-      v
-      (if (fixnum? v) (max lo (min hi v)) default))))
+(def (%clamp-int val lo hi)
+  (max lo (min hi val)))
 
 (defstruct oopp-layer-desc
   ((layer-idx   : :fixnum)
@@ -231,7 +227,7 @@
                                        (total-pf : :fixnum)
                                        (decode-piece-fn #f))
   (let* ((spine    (make-u32vector cb 0))
-         (tail-len (%env-int-clamp "KONT_OOPP_TAIL" 512 64 1024))
+         (tail-len (%clamp-int 512 64 1024))
          (tail-lo  (max 0 (- total-pf tail-len)))
          (n-sink   0)
          (n-tail   0)
@@ -319,14 +315,14 @@
              (def-stk     (if py-moe? 2 1))
              (pol         (if use-bulk? BulkWavePyramidPolicy. ConvergenceNoveltyPyramidPolicy.))
              (min-ret     (if use-bulk? 625 2500))
-             (warmup      (min (- nl 1) (%env-int-clamp "KONT_OOPP_WARMUP" def-warm 1 8)))
-             (ret-bps     (%env-int-clamp "KONT_OOPP_RET_BPS" def-ret min-ret 10000))
-             (conv-bps    (%env-int-clamp "KONT_OOPP_CONV_TAU_BPS" (if use-bulk? 3500 3000) 0 5000))
-             (mass-bps    (%env-int-clamp "KONT_OOPP_MASS_BPS" 8000 8000 10000))
-             (max-streak  (%env-int-clamp "KONT_OOPP_MAX_STREAK" def-stk 1 3))
-             (k-floor     (%env-int-clamp "KONT_OOPP_K_FLOOR" 4 4 8))
+             (warmup      (min (- nl 1) (%clamp-int def-warm 1 8)))
+             (ret-bps     (%clamp-int def-ret min-ret 10000))
+             (conv-bps    (%clamp-int (if use-bulk? 3500 3000) 0 5000))
+             (mass-bps    (%clamp-int 8000 8000 10000))
+             (max-streak  (%clamp-int def-stk 1 3))
+             (k-floor     (%clamp-int 4 4 8))
              (align-q     (if use-bulk? 32 64))
-             (plat-pct    (%env-int-clamp "KONT_OOPP_PLATEAU_PCT" def-plat 12 100))
+             (plat-pct    (%clamp-int def-plat 12 100))
              (plat-end    (max (+ warmup 1) (min nl (quotient (* nl plat-pct) 100))))
              (pmask       (let lp ((l warmup) (acc 0))
                             (if (>= l plat-end) acc
@@ -489,7 +485,7 @@
         'flat
         (let-values (((spine n-sink n-tail n-spine)
                       (build-wave-protected-spine-mask! cin c0 cb total-pf decode-piece-fn)))
-          (let* ((tail-len (%env-int-clamp "KONT_OOPP_TAIL" 512 64 1024))
+          (let* ((tail-len (%clamp-int 512 64 1024))
                  (bulk?    (<= (+ c0 cb) (max 0 (- total-pf tail-len))))
                  (swa-lv?  (and bulk? (> (+ c0 cb 1024) total-pf)))
                  (plan     (plan-oopp-wave meta cb n-sink n-tail n-spine #f bulk? swa-lv?)))
@@ -539,7 +535,7 @@
            (nops     (gpu-prog-op-count prog))
            (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
-           (tail-len (%env-int-clamp "KONT_OOPP_TAIL" 512 64 1024))
+           (tail-len (%clamp-int 512 64 1024))
            (cin      (make-s32vector max-cb 0))
            (cout     (make-s32vector max-cb -1))
            (st4      (make-u32vector 4 0))

@@ -447,7 +447,7 @@
                                 (.call regime-mem .invalidate-on-rollback! failed mets))
                               (when (and (procedure? rb-fn) failed)
                                 (let ((rs (if regime-mem (.call regime-mem .classify mets) "")))
-                                  (with-catch void (lambda () (rb-fn failed rs))))))))
+                                  (rb-fn failed rs))))))
                           (when (and (string? persist-path)
                                      (memq act '(pareto-promoted promotion-confirmed regression-rollback fail-closed-rollback)))
                             (self-evolution-save-lineage! ctrl persist-path)
@@ -576,7 +576,11 @@
                  (let ((ev (channel-get ch)))
                    (unless (eof-object? ev)
                      (when (pair? ev)
-                       (with-catch void
+                       (with-catch
+                         (lambda (e)
+                           (display "[cadence-orchestrator] async wave observer fault: " (current-error-port))
+                           (write e (current-error-port))
+                           (newline (current-error-port)))
                          (lambda () (.call orch .observe-wave! (car ev) (cdr ev)))))
                      (lp)))))))
          (enqueue!

@@ -733,8 +733,8 @@
                  acc))))
         ;; Flat depth-1 off-lock arbitrator notification.
         (let ((arb (.@ self arbitrator)))
-          (when (and arb (> freed 0))
-            (with-catch void (lambda () (.call arb .arbitrage-kv-to-experts! freed)))))
+          (when (and (object? arb) (.has? arb .arbitrage-kv-to-experts!) (> freed 0))
+            (.call arb .arbitrage-kv-to-experts! freed)))
         (values (if (> freed 0) 'reclaimed 'pinned-only) freed))))
 
   .snapshot:

@@ -26,7 +26,7 @@
         :std/ensemble/keystore/persistent
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
-        (only-in :clan/poo/object .o .@ .call .mix)
+        (only-in :clan/poo/object .o .@ .call .mix .has? object?)
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
@@ -223,10 +223,8 @@
                      epoch-fn gossip-every-events 'federated-strategy-gossip #f reg-fn regime-mem 2)))
               (.call eff-orch .register-stage! gstage)
               (let ((evo-st (.call eff-orch .find-stage 'self-evolution)))
-                (when evo-st
-                  (with-catch void
-                    (lambda ()
-                      (.call evo-st .set-on-rollback!
-                             (lambda (failed rsig)
-                               (.call gstage .enqueue-negative-evidence! failed rsig 70 2))))))))))
+                (when (and (object? evo-st) (.has? evo-st .set-on-rollback!))
+                  (.call evo-st .set-on-rollback!
+                         (lambda (failed rsig)
+                           (.call gstage .enqueue-negative-evidence! failed rsig 70 2))))))))
         #t))))

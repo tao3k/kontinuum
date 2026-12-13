@@ -303,8 +303,8 @@
                                             (fx+ (unbox (.@ self nvme-demotions-box)) 1))
                                   (values 'demoted-to-nvme db))))))))))
          (let ((arb (.@ self arbitrator)))
-           (when (and arb (eq? st 'demoted-to-nvme) (> freed 0))
-             (with-catch void (lambda () (.call arb .arbitrage-kv-to-experts! freed)))))
+           (when (and (object? arb) (.has? arb .arbitrage-kv-to-experts!) (eq? st 'demoted-to-nvme) (> freed 0))
+             (.call arb .arbitrage-kv-to-experts! freed)))
          (values st freed)))))
 
   ;; Selective `{sinks} U Top-K` NVMe -> Ping-Pong DRAM promotion with Merkle digest
@@ -445,8 +445,8 @@
                               shadows))
                  acc))))
         (let ((arb (.@ self arbitrator)))
-          (when (and arb (> freed 0))
-            (with-catch void (lambda () (.call arb .arbitrage-kv-to-experts! freed)))))
+          (when (and (object? arb) (.has? arb .arbitrage-kv-to-experts!) (> freed 0))
+            (.call arb .arbitrage-kv-to-experts! freed)))
         (values (if (> freed 0) 'shadow-shed 'none-reclaimable) freed))))
 
   .snapshot:

@@ -420,7 +420,7 @@
                       '())))))
       (for-each
         (lambda (fid)
-          (with-catch void (lambda () (.call (.@ self comp-fabric) .retire-prerope-frame! fid))))
+          (.call (.@ self comp-fabric) .retire-prerope-frame! fid))
         fids)
       (void)))
 

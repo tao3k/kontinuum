@@ -302,8 +302,9 @@
                              (let ((vpt-bps 0))
                                (when vpt-migration-stage
                                  (.call vpt-migration-stage .update-pressure! abps pressure)
-                                 (let ((vs (with-catch (lambda (_) #f)
-                                             (lambda () (.call vpt-migration-stage .snapshot)))))
+                                 (let ((vs (and (object? vpt-migration-stage)
+                                                (.has? vpt-migration-stage .snapshot)
+                                                (.call vpt-migration-stage .snapshot))))
                                    (when (hash-table? vs)
                                      (set! vpt-bps
                                        (compute-vpt-demote-pressure-bps
@@ -357,12 +358,12 @@
                                         (pf  (prefill-coalescer-metrics))
                                         (rx  (:- (.call radix-act .snapshot) :t))
                                         (em  (and (procedure? eff-emmu-fn)
-                                                  (with-catch (lambda (_) #f) (lambda () (eff-emmu-fn)))))
+                                                  (eff-emmu-fn)))
                                         (em-ev (if (hash-table? em) (or (hash-get em "emmu_vm_evictions") 0) 0))
                                         (em-ph (if (hash-table? em) (or (hash-get em "emmu_vm_prefetch_hits") 0) 0))
-                                        (vs  (and vpt-migration-stage
-                                                  (with-catch (lambda (_) #f)
-                                                    (lambda () (.call vpt-migration-stage .snapshot)))))
+                                        (vs  (and (object? vpt-migration-stage)
+                                                  (.has? vpt-migration-stage .snapshot)
+                                                  (.call vpt-migration-stage .snapshot)))
                                         (vd  (if (hash-table? vs) (or (hash-get vs "demotions_to_compact_total") 0) 0))
                                         (vp  (if (hash-table? vs) (or (hash-get vs "promotions_to_hot_total") 0) 0))
                                         (vh  (if (hash-table? vs) (or (hash-get vs "hysteresis_blocks_total") 0) 0)))

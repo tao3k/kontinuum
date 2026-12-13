@@ -146,8 +146,7 @@
 (def (%dg-demote-shadow-off-lock! (dh : device-graph-span-handle)) => :void
   (let ((sc (device-graph-span-handle-shadow-coord dh)))
     (when (metal-shadow-anchor-coordinator? sc)
-      (with-catch void
-        (lambda () (.call sc .demote-on-breaker-trip! (device-graph-span-handle-session-id dh))))))
+      (.call sc .demote-on-breaker-trip! (device-graph-span-handle-session-id dh))))
   (void))
 
 (def (%dg-list-take xs (k : :fixnum)) => :list
@@ -255,7 +254,7 @@
       (when evicted? (%dg-demote-shadow-off-lock! dh))
       (let* ((sc dh.shadow-coord)
              (sinfo (and (metal-shadow-anchor-coordinator? sc)
-                         (with-catch (lambda (_e) #f) (lambda () (.call sc .session-info dh.session-id)))))
+                         (.call sc .session-info dh.session-id)))
              (sh? (and (pair? sinfo) (let ((t (cdr (assq 'tier sinfo)))) (or (eq? t 'dual-shadow) (eq? t 'dram-only))))))
         (append base-stats `((shadow-cached? . ,(if sh? #t #f))))))))
 
@@ -395,11 +394,9 @@
                                                      (model-session-encode-chat-tokens dh.sess wire enable-thinking?)))
                                        (n-pids     (length pids))
                                        (splan      (and (metal-shadow-anchor-coordinator? sc)
-                                                        (with-catch (lambda (_e) #f)
-                                                          (lambda ()
-                                                            (.call sc .plan-turn-resume
-                                                                   dh.session-id eff-tid eff-dt eff-ps
-                                                                   pids block-specs-opt seam-defuse-tokens)))))
+                                                        (.call sc .plan-turn-resume
+                                                               dh.session-id eff-tid eff-dt eff-ps
+                                                               pids block-specs-opt seam-defuse-tokens)))
                                        (pmode      (if (metal-turn-resume-plan? splan)
                                                      (metal-turn-resume-plan-mode splan) 'cold-full-prefill))
                                        (tenant-ok? (not (and (metal-turn-resume-plan? splan)
@@ -508,12 +505,10 @@
                                       (values #t any-ev? cap-info))))))))))
             (when ev-demote? (%dg-demote-shadow-off-lock! dh))
             (when (and ok? cap-args (metal-shadow-anchor-coordinator? sc))
-              (with-catch void
-                (lambda ()
-                  (.call sc .capture-anchor!
-                         dh.session-id eff-tid eff-dt eff-ps
-                         (car cap-args) (cadr cap-args) (caddr cap-args)
-                         block-specs-opt 0))))
+              (.call sc .capture-anchor!
+                     dh.session-id eff-tid eff-dt eff-ps
+                     (car cap-args) (cadr cap-args) (caddr cap-args)
+                     block-specs-opt 0))
             (when ok? (epistemic-wave-governor-begin-turn! dh.wave-gov)
               (decode-backend-update-lmhead-seeds! dh.backend (cons dh.pending-tok (reverse dh.prompt-toks))))
             (:- ok? :boolean)))))))

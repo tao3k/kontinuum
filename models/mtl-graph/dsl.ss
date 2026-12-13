@@ -131,6 +131,7 @@
   model-session-next-piece!)
 
 (def current-enable-thinking? (make-parameter #t))
+(def *prefill-chunk-size* (make-parameter 2048))
 
 (def (mg-meta-str store key (default-val ""))
   (gguf-mmap-store-meta-str store key default-val))
@@ -434,8 +435,8 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
-               (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-cfg (*prefill-chunk-size*))
+               (chunk-sz  (max 1 (min 2048 (if (> chunk-cfg 0) chunk-cfg 1))))
                (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
@@ -628,8 +629,8 @@
          (n    (s32vector-length s32)))
     (if (<= n 0)
       0
-      (let* ((chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
-             (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
+      (let* ((chunk-cfg (*prefill-chunk-size*))
+             (chunk-sz  (max 1 (min 2048 (if (> chunk-cfg 0) chunk-cfg 1))))
              (chunks    (plan-optimal-prefill-chunks n chunk-sz))
              (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
              (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))

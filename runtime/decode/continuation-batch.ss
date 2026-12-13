@@ -542,18 +542,11 @@
       (thread-yield!))
     (values granted (or jitter? (fx= granted 0)))))
 
+(def *active-batch-continuation-scheduler*
+  (make-parameter OverlapFiberScheduler.))
+
 (def (active-batch-continuation-scheduler)
-  (let ((vsync?   (getenv "KONT_VSYNC_MICROQUANTUM" #f))
-        (env-lpcb (getenv "KONT_LAYERS_PER_CB" #f)))
-    (cond
-      ((and vsync? (not (string=? vsync? "0")) (not (string=? vsync? "")))
-       VsyncParetoMicroQuantumScheduler.)
-      ((and env-lpcb (> (string-length env-lpcb) 0))
-       (let ((n (string->number env-lpcb)))
-         (if (and n (integer? n) (> n 0))
-           (.+ BatchContinuationScheduler. (.o layers-per-cb: (inexact->exact n)))
-           OverlapFiberScheduler.)))
-      (else OverlapFiberScheduler.))))
+  (*active-batch-continuation-scheduler*))
 
 ;; -------------------------------------------------------------------------
 ;; 7. Backend-Agnostic Async Fiber Actuator Driver (`WaveActuator.`, ADR-0154)

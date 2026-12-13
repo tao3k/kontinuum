@@ -13,7 +13,7 @@
 
 (import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :std/sync/atomic
-        (only-in :clan/poo/object .call .@)
+        (only-in :clan/poo/object .call .@ .has? object?)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
@@ -175,10 +175,10 @@
   (atomic-box-set! %gov-arbitrator arb (memory-order release))
   (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire)))
         (df  (atomic-box-ref %gov-dram-fabric (memory-order acquire))))
-    (when cmp
-      (with-catch void (lambda () (.call cmp .set-arbitrator! arb))))
-    (when df
-      (with-catch void (lambda () (.call df .set-arbitrator! arb)))))
+    (when (and (object? cmp) (.has? cmp .set-arbitrator!))
+      (.call cmp .set-arbitrator! arb))
+    (when (and (object? df) (.has? df .set-arbitrator!))
+      (.call df .set-arbitrator! arb)))
   #t)
 
 (def (memory-governor-arbitrator)
@@ -186,10 +186,10 @@
 
 (def (memory-governor-attach-kv-compactor! cmp) => :boolean
   (atomic-box-set! %gov-kv-compactor cmp (memory-order release))
-  (when cmp
+  (when (and (object? cmp) (.has? cmp .set-arbitrator!))
     (let ((arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
       (when arb
-        (with-catch void (lambda () (.call cmp .set-arbitrator! arb))))))
+        (.call cmp .set-arbitrator! arb))))
   #t)
 
 (def (memory-governor-kv-compactor)
@@ -199,11 +199,10 @@
   (atomic-box-set! %gov-dram-fabric df (memory-order release))
   (if df
     (let ((arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
-      (when arb
-        (with-catch void (lambda () (.call df .set-arbitrator! arb))))
-      (with-catch void
-        (lambda ()
-          (kv-offload-set-dram-floor-cap-bytes! (.call df .floor-budget-bytes)))))
+      (when (and arb (object? df) (.has? df .set-arbitrator!))
+        (.call df .set-arbitrator! arb))
+      (when (and (object? df) (.has? df .floor-budget-bytes))
+        (kv-offload-set-dram-floor-cap-bytes! (.call df .floor-budget-bytes))))
     (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
       (kv-offload-set-dram-floor-cap-bytes!
         (if fg
@@ -763,22 +762,22 @@
                                   (and fg (floor-governor-snapshot fg))))
               ("arbitrator_attached" (if (atomic-box-ref %gov-arbitrator (memory-order acquire)) #t #f))
               ("arbitrator" (let ((arb (atomic-box-ref %gov-arbitrator (memory-order acquire))))
-                              (and arb (with-catch (lambda (_e) #f) (lambda () (.call arb .snapshot))))))
+                              (and (object? arb) (.has? arb .snapshot) (.call arb .snapshot))))
               ("kv_compactor_attached" (if (atomic-box-ref %gov-kv-compactor (memory-order acquire)) #t #f))
               ("kv_compactor" (let ((cmp (atomic-box-ref %gov-kv-compactor (memory-order acquire))))
-                                (and cmp (with-catch (lambda (_e) #f) (lambda () (.call cmp .snapshot))))))
+                                (and (object? cmp) (.has? cmp .snapshot) (.call cmp .snapshot))))
               ("dram_fabric_attached" (if (atomic-box-ref %gov-dram-fabric (memory-order acquire)) #t #f))
               ("dram_fabric" (let ((df (atomic-box-ref %gov-dram-fabric (memory-order acquire))))
-                               (and df (with-catch (lambda (_e) #f) (lambda () (.call df .snapshot))))))
+                               (and (object? df) (.has? df .snapshot) (.call df .snapshot))))
               ("compositional_fabric_attached" (if (atomic-box-ref %gov-comp-fabric (memory-order acquire)) #t #f))
               ("compositional_fabric" (let ((cf (atomic-box-ref %gov-comp-fabric (memory-order acquire))))
-                                        (and cf (with-catch (lambda (_e) #f) (lambda () (.call cf .snapshot))))))
+                                        (and (object? cf) (.has? cf .snapshot) (.call cf .snapshot))))
               ("tier_cascade_attached" (if (atomic-box-ref %gov-tier-cascade (memory-order acquire)) #t #f))
               ("tier_cascade" (let ((tc (atomic-box-ref %gov-tier-cascade (memory-order acquire))))
-                                (and tc (with-catch (lambda (_e) #f) (lambda () (.call tc .snapshot))))))
+                                (and (object? tc) (.has? tc .snapshot) (.call tc .snapshot))))
               ("shadow_anchor_attached" (if (atomic-box-ref %gov-shadow-anchor (memory-order acquire)) #t #f))
               ("shadow_anchor" (let ((sc (atomic-box-ref %gov-shadow-anchor (memory-order acquire))))
-                                 (and sc (with-catch (lambda (_e) #f) (lambda () (.call sc .snapshot))))))
+                                 (and (object? sc) (.has? sc .snapshot) (.call sc .snapshot))))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))

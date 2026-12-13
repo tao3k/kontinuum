@@ -155,12 +155,13 @@
 (def +emmu-kv-plan-bytes+     1120)
 (def +lean-moe-tmp-bytes+     (* 4 1024 1024))
 
+(def +default-prefill-chunk-cap+ 2048)
+
 (def (%platform-initial-batch-cap)
   (let* ((plat (active-execution-platform))
          (mb   (and plat (.@ plat max-batch)))
-         (envb (string->number (getenv "KONT_CHUNK_PREFILL" "2048")))
          (base (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
-    (max base (if (and (fixnum? envb) (> envb 0)) (min 2048 envb) 2048))))
+    (max base +default-prefill-chunk-cap+)))
 
 (def (%ensure-vec-cap! vec need (fill 0))
   (let ((len (vector-length vec)))

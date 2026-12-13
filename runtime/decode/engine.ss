@@ -85,6 +85,8 @@
   persistent-rpc?:    #t
   description:        "Base prototype for Kontinuum model-blind lossless Shannon-entropy-governed decode strategies")
 
+(def *salvage-graft-enabled* (make-parameter #t))
+
 (def B1BaselineJson      (json-proto DecodeStrategyContract "./strategies/b1-baseline.json"))
 (def EntropyCascadedJson (json-proto DecodeStrategyContract "./strategies/entropy-cascaded.json"))
 (def LosslessSpecJson    (json-proto DecodeStrategyContract "./strategies/lossless-spec.json"))
@@ -490,7 +492,7 @@
               (values t2a #f)
               ;; Tier-2B: Zero-GPU-cost Hot Suffix Salvage (strict 0-ULP re-verified!)
               (let* ((hs (%decode-engine-hot-suffix eng))
-                     (sal (if (and (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0"))
+                     (sal (if (and (*salvage-graft-enabled*)
                                    (pair? (hot-suffix-record-tokens hs)))
                             (salvage-graft-plan-tokens
                               (plan-hot-suffix-graft hs pos mseq (min cap-gamma 4)
@@ -590,7 +592,7 @@
              full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
           (let* ((rem-gen (- max-tokens emitted))
                  (eff-mg  (exec-residency-live-decode-gamma max-g))
-                 (sal-en? (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0")))
+                 (sal-en? (and (*salvage-graft-enabled*) #t))
                  (sal-len (if sal-en? (length (hot-suffix-record-tokens (%decode-engine-hot-suffix eng))) 0))
                  (req-g   (max (%decode-engine-gamma eng) (min 4 sal-len)))
                  (cap-g   (if (or stoch? (<= eff-mg 0) (<= rem-gen 1))

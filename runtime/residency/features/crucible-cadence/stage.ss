@@ -489,10 +489,7 @@
   => :void
   (.call evo-stage .set-on-rollback!
     (lambda (failed-strat regime-tag)
-      (with-catch void
-        (lambda ()
-          (.call crucible-stage .on-evolution-rollback! failed-strat regime-tag)))
+      (.call crucible-stage .on-evolution-rollback! failed-strat regime-tag)
       (when (procedure? downstream-on-rollback!)
-        (with-catch void
-          (lambda () (downstream-on-rollback! failed-strat regime-tag))))))
+        (downstream-on-rollback! failed-strat regime-tag))))
   (void))

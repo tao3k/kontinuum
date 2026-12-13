@@ -179,14 +179,12 @@
             (let ((demoted?
                    (and (string? outgoing-session-id)
                         (metal-shadow-anchor-coordinator? sc)
-                        (with-catch (lambda (_e) #f)
-                          (lambda ()
-                            (let-values (((st _bytes)
-                                          (.call sc .demote-on-breaker-trip! outgoing-session-id)))
-                              (let ((ok? (not (or (eq? st 'closed) (eq? st 'not-found) (not st)))))
-                                (when ok?
-                                  (atomic-fxbox-fetch-add! (.@ self shadow-handoffs-b) 1 (memory-order relaxed)))
-                                ok?)))))))
+                        (let-values (((st _bytes)
+                                      (.call sc .demote-on-breaker-trip! outgoing-session-id)))
+                          (let ((ok? (not (or (eq? st 'closed) (eq? st 'not-found) (not st)))))
+                            (when ok?
+                              (atomic-fxbox-fetch-add! (.@ self shadow-handoffs-b) 1 (memory-order relaxed)))
+                            ok?)))))
               (let-values (((sw-ok? sw-rsn) (track-switcher-activate! sw target-track)))
                 (when sw-ok?
                   (atomic-fxbox-fetch-add! (.@ self shadow-switches-ok-b) 1 (memory-order relaxed)))
