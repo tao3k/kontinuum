@@ -4,7 +4,7 @@
 //
 // Red-Team vs Blue-Team Adversarial Suite for:
 //   `persistent_cps_mimo_trace_jit.qnt`
-// Includes 8 Positive Closed-Loop Lifecycle Runs + 12 Negative-Control Mutants ([NEG 1..12]).
+// Includes 10 Positive Closed-Loop Lifecycle Runs + 14 Negative-Control Mutants ([NEG 1..14]).
 
 module persistent_cps_mimo_trace_jit_adversarial {
   import persistent_cps_mimo_trace_jit.* from "./persistent_cps_mimo_trace_jit"
@@ -15,7 +15,8 @@ module persistent_cps_mimo_trace_jit_adversarial {
       pktBytes: int, kvSplice: int, drift: int,
       occV: int, sramV: int, abaV: int, mimoV: int, gossipV: int, traceV: int,
       staleV: int, tcpPoisonV: int, incStaleV: int, meshPoisonV: int,
-      swaWrapV: int, httpRecV: int): bool = all {
+      swaWrapV: int, httpRecV: int,
+      specRbV: int, backoffMsMut: int, backoffV: int): bool = all {
     hwCores' = hwCores,
     hwKRes' = hwKRes,
     hwMaxRegs' = hwMaxRegs,
@@ -50,6 +51,12 @@ module persistent_cps_mimo_trace_jit_adversarial {
     meshPeerErrorCount' = meshPeerErrorCount,
     swaWrapFallbackCount' = swaWrapFallbackCount,
     httpReconcileRejectedCount' = httpReconcileRejectedCount,
+    specVerifyBypassCount' = specVerifyBypassCount,
+    specRollbackCount' = specRollbackCount,
+    peerConsecFailures' = peerConsecFailures,
+    peerBackoffMs' = backoffMsMut,
+    peerMaxBackoffMs' = peerMaxBackoffMs,
+    antiEntropySelfHeals' = antiEntropySelfHeals,
     occupancyViolations' = occV,
     sramOverflowViolations' = sramV,
     epochAbaViolations' = abaV,
@@ -62,6 +69,8 @@ module persistent_cps_mimo_trace_jit_adversarial {
     meshPoisonAdmittedViolations' = meshPoisonV,
     swaWrapViolations' = swaWrapV,
     httpReconcileViolations' = httpRecV,
+    specRollbackViolations' = specRbV,
+    antiEntropyBackoffViolations' = backoffV,
   }
 
   // ---- 6 Positive Closed-Loop Lifecycle Runs ----
@@ -217,77 +226,133 @@ module persistent_cps_mimo_trace_jit_adversarial {
       )
   }
 
-  // ---- 12 Red-Team Negative-Control Mutants ([NEG 1..12]) ----
+  run positiveSpeculativeWaveIsolationAndRollbackRecoveryTest = {
+    init
+      // B=4 speculative verify wave bypasses Super32 cleanly without touching envelopes
+      .then(stepSpeculativeWaveOrRollback(4, false))
+      // B=1 decode wave on fresh envelopes hits Super32 annihilation
+      .then(stepSpeculativeWaveOrRollback(1, false))
+      // Draft rejection rollback bumps compaction epoch -> incremental blocked, B=1 falls back
+      .then(stepSpeculativeWaveOrRollback(1, true))
+      .then(stepIncrementalUpdateSuper32)
+      .then(stepSpeculativeWaveOrRollback(1, false))
+      // Full rebuild restores Super32 admission on rolled-back length
+      .then(stepRebuildSuper32Envelopes)
+      .then(stepSpeculativeWaveOrRollback(1, false))
+      .expect(
+        invAll and
+        (specVerifyBypassCount == 1) and
+        (specRollbackCount == 1) and
+        (super32IncrementalUpdates == 0) and
+        (super32FullRebuilds == 2) and
+        (super32AnnihilatedWaves == 2) and
+        (super32FallbackWaves == 2) and
+        (specRollbackViolations == 0)
+      )
+  }
+
+  run positiveAntiEntropyBackoffAndSelfHealingTest = {
+    init
+      // 3 consecutive partition failures: 100 -> 200 -> 400 (bounded <= 8000)
+      .then(stepAntiEntropyPeerTick(false, 100, 0))
+      .then(stepAntiEntropyPeerTick(false, 100, 0))
+      .then(stepAntiEntropyPeerTick(false, 100, 0))
+      // Partition heals -> immediate reset to 0 + honest cartridge admission + selfHeal++
+      .then(stepAntiEntropyPeerTick(true, 100, 2))
+      .expect(
+        invAll and
+        (meshPeerErrorCount == 3) and
+        (peerConsecFailures == 0) and
+        (peerBackoffMs == 0) and
+        (antiEntropySelfHeals == 1) and
+        (cartridgeCount == 2) and
+        (antiEntropyBackoffViolations == 0)
+      )
+  }
+
+  // ---- 14 Red-Team Negative-Control Mutants ([NEG 1..14]) ----
 
   run neg1OverOccupancyDeadlockCaughtTest = {
     init
-      .then(injectUncheckedMutant(65, 44, 16384, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(65, 44, 16384, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invOccupancySafe) and not(invAll))
   }
 
   run neg2ChunkedSramOverflowCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 49152, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 49152, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invSramBudgetSafe) and not(invAll))
   }
 
   run neg3UnticketedEpochAbaCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invEpochMonotonicSafe) and not(invAll))
   }
 
   run neg4OffSpineMoeDramBlowupCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 100400000, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 100400000, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invMimoZeroExtraDram) and not(invAll))
   }
 
   run neg5OversizedGossipFrameCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 300, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 300, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invGossipBounded) and not(invAll))
   }
 
   run neg6DirectKvSpliceOrDriftCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 228, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 228, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invTraceZeroSpliceZeroDrift) and not(invAll))
   }
 
   run neg7StaleSuper32BoundsFalseSkipCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invSuper32EpochFresh) and not(invAll))
   }
 
   run neg8TcpBadCrcOrPoisonTraceGossipCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invTcpTraceWireSafe) and not(invAll))
   }
 
   run neg9IncrementalSuper32AfterCompactionCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0))
       .expect(not(invSuper32IncrementalSafe) and not(invAll))
   }
 
   run neg10MeshPartitionByzantinePoisonCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0))
       .expect(not(invMeshReconcileSafe) and not(invAll))
   }
 
   run neg11SwaWrapIncrementalOrRewriteCorruptCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0))
       .expect(not(invSwaWrapSafe) and not(invAll))
   }
 
   run neg12HttpReconcileQuarantinedOrOversizedAdmittedCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0))
       .expect(not(invHttpReconcileSafe) and not(invAll))
+  }
+
+  run neg13SpecRollbackReusedStaleSuper32EnvelopeCaughtTest = {
+    init
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0))
+      .expect(not(invSpecRollbackSafe) and not(invAll))
+  }
+
+  run neg14UnboundedAntiEntropyBackoffOrStuckPartitionCaughtTest = {
+    init
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16000, 1))
+      .expect(not(invAntiEntropyBackoffSafe) and not(invAll))
   }
 }

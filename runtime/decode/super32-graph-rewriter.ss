@@ -38,9 +38,12 @@
   super32-layer-bank-free!
   super32-layer-bank-sync-layer!
   super32-layer-bank-sync-all!
+  super32-layer-bank-effective-cutoff
+  super32-layer-bank-prepare-wave!
   super32-layer-bank-exec-layer!
   super32-layer-bank-install-rewriter!
   super32-layer-bank-restore-rewriter!
+  with-super32-graph-rewriter
   super32-layer-bank-stats)
 
 (def +super32-max-head-dim+ 128)
@@ -148,16 +151,33 @@
 (defstruct super32-layer-bank
   (prog
    driver
-   (layers        : :vector)
+   (layers               : :vector)
    layers-by-op
-   (cutoff-f32    : :flonum)
-   (sink-blocks   : :fixnum)
-   (local-blocks  : :fixnum)
-   (active-seq-len : :fixnum)
-   (freed?        : :boolean))
+   (cutoff-f32           : :flonum)
+   (cumulative-cutoff?   : :boolean)
+   (value-margin-f32     : :flonum)
+   (sink-blocks          : :fixnum)
+   (local-blocks         : :fixnum)
+   (active-seq-len       : :fixnum)
+   (spec-verify-bypasses : :fixnum)
+   (freed?               : :boolean))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#super32-layer-bank)
+
+;; Compute effective IEEE-754 annihilation cutoff for `seq-len` (Lean 4 Theorem 38).
+;; When `cumulative-cutoff?` is enabled, scales monotonically as
+;; `max(cutoff-f32, +default-super32-cutoff-f32+ + value-margin + ln(max(1, seq-len)))`
+;; to protect near-zero cancelled value coordinates across long-context growth without
+;; double-counting an explicit floor `cutoff-f32`.
+(def (super32-layer-bank-effective-cutoff (bank : super32-layer-bank) (seq-len : :fixnum)) => :flonum
+  (using (b bank :- super32-layer-bank)
+    (if b.cumulative-cutoff?
+      (flmax b.cutoff-f32
+             (super32-cumulative-cutoff seq-len
+                                        base: +default-super32-cutoff-f32+
+                                        value-margin: b.value-margin-f32))
+      b.cutoff-f32)))
 
 (def (%alloc-layer-slot! prog (lidx : :fixnum) spec)
   ;; `spec` = (vector op-idx q-bid k-bid v-bid o-bid h-q h-kv head-dim kv-cap swa-window scale-u32)
@@ -195,6 +215,8 @@
        (drv : device-gqa-super32-driver)
        (layer-specs : :list)
        cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
+       cumulative-cutoff?: (cum-cut? : :boolean := #t)
+       value-margin: (val-margin : :flonum := +default-super32-value-margin-f32+)
        sink-blocks: (sink-blks : :fixnum := 2)
        local-blocks: (local-blks : :fixnum := 2)) => super32-layer-bank
   (let* ((n (length layer-specs))
@@ -202,7 +224,8 @@
          (by-op (make-hash-table)))
     (let lp ((xs layer-specs) (i 0))
       (if (null? xs)
-        (make-super32-layer-bank prog drv vec by-op cutoff sink-blks local-blks 0 #f)
+        (make-super32-layer-bank prog drv vec by-op cutoff cum-cut? val-margin
+                                 sink-blks local-blks 0 0 #f)
         (let ((slot (%alloc-layer-slot! prog i (car xs))))
           (vector-set! vec i slot)
           (hash-put! by-op (super32-layer-slot-op-idx slot) slot)
@@ -214,6 +237,8 @@
        prog
        (drv : device-gqa-super32-driver)
        cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
+       cumulative-cutoff?: (cum-cut? : :boolean := #t)
+       value-margin: (val-margin : :flonum := +default-super32-value-margin-f32+)
        sink-blocks: (sink-blks : :fixnum := 2)
        local-blocks: (local-blks : :fixnum := 2)) => super32-layer-bank
   (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
@@ -245,7 +270,11 @@
                    (lp (fx+ i 1) acc)))))))
     (super32-layer-bank-create!
       prog drv specs
-      cutoff: cutoff sink-blocks: sink-blks local-blocks: local-blks)))
+      cutoff: cutoff
+      cumulative-cutoff?: cum-cut?
+      value-margin: val-margin
+      sink-blocks: sink-blks
+      local-blocks: local-blks)))
 
 (def (super32-layer-bank-free! (bank : super32-layer-bank)) => :void
   (using (b bank :- super32-layer-bank)
@@ -323,7 +352,8 @@
                   (dirty-cnt (fx- n-blocks start-blk))
                   (tape      (make-u8vector +dev-disp-bytes+ 0))
                   (bufs      (%layer-bufs s d.stats-buf-id))
-                  (imms      (%layer-pack-imms s seq-len n-blocks (f32->u32-bits b.cutoff-f32)
+                  (imms      (%layer-pack-imms s seq-len n-blocks
+                                               (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))
                                                start-blk b.sink-blocks b.local-blocks)))
              (%pack-tg! tape 0 d.p-env-strided dirty-cnt s.h-kv 128 bufs imms)
              (let ((ok? (%submit-and-wait! b.prog tape 1)))
@@ -337,7 +367,8 @@
            (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
                   (tape     (make-u8vector +dev-disp-bytes+ 0))
                   (bufs     (%layer-bufs s d.stats-buf-id))
-                  (imms     (%layer-pack-imms s seq-len n-blocks (f32->u32-bits b.cutoff-f32)
+                  (imms     (%layer-pack-imms s seq-len n-blocks
+                                              (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))
                                               0 b.sink-blocks b.local-blocks)))
              (%pack-tg! tape 0 d.p-env-strided n-blocks s.h-kv 128 bufs imms)
              (let ((ok? (%submit-and-wait! b.prog tape 1)))
@@ -363,6 +394,31 @@
               (error "super32-layer-bank-sync-all!: GPU envelope sync failed" i act seq-len))
             (lp (fx+ i 1) (cons (cons i act) acc))))))))
 
+;; Composable speculative-decode wave coordinator (Lean 4 Theorem 39):
+;;   - When `batch > 1` (speculative verify wave): leaves all per-layer envelopes
+;;     untouched, increments `spec-verify-bypasses`, and returns `((wave-mode . spec-verify-bypass) ...)`.
+;;     The installed op-rewriter sees `batch > 1` and transparently falls through to native exact GQA.
+;;   - When `batch == 1` (single-token decode wave): synchronizes all layers at `seq-len`
+;;     (O(1) incremental tail update on monotonic accept, automatic full rebuild after
+;;     `gpu-prog-set-pos!` draft-rejection rollback, fail-closed on SWA ring wrap).
+(def (super32-layer-bank-prepare-wave!
+       (bank : super32-layer-bank)
+       (seq-len : :fixnum)
+       (batch : :fixnum)) => :list
+  (using (b bank :- super32-layer-bank)
+    (if (fx> batch 1)
+      (begin
+        (set! b.spec-verify-bypasses (fx+ b.spec-verify-bypasses 1))
+        `((wave-mode . spec-verify-bypass)
+          (batch . ,batch)
+          (seq-len . ,seq-len)))
+      (let ((actions (super32-layer-bank-sync-all! bank seq-len)))
+        `((wave-mode . decode-super32-synced)
+          (batch . ,batch)
+          (seq-len . ,seq-len)
+          (effective-cutoff . ,(super32-layer-bank-effective-cutoff bank seq-len))
+          (layer-actions . ,actions))))))
+
 ;; Execute a single layer directly on GPU with strict SWA-wrap & epoch gates.
 ;; Returns `(values mode skipped eval ok?)`.
 (def (super32-layer-bank-exec-layer!
@@ -384,7 +440,8 @@
                (pso      (if use-ann? d.p-ann-strided d.p-ref-strided))
                (tape     (make-u8vector +dev-disp-bytes+ 0))
                (bufs     (%layer-bufs s d.stats-buf-id))
-               (imms     (%layer-pack-imms s eff-len n-blocks (f32->u32-bits b.cutoff-f32)
+               (imms     (%layer-pack-imms s eff-len n-blocks
+                                           (f32->u32-bits (super32-layer-bank-effective-cutoff b eff-len))
                                            0 b.sink-blocks b.local-blocks)))
           (gpu-prog-write-u32! b.prog d.stats-buf-id 0 d.zero-u32 4)
           (%pack-tg! tape 0 pso s.h-q 1 128 bufs imms)
@@ -448,7 +505,7 @@
                                    (10 ,s.head-dim)
                                    (11 ,n-blocks)
                                    (12 ,s.scale-u32)
-                                   (13 ,(f32->u32-bits b.cutoff-f32))
+                                   (13 ,(f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len)))
                                    (14 ,s.kv-cap ,cap-blks 0 ,pack)))
                                (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                                1)
@@ -466,6 +523,15 @@
     (graph-tape-clear-op-rewriter! tenc))
   (graph-tape-invalidate-tapes! tenc)
   (void))
+
+;; Scoped op-rewriter guard: installs `bank` on `tenc`, invokes `(thunk)`, and
+;; deterministically restores the prior rewriter even if `thunk` raises.
+(def (with-super32-graph-rewriter (tenc : graph-tape-encoder) (bank : super32-layer-bank) thunk)
+  (let ((prev (super32-layer-bank-install-rewriter! tenc bank)))
+    (try
+      (thunk)
+      (finally
+        (super32-layer-bank-restore-rewriter! tenc prev)))))
 
 (def (super32-layer-bank-stats (bank : super32-layer-bank)) => :list
   (using (b bank :- super32-layer-bank)

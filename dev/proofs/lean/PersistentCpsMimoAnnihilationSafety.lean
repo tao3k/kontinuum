@@ -849,4 +849,171 @@ theorem http_trace_jit_reconcile_gate_rejects_quarantined_or_invalid_and_bounds_
           cases hTo : req.timeoutValid <;> simp_all
         exact ⟨hTenPos, hNotQ, hPPos, hPLe, hEntriesOk, hTimeoutOk, hMesh.1, hMesh.2.2⟩
 
+/-! ## Section 15: Dynamic Cumulative `ln(N_kv)` Super32 Cutoff & Speculative Wave/Rollback Isolation -/
+
+/-- Exact integer ceiling of `log2(n)` for `n ≥ 1` (`0` for `n ≤ 1`),
+    providing an upper bound on `ln(n)` (`ln(n) < ceilLog2Nat(n)`) with zero imports. -/
+def ceilLog2Nat (n : Nat) : Nat :=
+  if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
+
+private theorem nat_log2_mono : ∀ (a b : Nat), a ≤ b → Nat.log2 a ≤ Nat.log2 b := by
+  intro a
+  induction a using Nat.strongRecOn with
+  | ind a ih =>
+    intro b hle
+    rw [Nat.log2_def a, Nat.log2_def b]
+    split
+    · rename_i ha
+      have hb : 2 ≤ b := Nat.le_trans ha hle
+      simp only [hb, ↓reduceIte]
+      have hdiv : a / 2 ≤ b / 2 := Nat.div_le_div_right hle
+      have hlt : a / 2 < a := Nat.div_lt_self (by omega) (by omega)
+      exact Nat.add_le_add_right (ih (a / 2) hlt (b / 2) hdiv) 1
+    · exact Nat.zero_le _
+
+/-- Cumulative Super32 annihilation cutoff scaled by `1000` (milli-nats):
+    `baseScaled + valueMarginScaled + ceilLog2Nat(nKv) * 1000`.
+    Protects near-zero cancelled value coordinates across arbitrary long-context growth. -/
+def super32CumulativeCutoffScaled (baseScaled valueMarginScaled nKv : Nat) : Nat :=
+  baseScaled + valueMarginScaled + ceilLog2Nat nKv * 1000
+
+/-- Theorem 38: Dynamic cumulative Super32 cutoff is (a) strictly lower-bounded by
+    `baseScaled + valueMarginScaled` (dominating both the single-token `18.0` cutoff
+    and the cancellation safety margin) and (b) monotonically non-decreasing in `nKv`. -/
+theorem super32_cumulative_cutoff_monotonic_and_dominates_base
+    (baseScaled valueMarginScaled n1 n2 : Nat) :
+    super32CumulativeCutoffScaled baseScaled valueMarginScaled n1 ≥
+      baseScaled + valueMarginScaled ∧
+    (n1 ≤ n2 →
+      super32CumulativeCutoffScaled baseScaled valueMarginScaled n1 ≤
+        super32CumulativeCutoffScaled baseScaled valueMarginScaled n2) := by
+  constructor
+  · unfold super32CumulativeCutoffScaled
+    omega
+  · intro hle
+    unfold super32CumulativeCutoffScaled ceilLog2Nat
+    by_cases h1 : n1 ≤ 1
+    · simp only [h1, ↓reduceIte]
+      omega
+    · have h2 : ¬ (n2 ≤ 1) := by omega
+      simp only [h1, h2, ↓reduceIte]
+      have hsub : n1 - 1 ≤ n2 - 1 := by omega
+      have hlog : Nat.log2 (n1 - 1) ≤ Nat.log2 (n2 - 1) := nat_log2_mono (n1 - 1) (n2 - 1) hsub
+      omega
+
+/-- Theorem 39: Live speculative decode wave isolation & rollback invalidation:
+    (a) Any speculative verification wave with `batch > 1` strictly bypasses Super32
+        op rewriting (`super32LayerRewriteAdmitted = false`), preserving exact native attention;
+    (b) Any draft-rejection rollback (`gpu-prog-set-pos!`) that bumps `kvCompactionEpoch`
+        beyond `st.boundsCompactionEpoch` strictly blocks BOTH O(1) incremental tail updates
+        and Super32 op rewriting until a full rebuild stamps the new compaction epoch. -/
+theorem speculative_decode_wave_isolation_and_rollback_invalidation
+    (st : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch rollbackCompactionEpoch seqLen newHeadDim batch : Nat)
+    (hSpecBatch : batch > 1)
+    (hRollbackBump : rollbackCompactionEpoch > st.boundsCompactionEpoch) :
+    super32LayerRewriteAdmitted st curWriteEpoch curCompactionEpoch seqLen batch = false ∧
+    super32LayerIncrementalAdmitted st rollbackCompactionEpoch seqLen newHeadDim = false ∧
+    super32LayerRewriteAdmitted st curWriteEpoch rollbackCompactionEpoch seqLen 1 = false := by
+  have hBatchNe : (batch == 1) = false := by
+    cases hB : batch with
+    | zero => omega
+    | succ k =>
+      cases k with
+      | zero => omega
+      | succ m => rfl
+  have hCompNe : (st.boundsCompactionEpoch == rollbackCompactionEpoch) = false := by
+    cases hEq : (st.boundsCompactionEpoch == rollbackCompactionEpoch) with
+    | false => rfl
+    | true =>
+      have : st.boundsCompactionEpoch = rollbackCompactionEpoch := beq_iff_eq.mp hEq
+      omega
+  refine ⟨?_, ?_, ?_⟩
+  · unfold super32LayerRewriteAdmitted
+    simp [hBatchNe]
+  · unfold super32LayerIncrementalAdmitted
+    simp [hCompNe]
+  · unfold super32LayerRewriteAdmitted
+    simp [hCompNe]
+
+/-! ## Section 16: Adaptive Anti-Entropy Trace-JIT Peer Backoff & Self-Healing Safety -/
+
+structure AntiEntropyPeerState where
+  consecutiveFailures : Nat
+  nextEligibleMs      : Nat
+  totalAdmitted       : Nat
+  totalErrors         : Nat
+
+/-- Bounded exponential backoff in milliseconds:
+    `0` when healthy (`failures = 0`), otherwise `min(maxMs, baseMs * 2^(failures - 1))`. -/
+def antiEntropyBackoffMs (baseMs maxMs consecutiveFailures : Nat) : Nat :=
+  if consecutiveFailures == 0 then
+    0
+  else
+    Nat.min maxMs (baseMs * (2 ^ (consecutiveFailures - 1)))
+
+def antiEntropyPeerDue (nowMs nextEligibleMs : Nat) : Bool :=
+  decide (nowMs ≥ nextEligibleMs)
+
+def antiEntropyPeerStep
+    (p : AntiEntropyPeerState)
+    (nowMs baseMs maxMs : Nat)
+    (probeHealthy : Bool)
+    (newAdmitted : Nat) : AntiEntropyPeerState :=
+  if !antiEntropyPeerDue nowMs p.nextEligibleMs then
+    p
+  else if probeHealthy then
+    { consecutiveFailures := 0
+      nextEligibleMs      := nowMs
+      totalAdmitted       := p.totalAdmitted + newAdmitted
+      totalErrors         := p.totalErrors }
+  else
+    let f' := p.consecutiveFailures + 1
+    let bo := antiEntropyBackoffMs baseMs maxMs f'
+    { consecutiveFailures := f'
+      nextEligibleMs      := nowMs + bo
+      totalAdmitted       := p.totalAdmitted
+      totalErrors         := p.totalErrors + 1 }
+
+/-- Theorem 40: Adaptive anti-entropy Trace-JIT mesh supervision guarantees:
+    (a) Per-peer exponential backoff is unconditionally bounded by `maxMs` for every
+        failure streak `f` (zero unbounded delay / livelock);
+    (b) On the first due healthy probe after partition recovery, failure streak resets to
+        `0` and `nextEligibleMs = nowMs` (immediate self-healing);
+    (c) On a due failing probe, `nextEligibleMs ≤ nowMs + maxMs` and `totalErrors` increments
+        explicitly (zero silent error swallowing);
+    (d) Across any adaptive reconcile round over arbitrary honest, Byzantine, and failing
+        peers, `poisoned = 0` and exact failed-peer accounting are strictly preserved. -/
+theorem anti_entropy_backoff_bounded_self_healing_and_zero_poison
+    (p : AntiEntropyPeerState)
+    (nowMs baseMs maxMs f newAdmitted : Nat)
+    (acc : MeshReconcileAcc)
+    (peers : List (Bool × List TcpTraceGossipEnvelope))
+    (hDue : nowMs ≥ p.nextEligibleMs)
+    (hClean : acc.poisoned = 0) :
+    antiEntropyBackoffMs baseMs maxMs f ≤ maxMs ∧
+    ((antiEntropyPeerStep p nowMs baseMs maxMs true newAdmitted).consecutiveFailures = 0 ∧
+     (antiEntropyPeerStep p nowMs baseMs maxMs true newAdmitted).nextEligibleMs = nowMs) ∧
+    ((antiEntropyPeerStep p nowMs baseMs maxMs false newAdmitted).nextEligibleMs ≤ nowMs + maxMs ∧
+     (antiEntropyPeerStep p nowMs baseMs maxMs false newAdmitted).totalErrors = p.totalErrors + 1) ∧
+    ((reconcileMeshPeers acc peers).poisoned = 0 ∧
+     (reconcileMeshPeers acc peers).peerErrors = acc.peerErrors + countFailedPeers peers) := by
+  have hBound : ∀ k, antiEntropyBackoffMs baseMs maxMs k ≤ maxMs := by
+    intro k
+    unfold antiEntropyBackoffMs
+    by_cases hk : (k == 0)
+    · simp [hk]
+    · simp only [hk, Bool.false_eq_true, ↓reduceIte]
+      exact Nat.min_le_left maxMs (baseMs * 2 ^ (k - 1))
+  have hDueTrue : antiEntropyPeerDue nowMs p.nextEligibleMs = true := by
+    unfold antiEntropyPeerDue
+    simp [hDue]
+  have hMesh := mesh_reconcile_zero_poison_and_monotonic_honest_convergence acc peers hClean
+  refine ⟨hBound f, ?_, ?_, hMesh.1, hMesh.2.2⟩
+  · unfold antiEntropyPeerStep
+    simp [hDueTrue]
+  · unfold antiEntropyPeerStep
+    simp only [hDueTrue, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨Nat.add_le_add_left (hBound (p.consecutiveFailures + 1)) nowMs, trivial⟩
+
 end Kontinuum.PersistentCpsMimoAnnihilation

@@ -53,6 +53,12 @@ module persistent_cps_mimo_trace_jit {
   var meshPeerErrorCount: int
   var swaWrapFallbackCount: int
   var httpReconcileRejectedCount: int
+  var specVerifyBypassCount: int
+  var specRollbackCount: int
+  var peerConsecFailures: int
+  var peerBackoffMs: int
+  var peerMaxBackoffMs: int
+  var antiEntropySelfHeals: int
 
   // Safety violation counters (all must remain 0 in every reachable state)
   var occupancyViolations: int
@@ -67,6 +73,8 @@ module persistent_cps_mimo_trace_jit {
   var meshPoisonAdmittedViolations: int
   var swaWrapViolations: int
   var httpReconcileViolations: int
+  var specRollbackViolations: int
+  var antiEntropyBackoffViolations: int
 
   pure def canonicalClass(tok: int): int = (tok / 2) * 2
 
@@ -107,6 +115,12 @@ module persistent_cps_mimo_trace_jit {
     meshPeerErrorCount' = 0,
     swaWrapFallbackCount' = 0,
     httpReconcileRejectedCount' = 0,
+    specVerifyBypassCount' = 0,
+    specRollbackCount' = 0,
+    peerConsecFailures' = 0,
+    peerBackoffMs' = 0,
+    peerMaxBackoffMs' = 8000,
+    antiEntropySelfHeals' = 0,
     occupancyViolations' = 0,
     sramOverflowViolations' = 0,
     epochAbaViolations' = 0,
@@ -119,6 +133,8 @@ module persistent_cps_mimo_trace_jit {
     meshPoisonAdmittedViolations' = 0,
     swaWrapViolations' = 0,
     httpReconcileViolations' = 0,
+    specRollbackViolations' = 0,
+    antiEntropyBackoffViolations' = 0,
   }
 
   action stepConfigureHardwareEnvelope(cores: int, kRes: int, maxRegs: int, sramBudget: int): bool = all {
@@ -172,6 +188,14 @@ module persistent_cps_mimo_trace_jit {
     httpReconcileRejectedCount' = httpReconcileRejectedCount,
     swaWrapViolations' = swaWrapViolations,
     httpReconcileViolations' = httpReconcileViolations,
+    specVerifyBypassCount' = specVerifyBypassCount,
+    specRollbackCount' = specRollbackCount,
+    peerConsecFailures' = peerConsecFailures,
+    peerBackoffMs' = peerBackoffMs,
+    peerMaxBackoffMs' = peerMaxBackoffMs,
+    antiEntropySelfHeals' = antiEntropySelfHeals,
+    specRollbackViolations' = specRollbackViolations,
+    antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
   }
 
   action stepScheduleChunkedCpsWave(reqWgs: int, regs: int, h: int, cf: int, prodEpoch: int): bool = {
@@ -227,6 +251,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -283,6 +315,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -335,6 +375,14 @@ module persistent_cps_mimo_trace_jit {
     httpReconcileRejectedCount' = httpReconcileRejectedCount,
     swaWrapViolations' = swaWrapViolations,
     httpReconcileViolations' = httpReconcileViolations,
+    specVerifyBypassCount' = specVerifyBypassCount,
+    specRollbackCount' = specRollbackCount,
+    peerConsecFailures' = peerConsecFailures,
+    peerBackoffMs' = peerBackoffMs,
+    peerMaxBackoffMs' = peerMaxBackoffMs,
+    antiEntropySelfHeals' = antiEntropySelfHeals,
+    specRollbackViolations' = specRollbackViolations,
+    antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
   }
 
   // Legacy alias for single-token append
@@ -394,6 +442,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -444,6 +500,14 @@ module persistent_cps_mimo_trace_jit {
     httpReconcileRejectedCount' = httpReconcileRejectedCount,
     swaWrapViolations' = swaWrapViolations,
     httpReconcileViolations' = httpReconcileViolations,
+    specVerifyBypassCount' = specVerifyBypassCount,
+    specRollbackCount' = specRollbackCount,
+    peerConsecFailures' = peerConsecFailures,
+    peerBackoffMs' = peerBackoffMs,
+    peerMaxBackoffMs' = peerMaxBackoffMs,
+    antiEntropySelfHeals' = antiEntropySelfHeals,
+    specRollbackViolations' = specRollbackViolations,
+    antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
   }
 
   // Blue-Team Super32 GQA dispatch: only uses annihilation when BOTH write & compaction epochs match;
@@ -505,6 +569,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -556,6 +628,14 @@ module persistent_cps_mimo_trace_jit {
     httpReconcileRejectedCount' = httpReconcileRejectedCount,
     swaWrapViolations' = swaWrapViolations,
     httpReconcileViolations' = httpReconcileViolations,
+    specVerifyBypassCount' = specVerifyBypassCount,
+    specRollbackCount' = specRollbackCount,
+    peerConsecFailures' = peerConsecFailures,
+    peerBackoffMs' = peerBackoffMs,
+    peerMaxBackoffMs' = peerMaxBackoffMs,
+    antiEntropySelfHeals' = antiEntropySelfHeals,
+    specRollbackViolations' = specRollbackViolations,
+    antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
   }
 
   action stepIngestGossipCartridge(pktBytes: int, sealOk: bool, frameFp: int, hitCount: int, minK: int, payloadLen: int): bool = {
@@ -612,6 +692,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -675,6 +763,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -740,6 +836,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -799,6 +903,14 @@ module persistent_cps_mimo_trace_jit {
       httpReconcileRejectedCount' = httpReconcileRejectedCount,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -859,6 +971,14 @@ module persistent_cps_mimo_trace_jit {
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -919,6 +1039,151 @@ module persistent_cps_mimo_trace_jit {
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
       swaWrapViolations' = swaWrapViolations,
       httpReconcileViolations' = httpReconcileViolations,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
+    }
+  }
+
+  // Speculative decode wave isolation (B > 1 bypass) & draft-rejection rollback invalidation
+  action stepSpeculativeWaveOrRollback(batch: int, rollback: bool): bool = {
+    val canRewrite: bool =
+      (not(rollback)) and (batch == 1) and
+      (super32BoundsEpoch == kvWriteEpoch) and
+      (super32BoundsCompactionEpoch == kvCompactionEpoch) and
+      (super32IndexedNKv == kvLen)
+    val nextKvLen: int = if (rollback and kvLen > 32) kvLen - 16 else kvLen
+    all {
+      batch >= 1,
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = if (rollback) kvWriteEpoch + 1 else kvWriteEpoch,
+      kvCompactionEpoch' = if (rollback) kvCompactionEpoch + 1 else kvCompactionEpoch,
+      kvLen' = nextKvLen,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32BoundsCompactionEpoch' = super32BoundsCompactionEpoch,
+      super32IndexedNKv' = super32IndexedNKv,
+      super32IncrementalUpdates' = super32IncrementalUpdates,
+      super32FullRebuilds' = super32FullRebuilds,
+      super32AnnihilatedWaves' = if (canRewrite) super32AnnihilatedWaves + 1 else super32AnnihilatedWaves,
+      super32FallbackWaves' = if (not(rollback) and not(canRewrite)) super32FallbackWaves + 1 else super32FallbackWaves,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = cartridgeCount,
+      cartridgeConfidence' = cartridgeConfidence,
+      lastGossipPktBytes' = lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
+      meshPeerErrorCount' = meshPeerErrorCount,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      specVerifyBypassCount' = if (not(rollback) and batch > 1) specVerifyBypassCount + 1 else specVerifyBypassCount,
+      specRollbackCount' = if (rollback) specRollbackCount + 1 else specRollbackCount,
+      peerConsecFailures' = peerConsecFailures,
+      peerBackoffMs' = peerBackoffMs,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = antiEntropySelfHeals,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+      incrementalStaleViolations' = incrementalStaleViolations,
+      meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
+    }
+  }
+
+  // Adaptive anti-entropy Trace-JIT peer tick with bounded exponential backoff & self-healing
+  action stepAntiEntropyPeerTick(probeHealthy: bool, baseBackoffMs: int, honestNew: int): bool = {
+    val nextFails: int = if (probeHealthy) 0 else peerConsecFailures + 1
+    val rawBo: int =
+      if (probeHealthy) 0
+      else if (peerConsecFailures == 0) baseBackoffMs
+      else peerBackoffMs * 2
+    val nextBo: int = if (rawBo > peerMaxBackoffMs) peerMaxBackoffMs else rawBo
+    val healed: bool = probeHealthy and (peerConsecFailures > 0)
+    all {
+      baseBackoffMs >= 10,
+      baseBackoffMs <= peerMaxBackoffMs,
+      honestNew >= 0,
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      kvCompactionEpoch' = kvCompactionEpoch,
+      kvLen' = kvLen,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32BoundsCompactionEpoch' = super32BoundsCompactionEpoch,
+      super32IndexedNKv' = super32IndexedNKv,
+      super32IncrementalUpdates' = super32IncrementalUpdates,
+      super32FullRebuilds' = super32FullRebuilds,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = if (probeHealthy) cartridgeCount + honestNew else cartridgeCount,
+      cartridgeConfidence' = cartridgeConfidence,
+      lastGossipPktBytes' = lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
+      meshPeerErrorCount' = if (probeHealthy) meshPeerErrorCount else meshPeerErrorCount + 1,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      specVerifyBypassCount' = specVerifyBypassCount,
+      specRollbackCount' = specRollbackCount,
+      peerConsecFailures' = nextFails,
+      peerBackoffMs' = nextBo,
+      peerMaxBackoffMs' = peerMaxBackoffMs,
+      antiEntropySelfHeals' = if (healed) antiEntropySelfHeals + 1 else antiEntropySelfHeals,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+      incrementalStaleViolations' = incrementalStaleViolations,
+      meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
+      specRollbackViolations' = specRollbackViolations,
+      antiEntropyBackoffViolations' = antiEntropyBackoffViolations,
     }
   }
 
@@ -971,6 +1236,11 @@ module persistent_cps_mimo_trace_jit {
     nondet pCnt = oneOf(Set(0, 3, 20))
     nondet eVal = oneOf(Set(true, false))
     stepHttpTraceJitReconcile(tDom, tQuar, pCnt, eVal, true, if (pCnt >= 1) 1 else 0, 1),
+    nondet sB = oneOf(Set(1, 4))
+    nondet sRb = oneOf(Set(true, false))
+    stepSpeculativeWaveOrRollback(sB, sRb),
+    nondet pOk = oneOf(Set(true, false))
+    stepAntiEntropyPeerTick(pOk, 100, 1),
   }
 
   // ---- Safety Invariants ----
@@ -1017,6 +1287,13 @@ module persistent_cps_mimo_trace_jit {
   val invHttpReconcileSafe: bool =
     (httpReconcileViolations == 0)
 
+  val invSpecRollbackSafe: bool =
+    (specRollbackViolations == 0)
+
+  val invAntiEntropyBackoffSafe: bool =
+    (peerBackoffMs >= 0) and (peerBackoffMs <= peerMaxBackoffMs) and
+    (antiEntropyBackoffViolations == 0)
+
   val invAll: bool =
     invOccupancySafe and
     invSramBudgetSafe and
@@ -1029,5 +1306,7 @@ module persistent_cps_mimo_trace_jit {
     invSuper32IncrementalSafe and
     invMeshReconcileSafe and
     invSwaWrapSafe and
-    invHttpReconcileSafe
+    invHttpReconcileSafe and
+    invSpecRollbackSafe and
+    invAntiEntropyBackoffSafe
 }

@@ -33,6 +33,8 @@
   +cps-ffn-lib-slot+
   +gqa-super32-lib-slot+
   +default-super32-cutoff-f32+
+  +default-super32-value-margin-f32+
+  super32-cumulative-cutoff
   device-cps-sram-bytes
   device-cps-ffn-admit?
   (struct-out device-cps-ffn-driver)
@@ -50,9 +52,21 @@
   device-gqa-super32-stats
   device-wave-cps-super32-admit-plan)
 
-(def +cps-ffn-lib-slot+          5)
-(def +gqa-super32-lib-slot+      6)
-(def +default-super32-cutoff-f32+ 18.0)
+(def +cps-ffn-lib-slot+              5)
+(def +gqa-super32-lib-slot+          6)
+(def +default-super32-cutoff-f32+    18.0)
+(def +default-super32-value-margin-f32+ 6.0)
+
+;; Single Source of Truth for dynamic cumulative Super32 annihilation cutoff
+;; (Lean 4 Theorem 38): `base + value-margin + ln(max(1, n-kv))`.
+;; Monotonically non-decreasing in `n-kv` and protects near-zero cancelled
+;; value coordinates across arbitrary long-context growth.
+(def (super32-cumulative-cutoff
+       (n-kv : :fixnum)
+       base: (base : :flonum := +default-super32-cutoff-f32+)
+       value-margin: (margin : :flonum := +default-super32-value-margin-f32+)) => :flonum
+  (let ((eff-n (if (fx> n-kv 1) n-kv 1)))
+    (fl+ (fl+ base margin) (fllog (exact->inexact eff-n)))))
 
 (def (%active-gpu-cores) => :fixnum
   (let ((c (:- (.@ (active-accelerator-profile) compute-units) :fixnum)))
@@ -509,12 +523,20 @@
        kv-cap: (kv-cap-in : :fixnum := 0)
        scale: (scale : :flonum := (/ 1.0 (sqrt (exact->inexact head-dim))))
        cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
+       cumulative-cutoff?: (cum-cut? : :boolean := #f)
+       value-margin: (val-margin : :flonum := +default-super32-value-margin-f32+)
        sink-blocks: (sink-blks : :fixnum := 2)
        local-blocks: (local-blks : :fixnum := 2)
        auto-rebuild?: (auto-rebuild? : :boolean := #f)
        force-reference?: (force-ref? : :boolean := #f))
   (using (d drv :- device-gqa-super32-driver)
     (let* ((eff-cap  (%gqa-effective-kv-cap kv-cap-in n-kv))
+           (eff-cut  (if cum-cut?
+                       (flmax cutoff
+                              (super32-cumulative-cutoff n-kv
+                                                         base: +default-super32-cutoff-f32+
+                                                         value-margin: val-margin))
+                       cutoff))
            (n-blocks (fxquotient (fx+ n-kv 31) 32))
            (cap-blks (fxquotient (fx+ eff-cap 31) 32))
            (cur-ep   (gpu-prog-kv-write-epoch d.prog))
@@ -528,7 +550,7 @@
         (device-gqa-super32-sync-envelopes!
           drv q-bid k-bid v-bid kmin-bid kmax-bid o-bid
           h-q h-kv n-kv head-dim
-          kv-cap: eff-cap scale: scale cutoff: cutoff
+          kv-cap: eff-cap scale: scale cutoff: eff-cut
           sink-blocks: sink-blks local-blocks: local-blks))
       (let* ((use-ann? (and (not force-ref?)
                             (fx= d.indexed-n-kv n-kv)
@@ -542,7 +564,7 @@
              (bufs     (%gqa-super32-bufs q-bid k-bid v-bid kmin-bid kmax-bid o-bid d.stats-buf-id))
              (imms     (%gqa-super32-pack-imms
                          h-q h-kv n-kv head-dim n-blocks
-                         (f32->u32-bits scale) (f32->u32-bits cutoff)
+                         (f32->u32-bits scale) (f32->u32-bits eff-cut)
                          eff-cap cap-blks 0 sink-blks local-blks)))
         (gpu-prog-write-u32! d.prog d.stats-buf-id 0 d.zero-u32 4)
         (%pack-tg! tape 0 pso h-q 1 128 bufs imms)

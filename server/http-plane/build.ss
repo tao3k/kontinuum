@@ -51,6 +51,7 @@
         "byzantine-gossip-wire-serving"
         "trace-jit-gossip-wire"
         "byzantine-gossip-peer-client"
+        "trace-jit-anti-entropy-supervisor"
         "emmu-unified-serving-plane"
         "features/decision-stream/types"
         "features/decision-stream/objects"

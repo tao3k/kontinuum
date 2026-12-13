@@ -354,7 +354,8 @@
        firewall-quarantined?-fn: (fw-quarantined? #f)
        trace-jit-opt:            (jit-opt #f)
        replay-window-opt:        (rw-opt #f)
-       reconcile-peers-fn:       (reconcile-peers-fn #f))
+       reconcile-peers-fn:       (reconcile-peers-fn #f)
+       reconcile-status-fn:      (reconcile-status-fn #f))
   (cond
     ;; 1. Admit a single CRC32C-framed <= 256B Trace-JIT cartridge envelope
     ((and (string=? method "POST") (string=? path "/v1/emmu/gossip/trace-jit/admit"))
@@ -439,5 +440,11 @@
                       (else
                        (let-values (((all-ok? rep) (reconcile-peers-fn peers eff-to)))
                          (%tj-json-resp (and all-ok? #t) 200 rep)))))))))))))
+
+    ;; 5. Read-only anti-entropy supervisor health & bounded-backoff telemetry
+    ((and (string=? method "GET") (string=? path "/v1/emmu/gossip/trace-jit/reconcile/status"))
+     (if (not (procedure? reconcile-status-fn))
+       (%tj-json-resp #f 503 (hash ("error" "reconcile-status-unavailable")))
+       (%tj-json-resp #t 200 (reconcile-status-fn))))
 
     (else #f)))
