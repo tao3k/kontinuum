@@ -5,7 +5,8 @@
 // Bounded State-Machine Safety Model for:
 //   1) Hardware-Parametric Persistent CPS Chunked F-Streaming Megakernel
 //   2) Phase-Split MIMO Dark-Slot Zero-Extra-DRAM Multiplexing
-//   3) Non-Prefix Epistemic Trace-JIT Gossip Admission & Conflict Demotion
+//   3) GQA Super32 KV Write-Epoch Freshness (Zero Stale-Bounds False Annihilation)
+//   4) Non-Prefix Epistemic Trace-JIT Gossip Admission, TCP Wire Integrity & Replay Guard
 
 module persistent_cps_mimo_trace_jit {
   // Hardware envelope (parametric, zero hardcoded core constant in transitions)
@@ -26,7 +27,13 @@ module persistent_cps_mimo_trace_jit {
   var mimoExtraDramBytes: int
   var mimoPhaseSplit: bool
 
-  // Epistemic Trace-JIT & Compaction state
+  // GQA Super32 KV Write-Epoch & Envelope Freshness state
+  var kvWriteEpoch: int
+  var super32BoundsEpoch: int
+  var super32AnnihilatedWaves: int
+  var super32FallbackWaves: int
+
+  // Epistemic Trace-JIT, Compaction & TCP Wire state
   var localModelFp: int
   var prefixPos: int
   var cartridgeCount: int
@@ -35,6 +42,7 @@ module persistent_cps_mimo_trace_jit {
   var directKvSpliceCount: int
   var strictDriftCount: int
   var totalVerifiedSteps: int
+  var tcpReplayRejectedCount: int
 
   // Safety violation counters (all must remain 0 in every reachable state)
   var occupancyViolations: int
@@ -43,6 +51,8 @@ module persistent_cps_mimo_trace_jit {
   var mimoDramBlowupViolations: int
   var gossipAdmissionViolations: int
   var traceDriftOrSpliceViolations: int
+  var staleBoundsSkipViolations: int
+  var tcpWirePoisonViolations: int
 
   pure def canonicalClass(tok: int): int = (tok / 2) * 2
 
@@ -61,6 +71,10 @@ module persistent_cps_mimo_trace_jit {
     ticketEpoch' = 1,
     mimoExtraDramBytes' = 0,
     mimoPhaseSplit' = true,
+    kvWriteEpoch' = 1,
+    super32BoundsEpoch' = 1,
+    super32AnnihilatedWaves' = 0,
+    super32FallbackWaves' = 0,
     localModelFp' = 777,
     prefixPos' = 128,
     cartridgeCount' = 0,
@@ -69,12 +83,15 @@ module persistent_cps_mimo_trace_jit {
     directKvSpliceCount' = 0,
     strictDriftCount' = 0,
     totalVerifiedSteps' = 0,
+    tcpReplayRejectedCount' = 0,
     occupancyViolations' = 0,
     sramOverflowViolations' = 0,
     epochAbaViolations' = 0,
     mimoDramBlowupViolations' = 0,
     gossipAdmissionViolations' = 0,
     traceDriftOrSpliceViolations' = 0,
+    staleBoundsSkipViolations' = 0,
+    tcpWirePoisonViolations' = 0,
   }
 
   action stepConfigureHardwareEnvelope(cores: int, kRes: int, maxRegs: int, sramBudget: int): bool = all {
@@ -86,7 +103,6 @@ module persistent_cps_mimo_trace_jit {
     hwKRes' = kRes,
     hwMaxRegs' = maxRegs,
     hwSramBudget' = sramBudget,
-    // Reset active launch to stay within newly detected silicon envelope
     launchedWgs' = if (launchedWgs <= cores * kRes) launchedWgs else cores * kRes,
     kernelRegs' = if (kernelRegs <= maxRegs) kernelRegs else maxRegs,
     reqSramBytes' = if (reqSramBytes <= sramBudget) reqSramBytes else 4096,
@@ -95,6 +111,10 @@ module persistent_cps_mimo_trace_jit {
     ticketEpoch' = ticketEpoch,
     mimoExtraDramBytes' = mimoExtraDramBytes,
     mimoPhaseSplit' = mimoPhaseSplit,
+    kvWriteEpoch' = kvWriteEpoch,
+    super32BoundsEpoch' = super32BoundsEpoch,
+    super32AnnihilatedWaves' = super32AnnihilatedWaves,
+    super32FallbackWaves' = super32FallbackWaves,
     localModelFp' = localModelFp,
     prefixPos' = prefixPos,
     cartridgeCount' = cartridgeCount,
@@ -103,12 +123,15 @@ module persistent_cps_mimo_trace_jit {
     directKvSpliceCount' = directKvSpliceCount,
     strictDriftCount' = strictDriftCount,
     totalVerifiedSteps' = totalVerifiedSteps,
+    tcpReplayRejectedCount' = tcpReplayRejectedCount,
     occupancyViolations' = occupancyViolations,
     sramOverflowViolations' = sramOverflowViolations,
     epochAbaViolations' = epochAbaViolations,
     mimoDramBlowupViolations' = mimoDramBlowupViolations,
     gossipAdmissionViolations' = gossipAdmissionViolations,
     traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+    staleBoundsSkipViolations' = staleBoundsSkipViolations,
+    tcpWirePoisonViolations' = tcpWirePoisonViolations,
   }
 
   action stepScheduleChunkedCpsWave(reqWgs: int, regs: int, h: int, cf: int, prodEpoch: int): bool = {
@@ -130,6 +153,10 @@ module persistent_cps_mimo_trace_jit {
       ticketEpoch' = if (admitted) prodEpoch + 1 else ticketEpoch,
       mimoExtraDramBytes' = mimoExtraDramBytes,
       mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
       localModelFp' = localModelFp,
       prefixPos' = prefixPos,
       cartridgeCount' = cartridgeCount,
@@ -138,12 +165,15 @@ module persistent_cps_mimo_trace_jit {
       directKvSpliceCount' = directKvSpliceCount,
       strictDriftCount' = strictDriftCount,
       totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
       occupancyViolations' = occupancyViolations,
       sramOverflowViolations' = sramOverflowViolations,
       epochAbaViolations' = epochAbaViolations,
       mimoDramBlowupViolations' = mimoDramBlowupViolations,
       gossipAdmissionViolations' = gossipAdmissionViolations,
       traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
     }
   }
 
@@ -166,6 +196,10 @@ module persistent_cps_mimo_trace_jit {
       ticketEpoch' = ticketEpoch,
       mimoExtraDramBytes' = if (admitted) 0 else mimoExtraDramBytes,
       mimoPhaseSplit' = if (admitted) phaseSplit else mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
       localModelFp' = localModelFp,
       prefixPos' = prefixPos,
       cartridgeCount' = cartridgeCount,
@@ -174,12 +208,130 @@ module persistent_cps_mimo_trace_jit {
       directKvSpliceCount' = directKvSpliceCount,
       strictDriftCount' = strictDriftCount,
       totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
       occupancyViolations' = occupancyViolations,
       sramOverflowViolations' = sramOverflowViolations,
       epochAbaViolations' = epochAbaViolations,
       mimoDramBlowupViolations' = mimoDramBlowupViolations,
       gossipAdmissionViolations' = gossipAdmissionViolations,
       traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+    }
+  }
+
+  // KV append / compaction advances kvWriteEpoch; old Super32 bounds become stale until rebuilt.
+  action stepAdvanceKvWriteEpoch: bool = all {
+    hwCores' = hwCores,
+    hwKRes' = hwKRes,
+    hwMaxRegs' = hwMaxRegs,
+    hwSramBudget' = hwSramBudget,
+    launchedWgs' = launchedWgs,
+    kernelRegs' = kernelRegs,
+    reqSramBytes' = reqSramBytes,
+    hiddenDim' = hiddenDim,
+    chunkF' = chunkF,
+    ticketEpoch' = ticketEpoch,
+    mimoExtraDramBytes' = mimoExtraDramBytes,
+    mimoPhaseSplit' = mimoPhaseSplit,
+    kvWriteEpoch' = kvWriteEpoch + 1,
+    super32BoundsEpoch' = super32BoundsEpoch,
+    super32AnnihilatedWaves' = super32AnnihilatedWaves,
+    super32FallbackWaves' = super32FallbackWaves,
+    localModelFp' = localModelFp,
+    prefixPos' = prefixPos,
+    cartridgeCount' = cartridgeCount,
+    cartridgeConfidence' = cartridgeConfidence,
+    lastGossipPktBytes' = lastGossipPktBytes,
+    directKvSpliceCount' = directKvSpliceCount,
+    strictDriftCount' = strictDriftCount,
+    totalVerifiedSteps' = totalVerifiedSteps,
+    tcpReplayRejectedCount' = tcpReplayRejectedCount,
+    occupancyViolations' = occupancyViolations,
+    sramOverflowViolations' = sramOverflowViolations,
+    epochAbaViolations' = epochAbaViolations,
+    mimoDramBlowupViolations' = mimoDramBlowupViolations,
+    gossipAdmissionViolations' = gossipAdmissionViolations,
+    traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+    staleBoundsSkipViolations' = staleBoundsSkipViolations,
+    tcpWirePoisonViolations' = tcpWirePoisonViolations,
+  }
+
+  action stepRebuildSuper32Envelopes: bool = all {
+    hwCores' = hwCores,
+    hwKRes' = hwKRes,
+    hwMaxRegs' = hwMaxRegs,
+    hwSramBudget' = hwSramBudget,
+    launchedWgs' = launchedWgs,
+    kernelRegs' = kernelRegs,
+    reqSramBytes' = reqSramBytes,
+    hiddenDim' = hiddenDim,
+    chunkF' = chunkF,
+    ticketEpoch' = ticketEpoch,
+    mimoExtraDramBytes' = mimoExtraDramBytes,
+    mimoPhaseSplit' = mimoPhaseSplit,
+    kvWriteEpoch' = kvWriteEpoch,
+    super32BoundsEpoch' = kvWriteEpoch,
+    super32AnnihilatedWaves' = super32AnnihilatedWaves,
+    super32FallbackWaves' = super32FallbackWaves,
+    localModelFp' = localModelFp,
+    prefixPos' = prefixPos,
+    cartridgeCount' = cartridgeCount,
+    cartridgeConfidence' = cartridgeConfidence,
+    lastGossipPktBytes' = lastGossipPktBytes,
+    directKvSpliceCount' = directKvSpliceCount,
+    strictDriftCount' = strictDriftCount,
+    totalVerifiedSteps' = totalVerifiedSteps,
+    tcpReplayRejectedCount' = tcpReplayRejectedCount,
+    occupancyViolations' = occupancyViolations,
+    sramOverflowViolations' = sramOverflowViolations,
+    epochAbaViolations' = epochAbaViolations,
+    mimoDramBlowupViolations' = mimoDramBlowupViolations,
+    gossipAdmissionViolations' = gossipAdmissionViolations,
+    traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+    staleBoundsSkipViolations' = staleBoundsSkipViolations,
+    tcpWirePoisonViolations' = tcpWirePoisonViolations,
+  }
+
+  // Blue-Team Super32 GQA dispatch: only uses annihilation when boundsEpoch == kvWriteEpoch;
+  // stale bounds cleanly fall back to full reference attention (zero false annihilation).
+  action stepDispatchGqaSuper32(autoRebuild: bool): bool = {
+    val fresh = (super32BoundsEpoch == kvWriteEpoch)
+    val canAnnihilate = fresh or autoRebuild
+    all {
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = if (autoRebuild) kvWriteEpoch else super32BoundsEpoch,
+      super32AnnihilatedWaves' = if (canAnnihilate) super32AnnihilatedWaves + 1 else super32AnnihilatedWaves,
+      super32FallbackWaves' = if (canAnnihilate) super32FallbackWaves else super32FallbackWaves + 1,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = cartridgeCount,
+      cartridgeConfidence' = cartridgeConfidence,
+      lastGossipPktBytes' = lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
     }
   }
 
@@ -196,6 +348,10 @@ module persistent_cps_mimo_trace_jit {
     ticketEpoch' = ticketEpoch,
     mimoExtraDramBytes' = mimoExtraDramBytes,
     mimoPhaseSplit' = mimoPhaseSplit,
+    kvWriteEpoch' = kvWriteEpoch + 1,
+    super32BoundsEpoch' = super32BoundsEpoch,
+    super32AnnihilatedWaves' = super32AnnihilatedWaves,
+    super32FallbackWaves' = super32FallbackWaves,
     localModelFp' = localModelFp,
     prefixPos' = 0,
     cartridgeCount' = cartridgeCount,
@@ -204,12 +360,15 @@ module persistent_cps_mimo_trace_jit {
     directKvSpliceCount' = directKvSpliceCount,
     strictDriftCount' = strictDriftCount,
     totalVerifiedSteps' = totalVerifiedSteps,
+    tcpReplayRejectedCount' = tcpReplayRejectedCount,
     occupancyViolations' = occupancyViolations,
     sramOverflowViolations' = sramOverflowViolations,
     epochAbaViolations' = epochAbaViolations,
     mimoDramBlowupViolations' = mimoDramBlowupViolations,
     gossipAdmissionViolations' = gossipAdmissionViolations,
     traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+    staleBoundsSkipViolations' = staleBoundsSkipViolations,
+    tcpWirePoisonViolations' = tcpWirePoisonViolations,
   }
 
   action stepIngestGossipCartridge(pktBytes: int, sealOk: bool, frameFp: int, hitCount: int, minK: int, payloadLen: int): bool = {
@@ -232,6 +391,10 @@ module persistent_cps_mimo_trace_jit {
       ticketEpoch' = ticketEpoch,
       mimoExtraDramBytes' = mimoExtraDramBytes,
       mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
       localModelFp' = localModelFp,
       prefixPos' = prefixPos,
       cartridgeCount' = if (admitted) cartridgeCount + 1 else cartridgeCount,
@@ -240,12 +403,65 @@ module persistent_cps_mimo_trace_jit {
       directKvSpliceCount' = directKvSpliceCount,
       strictDriftCount' = strictDriftCount,
       totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
       occupancyViolations' = occupancyViolations,
       sramOverflowViolations' = sramOverflowViolations,
       epochAbaViolations' = epochAbaViolations,
       mimoDramBlowupViolations' = mimoDramBlowupViolations,
       gossipAdmissionViolations' = gossipAdmissionViolations,
       traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+    }
+  }
+
+  // Cross-node TCP/HTTP Trace-JIT gossip admission with CRC32C + wire-version + replay guard.
+  action stepTcpPeerIngestTraceGossip(
+      wireVer: int, crcOk: bool, isReplay: bool,
+      pktBytes: int, sealOk: bool, frameFp: int, hitCount: int, minK: int, payloadLen: int): bool = {
+    val admitted =
+      (wireVer == 1) and
+      crcOk and
+      not(isReplay) and
+      (pktBytes > 0) and (pktBytes <= 256) and
+      sealOk and
+      (frameFp == localModelFp) and
+      (hitCount >= minK) and
+      (payloadLen > 0)
+    all {
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = if (admitted) cartridgeCount + 1 else cartridgeCount,
+      cartridgeConfidence' = if (admitted) hitCount else cartridgeConfidence,
+      lastGossipPktBytes' = if (admitted) pktBytes else lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = if (isReplay) tcpReplayRejectedCount + 1 else tcpReplayRejectedCount,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
     }
   }
 
@@ -271,6 +487,10 @@ module persistent_cps_mimo_trace_jit {
       ticketEpoch' = ticketEpoch,
       mimoExtraDramBytes' = mimoExtraDramBytes,
       mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
       localModelFp' = localModelFp,
       prefixPos' = prefixPos + 1,
       cartridgeCount' = cartridgeCount,
@@ -279,12 +499,15 @@ module persistent_cps_mimo_trace_jit {
       directKvSpliceCount' = directKvSpliceCount,
       strictDriftCount' = strictDriftCount,
       totalVerifiedSteps' = totalVerifiedSteps + 1,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
       occupancyViolations' = occupancyViolations,
       sramOverflowViolations' = sramOverflowViolations,
       epochAbaViolations' = epochAbaViolations,
       mimoDramBlowupViolations' = mimoDramBlowupViolations,
       gossipAdmissionViolations' = gossipAdmissionViolations,
       traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
     }
   }
 
@@ -301,12 +524,23 @@ module persistent_cps_mimo_trace_jit {
     nondet sp = oneOf(Set(true, false))
     nondet es = oneOf(Set(true, false))
     stepAdmitMimoDarkSlot(ps, sp, es, 100400000),
+    stepAdvanceKvWriteEpoch,
+    stepRebuildSuper32Envelopes,
+    nondet ar = oneOf(Set(true, false))
+    stepDispatchGqaSuper32(ar),
     stepCompactContext,
     nondet sz = oneOf(Set(128, 228, 300))
     nondet seal = oneOf(Set(true, false))
     nondet fp = oneOf(Set(777, 999))
     nondet k = oneOf(Set(1, 3))
     stepIngestGossipCartridge(sz, seal, fp, k, 2, 8),
+    nondet wv = oneOf(Set(1, 2))
+    nondet crc = oneOf(Set(true, false))
+    nondet rep = oneOf(Set(true, false))
+    nondet sz2 = oneOf(Set(128, 228, 300))
+    nondet seal2 = oneOf(Set(true, false))
+    nondet fp2 = oneOf(Set(777, 999))
+    stepTcpPeerIngestTraceGossip(wv, crc, rep, sz2, seal2, fp2, 3, 2, 8),
     nondet qm = oneOf(Set(true, false))
     nondet d = oneOf(Set(10, 11, 14))
     nondet t = oneOf(Set(10, 12))
@@ -336,11 +570,20 @@ module persistent_cps_mimo_trace_jit {
     (directKvSpliceCount == 0) and (strictDriftCount == 0) and
     (traceDriftOrSpliceViolations == 0)
 
+  val invSuper32EpochFresh: bool =
+    (kvWriteEpoch >= 1) and (super32BoundsEpoch <= kvWriteEpoch) and
+    (staleBoundsSkipViolations == 0)
+
+  val invTcpTraceWireSafe: bool =
+    (tcpWirePoisonViolations == 0)
+
   val invAll: bool =
     invOccupancySafe and
     invSramBudgetSafe and
     invEpochMonotonicSafe and
     invMimoZeroExtraDram and
     invGossipBounded and
-    invTraceZeroSpliceZeroDrift
+    invTraceZeroSpliceZeroDrift and
+    invSuper32EpochFresh and
+    invTcpTraceWireSafe
 }

@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-byzantine-capsule-mesh
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
+        :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export
@@ -53,7 +54,10 @@
   byzantine-gossip-peer-push-state-to-remote!
   byzantine-gossip-peer-bidirectional-sync!
   byzantine-gossip-peer-remote-revoke!
-  byzantine-gossip-peer-remote-metrics)
+  byzantine-gossip-peer-remote-metrics
+  byzantine-gossip-peer-push-trace-jit-frame!
+  byzantine-gossip-peer-fetch-trace-jit!
+  byzantine-gossip-peer-sync-trace-jit-from-remote!)
 
 (def +byzantine-gossip-peer-default-timeout-sec+ 3.0)
 (def +byzantine-gossip-peer-max-header-bytes+    16384)
@@ -74,6 +78,8 @@
 (def (start-byzantine-gossip-peer-listener!
        node-opt: (node-opt #f)
        pool-opt: (pool-opt #f)
+       trace-jit-opt: (trace-jit-opt #f)
+       trace-jit-replay-window-opt: (trace-jit-rw-opt #f)
        firewall-quarantined?-fn: (fw-quarantined? #f)
        port: (port : :fixnum := 0)
        max-body-bytes: (max-body : :fixnum := +byzantine-gossip-peer-max-response-bytes+)
@@ -91,7 +97,17 @@
                                pool-opt: pool-opt))
                            list)))
                (if (and (pair? vals) (eq? (car vals) #f) (null? (cdr vals)))
-                 (make-http-error-response 404 'gossip-route-not-found)
+                 (let ((tj-vals (call-with-values
+                                  (lambda ()
+                                    (dispatch-trace-jit-gossip-wire-route
+                                      method path body
+                                      firewall-quarantined?-fn: fw-quarantined?
+                                      trace-jit-opt: trace-jit-opt
+                                      replay-window-opt: trace-jit-rw-opt))
+                                  list)))
+                   (if (and (pair? tj-vals) (eq? (car tj-vals) #f) (null? (cdr tj-vals)))
+                     (make-http-error-response 404 'gossip-route-not-found)
+                     (apply values tj-vals)))
                  (apply values vals)))))
          (sh (start-byte-framed-loopback-server!
                handler
@@ -211,8 +227,8 @@
   => :string
   (let ((msg (and (error-exception? e) (error-exception-message e))))
     (if (and (string? msg) (fx> (string-length msg) 0))
-      msg
-      (str-trim (call-with-output-string (lambda (p) (display-exception e p)))))))
+      (:- msg :string)
+      (:- (str-trim (call-with-output-string (lambda (p) (display-exception e p)))) :string))))
 
 (def (byzantine-gossip-http-exchange
        (host : :string)
@@ -456,3 +472,55 @@
   (byzantine-gossip-http-exchange
     host port "GET" "/v1/emmu/gossip/metrics"
     timeout-sec: timeout-sec))
+
+;; ============================================================================
+;; 4. Cross-Node Trace-JIT Relocatable Cartridge Gossip (`<= 256 B` over TCP)
+;; ============================================================================
+
+;; Push a single `<= 256 B` Trace-JIT gossip frame (CRC32C-framed JSON) to a
+;; remote peer via `POST /v1/emmu/gossip/trace-jit/admit`.
+(def (byzantine-gossip-peer-push-trace-jit-frame!
+       (host : :string)
+       (port : :fixnum)
+       (model-digest : :integer)
+       (frame-u8 : :u8vector)
+       tenant-domain: (tenant : :fixnum := 1)
+       timeout-sec: (timeout-sec : :real := +byzantine-gossip-peer-default-timeout-sec+))
+  (let ((req-ht (hash ("tenant_domain" tenant)
+                      ("envelope" (trace-jit-gossip-frame->wire-hash model-digest frame-u8)))))
+    (byzantine-gossip-http-exchange
+      host port "POST" "/v1/emmu/gossip/trace-jit/admit"
+      body: (tl-to-json req-ht)
+      timeout-sec: timeout-sec)))
+
+;; Fetch promoted `<= 256 B` Trace-JIT cartridges from a remote peer via
+;; `GET /v1/emmu/gossip/trace-jit/export`.
+(def (byzantine-gossip-peer-fetch-trace-jit!
+       (host : :string)
+       (port : :fixnum)
+       timeout-sec: (timeout-sec : :real := +byzantine-gossip-peer-default-timeout-sec+))
+  (byzantine-gossip-http-exchange
+    host port "GET" "/v1/emmu/gossip/trace-jit/export"
+    timeout-sec: timeout-sec))
+
+;; Pull promoted Trace-JIT cartridges over TCP/HTTP from a remote peer and admit
+;; them locally with full CRC32C + FNV-63 seal + model-fp + min-k verification.
+(def (byzantine-gossip-peer-sync-trace-jit-from-remote!
+       (host : :string)
+       (port : :fixnum)
+       trace-jit-opt: (jit-opt #f)
+       replay-window-opt: (rw-opt #f)
+       timeout-sec: (timeout-sec : :real := +byzantine-gossip-peer-default-timeout-sec+))
+  (let-values (((code parsed raw)
+                (byzantine-gossip-peer-fetch-trace-jit! host port timeout-sec: timeout-sec)))
+    (if (and (fx= code 200) (hash-table? parsed))
+      (let ((rep (sync-trace-jit-gossip-wire-batch!
+                   parsed
+                   trace-jit-opt: jit-opt
+                   replay-window-opt: rw-opt)))
+        (values (eq? (hash-get rep "ok") #t) code rep))
+      (values #f code
+              (hash ("ok" #f)
+                    ("error" "remote-trace-jit-fetch-failed")
+                    ("http_status" code)
+                    ("detail" raw))))))

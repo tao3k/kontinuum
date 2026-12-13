@@ -155,6 +155,7 @@
             (set! (ple-host-state-x-tm1 ple) (ple-host-state-wave-x-tm1 ple))
             (set! (ple-host-state-x-tm2 ple) (ple-host-state-wave-x-tm2 ple))))
         (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) n))
+        (gpu-prog-bump-kv-write-epoch! prog)
         (let ((lkv (gpu-program-layer-kv-pos prog)))
           (do ((l 0 (+ l 1))) ((= l (u32vector-length lkv)))
             (u32vector-set! lkv l (+ (u32vector-ref lkv l) n)))))
@@ -222,7 +223,10 @@
                         `((3 ,stride) (4 ,kv-cap) (5 ,pov))))
                     (lp (cdr xs) (+ i 1)))))
               (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
-                (if (< tk 0) -5 (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk))))))))))
+                (if (< tk 0) -5
+                  (let ((wrc (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk)))
+                    (when (= wrc 0) (gpu-prog-bump-kv-write-epoch! prog))
+                    wrc))))))))))
 
 (def (%submit-recur-copy! prog to-snap? skip-gdn-s?)
   (let* ((cache (gpu-program-recur-tape-cache prog))

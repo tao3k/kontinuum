@@ -41,6 +41,7 @@
         spec-cascade-record-committed!
         spec-cascade-admit-trace-gossip!
         spec-cascade-export-trace-gossip
+        spec-cascade-export-all-trace-gossip
         spec-cascade-propose-drafts-with-slab!
         spec-cascade-propose-drafts!
         spec-cascade-propose-wave-fanout!)
@@ -191,6 +192,23 @@
                (c  (hash-get (epistemic-trace-jit-active j) ah)))
           (and (trace-cartridge? c)
                (trace-jit-encode-gossip-frame model-digest (:- c trace-cartridge))))))))
+
+;; Export up to `max-frames` promoted local relocatable cartridges for `model-digest`
+;; as `< 256 B` gossip wire frames (zero raw prompt text).
+(def (spec-cascade-export-all-trace-gossip (model-digest : :integer) (max-frames : :fixnum := 64)) => :list
+  (let ((cap (fxmax 1 (fxmin 256 max-frames))))
+    (with-completion-fifo-gate *live-trace-jit-gate*
+      (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+        (if (not (epistemic-trace-jit? jit))
+          '()
+          (let ((acc '()) (cnt 0))
+            (hash-for-each
+              (lambda (_ah cart)
+                (when (and (fx< cnt cap) (trace-cartridge? cart))
+                  (set! acc (cons (trace-jit-encode-gossip-frame model-digest (:- cart trace-cartridge)) acc))
+                  (set! cnt (fx+ cnt 1))))
+              (epistemic-trace-jit-active (:- jit epistemic-trace-jit)))
+            (reverse acc)))))))
 
 ;; Fill `slab.tail4` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
 (def (%fill-virtual-tail4! (tail4 : :u32vector)

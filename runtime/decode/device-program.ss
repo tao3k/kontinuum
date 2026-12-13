@@ -107,6 +107,8 @@
   gpu-prog-advance-oopp-pos!
   gpu-prog-snapshot-oopp-cursors
   gpu-prog-restore-oopp-cursors!
+  gpu-prog-kv-write-epoch
+  gpu-prog-bump-kv-write-epoch!
   gpu-prog-set-stage-slot!
   f32->u32-bits)
 
@@ -209,7 +211,9 @@
    batch-cap
    oopp-state-buf layer-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
    ;; N=2 async double-buffered staging banks (`slot 0` primary / `slot 1` alt) + max H cache
-   toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?)
+   toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?
+   ;; Monotonic KV write epoch for Super32 envelope freshness validation
+   kv-write-epoch)
   transparent: #t)
 
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
@@ -257,7 +261,7 @@
                 (create-shared-encoder-cell 'gpu-program-shared-encoder)
                 init-b
                 -1 (make-u32vector 64 0) #f #f '#() (make-u32vector init-b 0)
-                -1 -1 -1 0 0 #f #f))
+                -1 -1 -1 0 0 #f #f 1))
            (toks-b  (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (toks-b1 (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (plan-b  (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
@@ -483,8 +487,8 @@
 ;; 4. Pure-Scheme Shader Library & PSO Registry
 ;; -------------------------------------------------------------------------
 
-(def (gpu-prog-load-library! prog lib-slot shader-src)
-  (let ((rc (c-kont-gpu-dev-load-library (gpu-program-dev prog) lib-slot shader-src 1)))
+(def (gpu-prog-load-library! prog lib-slot shader-src (fast-math 1))
+  (let ((rc (c-kont-gpu-dev-load-library (gpu-program-dev prog) lib-slot shader-src fast-math)))
     (when (= rc 0)
       (hash-clear! (gpu-program-pso-cache prog))
       (when (= lib-slot 1)
@@ -527,6 +531,7 @@
 
 (def (gpu-prog-reset! prog)
   (set! (gpu-program-pos prog) 0)
+  (gpu-prog-bump-kv-write-epoch! prog)
   (set! (gpu-program-stage-slot prog) 0)
   (let ((lkv (gpu-program-layer-kv-pos prog)))
     (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))
@@ -602,6 +607,14 @@
       (set! (gpu-program-recur-gdn-qkv prog) (list->vector (reverse gdn-qkv)))
       (set! (gpu-program-recur-gdn-ba prog)  (list->vector (reverse gdn-ba))))))
 
+(def (gpu-prog-kv-write-epoch prog) => :fixnum
+  (:- (gpu-program-kv-write-epoch prog) :fixnum))
+
+(def (gpu-prog-bump-kv-write-epoch! prog) => :fixnum
+  (let ((nxt (fx+ (:- (gpu-program-kv-write-epoch prog) :fixnum) 1)))
+    (set! (gpu-program-kv-write-epoch prog) nxt)
+    nxt))
+
 (def (gpu-prog-pos prog) (gpu-program-pos prog))
 (def (gpu-prog-set-pos! prog np)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
@@ -609,6 +622,7 @@
            (lkv (gpu-program-layer-kv-pos prog))
            (len (u32vector-length lkv)))
       (set! (gpu-program-pos prog) np)
+      (gpu-prog-bump-kv-write-epoch! prog)
       (cond
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
@@ -640,6 +654,7 @@
   (set! (gpu-program-oopp-attn-lidx prog) attn-lidx))
 (def (gpu-prog-advance-oopp-pos! prog cb layer-tokens-vec)
   (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) cb))
+  (gpu-prog-bump-kv-write-epoch! prog)
   (let* ((lkv (gpu-program-layer-kv-pos prog))
          (nl  (min (u32vector-length lkv) (vector-length layer-tokens-vec)))
          (comp? (gpu-program-oopp-compacted? prog)))
@@ -657,6 +672,7 @@
 (def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (set! (gpu-program-pos prog) np)
+    (gpu-prog-bump-kv-write-epoch! prog)
     (let ((dst (gpu-program-layer-kv-pos prog)))
       (if (u32vector? lkv-snap)
         (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))

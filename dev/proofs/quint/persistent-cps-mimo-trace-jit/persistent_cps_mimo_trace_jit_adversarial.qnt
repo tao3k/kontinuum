@@ -4,7 +4,7 @@
 //
 // Red-Team vs Blue-Team Adversarial Suite for:
 //   `persistent_cps_mimo_trace_jit.qnt`
-// Includes 3 Positive Closed-Loop Lifecycle Runs + 6 Negative-Control Mutants ([NEG 1..6]).
+// Includes 4 Positive Closed-Loop Lifecycle Runs + 8 Negative-Control Mutants ([NEG 1..8]).
 
 module persistent_cps_mimo_trace_jit_adversarial {
   import persistent_cps_mimo_trace_jit.* from "./persistent_cps_mimo_trace_jit"
@@ -13,7 +13,8 @@ module persistent_cps_mimo_trace_jit_adversarial {
   action injectUncheckedMutant(
       wgs: int, regs: int, sram: int, ep: int, extraDram: int,
       pktBytes: int, kvSplice: int, drift: int,
-      occV: int, sramV: int, abaV: int, mimoV: int, gossipV: int, traceV: int): bool = all {
+      occV: int, sramV: int, abaV: int, mimoV: int, gossipV: int, traceV: int,
+      staleV: int, tcpPoisonV: int): bool = all {
     hwCores' = hwCores,
     hwKRes' = hwKRes,
     hwMaxRegs' = hwMaxRegs,
@@ -26,6 +27,10 @@ module persistent_cps_mimo_trace_jit_adversarial {
     ticketEpoch' = ep,
     mimoExtraDramBytes' = extraDram,
     mimoPhaseSplit' = mimoPhaseSplit,
+    kvWriteEpoch' = kvWriteEpoch,
+    super32BoundsEpoch' = super32BoundsEpoch,
+    super32AnnihilatedWaves' = super32AnnihilatedWaves,
+    super32FallbackWaves' = super32FallbackWaves,
     localModelFp' = localModelFp,
     prefixPos' = prefixPos,
     cartridgeCount' = cartridgeCount,
@@ -34,15 +39,18 @@ module persistent_cps_mimo_trace_jit_adversarial {
     directKvSpliceCount' = kvSplice,
     strictDriftCount' = drift,
     totalVerifiedSteps' = totalVerifiedSteps,
+    tcpReplayRejectedCount' = tcpReplayRejectedCount,
     occupancyViolations' = occV,
     sramOverflowViolations' = sramV,
     epochAbaViolations' = abaV,
     mimoDramBlowupViolations' = mimoV,
     gossipAdmissionViolations' = gossipV,
     traceDriftOrSpliceViolations' = traceV,
+    staleBoundsSkipViolations' = staleV,
+    tcpWirePoisonViolations' = tcpPoisonV,
   }
 
-  // ---- 3 Positive Closed-Loop Lifecycle Runs ----
+  // ---- 4 Positive Closed-Loop Lifecycle Runs ----
 
   run positiveDynamicHardwareChunkedCpsAndPostCompactionGossipTest = {
     init
@@ -102,41 +110,78 @@ module persistent_cps_mimo_trace_jit_adversarial {
       )
   }
 
-  // ---- 6 Red-Team Negative-Control Mutants ([NEG 1..6]) ----
+  run positiveSuper32EpochFreshnessAndTcpWireReplayGuardTest = {
+    init
+      // Fresh Super32 dispatch succeeds with annihilation
+      .then(stepDispatchGqaSuper32(false))
+      // KV write bumps epoch -> stale bounds cleanly fall back to full reference (autoRebuild=false)
+      .then(stepAdvanceKvWriteEpoch)
+      .then(stepDispatchGqaSuper32(false))
+      // Rebuild envelopes restores freshness -> annihilation active again
+      .then(stepRebuildSuper32Envelopes)
+      .then(stepDispatchGqaSuper32(false))
+      // Reject corrupted CRC, wrong wire version, and replay over TCP without mutating active table
+      .then(stepTcpPeerIngestTraceGossip(1, false, false, 200, true, 777, 3, 2, 8))
+      .then(stepTcpPeerIngestTraceGossip(2, true,  false, 200, true, 777, 3, 2, 8))
+      .then(stepTcpPeerIngestTraceGossip(1, true,  false, 200, true, 777, 3, 2, 8))
+      .then(stepTcpPeerIngestTraceGossip(1, true,  true,  200, true, 777, 3, 2, 8))
+      .expect(
+        invAll and
+        (super32AnnihilatedWaves == 2) and
+        (super32FallbackWaves == 1) and
+        (super32BoundsEpoch == kvWriteEpoch) and
+        (cartridgeCount == 1) and
+        (tcpReplayRejectedCount == 1)
+      )
+  }
+
+  // ---- 8 Red-Team Negative-Control Mutants ([NEG 1..8]) ----
 
   run neg1OverOccupancyDeadlockCaughtTest = {
     init
-      .then(injectUncheckedMutant(65, 44, 16384, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(65, 44, 16384, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
       .expect(not(invOccupancySafe) and not(invAll))
   }
 
   run neg2ChunkedSramOverflowCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 49152, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 49152, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0))
       .expect(not(invSramBudgetSafe) and not(invAll))
   }
 
   run neg3UnticketedEpochAbaCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0))
       .expect(not(invEpochMonotonicSafe) and not(invAll))
   }
 
   run neg4OffSpineMoeDramBlowupCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 100400000, 0, 0, 0, 0, 0, 0, 1, 0, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 100400000, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0))
       .expect(not(invMimoZeroExtraDram) and not(invAll))
   }
 
   run neg5OversizedGossipFrameCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 300, 0, 0, 0, 0, 0, 0, 1, 0))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 300, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0))
       .expect(not(invGossipBounded) and not(invAll))
   }
 
   run neg6DirectKvSpliceOrDriftCaughtTest = {
     init
-      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 228, 1, 1, 0, 0, 0, 0, 0, 1))
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 228, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0))
       .expect(not(invTraceZeroSpliceZeroDrift) and not(invAll))
+  }
+
+  run neg7StaleSuper32BoundsFalseSkipCaughtTest = {
+    init
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0))
+      .expect(not(invSuper32EpochFresh) and not(invAll))
+  }
+
+  run neg8TcpBadCrcOrPoisonTraceGossipCaughtTest = {
+    init
+      .then(injectUncheckedMutant(16, 44, 16384, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+      .expect(not(invTcpTraceWireSafe) and not(invAll))
   }
 }

@@ -1,0 +1,236 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Live Metal 3 E2E Closure Test for `runtime/decode/device-cps-annihilation-driver.ss`:
+;;;   1) Chunked F-Streaming Persistent Multi-Layer `Q4_0` CPS FFN on live `gpu-program`
+;;;      (`H=2048, F=2048, L=2`, 6->1 dispatch, literal `0-ULP` bit-exact parity,
+;;;      dynamic accelerator core envelope, and fail-closed over-occupancy fallback).
+;;;   2) GQA Super32 Directed-Affine IEEE-754 Machine-Epsilon Annihilation on live
+;;;      `gpu-program` (`H_q=16, H_kv=4, N_kv=4096, D=64`, `> 90%` block skip,
+;;;      literal `0-ULP` parity, KV write-epoch staleness guard catching injected
+;;;      spike after `gpu-prog-set-pos!`, envelope rebuild restoration).
+;;;   3) 5x Deterministic Repeatability on live Apple Silicon Metal 3.
+
+(import :std/test
+        :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver)
+
+(export device-cps-annihilation-live-driver-test)
+
+(def (%copy-f32-slice dst src n)
+  (do ((i 0 (fx+ i 1))) ((fx>= i n) dst)
+    (f32vector-set! dst i (f32vector-ref src i))))
+
+(def device-cps-annihilation-live-driver-test
+  (test-suite "Live device-program Chunked CPS FFN & GQA Super32 Annihilation Driver E2E"
+
+    (test-case "1. Live device-program Chunked CPS FFN: 0-ULP parity, dynamic cores & over-occupancy fallback"
+      (let* ((prog (gpu-prog-create #f 4096))
+             (B 4) (H 2048) (F 2048) (L 2) (chunk-f 1024)
+             (nblk-h (fxarithmetic-shift-right H 5))
+             (nblk-f (fxarithmetic-shift-right F 5))
+             (rng    (box #xC0DEC0DE))
+             (x-init (crucible-seed-f32-vec (fx* B H) 0.25 rng))
+             (w-norm (crucible-seed-f32-vec (fx* L H) 0.50 rng))
+             (w-gate (crucible-seed-q4-0-weights-u8 (fx* L F) H 0.08 rng))
+             (w-up   (crucible-seed-q4-0-weights-u8 (fx* L F) H 0.08 rng))
+             (w-down (crucible-seed-q4-0-weights-u8 (fx* L H) F 0.06 rng))
+             (drv    (device-cps-ffn-create! prog n-warps: 8 h-cap: H chunk-f: chunk-f))
+             (b-xa   (gpu-prog-alloc-raw-buf! prog (fx* B H 4) 0))
+             (b-xb   (gpu-prog-alloc-raw-buf! prog (fx* B H 4) 0))
+             (b-xn   (gpu-prog-alloc-raw-buf! prog (fx* B H 4) 0))
+             (b-h    (gpu-prog-alloc-raw-buf! prog (fx* B F 4) 0))
+             (b-wn   (gpu-prog-alloc-raw-buf! prog (fx* L H 4) 0))
+             (b-wg   (gpu-prog-alloc-raw-buf! prog (u8vector-length w-gate) 0))
+             (b-wu   (gpu-prog-alloc-raw-buf! prog (u8vector-length w-up) 0))
+             (b-wd   (gpu-prog-alloc-raw-buf! prog (u8vector-length w-down) 0))
+             (out-ref (make-f32vector (fx* B H) 0.0))
+             (out-cps (make-f32vector (fx* B H) 0.0))
+             (out-fb  (make-f32vector (fx* B H) 0.0)))
+        (unwind-protect
+          (begin
+            (gpu-prog-write-f32! prog b-wn 0 w-norm (fx* L H))
+            (gpu-prog-write-u8!  prog b-wg 0 w-gate (u8vector-length w-gate))
+            (gpu-prog-write-u8!  prog b-wu 0 w-up   (u8vector-length w-up))
+            (gpu-prog-write-u8!  prog b-wd 0 w-down (u8vector-length w-down))
+
+            ;; Check dynamic hardware envelope (zero hardcoded 19)
+            (let* ((st (device-cps-ffn-stats drv))
+                   (cores (cdr (assq 'gpu-cores st)))
+                   (max-tgs (cdr (assq 'max-active-tgs st))))
+              (check (> cores 0) => #t)
+              (check (= cores (crucible-active-gpu-cores)) => #t)
+              (check (device-cps-ffn-admit? B H F chunk-f L) => #t)
+              ;; Over-occupancy strictly rejected (batch > max-active-tgs)
+              (check (device-cps-ffn-admit? (fx+ max-tgs 1) H F chunk-f L) => #f)
+              ;; SRAM overflow strictly rejected
+              (check (device-cps-ffn-admit? B 4096 4096 1024 L h-cap: 4096 sram-budget: 32768) => #f))
+
+            ;; 1a. Force sequential reference (`3*L = 6` dispatches)
+            (gpu-prog-write-f32! prog b-xa 0 x-init (fx* B H))
+            (let-values (((m-ref nd-ref ok-ref)
+                          (device-cps-ffn-exec!
+                            drv b-xa b-xb b-xn b-h b-wn b-wg b-wu b-wd
+                            B H F L force-reference?: #t)))
+              (check m-ref => 'sequential-reference)
+              (check nd-ref => 6)
+              (check ok-ref => #t)
+              (gpu-prog-read-f32! prog b-xa 0 out-ref (fx* B H))
+              (check (crucible-f32-all-finite-nonzero? out-ref (fx* B H)) => #t))
+
+            ;; 1b. Persistent Chunked CPS Megakernel (`1` dispatch) -> literal `0-ULP` parity
+            (gpu-prog-write-f32! prog b-xa 0 x-init (fx* B H))
+            (let-values (((m-cps nd-cps ok-cps)
+                          (device-cps-ffn-exec!
+                            drv b-xa b-xb b-xn b-h b-wn b-wg b-wu b-wd
+                            B H F L)))
+              (check m-cps => 'cps-megakernel)
+              (check nd-cps => 1)
+              (check ok-cps => #t)
+              (gpu-prog-read-f32! prog b-xa 0 out-cps (fx* B H))
+              (check (crucible-f32-range-bit-equal? out-ref out-cps 0 (fx* B H)) => #t))
+
+            ;; 1c. Fail-closed over-occupancy fallback on a restricted 1-core driver (`B=4 > 1*2`)
+            (let ((drv-tiny (device-cps-ffn-create! prog n-warps: 8 h-cap: H chunk-f: chunk-f
+                                                    gpu-cores: 1 k-res: 2)))
+              (gpu-prog-write-f32! prog b-xa 0 x-init (fx* B H))
+              (let-values (((m-fb nd-fb ok-fb)
+                            (device-cps-ffn-exec!
+                              drv-tiny b-xa b-xb b-xn b-h b-wn b-wg b-wu b-wd
+                              B H F L)))
+                (check m-fb => 'sequential-reference)
+                (check nd-fb => 6)
+                (check ok-fb => #t)
+                (gpu-prog-read-f32! prog b-xa 0 out-fb (fx* B H))
+                (check (crucible-f32-range-bit-equal? out-ref out-fb 0 (fx* B H)) => #t)))
+
+            ;; 1d. 5x deterministic repeatability on live Metal 3
+            (let ((tmp (make-f32vector (fx* B H) 0.0)))
+              (do ((iter 0 (fx+ iter 1))) ((fx>= iter 5))
+                (gpu-prog-write-f32! prog b-xa 0 x-init (fx* B H))
+                (let-values (((m nd ok?)
+                              (device-cps-ffn-exec!
+                                drv b-xa b-xb b-xn b-h b-wn b-wg b-wu b-wd
+                                B H F L)))
+                  (check m => 'cps-megakernel)
+                  (check nd => 1)
+                  (check ok? => #t)
+                  (gpu-prog-read-f32! prog b-xa 0 tmp (fx* B H))
+                  (check (crucible-f32-range-bit-equal? out-ref tmp 0 (fx* B H)) => #t)))))
+          (gpu-prog-close! prog))))
+
+    (test-case "2. Live device-program GQA Super32 Annihilation: 0-ULP skip, KV epoch staleness guard & 5x repeatability"
+      (let* ((prog  (gpu-prog-create #f 8192))
+             (H-q 16) (H-kv 4) (N-kv 4096) (D 64)
+             (N-blk (fxquotient N-kv 32))
+             (rng   (box #xBEEF1234))
+             (q-v   (make-f32vector (fx* H-q D) 0.0))
+             (k-v   (make-f32vector (fx* H-kv N-kv D) 0.0))
+             (v-v   (crucible-seed-f32-vec (fx* H-kv N-kv D) 0.35 rng))
+             (drv   (device-gqa-super32-create! prog))
+             (b-q   (gpu-prog-alloc-raw-buf! prog (fx* H-q D 4) 0))
+             (b-k   (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-kv D 4) 0))
+             (b-v   (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-kv D 4) 0))
+             (b-kmn (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-blk D 4) 0))
+             (b-kmx (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-blk D 4) 0))
+             (b-o   (gpu-prog-alloc-raw-buf! prog (fx* H-q D 4) 0))
+             (o-ref (make-f32vector (fx* H-q D) 0.0))
+             (o-ann (make-f32vector (fx* H-q D) 0.0))
+             (o-mut-ref (make-f32vector (fx* H-q D) 0.0))
+             (o-stale   (make-f32vector (fx* H-q D) 0.0))
+             (o-rebuilt (make-f32vector (fx* H-q D) 0.0)))
+        ;; Construct realistic sink-dominant + low-norm far KV distribution
+        (do ((h 0 (fx+ h 1))) ((fx>= h H-q))
+          (do ((d 0 (fx+ d 1))) ((fx>= d D))
+            (f32vector-set! q-v (fx+ (fx* h D) d) (if (fx< d 16) 4.0 0.05))))
+        (do ((hkv 0 (fx+ hkv 1))) ((fx>= hkv H-kv))
+          (let ((base (fx* hkv N-kv D)))
+            (do ((t 0 (fx+ t 1))) ((fx>= t N-kv))
+              (let ((sink? (or (fx< t 4) (fx>= t (fx- N-kv 4)))))
+                (do ((d 0 (fx+ d 1))) ((fx>= d D))
+                  (let* ((r (crucible-xorshift32! rng))
+                         (u (- (* (/ (exact->inexact (bitwise-and r #xFFFF)) 65535.0) 2.0) 1.0))
+                         (val (if sink?
+                                (if (fx< d 16) 3.0 (* 0.05 u))
+                                (* 0.02 u))))
+                    (f32vector-set! k-v (fx+ base (fx+ (fx* t D) d)) val)))))))
+        (unwind-protect
+          (begin
+            (gpu-prog-write-f32! prog b-q 0 q-v (fx* H-q D))
+            (gpu-prog-write-f32! prog b-k 0 k-v (fx* H-kv N-kv D))
+            (gpu-prog-write-f32! prog b-v 0 v-v (fx* H-kv N-kv D))
+
+            ;; Before building envelopes, bounds-epoch == 0 != kv-write-epoch == 1 -> must NOT annihilate!
+            (let-values (((m0 sk0 ev0 ok0)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D)))
+              (check m0 => 'full-reference-fallback)
+              (check sk0 => 0)
+              (check ok0 => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-ref (fx* H-q D))
+              (check (crucible-f32-all-finite-nonzero? o-ref (fx* H-q D)) => #t))
+
+            ;; Build fresh envelopes -> stamps bounds-epoch == kv-write-epoch
+            (check (device-gqa-super32-rebuild-envelopes!
+                     drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D) => #t)
+            (check (cdr (assq 'bounds-fresh? (device-gqa-super32-stats drv))) => #t)
+
+            ;; Fresh Super32 annihilation: > 90% blocks skipped + literal 0-ULP bit-exact parity!
+            (let-values (((m1 sk1 ev1 ok1)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D)))
+              (check m1 => 'super32-annihilation)
+              (check ok1 => #t)
+              (check (> (* sk1 100) (* (+ sk1 ev1) 90)) => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-ann (fx* H-q D))
+              (check (crucible-f32-range-bit-equal? o-ref o-ann 0 (fx* H-q D)) => #t))
+
+            ;; Adversarial Red-Team KV Mutation Test:
+            ;; Inject a huge dominant spike into middle block (t = 1024, previously skipped!)
+            ;; and advance `gpu-prog-set-pos!` (which bumps `kv-write-epoch`).
+            ;; Without the epoch staleness guard, stale `K_min`/`K_max` would falsely skip t=1024!
+            (do ((hkv 0 (fx+ hkv 1))) ((fx>= hkv H-kv))
+              (let ((idx (fx+ (fx* hkv N-kv D) (fx* 1024 D))))
+                (do ((d 0 (fx+ d 1))) ((fx>= d 16))
+                  (f32vector-set! k-v (fx+ idx d) 4.5)
+                  (f32vector-set! v-v (fx+ idx d) 7.25))))
+            (gpu-prog-write-f32! prog b-k 0 k-v (fx* H-kv N-kv D))
+            (gpu-prog-write-f32! prog b-v 0 v-v (fx* H-kv N-kv D))
+            (gpu-prog-set-pos! prog 1025)
+            (check (cdr (assq 'bounds-fresh? (device-gqa-super32-stats drv))) => #f)
+
+            ;; Compute ground-truth full reference after mutation
+            (let-values (((mr _skr _evr okr)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D
+                            force-reference?: #t)))
+              (check mr => 'full-reference-fallback)
+              (check okr => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-mut-ref (fx* H-q D))
+              ;; Verify the spike actually changed the attention output vs pre-mutation
+              (check (crucible-f32-range-bit-equal? o-ref o-mut-ref 0 (fx* H-q D)) => #f))
+
+            ;; Stale dispatch (auto-rebuild?: #f) MUST fail-closed to full reference -> 0-ULP!
+            (let-values (((ms sks _evs oks)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D)))
+              (check ms => 'full-reference-fallback)
+              (check sks => 0)
+              (check oks => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-stale (fx* H-q D))
+              (check (crucible-f32-range-bit-equal? o-mut-ref o-stale 0 (fx* H-q D)) => #t))
+
+            ;; Auto-rebuild restores fresh bounds and preserves literal 0-ULP on mutated KV + 5x repeatability!
+            (do ((iter 0 (fx+ iter 1))) ((fx>= iter 5))
+              (let-values (((ma ska eva oka)
+                            (device-gqa-super32-exec!
+                              drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D
+                              auto-rebuild?: #t)))
+                (check ma => 'super32-annihilation)
+                (check oka => #t)
+                (check (> (* ska 100) (* (+ ska eva) 90)) => #t)
+                (gpu-prog-read-f32! prog b-o 0 o-rebuilt (fx* H-q D))
+                (check (crucible-f32-range-bit-equal? o-mut-ref o-rebuilt 0 (fx* H-q D)) => #t))))
+          (gpu-prog-close! prog))))))

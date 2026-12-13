@@ -341,4 +341,152 @@ theorem post_compaction_trace_hit_requires_zero_prefix_and_zero_kv_splice
   have h := gossip_cartridge_admission_fail_closed f hAdm
   exact ⟨hCompacted, h.2.2.2.2.2.1⟩
 
+-- ============================================================================
+-- 8. Device-Program Chunked CPS FFN Admission & Safe Fallback
+-- ============================================================================
+
+structure DeviceProgramCpsDispatch where
+  batch      : Nat
+  hiddenDim  : Nat
+  ffnDim     : Nat
+  chunkF     : Nat
+  layers     : Nat
+  gpuCores   : Nat
+  kRes       : Nat
+  sramBudget : Nat
+
+def deviceChunkedCpsSramBytes (hiddenDim chunkF : Nat) : Nat :=
+  (3 * hiddenDim + chunkF + 4) * 4
+
+def deviceCpsFfnAdmitted (d : DeviceProgramCpsDispatch) : Bool :=
+  (d.batch >= 1) &&
+  (d.gpuCores >= 1) &&
+  (d.kRes >= 1) &&
+  (d.batch <= d.gpuCores * d.kRes) &&
+  (d.hiddenDim >= 32) &&
+  (d.hiddenDim % 32 == 0) &&
+  (d.chunkF >= 1024) &&
+  (d.chunkF % 1024 == 0) &&
+  (d.ffnDim >= d.chunkF) &&
+  (d.ffnDim % d.chunkF == 0) &&
+  (d.layers >= 1) &&
+  (deviceChunkedCpsSramBytes d.hiddenDim d.chunkF <= d.sramBudget)
+
+theorem device_program_chunked_cps_admission_implies_occupancy_and_sram_safe
+    (d : DeviceProgramCpsDispatch)
+    (hAdm : deviceCpsFfnAdmitted d = true) :
+    1 <= d.batch ∧
+    d.batch <= d.gpuCores * d.kRes ∧
+    deviceChunkedCpsSramBytes d.hiddenDim d.chunkF <= d.sramBudget ∧
+    d.chunkF > 0 ∧
+    d.layers >= 1 := by
+  unfold deviceCpsFfnAdmitted at hAdm
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hAdm
+  rcases hAdm with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hB1, _⟩, _⟩, hOcc⟩, _⟩, _⟩, hCf⟩, _⟩, _⟩, _⟩, hL⟩, hSram⟩
+  exact ⟨hB1, hOcc, hSram, by omega, hL⟩
+
+theorem device_program_chunked_cps_rejects_over_occupancy_or_sram_overflow
+    (d : DeviceProgramCpsDispatch)
+    (hUnsafe : d.batch > d.gpuCores * d.kRes ∨
+               deviceChunkedCpsSramBytes d.hiddenDim d.chunkF > d.sramBudget ∨
+               d.chunkF < 1024 ∨
+               d.layers = 0) :
+    deviceCpsFfnAdmitted d = false := by
+  unfold deviceCpsFfnAdmitted
+  rcases hUnsafe with hOcc | hSram | hCf | hL
+  · have hNot : ¬ (d.batch <= d.gpuCores * d.kRes) := by omega
+    simp [hNot]
+  · have hNot : ¬ (deviceChunkedCpsSramBytes d.hiddenDim d.chunkF <= d.sramBudget) := by omega
+    simp [hNot]
+  · have hNot : ¬ (d.chunkF >= 1024) := by omega
+    simp [hNot]
+  · have hNot : ¬ (d.layers >= 1) := by omega
+    simp [hNot]
+
+-- ============================================================================
+-- 9. GQA Super32 KV Write-Epoch Freshness (Zero Stale-Bounds False Annihilation)
+-- ============================================================================
+
+structure Super32EnvelopeState where
+  kvWriteEpoch : Nat
+  boundsEpoch  : Nat
+  hq           : Nat
+  hkv          : Nat
+  headDim      : Nat
+  nBlocks      : Nat
+
+def super32AnnihilationAdmitted (s : Super32EnvelopeState) : Bool :=
+  (s.boundsEpoch == s.kvWriteEpoch) &&
+  (s.hkv >= 1) &&
+  (s.hq >= s.hkv) &&
+  (s.hq % s.hkv == 0) &&
+  (s.headDim >= 1) &&
+  (s.headDim <= 128) &&
+  (s.nBlocks >= 1)
+
+theorem super32_annihilation_requires_fresh_kv_epoch
+    (s : Super32EnvelopeState)
+    (hAdm : super32AnnihilationAdmitted s = true) :
+    s.boundsEpoch = s.kvWriteEpoch ∧
+    s.hkv >= 1 ∧
+    s.hq >= s.hkv ∧
+    s.headDim <= 128 ∧
+    s.nBlocks >= 1 := by
+  unfold super32AnnihilationAdmitted at hAdm
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hAdm
+  rcases hAdm with ⟨⟨⟨⟨⟨⟨hEp, hHkv⟩, hHq⟩, _⟩, _⟩, hDim⟩, hBlk⟩
+  exact ⟨hEp, hHkv, hHq, hDim, hBlk⟩
+
+theorem stale_super32_bounds_after_kv_write_strictly_rejected
+    (s : Super32EnvelopeState)
+    (hStale : s.boundsEpoch < s.kvWriteEpoch) :
+    super32AnnihilationAdmitted s = false := by
+  unfold super32AnnihilationAdmitted
+  have hNe : (s.boundsEpoch == s.kvWriteEpoch) = false := beq_false_of_ne (by omega)
+  simp [hNe]
+
+-- ============================================================================
+-- 10. Cross-Node TCP Trace-JIT Gossip Wire Integrity & Replay Guard
+-- ============================================================================
+
+structure TcpTraceGossipEnvelope where
+  wireVersion     : Nat
+  crc32cValid     : Bool
+  isReplay        : Bool
+  frame           : GossipCartridgeFrame
+
+def tcpTraceGossipAdmitted (e : TcpTraceGossipEnvelope) : Bool :=
+  (e.wireVersion == 1) &&
+  e.crc32cValid &&
+  (!e.isReplay) &&
+  gossipCartridgeAdmitted e.frame
+
+def tcpPeerActiveCountAfter (activeCount : Nat) (e : TcpTraceGossipEnvelope) : Nat :=
+  if tcpTraceGossipAdmitted e then activeCount + 1 else activeCount
+
+theorem tcp_trace_gossip_wire_fail_closed_and_replay_safe
+    (activeCount : Nat) (e : TcpTraceGossipEnvelope)
+    (hBad : e.wireVersion ≠ 1 ∨
+            e.crc32cValid = false ∨
+            e.isReplay = true ∨
+            e.frame.pktBytes > 256 ∨
+            e.frame.sealValid = false ∨
+            e.frame.frameModelFp ≠ e.frame.localModelFp) :
+    tcpTraceGossipAdmitted e = false ∧
+    tcpPeerActiveCountAfter activeCount e = activeCount := by
+  have hRej : tcpTraceGossipAdmitted e = false := by
+    unfold tcpTraceGossipAdmitted
+    rcases hBad with hVer | hCrc | hRep | hSize | hSeal | hFp
+    · have hNe : (e.wireVersion == 1) = false := beq_false_of_ne hVer
+      simp [hNe]
+    · simp [hCrc]
+    · simp [hRep]
+    · have hG := gossip_rejects_oversized_or_unsealed_or_cross_model e.frame (Or.inl hSize)
+      simp [hG]
+    · have hG := gossip_rejects_oversized_or_unsealed_or_cross_model e.frame (Or.inr (Or.inl hSeal))
+      simp [hG]
+    · have hG := gossip_rejects_oversized_or_unsealed_or_cross_model e.frame (Or.inr (Or.inr (Or.inl hFp)))
+      simp [hG]
+  exact ⟨hRej, by unfold tcpPeerActiveCountAfter; simp [hRej]⟩
+
 end Kontinuum.PersistentCpsMimoAnnihilation

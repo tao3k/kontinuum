@@ -39,6 +39,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
+        :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
@@ -706,6 +707,13 @@
         (string=? path "/v1/emmu/gossip/revoke")
         (string=? path "/v1/emmu/gossip/metrics"))
     (dispatch-byzantine-gossip-wire-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; Relocatable Epistemic Trace-JIT Gossip wire routes (`<= 256 B`, CRC32C + replay guard)
+   ((or (string=? path "/v1/emmu/gossip/trace-jit/admit")
+        (string=? path "/v1/emmu/gossip/trace-jit/export")
+        (string=? path "/v1/emmu/gossip/trace-jit/sync"))
+    (dispatch-trace-jit-gossip-wire-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; ADR-0139..0155: Single-probe zero-allocation O(1) role-bucket dispatch
