@@ -7,7 +7,7 @@
 ;;; 18K FR-Spec Tree Engine (`t/yanxu/Runtime/decode/shannon-entropy-bpat-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .call .cc)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
@@ -92,7 +92,7 @@
       (for-each
         (lambda (L)
           (let ((ast (emit-gpu-native-quant-tiles-ast L)))
-            (check (= (length ast) 5) => #t)))
+            (check (= (length ast) 11) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       ;; Portable base lowering MUST emit zero vendor GPU tokens!
@@ -262,22 +262,28 @@
       (let ((base-ast (emit-grouped-verify-attn-tiles-ast TileLoweringBase.)))
         (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
 
-    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorems 16-17): Dead & Refuted Kernels Absent"
+    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorems 16-18): Dead & Refuted Kernels Absent"
       (let* ((all-ast (emit-graph-batch-core-ast))
              (knames  (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) all-ast)))
-        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, N-major Q4GpuVec, and silicon-refuted kernels MUST be absent!
+        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, N-major Q4GpuVec, dead Q4_0 Lloyd pruner,
+        ;; reg-spilled m8 register kernels, and silicon-refuted kernels MUST be absent!
         (for-each
           (lambda (dead-k)
             (check (memq dead-k knames) => #f))
           '(mg_qmm_mv4_2d mg_glu_mv4_2d mg_qmm_mv8_nr1 mg_glu_mv8_nr1 mg_lmhead_mv4_2d
             mg_qmm_sb mg_glu_sb mg_lmhead_sb mg_router_sel_b1
             mg_qmm_q4vec_m4 mg_qmm_q4vec_m8 mg_glu_q4vec_m4 mg_glu_q4vec_m8
+            mg_qmm_q4reg_m8 mg_glu_q4reg_m8 mg_lmhead_q4reg_m8
+            mg_q40_compute_wmean mg_q40_pack_lm3_plane mg_lmhead_q40_lm3_prune_m1
             mg_qmm_coal_amx_q4_0 mg_ffn_gate_screen_exact_q4_0 mg_pack_q2_lm64_from_q4_0))
-        ;; Active Shannon-entropy-first kernels MUST be present!
+        ;; Active Shannon-entropy-first Pareto kernels MUST be present!
         (for-each
           (lambda (live-k)
             (check (and (memq live-k knames) #t) => #t))
-          '(mg_pack_q4_gpu_tile mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16 mg_glu_q4gpu_m8 mg_glu_q4gpu_m16
+          '(mg_pack_q4_gpu_tile mg_qmm_q4reg_m4 mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16
+            mg_glu_q4reg_m4 mg_glu_q4gpu_m8 mg_glu_q4gpu_m16
+            mg_lmhead_q4reg_m4 mg_lmhead_q4gpu_m8 mg_lmhead_q4gpu_m16
+            mg_qmm_f32_dual_concat_b
             mg_gqa_vgrp_d128_b mg_gqa_vgrp_d256_b mg_gqa_vgrp_d512_b
             mg_eagle_draft_gqa_attn_b1 mg_eagle_select_tok_b1 mg_distill_adamw_step mg_lmhead_shortlist))))
 
@@ -307,4 +313,27 @@
         (check (= (u32vector-length ft) 8) => #t)
         (check (= (u32vector-ref ft 0) 42) => #t)
         (check (= (u32vector-ref ft 1) 900) => #t)
-        (check (= (u32vector-ref ft 2) 7) => #t)))))
+        (check (= (u32vector-ref ft 2) 7) => #t)))
+
+    (test-case "12. Composable POO Rollout Topology Algebra & Ancestor-Mask Compiler (Theorem 18)"
+      ;; Entropy policy dynamically selects the matching POO topology prototype
+      (check (.@ (.call EagleEntropyTopologyPolicy. .select-topology 0.5 8) topology-id) => 'deep-spine)
+      (check (.@ (.call EagleEntropyTopologyPolicy. .select-topology 1.5 8) topology-id) => 'balanced-branch)
+      (check (.@ (.call EagleEntropyTopologyPolicy. .select-topology 2.8 8) topology-id) => 'bushy-prose)
+      (check (.@ (.call EagleEntropyTopologyPolicy. .select-topology 4.8 8) topology-id) => 'narrow-probe)
+      ;; Hardware bounds: every compiled edge obeys dst < 16 and n-anc <= 4; 5-deep chain drops >4-anc step!
+      (let ((p-deep (.@ EagleDeepSpineTopology. compiled-plan))
+            (p-over (compile-eagle-rollout-plan '((0 . 0) (1 . 0) (2 . 0) (3 . 0) (4 . 0) (5 . 0)))))
+        (check (= (vector-length p-deep) 5) => #t)
+        ;; 6th linear edge exceeds 4-byte hardware anc_packed -> automatically filtered out!
+        (check (= (vector-length p-over) 5) => #t)
+        ;; Step 5 ancestor mask packs slots (2 3 4 5) -> 0x05040302 = 84148994
+        (check (= (vector-ref (vector-ref p-deep 4) 3) #x05040302) => #t)
+        (check (= (vector-ref (vector-ref p-deep 4) 4) 4) => #t))
+      ;; Native POO `.cc` composition override works seamlessly without engine edits!
+      (let* ((custom-topo (.cc EagleBushyProseTopology.
+                            topology-id: 'custom-wide
+                            edges: '((0 . 0) (0 . 1) (0 . 2) (1 . 0))))
+             (custom-pol  (.cc EagleEntropyTopologyPolicy. bushy-topology: custom-topo)))
+        (check (.@ (.call custom-pol .select-topology 3.0 8) topology-id) => 'custom-wide)
+        (check (= (vector-length (.call custom-pol .select-plan 3.0 8)) 4) => #t)))))

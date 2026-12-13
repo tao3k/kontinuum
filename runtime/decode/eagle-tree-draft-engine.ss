@@ -10,7 +10,7 @@
 
 (import :std/interface
         (only-in :std/misc/ports read-file-u8vector)
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
@@ -65,7 +65,7 @@
   transparent: #t final: #t)
 
 (defstruct eagle-tree-draft-engine
-  (prog (taps : eagle-hidden-taps) (governor : entropy-tree-governor)
+  (prog (taps : eagle-hidden-taps) (governor : entropy-tree-governor) (topology-policy : :t)
    (has-weights? : :boolean) (weight-bytes : :fixnum) (workspace-bytes : :fixnum)
    ;; Cold-arena GPU buffers (`storage-kind = 0`)
    (frspec-ids-bid : :fixnum) (frspec-k : :fixnum) (frspec-freq-tbl : :t)
@@ -100,13 +100,15 @@
 (def +eagle-frspec-default-k+ 8192)
 
 (def (eagle-engine-create prog
-                          governor:     (gov #f)
-                          ctx-toks:     (ctx-toks '())
-                          freq-table:   (freq-table #f)
-                          max-frspec-k: (max-k : :fixnum := +eagle-frspec-default-k+)
-                          weight-bytes: (weight-bytes : :fixnum := 0))
+                          governor:        (gov #f)
+                          topology-policy: (topo-pol #f)
+                          ctx-toks:        (ctx-toks '())
+                          freq-table:      (freq-table #f)
+                          max-frspec-k:    (max-k : :fixnum := +eagle-frspec-default-k+)
+                          weight-bytes:    (weight-bytes : :fixnum := 0))
   (let* ((taps (discover-eagle-hidden-taps prog))
-         (g    (or gov (create-entropy-tree-governor))))
+         (g    (or gov (create-entropy-tree-governor)))
+         (tpol (or topo-pol EagleEntropyTopologyPolicy.)))
     (if (not (eagle-hidden-taps-supported? taps))
       #f
       (let* ((H     (eagle-hidden-taps-hidden-dim taps))
@@ -131,7 +133,8 @@
           (let-values (((ids-u32 k-fr) (eagle-build-frspec-ids-u32 V ctx-toks max-k freq-table)))
             (let* ((mk     (lambda (nb) (gpu-prog-alloc-raw-buf! prog nb 0)))
                    (b-ids  (mk (fx* (fxmax 1 max-k) 4))) (b-log  (mk (fx* (fxmax 1 max-k) 4)))
-                   (b-tok  (mk 128))                     (b-meta (mk 192))
+                   (b-tok  (mk (fx* +eagle-max-rollout-steps+ 16)))
+                   (b-meta (mk (fx* +eagle-max-rollout-steps+ 24)))
                    (b-cur  (mk 16))
                    (b-3h   (mk (fx* (fx* H 3) 4)))       (b-mh   (mk (fx* H 4)))
                    (b-g4   (mk (fx* (fx* H 4) 4)))
@@ -144,7 +147,7 @@
                     (f32vector-set! gv (fx+ (fx* 2 H) i) 0.60) (f32vector-set! gv (fx+ (fx* 3 H) i) 0.0))
                   (gpu-prog-write-f32! prog b-g4 0 gv (fx* H 4))))
               (make-eagle-tree-draft-engine
-                prog taps g (fx> weight-bytes 0) weight-bytes ws-bytes
+                prog taps g tpol (fx> weight-bytes 0) weight-bytes ws-bytes
                 b-ids k-fr freq-table b-log b-tok b-meta b-cur b-3h b-mh b-g4
                 b-tlo b-tmid b-thi #f #f 0 0
                 0 0 #x358637BD 0 0 0 #x49742400 0
@@ -154,9 +157,10 @@
                 (%pso0 prog "mg_embed_gather") (%pso1 prog "mg_embed_gather_b")
                 (%pso0 prog "mg_gemv_q4_0") (%pso0 prog "mg_gemv_q8_0")
                 (%pso0 prog "mg_glu_q4_0")  (%pso0 prog "mg_glu_q8_0")
-                (make-u32vector 32 0) (make-f32vector 48 0.0)
+                (make-u32vector (fx* +eagle-max-rollout-steps+ 4) 0)
+                (make-f32vector (fx* +eagle-max-rollout-steps+ 6) 0.0)
                 (make-u8vector (fx* 2 +dev-disp-bytes+) 0)
-                (make-u8vector (fx* 104 +dev-disp-bytes+) 0)
+                (make-u8vector (fx* (fx+ (fx* +eagle-max-rollout-steps+ 13) 8) +dev-disp-bytes+) 0)
                 0 0 0 0 0.35 0.0 2.5 0.0))))))))
 
 ;; Install zero-CB in-compute-encoder 3-depth residual tap capture onto `tenc`.
@@ -582,17 +586,6 @@
           (begin (set! e.throttled-steps (fx+ e.throttled-steps 1)) (values 1 1.0 h-bits))
           (begin (set! e.tree-proposals (fx+ e.tree-proposals 1)) (values chosen exp-l h-bits)))))))
 
-;; Static 1-CB multi-branch rollout topology entries:
-;;   #(pick-idx parent-slot dst-slot anc-packed n-anc parent-step parent-rank depth)
-(def +eagle-rollout-plan-7+
-  (vector
-    #(0  1 2 #xFFFFFFFF 0 0 0 2)  ;; step 1: spine d=2 (off step 0 rank 0)
-    #(4  2 3 #xFFFFFF02 1 1 0 3)  ;; step 2: spine d=3 (off step 1 rank 0)
-    #(8  3 4 #xFFFF0302 2 2 0 4)  ;; step 3: spine d=4 (off step 2 rank 0)
-    #(12 4 5 #xFF040302 3 3 0 5)  ;; step 4: spine d=5 (off step 3 rank 0)
-    #(1  1 6 #xFFFFFFFF 0 0 1 2)  ;; step 5: fork  d=2 (off step 0 rank 1)
-    #(5  2 7 #xFFFFFF02 1 1 1 3))) ;; step 6: fork  d=3 (off step 1 rank 1)
-
 (def (eagle-engine-propose-tree! (eng : eagle-tree-draft-engine)
                                  (anchor-tok : :fixnum)
                                  (out-toks : :s32vector)
@@ -615,17 +608,15 @@
                              (lp (cdr xs) (if (fl> pr 0.05) (cons (list -1 tk pr 1) acc) acc)))))))
            (%finalize-eagle-tree! e anchor-tok h-bits pool out-toks out-pars cap e.ewma-draft-ms)))
         (else
-         ;; Single-CB Multi-Step GPU Tree Rollout: 1 submit + 1 wait for entire tree!
+         ;; Single-CB Multi-Step GPU Tree Rollout via composable POO `topology-policy`!
          (let* ((d-inv-t 1.0)
-                (n-steps (cond ((fl> e.last-h-bits 5.5) 2)
-                               ((and (fx>= cap 12) (fl< e.last-h-bits 1.0)) 7)
-                               ((fx>= cap 6) 5)
-                               (else 3)))
+                (plan    (.call e.topology-policy .select-plan e.last-h-bits cap))
+                (n-steps (fxmin +eagle-max-rollout-steps+ (fx+ 1 (vector-length plan))))
                 (has-d0? (fx< e.draft-kv-len +eagle-draft-kv-max-seq+))
                 (ms0 (%now-ms))
                 (ci  (%pack-keg3-step! e e.tape-rollout 0 anchor-tok #f 0 1 #t #f d-inv-t #xFFFFFFFF 0 0)))
            (do ((si 1 (fx+ si 1))) ((fx>= si n-steps))
-             (let ((sp (vector-ref +eagle-rollout-plan-7+ (fx- si 1))))
+             (let ((sp (vector-ref plan (fx- si 1))))
                (set! ci (%pack-keg3-step! e e.tape-rollout ci 0 (vector-ref sp 0)
                                           (vector-ref sp 1) (vector-ref sp 2) #f has-d0?
                                           d-inv-t (vector-ref sp 3) (vector-ref sp 4) si))))
@@ -657,9 +648,9 @@
                        (vector-set! cid-tbl k pool-n) (f32vector-set! cp-tbl k pr)
                        (set! pool (cons (list -1 tk pr 1) pool))
                        (set! pool-n (fx+ pool-n 1)))))
-                 ;; Indirect steps `1 .. n-steps-1`
+                 ;; Indirect steps `1 .. n-steps-1` from compiled POO rollout plan
                  (do ((si 1 (fx+ si 1))) ((fx>= si n-steps))
-                   (let* ((sp    (vector-ref +eagle-rollout-plan-7+ (fx- si 1)))
+                   (let* ((sp    (vector-ref plan (fx- si 1)))
                           (pidx  (fx+ (fx* (vector-ref sp 5) 4) (vector-ref sp 6)))
                           (pcid  (vector-ref cid-tbl pidx))
                           (pcp   (f32vector-ref cp-tbl pidx))

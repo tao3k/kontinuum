@@ -173,20 +173,38 @@ permanently purged legacy bandwidth-era fallback clutter, slower N-major =Q4GpuV
 kernels, and empirical zero-training weight-lobotomy shortcuts refuted on Apple M2 Pro
 silicon:
 
-- *Legacy Bandwidth-Era Wide-Batch, N-Major =Q4GpuVec=, & Dead Kernels Purged*:
-  - Deleted =kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss= (zero callers).
-  - Purged slower N-major =Q4GpuVecLinearOp.= / =Q4GpuVecGluOp.= (=mg_qmm_q4vec_m4/m8=,
-    =mg_glu_q4vec_m4/m8=), replacing them completely with K-major pre-transposed
-    =1,152 B= (=9 x 128 B=, =0%= bloat) non-transposed FP32 =0-ULP= MMA
-    (=Q4GpuTilePackOp.=, =Q4GpuTileLinearOp.=, =Q4GpuTileGluOp.=, =transpose = #f=,
-    5 clean portable kernels across Metal/CUDA/ROCm/Ascend/Vulkan).
+- *Legacy Bandwidth-Era Wide-Batch, N-Major =Q4GpuVec=, Dead =Q4_0= Lloyd Pruner, & Hardcoded Plan Purged (Theorem 18)*:
+  - Deleted =kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss= (zero callers) and
+    =kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles.ss= (=537L=,
+    empirically proven =100%= survivor overflow on =Q4_0= =OpenJEV-4B= LM-Head;
+    purged dead =q40?= branch from =runtime/decode/exact-lmhead-pruner.ss= so
+    =ExactBitplaneLmHeadPruner.= is strictly =Q6_K=-only).
+  - Purged slower N-major =Q4GpuVecLinearOp.= / =Q4GpuVecGluOp.= and reg-spilled
+    =Q4GpuReg* m8= kernels, establishing the **11-kernel Pareto-optimal =Q4_0_GPU=
+    catalog** across all 5 GPU backends (=Metal/CUDA/ROCm/Ascend/Vulkan=):
+    - =B=2..4=: zero-barrier FP32 register-tile =Q4GpuRegLinearOp.= / =Q4GpuRegGluOp.= /
+      =Q4GpuRegLmHeadOp.= (=m4=, zero =sA=/=sB=, zero loop barriers, cuts =B=3= from
+      =35.29 -> 29.09 ms= and =B=4= from =49.08 -> 32.61 ms=!).
+    - =B=5..16=: K-major pre-transposed =1,152 B= (=0%= bloat) non-transposed FP32
+      =0-ULP= MMA (=Q4GpuTileLinearOp.= / =Q4GpuTileGluOp.= / =Q4GpuTileLmHeadOp.=).
+    - Static O(1) fusion planner in =runtime/decode/gpu-native-weight-arena.ss=
+      eliminates =112= redundant dispatches/wave (=64 LINEAR+ADD= + =24 Q4+CONCAT=
+      strided direct writes + =24 F32+CONCAT= via =F32DualConcatLinearOp.=), cutting
+      =B=8= from =51.32 ms= (=camx=) / =39.26 ms= (unfused) down to =34.71 ms=
+      (=-16.6 ms= vs =camx=, =-4.55 ms= pure fusion gain, =100%= =0-ULP= across =B=1..16=).
+  - Purged hardcoded static rollout plan =+eagle-rollout-plan-7+= and obsolete
+    ='hybrid= mode, replacing them with a first-class composable POO rollout
+    topology algebra in =runtime/decode/eagle-keg3-codec.ss=
+    (=EagleRolloutTopologyBase.=, =EagleNarrowProbeTopology.=, =EagleBushyProseTopology.=,
+    =EagleBalancedBranchTopology.=, =EagleDeepSpineTopology.=, =EagleEntropyTopologyPolicy.=,
+    and algebraic ancestor-mask compiler =compile-eagle-rollout-plan=).
+  - Added production =eagle-distiller-seed-from-target-layer!= (Target Layer =L-1=
+    top-L2-energy SwiGLU FFN inheritance) and =11.5x=-faster contiguous streaming
+    =eagle-distiller-harvest-flat!= directly into =runtime/decode/eagle-self-distiller.ss=.
   - Stripped dead =mg_qmm_mv4_2d=, =mg_glu_mv4_2d=, =mg_qmm_mv8_nr1=,
     =mg_glu_mv8_nr1=, =mg_lmhead_mv4_2d=, =mg_dot1_mv8_*=, =mg_qmm_sb=,
     =mg_glu_sb=, =mg_lmhead_sb=, and =mg_router_sel_b1=, plus all 12 dead
     fallback branches in =runtime/decode/graph-dispatch-encoder.ss=.
-  - Fixed op-rewriter dyadic tape-cache isolation (=(ndy!)= when =rw-n > 0=),
-    eliminated the =B=3..4= =Q4_0= LM-Head =7.04 ms -> 3.42 ms= regression, and
-    fixed chunk-aligned prefill Draft KV grounding in =epistemic-chat-session.ss=.
   - Replaced legacy bandwidth-ceiling filenames =silicon-ceiling-quant-tiles.ss=
     and =silicon-ceiling-moe-gdn-tiles.ss= with =narrow-quant-decode-tiles.ss=
     and =moe-gdn-decode-tiles.ss=.
@@ -200,20 +218,22 @@ silicon:
     =kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss=: measured
     =0.0%= cold-prose acceptance (=8.4--10.2 tok/s=, =6x= slower than =B=1=)
     and =+1.1 GiB= duplicate =Q2_LM64= bloat.
-  - Refuted naive unprojected intermediate-layer early-exit (=L=24/32= only
-    =16.7%= agree; =L=30/32= probe =2.58 ms > 1.22 ms= tail saved; =Gemma-4=
-    =L=28/30= probe =6.18 ms > 1.57 ms= tail saved) and naive middle-layer
-    skipping (=2.1%--45.8%= agree).
+  - Refuted layer-wise Logit-Lens early-exit and bookend layer skipping on
+    =OpenJEV-4B= (=Qwen3.5= hybrid GDN+GQA): Layers =0..19= =0.0%= Top-1, Layer =23=
+    =15.6%=, Layer =27= =32.8%=, Layer =30= =64.1%=; Bookend =[0..15 + L31]= =0.0%=,
+    =[0..23 + L31]= =39.1%=. Only a trained 1-layer hidden-state EAGLE-3 head
+    satisfies Maxwell's Demon on unseen cold prose.
 - *Cold-Prose Necessity & Sample-Complexity Law*:
   - On unseen cold prose ($H \in [1.5, 3.5]$ bits, zero prompt n-gram overlap,
-    zero grammar constraints), weight-lobotomy shortcuts mathematically fail
-    Maxwell's Demon, and training a =42M=-parameter head on only =24K= tokens across
-    96 unrelated open-domain fields saturates at =33.4%= Top-1 (=50.6%= Top-3,
-    correctly throttled by =EntropyTreeGovernor.= to protect =B=1= parity).
-  - Breaking =100--200+ tok/s= requires combining Kontinuum's K-major =Q4_0_GPU=
-    verify runway (=B=8 = 33.78 ms=, =tau(8) = 2.12=, =236.8 tok/s= ceiling;
-    =B=16 = 54.47 ms=, =293.7 tok/s= ceiling) + 1-CB EAGLE-3 rollout (=0.24--0.46 ms/step=)
-    with either (a) a published multi-million-token community EAGLE-3 head for
+    zero grammar constraints), weight-lobotomy and layer-skipping shortcuts fail
+    Maxwell's Demon, and training a =38--42M=-parameter EAGLE-3 head on only =22--24K=
+    open-domain tokens (=1,700+ params/tok=) saturates at =33.4%= Top-1 even with
+    Target-Layer-31 FFN seeding (validation KL diverges at Epoch 6 due to
+    sample-complexity starvation; =EntropyTreeGovernor.= safely throttles to =B=1=).
+  - Breaking =100--200+ tok/s= on cold prose combines Kontinuum's Pareto =Q4_0_GPU=
+    fused verify runway (=B=3 = 29.09 ms=, =B=4 = 32.61 ms=, =B=8 = 34.71 ms=,
+    =230.5 tok/s= ceiling) + composable POO 1-CB EAGLE-3 rollout (=0.24--0.46 ms/step=)
+    with either (a) a multi-million-token community EAGLE-3 =.safetensors= head for
     open-domain cold prose, or (b) Kontinuum's pure-Scheme off-peak distiller on
     a bounded vertical enterprise domain.
 
@@ -221,9 +241,9 @@ silicon:
 
 | Workload & Configuration | Throughput / Latency | =tok/wave= | =BPAT= (Reduction) | Fidelity & RAM |
 |--------------------------+----------------------+------------+--------------------+----------------|
-| =OpenJEV-4B= K-Major =Q4_0_GPU= Verify Runway (=B=1/2/8/16=) | =15.91 / 19.97 / 33.78 / 54.47 ms= (=Q4-GLU = 99.1 GB/s=) | =B=8= ceiling =236.8 tok/s= | =tau(2)=1.25=, =tau(8)=2.12= | =100%= =0-ULP= (=0.0= diff =m8= vs =m16=) |
-| =OpenJEV-4B= 1-CB Multi-Step EAGLE-3 Rollout (=K_fr=4K/18K=) | =1.22 / 2.28 ms= (5 steps: =0.24 / 0.46 ms/step=) | 5--7 steps in 1 CB wait | =obs/t1 <= 0.14= | Bit-exact vs step-by-step; =32.8 MiB= (=Q4_0=) |
-| =OpenJEV-4B= 5-Turn Real Chat (=6.5K= ctx, K-Major =Q4_0_GPU= + Lazy R1) | Prefill =6,281.8 tok/s= / Decode =123.2 tok/s= (=T1=56.6=, =T2=197.3=, =T3=630.9=, =T4=68.5=, =T5=55.1=) | =2.94= | =1.13 GB/tok= (=2.11x=) | =5/5= =0-ULP=, =nan=0= |
-| =Gemma-4-26B-A4B= 5-Turn Real Chat (=6.5K= ctx, Auto-Guard MoE + Pruner + Lazy R1) | Prefill =5,118.5 tok/s= / Decode =89.5 tok/s= (=T1=51.5=, =T2=107.7=, =T3=351.8=, =T4=72.1=) | =3.85= | =1.28 GB/tok= (=1.86x=) | =5/5= =0-ULP=, =nan=0= |
-| =OpenJEV-4B= Vertical Enterprise Distiller (Held-Out =ADR-0246=, 10 ep =op[481]= Full-BPTT) | =174.5--202.1 tok/s= (live X-ray: =86.7%= Top-1, =93.3%= Top-4, =H=0.018--1.20 bits=) | =8.53= (5-file avg =5.57 -> 6.74=) | =0.73 GB/tok= (=3.24x=); 5-file =0.80 GB/tok= (=2.96x=) | =5/5= =0-ULP=, =nan=0=, =32.8 MiB= runtime (=748.3 MiB= off-peak ws) |
-| =OpenJEV-4B= Held-Out Open-Domain Cold Prose (=P1..P5=, =24K=-tok local pilot) | =54.3 tok/s= base / =52.0 tok/s= (=Q4_0=) (Governor safely throttles =33.4%= Top-1 to =B=1=) | =1.00= | =2.45 GB/tok= (=0.97x=) | =5/5= =0-ULP=, =nan=0= (proves sample-complexity law) |
+| =OpenJEV-4B= Pareto =Q4_0_GPU= Fused Runway (=B=1/2/3/4/8/16=, 112 fusions) | =17.55 / 20.7 / 29.09 / 32.61 / 34.71 / 57.74 ms= (vs =camx= =49.08 / 51.32 ms= at =B=4/8=) | =B=8= ceiling =230.5 tok/s=, =B=16= =277.1 tok/s= | =tau(2)=1.18=, =tau(3)=1.66=, =tau(4)=1.86=, =tau(8)=1.98= | =100%= =0-ULP= (=1/1, 2/2, 3/3, 4/4, 8/8, 12/12, 16/16=) |
+| =OpenJEV-4B= Composable POO 1-CB EAGLE-3 Rollout (=K_fr=8K=) | =0.48--1.44 ms= (=2..6= steps via =EagleEntropyTopologyPolicy.=) | Dynamic =narrow/bushy/balanced/deep= in 1 CB wait | =obs/t1 <= 0.09= | Bit-exact vs step-by-step; =32.8 / 52.8 MiB= (=Q4/Q8=) |
+| =OpenJEV-4B= 5-Turn Real Chat (=6.5K= ctx, Pareto =Q4_0_GPU= + Lazy R1) | Prefill =6,318.9 tok/s= / Decode =110.9--123.2 tok/s= (=T1=50.9--56.6=, =T2=157.4--197.3=, =T3=574.3--630.9=, =T4=69.3=) | =2.94= | =1.13--1.17 GB/tok= (=2.03--2.11x=) | =5/5= =0-ULP=, =nan=0= |
+| =Gemma-4-26B-A4B= 5-Turn Real Chat (=6.5K= ctx, =Q6_K= Pruner + Lazy R1, post-Lloyd purge) | Prefill =4,718.3--5,118.5 tok/s= / Decode =70.7--89.5 tok/s= (=T2=94.4--107.7=, =T3=300.6--351.8=, =T4=58.9--72.1=) | =3.85= | =1.28--1.29 GB/tok= (=1.85--1.86x=) | =5/5= =0-ULP=, =nan=0= |
+| =OpenJEV-4B= Vertical Enterprise Distiller (Held-Out =ADR-0242..0246=, POO Topology + =Q8_0=) | =ADR-0246=: =175.8--202.1 tok/s= (5-file avg =82.8 tok/s= vs =82.2= base; =ADR-0244=: =100.8 tok/s=) | =6.74= (vs =5.57= base, =+21%=) | =0.71 GB/tok= (=3.35x= vs =3.03x= base) | =5/5= =0-ULP=, =nan=0=, =52.8 MiB= (=Q8_0=), =32.8 MiB= (=Q4_0=) |
+| =OpenJEV-4B= Held-Out Open-Domain Cold Prose (=P1..P5=, =22K=-tok pilot + Logit-Lens) | =54.3 tok/s= base / =52.0 tok/s= (=Q4_0=); Logit-Lens =L<=19: 0%=, =L=23: 15.6%=, =L=30: 64.1%= | =1.00= | =2.45 GB/tok= | =5/5= =0-ULP=, =nan=0= (proves sample-complexity & Logit-Lens law) |

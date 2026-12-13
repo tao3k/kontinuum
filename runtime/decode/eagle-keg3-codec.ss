@@ -9,7 +9,8 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `c-ast`/`gpu-dsl` imports, ZERO `Any`, ZERO raw locks.
 
-(import "device-program.ss")
+(import (only-in :clan/poo/object .def .@ .call .cc)
+        "device-program.ss")
 
 (export
   +eagle-max-extra-ram-bytes+
@@ -20,6 +21,7 @@
   +eagle-state-pool-slots+
   +eagle-draft-kv-max-seq+
   +eagle-draft-kv-tree-slots+
+  +eagle-max-rollout-steps+
   +eagle-keg3-magic+
   +eagle-keg3-header-bytes+
   +eagle-flag-direct-2h-qkv+
@@ -39,7 +41,14 @@
   eagle-frspec-pso-name
   discover-eagle-hidden-taps
   discover-eagle-output-norm
-  eagle-build-frspec-ids-u32)
+  eagle-build-frspec-ids-u32
+  compile-eagle-rollout-plan
+  EagleRolloutTopologyBase.
+  EagleNarrowProbeTopology.
+  EagleBushyProseTopology.
+  EagleBalancedBranchTopology.
+  EagleDeepSpineTopology.
+  EagleEntropyTopologyPolicy.)
 
 (def +eagle-max-extra-ram-bytes+ 115343360) ;; 110 MiB hard unified-memory cap (`REQ-SEB-8`)
 (def +eagle-frspec-max-entries+      18432) ;; 16,384 frequent + 2,048 live context (`72 KiB`)
@@ -49,6 +58,7 @@
 (def +eagle-state-pool-slots+            16) ;; tree draft hidden-state pool slots
 (def +eagle-draft-kv-max-seq+          4096) ;; grounded prefix Draft KV capacity
 (def +eagle-draft-kv-tree-slots+         16) ;; scratch tree-branch Draft KV slots (`max_seq .. max_seq+15`)
+(def +eagle-max-rollout-steps+           12) ;; max steps in one 1-CB GPU rollout (1 root + up to 11 edges)
 (def +eagle-keg3-magic+          #x3347454B) ;; "KEG3" little-endian
 (def +eagle-keg3-header-bytes+           48) ;; canonical 1-Layer GQA Attention + SwiGLU + FR-Spec header
 (def +eagle-flag-direct-2h-qkv+           1) ;; bit 0: official EAGLE-3 direct-2H QKV (`norm_emb`/`norm_hid` folded)
@@ -317,3 +327,99 @@
         (push! tid)
         (lp (fx+ tid 1))))
     (values out n)))
+
+;; ---------------------------------------------------------------------------
+;; 4. Composable POO Rollout Topology Algebra (`ADR-0246`, Zero Hardcoded Plans)
+;;    Compiles declarative expansion edges `((parent-step . parent-rank) ...)`
+;;    into hardware-verified GPU step records `#(pick-idx par-slot dst-slot
+;;    anc-packed n-anc parent-step parent-rank depth)`.
+;; ---------------------------------------------------------------------------
+
+(def (%pack-anc-u32 (ancs : :list)) => :fixnum
+  (let lp ((xs ancs) (j 0) (mask #xFFFFFFFF))
+    (if (or (null? xs) (fx>= j 4))
+      mask
+      (let* ((sh   (fx* j 8))
+             (clr  (bitwise-and mask (bitwise-not (arithmetic-shift #xFF sh))))
+             (slot (bitwise-and (:- (car xs) :fixnum) #xFF)))
+        (lp (cdr xs) (fx+ j 1) (bitwise-ior clr (arithmetic-shift slot sh)))))))
+
+(def (compile-eagle-rollout-plan (edges : :list)) => :vector
+  (let* ((m     (fxmin (fx- +eagle-max-rollout-steps+ 1) (length edges)))
+         (slots (make-vector (fx+ m 1) 1))
+         (ancs  (make-vector (fx+ m 1) '()))
+         (deps  (make-vector (fx+ m 1) 1))
+         (out   '()))
+    (let lp ((xs edges) (si 1))
+      (when (and (pair? xs) (fx<= si m))
+        (let* ((e     (car xs))
+               (pstep (:- (car e) :fixnum))
+               (prank (:- (cdr e) :fixnum))
+               (dst   (fx+ si 1)))
+          (when (and (fx>= pstep 0) (fx< pstep si)
+                     (fx>= prank 0) (fx< prank 4)
+                     (fx< dst +eagle-draft-kv-tree-slots+)
+                     (fx< dst +eagle-state-pool-slots+))
+            (let* ((pslot  (vector-ref slots pstep))
+                   (my-anc (if (fx= pstep 0) '() (append (vector-ref ancs pstep) (list pslot))))
+                   (n-anc  (length my-anc))
+                   (dep    (fx+ (vector-ref deps pstep) 1)))
+              (when (fx<= n-anc 4)
+                (vector-set! slots si dst)
+                (vector-set! ancs  si my-anc)
+                (vector-set! deps  si dep)
+                (set! out (cons (vector (fx+ (fx* pstep 4) prank) pslot dst
+                                        (%pack-anc-u32 my-anc) n-anc pstep prank dep)
+                                out)))))
+          (lp (cdr xs) (fx+ si 1)))))
+    (list->vector (reverse out))))
+
+(.def (EagleRolloutTopologyBase. self)
+  topology-id:   'base
+  edges:         '()
+  compiled-plan: (compile-eagle-rollout-plan (.@ self edges))
+  step-count:    (fx+ 1 (vector-length (.@ self compiled-plan))))
+
+;; High-entropy Tier-2 compact probe: root + top-1 continuation (2 total steps, `< 0.5 ms`).
+(.def (EagleNarrowProbeTopology. self [EagleRolloutTopologyBase.])
+  topology-id: 'narrow-probe
+  edges:       '((0 . 0)))
+
+;; Medium-entropy cold-prose bushy tree: root top-2 forks + depth-3 spine (4 total steps, `< 1.0 ms`).
+(.def (EagleBushyProseTopology. self [EagleRolloutTopologyBase.])
+  topology-id: 'bushy-prose
+  edges:       '((0 . 0) (0 . 1) (1 . 0)))
+
+;; Medium-low entropy balanced spine + sibling fork (5 total steps, `< 1.2 ms`).
+(.def (EagleBalancedBranchTopology. self [EagleRolloutTopologyBase.])
+  topology-id: 'balanced-branch
+  edges:       '((0 . 0) (0 . 1) (1 . 0) (3 . 0)))
+
+;; Very-low entropy (`H < 1.1 bits`) deep spine up to hardware 4-ancestor bound (6 total steps).
+(.def (EagleDeepSpineTopology. self [EagleRolloutTopologyBase.])
+  topology-id: 'deep-spine
+  edges:       '((0 . 0) (1 . 0) (2 . 0) (3 . 0) (4 . 0)))
+
+;; Composable POO entropy-to-topology selector (override any slot via `.mix` / `.cc`).
+(.def (EagleEntropyTopologyPolicy. self)
+  high-entropy-bits:     4.2
+  medium-entropy-bits:   2.0
+  low-entropy-bits:      1.1
+  narrow-topology:       EagleNarrowProbeTopology.
+  bushy-topology:        EagleBushyProseTopology.
+  balanced-topology:     EagleBalancedBranchTopology.
+  deep-topology:         EagleDeepSpineTopology.
+  .select-topology:
+    (lambda ((h-bits : :flonum) (cap : :fixnum))
+      (cond
+        ((or (fx< cap 4) (fl> h-bits (.@ self high-entropy-bits)))
+         (.@ self narrow-topology))
+        ((fl< h-bits (.@ self low-entropy-bits))
+         (.@ self deep-topology))
+        ((fl> h-bits (.@ self medium-entropy-bits))
+         (.@ self bushy-topology))
+        (else
+         (.@ self balanced-topology))))
+  .select-plan:
+    (lambda ((h-bits : :flonum) (cap : :fixnum))
+      (.@ (.call self .select-topology h-bits cap) compiled-plan)))

@@ -304,10 +304,10 @@
     (%clamp-fl max-obs-f 0.01 0.50)
     0.85
     (if has-moe? 20.0 17.0)
-    (if has-moe? 1.28 1.25)
-    (if has-moe? 1.95 1.85)
-    (if has-moe? 2.45 2.25)
-    (if has-moe? 3.60 3.50)
+    (if has-moe? 1.28 1.20)
+    (if has-moe? 1.95 1.80)
+    (if has-moe? 2.45 2.02)
+    (if has-moe? 3.60 3.30)
     0 0 0.0 0.0 0.0 0.0 0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
@@ -355,8 +355,8 @@
           (when (eq? tier 'tier3-high-surprisal)
             (set! g.high-surprisal-b1 (fx+ g.high-surprisal-b1 1)))
           (make-entropy-width-decision 1 root-h-bits tier 1.0 1.0 1.0 1.0 #t))
-        ;; Evaluate candidate tree widths B in {2, 4, 8, 16} (plus exact `cap`).
-        (let* ((widths (let lp ((ws '(2 4 8 16)) (acc '()))
+        ;; Evaluate candidate tree widths B in {2, 3, 4, 8, 16} (plus exact `cap`).
+        (let* ((widths (let lp ((ws '(2 3 4 8 16)) (acc '()))
                          (cond
                            ((null? ws) (reverse (if (memv cap acc) acc (cons cap acc))))
                            ((fx<= (car ws) cap) (lp (cdr ws) (cons (car ws) acc)))

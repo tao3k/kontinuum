@@ -24,6 +24,7 @@
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
+        "graph-dispatch-encoder.ss"
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
         "eagle-tree-draft-engine.ss")
@@ -36,6 +37,8 @@
   (struct-out eagle-self-distiller)
   eagle-distiller-workspace-bytes
   eagle-distiller-create
+  eagle-distiller-seed-from-target-layer!
+  eagle-distiller-harvest-flat!
   eagle-distiller-destroy!
   eagle-distiller-set-shortlist!
   eagle-distiller-build-freq-table
@@ -489,7 +492,8 @@
       (%submit-wait! d.prog t ci)))
   (void))
 
-(def (%apply-adamw! (d : eagle-self-distiller) (lr : :flonum) (wd : :flonum) (clip : :flonum)) => :void
+(def (%apply-adamw! (d : eagle-self-distiller) (lr : :flonum) (wd : :flonum) (clip : :flonum)
+                    (freeze-ffn? : :boolean := #f)) => :void
   (set! d.step-count (fx+ d.step-count 1))
   (let* ((st (exact->inexact d.step-count)) (b1 0.9) (b2 0.999)
          (ib1 (fl/ 1.0 (fl- 1.0 (expt b1 st)))) (ib2 (fl/ 1.0 (fl- 1.0 (expt b2 st))))
@@ -508,23 +512,25 @@
     (push! d.p-fc       (* H (* 3 H))         d.b-opt-cfg)
     (push! d.p-qkv      (* d.qkv-dim (* 2 H)) d.b-opt-cfg)
     (push! d.p-o        (* H d.q-dim)         d.b-opt-cfg)
-    (push! d.p-norm-ffn H                     d.b-opt-cfg-nw)
-    (push! d.p-gate     (* I-d H)             d.b-opt-cfg)
-    (push! d.p-up       (* I-d H)             d.b-opt-cfg)
-    (push! d.p-down     (* H I-d)             d.b-opt-cfg)
-    (push! d.p-norm-out H                     d.b-opt-cfg-nw)
+    (unless freeze-ffn?
+      (push! d.p-norm-ffn H                   d.b-opt-cfg-nw)
+      (push! d.p-gate     (* I-d H)           d.b-opt-cfg)
+      (push! d.p-up       (* I-d H)           d.b-opt-cfg)
+      (push! d.p-down     (* H I-d)           d.b-opt-cfg)
+      (push! d.p-norm-out H                   d.b-opt-cfg-nw))
     (%submit-wait! d.prog t ci)) (void))
 
 ;; Run 1 TRUE Full-BPTT GPU training step (`ttt-steps in 1..4` unrolled depths!).
 (def (eagle-distiller-train-chunk! (dist : eagle-self-distiller) (ch : eagle-distill-chunk)
-                                   lr:        (lr : :flonum := 3e-4)
-                                   wd:        (wd : :flonum := 0.01)
-                                   clip:      (clip : :flonum := 1.0)
-                                   temp:      (temp : :flonum := 1.0)
-                                   w-kl:      (w-kl : :flonum := 1.0)
-                                   w-ce:      (w-ce : :flonum := 0.25)
-                                   w-feat:    (w-feat : :flonum := 0.5)
-                                   ttt-steps: (ttt-steps : :fixnum := 4)) => eagle-distill-step-metrics
+                                   lr:          (lr : :flonum := 3e-4)
+                                   wd:          (wd : :flonum := 0.01)
+                                   clip:        (clip : :flonum := 1.0)
+                                   temp:        (temp : :flonum := 1.0)
+                                   w-kl:        (w-kl : :flonum := 1.0)
+                                   w-ce:        (w-ce : :flonum := 0.25)
+                                   w-feat:      (w-feat : :flonum := 0.5)
+                                   ttt-steps:   (ttt-steps : :fixnum := 4)
+                                   freeze-ffn?: (freeze-ffn? : :boolean := #f)) => eagle-distill-step-metrics
   (using (d dist :- eagle-self-distiller)
     (let* ((t0 (%now-ms))
            (L0 (%prepare-chunk-gpu! d ch))
@@ -541,7 +547,7 @@
                   (let ((lb (fx- L0 (fx+ bk 2))))
                     (%backward-depth! d bk lb carry-l)
                     (blp (fx- bk 1) lb))))
-              (%apply-adamw! d lr wd clip)
+              (%apply-adamw! d lr wd clip freeze-ffn?)
               (let ((inv (fl/ 1.0 (exact->inexact (fxmax 1 tn)))))
                 (make-eagle-distill-step-metrics
                   (fl* tkl inv) (fl* tce inv) (fl* t1 inv) (fl* t3 inv)
@@ -671,25 +677,123 @@
             (and (eagle-keg3-parse-header out H)
                  (begin (when (string? out-path) (write-file-u8vector out-path out)) out))))))))
 
+;; Seed `p-norm-ffn`, `p-gate`, `p-up`, `p-down` from Target Layer `L-1`'s pretrained
+;; SwiGLU FFN (top-`I_d` highest-L2-energy `w_down` columns, `< 80 ms`, 0 permanent RAM).
+(def (eagle-distiller-seed-from-target-layer! (dist : eagle-self-distiller)
+                                              (scale-down : :flonum := 1.0)) => :boolean
+  (using (d dist :- eagle-self-distiller)
+    (let* ((prog d.prog) (H d.H) (I-d d.I-d) (nops (gpu-prog-op-count prog))
+           (v (make-u32vector 40 0)) (v0 (make-u32vector 40 0)) (v2 (make-u32vector 40 0)))
+      (let lp ((i (fx- nops 2)))
+        (cond
+          ((fx< i 1) #f)
+          (else
+           (gpu-prog-read-op prog i v)
+           (if (and (fx= (u32vector-ref v 0) +mg-op-glu-linear+)
+                    (fx= (u32vector-ref v 26) H) (fx>= (u32vector-ref v 25) I-d))
+             (let* ((I-tgt (u32vector-ref v 25)) (wg (u32vector-ref v 9))
+                    (wu (u32vector-ref v 10)) (g-dt (u32vector-ref v 17)))
+               (gpu-prog-read-op prog (fx- i 1) v0)
+               (gpu-prog-read-op prog (fx+ i 1) v2)
+               (if (not (and (fx= (u32vector-ref v2 0) +mg-op-linear+)
+                             (fx= (u32vector-ref v2 25) H) (fx= (u32vector-ref v2 26) I-tgt)))
+                 (lp (fx- i 1))
+                 (let* ((wd-id (u32vector-ref v2 9)) (wd-dt (u32vector-ref v2 17))
+                        (wn-id (and (fx= (u32vector-ref v0 0) 1) (u32vector-ref v0 9)))
+                        (wn-dt (and wn-id (u32vector-ref v0 17)))
+                        (blk 256) (b-ids (gpu-prog-alloc-raw-buf! prog (* (fxmax blk I-d) 4) 0))
+                        (b-tmp (gpu-prog-alloc-raw-buf! prog (* blk I-tgt 4) 0))
+                        (row-f (make-f32vector (* blk I-tgt) 0.0))
+                        (e2 (make-f64vector I-tgt 0.0)) (idv (make-u32vector blk 0))
+                        (gather-wd! (lambda (r0 rm)
+                                      (do ((r 0 (fx+ r 1))) ((fx>= r rm)) (u32vector-set! idv r (fx+ r0 r)))
+                                      (gpu-prog-write-u32! prog b-ids 0 idv rm)
+                                      (%pack-tg! d.tape 0 d.pso-gather (%cdiv I-tgt 256) rm 256
+                                        `((0 ,(%h-w wd-id)) (1 ,(%h-dev b-ids)) (2 ,(%h-dev b-tmp)))
+                                        `((3 ,(%u32-le rm)) (4 ,(%u32-le I-tgt)) (5 ,(%u32-le wd-dt))))
+                                      (%submit-wait! prog d.tape 1)
+                                      (gpu-prog-read-f32! prog b-tmp 0 row-f (* rm I-tgt)))))
+                   (when (and wn-id (fx>= wn-id 0) (fx< wn-id #x80000000))
+                     (gpu-prog-write-u32! prog b-ids 0 (u32vector 0) 1)
+                     (%pack-tg! d.tape 0 d.pso-gather (%cdiv H 256) 1 256
+                       `((0 ,(%h-w wn-id)) (1 ,(%h-dev b-ids)) (2 ,(%h-dev (vector-ref d.p-norm-ffn 0))))
+                       `((3 ,(%u32-le 1)) (4 ,(%u32-le H)) (5 ,(%u32-le wn-dt))))
+                     (%submit-wait! prog d.tape 1))
+                   (do ((r0 0 (fx+ r0 blk))) ((fx>= r0 H))
+                     (let ((rm (fxmin blk (fx- H r0))))
+                       (gather-wd! r0 rm)
+                       (do ((r 0 (fx+ r 1))) ((fx>= r rm))
+                         (let ((base (* r I-tgt)))
+                           (do ((j 0 (fx+ j 1))) ((fx>= j I-tgt))
+                             (let ((val (f32vector-ref row-f (+ base j))))
+                               (f64vector-set! e2 j (fl+ (f64vector-ref e2 j) (fl* val val)))))))))
+                   (let* ((pairs (let lp2 ((j 0) (acc '()))
+                                   (if (fx>= j I-tgt) acc (lp2 (fx+ j 1) (cons (cons j (f64vector-ref e2 j)) acc)))))
+                          (top (list-sort (lambda (a b) (fl> (cdr a) (cdr b))) pairs))
+                          (sel (make-u32vector I-d 0)) (wd-sub (make-f32vector (* H I-d) 0.0)))
+                     (let lp3 ((xs top) (k 0))
+                       (when (and (pair? xs) (fx< k I-d)) (u32vector-set! sel k (caar xs)) (lp3 (cdr xs) (fx+ k 1))))
+                     (do ((r0 0 (fx+ r0 blk))) ((fx>= r0 H))
+                       (let ((rm (fxmin blk (fx- H r0))))
+                         (gather-wd! r0 rm)
+                         (do ((r 0 (fx+ r 1))) ((fx>= r rm))
+                           (let ((sb (* r I-tgt)) (db (* (+ r0 r) I-d)))
+                             (do ((k 0 (fx+ k 1))) ((fx>= k I-d))
+                               (f32vector-set! wd-sub (+ db k)
+                                 (fl* scale-down (f32vector-ref row-f (+ sb (u32vector-ref sel k))))))))))
+                     (gpu-prog-write-f32! prog (vector-ref d.p-down 0) 0 wd-sub (* H I-d))
+                     (gpu-prog-write-u32! prog b-ids 0 sel I-d)
+                     (%pack-tg! d.tape 0 d.pso-gather (%cdiv H 256) I-d 256
+                       `((0 ,(%h-w wg)) (1 ,(%h-dev b-ids)) (2 ,(%h-dev (vector-ref d.p-gate 0))))
+                       `((3 ,(%u32-le I-d)) (4 ,(%u32-le H)) (5 ,(%u32-le g-dt))))
+                     (%pack-tg! d.tape 1 d.pso-gather (%cdiv H 256) I-d 256
+                       `((0 ,(%h-w wu)) (1 ,(%h-dev b-ids)) (2 ,(%h-dev (vector-ref d.p-up 0))))
+                       `((3 ,(%u32-le I-d)) (4 ,(%u32-le H)) (5 ,(%u32-le g-dt))))
+                     (%submit-wait! prog d.tape 2)
+                     (gpu-prog-free-buf! prog b-tmp) (gpu-prog-free-buf! prog b-ids) #t))))
+             (lp (fx- i 1)))))))))
+
+;; Exact flat `0..nops` hidden-tap harvester (always executes final `output_norm` `op[nops-2]`).
+(def (eagle-distiller-harvest-flat! prog tenc (eng : eagle-tree-draft-engine)
+                                    tok-ids-list reset-fn! prefill-fn!
+                                    (max-chunks : :fixnum := 4) (T : :fixnum := 64)
+                                    (stride : :fixnum := 64)) => :list
+  (let* ((nops (gpu-prog-op-count prog))
+         (H    (eagle-hidden-taps-hidden-dim (eagle-tree-draft-engine-taps eng)))
+         (vec  (if (vector? tok-ids-list) tok-ids-list (list->vector tok-ids-list)))
+         (n    (vector-length vec)) (cout (make-s32vector T -1)) (st4 (make-u32vector 4 0))
+         (stream? (fx= stride T)) (out '()))
+    (gpu-prog-ensure-batch-capacity! prog T)
+    (when stream? (reset-fn!))
+    (let lp ((off 0) (cnt 0))
+      (if (or (fx>= cnt max-chunks) (fx> (fx+ off T) n)) (reverse out)
+        (begin
+          (unless stream?
+            (reset-fn!)
+            (when (fx> off 0)
+              (let ((pre (make-s32vector off 0)))
+                (do ((j 0 (fx+ j 1))) ((fx>= j off)) (s32vector-set! pre j (vector-ref vec j)))
+                (prefill-fn! pre off))))
+          (let ((s32 (make-s32vector T 0)) (u32 (make-u32vector T 0)))
+            (do ((j 0 (fx+ j 1))) ((fx>= j T))
+              (let ((id (vector-ref vec (fx+ off j)))) (s32vector-set! s32 j id) (u32vector-set! u32 j id)))
+            (gpu-prog-begin-wave! prog s32 T 0 #f)
+            (let ((tk (graph-tape-submit-range! tenc 0 nops T off 0 0))) (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog))
+            (gpu-prog-end-wave! prog T 0 1 cout st4)
+            (let-values (((h-lo h-mid h-hi lm-in) (eagle-engine-read-tap-rows! eng T)))
+              (set! out (cons (make-eagle-distill-chunk T H u32 h-lo h-mid h-hi lm-in) out))))
+          (let ((nxt (fx+ off stride))) (lp (if (and (not stream?) (fx> (fx+ nxt T) n) (fx< (fx+ off T) n)) (fx- n T) nxt) (fx+ cnt 1))))))))
 (def (eagle-distiller-stats (dist : eagle-self-distiller)) => :list
   (using (d dist :- eagle-self-distiller)
-    `((H . ,d.H) (I-d . ,d.I-d) (n-q . ,d.n-q) (n-kv . ,d.n-kv) (hd . ,d.hd)
-      (max-t . ,d.max-t) (k-sub . ,d.k-sub) (steps . ,d.step-count)
-      (workspace-mb . ,(fl/ (exact->inexact d.workspace-bytes) 1048576.0))
-      (destroyed? . ,d.destroyed?))))
-
+    `((H . ,d.H) (I-d . ,d.I-d) (n-q . ,d.n-q) (n-kv . ,d.n-kv) (hd . ,d.hd) (max-t . ,d.max-t) (k-sub . ,d.k-sub)
+      (steps . ,d.step-count) (workspace-mb . ,(fl/ (exact->inexact d.workspace-bytes) 1048576.0)) (destroyed? . ,d.destroyed?))))
 (.def (EagleSelfDistiller. self [AlgorithmEngineBase.])
-  feature-name:        'eagle-pure-scheme-gpu-self-distiller
+  feature-name: 'eagle-pure-scheme-gpu-self-distiller
   implementation-name: 'direct-2h-gpu-graph-full-bptt-ttt-kl-adamw-keg3-distiller
-  zero-ulp-exact?:     #t
-  max-workspace-bytes: +eagle-distill-max-workspace-bytes+
-  workspace-bytes:     eagle-distiller-workspace-bytes
-  create:              eagle-distiller-create
-  destroy!:            eagle-distiller-destroy!
-  set-shortlist!:      eagle-distiller-set-shortlist!
-  build-freq-table:    eagle-distiller-build-freq-table
-  train-chunk!:        eagle-distiller-train-chunk!
-  eval-chunk!:         eagle-distiller-eval-chunk!
-  eval-depths!:        eagle-distiller-eval-depths!
-  export-keg3!:        eagle-distiller-export-keg3!
-  stats:               eagle-distiller-stats)
+  zero-ulp-exact?: #t max-workspace-bytes: +eagle-distill-max-workspace-bytes+
+  workspace-bytes: eagle-distiller-workspace-bytes create: eagle-distiller-create
+  seed-from-target!: eagle-distiller-seed-from-target-layer! harvest-flat!: eagle-distiller-harvest-flat!
+  destroy!: eagle-distiller-destroy! set-shortlist!: eagle-distiller-set-shortlist!
+  build-freq-table: eagle-distiller-build-freq-table train-chunk!: eagle-distiller-train-chunk!
+  eval-chunk!: eagle-distiller-eval-chunk! eval-depths!: eagle-distiller-eval-depths!
+  export-keg3!: eagle-distiller-export-keg3! stats: eagle-distiller-stats)

@@ -14,8 +14,6 @@
         :tao3k/kontinuum/kernel/tile-lang
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles
-                 emit-exact-q40-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
                  emit-moe-router-mass-tiles-ast)
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
@@ -71,12 +69,10 @@
       (for-each
         (lambda (L)
           (let ((rm  (emit-moe-router-mass-tiles-ast L))
-                (q6  (emit-exact-lmhead-pruning-tiles-ast L))
-                (q4  (emit-exact-q40-lmhead-pruning-tiles-ast L)))
+                (q6  (emit-exact-lmhead-pruning-tiles-ast L)))
             (check (length rm) => 1)
             (check (cadar rm) => 'mg_router_sel_mass_b)
-            (check (length q6) => 16)
-            (check (length q4) => 13)))
+            (check (length q6) => 16)))
         (all-tile-lowerings)))
 
     (test-case "3. PBT Soundness & Completeness of Exact Top-2 Certified Margin Lower Bound"

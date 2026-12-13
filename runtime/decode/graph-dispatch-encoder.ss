@@ -593,8 +593,9 @@
                                (%emit-gxb-tg! enc col (%pso enc 1 "mg_argmax_reduce_b") B 256 red-bufs `((4 ,nb))))))
                 (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
                 (lm-sp   (and spec? (<= B (dispatch-policy-snapshot-lm-spec-max-batch ps))
-                              (not (and (= tt 2) (>= B 3)))
-                              (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-lmhead-q6k-plan tt B sxh? V H)))
+                              (not (and (> B mv4-max) (eq? wb-mode 'amx)))
+                              (let ((p (spec-lmhead-q6k-plan tt B sxh? V H)))
+                                (and p (not (and (= tt 2) (>= B 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
              (sl-pid (let ((nb (%ceil-div sl-len 16)))
@@ -682,9 +683,20 @@
       (let lp ((i op-start))
         (when (fx< i op-end)
           (let* ((op   (%get-op enc i))
-                 (rw-n (if rw-fn (rw-fn i op B emit-t) 0)))
+                 (k0   (u32vector-ref op 0))
+                 (lm-ok? (or (not (fx= k0 20))
+                             (and run-lm?
+                                  (not (and (dispatch-policy-snapshot-enable-shortlist? ps)
+                                            (fx>= (graph-tape-encoder-shortlist-buf-id enc) 0)
+                                            (fx> (graph-tape-encoder-shortlist-len enc) 0))))))
+                 (rw-n (if (and rw-fn lm-ok?) (rw-fn i op B emit-t (fx- op-end i)) 0)))
             (if (fx> rw-n 0)
-              (begin (ndy!) (when post-fn (post-fn i op B emit-t ndy!)) (lp (fx+ i rw-n)))
+              (begin
+                (ndy!)
+                (when post-fn
+                  (do ((j i (fx+ j 1))) ((fx>= j (fx+ i rw-n)))
+                    (post-fn j (%get-op enc j) B emit-t ndy!)))
+                (lp (fx+ i rw-n)))
               (let* ((k (u32vector-ref op 0))
                      (eff-pos (cond
                                 ((and comp? lkv alidx (fx= k 6) (fx< qkv-i (vector-length alidx)))
