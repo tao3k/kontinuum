@@ -1,8 +1,8 @@
 /-
   ByzantineProofCarryingEpistemicMeshSafety.lean
   -----------------------------------------------------------------------------
-  Ceiling Break XI: Shattering Single-Host Memory Isolation & Classical f < n/3
-  BFT Limits via a Zero-Authority Super-Byzantine Proof-Carrying CRDT Mesh.
+  Zero-Authority Super-Byzantine Proof-Carrying CRDT Epistemic Mesh:
+  Transcending Single-Host Memory Isolation & Classical f < n/3 BFT Limits.
 
   Radical Formal Verification Suite (`lean -DwarningAsError=true`,
   zero `sorry`, zero custom axioms, zero external imports):

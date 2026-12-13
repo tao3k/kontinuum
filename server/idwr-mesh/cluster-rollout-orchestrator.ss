@@ -42,6 +42,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -320,7 +321,7 @@
                      (reg-res   (if need-reg? (cluster-router-register-node! r c-url) '((ok . #t)))))
                 (if (not (router-aref reg-res 'ok #f))
                   `((ok . #f) (status . 400) (error . ,(router-aref reg-res 'error "candidate_auto_register_failed")))
-                  (let* ((probes (probe-fn r (unbox (.@ r policy-box)) "qwen4-35b-a3b" "" "" (.@ r admin-token)))
+                  (let* ((probes (probe-fn r (unbox (.@ r policy-box)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
                          (_      (update-snap-fn r probes))
                          (b-pr   (%ro-find-probe probes b-url b-nid))
                          (c-pr   (%ro-find-probe probes c-url c-nid)))
@@ -405,7 +406,7 @@
             (let* ((b-url (router-aref snap 'b-url "")) (b-nid (router-aref snap 'b-nid ""))
                    (c-url (router-aref snap 'c-url "")) (c-nid (router-aref snap 'c-nid ""))
                    (steps (router-aref snap 'steps '(50 100))) (step-idx (router-aref snap 'step-idx 0))
-                   (probes (probe-fn r (unbox (.@ r policy-box)) "qwen4-35b-a3b" "" "" (.@ r admin-token)))
+                   (probes (probe-fn r (unbox (.@ r policy-box)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
                    (_      (update-snap-fn r probes))
                    (b-pr   (%ro-find-probe probes b-url b-nid))
                    (c-pr   (%ro-find-probe probes c-url c-nid))

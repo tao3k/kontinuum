@@ -16,7 +16,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
-        (only-in :clan/poo/object .call)
+        (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :std/os/device
@@ -475,7 +475,7 @@
     (install-active-serve-boot-runtime! boot-rt (hash-get boot-plan "preset"))
     (let* ((bp              (lambda (k d) (serve-boot-plan-param boot-plan k d)))
            (port-num        (bp "port" 8080))
-           (model-dir       (bp "model_dir" ".cache/models/Qwen4-35B-A3B"))
+           (model-dir       (bp "model_dir" (.@ ServeBootConfigBase. model-dir)))
            (backend-req     (bp "backend" "auto"))
            (linear-mode-req (bp "linear_mode" "audit"))
            (format-req      (bp "format" "auto"))

@@ -40,6 +40,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
@@ -316,7 +317,7 @@
          (hproto  (unbox (.@ r handoff-proto-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
-         (probes  (probe-fn r policy "qwen4-35b-a3b" "" "" adm-tok))
+         (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
          (src-pr  (%find-backend-by-target r probes target-url target-nid)))
     (update-snap-fn r probes)
     (if (not src-pr)
@@ -413,7 +414,7 @@
                                          (set-box! (.@ r state-migrations-box)
                                                    (+ (unbox (.@ r state-migrations-box)) ev-ok))
                                          nv)))))
-                      (update-snap-fn r (probe-fn r policy "qwen4-35b-a3b" "" "" adm-tok))
+                      (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
                       `((ok . #t) (status . 200) (node-state . "drained")
                         (source-node-id . ,src-nid) (source-url . ,src-url)
                         (evacuated-count . ,ev-ok) (target-nodes . ,(reverse targets))
@@ -423,7 +424,7 @@
   (let* ((policy  (unbox (.@ r policy-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
-         (probes  (probe-fn r policy "qwen4-35b-a3b" "" "" adm-tok))
+         (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
          (src-pr  (%find-backend-by-target r probes target-url target-nid)))
     (if (not src-pr)
       '((ok . #f) (status . 404) (error . "target_node_not_found"))
@@ -455,7 +456,7 @@
                               (set-box! (.@ r deregistrations-box)
                                         (+ (unbox (.@ r deregistrations-box)) 1))
                               nv))))))
-            (update-snap-fn r (probe-fn r policy "qwen4-35b-a3b" "" "" adm-tok))
+            (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
             `((ok . #t) (status . 200) (deregistered-url . ,src-url)
               (deregistered-node-id . ,src-nid) (pool-version . ,pver)
               (node-count . ,(length (cluster-router-backends r)))))))))))

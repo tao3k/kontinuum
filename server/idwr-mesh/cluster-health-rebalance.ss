@@ -41,6 +41,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -386,7 +387,7 @@
          (hproto  (unbox (.@ r handoff-proto-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
-         (probes  (probe-fn r policy "qwen4-35b-a3b" "" "" adm-tok))
+         (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
          (_       (update-snap-fn r probes))
          ;; Filter rebalance candidates strictly through Ascent `rebalance_eligible` (ADR-0181):
          ;; excludes draining, drained, sleeping, and quarantined backends.

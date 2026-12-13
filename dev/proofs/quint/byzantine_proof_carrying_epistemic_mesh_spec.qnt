@@ -1,20 +1,25 @@
 // byzantine_proof_carrying_epistemic_mesh_spec.qnt
 // -----------------------------------------------------------------------------
-// Ceiling Break XI: Super-Byzantine (`n - 1` Attacker-Resilient) Proof-Carrying
-// CRDT Epistemic Mesh with Anti-DoS Bounded E-Core Verification Budget.
+// Super-Byzantine (`n - 1` Attacker-Resilient) Proof-Carrying CRDT Epistemic
+// Mesh with Capability Confinement, Coupled Revocation Epoch Fencing,
+// Phantom-Bitset Non-Poisoning, and Anti-DoS Bounded Verification Budget.
 
 module byzantine_proof_carrying_epistemic_mesh_spec {
 
-  // Content hashes: 1..4 are genuinely sound morphisms; 90..99 are poisoned Byzantine rules.
+  // Content hashes: 1..4 are genuinely sound morphisms; 90..92 are poisoned Byzantine rules.
   pure val SOUND_HASHES = Set(1, 2, 3, 4)
   pure val POISON_HASHES = Set(90, 91, 92)
   pure val MAX_VERIFY_BUDGET_US = 500
   pure val MAX_FG_SLICE_US = 3500
   pure val VSYNC_FRAME_US = 8333
 
-  var nodeA: Set[int]
-  var nodeB: Set[int]
-  var nodeC: Set[int]
+  type AdmittedEntry = { h: int, cap: bool, rev: int }
+
+  pure def entryHashes(s: Set[AdmittedEntry]): Set[int] = s.map(e => e.h)
+
+  var nodeA: Set[AdmittedEntry]
+  var nodeB: Set[AdmittedEntry]
+  var nodeC: Set[AdmittedEntry]
   var minRevEpoch: int
   var byzantineAttacksDeflected: int
   var capEscalationsBlocked: int
@@ -47,14 +52,15 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
   ): bool = {
     val proofOk = SOUND_HASHES.contains(h)
     val admitted = proofOk and capConfined and revEpoch >= minRevEpoch
+    val rec: AdmittedEntry = { h: h, cap: capConfined, rev: revEpoch }
     val clampedVerifyUs = if (verifyBurstUs <= MAX_VERIFY_BUDGET_US) verifyBurstUs else MAX_VERIFY_BUDGET_US
     all {
       targetNode >= 0 and targetNode <= 2,
       fgUs >= 800 and fgUs <= MAX_FG_SLICE_US,
       verifyBurstUs >= 0,
-      nodeA' = if (admitted and targetNode == 0) nodeA.union(Set(h)) else nodeA,
-      nodeB' = if (admitted and targetNode == 1) nodeB.union(Set(h)) else nodeB,
-      nodeC' = if (admitted and targetNode == 2) nodeC.union(Set(h)) else nodeC,
+      nodeA' = if (admitted and targetNode == 0) nodeA.union(Set(rec)) else nodeA,
+      nodeB' = if (admitted and targetNode == 1) nodeB.union(Set(rec)) else nodeB,
+      nodeC' = if (admitted and targetNode == 2) nodeC.union(Set(rec)) else nodeC,
       minRevEpoch' = minRevEpoch,
       byzantineAttacksDeflected' = if (not(proofOk)) byzantineAttacksDeflected + 1 else byzantineAttacksDeflected,
       capEscalationsBlocked' = if (proofOk and not(capConfined)) capEscalationsBlocked + 1 else capEscalationsBlocked,
@@ -93,14 +99,14 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
     capConfined: bool,
     revEpoch: int
   ): bool = {
-    val verifiedCaps =
+    val verifiedCaps: Set[AdmittedEntry] =
       if (capConfined and revEpoch >= minRevEpoch)
-        wireCapsules.intersect(SOUND_HASHES)
+        wireCapsules.intersect(SOUND_HASHES).map(h => { h: h, cap: capConfined, rev: revEpoch })
       else
         Set()
     val dstBefore = if (targetNode == 0) nodeA else if (targetNode == 1) nodeB else nodeC
     val dstAfter = dstBefore.union(verifiedCaps)
-    val unbackedPhantom = claimedBits.exclude(dstAfter)
+    val unbackedPhantom = claimedBits.exclude(entryHashes(dstAfter))
     all {
       targetNode >= 0 and targetNode <= 2,
       nodeA' = if (targetNode == 0) dstAfter else nodeA,
@@ -116,18 +122,21 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
   }
 
   // Coupled revocation epoch bump: monotonically raises the epoch floor and
-  // clears local admitted capsules across the mesh.
-  action bumpRevocationEpoch: bool = all {
-    minRevEpoch < 3,
-    minRevEpoch' = minRevEpoch + 1,
-    nodeA' = Set(),
-    nodeB' = Set(),
-    nodeC' = Set(),
-    byzantineAttacksDeflected' = byzantineAttacksDeflected,
-    capEscalationsBlocked' = capEscalationsBlocked,
-    phantomBitsIgnored' = phantomBitsIgnored,
-    lastFrameVerifyUs' = lastFrameVerifyUs,
-    lastFrameFgUs' = lastFrameFgUs
+  // evicts all entries whose epoch falls below the new floor across the mesh.
+  action bumpRevocationEpoch: bool = {
+    val nextEpoch = minRevEpoch + 1
+    all {
+      minRevEpoch < 3,
+      minRevEpoch' = nextEpoch,
+      nodeA' = nodeA.filter(e => e.rev >= nextEpoch),
+      nodeB' = nodeB.filter(e => e.rev >= nextEpoch),
+      nodeC' = nodeC.filter(e => e.rev >= nextEpoch),
+      byzantineAttacksDeflected' = byzantineAttacksDeflected,
+      capEscalationsBlocked' = capEscalationsBlocked,
+      phantomBitsIgnored' = phantomBitsIgnored,
+      lastFrameVerifyUs' = lastFrameVerifyUs,
+      lastFrameFgUs' = lastFrameFgUs
+    }
   }
 
   action step = any {
@@ -155,9 +164,23 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
 
   // Super-Byzantine Safety: ZERO poisoned rules EVER enter ANY honest node!
   val invZeroByzantinePoisoning: bool = and {
-    nodeA.subseteq(SOUND_HASHES),
-    nodeB.subseteq(SOUND_HASHES),
-    nodeC.subseteq(SOUND_HASHES)
+    nodeA.forall(e => SOUND_HASHES.contains(e.h)),
+    nodeB.forall(e => SOUND_HASHES.contains(e.h)),
+    nodeC.forall(e => SOUND_HASHES.contains(e.h))
+  }
+
+  // Capability Confinement: ZERO unconfined morphisms EVER enter ANY honest node!
+  val invCapabilityConfinement: bool = and {
+    nodeA.forall(e => e.cap),
+    nodeB.forall(e => e.cap),
+    nodeC.forall(e => e.cap)
+  }
+
+  // Coupled Revocation Epoch Fence: ZERO stale-epoch entries survive ANY node!
+  val invRevocationEpochFence: bool = and {
+    nodeA.forall(e => e.rev >= minRevEpoch),
+    nodeB.forall(e => e.rev >= minRevEpoch),
+    nodeC.forall(e => e.rev >= minRevEpoch)
   }
 
   // Anti-DoS Bounded E-Core Verification Budget: 120Hz UI always keeps >= 4333 us headroom!
@@ -169,6 +192,8 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
 
   val invAllSafety: bool = and {
     invZeroByzantinePoisoning,
+    invCapabilityConfinement,
+    invRevocationEpochFence,
     invAntiDosVsyncHeadroom
   }
 
@@ -179,19 +204,19 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       .then(ingestPeerPacket(0, 90, true, 1, 50000, 3500))
       .then(ingestPeerPacket(1, 91, true, 1, 50000, 3500))
       .then(ingestPeerPacket(2, 92, true, 1, 50000, 3500))
-      .expect(nodeA == Set() and nodeB == Set() and nodeC == Set() and byzantineAttacksDeflected == 3 and invAllSafety)
+      .expect(entryHashes(nodeA) == Set() and entryHashes(nodeB) == Set() and entryHashes(nodeC) == Set() and byzantineAttacksDeflected == 3 and invAllSafety)
   }
 
   run capabilityEscalationBlockedEvenOnValidProofTest = {
     init
       .then(ingestPeerPacket(0, 1, false, 1, 100, 1500))
-      .expect(nodeA == Set() and capEscalationsBlocked == 1 and invAllSafety)
+      .expect(entryHashes(nodeA) == Set() and capEscalationsBlocked == 1 and invAllSafety)
   }
 
   run staleRevocationEpochRejectedTest = {
     init
       .then(ingestPeerPacket(0, 2, true, 0, 100, 1500))
-      .expect(nodeA == Set() and invAllSafety)
+      .expect(entryHashes(nodeA) == Set() and invAllSafety)
   }
 
   run crdtLeaderlessStrongConvergenceOrderIndependentTest = {
@@ -203,7 +228,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       .then(gossipMerge(1, 2))
       .then(gossipMerge(2, 0))
       .then(gossipMerge(2, 1))
-      .expect(nodeA == Set(1, 2, 3) and nodeB == Set(1, 2, 3) and nodeC == Set(1, 2, 3) and invAllSafety)
+      .expect(entryHashes(nodeA) == Set(1, 2, 3) and entryHashes(nodeB) == Set(1, 2, 3) and entryHashes(nodeC) == Set(1, 2, 3) and invAllSafety)
   }
 
   run crdtIdempotentDuplicateReplayTest = {
@@ -212,7 +237,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       .then(ingestPeerPacket(0, 4, true, 1, 80, 1200))
       .then(gossipMerge(0, 1))
       .then(gossipMerge(0, 1))
-      .expect(nodeA == Set(4) and nodeB == Set(4) and invAllSafety)
+      .expect(entryHashes(nodeA) == Set(4) and entryHashes(nodeB) == Set(4) and invAllSafety)
   }
 
   run antiDosSpamFloodPreserves120HzUiHeadroomTest = {
@@ -224,7 +249,7 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
   run wireSyncPhantomBitsetAttackZeroPoisoningTest = {
     init
       .then(wireSyncPeer(0, Set(90, 91, 92), Set(), true, 1))
-      .expect(nodeA == Set() and phantomBitsIgnored == 3 and invAllSafety)
+      .expect(entryHashes(nodeA) == Set() and phantomBitsIgnored == 3 and invAllSafety)
   }
 
   run wireSyncHonestCapsuleWithForgedPhantomBitsTest = {
@@ -232,6 +257,6 @@ module byzantine_proof_carrying_epistemic_mesh_spec {
       .then(wireSyncPeer(1, Set(1, 90, 91), Set(1, 90), true, 1))
       .then(bumpRevocationEpoch)
       .then(wireSyncPeer(1, Set(1, 2), Set(1), true, 1))
-      .expect(nodeB == Set() and minRevEpoch == 2 and phantomBitsIgnored == 4 and invAllSafety)
+      .expect(entryHashes(nodeB) == Set() and minRevEpoch == 2 and phantomBitsIgnored == 4 and invAllSafety)
   }
 }

@@ -8,6 +8,7 @@
 ;;;            (`48.01` & `01.04`).
 
 (import :std/test
+        :tao3k/kontinuum/server/wire/http-framing
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ascent-bridge
@@ -330,4 +331,189 @@
         (let ((src (%read-file-text "server/http-plane/byzantine-gossip-peer-client.ss")))
           (check (%str-contains? src "make-mutex") => #f)
           (check (%str-contains? src "mutex-lock!") => #f)
-          (check (%str-contains? src "mutex-unlock!") => #f))))))
+          (check (%str-contains? src "mutex-unlock!") => #f)))
+
+    (test-case "4. Concurrent multi-thread TCP gossip stress & explicit malformed-JSON error propagation"
+      (reset-byzantine-gossip-wire-serving!)
+      ;; Part A: 4 concurrent threads hammering 2 live loopback TCP listeners
+      ;; (honest cross-silicon push/sync + simultaneous phantom-bitset, CRC32C & Sybil attacks).
+      (let* ((spec  (%make-tcp-test-spec))
+             (srcA  (%make-tcp-test-source))
+             (srcB  (%make-tcp-alt-source))
+             (ftA   '(stress-ascend-lemma))
+             (ftB   '(stress-metal-lemma))
+             (poolA (create-thought-fwht-shared-capsule-pool 64 1 1))
+             (poolB (create-thought-fwht-shared-capsule-pool 64 1 1))
+             (nodeA (create-byzantine-capsule-mesh-node
+                      "stress-ascend-node" (list spec)
+                      silicon-profile: 'ascend-davinci-fp16
+                      host-cap-ceiling: #b0111
+                      min-rev-epoch: 1))
+             (nodeB (create-byzantine-capsule-mesh-node
+                      "stress-metal-node" (list spec)
+                      silicon-profile: 'apple-metal-fp16
+                      host-cap-ceiling: #b0111
+                      min-rev-epoch: 1))
+             (lstA  (start-byzantine-gossip-peer-listener! node-opt: nodeA pool-opt: poolA port: 0))
+             (lstB  (start-byzantine-gossip-peer-listener! node-opt: nodeB pool-opt: poolB port: 0))
+             (portA (byzantine-gossip-peer-listener-port lstA))
+             (portB (byzantine-gossip-peer-listener-port lstB)))
+        (unwind-protect
+          (begin
+            (byzantine-gossip-peer-remote-frame! "127.0.0.1" portA fg-slice-us: 1200)
+            (byzantine-gossip-peer-remote-frame! "127.0.0.1" portB fg-slice-us: 1200)
+            (let* ((capA (%export-tcp-capsule spec srcA "Stress-Ascend-1" 48 1))
+                   (capB (%export-tcp-capsule spec srcB "Stress-Metal-1" 48 1))
+                   (envA (pack-byzantine-capsule-gossip-envelope
+                           capA
+                           sender-id: "stress-ascend-node"
+                           req-cap: #b0011
+                           revocation-epoch: 1
+                           peer-votes: 1
+                           verify-cost-us: 20
+                           feature-tokens: ftA
+                           footprint-mask: #b0001
+                           claimed-logit-milli: 18400))
+                   (envB (pack-byzantine-capsule-gossip-envelope
+                           capB
+                           sender-id: "stress-metal-node"
+                           req-cap: #b0011
+                           revocation-epoch: 1
+                           peer-votes: 1
+                           verify-cost-us: 20
+                           feature-tokens: ftB
+                           footprint-mask: #b0010
+                           claimed-logit-milli: 18402))
+                   (sybil-env (pack-byzantine-capsule-gossip-envelope
+                                capA
+                                sender-id: "stress-sybil-flood"
+                                req-cap: #b0011
+                                revocation-epoch: 1
+                                peer-votes: 99999
+                                verify-cost-us: 20
+                                feature-tokens: '(stress-sybil)
+                                footprint-mask: #b0001
+                                claimed-logit-milli: 18400))
+                   (tampered-wht (let ((w (byzantine-gossip-envelope->wire-hash envA)))
+                                   (hash-put! w "frame_crc32c" (fx+ (hash-get w "frame_crc32c") 7))
+                                   w))
+                   (phantom-payload (tl-to-json
+                                      (hash ("wire_version" 1)
+                                            ("node_id" "stress-phantom-peer")
+                                            ("bitset_words" (list (hash ("word" 0) ("bits" 15))))
+                                            ("envelopes" '()))))
+                   (tamper-payload  (tl-to-json
+                                      (hash ("tenant_domain" 1)
+                                            ("envelope" tampered-wht))))
+                   (t-honestA
+                     (spawn
+                       (lambda ()
+                         (let lp ((i 0) (ok-cnt 0))
+                           (if (fx>= i 4)
+                             ok-cnt
+                             (let-values (((c h _)
+                                           (byzantine-gossip-peer-push-envelope!
+                                             "127.0.0.1" portA envA
+                                             local-logit-milli: 18400 local-lineage-epoch: 1)))
+                               (lp (fx+ i 1)
+                                   (if (and (fx= c 200) (hash-table? h) (hash-get h "admitted"))
+                                     (fx+ ok-cnt 1)
+                                     ok-cnt))))))))
+                   (t-honestB
+                     (spawn
+                       (lambda ()
+                         (let lp ((i 0) (ok-cnt 0))
+                           (if (fx>= i 4)
+                             ok-cnt
+                             (let-values (((c h _)
+                                           (byzantine-gossip-peer-push-envelope!
+                                             "127.0.0.1" portB envB
+                                             local-logit-milli: 18402 local-lineage-epoch: 1)))
+                               (lp (fx+ i 1)
+                                   (if (and (fx= c 200) (hash-table? h) (hash-get h "admitted"))
+                                     (fx+ ok-cnt 1)
+                                     ok-cnt))))))))
+                   (t-red-phantom-crc
+                     (spawn
+                       (lambda ()
+                         (let lp ((i 0) (blocked 0))
+                           (if (fx>= i 6)
+                             blocked
+                             (let-values (((c1 h1 _r1)
+                                           (byzantine-gossip-http-exchange
+                                             "127.0.0.1" portB "POST" "/v1/emmu/gossip/sync"
+                                             body: phantom-payload))
+                                          ((c2 h2 _r2)
+                                           (byzantine-gossip-http-exchange
+                                             "127.0.0.1" portB "POST" "/v1/emmu/gossip/admit"
+                                             body: tamper-payload)))
+                               (lp (fx+ i 1)
+                                   (if (and (fx= c1 200) (hash-table? h1)
+                                            (fx= (hash-get h1 "capsules_synced") 0)
+                                            (fx>= (hash-get h1 "unverified_bits_ignored") 1)
+                                            (fx= c2 400) (hash-table? h2)
+                                            (eq? (hash-get h2 "ok") #f))
+                                     (fx+ blocked 1)
+                                     blocked))))))))
+                   (t-red-sybil
+                     (spawn
+                       (lambda ()
+                         (let lp ((i 0) (rejected 0))
+                           (if (fx>= i 6)
+                             rejected
+                             (let-values (((c h _)
+                                           (byzantine-gossip-peer-push-envelope!
+                                             "127.0.0.1" portA sybil-env
+                                             local-logit-milli: 18520 local-lineage-epoch: 1)))
+                               (lp (fx+ i 1)
+                                   (if (and (fx= c 422) (hash-table? h)
+                                            (eq? (hash-get h "admitted") #f))
+                                     (fx+ rejected 1)
+                                     rejected))))))))
+                   (res-hA (thread-join! t-honestA))
+                   (res-hB (thread-join! t-honestB))
+                   (res-rp (thread-join! t-red-phantom-crc))
+                   (res-rs (thread-join! t-red-sybil)))
+              (check res-hA => 4)
+              (check res-hB => 4)
+              (check res-rp => 6)
+              (check res-rs => 6)
+
+              ;; Final bidirectional convergence over TCP after concurrent storm.
+              (let-values (((ok? rep)
+                            (byzantine-gossip-peer-bidirectional-sync!
+                              "127.0.0.1" portB
+                              node-opt: nodeA
+                              pool-opt: poolA
+                              local-logit-milli: 18401
+                              local-lineage-epoch: 1)))
+                (check ok? => #t)
+                (check (hash-get (hash-get rep "pull_report") "dst_admitted_count") => 2)
+                (check (hash-get (hash-get rep "push_report") "dst_admitted_count") => 2)
+                (check (hash-get (hash-get rep "push_report") "bitsets_converged") => #t))
+
+              ;; Both isolated L0 pools warmed with exact honest capsules & zero poisoning.
+              (let-values (((reqA plA) (%make-tcp-l0-probe spec srcA ftA 1))
+                           ((reqB plB) (%make-tcp-l0-probe spec srcB ftB 1)))
+                (check (probe-server-thought-graph-l0-warm? reqA plA pool-opt: poolB) => #t)
+                (check (probe-server-thought-graph-l0-warm? reqB plB pool-opt: poolA) => #t))))
+          (begin
+            (stop-byzantine-gossip-peer-listener! lstA)
+            (stop-byzantine-gossip-peer-listener! lstB)))
+        (check (hash-get (byzantine-gossip-peer-listener-stats lstA) "active_conns") => 0)
+        (check (hash-get (byzantine-gossip-peer-listener-stats lstB) "active_conns") => 0))
+
+      ;; Part B: Explicit malformed-JSON error propagation on HTTP 200 (zero silent swallow).
+      (let* ((bad-sh (start-byte-framed-loopback-server!
+                       (lambda (_m _p _b)
+                         (values "200 OK" "{malformed-json-body"))
+                       0))
+             (bad-port (vector-ref bad-sh 1)))
+        (unwind-protect
+          (let-values (((c parsed detail)
+                        (byzantine-gossip-http-exchange
+                          "127.0.0.1" bad-port "GET" "/v1/emmu/gossip/state")))
+            (check c => 200)
+            (check parsed => #f)
+            (check (%str-contains? detail "invalid-json-response:") => #t))
+          (stop-byte-framed-loopback-server! bad-sh)))))))

@@ -207,6 +207,13 @@
 
 ;; Execute a single fail-closed HTTP/1.1 request against `host:port`.
 ;; Returns `(values status-code-or-0 parsed-json-hash-or-#f raw-body-or-error-string)`.
+(def (%peer-format-exception e)
+  => :string
+  (let ((msg (and (error-exception? e) (error-exception-message e))))
+    (if (and (string? msg) (fx> (string-length msg) 0))
+      msg
+      (str-trim (call-with-output-string (lambda (p) (display-exception e p)))))))
+
 (def (byzantine-gossip-http-exchange
        (host : :string)
        (port : :fixnum)
@@ -217,13 +224,7 @@
        max-response-bytes: (max-resp : :fixnum := +byzantine-gossip-peer-max-response-bytes+))
   (with-catch
     (lambda (e)
-      (let ((msg (with-catch (lambda (_) #f) (lambda () (error-message e)))))
-        (values 0 #f
-                (string-append
-                  "transport-error:"
-                  (if (string? msg)
-                    msg
-                    (call-with-output-string (lambda (p) (display-exception e p))))))))
+      (values 0 #f (string-append "transport-error:" (%peer-format-exception e))))
     (lambda ()
       (let* ((body-u8 (string->bytes body))
              (req-str (string-append
@@ -275,14 +276,20 @@
                             ((and clen (fx< (u8vector-length raw-u8) clen))
                              (values 0 #f "truncated-response-body"))
                             (else
-                             (let* ((raw-str (bytes->string raw-u8))
-                                    (parsed  (if (fx= (string-length raw-str) 0)
-                                               #f
-                                               (with-catch (lambda (_) #f)
-                                                 (lambda () (tl-parse-json raw-str))))))
-                               (values code
-                                       (if (hash-table? parsed) parsed #f)
-                                       raw-str)))))))))))))
+                             (let ((raw-str (bytes->string raw-u8)))
+                               (if (fx= (string-length raw-str) 0)
+                                 (values code #f raw-str)
+                                 (with-catch
+                                   (lambda (je)
+                                     (values code #f
+                                             (string-append "invalid-json-response:"
+                                                            (%peer-format-exception je))))
+                                   (lambda ()
+                                     (let ((parsed (tl-parse-json raw-str)))
+                                       (if (hash-table? parsed)
+                                         (values code parsed raw-str)
+                                         (values code #f
+                                                 (string-append "non-object-json-response:" raw-str)))))))))))))))))))
           (with-catch void (lambda () (close-port conn))))))))
 
 ;; ============================================================================

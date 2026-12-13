@@ -42,6 +42,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -569,7 +570,7 @@
     (cond
      ((http-rl-match? rl "POST" "/v1/plas/wavefront/decode")
       (let* ((obj    (http-json-parse body))
-             (mstr   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+             (mstr   (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
              (prompt (http-json-extract-str obj "prompt" "Verify Scheme-foundation PLAS Actor-Native Metal 3 AMX and ARM64 NEON token parity."))
              (nact   (max 16 (min 128 (http-json-extract-int obj "n_actors" 64))))
              (wsz    (max 8  (min 32  (http-json-extract-int obj "wave_size" 8))))
@@ -587,7 +588,7 @@
 
      ((http-rl-match? rl "POST" "/v1/plas/wavefront/coalesce")
       (let* ((obj   (http-json-parse body))
-             (mstr  (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+             (mstr  (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
              (nact  (max 16 (min 128 (http-json-extract-int obj "n_actors" 64))))
              (wsz   (max 8  (min 32  (http-json-extract-int obj "wave_size" 16))))
              (slot  (if (http-str-find-sub (string-downcase mstr) "gemma" 0)
@@ -717,7 +718,7 @@
 
      ((http-rl-match? rl "POST" "/v1/plas/stream/decode")
       (let* ((obj    (http-json-parse body))
-             (mstr   (http-json-extract-str obj "model" "qwen4-35b-a3b"))
+             (mstr   (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
              (prompt (http-json-extract-str obj "prompt" "Verify self-speculative streaming decode on Apple Silicon Metal 3 AMX and ARM64 NEON."))
              (pol-ov (let ((p (and (hash-table? obj) (hash-get obj "policy"))))
                        (if (hash-table? p) p obj)))
