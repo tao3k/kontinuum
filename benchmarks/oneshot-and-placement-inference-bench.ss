@@ -31,8 +31,8 @@
 ;;;      - Clean `SIGTERM` teardown (`live_cow_slabs == 0`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/actor
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/actor
         :std/control
         :std/io
         :std/net/address
@@ -50,7 +50,7 @@
         :std/ensemble/network
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor

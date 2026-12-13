@@ -22,8 +22,8 @@
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 

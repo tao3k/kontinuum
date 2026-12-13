@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge)
 
 (export

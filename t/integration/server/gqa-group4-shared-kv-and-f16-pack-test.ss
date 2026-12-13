@@ -9,8 +9,8 @@
 ;;;   3. Non-multiple-of-4 kv_mul=2 & kv_mul=6 mixed full-group4 + tail heads 0-ULP
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test)
 
 (export gqa-group4-shared-kv-and-f16-pack-test)
 

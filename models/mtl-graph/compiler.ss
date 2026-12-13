@@ -13,7 +13,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .+ .call)
         (only-in :clan/poo/type validate)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
                  create-sparse-expert-controller

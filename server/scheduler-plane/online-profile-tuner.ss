@@ -33,7 +33,7 @@
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/inference/runtime-core
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor

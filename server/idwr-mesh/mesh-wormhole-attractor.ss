@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (def (%alist-ref a k)

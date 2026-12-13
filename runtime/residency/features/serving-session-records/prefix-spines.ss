@@ -7,14 +7,14 @@
 ;;; Re-exports core typed records & request mailbox from `runtime/residency/features/serving-session-records/prefix-spines-records.ss`.
 
 (import "./types.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/os/device
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :std/time/timeout
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         "./records-surface.ss")
 

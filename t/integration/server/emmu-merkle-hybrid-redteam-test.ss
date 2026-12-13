@@ -7,7 +7,7 @@
 ;;;   GDN + GQA Layer-Graph Ping-Pong Dual-Engine Overlap (`+merkle-hybrid`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/wave-executor

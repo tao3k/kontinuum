@@ -23,5 +23,4 @@
     'emmu-kv/kv-disk-store-feature
     'kv-disk-store
     'emmu-kv-disk-store
-    'emmu-kv-content-addressed-nvme-prefix-store
-    required-export-slot: 'kv-disk-store-iface))
+    'emmu-kv-content-addressed-nvme-prefix-store))

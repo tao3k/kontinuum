@@ -14,9 +14,9 @@
 ;;; `1-worker == W-worker` parity.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :std/sync/atomic
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline

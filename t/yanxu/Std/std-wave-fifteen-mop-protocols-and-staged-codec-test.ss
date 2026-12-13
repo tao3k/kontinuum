@@ -31,7 +31,7 @@
         :tao3k/kontinuum/std/codec/types
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/std/codec/interface
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec)
 
 (export std-wave-fifteen-mop-protocols-and-staged-codec-test)
 

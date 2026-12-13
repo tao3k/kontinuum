@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/http-framing)
 
 (export +max-rest-header-bytes+

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :clan/poo/object
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop .defmethod)
@@ -12,15 +12,15 @@
         :tao3k/kontinuum/init
         :tao3k/kontinuum/compiler/abi/c/parser
         :tao3k/kontinuum/compiler/abi/c/parser-test
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/gpu-ast-parser
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/gpu-ast-parser
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
         :tao3k/kontinuum/profiles/platforms/tile-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/kernels
-        :tao3k/kontinuum/kernel/tile-pipeline/kernel-pipeline
-        :tao3k/kontinuum/kernel/tile-pipeline/kernel-synthesis
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/kernels
+        :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-pipeline
+        :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-synthesis
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/decode/tile-pipeline-runner)
 (export tile-pipeline-test)

@@ -12,7 +12,7 @@
 ;;;     - `POST /v1/sessions/diff-snapshots`     - `POST /v1/sessions/reverify-cone`
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge

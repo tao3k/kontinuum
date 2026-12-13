@@ -15,8 +15,8 @@
 (import :std/test
         (only-in :clan/poo/object .def .o .@ .call .cc .mix)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects)
 

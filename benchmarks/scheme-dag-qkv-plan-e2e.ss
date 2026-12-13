@@ -14,9 +14,9 @@
 ;;;      between C11 `c-kont-spec-wave-exec-ex-s32` and Scheme `actor-exec-spec-wave-core!`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

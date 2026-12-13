@@ -2,8 +2,8 @@
 ;;; One fan-out handler drives either bound plan. Only the numerical reference
 ;;; and the observer use the parent pipe. SSE uses the native serving writer.
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control :std/encoding/json :std/net/http/server :std/time/timeout
- :tao3k/kontinuum/server/http-plane/http-json)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/control :std/encoding/json :std/net/http/server :std/time/timeout
+ :tao3k/kontinuum/server/wire/http-json)
 
 (def in (current-input-port))
 (def out (current-output-port))

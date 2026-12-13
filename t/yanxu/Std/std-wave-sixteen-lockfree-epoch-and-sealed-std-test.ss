@@ -42,7 +42,7 @@
         :tao3k/kontinuum/std/testing/interface
         :tao3k/kontinuum/std/algorithms/types
         :tao3k/kontinuum/std/algorithms/interface
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec)
 
 (export std-wave-sixteen-lockfree-epoch-and-sealed-std-test)
 

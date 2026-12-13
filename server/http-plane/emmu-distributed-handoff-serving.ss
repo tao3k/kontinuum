@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving

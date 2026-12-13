@@ -17,9 +17,9 @@
 ;;; Strictly ZERO `server/` imports, ZERO C/FFI, ZERO raw mutexes.
 
 (import :std/interface
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
-        :tao3k/kontinuum/kernel/tile-pipeline/model-blueprint-compiler
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-ports-and-prologue
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/model-blueprint-compiler
         :tao3k/kontinuum/runtime/emmu-kv/blueprint-residency-admission)
 
 (export

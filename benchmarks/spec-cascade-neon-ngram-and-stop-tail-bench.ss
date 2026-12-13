@@ -9,8 +9,8 @@
 ;;;   2. Live wait-free seqlock cross-request memo graft + wave chaining.
 
 (import 
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export main)

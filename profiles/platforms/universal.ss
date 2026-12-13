@@ -12,8 +12,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/qwen/profiles
         :tao3k/kontinuum/models/gemma/profiles
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss"
         "./funcs.ss")

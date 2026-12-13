@@ -18,12 +18,12 @@
 (import (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  hex-decode-byte utf8-trailing-incomplete-bytes)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        (only-in :tao3k/kontinuum/runtime/inference-engine/engine-runtime
                  c-kont-tok-load
                  c-kont-tok-destroy
                  c-kont-tok-encode-into-s32
                  c-kont-tok-decode-piece-into-u8)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/gguf-mmap-store
         :tao3k/kontinuum/runtime/decode/device-program

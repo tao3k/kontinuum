@@ -17,11 +17,11 @@
 ;;;      `H=5120, FFN=17408` + Hybrid-SSM Lineage-GQA speedup & KV slab savings).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/os/pid
         :std/sync/completion
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)

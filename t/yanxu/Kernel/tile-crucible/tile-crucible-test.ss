@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects)
 

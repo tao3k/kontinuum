@@ -22,7 +22,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/server/delta-strata/ascent-policy-cone
         :tao3k/kontinuum/server/delta-strata/timeline-binding

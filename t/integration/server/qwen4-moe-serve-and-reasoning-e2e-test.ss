@@ -22,7 +22,7 @@
 ;;;      Ascent-Think `<think>` reasoning vs assistant answer delta lifecycle.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
@@ -33,7 +33,7 @@
         (only-in :std/net/http/server make-Request)
         (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/qwen-moe
@@ -41,7 +41,7 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

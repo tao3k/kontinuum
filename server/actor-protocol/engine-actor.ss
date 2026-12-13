@@ -19,18 +19,18 @@
 ;;;     and SRFI-230 atomic CAS pruning.
 
 (import :gerbil/runtime/thread
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/actor
         :std/actor/state
         :std/control
         :std/error
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope

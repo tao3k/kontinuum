@@ -44,4 +44,11 @@
         metal-tile-execution-report-tokens-executed
         metal-tile-execution-report-mask-compliant?
         metal-tile-execution-report-zero-leak?))
-  features: (.o))
+  features: '(msl-staging
+              tile-op-lattice
+              unary-quant-ast
+              decode-ssm-ast
+              attention-moe-ast
+              vpt-shaders
+              graph-ast
+              shader-bundles))

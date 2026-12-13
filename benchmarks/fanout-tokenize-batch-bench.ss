@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 (export main)
 
 (def (make-prompt-text (seed : :fixnum) (repeats : :fixnum))

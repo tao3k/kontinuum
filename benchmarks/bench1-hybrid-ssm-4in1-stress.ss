@@ -23,8 +23,8 @@
 ;;;   - 0 cross-request leakage, 0 livelock, 0 COW slab leaks (`live == 0`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/os/pid
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

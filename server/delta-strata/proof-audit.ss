@@ -27,7 +27,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/ascent-policy-cone)
 

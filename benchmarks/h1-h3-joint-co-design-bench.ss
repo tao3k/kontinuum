@@ -24,8 +24,8 @@
 ;;;       Verifies live M2 Metal speedup, bit-exact 0-ULP output parity, and zero leaks.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/control
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/control
         :tao3k/kontinuum/benchmarks/lib/common)
 (export main)
 

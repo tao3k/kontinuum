@@ -25,7 +25,7 @@
         :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

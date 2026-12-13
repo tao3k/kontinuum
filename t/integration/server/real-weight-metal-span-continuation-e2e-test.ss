@@ -20,7 +20,7 @@
         :std/interface
         :std/sync/atomic
         :std/sync/threads
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker

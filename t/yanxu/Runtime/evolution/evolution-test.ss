@@ -4,7 +4,7 @@
 
 ;;; Yuanxu qualification test for `Runtime.evolution`.
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         "../../../../runtime/evolution/device-eval-bridge.ss")
 (export evolution-test)
 

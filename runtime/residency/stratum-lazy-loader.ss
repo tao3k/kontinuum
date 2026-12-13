@@ -15,7 +15,7 @@
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
 (import :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops still-arena-copy-u8)

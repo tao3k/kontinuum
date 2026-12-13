@@ -14,7 +14,7 @@
 ;;;        and executes O(1) ZERO-SHOT instant recall on Wave #1 when Regime A first arrives!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/string/utf8
         :std/net/address
@@ -28,7 +28,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator

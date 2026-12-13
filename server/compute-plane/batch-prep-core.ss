@@ -11,9 +11,9 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export *fanout-bitset-waves*
         *fanout-sample-waves*

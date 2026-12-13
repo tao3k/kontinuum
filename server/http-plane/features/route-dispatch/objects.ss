@@ -26,7 +26,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         "types.ss")
 
 (export

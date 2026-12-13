@@ -2,8 +2,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Replay the completed semantic/fan-out decision at the existing positive-mask Metal ABI.
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/iter)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/iter)
 
 (def directory (getenv "KONTINUUM_MODEL_DIR"))
 (def tokenizer (c-kont-tok-load (string-append directory "/tokenizer.json")))

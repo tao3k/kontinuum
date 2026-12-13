@@ -23,7 +23,7 @@
 ;;;        `max-hot-interior` budget cap (`<= 1`), and real C11 Seqlock `+4` commit (`seq: 8 -> 12 -> 16`)!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :std/encoding/json
         :std/os/pid
         :clan/poo/object

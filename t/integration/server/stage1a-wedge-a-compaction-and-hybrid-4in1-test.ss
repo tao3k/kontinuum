@@ -6,7 +6,7 @@
 ;;;   1. Live `server/emmu-kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
 ;;;      fail-closed Spine-drop rejection (mutex-deadlock-free), exact
 ;;;      `prefix_char_reuse_pct` & `tail_compactions` telemetry.
-;;;   2. Live `server/http-plane/route-contract.ss` ingress validation of `compact_tail` /
+;;;   2. Live `server/wire/route-contract.ss` ingress validation of `compact_tail` /
 ;;;      `compact_drop_ids`.
 ;;;   3. Live Tier-3 SHA-256 KV-Cartridge Spine Pin & Cold-Restart Hydration
 ;;;      (`fanout-disk-persist-prefix!` / `fanout-disk-hydrate-prefix!`)
@@ -15,10 +15,10 @@
 ;;;      Speculative `W=3` + Lock-Free CAS Byte-DFA) 0-ULP parity vs `R=1`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :std/os/pid
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store

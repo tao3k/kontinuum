@@ -9,8 +9,8 @@
 ;;;     `register-chat-dialect!`, `format-chat-prompt`, Quint #29 `invZeroHardcodedDialectBranch`)
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export model-dialect-test)

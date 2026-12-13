@@ -29,7 +29,7 @@
 ;;;      `execute-unified-hybrid-oopp-wave/sse-guarded!` after `'emmu/migrate-block-tiers`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :std/os/pid
         :clan/poo/object
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge

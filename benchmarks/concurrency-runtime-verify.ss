@@ -11,7 +11,7 @@
 ;;; and off-heap C11 COW KV arena slabs.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/error
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/error
         :std/actor
         :std/sync/atomic
         :std/sync/completion

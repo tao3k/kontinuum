@@ -6,9 +6,9 @@
 ;;; Showcase (`Qwen4-35B-A3B`, `DeepSeek-V3`, `Llama-4-Scout`, `Gemma-4`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         (only-in :clan/poo/object .get .@ .call .o)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/models/profile/binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/objects

@@ -21,7 +21,7 @@
 ;;;      + real TCP FIN half-close `400 truncated-body` + `/v1/timelines/{fork,merge}` HTTP routes.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :std/encoding/json
         :std/misc/ports
         :std/os/pid

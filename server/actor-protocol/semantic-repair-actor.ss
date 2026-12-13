@@ -27,14 +27,14 @@
 ;;;      `:std/sync/completion` and hardware-fence `await-engine-ticket-coop!`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/control
         :std/error
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol

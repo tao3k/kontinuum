@@ -21,10 +21,10 @@
 (import (only-in :clan/poo/object .def .@ .call)
         :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/smooth-roofline
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
                  +q4-gpu-native-op-catalog+)
         :tao3k/kontinuum/kernel/tile-lang/objects
         "./ascend-davinci-ub-cube-router.ss")

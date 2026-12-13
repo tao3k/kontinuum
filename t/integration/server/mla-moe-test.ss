@@ -8,7 +8,7 @@
 ;;; across Portable C11 CPU SIMD and Apple Silicon Metal GPU.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test)
 
 (export mla-moe-test)

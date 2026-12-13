@@ -23,14 +23,14 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u32)
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :std/net/http/server
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope

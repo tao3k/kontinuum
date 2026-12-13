@@ -16,7 +16,7 @@
 
 (import :std/sync/atomic
         :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
                  relational-choice-program

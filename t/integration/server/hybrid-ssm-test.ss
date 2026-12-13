@@ -9,7 +9,7 @@
 ;;;   Conservation, and All 8 Quantized GGUF v3 Weight Dtypes (CPU + Metal).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         (only-in :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
                  model-prefix-align-pos
                  model-prefix-keep-blocks

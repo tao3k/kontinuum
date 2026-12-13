@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/turn-span-compiler)
 

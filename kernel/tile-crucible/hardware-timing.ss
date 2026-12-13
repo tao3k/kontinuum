@@ -17,8 +17,8 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-base-quant
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/runtime/inference-engine/device-evaluator
                  metal-eval-is-healthy

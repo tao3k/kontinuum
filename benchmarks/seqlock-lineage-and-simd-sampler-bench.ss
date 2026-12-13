@@ -13,10 +13,10 @@
 ;;;      verifying `exact=#t` & `gc=0`!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/threads
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep)

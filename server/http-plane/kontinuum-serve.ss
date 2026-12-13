@@ -9,7 +9,7 @@
 ;;; verified plan rollback.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
@@ -26,8 +26,8 @@
         :std/os/signal-handler
         :std/net/http/server
         :std/time/timeout
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store

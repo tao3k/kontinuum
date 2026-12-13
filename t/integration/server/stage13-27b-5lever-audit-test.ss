@@ -17,9 +17,9 @@
 ;;;      hardware conformance on Apple Silicon Metal.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :std/test
         :std/sync/atomic
         :tao3k/kontinuum/profiles/inference/concurrency-core

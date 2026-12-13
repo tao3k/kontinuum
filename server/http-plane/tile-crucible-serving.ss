@@ -23,8 +23,8 @@
         :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage
         :tao3k/kontinuum/server/scheduler-plane/crucible-federated-gossip
         :tao3k/kontinuum/server/delta-strata/http-framing
-        "http-json.ss"
-        "route-contract.ss"
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/route-contract
         "tile-crucible-openapi.ss")
 
 (export

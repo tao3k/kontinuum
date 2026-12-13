@@ -16,7 +16,7 @@
         (only-in :std/os/signal kill SIGKILL)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  strategy-admit-frontier)
-        (rename-in (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        (rename-in (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
                             host-hw-ram-mb)
                    (host-hw-ram-mb c-kont-hw-ram-mb))
         (rename-in (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe

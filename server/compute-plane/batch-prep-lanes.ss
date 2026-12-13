@@ -11,7 +11,7 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export fanout-hash-tensor-spans!
         fanout-span-hash-waves-count

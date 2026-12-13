@@ -13,7 +13,7 @@
 ;;; both at `B_req=16, K_tree=8` (`128` active tokens verified per single pass)!
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor

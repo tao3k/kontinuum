@@ -17,16 +17,16 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/io
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/io
         :std/encoding/json
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :std/net/http/server
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

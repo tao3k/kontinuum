@@ -9,7 +9,7 @@
 ;;;   timestamps remain stable). Supports `--group=<ptq1|core|attn|quant|mla|all>`
 ;;;   for 5x parallel domain codegen (`dev/just/build.just`).
 
-(import "../../kernel/tile-pipeline/shader-bundle-core.ss"
+(import "../../kernel/tile-pipeline/features/msl-staging/shader-bundle-core.ss"
         (only-in :gerbil/expander import-module eval-syntax module-context-ns))
 
 (def +bundle-dir+
@@ -174,12 +174,12 @@
 
 (def (%run-group! (out-dir : :string) (grp : :string))
   (cond
-   ((string=? grp "ptq1")  (%emit-specs! out-dir "shader-bundles-unary-quant.ss" +ptq1-specs+))
-   ((string=? grp "core")  (%emit-specs! out-dir "shader-bundles-core.ss" +core-specs+))
-   ((string=? grp "attn")  (%emit-specs! out-dir "shader-bundles-attn.ss" +attn-specs+))
-   ((string=? grp "quant") (%emit-specs! out-dir "shader-bundles-quant.ss" +quant-specs+))
-   ((string=? grp "mla")   (%emit-specs! out-dir "shader-bundles-mla.ss" +mla-specs+))
-   ((string=? grp "vpt")   (%emit-specs! out-dir "shader-bundles-vpt.ss" +vpt-specs+))
+   ((string=? grp "ptq1")  (%emit-specs! out-dir "features/shader-bundles/shader-bundles-unary-quant.ss" +ptq1-specs+))
+   ((string=? grp "core")  (%emit-specs! out-dir "features/shader-bundles/shader-bundles-core.ss" +core-specs+))
+   ((string=? grp "attn")  (%emit-specs! out-dir "features/shader-bundles/shader-bundles-attn.ss" +attn-specs+))
+   ((string=? grp "quant") (%emit-specs! out-dir "features/shader-bundles/shader-bundles-quant.ss" +quant-specs+))
+   ((string=? grp "mla")   (%emit-specs! out-dir "features/shader-bundles/shader-bundles-mla.ss" +mla-specs+))
+   ((string=? grp "vpt")   (%emit-specs! out-dir "features/vpt-shaders/shader-bundles-vpt.ss" +vpt-specs+))
    ((string=? grp "all")
     (%run-group! out-dir "ptq1")
     (%run-group! out-dir "core")

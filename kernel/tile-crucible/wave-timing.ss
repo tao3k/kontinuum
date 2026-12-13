@@ -30,8 +30,8 @@
         (only-in :clan/poo/object .def .o .@ .call .cc .mix .has? object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-base-quant
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-base-quant
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         "./crucible.ss"
         "./wave-boundary.ss"
         "./hardware-timing.ss")

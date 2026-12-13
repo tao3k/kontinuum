@@ -23,7 +23,7 @@
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
         :tao3k/kontinuum/csrc/ffi-gpu-device
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  register-gpu-prog-staging-hooks!)
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
                  active-execution-platform)

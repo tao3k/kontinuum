@@ -20,7 +20,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .o .call)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire

@@ -7,7 +7,7 @@
 ;;; x Live Native Mach UMA Pressure Sensor x Unified Island-2 Serving Closure).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

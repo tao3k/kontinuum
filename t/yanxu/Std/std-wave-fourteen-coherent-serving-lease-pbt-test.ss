@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors

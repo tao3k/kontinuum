@@ -11,12 +11,12 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store

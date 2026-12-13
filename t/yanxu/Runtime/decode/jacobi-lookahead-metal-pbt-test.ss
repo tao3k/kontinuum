@@ -16,7 +16,7 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/tile-lang/objects
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-lookahead-confinement-tiles
                  emit-moe-lookahead-confinement-tiles-ast)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree

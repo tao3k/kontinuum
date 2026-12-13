@@ -30,7 +30,7 @@
 ;;;      `POST /v1/traps/reap`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :std/os/pid
         (only-in :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
                  simd-q8-prepack-bytes)

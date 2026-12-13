@@ -8,10 +8,10 @@
 ;;; Parity (`memcmp == 0`), Negative Mutant Rejection & Live Atomic PSO Promotion.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/compute-plane/kernel-staging)
 

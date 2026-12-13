@@ -6,7 +6,7 @@
 ;;; Disk KV Store (`runtime/emmu-kv/features/kv-disk-store/store.ss` + `csrc/core/arena_disk.c`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store)
 
 (export kv-disk-store-test)

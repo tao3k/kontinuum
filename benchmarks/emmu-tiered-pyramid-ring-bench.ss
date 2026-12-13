@@ -12,7 +12,7 @@
 ;;;        Open `N=2`-Bank Disjoint Async Ring (`kont_metal_vpt_execute_megawave_ring`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/tiered-pyramid-ring
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes))
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes))
 
 (def (fmt2 x)
   (let* ((v (inexact->exact (round (* x 100.0))))

@@ -15,9 +15,9 @@
 ;;;   3. Persistent-pool `fanout-verify-spec-logits-f32!` parity (`W=1 == W=4 == Pure-Scheme Oracle`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :tao3k/kontinuum/models/oracles/spec-and-looped-oracles
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

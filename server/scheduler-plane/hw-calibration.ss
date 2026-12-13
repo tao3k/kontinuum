@@ -16,9 +16,9 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard

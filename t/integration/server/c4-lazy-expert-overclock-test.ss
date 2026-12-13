@@ -17,11 +17,11 @@
 ;;;      C4 cold unload & lazy reload.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .o .@ .call .mix)
         (only-in :std/encoding/json string->json JSONReadOptions)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/profiles/inference/gemma-family

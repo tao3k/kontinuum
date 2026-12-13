@@ -21,8 +21,8 @@
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/os/pid
@@ -33,7 +33,7 @@
         :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session

@@ -15,7 +15,7 @@ deps *args:
 generate-metal-shaders:
     @set -euo pipefail; [ "$(uname -s)" = "Darwin" ] || exit 0; \
     root="{{ justfile_directory() }}"; gen="{{ native_runtime_dir }}/generated"; mkdir -p "$gen"; \
-    common="$root/dev/codegen/metal-shader-gen.ss $root/std/ops/byte-codec-ops.ss $root/std/ops/binary-cursor-ops.ss $root/kernel/tile-pipeline/shader-bundle-core.ss $root/kernel/tile-pipeline/msl-staging-core.ss $root/kernel/tile-pipeline/cross-backend-ast.ss $root/kernel/tile-pipeline/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
+    common="$root/dev/codegen/metal-shader-gen.ss $root/std/ops/byte-codec-ops.ss $root/std/ops/binary-cursor-ops.ss $root/kernel/tile-pipeline/features/msl-staging/shader-bundle-core.ss $root/kernel/tile-pipeline/features/msl-staging/msl-staging-core.ss $root/kernel/tile-pipeline/features/msl-staging/cross-backend-ast.ss $root/kernel/tile-pipeline/features/msl-staging/cross-backend-ast-kernels.ss $root/compiler/abi/gpu-dsl.ss $root/compiler/abi/c-ast.ss $root/compiler/abi/c/tree.ss"; \
     need=""; \
     check_grp() { local g="$1" s="$gen/.group-$1.stamp"; shift; \
       if [ ! -f "$s" ] || [ -n "$(find $common "$@" -newer "$s" 2>/dev/null | head -n 1)" ]; then need="${need}${g}"$'\n'; fi; }; \
@@ -24,7 +24,7 @@ generate-metal-shaders:
     check_grp attn $root/kernel/tile-pipeline/{shader-bundles-attn,attn-core-ast,flash-gqa-*,lineage-gqa-*}.ss; \
     check_grp quant $root/kernel/tile-pipeline/{shader-bundles-quant,dequant-traits-ast,quant-ext-ast,fused-ext-ast,fused-decode-stage-ast}.ss; \
     check_grp mla $root/kernel/tile-pipeline/{shader-bundles-mla,mla-*,moe-*,qwen-moe-*,stratum-tile,tile-algebra}.ss; \
-    check_grp vpt $root/kernel/tile-pipeline/shader-bundles-vpt.ss $root/kernel/tile-pipeline/vpt-shaders/*.ss; \
+    check_grp vpt $root/kernel/tile-pipeline/features/vpt-shaders/shader-bundles-vpt.ss $root/kernel/tile-pipeline/vpt-shaders/*.ss; \
     need=$(printf '%s' "$need" | sed '/^$/d'); [ -n "$need" ] || exit 0; \
     printf '%s\n' $need | xargs -P 6 -n 1 bash -c '{{ run_env }} gerbil env gxi "'"$root"'/dev/codegen/metal-shader-gen.ss" --group="$1" "'"$gen"'" && touch "'"$gen"'/.group-$1.stamp"' _
 

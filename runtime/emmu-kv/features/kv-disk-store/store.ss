@@ -8,7 +8,7 @@
 ;;; strictly typed u32 token marshalling, and atomic metrics counters.
 
 (import :std/interface
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
         :std/sync/atom
         :std/sync/completion
@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         "./types.ss"

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-primary-route?)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank

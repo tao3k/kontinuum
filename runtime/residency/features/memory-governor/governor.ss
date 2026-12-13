@@ -11,11 +11,11 @@
 ;;;
 ;;; Strictly ZERO `Any` / `:t` types, ZERO `(thread-sleep!`, ZERO unlocked boxes.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :std/sync/atomic
         (only-in :clan/poo/object .call .@)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor

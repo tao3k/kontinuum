@@ -19,7 +19,7 @@
 ;;;      and canonical deterministic Top-K via `vocab-topk-better?` (`1W == NW` `0-ULP`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler

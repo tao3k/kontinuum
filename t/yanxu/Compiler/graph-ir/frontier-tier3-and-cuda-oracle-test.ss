@@ -11,7 +11,7 @@
 ;;;      Scheme DAG Bits 25--26 & Unknown Bit 27 Rejection (40 cases).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :clan/poo/object

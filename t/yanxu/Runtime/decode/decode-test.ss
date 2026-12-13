@@ -28,9 +28,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/server/delimited-control/streaming
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging)
 
 (export decode-test)
 
@@ -55,7 +55,7 @@
             (let ((p ((.get mod resolve-decode-strategy) nm)))
               (check (string=? (.@ p name) nm) => #t)
               (check (<= (.@ p max-batch) 64) => #t)))
-          '("b1-baseline" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec" "turbo-graded-k"))
+          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec" "turbo-graded-k"))
         ;; Verify inheritance from DecodeBase. (absent JSON fields inherit defaults cleanly!)
         (let ((mtp (resolve-decode-strategy "mtp-hybrid"))
               (trb (resolve-decode-strategy "turbo-graded-k")))
@@ -127,7 +127,7 @@
               (unless (string=? strat-name "b1-baseline")
                 (check (< (decode-telemetry-waves tel) 40) => #t)
                 (check (> (decode-telemetry-avg-accept-len tel) 1.5) => #t))))
-          '("b1-baseline" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec"))))
+          '("b1-baseline" "entropy-cascaded" "lossless-spec" "mtp-hybrid" "self-draft" "tree-spec"))))
 
     (test-case "Pillar 1: Scheme AMX Algebra synthesizes Audit0ULP BM=32/64 kernels"
       (for-each

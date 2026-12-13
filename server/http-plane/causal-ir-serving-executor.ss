@@ -35,7 +35,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/types
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/objects
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/causal-abduction-bridge
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec

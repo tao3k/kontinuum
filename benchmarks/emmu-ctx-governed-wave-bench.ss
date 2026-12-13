@@ -6,8 +6,8 @@
 ;;;   Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine
 ;;;   x Live Native Mach UMA Pressure Sensor x ARM64 I8MM Sparse LM-Head.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+(import :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
         :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave)
 

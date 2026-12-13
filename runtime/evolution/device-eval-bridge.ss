@@ -8,7 +8,7 @@
 ;;; promotion/rollback C11 actuators.
 
 (import :tao3k/kontinuum/reasoning/evolution/engine
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/engine)
         run-isolated-metal-eval

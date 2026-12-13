@@ -12,7 +12,7 @@
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :clan/poo/object .call)

@@ -21,10 +21,10 @@
 ;;;      retraction early-eviction, proactive prefetch, and rebound!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader

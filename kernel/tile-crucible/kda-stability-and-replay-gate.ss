@@ -25,7 +25,7 @@
                  c-tree-resource-report-unsafe-exp-inverse-decay?
                  analyze-c-tree-resources)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes)
 
 (export
   +kda-p99-600bit-decay-nats+

@@ -17,7 +17,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
 

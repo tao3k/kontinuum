@@ -9,7 +9,7 @@
 ;;;      running **Batched-Tree CPU-EMMU (8P) || Cached-MPS Metal-GPU (19-Core)** in true overlap!
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor

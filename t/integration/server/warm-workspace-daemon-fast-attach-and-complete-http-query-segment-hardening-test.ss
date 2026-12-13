@@ -12,7 +12,7 @@
 ;;;      across all 7 newly hardened routers + `http-agent-routes.ss`.
 
 (import :std/test
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving

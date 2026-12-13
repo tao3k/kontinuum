@@ -14,14 +14,14 @@
 (import :std/test
         (only-in :clan/poo/object .@ .o .+ .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-moe-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/cegar-surgical-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ptq-tglut-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer
         :tao3k/kontinuum/kernel/tile-schedule/interface

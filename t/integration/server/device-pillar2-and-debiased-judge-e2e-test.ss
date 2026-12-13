@@ -24,7 +24,7 @@
         :std/os/pid
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
-        (only-in :tao3k/kontinuum/server/http-plane/http-json
+        (only-in :tao3k/kontinuum/server/wire/http-json
                  read-request-json write-json-response! OK make-quiet-http-log-sink)
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/std/testing/live-suite-contract

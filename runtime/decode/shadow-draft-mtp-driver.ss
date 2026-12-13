@@ -2,6 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; [LEGACY — SUPERSEDED BY 1-LAYER EAGLE-3 + POO ROLLOUT TOPOLOGY ALGEBRA (54.02)]
+;;; Replaced by `runtime/decode/eagle-keg3-codec.ss`,
+;;; `runtime/decode/eagle-tree-draft-engine.ss`, and
+;;; `std/algorithms/entropy-tree-governor.ss`. Zero production runtime callers;
+;;; retained only for historical PBT coverage pending final retirement.
+;;;
 ;;; Runtime Decode Driver for Wait-Free Double-Buffered Shadow Draft Head,
 ;;; Live GPU Hidden-State Sketching, and Spine-First MoE MTP Tree Shaping
 ;;; (`runtime/decode/shadow-draft-mtp-driver.ss`).

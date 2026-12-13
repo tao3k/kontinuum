@@ -11,7 +11,7 @@
 ;;; installs the 64-byte lowered `kont_dag_desc_t` atomically onto the active
 ;;; engine via direct `c-lambda`, and publishes DAG health telemetry.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode

@@ -14,8 +14,8 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/byte-codec-ops string->utf8-byte-list)
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         "./types.ss")
 
 (export (import: "types.ss")

@@ -10,9 +10,9 @@
 ;;;   - M15c: Wait-Free 16 KiB SPSC Multi-State Cold Byte-DFA Compilation (`w=1/4/8/auto`)
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export csr-dfa-and-neon-exp-logprobs-test)

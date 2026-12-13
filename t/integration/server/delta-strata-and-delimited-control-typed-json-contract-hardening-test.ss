@@ -19,7 +19,7 @@
 
 (import :std/test
         :std/misc/ports
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront
         :tao3k/kontinuum/server/delta-strata/trap-syscall

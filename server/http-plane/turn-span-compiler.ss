@@ -42,8 +42,8 @@
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
-        "http-json.ss"
-        "epistemic-wire-codec.ss"
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "epistemic-short-circuit-adapter.ss"
         "http-five-tier-router.ss")
 

@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/profiles/config/objects
-        :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller

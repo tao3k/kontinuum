@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :clan/poo/object
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)

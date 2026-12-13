@@ -22,9 +22,9 @@
         (only-in :tao3k/kontinuum/std/testing/objects
                  AlgorithmVerificationSpec. make-property-entry make-benchmark-entry gen-fixnum-range)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "./formal-cas.ss")
 

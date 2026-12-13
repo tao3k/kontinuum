@@ -39,8 +39,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/objects
         (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/types
                  FeatureContract)
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane

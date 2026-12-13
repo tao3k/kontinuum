@@ -18,7 +18,7 @@
 ;;;          with exact replay parity and 0-slab SIGTERM drain.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         "./http-e2e-helpers.ss")

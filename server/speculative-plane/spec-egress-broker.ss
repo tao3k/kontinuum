@@ -17,7 +17,7 @@
         :std/sync/channel
         :std/sync/completion
         :std/sync/concurrent
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
 (export start-fanout-post-worker!

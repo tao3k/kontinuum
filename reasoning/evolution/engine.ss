@@ -17,7 +17,7 @@
 ;;;   - `dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean`
 
 (import :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .ref)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime (only-in :clan/poo/object .ref)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate)

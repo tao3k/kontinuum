@@ -6,7 +6,7 @@
 //     with per-profile `(gerbil-path)`-rooted daemon dirs, manifest freshness guard (`--no-daemon`
 //     on stale manifest), `attach-json-proto-extra-inputs` on `daemon start`/`watch`, and
 //     ergonomic `dev/just/serve.just` daemon & CAS stats recipes (`218s -> ~2s`)
-//   - Canonical `rc-query-exact-int` & `rc-single-segment-tail` in `server/http-plane/route-contract.ss`
+//   - Canonical `rc-query-exact-int` & `rc-single-segment-tail` in `server/wire/route-contract.ss`
 //   - 0 remaining silent `%json-int` / `%fbi-int` parsers across all 13 `server/http-plane/emmu-*.ss`
 //     routers, anchored `/v1/emmu/sessions/telemetry`, single-segment `/v1/protocols/{id}`, and
 //     exact-integer + zero-alloc `char=?` hardening in `server/delimited-control/http-agent-routes.ss`

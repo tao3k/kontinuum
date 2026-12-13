@@ -42,7 +42,7 @@ inductive ExtractResult where
   | invalid
   deriving DecidableEq, Repr
 
-/-- Exact algebraic mirror of `rc-opt-exact-int` in `server/http-plane/route-contract.ss`. -/
+/-- Exact algebraic mirror of `rc-opt-exact-int` in `server/wire/route-contract.ss`. -/
 def rcOptExactInt (isObj : Bool) (present : Bool) (val : JsonVal) (dflt lo hi : Int) : ExtractResult :=
   if !isObj then
     ExtractResult.invalid

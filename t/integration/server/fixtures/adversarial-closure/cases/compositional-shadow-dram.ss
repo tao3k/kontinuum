@@ -9,7 +9,7 @@
         :std/sync/atomic
         :std/sync/completion
         (only-in :clan/poo/object .call .@)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage

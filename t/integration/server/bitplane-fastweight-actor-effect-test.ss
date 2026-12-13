@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 

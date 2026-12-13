@@ -6,11 +6,11 @@
 ;;; Keyed Host Verification Helpers
 ;;; (`runtime/decode/features/spec-verify-lanes/lanes.ss`).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine

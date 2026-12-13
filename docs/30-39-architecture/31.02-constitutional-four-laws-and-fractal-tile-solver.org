@@ -38,11 +38,12 @@ Consolidates 5 legacy architectural views and audit reports into an authoritativ
 :END:
 
 #+begin_invariant
-Every lowered kernel and host/ABI micro-primitive MUST obey the Constitutional Four Laws, Two-Plane C-AST Lowering Closure, and the Four Silicon-Hardened Pre-Compile & Crucible Gates (CAKE / KDA / muse-spark):
+Every decode path, lowered kernel, and host/ABI micro-primitive MUST obey the **Core First Law (Shannon Predictive Entropy Law, 54.02)** plus the Constitutional Four Laws, Two-Plane C-AST Lowering Closure, and Silicon-Hardened Crucible Gates:
+0. **Core First Law — Shannon Predictive Entropy Law (`54.02`)**: Memory traffic and compute MUST pay exclusively for irreducible predictive information gain (`BPAT = (Bytes_wave + Bytes_observer) / E[L_acc]` scaling with `H(P_target | K) + D_KL(P_target || Q_draft)`), permanently replacing single-token hardware memory-bandwidth rooflines (marked Legacy/Retired) under strict `0-ULP` Target Distribution Sanctity and the Maxwell's Demon Observer Cost Guard (`C_obs / C_full << dE[L]/E[L]`).
 1. Linear Destination-Passing Style (0 hidden allocations) and symmetric open-recursive Prologue/Epilogue port bijection (`ClosedSetShortlistEpilogue.` column contraction, `BlockGatherAddressingPrologue.` outer sparse/varlen gather, and `PeerDirectStoreEpilogue.` tile-level NVLink/RDMA direct store + atomic completion signal).
 2. True 5/5 Multi-Backend Unified `c-node` CST Lowering (`tile-kernel-ast->c-tree` -> `c-tree-validate!` + `c-tree-static-sram-bytes` across Metal, CUDA, ROCm, AscendC, and Vulkan) under closed-alphabet `additionalProperties: false` synthesis gates and `< 1 ms` CAKE Pre-Compile Static Hardware Compliance (`analyze-tile-op-resources`: RAW/loop-WAR/pointer-alias barrier dominance, single-lane 32-bit GPR occupancy-cliff pressure, `18B`/`144B` unaligned unpack ALU-to-DRAM ratio, and KDA Two-Stage core contiguity).
 3. Bare-Metal Host/ABI Macro-Expansion-Time `c-ast` / `c-abi` -> `c-declare` + `##c-code` Flattening (`define-gvm-c-ast-primitives`), reading `___ARG1..N` and writing `___RESULT` directly inside GVM `___H_...` basic blocks in the same `.c` unit (`0` `___CFUN_...` wrapper frames, `0` raw C shim strings, `0` `.c` files in `csrc/`).
-4. Orthogonal 2-resource Roofline `WaveScheduleSolver.` + CAKE-Scored `solve-cake-verified-tile-plan` (`1,152 B` pre-swizzled `Q4_0_GPU` 4-op magic-bias unpack, `<= 32 KiB` SRAM, `<= 64` GPR cliff pricing, KDA P99 `600-bit` `-415.89 nats` causal log-difference `exp(max(G_j - G_i, -87.0f))` zero-NaN guard, and 256B blind-tape in-place fresh-input replay anti-cheat gate `verify-tape-replay-fresh-input!`).
+4. Pareto `Q4_0_GPU` + CAKE-Scored `solve-cake-verified-tile-plan` (`1,152 B` pre-swizzled `Q4_0_GPU` 4-op magic-bias unpack, `<= 32 KiB` SRAM, `<= 64` GPR cliff pricing, KDA P99 `600-bit` `-415.89 nats` causal log-difference `exp(max(G_j - G_i, -87.0f))` zero-NaN guard, and 256B blind-tape in-place fresh-input replay anti-cheat gate `verify-tape-replay-fresh-input!`).
 #+end_invariant
 
 ** 31.02.20 Subsystem Decomposition & Code Anchors
@@ -50,8 +51,10 @@ Every lowered kernel and host/ABI micro-primitive MUST obey the Constitutional F
 :CUSTOM_ID: jd-31-02-20
 :END:
 
-The Kernel tile plane is strictly layered as a 4-tier acyclic DAG (mechanically enforced by `dev/check-actuator-boundary.ss`):
-`kernel/tile-lang` -> `kernel/tile-pipeline` -> `kernel/tile-schedule` -> `kernel/tile-crucible`.
+The Kernel tile plane is strictly layered as a 4-tier acyclic DAG:
+`kernel/tile-lang` -> `kernel/tile-pipeline` -> `kernel/tile-schedule` -> `kernel/tile-crucible` (with `dev/check-actuator-boundary.ss` enforcing the minimal pure-Scheme ↔ C/FFI actuator boundary).
+
+- Core First Law Decision & Governor (`54.02` Shannon Predictive Entropy Law): [[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT Decisions]], [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]] (`EntropyTreeGovernor.`, `BPAT`, Maxwell's Demon guard)
 
 - Single-Entry Portable Tile Language (`:tao3k/kontinuum/kernel/tile-lang/objects`): [[file:../../kernel/tile-lang/objects.ss][kernel/tile-lang/objects.ss]] (registered as `(tile-lang)` in `init.ss`; Yuanxu declaration [[file:../../kernel/tile-lang/interface.ss::TileLang][kernel/tile-lang/interface.ss::TileLang]], sealed scope contract [[file:../../kernel/tile-lang/types.ss][kernel/tile-lang/types.ss]]; zero parent forwarding shim). Depends solely on `:clan/poo/object` and `std/contracts` (`0` kernel/runtime/server/FFI imports). Private implementation layers (never imported directly outside `kernel/tile-lang/`):
   - [[file:../../kernel/tile-lang/lowering.ss][kernel/tile-lang/lowering.ss]]: 5-backend POO lowering (`MetalTileLowering.`, `CudaTileLowering.`, `RocmTileLowering.`, `AscendTileLowering.`, `VulkanTileLowering.`).
@@ -78,6 +81,7 @@ The Kernel tile plane is strictly layered as a 4-tier acyclic DAG (mechanically 
 - [[file:../../dev/proofs/lean/EpistemicMvccThreeAxiomsRedBlueSafety.lean][EpistemicMvccThreeAxiomsRedBlueSafety.lean]]
 - [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]]
 - [[file:../../dev/proofs/lean/ShannonBoundaryCapacityAndAntiHackingSafety.lean][ShannonBoundaryCapacityAndAntiHackingSafety.lean]]
+- [[file:../../dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean][ShannonEntropyBpatRedBlueSafety.lean]]
 - [[file:../../dev/proofs/lean/StrictGateUpFusion.lean][StrictGateUpFusion.lean]]
 - [[file:../../dev/proofs/lean/TileGeometryAlgebraSafety.lean][TileGeometryAlgebraSafety.lean]]
 - [[file:../../dev/proofs/quint/async-metal-pipeline/weight_window_decisions.qnt][weight_window_decisions.qnt]]

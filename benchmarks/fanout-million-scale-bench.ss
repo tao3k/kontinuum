@@ -15,7 +15,7 @@
 ;;;   [4] Adaptive Simultaneously Live Suspended Fibers (RAM-bounded, Zero Lost-Wakeup)
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/sync/atomic
         :std/sync/nursery
         :std/actor
         :tao3k/kontinuum/benchmarks/lib/common

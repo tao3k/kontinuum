@@ -17,7 +17,7 @@
 
 (import "./types.ss"
         :gerbil/runtime/thread
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads

@@ -188,7 +188,7 @@
 ;; ============================================================================
 
 ;; Closed-alphabet pure algebraic scalar transform steps bit-aligned with
-;; `kernel/tile-pipeline/tile-op-mixins.ss` 5-backend GPU epilogue lowering.
+;; `kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins.ss` 5-backend GPU epilogue lowering.
 (defrules f64-transform-step (relu relu2 silu tanh scale bias softcap clamp)
   ((_ v (relu))
    (let ((%x v)) (if (##fl> %x 0.0) %x 0.0)))

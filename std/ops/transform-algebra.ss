@@ -8,8 +8,8 @@
 ;;; Architectural Properties:
 ;;;   - Layer-1 Single Source of Truth shared directly by BOTH:
 ;;;       1. CPU zero-alloc unboxed FP32/FP64 operators (`std/ops/tensor-ops.ss`)
-;;;       2. 5-backend portable GPU Tile Operators (`kernel/tile-pipeline/tile-op-mixins.ss`
-;;;          & `kernel/tile-pipeline/tile-op-spec-frontend.ss`)
+;;;       2. 5-backend portable GPU Tile Operators (`kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins.ss`
+;;;          & `kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend.ss`)
 ;;;   - ZERO C/FFI imports, ZERO upward imports, ZERO `Any`, ZERO `eval`.
 ;;;   - Every GPU epilogue or LLM-synthesized fused operator automatically
 ;;;     inherits a 0-ULP FP64 CPU reference evaluator via `TransformChainMixin.`.

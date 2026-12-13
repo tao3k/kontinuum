@@ -13,7 +13,7 @@
 ;;;     measurement, and CEGAR live-buffer continuation control live in Scheme!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime (only-in :clan/poo/object .def .o .@)
 )
 
 (export

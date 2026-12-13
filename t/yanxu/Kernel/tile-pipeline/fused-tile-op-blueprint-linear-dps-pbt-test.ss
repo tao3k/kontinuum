@@ -10,14 +10,14 @@
 (import :std/test
         (only-in :clan/poo/object .def .@ .call .mix .cc)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
-        :tao3k/kontinuum/kernel/tile-pipeline/model-blueprint-compiler
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/model-blueprint-compiler
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/models/spec/objects
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer

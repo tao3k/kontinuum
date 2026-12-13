@@ -10,8 +10,8 @@
 ;;;   4. Direct deterministic RMSNorm + GEMM batch invariance across prime/chunk dims
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test)
 
 (export neon-rmsnorm-softmax-and-par-qsa-test)
 

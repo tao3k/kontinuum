@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/features/epistemic-decision-collapse/types
         :tao3k/kontinuum/std/algorithms/features/epistemic-decision-collapse/objects
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec)
 
 (export wave-seventeen-zombie-free-collapse-pbt-test
         wave-seventeen-seqlock-mop-and-wire-ring-test)

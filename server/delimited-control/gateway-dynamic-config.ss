@@ -29,7 +29,7 @@
         (only-in :clan/poo/object .def .o .@ .has? object?)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
 
 (export

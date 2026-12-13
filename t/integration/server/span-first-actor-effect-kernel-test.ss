@@ -52,7 +52,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-        (only-in :tao3k/kontinuum/server/http-plane/http-json string-contains?)
+        (only-in :tao3k/kontinuum/server/wire/http-json string-contains?)
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 

@@ -9,8 +9,8 @@
 ;;;   2. `M15a + M15c`: First-Byte CSR + Wait-Free 16KiB SPSC Cold Byte-DFA
 ;;;      multi-state compilation (`64` JSON-like states, `w=1/4/8`).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

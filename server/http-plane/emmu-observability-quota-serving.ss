@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
-        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+        (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

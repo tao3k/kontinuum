@@ -9,8 +9,8 @@
 ;;; digit-rule planning to `:tao3k/kontinuum/compiler/contract-decoder/plan-validator`
 ;;; and owns vocab-bitset masking and repair receipt synthesis.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator
         "./types.ss")
 

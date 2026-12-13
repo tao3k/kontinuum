@@ -15,8 +15,8 @@
 ;;;        proactive idle eviction, fail-closed critical backpressure, and zero-leak drain.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/sync/atomic
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

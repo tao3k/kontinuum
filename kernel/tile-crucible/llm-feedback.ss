@@ -26,7 +26,7 @@
         (only-in :clan/poo/object .def .o .@ .cc object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         :tao3k/kontinuum/std/contracts/types
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
                  +tile-op-spec-schema-id+)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "./formal-cas.ss"

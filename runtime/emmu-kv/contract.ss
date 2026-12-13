@@ -235,8 +235,8 @@
                            (cons (string-append "RAW_MSL_STRING_IN_SCHEME_AST: " sub "/" name)
                                  violations))))))
                  (directory-files dir)))))
-         '("kernel/tile-pipeline/graph-ast"
-           "kernel/tile-pipeline/vpt-shaders"
+         '("kernel/tile-pipeline/features/graph-ast"
+           "kernel/tile-pipeline/features/vpt-shaders"
            "kernel/tile-pipeline/profiles"
            "runtime/decode/platforms"
            "profiles/platforms/specs"))
@@ -256,7 +256,7 @@
                      forb-imps)))))
            (.@ self cpu-no-cast-dirs)))
        (let ((forb-ctrl (.@ self forbidden-gpu-control-tokens)))
-         (%for-each-ss-file (path-expand "kernel/tile-pipeline/graph-ast" root-dir) "graph-ast"
+         (%for-each-ss-file (path-expand "kernel/tile-pipeline/features/graph-ast" root-dir) "graph-ast"
            (lambda (full rel)
              (let ((txt (%read-code-text-no-comments full)))
                (for-each

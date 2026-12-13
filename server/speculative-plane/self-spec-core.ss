@@ -6,14 +6,14 @@
 ;;; (`server/speculative-plane/self-spec-core.ss`, split from `server/speculative-plane/self-spec.ss`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor

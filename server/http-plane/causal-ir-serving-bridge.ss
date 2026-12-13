@@ -21,7 +21,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor)

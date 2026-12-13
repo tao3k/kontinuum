@@ -23,11 +23,11 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/profiles/platforms/objects

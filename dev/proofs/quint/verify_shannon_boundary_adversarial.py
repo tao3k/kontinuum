@@ -918,9 +918,9 @@ def audit_repository_contracts() -> Dict[str, object]:
         "kernel/tile-crucible/objects.ss",
         "kernel/tile-crucible/types.ss",
         "kernel/tile-crucible/interface.ss",
-        "kernel/tile-pipeline/tile-op-prototypes.ss",
-        "kernel/tile-pipeline/tile-op-clos-dispatch.ss",
-        "kernel/tile-pipeline/tile-op-spec-frontend.ss",
+        "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss",
+        "kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch.ss",
+        "kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend.ss",
         "server/http-plane/tile-crucible-openapi.ss",
         "server/http-plane/tile-crucible-serving.ss",
         "server/http-plane/build.ss",
@@ -1018,7 +1018,7 @@ def audit_repository_contracts() -> Dict[str, object]:
             assert ":tao3k/kontinuum/kernel/" not in code_only, f"Layer cycle in {rel} (kernel import)"
             assert ":tao3k/kontinuum/server/" not in code_only, f"Layer cycle in {rel} (server import)"
 
-    proto_txt = (REPO_ROOT / "kernel/tile-pipeline/tile-op-prototypes.ss").read_text(encoding="utf-8")
+    proto_txt = (REPO_ROOT / "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss").read_text(encoding="utf-8")
     for vtok in forbidden_vendor_tokens:
         assert vtok not in proto_txt, f"Forbidden vendor GPU token '{vtok}' in tile-op-prototypes.ss"
     assert "AttentionSuperTileOp." in proto_txt and ".emit-ast:" in proto_txt.split("AttentionSuperTileOp.")[1]

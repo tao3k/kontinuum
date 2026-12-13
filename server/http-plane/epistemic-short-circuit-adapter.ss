@@ -22,8 +22,8 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
-        :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline

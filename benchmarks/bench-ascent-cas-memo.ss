@@ -9,7 +9,7 @@
 ;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss` across 16 / 32 / 64-node Coding Agent C4 DAGs.
 
 (import :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session)
 

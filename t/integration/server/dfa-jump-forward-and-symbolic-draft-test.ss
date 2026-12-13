@@ -15,9 +15,9 @@
 ;;;      acceptance, 4x wave compression, zero COW slab leaks).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider

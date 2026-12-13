@@ -19,7 +19,7 @@
 ;;;              and end-to-end wall speedup vs 16x independent HTTP rollouts!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/encoding/json
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/encoding/json
         :std/os/signal
         "./lib/eval-http.ss")
 

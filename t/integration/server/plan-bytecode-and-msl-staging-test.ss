@@ -9,7 +9,7 @@
 ;;;      Audit0ULP / scratch-aliasing / digest-tamper rejection, and LIVE CPU +
 ;;;      Apple Metal bit-exact (`fnv64`) forward execution parity vs legacy ModelSpec.
 ;;;   2. Pillar 2: Homoiconic Scheme -> Apple Metal MSL Staging Compiler
-;;;      (`kernel/tile-pipeline/msl-staging.ss` + `server/compute-plane/kernel-staging.ss` +
+;;;      (`kernel/tile-pipeline/features/msl-staging/msl-staging.ss` + `server/compute-plane/kernel-staging.ss` +
 ;;;      `runtime/evolution/engine.ss`), CAS cache persistence & hits, isolated OS
 ;;;      subprocess 0-ULP qualification (`kontinuum-metal-eval-worker`), atomic live
 ;;;      PSO promotion (`rmsnorm_f32`, `residual_rmsnorm_f32`, `flash_gqa_s8_merge`),
@@ -19,10 +19,10 @@
 ;;;      custody (`Audit0ULP` fail-closed vs `FastCommodity` CUDA provider routing).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/kernel-staging)

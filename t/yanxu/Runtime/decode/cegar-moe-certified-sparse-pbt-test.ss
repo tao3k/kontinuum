@@ -12,9 +12,9 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/kernel/tile-lang/objects
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-router-mass-tiles
                  emit-moe-router-mass-tiles-ast)
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
         :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver)

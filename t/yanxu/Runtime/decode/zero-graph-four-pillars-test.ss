@@ -13,14 +13,14 @@
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
         :tao3k/kontinuum/kernel/tile-lang/objects
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  emit-zero-shift-hoisted-tiles-ast)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles
                  emit-coalesced-lmhead-mma-tiles-ast)
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner

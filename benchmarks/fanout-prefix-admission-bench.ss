@@ -23,7 +23,7 @@
         (lp (fx+ i 1))))
     v))
 
-;; Legacy boxed Scheme bignum FNV-1a over a prompt (matches server/http-plane/http-json.ss:159).
+;; Legacy boxed Scheme bignum FNV-1a over a prompt (matches server/wire/http-json.ss:159).
 (def (scheme-bignum-fnv1a-s32 (tv :~ s32vector?) (salt : :integer))
   (let ((n (s32vector-length tv)))
     (let lp ((i 0) (h salt))

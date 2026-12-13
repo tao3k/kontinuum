@@ -32,7 +32,7 @@
                    "server/scheduler-plane/runtime-profile.ss"
                    "models/spec/objects.ss"
                    "models/hybrid-ssm/objects.ss"
-                   "kernel/tile-pipeline/tile-algebra.ss"
+                   "kernel/tile-pipeline/features/msl-staging/tile-algebra.ss"
                    "profiles/platforms/tile-prototypes.ss"
                    "kernel/tile-pipeline/objects.ss"
                    "compiler/graph-ir/plan-bytecode.ss"

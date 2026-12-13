@@ -9,9 +9,9 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call .mix .cc)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         :tao3k/kontinuum/kernel/tile-crucible/objects
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap)

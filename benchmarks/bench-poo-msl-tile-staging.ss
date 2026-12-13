@@ -10,12 +10,12 @@
 ;;; negative-control mutant rejection, and cold/warm CAS PSO promotion.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime 
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/compute-plane/kernel-staging)
 
 (export main)

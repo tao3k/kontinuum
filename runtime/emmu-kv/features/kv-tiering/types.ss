@@ -30,5 +30,4 @@
     'emmu-kv/kv-tiering-feature
     'kv-tiering
     'emmu-kv-tiering
-    'emmu-kv-two-tier-offload-prefetch-and-admission
-    required-export-slot: 'kv-tiering-iface))
+    'emmu-kv-two-tier-offload-prefetch-and-admission))

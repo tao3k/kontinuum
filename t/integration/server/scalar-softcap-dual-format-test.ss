@@ -12,8 +12,8 @@
 ;;;      `blk.%u.ffn_gate_up_exps.weight` -> WBT install -> load & 0-ULP parity
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :std/os/pid
         (only-in :std/encoding/json json->string)
         :tao3k/kontinuum/models/profile/binding-core

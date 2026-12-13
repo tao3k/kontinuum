@@ -25,7 +25,7 @@
 ;;;        `shutdown-live-cadence-orchestrator!` clears all hooks idempotently with zero leaks.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
         :std/string/utf8
         :std/net/address
@@ -37,7 +37,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator

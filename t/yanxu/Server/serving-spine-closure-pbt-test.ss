@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine

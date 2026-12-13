@@ -11,7 +11,7 @@
 ;;; circular imports and zero ASCII digits in module filenames. Re-exported
 ;;; transparently by `async-microkernel-wave.ss`.
 
-(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+(import (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
                  e2e-head-open
                  e2e-head-close!
                  e2e-proj-sparse!

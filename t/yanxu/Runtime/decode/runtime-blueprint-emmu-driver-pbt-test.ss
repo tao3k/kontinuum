@@ -12,8 +12,8 @@
         (only-in :clan/poo/object .cc)
         :tao3k/kontinuum/models/spec/objects
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-ports-and-prologue
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         :tao3k/kontinuum/runtime/emmu-kv/blueprint-residency-admission
         :tao3k/kontinuum/runtime/decode/blueprint-plan-driver)
 

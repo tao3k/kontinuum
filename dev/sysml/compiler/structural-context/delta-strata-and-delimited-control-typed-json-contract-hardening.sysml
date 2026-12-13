@@ -3,7 +3,7 @@
 
 // SysML v2 Structural & Security Verification Contract for ADR-0170 (REQ-JPROTO-71..75):
 //   - Pure leaf canonical extractors (`rc-opt-bool`, `rc-opt-finite-float`, `rc-opt-string`)
-//     added alongside `rc-opt-exact-int` in `server/http-plane/route-contract.ss`
+//     added alongside `rc-opt-exact-int` in `server/wire/route-contract.ss`
 //   - Fail-closed exact-int, strict-bool, and strict-string hardening across all 10
 //     `server/delta-strata/` HTTP route dispatchers while preserving 403-before-400
 //     tenant-isolation precedence on `/v1/serving/head-plan` and `/v1/serving/cache-gate`

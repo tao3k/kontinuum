@@ -7,8 +7,8 @@
 ;;;   over a REAL Loopback TCP/HTTP1.1 + Strict JSON-String-Aware SSE Socket
 ;;;   (`unified-http-listener.ss` + live Metal 3 MoE Ring + ARM64 I8MM Q6_K Sparse LM-Head).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+(import :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving

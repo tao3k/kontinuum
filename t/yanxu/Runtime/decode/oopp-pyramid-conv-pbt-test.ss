@@ -10,10 +10,10 @@
 
 (import :std/test
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/hc-ssm-gdn-wy
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/oopp-wave-planner
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)

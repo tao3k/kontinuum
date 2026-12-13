@@ -12,9 +12,9 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/smooth-roofline
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge

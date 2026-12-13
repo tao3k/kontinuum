@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

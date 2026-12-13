@@ -9,14 +9,14 @@
 ;;;      `build-fanout-upstream` with `0` `optimize: #f` and `0` `(string=? (substring`
 ;;;      in `dev/just/build.just`, preserving root `build.ss` <= 60 LOC.
 ;;;   3. REQ-JPROTO-63: Unified `rc-opt-exact-int` & `rc-any-invalid?` in
-;;;      `server/http-plane/route-contract.ss` (deduplicated from streaming serving).
+;;;      `server/wire/route-contract.ss` (deduplicated from streaming serving).
 ;;;   4. REQ-JPROTO-64: Zero remaining unchecked `(or (hash-get ...) NUM)` integer
 ;;;      extractions across all `server/http-plane/emmu-*-serving.ss` adapters; live
 ;;;      adversarial string/float/bool/negative/overflow payloads fail closed with
 ;;;      deterministic HTTP 400/403 across all 6 hardened adapters.
 
 (import :std/test
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving

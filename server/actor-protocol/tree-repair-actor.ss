@@ -30,11 +30,11 @@
 ;;;      guaranteeing `live_cow_slabs == 0`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/control
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/reasoning/temporal-causality/store

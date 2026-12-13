@@ -20,13 +20,13 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/completion
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/completion
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency

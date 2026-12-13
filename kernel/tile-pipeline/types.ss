@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol List String)
+        (only-in :clan/poo/type define-type Type. Function. Record Object Bool Or Exactly Symbol List String)
         (only-in :clan/poo/number Integer))
 (export (struct-out tile-task-node)
         (struct-out tile-pipeline-ir)
@@ -138,6 +138,14 @@
                metal-tile-execution-report-metal-0ulp-gemm?: [(.cc Function. inputs: [MetalTileExecutionReportType] outputs: [Bool])]
                metal-tile-execution-report-tokens-executed: [(.cc Function. inputs: [MetalTileExecutionReportType] outputs: [Integer])]
                metal-tile-execution-report-mask-compliant?: [(.cc Function. inputs: [MetalTileExecutionReportType] outputs: [Bool])]
-               metal-tile-execution-report-zero-leak?: [(.cc Function. inputs: [MetalTileExecutionReportType] outputs: [Bool])])
+               metal-tile-execution-report-zero-leak?: [(.cc Function. inputs: [MetalTileExecutionReportType] outputs: [Bool])]
+               msl-staging: [Object optional: #t]
+               tile-op-lattice: [Object optional: #t]
+               unary-quant-ast: [Object optional: #t]
+               decode-ssm-ast: [Object optional: #t]
+               attention-moe-ast: [Object optional: #t]
+               vpt-shaders: [Object optional: #t]
+               graph-ast: [Object optional: #t]
+               shader-bundles: [Object optional: #t])
        identity: 'tile-pipeline/scope
        sealed: #t))

@@ -9,7 +9,7 @@
 
 (import :std/test
         :std/encoding/json
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         "./http-e2e-helpers.ss")
 
 (export sealed-openai-e2e-test)

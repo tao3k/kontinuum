@@ -11,9 +11,9 @@
 ;;;   (`MTLDevice newLibraryWithSource:` via `c-kont-metal-verify-msl-compiles`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast)
 
 (export main)
 

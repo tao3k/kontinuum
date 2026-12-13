@@ -12,10 +12,10 @@
 (import (only-in :clan/poo/object .def .@ .cc .o object?)
         (only-in :clan/poo/type define-type Type. Record Symbol List element?)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/kernels
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/kernels
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia)

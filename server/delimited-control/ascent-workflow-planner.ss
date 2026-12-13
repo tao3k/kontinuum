@@ -25,7 +25,7 @@
 
 (import :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
-        :tao3k/kontinuum/server/http-plane/route-contract)
+        :tao3k/kontinuum/server/wire/route-contract)
 
 (export ascent-verify-workflow-schedule
         ascent-workflow-ready-frontier)

@@ -37,8 +37,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
-        :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline

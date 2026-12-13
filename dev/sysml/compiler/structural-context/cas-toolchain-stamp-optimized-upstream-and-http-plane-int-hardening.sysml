@@ -6,7 +6,7 @@
 //     eliminates spurious APFS CAS `clonefile` mtime wipes (`0` spurious wipes; `4s` warm `build-fanout-ffi`)
 //   - Multi-core `-O1 optimize: #t parallelize: #t` Actor-Fanout `build-fanout-upstream`
 //     with `0` `optimize: #f` and `0` `(string=? (substring` in `dev/just/build.just`
-//   - Unified `rc-opt-exact-int` & `rc-any-invalid?` in `server/http-plane/route-contract.ss`
+//   - Unified `rc-opt-exact-int` & `rc-any-invalid?` in `server/wire/route-contract.ss`
 //   - 0 remaining unchecked `(or (hash-get ...) NUM)` sites across all 6
 //     `server/http-plane/emmu-*-serving.ss` adapters (`72 -> 0`), fail-closed 400/403
 

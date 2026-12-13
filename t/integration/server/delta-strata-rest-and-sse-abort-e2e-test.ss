@@ -8,7 +8,7 @@
 ;;; GDN Delimited Abort (`C_METAL_CUDA_FILES_CHANGED=0`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
         :std/os/pid
         :std/encoding/json
         :std/misc/ports

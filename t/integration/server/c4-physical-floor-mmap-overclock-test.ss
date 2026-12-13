@@ -16,10 +16,10 @@
 ;;;   5. Live CPU & Apple Metal `B=1 == B=4` 0-ULP Parity across real physical unload & reload!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/pid
         (only-in :clan/poo/object .def .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer

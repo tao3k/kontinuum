@@ -8,10 +8,10 @@
 ;;; Scheme Compute DAG Bit 27 (CUDA Bounded-SMEM Lineage-Batched Flash-MLA).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :std/test
         :std/os/pid
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/dfa-and-lineage-mla-oracles
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool

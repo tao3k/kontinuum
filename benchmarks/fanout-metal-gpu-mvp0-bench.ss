@@ -8,8 +8,8 @@
 ;;; Workloads [4]-[6] live in `benchmarks/lib/metal-mvp0-workloads.ss`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime 
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime 
         :tao3k/kontinuum/benchmarks/lib/common
         :tao3k/kontinuum/benchmarks/lib/metal-mvp0-workloads)
 (export main)

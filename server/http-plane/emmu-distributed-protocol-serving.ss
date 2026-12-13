@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
-        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+        (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid? rc-single-segment-tail)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

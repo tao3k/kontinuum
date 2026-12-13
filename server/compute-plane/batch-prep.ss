@@ -19,9 +19,9 @@
         :tao3k/kontinuum/server/compute-plane/batch-prep-lanes
         :tao3k/kontinuum/server/compute-plane/batch-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export fanout-prep-runtime-kind
         fanout-adaptive-worker-count

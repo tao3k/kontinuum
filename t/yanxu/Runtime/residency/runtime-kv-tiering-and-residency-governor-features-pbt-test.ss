@@ -55,10 +55,12 @@
         (check (>= m1 m0) => #t)))
 
     (test-case "All five Yuanxu Features satisfy contracts and scope-qualified requires"
-      (let* ((s1 (EnableEmmuKvSliceWorker (.o)))
+      (let* ((base-kv (.o (module := 'emmu-kv) (layer := 'runtime)))
+             (base-rs (.o (module := 'residency) (layer := 'runtime)))
+             (s1 (EnableEmmuKvSliceWorker base-kv))
              (s2 (EnableEmmuKvTiering s1))
              (s3 (EnableEmmuKvDiskStore s2))
-             (s4 (EnableResidencyMemoryGovernor (.o)))
+             (s4 (EnableResidencyMemoryGovernor base-rs))
              (s5 (EnableResidencyWaveGuard s4)))
         (check (element? EmmuKvSliceWorkerFeatureContract s1) => #t)
         (check (element? EmmuKvTieringFeatureContract s2) => #t)
@@ -101,8 +103,8 @@
         (MemoryGovernorIface-reset! mg)
         (check (MemoryGovernorIface-closed? mg) => #f)
         (check (fixnum? (MemoryGovernorIface-pressure-code mg)) => #t)
-        (check (symbol? (MemoryGovernorIface-pressure-level mg)) => #t)
-        (check (hash-table? (MemoryGovernorIface-policy-summary mg)) => #t)
+        (check (string? (MemoryGovernorIface-pressure-level mg)) => #t)
+        (check (pair? (MemoryGovernorIface-policy-summary mg)) => #t)
 
         (ResidencyWaveGuardIface-reset-metrics! wg)
         (check (residency-wave-budget? (ResidencyWaveGuardIface-snapshot-budget wg)) => #t)

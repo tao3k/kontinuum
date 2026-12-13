@@ -10,11 +10,11 @@
         (only-in :clan/poo/object .@ .call .cc)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-distill-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/eagle-self-distiller

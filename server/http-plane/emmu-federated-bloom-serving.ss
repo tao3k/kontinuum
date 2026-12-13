@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
-        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+        (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-u64+ +rc-max-ts-ms+ +rc-max-port+
                  rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy

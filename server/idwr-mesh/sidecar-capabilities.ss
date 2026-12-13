@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export

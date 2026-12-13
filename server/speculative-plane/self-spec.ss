@@ -8,7 +8,7 @@
 ;;; Re-exports core self-speculation & metrics from `server/speculative-plane/self-spec-core.ss`.
 
 (import :gerbil/runtime/thread
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/actor
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads

@@ -23,14 +23,14 @@
 (def Ptq1Q2tB1TgLutCustodyFunflow
   (make-formal-proof-funflow
     identity: 'ptq1-q2t-b1-tglut-custody
-    scope-paths: '("kernel/tile-pipeline/unary-quant-single-batch-fast-ast.ss"
+    scope-paths: '("kernel/tile-pipeline/features/unary-quant-ast/unary-quant-single-batch-fast-ast.ss"
                    "csrc/backends/metal/metal_runtime.m"
                    "csrc/backends/metal/metal_q2t.m"
                    "csrc/backends/metal/metal_q2t_mmap.m"
                    "csrc/backends/metal/metal_exec.m"
-                   "kernel/tile-pipeline/hybrid-ssm-ast.ss"
+                   "kernel/tile-pipeline/features/decode-ssm-ast/hybrid-ssm-ast.ss"
                    "csrc/backends/metal/metal_hybrid_ssm.m"
-                   "kernel/tile-pipeline/looped-depth-ast.ss")
+                   "kernel/tile-pipeline/features/decode-ssm-ast/looped-depth-ast.ss")
     quint-spec: "dev/proofs/quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody.qnt"
     quint-adversarial: "dev/proofs/quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody_adversarial.qnt"
     quint-invariant: "invAll"

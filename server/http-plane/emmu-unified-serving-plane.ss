@@ -38,7 +38,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
-        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+        (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

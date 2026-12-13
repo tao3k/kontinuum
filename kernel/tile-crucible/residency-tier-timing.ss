@@ -18,7 +18,7 @@
         (only-in :clan/poo/object .o .@ .cc)
         (only-in :clan/poo/type define-type Record Symbol Bool List)
         :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         "./wave-boundary.ss"
         "./hardware-timing.ss"
         "./wave-timing.ss")

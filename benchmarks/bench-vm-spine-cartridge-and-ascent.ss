@@ -17,7 +17,7 @@
 ;;;      Spine Discovery & Stratified-Negation PIC Admission.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/encoding/json
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/encoding/json
         :std/os/signal
         "./lib/eval-http.ss")
 

@@ -29,4 +29,4 @@
     'residency-wave-guard
     'residency-wave-guard
     'residency-raii-wave-guard-and-desktop-pacer
-    required-export-slot: 'residency-wave-guard-iface))
+    required-export-slot: 'telemetry-collector))

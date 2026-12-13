@@ -15,7 +15,7 @@
 ;;;      `server/scheduler-plane/scheduler-core.ss` and pass live lifecycle/wave smoke verification.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
@@ -234,7 +234,7 @@
         (check (not (not (string-contains drv "__std-make-spec"))) => #t)
         (check (not (not (string-contains drv "defbuild-script"))) => #t)
         (check (string-contains drv "+server-lib-modules+") => #f)
-        (check (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/kernel/tile-pipeline/shader-bundles"))
+        (check (filter (lambda (f) (%file-has-exact-import? f ":tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/shader-bundles"))
                        (cons "server/http-plane/kontinuum-serve.ss" srv-files)) => '())
         (check (not (not (string-contains bjust "generate-metal-shaders"))) => #t)
         (check (not (not (string-contains bjust "-MMD -MF"))) => #t)

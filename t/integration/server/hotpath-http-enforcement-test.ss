@@ -18,8 +18,8 @@
 ;;;      Q4_0 throughput gate (`>= 25 tok/s`) + `Audit0ULP` custody sanity check.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :clan/poo/object .o .@ .+ .call .mix)
         :std/sync/atomic
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator

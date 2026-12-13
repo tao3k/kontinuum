@@ -16,7 +16,7 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-resumable-silicon-route

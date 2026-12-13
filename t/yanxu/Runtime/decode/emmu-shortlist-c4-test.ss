@@ -25,12 +25,12 @@
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-mv-wide
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/spec-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/sxhalf-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra)
 
 (export emmu-shortlist-c4-test)
 
@@ -298,12 +298,12 @@
           (lambda ()
             ;; Comments alone must NOT trigger false positives:
             (wr "runtime/decode/ok.ss" "; compiler/abi/c-ast in comment")
-            (wr "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss" "; simd_sum rollback_wave")
+            (wr "kernel/tile-pipeline/features/graph-ast/batch-mv-wide.ss" "; simd_sum rollback_wave")
             (check (audit-c-scheme-boundary tmp) => '())
             ;; Inject all 3 forbidden escapes (including nested subdir under runtime/decode!):
             (wr "runtime/decode/platforms/bad.ss" "(import :tao3k/kontinuum/compiler/abi/c-ast)")
             (wr "kernel/tile-pipeline/graph-ast/bad.ss" "(def x 'rollback_wave)")
-            (wr "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss" "(def y 'simd_sum)")
+            (wr "kernel/tile-pipeline/features/graph-ast/batch-mv-wide.ss" "(def y 'simd_sum)")
             (let ((vs (audit-c-scheme-boundary tmp))
                   (has-tag? (lambda (xs tag)
                               (and (ormap (lambda (s) (string-contains s tag)) xs) #t))))

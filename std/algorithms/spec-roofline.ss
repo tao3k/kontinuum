@@ -2,6 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; [LEGACY — SUPERSEDED BY SHANNON PREDICTIVE ENTROPY LAW (54.02)]
+;;; Replaced by `:tao3k/kontinuum/std/algorithms/entropy-tree-governor`
+;;; (`EntropyTreeGovernor.`, `BPAT` Bytes-per-Accepted-Token metric, and
+;;; Maxwell's Demon observer cost bound; see
+;;; `docs/50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org`).
+;;; Retained solely while historical Yuanxu Feature `+spec-roofline` proofs and
+;;; migration tests remain active; do NOT wire new decode paths to this module.
+;;;
 ;;; Top-Level Yuanxu `Std.Algorithms` Engine: First-Principles Hardware Roofline
 ;;; & Coupon-Collector MoE Analytical Speculative Horizon Solver
 ;;; (`std/algorithms/spec-roofline.ss`).

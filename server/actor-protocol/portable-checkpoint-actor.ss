@@ -23,10 +23,10 @@
 ;;;        semantic suffix repair with exact `live_cow_slabs == slabs_before`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/actor
         :std/control
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store

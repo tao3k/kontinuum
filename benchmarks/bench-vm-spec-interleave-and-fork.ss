@@ -17,7 +17,7 @@
 ;;;          live Actor-Fanout `sqlite3 :memory:` verifier).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/os/signal
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/os/signal
         :std/sync/threads
         "./lib/eval-http.ss")
 

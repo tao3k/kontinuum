@@ -9,14 +9,14 @@
 ;;;     and fail-closed rejection of forged digests, non-0ULP ops, and mismatched schedules.
 ;;;   - Cross-Backend Single-Grammar C11/MSL/CUDA CST (`compiler/abi/c/` +
 ;;;     `compiler/abi/gpu-dsl.ss` + `compiler/abi/c-ast.ss` +
-;;;     `kernel/tile-pipeline/cross-backend-ast.ss`):
+;;;     `kernel/tile-pipeline/features/msl-staging/cross-backend-ast.ss`):
 ;;;     ONE unified `gerbil-parser` `compiler/abi/c/grammar.ss` CST emits BOTH Apple Silicon
 ;;;     Metal MSL (live-compiled on `MTLDevice`) AND NVIDIA CUDA C++ (live
 ;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :std/test
         :std/os/pid
@@ -26,7 +26,7 @@
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
-        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge

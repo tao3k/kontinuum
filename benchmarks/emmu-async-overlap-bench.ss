@@ -9,7 +9,7 @@
 ;;;   Verified `0-ULP` bit-exact vs serial across 10-layer `Qwen4-35B-A3B` & `Gemma-4-26B`!
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor

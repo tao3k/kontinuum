@@ -19,7 +19,7 @@
 (import :std/interface
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
                  host-hw-ram-mb
                  host-hw-available-ram-bytes
                  host-hw-vm-pressure-level)

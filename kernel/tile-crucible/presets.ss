@@ -5,7 +5,7 @@
 ;;; Production-Grade Declarative POO Tile Crucible Suites for Real Fused
 ;;; Operators in `kernel/tile-pipeline` (`kernel/tile-crucible/presets.ss`).
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+(import :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         "./formal-cas.ss"
         "./crucible.ss"
         "./macros.ss"

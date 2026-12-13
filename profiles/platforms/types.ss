@@ -17,7 +17,7 @@
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "../inference/types.ss")
 

@@ -13,7 +13,7 @@
 ;;;        `Safetensors == GGUF` and `Metal == CPU` generated text parity, and `live_cow_slabs=0`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/encoding/json
         :std/os/signal
         "./http-e2e-helpers.ss")

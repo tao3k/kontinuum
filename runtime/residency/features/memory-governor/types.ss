@@ -32,4 +32,4 @@
     'memory-governor
     'residency-memory-governor
     'residency-three-tier-unified-memory-stability-governor
-    required-export-slot: 'memory-governor-iface))
+    required-export-slot: 'engine))

@@ -33,7 +33,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/objects
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         "types.ss")
 
 (export

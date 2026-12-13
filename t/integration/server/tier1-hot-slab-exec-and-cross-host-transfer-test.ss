@@ -24,7 +24,7 @@
 ;;;        (`hot_pool_dispatch_hits > 0`) with 0-ULP identical FNV-64 logits to Node A!
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/actor
         :std/io
         :std/net/address
@@ -40,7 +40,7 @@
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
         (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/expert-raw-slab-lane)

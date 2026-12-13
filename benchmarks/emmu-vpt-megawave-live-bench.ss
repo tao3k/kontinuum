@@ -15,7 +15,7 @@
 ;;;     2. Live 2-Bank Async Metal 3 Overlap || 4 E-Core TDP-Paced `ATTN-3` Stage-0!
 
 (import :tao3k/kontinuum/runtime/emmu-kv/vpt-megawave
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (def (fmt1 x)

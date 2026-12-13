@@ -19,7 +19,7 @@
         (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :std/time/time
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/composable-residency-mesh)
 
 (export LaneActuatorProto.

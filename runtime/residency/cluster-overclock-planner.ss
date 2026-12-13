@@ -16,7 +16,7 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :gerbil-ascent/program/api
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export (struct-out cluster-peer-capacity)
         (struct-out cluster-offload-plan)

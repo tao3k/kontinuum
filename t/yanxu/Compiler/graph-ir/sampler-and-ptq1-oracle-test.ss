@@ -11,7 +11,7 @@
 ;;;      CUDA Algebraic-Collapse `PTQ1_0` Compute DAG Flag Lowering (80 cases).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :std/test
         :clan/poo/object

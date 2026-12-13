@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
-        (only-in :tao3k/kontinuum/server/http-plane/route-contract
+        (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

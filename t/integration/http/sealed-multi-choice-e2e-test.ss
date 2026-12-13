@@ -21,7 +21,7 @@
 ;;;      - Clean SIGTERM drain with `live_cow_slabs=0, dram_live_slabs=0`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/test
         :std/encoding/json
         :std/os/signal

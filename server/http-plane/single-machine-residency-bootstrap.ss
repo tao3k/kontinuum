@@ -15,7 +15,7 @@
 ;;;     or the 5 GiB floor cannot safely co-host two models.
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, ZERO `:t`/`Any`.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool

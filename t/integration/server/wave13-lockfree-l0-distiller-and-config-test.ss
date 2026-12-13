@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/http-plane/http-json)
+        :tao3k/kontinuum/server/wire/route-contract
+        :tao3k/kontinuum/server/wire/http-json)
 
 (export wave13-lockfree-l0-distiller-and-config-test)
 

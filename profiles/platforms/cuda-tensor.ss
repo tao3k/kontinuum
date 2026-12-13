@@ -10,7 +10,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .mix)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "./types.ss"

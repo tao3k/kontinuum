@@ -21,8 +21,8 @@
         (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "./crucible.ss")
 
@@ -396,7 +396,7 @@
                  (display ";;; FunFlow Digest  : " p) (display dag-dig p) (newline p)
                  (newline p)
                  (display "(import (only-in :clan/poo/object .mix .cc)\n" p)
-                 (display "        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes\n" p)
+                 (display "        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes\n" p)
                  (display "        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)\n\n" p)
                  (display "(export\n" p)
                  (for-each

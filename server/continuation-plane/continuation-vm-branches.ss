@@ -8,11 +8,11 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/control
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine

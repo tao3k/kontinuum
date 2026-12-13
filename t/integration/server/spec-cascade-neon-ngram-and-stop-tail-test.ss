@@ -16,10 +16,10 @@
 ;;;      across multi-token split stops, UTF-8/CJK stops, and 512-token outputs.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export spec-cascade-neon-ngram-and-stop-tail-test)

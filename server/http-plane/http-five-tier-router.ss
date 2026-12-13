@@ -39,8 +39,8 @@
                  default-think-trap-governor-iface)
         (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
                  run-governed-think-loop!)
-        "http-json.ss"
-        "epistemic-wire-codec.ss"
+        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "epistemic-short-circuit-adapter.ss")
 
 (export

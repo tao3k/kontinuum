@@ -11,7 +11,7 @@
 ;;;   - `online-exec-plan->hash` & `online-solver-metrics` telemetry invariants
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/compute-plane/batch-prep

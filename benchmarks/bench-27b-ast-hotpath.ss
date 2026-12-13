@@ -16,7 +16,7 @@
 ;;;     - `head_rmsnorm_f32` (Q/K):    d=256,   nH=24    ( 32x/tok T=1,  48x/tok T=3)
 ;;;   Total: 289/289 (T=1) & 433/433 (T=3) Norm+Hadamard dispatches/token!
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+(import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge)
 
 (export main)

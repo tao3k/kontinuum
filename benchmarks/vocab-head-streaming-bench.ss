@@ -8,7 +8,7 @@
 ;;;   `Q6_K` Vocab-Head on `Qwen4-35B-A3B` (`H=2048`) & `Gemma-4-26B` (`H=3840`).
 
 (import
- :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
+ :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler

@@ -23,7 +23,7 @@
 ;;;        `live_cow_slabs_delta == 0`), proving zero SSM corruption across rewinds.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/test
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         :std/os/signal
         "./http-e2e-helpers.ss")
 

@@ -27,7 +27,7 @@
         (only-in :clan/poo/object .o)
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/server/delta-strata/proof-audit
         :tao3k/kontinuum/server/delta-strata/incremental-witness

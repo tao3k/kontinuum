@@ -13,17 +13,17 @@
 ;;;   and atomically promotes certified 0-ULP PSOs.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime        :tao3k/kontinuum/profiles/inference/kernel-profile
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
-        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/qwen-hybrid-ops-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-amx-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-roofline-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-fast-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-roofline-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 

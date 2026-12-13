@@ -7,11 +7,11 @@
 ;;; `delta.tool_calls` Runtime Glue for PR #1's Sealed 5-Route OpenAI Server.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

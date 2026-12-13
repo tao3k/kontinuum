@@ -10,12 +10,13 @@
 (import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        :tao3k/kontinuum/std/algorithms/spec-roofline
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        :tao3k/kontinuum/std/algorithms/spec-roofline ; [LEGACY — superseded by entropy-tree-governor (54.02)]
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
@@ -34,16 +35,18 @@
   ;; POO + json-proto Decode Strategy Prototypes & Registry
   DecodeBase.
   B1BaselineDecode.
+  EntropyCascadedDecode.
   LosslessSpecDecode.
   MtpHybridDecode.
-  SelfDraftDecode.
+  SelfDraftDecode.      ; [LEGACY — refuted by 54.02 Maxwell's Demon Guardrail 2]
   TreeSpecDecode.
-  TurboGradedKDecode.
+  TurboGradedKDecode.   ; [LEGACY — refuted by 54.02 Target Sanctity Guardrail 1]
   register-decode-strategy!
   register-decode-json-file!
   registered-decode-strategies
   resolve-decode-strategy
-  ;; Formally verified Governor primitives (Lean Theorem 5 / Quint INV-4 & INV-7)
+  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & legacy clamp/horizon helpers
+  entropy-governed-wave-width
   clamp-gamma
   next-governor-gamma
   ;; Pluggable Multi-Platform Backend & Engine Lifecycle
@@ -91,19 +94,23 @@
   persistent-rpc?:    #t
   description:        "Base prototype for Kontinuum model-blind decode strategies")
 
-(def B1BaselineJson   (json-proto DecodeStrategyContract "./strategies/b1-baseline.json"))
-(def LosslessSpecJson (json-proto DecodeStrategyContract "./strategies/lossless-spec.json"))
-(def MtpHybridJson    (json-proto DecodeStrategyContract "./strategies/mtp-hybrid.json"))
-(def SelfDraftJson    (json-proto DecodeStrategyContract "./strategies/self-draft.json"))
-(def TreeSpecJson     (json-proto DecodeStrategyContract "./strategies/tree-spec.json"))
-(def TurboGradedKJson (json-proto DecodeStrategyContract "./strategies/turbo-graded-k.json"))
+(def B1BaselineJson      (json-proto DecodeStrategyContract "./strategies/b1-baseline.json"))
+(def EntropyCascadedJson (json-proto DecodeStrategyContract "./strategies/entropy-cascaded.json"))
+(def LosslessSpecJson    (json-proto DecodeStrategyContract "./strategies/lossless-spec.json"))
+(def MtpHybridJson       (json-proto DecodeStrategyContract "./strategies/mtp-hybrid.json"))
+(def SelfDraftJson       (json-proto DecodeStrategyContract "./strategies/self-draft.json"))
+(def TreeSpecJson        (json-proto DecodeStrategyContract "./strategies/tree-spec.json"))
+(def TurboGradedKJson    (json-proto DecodeStrategyContract "./strategies/turbo-graded-k.json"))
 
-(.def (B1BaselineDecode.   @ [B1BaselineJson   DecodeBase.]))
-(.def (LosslessSpecDecode. @ [LosslessSpecJson DecodeBase.]))
-(.def (MtpHybridDecode.    @ [MtpHybridJson    DecodeBase.]))
-(.def (SelfDraftDecode.    @ [SelfDraftJson    DecodeBase.]))
-(.def (TreeSpecDecode.     @ [TreeSpecJson     DecodeBase.]))
-(.def (TurboGradedKDecode. @ [TurboGradedKJson DecodeBase.]))
+(.def (B1BaselineDecode.      @ [B1BaselineJson      DecodeBase.]))
+(.def (EntropyCascadedDecode. @ [EntropyCascadedJson DecodeBase.]))
+(.def (LosslessSpecDecode.    @ [LosslessSpecJson    DecodeBase.]))
+(.def (MtpHybridDecode.       @ [MtpHybridJson       DecodeBase.]))
+;; [LEGACY — Refuted by Shannon Predictive Entropy Law 54.02 Guardrail 2 / Theorem 16]
+(.def (SelfDraftDecode.       @ [SelfDraftJson       DecodeBase.]))
+(.def (TreeSpecDecode.        @ [TreeSpecJson        DecodeBase.]))
+;; [LEGACY — Refuted by Shannon Predictive Entropy Law 54.02 Guardrail 1 (Target Sanctity)]
+(.def (TurboGradedKDecode.    @ [TurboGradedKJson    DecodeBase.]))
 
 (def +decode-strategy-registry+ (make-cow-registry))
 
@@ -136,6 +143,7 @@
 
 (for-each register-decode-strategy!
           (list B1BaselineDecode.
+                EntropyCascadedDecode.
                 LosslessSpecDecode.
                 MtpHybridDecode.
                 SelfDraftDecode.
@@ -143,8 +151,26 @@
                 TurboGradedKDecode.))
 
 ;; -------------------------------------------------------------------------
-;; 2. Formally Verified Adaptive Horizon Governor (Lean Thm 5 / Quint INV-7)
+;; 2. Core First Law (54.02) Shannon Predictive Entropy Wave Width Governor
+;;    + Legacy Adaptive Horizon Helpers
 ;; -------------------------------------------------------------------------
+
+;; Select optimal lossless speculative wave width `B*` strictly under the
+;; Shannon Predictive Entropy Law (`54.02`):
+;;   - High-surprisal steps (`H_t > 3.5 bits`) or Maxwell's Demon observer-cost
+;;     violations gate cleanly to `B* = 1`.
+;;   - Otherwise delegates directly to `entropy-governor-select-width` over the
+;;     calibrated candidate node tree so every byte pays strictly for irreducible
+;;     information gain (`BPAT`).
+(def (entropy-governed-wave-width (gov : entropy-tree-governor)
+                                  (entropy-bits : :flonum)
+                                  (path-probs : :f32vector)
+                                  (avail-n : :fixnum)
+                                  (max-hw-b : :fixnum := 16)
+                                  (obs-ratio-fn : :procedure := (lambda (_b) 0.0)))
+  => :fixnum
+  (entropy-width-decision-chosen-width
+    (entropy-governor-select-width gov entropy-bits path-probs avail-n max-hw-b obs-ratio-fn)))
 
 ;; Mirrors `Kontinuum.DecodeEngine.clampGamma`: guarantees `1 <= B <= max-batch` and `pos + B < max-seq`.
 (def (clamp-gamma (proposed : :fixnum) (max-gamma : :fixnum) (pos : :fixnum) (max-seq : :fixnum))

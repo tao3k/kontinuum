@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime)
 
 (export
   current-server-quiescent-crucible-coordinator

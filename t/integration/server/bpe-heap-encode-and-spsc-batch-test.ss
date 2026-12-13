@@ -15,7 +15,7 @@
 ;;;      plus fail-closed rejection of OOB / empty UTF-8 spans.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 

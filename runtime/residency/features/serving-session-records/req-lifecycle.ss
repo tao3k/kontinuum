@@ -12,7 +12,7 @@
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom Actor wrappers, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol

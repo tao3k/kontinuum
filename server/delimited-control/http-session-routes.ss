@@ -15,7 +15,7 @@
 ;;;     - `POST /v1/sessions/save`       - `POST /v1/sessions/load`
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger

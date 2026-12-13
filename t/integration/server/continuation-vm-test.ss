@@ -5,17 +5,17 @@
 ;;; Actor-Fanout Server Unit Suite: Route-1 Continuation-Native Programmable
 ;;; Inference-Time Compute VM, Async fan-out Verifiers & 0-ULP RLVR/GRPO Rollouts
 ;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
-;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
+;;; `server/continuation-plane/continuation-vm.ss`, `server/wire/route-contract.ss`).
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/compiler/program-ir/core
-        :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/wire/route-contract
+        :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session

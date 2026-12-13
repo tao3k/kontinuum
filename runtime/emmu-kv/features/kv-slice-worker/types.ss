@@ -28,5 +28,4 @@
     'emmu-kv/kv-slice-worker-feature
     'kv-slice-worker
     'emmu-kv-slice-worker
-    'emmu-kv-bounded-slice-background-copy-worker
-    required-export-slot: 'kv-slice-worker-iface))
+    'emmu-kv-bounded-slice-background-copy-worker))

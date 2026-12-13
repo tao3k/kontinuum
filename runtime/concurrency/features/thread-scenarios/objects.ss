@@ -8,8 +8,8 @@
 ;;; `Runtime.concurrency`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         "../../objects.ss"
         "types.ss")
 
