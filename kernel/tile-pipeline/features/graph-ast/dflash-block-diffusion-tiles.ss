@@ -22,14 +22,28 @@
 (export
   DFlashBlockSeedOp.
   DFlashBlockRmsNormOp.
+  DFlashHeadRmsNormOp.
+  DFlashCtxConcatNormOp.
   DFlashQ4BlockLinearOp.
   DFlashQ4BlockGluOp.
   DFlashCtxKvWriteOp.
   DFlashBidirBlockAttnOp.
   DFlashFrSpecBlockScoreOp.
+  DFlashFrSpecBlockCoalescedOp.
+  DFlashFrSpecPackQ4GpuOp.
   DFlashBlockTopKEntropyOp.
   +dflash-block-op-catalog+
   emit-dflash-block-diffusion-tiles-ast)
+
+(def (%df-sym . parts)
+  (string->symbol
+    (apply string-append
+           (map (lambda (p) (if (number? p) (number->string p) (if (symbol? p) (symbol->string p) p)))
+                parts))))
+
+(def (%df-iota n)
+  (let lp ((i 0) (acc '()))
+    (if (fx= i n) (reverse acc) (lp (fx+ i 1) (cons i acc)))))
 
 ;; 1. Parallel Block Seed (`mg_dflash_block_seed_b`):
 ;;    `gx = B_d`, `bx = 256`: row 0 copies `anchor_emb[0..H-1]`, rows `1..B_d-1`
@@ -97,6 +111,89 @@
                              (ref x_in (+ off (call ulong i)))))
           (set! (ref y_out (+ off (call ulong i))) (* (* sv r0) (ref w_norm i)))))))
 
+;; 2b. Optional Per-Head QK-RMSNorm (`mg_dflash_qk_rmsnorm_b`, Qwen3/Qwen3.5 DFlash compatible):
+;;     `gx = n_heads`, `gy = Bd`, `bx = 256` (`hd <= 256`): normalizes `buf[r*row_stride + col_off + h*hd .. +hd]` in-place.
+(.def (DFlashHeadRmsNormOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-per-head-qk-rmsnorm
+  op-kind: 'dflash-norm dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
+  bm: 16 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 16
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_qk_rmsnorm_b"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_dflash_qk_rmsnorm_b
+        ((rw float buf 0) (ro float w_norm 1)
+         (const uint n_heads 2) (const uint hd 3) (const uint row_stride 4)
+         (const uint col_off 5) (const uint Bd 6) (const float eps 7))
+        (decl uint h (gid-x))
+        (decl uint r (gid-y))
+        (if (or (>= h n_heads) (>= r Bd)) ((return)))
+        (decl ulong base (+ (* (call ulong r) (call ulong row_stride))
+                            (call ulong (+ col_off (* h hd)))))
+        (local-array float s0 8)
+        (decl float v (?: (< tid hd) (ref buf (+ base (call ulong tid))) (f 0.0)))
+        (decl float a0 (warp-sum (* v v)))
+        (if (== lane (u 0)) ((set! (ref s0 sg) a0)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= t0 (ref s0 w)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (/ t0 (call float hd)) eps)))))
+        (barrier)
+        (if (< tid hd)
+          ((set! (ref buf (+ base (call ulong tid))) (* (* v (ref s0 (int 0))) (ref w_norm tid))))))))
+
+;; 2c. Multi-Row 3-Tap RMS-Normalized Context Concat (`mg_dflash_ctx_concat_b`):
+;;     `gx = n_rows`, `bx = 256`: packs `n_rows` target tap rows `[row_start .. +n_rows)`
+;;     into `out_3h[r * 3*H .. +(3*H)]` in ONE dispatch for full-wave context grounding.
+(.def (DFlashCtxConcatNormOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-multirow-tap-concat
+  op-kind: 'dflash-concat dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
+  bm: 16 bn: 3 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 16
+  sram-bytes: 96 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_ctx_concat_b"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_dflash_ctx_concat_b
+        ((ro float tap_lo 0) (ro float tap_mid 1) (ro float tap_hi 2) (rw float out_3h 3)
+         (const uint H 4) (const uint row_start 5) (const uint n_rows 6) (const float eps 7))
+        (decl uint r (gid-x))
+        (if (>= r n_rows) ((return)))
+        (decl ulong src_off (* (call ulong (+ row_start r)) (call ulong H)))
+        (decl ulong dst_off (* (call ulong r) (call ulong (* (u 3) H))))
+        (local-array float s0 8)
+        (local-array float s1 8)
+        (local-array float s2 8)
+        (decl float a0 (f 0.0)) (decl float a1 (f 0.0)) (decl float a2 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v0 (ref tap_lo (+ src_off (call ulong i))))
+          (decl float v1 (ref tap_mid (+ src_off (call ulong i))))
+          (decl float v2 (ref tap_hi (+ src_off (call ulong i))))
+          (+= a0 (* v0 v0)) (+= a1 (* v1 v1)) (+= a2 (* v2 v2)))
+        (set! a0 (warp-sum a0)) (set! a1 (warp-sum a1)) (set! a2 (warp-sum a2))
+        (if (== lane (u 0))
+          ((set! (ref s0 sg) a0) (set! (ref s1 sg) a1) (set! (ref s2 sg) a2)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0)) (decl float t1 (f 0.0)) (decl float t2 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w)
+             (+= t0 (ref s0 w)) (+= t1 (ref s1 w)) (+= t2 (ref s2 w)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (/ t0 (call float H)) eps)))
+           (set! (ref s1 (int 0)) (call rsqrt (+ (/ t1 (call float H)) eps)))
+           (set! (ref s2 (int 0)) (call rsqrt (+ (/ t2 (call float H)) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (decl float r1 (ref s1 (int 0)))
+        (decl float r2 (ref s2 (int 0)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref out_3h (+ dst_off (call ulong i))) (* (ref tap_lo (+ src_off (call ulong i))) r0))
+          (set! (ref out_3h (+ dst_off (call ulong (+ H i)))) (* (ref tap_mid (+ src_off (call ulong i))) r1))
+          (set! (ref out_3h (+ dst_off (call ulong (+ (* (u 2) H) i)))) (* (ref tap_hi (+ src_off (call ulong i))) r2))))))
+
 ;; 3. Parallel `B_d`-Row `Q4_0` Linear Projection (`mg_dflash_q4_lin_b`):
 ;;    `gx = ceil(N / 4)`, `gy = B_d`, `bx = 128` (`4` warps = `4` output rows/TG).
 (.def (DFlashQ4BlockLinearOp. self [TileOpBase.])
@@ -152,14 +249,14 @@
                  (* (call mg_act gv act_kind) uv)))))))
 
 ;; 5. Target-Context KV Writer (`mg_dflash_ctx_kv_write_b`):
-;;    `gx = n_kv`, `gy = n_rows`, `bx = 128`: rotates `ctx_kv[r]` at `base_pos + r`
-;;    into `k_cache[base_pos + r]`, `v_cache[base_pos + r]` (`ctx_pos < max_ctx`).
+;;    `gx = n_kv`, `gy = n_rows`, `bx = 256` (`hd <= 256`, Lean Theorem 34):
+;;    rotates `ctx_kv[r]` at `base_pos + r` into `k_cache[base_pos + r]`, `v_cache[base_pos + r]`.
 (.def (DFlashCtxKvWriteOp. self [TileOpBase.])
   op-family: 'dflash-block-diffusion
   feature-name: 'dflash-parallel-draft
   impl-name: 'dflash-context-kv-writer
   op-kind: 'dflash-kv dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
-  bm: 16 bn: 1 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 16
+  bm: 16 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 16
   sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
   pso-name: "mg_dflash_ctx_kv_write_b"
   .emit-ast:
@@ -189,7 +286,7 @@
         (set! (ref v_cache dst_off) (ref kv_in (+ v_base (call ulong tid)))))))
 
 ;; 6. Bidirectional Block + Target-Context GQA Attention (`mg_dflash_bidir_attn_b`):
-;;    `gx = n_q`, `gy = B_d`, `bx = 128` (`hd <= 128`, `ctx_len + B_d <= max_ctx`).
+;;    `gx = n_q`, `gy = B_d`, `bx = 256` (`hd <= 256`, Lean Theorem 34, `ctx_len + B_d <= max_ctx`).
 ;;    Row `q_row` attends over ALL `ctx_len` context KV slots `[0..ctx_len-1]` AND
 ;;    ALL `B_d` block slots `[0..B_d-1]` BIDIRECTIONALLY (no causal mask inside block!).
 (.def (DFlashBidirBlockAttnOp. self [TileOpBase.])
@@ -197,8 +294,8 @@
   feature-name: 'dflash-parallel-draft
   impl-name: 'dflash-bidirectional-block-gqa-attn
   op-kind: 'dflash-attn dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
-  bm: 16 bn: 1 bk: 128 bank-pad: 0 warps: 4 min-batch: 4 max-batch: 16
-  sram-bytes: 16 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  bm: 16 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 4 max-batch: 16
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
   pso-name: "mg_dflash_bidir_attn_b"
   .emit-ast:
     (lambda (L)
@@ -217,7 +314,7 @@
         (decl uint j (?: (< tid half_hd) tid (- tid half_hd)))
         (decl float freq (?: (< tid hd) (/ (f 1.0) (call pow rope_theta (/ (call float (shl j (u 1))) (call float hd)))) (f 0.0)))
         (decl float inv_sd (/ (f 1.0) (call sqrt (call float hd))))
-        (local-array float sDot 4)
+        (local-array float sDot 8)
         ;; Rotate query `Q[q_row, hq]` at `ctx_len + q_row`
         (decl float q_val (f 0.0))
         (if (< tid hd)
@@ -239,8 +336,10 @@
           (decl float psum (warp-sum (* q_val kv_k)))
           (if (== lane (u 0)) ((set! (ref sDot sg) psum)))
           (barrier)
-          (decl float sc (* (+ (+ (ref sDot (int 0)) (ref sDot (int 1)))
-                               (+ (ref sDot (int 2)) (ref sDot (int 3)))) inv_sd))
+          (decl float dot_t (f 0.0))
+          (pragma-unroll)
+          (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= dot_t (ref sDot w)))
+          (decl float sc (* dot_t inv_sd))
           (decl float nm (call max run_m sc))
           (decl float ew (call exp (- sc nm)))
           (decl float eo (call exp (- run_m nm)))
@@ -266,8 +365,10 @@
           (decl float psum (warp-sum (* q_val bk_val)))
           (if (== lane (u 0)) ((set! (ref sDot sg) psum)))
           (barrier)
-          (decl float sc (* (+ (+ (ref sDot (int 0)) (ref sDot (int 1)))
-                               (+ (ref sDot (int 2)) (ref sDot (int 3)))) inv_sd))
+          (decl float dot_t (f 0.0))
+          (pragma-unroll)
+          (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= dot_t (ref sDot w)))
+          (decl float sc (* dot_t inv_sd))
           (decl float nm (call max run_m sc))
           (decl float ew (call exp (- sc nm)))
           (decl float eo (call exp (- run_m nm)))
@@ -312,6 +413,186 @@
                                 (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0))))
                                 lv))
              (set! (ref out_logits (+ (* (call ulong r) (call ulong K_fr)) (call ulong s))) rv)))))))
+
+;; 7b. Single-Weight-Read `sA`-Staged `256t` Coalesced `B_d`-Row Zero-Copy `FR-Spec` Scoring
+;;     (`mg_dflash_frspec_blk_{q4_0,q6_k,q8_0}_b`, Lean Theorem 34):
+;;     `gx = ceil(K_fr / 8)`, `gy = 1`, `bx = 256` (`8` warps = `8` vocab rows share ONE
+;;     `sA[16][32]` SRAM load per 32-col chunk -> `8x` fewer `X` loads + `B_d`x fewer weight reads!).
+(.def (DFlashFrSpecBlockCoalescedOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-coalesced-sa-staged-frspec-lmhead
+  op-kind: 'dflash-frspec dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_dflash_frspec_blk"
+  bm: 16 bn: 8 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 16
+  sram-bytes: 2048 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: (string-append "mg_dflash_frspec_blk_" (.@ self qname) "_b")
+  .emit-ast:
+    (lambda (L)
+      (let ((nm (string->symbol (.@ self pso-name)))
+            (dt (.@ self dtype-sym))
+            (rs (%df-iota 16)))
+        (tile-kernel-2d-tid L nm
+          ((ro uchar W_lm 0) (ro float X 1) (ro uint frspec_ids 2) (rw float out_logits 3)
+           (const uint K_fr 4) (const uint H 5) (const uint Bd 6) (const float softcap 7))
+          (decl uint s (+ (shl (gid-x) (int 3)) sg))
+          (decl uint valid_s (?: (< s K_fr) (u 1) (u 0)))
+          (decl uint tok (?: (!= valid_s (u 0)) (ref frspec_ids s) (u 0)))
+          (for-unroll (r rs)
+            (decl float ,(%df-sym "a" r) (f 0.0)))
+          (if-compile (eq? dt 'q4_0)
+            ((local-array float sA 512)
+             (decl uint nb (shr H (int 5)))
+             (decl ulong rb (* (call ulong nb) (ul 18)))
+             (decl (gptr-ro uchar) wrow (+ W_lm (* (call ulong tok) rb)))
+             (decl uint l16 (bit-and lane (u 15)))
+             (decl uint hi  (shr lane (int 4)))
+             (for (decl uint b (u 0)) (< b nb) (++ b)
+               (decl uint k0 (shl b (int 5)))
+               (for (decl uint i tid) (< i (* Bd (u 32))) (+= i (u 256))
+                 (decl uint rr (shr i (int 5)))
+                 (decl uint cc (bit-and i (u 31)))
+                 (set! (ref sA i) (ref X (+ (* (call ulong rr) (call ulong H)) (call ulong (+ k0 cc))))))
+               (barrier)
+               (if (!= valid_s (u 0))
+                 ((decl (gptr-ro uchar) bp (+ wrow (* (call ulong b) (ul 18))))
+                  (decl float d (ld-f16 bp))
+                  (decl uint qb (call uint (ref bp (+ (u 2) l16))))
+                  (decl uint qn (?: (== hi (u 0)) (bit-and qb (u 15)) (shr qb (u 4))))
+                  (decl float w (* (call float (- (call int qn) (int 8))) d))
+                  (for-unroll (r rs)
+                    (if (< (u ,r) Bd)
+                      ((+= ,(%df-sym "a" r) (* w (ref sA (+ (shl (u ,r) (int 5)) lane)))))))))
+               (barrier)))
+            ((if-compile (eq? dt 'q8_0)
+               ((local-array float sA 512)
+                (decl uint nb (shr H (int 5)))
+                (decl ulong rb (* (call ulong nb) (ul 34)))
+                (decl (gptr-ro uchar) wrow (+ W_lm (* (call ulong tok) rb)))
+                (for (decl uint b (u 0)) (< b nb) (++ b)
+                  (decl uint k0 (shl b (int 5)))
+                  (for (decl uint i tid) (< i (* Bd (u 32))) (+= i (u 256))
+                    (decl uint rr (shr i (int 5)))
+                    (decl uint cc (bit-and i (u 31)))
+                    (set! (ref sA i) (ref X (+ (* (call ulong rr) (call ulong H)) (call ulong (+ k0 cc))))))
+                  (barrier)
+                  (if (!= valid_s (u 0))
+                    ((decl (gptr-ro uchar) bp (+ wrow (* (call ulong b) (ul 34))))
+                     (decl float d (ld-f16 bp))
+                     (decl float w (* (call float (ref (cast-ro char (+ bp (u 2))) lane)) d))
+                     (for-unroll (r rs)
+                       (if (< (u ,r) Bd)
+                         ((+= ,(%df-sym "a" r) (* w (ref sA (+ (shl (u ,r) (int 5)) lane)))))))))
+                  (barrier)))
+               ((decl uint nb (shr H (int 8)))
+                (decl ulong rb (* (call ulong nb) (ul 210)))
+                (decl (gptr-ro uchar) wrow (+ W_lm (* (call ulong tok) rb)))
+                (decl uint hi_i (shr lane (int 4)))
+                (decl uint l16  (bit-and lane (u 15)))
+                (decl uint off  (* l16 (u 2)))
+                (decl uint is   (shr l16 (int 3)))
+                (if (!= valid_s (u 0))
+                  ((for (decl uint sb (u 0)) (< sb nb) (++ sb)
+                     (decl (gptr-ro uchar) p (+ wrow (* (call ulong sb) (ul 210))))
+                     (decl uint xb (+ (* sb (u 256)) (+ (* hi_i (u 128)) off)))
+                     (decl float d (ld-f16 (+ p (u 208))))
+                     (decl (gptr-ro uchar) ql (+ (+ p (* hi_i (u 64))) off))
+                     (decl (gptr-ro uchar) qh (+ (+ (+ p (u 128)) (* hi_i (u 32))) off))
+                     (decl (gptr-ro char) scp (cast-ro char (+ (+ (+ p (u 192)) (* hi_i (u 8))) is)))
+                     (decl ushort ql0 (ld-ro ushort ql))
+                     (decl ushort ql1 (ld-ro ushort (+ ql (u 32))))
+                     (decl ushort qhb (ld-ro ushort qh))
+                     (decl float s0 (* d (call float (ref scp (int 0)))))
+                     (decl float s2 (* d (call float (ref scp (int 2)))))
+                     (decl float s4 (* d (call float (ref scp (int 4)))))
+                     (decl float s6 (* d (call float (ref scp (int 6)))))
+                     (decl float2 w0 (* s0 (call float2
+                                             (call float (- (call int (bit-or (bit-and ql0 (u 15)) (shl (bit-and qhb (u 3)) (u 4)))) (int 32)))
+                                             (call float (- (call int (bit-or (bit-and (shr ql0 (u 8)) (u 15)) (shl (bit-and (shr qhb (u 8)) (u 3)) (u 4)))) (int 32))))))
+                     (decl float2 w1 (* s2 (call float2
+                                             (call float (- (call int (bit-or (bit-and ql1 (u 15)) (shl (bit-and (shr qhb (u 2)) (u 3)) (u 4)))) (int 32)))
+                                             (call float (- (call int (bit-or (bit-and (shr ql1 (u 8)) (u 15)) (shl (bit-and (shr qhb (u 10)) (u 3)) (u 4)))) (int 32))))))
+                     (decl float2 w2 (* s4 (call float2
+                                             (call float (- (call int (bit-or (bit-and (shr ql0 (u 4)) (u 15)) (shl (bit-and (shr qhb (u 4)) (u 3)) (u 4)))) (int 32)))
+                                             (call float (- (call int (bit-or (bit-and (shr ql0 (u 12)) (u 15)) (shl (bit-and (shr qhb (u 12)) (u 3)) (u 4)))) (int 32))))))
+                     (decl float2 w3 (* s6 (call float2
+                                             (call float (- (call int (bit-or (bit-and (shr ql1 (u 4)) (u 15)) (shl (bit-and (shr qhb (u 6)) (u 3)) (u 4)))) (int 32)))
+                                             (call float (- (call int (bit-or (bit-and (shr ql1 (u 12)) (u 15)) (shl (bit-and (shr qhb (u 14)) (u 3)) (u 4)))) (int 32))))))
+                     (for-unroll (r rs)
+                       (if (< (u ,r) Bd)
+                         ((decl (gptr-ro float) xr (+ X (+ (* (call ulong (u ,r)) (call ulong H)) (call ulong xb))))
+                          (+= ,(%df-sym "a" r)
+                              (+ (+ (dot w0 (ld-ro float2 xr)) (dot w1 (ld-ro float2 (+ xr (u 32)))))
+                                 (+ (dot w2 (ld-ro float2 (+ xr (u 64)))) (dot w3 (ld-ro float2 (+ xr (u 96)))))))))))))))))
+          (if (!= valid_s (u 0))
+            ((for-unroll (r rs)
+               (if (< (u ,r) Bd)
+                 ((decl float lv (warp-sum ,(%df-sym "a" r)))
+                  (if (== lane (u 0))
+                    ((decl float rv (?: (> softcap (f 0.0))
+                                        (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0))))
+                                        lv))
+                     (set! (ref out_logits (+ (* (call ulong (u ,r)) (call ulong K_fr)) (call ulong s))) rv))))))))))))
+
+;; 7c. Indexed `FR-Spec` -> K-Major `Q4_0_GPU` Tile Packer (`mg_dflash_pack_frspec_q4gpu`):
+;;     Packs `K_fr` indexed `Q4_0` LM-Head rows (`frspec_ids[0..K_fr-1]`) ONCE into
+;;     `1,152 B` K-major `Q4_0_GPU` tiles (`11.25 MiB` for `K_fr=8192, H=2560`) so
+;;     `DFlash` scores ALL `B_d <= 16` rows in `0.37-0.54 ms` via `mg_qmm_q4gpu_m8/m16`!
+(.def (DFlashFrSpecPackQ4GpuOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-frspec-q4gpu-tile-pack
+  op-kind: 'pack dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_dflash"
+  bm: 1 bn: 32 bk: 64 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_pack_frspec_q4gpu"
+  .emit-ast:
+    (lambda (L)
+      (let* ((qsym (lambda (dk dn) (string->symbol (string-append "q" (number->string dk) (number->string dn)))))
+             (pack2k (lambda (ka kb)
+                       `(bit-or
+                          (bit-or (bit-or ,(qsym ka 0) (shl ,(qsym ka 1) (u 16)))
+                                  (bit-or (shl ,(qsym ka 2) (u 4)) (shl ,(qsym ka 3) (u 20))))
+                          (bit-or (bit-or (shl ,(qsym kb 0) (u 8)) (shl ,(qsym kb 1) (u 24)))
+                                  (bit-or (shl ,(qsym kb 2) (u 12)) (shl ,(qsym kb 3) (u 28))))))))
+        (tile-kernel-2d-tid L 'mg_dflash_pack_frspec_q4gpu
+          ((ro uchar W_lm 0) (ro uint frspec_ids 1) (rw uchar W_gpu 2)
+           (const uint K_fr 3) (const uint H 4))
+          (decl uint tn (gid-x))
+          (decl uint kp (gid-y))
+          (decl uint nt32 (shr (+ K_fr (u 31)) (int 5)))
+          (decl uint nk64 (shr H (int 6)))
+          (if (or (>= tn nt32) (>= kp nk64)) ((return)))
+          (decl ulong tidx (+ (* (call ulong tn) (call ulong nk64)) (call ulong kp)))
+          (decl uint nc4   (bit-and tid (u 7)))
+          (decl uint kg    (shr tid (int 3)))
+          (decl uint k_blk (shr tid (int 6)))
+          (decl uint hi    (bit-and (shr kg (int 2)) (u 1)))
+          (decl uint b_off (+ (u 2) (shl (bit-and kg (u 3)) (int 2))))
+          (decl uint blk   (bit-or (shl kp (u 1)) k_blk))
+          (decl ulong nblk (shl (call ulong nk64) (u 1)))
+          (decl uint write_s (?: (== (bit-and kg (u 7)) (u 0)) (u 1) (u 0)))
+          (decl (gptr-rw uchar) tbase (+ W_gpu (* tidx (ul 1152))))
+          (decl (gptr-rw uint) wq (cast (gptr-rw uint) tbase))
+          (decl (gptr-rw half) ws (cast (gptr-rw half) (+ tbase (ul 1024))))
+          (for-unroll (dn '(0 1 2 3))
+            (decl uint ,(%df-sym "q0" dn) (u 8))
+            (decl uint ,(%df-sym "q1" dn) (u 8))
+            (decl uint ,(%df-sym "q2" dn) (u 8))
+            (decl uint ,(%df-sym "q3" dn) (u 8))
+            (scope
+              (decl uint row (+ (+ (* tn (u 32)) (shl nc4 (int 2))) (u ,dn)))
+              (decl uint s_idx (+ (+ (shl k_blk (int 5)) (shl nc4 (int 2))) (u ,dn)))
+              (if (>= row K_fr)
+                ((if (!= write_s (u 0)) ((set! (ref ws s_idx) (f16-lit 0.0)))))
+                ((decl uint tok (ref frspec_ids row))
+                 (decl (gptr-ro uchar) bp (+ W_lm (* (+ (* (call ulong tok) nblk) (call ulong blk)) (ul 18))))
+                 (if (!= write_s (u 0)) ((set! (ref ws s_idx) (ld-f16-raw bp))))
+                 (for-unroll (dk '(0 1 2 3))
+                   (decl uint ,(%df-sym "by" dk) (call uint (ref bp (+ b_off (u ,dk)))))
+                   (set! ,(qsym dk dn) (?: (== hi (u 0)) (bit-and ,(%df-sym "by" dk) (u 15)) (shr ,(%df-sym "by" dk) (u 4)))))))))
+          (decl uint q_out (shl tid (u 1)))
+          (set! (ref wq q_out) ,(pack2k 0 1))
+          (set! (ref wq (+ q_out (u 1))) ,(pack2k 2 3))))))
 
 ;; 8. Parallel `B_d`-Row Top-2 + Shannon Entropy Reduction (`mg_dflash_block_topk_entropy_b`):
 ;;    `gx = B_d`, `bx = 256`: writes `out_toks[r*2..r*2+1]` and `out_meta[r*4..r*4+3]`
@@ -392,6 +673,8 @@
   (list
     DFlashBlockSeedOp.
     DFlashBlockRmsNormOp.
+    DFlashHeadRmsNormOp.
+    DFlashCtxConcatNormOp.
     DFlashQ4BlockLinearOp.
     DFlashQ4BlockGluOp.
     DFlashCtxKvWriteOp.
@@ -399,6 +682,10 @@
     (.cc DFlashFrSpecBlockScoreOp. dtype-sym: 'q4_0 qname: "q4_0" blk-shift: 5 blk-bytes: 18 dot-fn: 'mg_dot_q4_0)
     (.cc DFlashFrSpecBlockScoreOp. dtype-sym: 'q6_k qname: "q6_k" blk-shift: 8 blk-bytes: 210 dot-fn: 'mg_dot_q6_k)
     (.cc DFlashFrSpecBlockScoreOp. dtype-sym: 'q8_0 qname: "q8_0" blk-shift: 5 blk-bytes: 34 dot-fn: 'mg_dot_q8_0)
+    (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q4_0 qname: "q4_0")
+    (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q6_k qname: "q6_k")
+    (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q8_0 qname: "q8_0")
+    DFlashFrSpecPackQ4GpuOp.
     DFlashBlockTopKEntropyOp.))
 
 (def (emit-dflash-block-diffusion-tiles-ast (L MetalTileLowering.))

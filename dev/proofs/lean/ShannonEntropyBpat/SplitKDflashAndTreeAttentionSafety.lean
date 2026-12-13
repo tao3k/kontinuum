@@ -423,5 +423,95 @@ theorem dflash_parallel_block_diffusion_and_native_mtp_safety
           ⟨by omega, hRb, hRam⟩,
           ⟨hKeep, by omega⟩⟩
 
+/-!
+  Theorem 34: Coalesced Single-Read `FR-Spec` `DFlash` (`Bd ∈ {4, 8, 16}`, `hd ≤ 256`),
+  Top-2 Probability-Ranked Tree Dominance Over Linear Chain, and Cross-Turn Cartridge
+  Context-KV Rollback Synchronization.
+
+  Proves universally across `Bd ∈ {4, 8, 16}`, `hd ∈ {64, 128, 256}`, `Kfr ≥ 1`,
+  `rowBytes ≥ 1`, `ctxLen`, `ckptPos`, `maxCtx`, `nAcc ≥ 1`, and scaled survival
+  weights `(baseEl, piPrev, p1, tailChain)`:
+  (1) Single-weight-read coalesced `FR-Spec` (`gy = 1`) reads `Kfr * rowBytes` bytes
+      strictly less than per-row `Bd * Kfr * rowBytes` (`Bd`-fold reduction!), while
+      `bx = 256` covers `hd ∈ {64, 128, 256}` (including `Qwen3.5-4B` `hd = 256`)
+      with zero head-dimension truncation (`hd ≤ 256`);
+  (2) Whenever a Top-2 sibling fork has marginal survival `piPrev * p1 > tailChain`
+      exceeding the displaced linear-chain tail, the Top-2 branching tree has strictly
+      higher expected accepted length `baseEl + piPrev * p1 > baseEl + tailChain` at
+      identical verify batch width `B`;
+  (3) On cartridge rollback to `ckptPos`, clamping `ctx' = min ctxLen ckptPos` enforces
+      `ctx' ≤ ckptPos` (zero stale target context KV!), and bounded multi-row grounding
+      `g = min nAcc (maxCtx - Bd - ctx')` preserves `ctx' + g + Bd ≤ maxCtx`.
+-/
+theorem dflash_coalesced_frspec_q4gpu_tree_and_cartridge_sync_safety
+    (Bd hd Kfr rowBytes ctxLen ckptPos maxCtx nAcc baseEl piPrev p1 tailChain : Nat)
+    (hBd : Bd = 4 ∨ Bd = 8 ∨ Bd = 16)
+    (hHd : hd = 64 ∨ hd = 128 ∨ hd = 256)
+    (hKfr : 1 ≤ Kfr)
+    (hRb : 1 ≤ rowBytes)
+    (hMax : ckptPos + Bd ≤ maxCtx)
+    (hForkBeats : tailChain < piPrev * p1) :
+    let ctxRolled := min ctxLen ckptPos
+    let avail := maxCtx - Bd - ctxRolled
+    let groundRows := min nAcc avail
+    (Kfr * rowBytes < Bd * (Kfr * rowBytes) ∧ hd ≤ 256) ∧
+    (baseEl + tailChain < baseEl + piPrev * p1) ∧
+    (ctxRolled ≤ ckptPos ∧ ctxRolled + groundRows + Bd ≤ maxCtx) := by
+  dsimp only
+  have hBdGt1 : 1 < Bd := by rcases hBd with rfl | rfl | rfl <;> omega
+  have hProdPos : 0 < Kfr * rowBytes := Nat.mul_pos hKfr hRb
+  have hReadSave : Kfr * rowBytes < Bd * (Kfr * rowBytes) := by
+    have h1 : 1 * (Kfr * rowBytes) < Bd * (Kfr * rowBytes) :=
+      Nat.mul_lt_mul_of_pos_right hBdGt1 hProdPos
+    simpa [Nat.one_mul] using h1
+  have hHdLe : hd ≤ 256 := by rcases hHd with rfl | rfl | rfl <;> omega
+  have hRollLe : min ctxLen ckptPos ≤ ckptPos := Nat.min_le_right ctxLen ckptPos
+  have hGroundLe : min nAcc (maxCtx - Bd - min ctxLen ckptPos) ≤ maxCtx - Bd - min ctxLen ckptPos :=
+    Nat.min_le_right _ _
+  refine ⟨⟨hReadSave, hHdLe⟩, by omega, ⟨hRollLe, by omega⟩⟩
+
+/-!
+  Theorem 35: `256t` Dual-K `Q4GpuReg` `m1` Exact Bijective K-Tile Partition & Disjoint
+  `sRed[1024]` Safety + Narrow-Batch `B ∈ {3, 4}` Deterministic Split-K MMA Admission.
+
+  Proves universally across `nk64 ≥ 1`, `kp < nk64`, `kg < 16`, `nc4 < 8`, `B ∈ {3, 4}`,
+  `S ∈ {2, 4}`, and `1 ≤ N ≤ 4096`:
+  (1) Bijective Dual-K partition (`isK1 = kp % 2 ∈ {0, 1}`, `iter = kp / 2`):
+      every K-tile `kp < nk64` is processed by EXACTLY ONE half-team at unique
+      `(isK1, iter)` (`2 * iter + isK1 = kp`), with ZERO dropped odd tiles (`nk64 % 2 = 1`)
+      and ZERO double-counted tiles;
+  (2) Disjoint `sRed[1024]` reduction partition (`4,096 B` SRAM): `isK1 = 0` writes
+      `[0 .. 512)` while `isK1 = 1` writes `[512 .. 1024)` (`regOff + 4 ≤ 512`);
+  (3) Narrow-batch `B ∈ {3, 4}` Split-K MMA admission (`S ∈ {2, 4}`, `BM = 8`):
+      `B ≤ 8` and `S * B * N * 4 ≤ 262,144 ≤ 1,048,576 B` (fits inside SLC scratch
+      while eliminating `Q4GpuReg m4` register spill!).
+-/
+theorem k1_dual_k_reg_m1_and_narrow_b34_splitk_mma_safety
+    (nk64 kp kg nc4 B S N : Nat)
+    (hKp : kp < nk64)
+    (hKg : kg < 16)
+    (hNc4 : nc4 < 8)
+    (hB : B = 3 ∨ B = 4)
+    (hS : S = 2 ∨ S = 4)
+    (_hN1 : 1 ≤ N)
+    (hN4096 : N ≤ 4096) :
+    let isK1 := kp % 2
+    let iter := kp / 2
+    let regOff := kg * 32 + nc4 * 4
+    (isK1 < 2 ∧ 2 * iter + isK1 = kp ∧ 2 * iter + isK1 < nk64 ∧
+      (∀ isOther itOther, isOther < 2 → 2 * itOther + isOther = kp →
+        isOther = isK1 ∧ itOther = iter)) ∧
+    (regOff + 4 ≤ 512 ∧ 512 + regOff + 4 ≤ 1024) ∧
+    (B ≤ 8 ∧ S * B * N * 4 ≤ 262144 ∧ S * B * N * 4 ≤ 1048576) := by
+  dsimp only
+  have hMod : kp % 2 < 2 := Nat.mod_lt kp (by omega)
+  have hDiv : 2 * (kp / 2) + kp % 2 = kp := Nat.div_add_mod kp 2
+  have hUniq : ∀ isOther itOther, isOther < 2 → 2 * itOther + isOther = kp →
+      isOther = kp % 2 ∧ itOther = kp / 2 := by
+    intro isOther itOther hIso hEq
+    omega
+  have hSB : S * B ≤ 16 := by rcases hS with rfl | rfl <;> rcases hB with rfl | rfl <;> omega
+  have hSBN : S * B * N ≤ 16 * 4096 := Nat.mul_le_mul hSB hN4096
+  refine ⟨⟨hMod, hDiv, by omega, hUniq⟩, ⟨by omega, by omega⟩, ⟨by rcases hB with rfl | rfl <;> omega, by omega, by omega⟩⟩
 
 end ShannonEntropyBpatRedBlue

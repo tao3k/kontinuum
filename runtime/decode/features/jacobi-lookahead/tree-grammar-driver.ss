@@ -28,6 +28,7 @@
         "../../cegar-early-exit-driver.ss"
         "../../moe-certified-sparse-driver.ss"
         "../../eagle-tree-draft-engine.ss"
+        "../../dflash-block-drafter.ss"
         "../structural-grammar/types.ss"
         "../structural-grammar/engine.ss"
         "types.ss"
@@ -45,7 +46,7 @@
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   EpistemicWaveDriver.)
 
@@ -217,7 +218,7 @@
 (defstruct epistemic-wave-session
   ((jdrv : jacobi-metal-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
    (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
-   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (entropy-gov : entropy-tree-governor)
+   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (entropy-gov : entropy-tree-governor)
    (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
    (pending-r1-len : :fixnum) (r1-closed-s32 : :s32vector) (r1-mask-u32 : :u32vector) (r1-mask-buf-id : :fixnum)
    (meta4 : :u32vector) (prev2-tok : :fixnum) (prev1-tok : :fixnum) (step-seed : :fixnum)
@@ -237,6 +238,7 @@
                                     moe-sparse-opt:   (moe-sparse-opt #f)
                                     cegar-opt:        (cegar-opt #f)
                                     eagle-opt:        (eagle-opt #f)
+                                    dflash-opt:       (dflash-opt #f)
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
   (let* ((prog (jacobi-metal-driver-prog jdrv))
@@ -250,6 +252,7 @@
       (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
       (and (cegar-live-session? cegar-opt) cegar-opt)
       (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
+      (and (dflash-block-engine? dflash-opt) dflash-opt)
       (create-entropy-tree-governor 2380000000.0
                                     (jacobi-metal-driver-has-moe? jdrv)
                                     (jacobi-metal-driver-has-rec? jdrv))
@@ -266,6 +269,10 @@
 (def (pb-session-attach-eagle! (sess : epistemic-wave-session) eagle-opt) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.eagle-opt (and (eagle-tree-draft-engine? eagle-opt) eagle-opt))) (void))
+
+(def (pb-session-attach-dflash! (sess : epistemic-wave-session) dflash-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.dflash-opt (and (dflash-block-engine? dflash-opt) dflash-opt))) (void))
 
 (def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -604,6 +611,14 @@
                                  (set! s.last-eagle-el el)
                                  (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt))
                                  (values en (if (fx> en 2) 1 0) 0)))
+                              ((and s.dflash-opt (dflash-block-engine-has-weights? s.dflash-opt))
+                               (let-values (((dn dbr del)
+                                             (dflash-engine-propose-tree!
+                                               s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf
+                                               (fxmin (if has-r? 8 16) room) (not has-m?) #f)))
+                                 (set! s.last-eagle-el del)
+                                 (set! s.last-eagle-obs (dflash-block-engine-last-draft-ms s.dflash-opt))
+                                 (values dn dbr 0)))
                               ((and slot (SubMsDraftSlotIface? slot))
                                (jacobi-build-multibranch-tree-v!
                                  s.mb-pool s.prev2-tok s.prev1-tok cur-tok
@@ -642,6 +657,7 @@
                                (w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
+                           (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave!
@@ -660,6 +676,7 @@
                          (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
+                           (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave!
@@ -684,6 +701,7 @@
                                (w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
+                           (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave!
@@ -705,6 +723,7 @@
                            (when s.eagle-opt
                              (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-metal-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
+                           (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt n-acc))
                            (entropy-governor-observe-wave!
                              s.entropy-gov v-n n-acc (flmax 1.0 (fl- (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0) s.last-eagle-obs))
                              s.last-eagle-obs -1.0 0.0 s.last-eagle-el)

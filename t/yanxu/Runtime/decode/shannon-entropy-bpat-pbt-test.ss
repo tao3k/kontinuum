@@ -659,10 +659,10 @@
         (check (and (member "mg_gdn_recurrence_b" seen) #t) => #t)
         (check (and (member "mg_gdn_rmsnorm_gate_b" seen) #t) => #t)))
 
-    (test-case "26. Lean Theorem 32: 5-Backend Deterministic Split-K Q4_0_GPU Linear & Reduce"
+    (test-case "26. Lean Theorems 32 & 35: 5-Backend Deterministic Split-K & 256t Dual-K Reg m1"
       (for-each
         (lambda (L)
-          (check (= (length (emit-split-k-quant-tiles-ast L)) 3) => #t))
+          (check (= (length (emit-split-k-quant-tiles-ast L)) 5) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-split-k-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
@@ -671,21 +671,27 @@
         (check (and (memq 'mg_qmm_q4gpu_sk_m8 knames) #t) => #t)
         (check (and (memq 'mg_qmm_q4gpu_sk_m16 knames) #t) => #t)
         (check (and (memq 'mg_splitk_reduce_f32 knames) #t) => #t)
+        (check (and (memq 'mg_qmm_q4reg_dk_m1 knames) #t) => #t)
+        (check (and (memq 'mg_lmhead_q4reg_dk_m1 knames) #t) => #t)
         (check (= (.@ Q4GpuSplitKLinearOp. bn) 64) => #t)
-        (check (= (.@ Q4GpuSplitKLinearOp. warps) 8) => #t)))
+        (check (= (.@ Q4GpuSplitKLinearOp. warps) 8) => #t)
+        (check (= (.@ Q4GpuRegDualKLinearOp. warps) 8) => #t)))
 
-    (test-case "27. Lean Theorem 33: 5-Backend DFlash Block-Diffusion Tiles, Safetensors & Entropy Gate"
+    (test-case "27. Lean Theorems 33-34: 5-Backend DFlash Coalesced FR-Spec, QK-Norm & Entropy Gate"
       (for-each
         (lambda (L)
-          (check (= (length (emit-dflash-block-diffusion-tiles-ast L)) 10) => #t))
+          (check (= (length (emit-dflash-block-diffusion-tiles-ast L)) 16) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-dflash-block-diffusion-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
       (let* ((ast    (emit-dflash-block-diffusion-tiles-ast MetalTileLowering.))
              (knames (map cadr ast)))
         (check (and (memq 'mg_dflash_block_seed_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_qk_rmsnorm_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_ctx_concat_b knames) #t) => #t)
         (check (and (memq 'mg_dflash_bidir_attn_b knames) #t) => #t)
-        (check (and (memq 'mg_dflash_frspec_q4_0_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_frspec_blk_q4_0_b knames) #t) => #t)
+        (check (and (memq 'mg_dflash_pack_frspec_q4gpu knames) #t) => #t)
         (check (and (memq 'mg_dflash_block_topk_entropy_b knames) #t) => #t))
       ;; Pure-Scheme synthetic `.safetensors` zero-training round-trip
       (let* ((u8  (dflash-build-synthetic-safetensors 64 128 2 1 32 1))
@@ -724,4 +730,42 @@
           (check (= (SubMsDraftSlotIface-propose-lookahead! slot 41 out 4) 3) => #t)
           (check (list (s32vector-ref out 0) (s32vector-ref out 1) (s32vector-ref out 2)) => '(42 43 44))
           (SubMsDraftSlotIface-observe-commit! slot (s32vector 42 43 44 99) 4)
-          (check adv-log => '((4 3 (42 43 44 99)))))))))
+          (check adv-log => '((4 3 (42 43 44 99)))))))
+
+    (test-case "29. Lean Theorem 34: DFlash Top-2 Probability Tree Dominance & Maxwell Guard"
+      (let* ((htoks (u32vector 0 0  10 11  20 21  30 31  40 41  50 51  60 61  70 71))
+             ;; Close Top-1/Top-2 split at slot 1 (0.55/0.40) & slot 2 (0.60/0.35): forks beat chain tail!
+             (hmeta (f32vector 1.0 0.0 0.0 0.0
+                               0.55 0.40 1.2 0.3  0.60 0.35 1.1 0.4  0.55 0.30 1.3 0.3
+                               0.50 0.25 1.5 0.2  0.45 0.20 1.7 0.2  0.40 0.15 1.9 0.2  0.35 0.10 2.0 0.2))
+             (ot (make-s32vector 8 0)) (op (make-s32vector 8 -1))
+             (otc (make-s32vector 8 0)) (opc (make-s32vector 8 -1))
+             (tau-fn (lambda (B) (cond ((<= B 1) 1.0) ((<= B 4) 1.45) (else 1.85)))))
+        (let-values (((vn-t br-t el-t) (dflash-build-entropy-tree! 9 htoks hmeta 8 ot op 6 0.9 18.8 tau-fn #t #t))
+                     ((vn-c br-c el-c) (dflash-build-entropy-tree! 9 htoks hmeta 8 otc opc 6 0.9 18.8 tau-fn #f #t)))
+          (check (= vn-t 6) => #t)
+          (check (= vn-c 6) => #t)
+          (check (> br-t 0) => #t)
+          (check (= br-c 0) => #t)
+          ;; Tree strictly dominates chain at identical budget B=6!
+          (check (> el-t el-c) => #t)
+          ;; Valid topological order `parent[0]=-1`, `0 <= parent[i] < i`
+          (check (= (s32vector-ref op 0) -1) => #t)
+          (do ((i 1 (+ i 1))) ((>= i vn-t))
+            (let ((p (s32vector-ref op i)))
+              (check (and (>= p 0) (< p i)) => #t))))
+        ;; Maxwell's Demon heavy observer (`obs = 10.0 ms > 25% of 18.8 ms`) MUST block to `B=1`!
+        (let-values (((vn-b br-b _el-b) (dflash-build-entropy-tree! 9 htoks hmeta 8 ot op 6 10.0 18.8 tau-fn #t #f)))
+          (check (= vn-b 1) => #t)
+          (check (= br-b 0) => #t))))
+
+    (test-case "30. Lean Theorem 34: HuggingFace model. Prefix + q_norm/k_norm (hd=256) Safetensors"
+      (let* ((u8  (dflash-build-synthetic-safetensors 256 512 2 1 256 1 qk-norm?: #t prefix: "model."))
+             (idx (safetensors-parse-index u8))
+             (qn  (safetensors-lookup idx '("model.layers.0.self_attn.q_norm.weight")))
+             (kn  (safetensors-lookup idx '("model.layers.0.self_attn.k_norm.weight"))))
+        (check (safetensors-index? idx) => #t)
+        (check (and (safetensors-lookup idx '("model.fc.weight")) #t) => #t)
+        (check (and qn kn #t) => #t)
+        (check (safetensors-tensor-entry-shape qn) => '(256))
+        (check (safetensors-tensor-entry-shape kn) => '(256))))))

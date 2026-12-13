@@ -20,6 +20,8 @@
 (export
   Q4GpuSplitKLinearOp.
   SplitKReduceOp.
+  Q4GpuRegDualKLinearOp.
+  Q4GpuRegDualKLmHeadOp.
   +q4-gpu-splitk-op-catalog+
   emit-split-k-quant-tiles-ast)
 
@@ -151,11 +153,142 @@
         (decl ulong y_idx (+ (* (call ulong r) (call ulong y_str)) (call ulong (+ y_col c))))
         (set! (ref Y y_idx) (?: (!= add_y (u 0)) (+ (ref Y y_idx) acc) acc)))))
 
+;; ---------------------------------------------------------------------------
+;; 3. `256t` Dual-K `Q4_0_GPU` Register-Tile Linear `m1` (`mg_qmm_q4reg_dk_m1`)
+;;    & LM-Head `m1` (`mg_lmhead_q4reg_dk_m1`, Lean Theorem 35):
+;;    2 concurrent `128t` half-teams (`is_k1 = tid >> 7`) walk even/odd `kp` tiles
+;;    with `kp + 2` software prefetch, zero K-loop barriers, disjoint `sRed[1024]`.
+;; ---------------------------------------------------------------------------
+
+(.def (Q4GpuRegDualKLinearOp. self [TileOpBase.])
+  op-family: 'q4-gpu-native-reg
+  feature-name: 'q4-gpu-native-mma
+  tile-family: 'coalesced-ktrans-dualk-reg-tile
+  op-kind: 'linear staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_qmm"
+  accum-prec: 'fp32-zero-ulp
+  bm: 1 bn: 32 bk: 64 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 4096 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_qmm_q4reg_dk_m1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_qmm_q4reg_dk_m1
+        ((ro uchar W_gpu 0) (ro float X 1) (rw float Y 2)
+         (const uint N 3) (const uint K 4) (const uint B 5)
+         (const uint y_ctrl 6) (const uint y_stride 7))
+        (decl uint tn (gid-x)) (decl uint n0 (* tn (u 32)))
+        (if (or (>= n0 N) (== B (u 0))) ((return)))
+        (decl uint nk64 (shr K (int 6)))
+        (decl uint add_y (bit-and y_ctrl (u 1)))
+        (decl uint y_col (shr y_ctrl (int 1)))
+        (decl uint y_str (?: (!= y_stride (u 0)) y_stride N))
+        (decl uint is_k1 (shr tid (int 7)))
+        (decl uint ltid  (bit-and tid (u 127)))
+        (decl uint nc4   (bit-and ltid (u 7)))
+        (decl uint kg    (shr ltid (int 3)))
+        (decl uint hs4_idx (bit-or (shl (shr ltid (int 6)) (int 3)) nc4))
+        (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn) (call ulong nk64)) (ul 1152))))
+        (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+        (decl float4 a0 (call float4 (f 0.0)))
+        (decl (gptr-ro float) xp (+ X (shl kg (int 2))))
+        (if (< is_k1 nk64)
+          ((decl (gptr-ro uchar) t0 (+ tptr (* (call ulong is_k1) (ul 1152))))
+           (decl uint2 v_cur  (ref (cast-ro uint2 t0) ltid))
+           (decl half4 hd_cur (ref (cast-ro half4 (+ t0 (ul 1024))) hs4_idx))
+           (for (decl uint kp is_k1) (< kp nk64) (+= kp (u 2))
+             (decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
+             (decl half4 hd hd_cur)
+             (decl uint kp2 (+ kp (u 2)))
+             (if (< kp2 nk64)
+               ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp2) (ul 1152))))
+                (set! v_cur  (ref (cast-ro uint2 tnx) ltid))
+                (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
+             (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
+             (decl float4 xv (ld-ro float4 (+ xp (shl kp (int 6)))))
+             (+= a0 (+ (+ (* w0 (field xv x)) (* w1 (field xv y)))
+                       (+ (* w2 (field xv z)) (* w3 (field xv w))))))))
+        (local-array float sRed 1024)
+        (st-local float4 (+ sRed (+ (shl is_k1 (int 9)) (+ (shl kg (int 5)) (shl nc4 (int 2))))) a0)
+        (barrier)
+        (if (< tid (u 32))
+          ((decl float s (f 0.0))
+           (pragma-unroll)
+           (for (decl uint j (u 0)) (< j (u 16)) (++ j)
+             (+= s (+ (ref sRed (+ (shl j (int 5)) tid))
+                      (ref sRed (+ (u 512) (+ (shl j (int 5)) tid))))))
+           (if (< (+ n0 tid) N)
+             ((decl ulong idx (call ulong (+ y_col (+ n0 tid))))
+              (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) s) s)))))))))
+
+(.def (Q4GpuRegDualKLmHeadOp. self [TileOpBase.])
+  op-family: 'q4-gpu-native-reg
+  feature-name: 'q4-gpu-native-mma
+  tile-family: 'coalesced-ktrans-dualk-reg-tile
+  op-kind: 'lm-head staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_lmhead"
+  accum-prec: 'fp32-zero-ulp
+  bm: 1 bn: 32 bk: 64 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 4096 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_lmhead_q4reg_dk_m1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_lmhead_q4reg_dk_m1
+        ((ro uchar W_gpu 0) (ro float X 1) (rw float blk_val 2) (rw uint blk_idx 3)
+         (const uint V 4) (const uint K 5) (const uint B 6)
+         (const float softcap 7) (const uint n_blks 8))
+        (decl uint tn (gid-x)) (decl uint n0 (* tn (u 32)))
+        (if (or (>= n0 V) (== B (u 0))) ((return)))
+        (decl uint nk64 (shr K (int 6)))
+        (decl uint is_k1 (shr tid (int 7)))
+        (decl uint ltid  (bit-and tid (u 127)))
+        (decl uint nc4   (bit-and ltid (u 7)))
+        (decl uint kg    (shr ltid (int 3)))
+        (decl uint hs4_idx (bit-or (shl (shr ltid (int 6)) (int 3)) nc4))
+        (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn) (call ulong nk64)) (ul 1152))))
+        (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+        (decl float4 a0 (call float4 (f 0.0)))
+        (decl (gptr-ro float) xp (+ X (shl kg (int 2))))
+        (if (< is_k1 nk64)
+          ((decl (gptr-ro uchar) t0 (+ tptr (* (call ulong is_k1) (ul 1152))))
+           (decl uint2 v_cur  (ref (cast-ro uint2 t0) ltid))
+           (decl half4 hd_cur (ref (cast-ro half4 (+ t0 (ul 1024))) hs4_idx))
+           (for (decl uint kp is_k1) (< kp nk64) (+= kp (u 2))
+             (decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
+             (decl half4 hd hd_cur)
+             (decl uint kp2 (+ kp (u 2)))
+             (if (< kp2 nk64)
+               ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp2) (ul 1152))))
+                (set! v_cur  (ref (cast-ro uint2 tnx) ltid))
+                (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
+             (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
+             (decl float4 xv (ld-ro float4 (+ xp (shl kp (int 6)))))
+             (+= a0 (+ (+ (* w0 (field xv x)) (* w1 (field xv y)))
+                       (+ (* w2 (field xv z)) (* w3 (field xv w))))))))
+        (local-array float sRed 1024)
+        (st-local float4 (+ sRed (+ (shl is_k1 (int 9)) (+ (shl kg (int 5)) (shl nc4 (int 2))))) a0)
+        (barrier)
+        (if (< tid (u 32))
+          ((decl float s (f 0.0))
+           (pragma-unroll)
+           (for (decl uint j (u 0)) (< j (u 16)) (++ j)
+             (+= s (+ (ref sRed (+ (shl j (int 5)) tid))
+                      (ref sRed (+ (u 512) (+ (shl j (int 5)) tid))))))
+           (if (> softcap (f 0.0)) ((set! s (* softcap (call tanh (call clamp (/ s softcap) (neg (f 20.0)) (f 20.0)))))))
+           (set! (ref sRed tid) (?: (< (+ n0 tid) V) s (neg (f 1e+30))))))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float bv (neg (f 1e+30))) (decl uint bi (u 0))
+           (for (decl uint c (u 0)) (< c (u 32)) (++ c)
+             (decl float lv (ref sRed c))
+             (if (> lv bv) ((set! bv lv) (set! bi (+ n0 c)))))
+           (set! (ref blk_val tn) bv)
+           (set! (ref blk_idx tn) bi))))))
+
 (def +q4-gpu-splitk-op-catalog+
   (list
-    (.cc Q4GpuSplitKLinearOp. bm: 8  min-batch: 5 max-batch: 8)
+    (.cc Q4GpuSplitKLinearOp. bm: 8  min-batch: 3 max-batch: 8)
     (.cc Q4GpuSplitKLinearOp. bm: 16 min-batch: 9 max-batch: 16)
-    SplitKReduceOp.))
+    SplitKReduceOp.
+    Q4GpuRegDualKLinearOp.
+    Q4GpuRegDualKLmHeadOp.))
 
 (def (emit-split-k-quant-tiles-ast (L MetalTileLowering.))
   (map (lambda (op) ((.@ op .emit-ast) L)) +q4-gpu-splitk-op-catalog+))

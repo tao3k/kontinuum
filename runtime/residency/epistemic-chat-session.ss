@@ -248,15 +248,15 @@
                         (and df (dflash-engine-load-safetensors! df dflash-path)
                              (begin (dflash-engine-install-tap-hook! df tenc) df)))))
          (eff-sl (or sub-ms-slot
-                     (and dflash (dflash-engine->sub-ms-draft-slot dflash))
-                     (and (not keg3-path) (make-native-mtp-sub-ms-draft-slot sess))))
+                     (and (not keg3-path) (not dflash) (make-native-mtp-sub-ms-draft-slot sess))))
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
                                              pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
          (_dfgov (when dflash
                    (set! (dflash-block-engine-governor dflash)
-                         (epistemic-wave-session-entropy-gov ws))))
+                         (epistemic-wave-session-entropy-gov ws))
+                   (pb-session-attach-dflash! ws dflash)))
          (eagle  (and keg3-path
                       (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws)
                                                     max-frspec-k: max-frspec-k)))
@@ -400,7 +400,10 @@
                         0)))
              (del-n  (fx- n-pf eff-st)))
         (when (fx= eff-st 0)
-          (cross-turn-set-live-trajectory! d.cartridge '#s32() 0))
+          (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+          (when d.dflash-engine (dflash-engine-reset! d.dflash-engine)))
+        (when (and (eq? act 'cartridge-restore) d.dflash-engine)
+          (dflash-engine-rollback-ctx! d.dflash-engine eff-st))
         (when (fx> del-n 0)
           (if (and d.eagle-engine (eagle-tree-draft-engine-has-weights? d.eagle-engine))
             ;; Ground EAGLE-3 Draft KV per prefill chunk so every `tap_snap[0..c-1]`
