@@ -11,9 +11,11 @@
 ;;;   2. RFC-0005 `MimoDarkSlotScheduler.` `B_pri + B_dark <= 8` wave admission
 ;;;      and `EntropyTreeGovernor.` exact `BPAT` accounting;
 ;;;   3. True Heterogeneous Mixed Prefill+Decode `is_tree = 2` (`cb_mode`) execution
-;;;      packing `K in [1..8]` completely distinct user conversations over ONE
-;;;      shared prefix `[0 .. P)` + disjoint private KV lanes `[P + b*S .. P + (b+1)*S)`
-;;;      at `0 B` extra weight DRAM with `100% 0-ULP` parity vs solo `B = 1`!
+;;;      packing `K in [1..8]` (banked GDN) or `K in [1..64]` (non-recurrent MoE /
+;;;      pure-attention) distinct user conversations over ONE shared prefix
+;;;      `[0 .. P)` + disjoint private KV lanes `[P + b*S .. P + (b+1)*S)` at
+;;;      `0 B` extra weight DRAM, with zero-stale-state continuous-batching queue
+;;;      slot recycling and trailing idle-lane compaction (Lean Theorems 22-29)!
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO `Any`, ZERO raw mutexes.
 
@@ -34,14 +36,16 @@
   +mimo-coalescer-max-streams-non-recurrent+
   +mimo-gdn-max-bank-bytes+
   (struct-out mimo-coalesced-report)
+  (struct-out mimo-queue-report)
   mimo-discover-min-kv-cap
   mimo-gdn-bank-bytes
   mimo-coalesce-plan-admissible?
+  mimo-coalescer-run-continuous-queue!
   mimo-coalescer-run-heterogeneous-sessions!
   MimoWaveCoalescer.)
 
 (def +mimo-coalescer-max-streams+ 8)
-(def +mimo-coalescer-max-streams-non-recurrent+ 32) ;; Lean Theorem 26: 0 B bank RAM on pure-attention/MoE models!
+(def +mimo-coalescer-max-streams-non-recurrent+ 64) ;; Lean Theorem 28: 0 B bank RAM on pure-attention/MoE models!
 (def +mimo-gdn-max-bank-bytes+ 536870912) ;; 512 MiB (Lean Theorem 23)
 (def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -69,6 +73,33 @@
   final: #t
   id: tao3k/kontinuum#mimo-coalesced-report)
 
+(defstruct mimo-queue-report
+  ((total-requests       : :fixnum)
+   (physical-lanes       : :fixnum)
+   (prefix-len           : :fixnum)
+   (lane-stride          : :fixnum)
+   (min-kv-cap           : :fixnum)
+   (waves-total          : :fixnum)
+   (decode-waves         : :fixnum)
+   (total-gen-tokens     : :fixnum)
+   (recycled-slots       : :fixnum)
+   (trailing-compactions : :fixnum)
+   (mean-active-lanes    : :flonum)
+   (slot-saturation      : :flonum)
+   (recycle-blit-ms      : :flonum)
+   (elapsed-ms           : :flonum)
+   (decode-ms            : :flonum)
+   (aggregate-tps        : :flonum)
+   (per-stream-tps       : :flonum)
+   (bpat-gb              : :flonum)
+   (bpat-reduction-x     : :flonum)
+   (extra-weight-bytes   : :fixnum)
+   (nan-count            : :fixnum)
+   (request-tokens       : :vector))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#mimo-queue-report)
+
 ;; Model-blind scan of compiled `gpu-program` to find the tightest physical KV ring
 ;; capacity across ALL attention layers (e.g., `1024` SWA window on `Gemma-4-26B-A4B`,
 ;; `max-seq` on pure-global models). Prevents silent SWA wrap aliasing in `cb_mode`!
@@ -92,8 +123,8 @@
                           (dk : :fixnum) (n-ch : :fixnum)) => :fixnum
   (* K n-layers (+ (* nv dk dk 4) (* n-ch 4 4))))
 
-;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22, 23, 25 & 26):
-;;   - Pure-attention / MoE (`not has-recurrent?`): `1 <= K <= 32` (`0 B` recurrent bank RAM)
+;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22, 23, 25, 26 & 28):
+;;   - Pure-attention / MoE (`not has-recurrent?`): `1 <= K <= 64` (`0 B` recurrent bank RAM)
 ;;   - Banked hybrid GDN (`gdn-banked?`): `1 <= K <= 8` (`<= 408 MiB < 512 MiB` UMA bank cap)
 ;;   - `P >= 0`, `S >= max-lane-need >= 1`, and `P + K * S <= min-kv-cap`
 (def (mimo-coalesce-plan-admissible? (has-recurrent? : :boolean)
@@ -170,13 +201,16 @@
               (vector-ref bank 5)))
   (void))
 
-;; Broadcast shared-prefix GPU GDN states (`conv_state` + `S_all`) into all `K`
-;; disjoint banks in ONE zero-CPU async GPU blit tape.
-(def (%mimo-gdn-bank-broadcast-prefix! prog bank) => :void
-  (when bank
-    (let* ((K    (:- (vector-ref bank 0) :fixnum))
+;; Broadcast frozen shared-prefix GPU GDN states (`conv_state` + `S_all`) into
+;; selected physical lanes `lanes` (`0 <= b < K`) in ONE zero-CPU async GPU blit
+;; tape (Lean Theorem 29: never touches active sibling lanes `b' != b`!).
+(def (%mimo-gdn-bank-reset-lanes! prog bank lanes) => :flonum
+  (if (or (not bank) (null? lanes))
+    0.0
+    (let* ((t0   (%now-ms))
+           (nlan (length lanes))
            (ents (vector-ref bank 5))
-           (nd   (fx* K (length ents)))
+           (nd   (fx* nlan (length ents)))
            (tape (make-u8vector (fx* nd +dev-disp-bytes+) 0)))
       (let lp ((xs ents) (idx 0))
         (when (pair? xs)
@@ -184,19 +218,31 @@
                  (lh  (vector-ref e 0))
                  (bh  (vector-ref e 1))
                  (esz (vector-ref e 2)))
-            (do ((b 0 (fx+ b 1))) ((fx>= b K))
-              (pack-gpu-blit-copy-256b! tape (fx+ idx b) lh bh esz 0 (* b esz)))
-            (lp (cdr xs) (fx+ idx K)))))
+            (let llp ((ls lanes) (k 0))
+              (when (pair? ls)
+                (let ((b (:- (car ls) :fixnum)))
+                  (pack-gpu-blit-copy-256b! tape (fx+ idx k) lh bh esz 0 (* b esz))
+                  (llp (cdr ls) (fx+ k 1)))))
+            (lp (cdr xs) (fx+ idx nlan)))))
       (let ((tk (gpu-prog-submit-tape! prog tape nd 0)))
         (when (fx< tk 0)
-          (error "mimo-gdn-bank-broadcast-prefix!: blit submit failed" tk))
+          (error "mimo-gdn-bank-reset-lanes!: blit submit failed" tk))
         (gpu-prog-wait-ticket! prog tk)
-        (gpu-prog-release-tickets! prog))))
+        (gpu-prog-release-tickets! prog))
+      (flmax 0.0 (fl- (%now-ms) t0)))))
+
+(def (%mimo-gdn-bank-broadcast-prefix! prog bank) => :void
+  (when bank
+    (let* ((K     (:- (vector-ref bank 0) :fixnum))
+           (lanes (let lp ((b (fx- K 1)) (acc '()))
+                    (if (fx< b 0) acc (lp (fx- b 1) (cons b acc))))))
+      (%mimo-gdn-bank-reset-lanes! prog bank lanes)))
   (void))
 
 ;; Install a chained `graph-tape-encoder` op-rewriter that routes GDN ops (`17` & `19`)
-;; onto the `K`-banked parallel MIMO kernels while preserving any pre-installed
-;; rewriter (e.g., `Q4_0_GPU` Pareto 112-fusion runway) for all linear/GLU/LM-Head ops.
+;; onto the `K`-banked parallel MIMO kernels across `1 <= B <= K` (supporting
+;; trailing idle-lane compaction `eff-K <= K`, Lean Theorem 29) while preserving
+;; any pre-installed rewriter (e.g., `Q4_0_GPU` Pareto runway) for dense ops.
 (def (%mimo-gdn-bank-install-rewriter! tenc bank)
   (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
          (prev-fn (and prev (cdr prev)))
@@ -210,7 +256,7 @@
       (lambda (i op B emit-tg! rem)
         (let ((kind (u32vector-ref op 0)))
           (cond
-            ((and (fx= B K) (fx= kind +mg-op-gdn-conv-silu+))
+            ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-conv-silu+))
              (let ((ent (hash-get cmap i)))
                (if (not ent) 0
                  (let ((b0   (u32vector-ref op 1))
@@ -218,11 +264,11 @@
                        (w0   (u32vector-ref op 9))
                        (n-ch (u32vector-ref op 25))
                        (qstr (fxquotient (u32vector-ref op 37) 4)))
-                   (emit-tg! p-conv (%cdiv n-ch 256) K 1 256 1 1
+                   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
                              `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
-                             `((3 ,n-ch) (4 ,qstr) (5 ,K) (6 1)))
+                             `((3 ,n-ch) (4 ,qstr) (5 ,B) (6 1)))
                    1))))
-            ((and (fx= B K) (fx= kind +mg-op-gdn-recurrence+))
+            ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-recurrence+))
              (let ((ent (hash-get smap i)))
                (if (not ent) 0
                  (let ((b0  (u32vector-ref op 1))
@@ -237,10 +283,10 @@
                        (dk  (u32vector-ref op 27))
                        (ga  (u32vector-ref op 28))
                        (eps (u32vector-ref op 33)))
-                   (emit-tg! p-rec nv K 1 512 1 1
+                   (emit-tg! p-rec nv B 1 512 1 1
                              `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-w w0))
                                (3 ,(%h-w w1)) (4 ,(%h-w w2)) (5 ,(%h-dev bh)) (6 ,(%h-dev b3)))
-                             `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,K) (11 ,ga) (12 ,eps)))
+                             `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,eps)))
                    1))))
             (prev-fn (prev-fn i op B emit-tg! rem))
             (else 0)))))
@@ -269,18 +315,230 @@
        v))
     (else (make-s32vector 0 0))))
 
-;; Execute `K in [1..8]` completely distinct user prompts concurrently over ONE
-;; shared prefix `prefix-toks` (`P >= 0`) using heterogeneous mixed prefill+decode
-;; `is_tree = 2` (`cb_mode`) MIMO waves (`0 B` extra weight DRAM, `100% 0-ULP`!).
-;;
-;;   - `prog`, `tenc`: compiled `gpu-program` + `graph-tape-encoder`
-;;   - `prefix-toks`: shared prefix token IDs (e.g., common system prompt; may be empty)
-;;   - `stream-prompts`: list or vector of `K` distinct non-empty private prompt token seqs
-;;   - `max-gen`: tokens to generate per stream
-;;   - `eos-ids`: stop token IDs (per-stream EOS retirement)
-;;   - `sched-opt`: optional `mimo-dark-slot-scheduler` for RFC-0005 admission telemetry
-;;   - `gov-opt`: optional `entropy-tree-governor` for live `BPAT` accounting
-;;   - `b1-bytes`: full `B = 1` weight bytes (for `BPAT` when `gov-opt` is `#f`)
+(def (%as-max-gens-vec (N : :fixnum) (default-max : :fixnum) max-gens-opt) => :u32vector
+  (let ((v (make-u32vector N (fxmax 1 default-max))))
+    (cond
+      ((vector? max-gens-opt)
+       (do ((i 0 (fx+ i 1))) ((fx>= i (fxmin N (vector-length max-gens-opt))))
+         (u32vector-set! v i (fxmax 1 (:- (vector-ref max-gens-opt i) :fixnum)))))
+      ((pair? max-gens-opt)
+       (let lp ((xs max-gens-opt) (i 0))
+         (when (and (pair? xs) (fx< i N))
+           (u32vector-set! v i (fxmax 1 (:- (car xs) :fixnum)))
+           (lp (cdr xs) (fx+ i 1))))))
+    v))
+
+;; Execute an arbitrary queue of `N >= 1` heterogeneous conversations over ONE
+;; shared immutable prefix `prefix-toks` (`P >= 0`) and `K` physical KV lanes
+;; (`1 <= K <= 8` banked-GDN or `1 <= K <= 64` non-recurrent MoE/attention) via
+;; continuous-batching `is_tree = 2` (`cb_mode`) slot recycling + trailing idle-lane
+;; compaction (Lean Theorems 28 & 29, `0 B` extra weight DRAM, `0` stale-KV leak!).
+(def (mimo-coalescer-run-continuous-queue!
+       prog tenc prefix-toks request-prompts
+       (max-gen : :fixnum := 64)
+       max-lanes: (max-lanes : :fixnum := 0)
+       max-gens:  (max-gens #f)
+       eos-ids:   (eos-ids '())
+       sched-opt: (sched-opt #f)
+       gov-opt:   (gov-opt #f)
+       b1-bytes:  (b1-bytes : :flonum := 4200000000.0))
+  => mimo-queue-report
+  (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+         (pvec     (%as-s32 prefix-toks))
+         (P        (s32vector-length pvec))
+         (rlist    (if (vector? request-prompts) (vector->list request-prompts) request-prompts))
+         (rvecs    (list->vector (map %as-s32 rlist)))
+         (N        (vector-length rvecs))
+         (max-k    (if has-rec?
+                     +mimo-coalescer-max-streams+
+                     +mimo-coalescer-max-streams-non-recurrent+))
+         (min-cap  (mimo-discover-min-kv-cap prog)))
+    (when (fx<= N 0)
+      (error "mimo-coalescer-run-continuous-queue!: empty request queue" N))
+    (let* ((mgvec    (%as-max-gens-vec N max-gen max-gens))
+           (max-need (let lp ((i 0) (m 0))
+                       (if (fx>= i N) m
+                         (let ((pl (s32vector-length (vector-ref rvecs i))))
+                           (when (fx<= pl 0)
+                             (error "mimo-coalescer-run-continuous-queue!: empty private prompt for request" i))
+                           (lp (fx+ i 1) (fxmax m (fx+ pl (u32vector-ref mgvec i))))))))
+           (tot-work (let lp ((i 0) (s 0))
+                       (if (fx>= i N) s
+                         (lp (fx+ i 1) (fx+ s (s32vector-length (vector-ref rvecs i)) (u32vector-ref mgvec i))))))
+           (K        (if (fx> max-lanes 0)
+                       max-lanes
+                       (let ((fit-k (if (and (fx> min-cap P) (fx> max-need 0))
+                                      (fxquotient (fx- min-cap P) max-need)
+                                      0)))
+                         (fxmin N (fxmin max-k fit-k))))))
+      (when (or (fx<= K 0) (fx> K max-k) (fx> K N))
+        (error "mimo-coalescer-run-continuous-queue!: physical lane count K out of bounds" K max-k N))
+      (let* ((gdn-bank (and has-rec? (%mimo-gdn-bank-alloc prog K)))
+             (banked?  (and gdn-bank #t)))
+        (unless (mimo-coalesce-plan-admissible? has-rec? K P max-need min-cap gdn-banked?: banked?)
+          (%mimo-gdn-bank-free! prog gdn-bank)
+          (error "mimo-coalescer-run-continuous-queue!: plan violates MIMO KV/recurrence bounds"
+                 has-rec? banked? K P max-need min-cap))
+        (let ((prev-rw #f)
+              (installed? #f))
+          (unwind-protect
+            (let* ((S      (fxquotient (fx- min-cap P) K))
+                   (nops   (gpu-prog-op-count prog))
+                   (mseq   (gpu-prog-max-seq prog))
+                   (emmu   (make-emmu-kv-tree mseq))
+                   (gov    (or gov-opt (create-entropy-tree-governor b1-bytes (gpu-program-has-moe? prog) #f)))
+                   (toks   (make-s32vector K 0))
+                   (outs   (make-s32vector K -1))
+                   (meta4  (make-u32vector 4 0))
+                   (depths (make-u32vector K 0))
+                   (pidx   (make-u32vector K 0))
+                   (gcnt   (make-u32vector K 0))
+                   (job-id (make-u32vector K 0))
+                   (done?  (make-vector K #f))
+                   (hist   (make-vector K '()))
+                   (outv   (make-vector N '()))
+                   (w-lim  (fx+ tot-work (fx* 2 N) 4))
+                   (t0     (%now-ms)))
+              ;; 1. Reset, size batch capacity & Prefill shared immutable prefix `[0 .. P)` ONCE!
+              (gpu-prog-reset! prog)
+              (gpu-prog-ensure-batch-capacity! prog (fxmax K P))
+              (when (fx> P 0)
+                (let ((rc (gpu-prog-begin-wave! prog pvec P 0 #f)))
+                  (unless (fx= rc 0)
+                    (error "mimo-coalescer-run-continuous-queue!: prefix begin-wave failed" rc))
+                  (let ((tk (graph-tape-submit-range! tenc 0 nops P 0 0 0)))
+                    (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                    (gpu-prog-release-tickets! prog)
+                    (gpu-prog-end-wave! prog P 0 1 #f meta4))))
+              ;; Broadcast frozen prefix GDN states (`conv_state` + `S_all`) to all `K` banks ONCE!
+              (when gdn-bank
+                (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank)
+                (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank))
+                (set! installed? #t))
+              ;; Seed initial `K` lanes with requests `0 .. K-1`.
+              (do ((b 0 (fx+ b 1))) ((fx>= b K))
+                (u32vector-set! job-id b b)
+                (s32vector-set! toks b (s32vector-ref (vector-ref rvecs b) 0)))
+              ;; 2. Continuous-Batching Mixed Prefill+Decode `is_tree = 2` Queue Wave Loop!
+              (let loop ((w 0) (dec-w 0) (tot-gen 0) (dec-ms 0.0) (nan-c 0)
+                         (next-job K) (recycled 0) (compacts 0) (act-sum 0) (blit-ms 0.0))
+                => mimo-queue-report
+                ;; 2a. Recycle any finished lane `b` immediately from pending queue (`depths[b] := 0`)!
+                (let-values (((nj r-cnt r-lanes)
+                              (let rlp ((b 0) (nj next-job) (rc 0) (rl '()))
+                                (if (or (fx>= b K) (fx>= nj N))
+                                  (values nj rc (reverse rl))
+                                  (if (vector-ref done? b)
+                                    (begin
+                                      (u32vector-set! job-id b nj)
+                                      (u32vector-set! depths b 0)
+                                      (u32vector-set! pidx b 0)
+                                      (u32vector-set! gcnt b 0)
+                                      (vector-set! done? b #f)
+                                      (vector-set! hist b '())
+                                      (s32vector-set! toks b (s32vector-ref (vector-ref rvecs nj) 0))
+                                      (rlp (fx+ b 1) (fx+ nj 1) (fx+ rc 1) (cons b rl)))
+                                    (rlp (fx+ b 1) nj rc rl))))))
+                  (let* ((rb-ms   (if (and gdn-bank (pair? r-lanes))
+                                    (%mimo-gdn-bank-reset-lanes! prog gdn-bank r-lanes)
+                                    0.0))
+                         (n-blit  (fl+ blit-ms rb-ms))
+                         (n-rec   (fx+ recycled r-cnt))
+                         ;; 2b. Compute active count & trailing-compacted batch width `eff-K` (`<= K`)!
+                         (alive-n (let lp ((b 0) (c 0))
+                                    (if (fx>= b K) c
+                                      (lp (fx+ b 1) (if (vector-ref done? b) c (fx+ c 1))))))
+                         (eff-K   (let lp ((b (fx- K 1)))
+                                    (cond ((fx< b 0) 0)
+                                          ((not (vector-ref done? b)) (fx+ b 1))
+                                          (else (lp (fx- b 1)))))))
+                    (if (or (fx= alive-n 0) (fx= eff-K 0) (fx>= w w-lim))
+                      (let* ((tot-ms (flmax 0.001 (fl- (%now-ms) t0)))
+                             (eff-ms (if (fl> dec-ms 0.0) dec-ms tot-ms))
+                             (atps   (fl/ (fl* (exact->inexact tot-gen) 1000.0) eff-ms))
+                             (ptps   (fl/ atps (exact->inexact K)))
+                             (mean-a (if (fx> w 0) (fl/ (exact->inexact act-sum) (exact->inexact w)) 0.0))
+                             (sat    (fl/ mean-a (exact->inexact K)))
+                             (gs     (entropy-governor-stats gov)))
+                        ;; Flush any remaining active partial transcripts (e.g., on NaN abort)
+                        (do ((b 0 (fx+ b 1))) ((fx>= b K))
+                          (unless (vector-ref done? b)
+                            (vector-set! outv (u32vector-ref job-id b) (reverse (vector-ref hist b)))))
+                        (make-mimo-queue-report
+                          N K P S min-cap w dec-w tot-gen n-rec compacts mean-a sat n-blit
+                          tot-ms eff-ms atps ptps
+                          (:- (cdr (assq 'bpat-gb gs)) :flonum)
+                          (:- (cdr (assq 'bpat-reduction-x gs)) :flonum)
+                          0 nan-c outv))
+                      (begin
+                        (when (mimo-dark-slot-scheduler? sched-opt)
+                          (let ((s-eff (fxmin 8 eff-K)))
+                            (mimo-scheduler-admit-wave! sched-opt 'dense-projection 1 (fx- s-eff 1) 0 0 0 0 0)))
+                        (let* ((n-cmp   (if (fx< eff-K K) (fx+ compacts 1) compacts))
+                               (wt0     (%now-ms))
+                               (plan-u8 (stage-continuous-batch-plan! emmu eff-K P S min-cap depths))
+                               (rc0     (gpu-prog-begin-wave! prog toks eff-K 0 plan-u8))
+                               (tk      (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops eff-K P 1 0) -1))
+                               (_wt     (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk)))
+                               (_rel    (gpu-prog-release-tickets! prog))
+                               ;; `advance-pos = 0`: shared prefix `P` stays immutable; `depths[b]` tracks lanes!
+                               (rc2     (if (fx>= tk 0) (gpu-prog-end-wave! prog eff-K 1 0 outs meta4) -1))
+                               (wms     (flmax 0.01 (fl- (%now-ms) wt0)))
+                               (nf      (if (fx= rc2 0) (u32vector-ref meta4 0) 1)))
+                          (if (or (not (fx= rc2 0)) (fx> nf 0))
+                            (loop w-lim dec-w tot-gen dec-ms (fx+ nan-c (fxmax 1 nf))
+                                  nj n-rec n-cmp act-sum n-blit)
+                            (let ((w-gen 0))
+                              (do ((b 0 (fx+ b 1))) ((fx>= b eff-K))
+                                (unless (vector-ref done? b)
+                                  (let* ((jid  (u32vector-ref job-id b))
+                                         (sv   (vector-ref rvecs jid))
+                                         (slen (s32vector-length sv))
+                                         (mg-b (u32vector-ref mgvec jid))
+                                         (pi   (u32vector-ref pidx b))
+                                         (dp   (u32vector-ref depths b))
+                                         (ndp  (fxmin (fx- S 1) (fx+ dp 1))))
+                                    (if (fx< (fx+ pi 1) slen)
+                                      ;; Still prefilling request `jid`'s private prompt in lane `b`
+                                      (begin
+                                        (u32vector-set! pidx b (fx+ pi 1))
+                                        (u32vector-set! depths b ndp)
+                                        (s32vector-set! toks b (s32vector-ref sv (fx+ pi 1))))
+                                      ;; Emitting live decode token for request `jid` (`0-ULP`!)
+                                      (let ((nt (s32vector-ref outs b)))
+                                        (u32vector-set! pidx b slen)
+                                        (if (and (pair? eos-ids) (memv nt eos-ids))
+                                          (begin
+                                            (vector-set! outv jid (reverse (vector-ref hist b)))
+                                            (vector-set! done? b #t))
+                                          (let ((ng (fx+ (u32vector-ref gcnt b) 1)))
+                                            (vector-set! hist b (cons nt (vector-ref hist b)))
+                                            (u32vector-set! gcnt b ng)
+                                            (set! w-gen (fx+ w-gen 1))
+                                            (if (or (fx>= ng mg-b) (fx>= (fx+ dp 1) S))
+                                              (begin
+                                                (vector-set! outv jid (reverse (vector-ref hist b)))
+                                                (vector-set! done? b #t))
+                                              (begin
+                                                (u32vector-set! depths b ndp)
+                                                (s32vector-set! toks b nt))))))))))
+                              ;; Observe honest `BPAT` (including any single-lane GDN recycle blit time!)
+                              (when (fx> w-gen 0)
+                                (entropy-governor-observe-wave!
+                                  gov eff-K w-gen (fl+ wms rb-ms) 0.0
+                                  (if (gpu-program-has-moe? prog) -1.0 (entropy-tree-governor-b1-bytes gov))
+                                  0.0))
+                              (loop (fx+ w 1)
+                                    (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
+                                    (fx+ tot-gen w-gen)
+                                    (if (fx> w-gen 0) (fl+ dec-ms wms rb-ms) dec-ms)
+                                    nan-c nj n-rec n-cmp (fx+ act-sum alive-n) n-blit))))))))))
+            (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
+            (%mimo-gdn-bank-free! prog gdn-bank)))))))
+
+;; Execute a single cohort of `K` distinct user prompts concurrently over ONE
+;; shared prefix `prefix-toks` (`P >= 0`) via `mimo-coalescer-run-continuous-queue!`
+;; (Single Source of Truth with automatic trailing idle-lane compaction!).
 (def (mimo-coalescer-run-heterogeneous-sessions!
        prog tenc prefix-toks stream-prompts
        (max-gen : :fixnum := 64)
@@ -289,151 +547,27 @@
        gov-opt:   (gov-opt #f)
        b1-bytes:  (b1-bytes : :flonum := 4200000000.0))
   => mimo-coalesced-report
-  (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
-         (pvec     (%as-s32 prefix-toks))
-         (P        (s32vector-length pvec))
-         (slist    (if (vector? stream-prompts) (vector->list stream-prompts) stream-prompts))
-         (svecs    (list->vector (map %as-s32 slist)))
-         (K        (vector-length svecs))
-         (min-cap  (mimo-discover-min-kv-cap prog))
-         (max-plen (let lp ((i 0) (m 0))
-                     (if (fx>= i K) m
-                       (lp (fx+ i 1) (fxmax m (s32vector-length (vector-ref svecs i)))))))
-         (need     (fx+ max-plen (fxmax 1 max-gen))))
-    (let ((max-k (if has-rec?
-                   +mimo-coalescer-max-streams+
-                   +mimo-coalescer-max-streams-non-recurrent+)))
-      (when (or (fx<= K 0) (fx> K max-k))
-        (error "mimo-coalescer-run-heterogeneous-sessions!: K out of architecture bounds" K max-k)))
-    (do ((b 0 (fx+ b 1))) ((fx>= b K))
-      (when (fx<= (s32vector-length (vector-ref svecs b)) 0)
-        (error "mimo-coalescer-run-heterogeneous-sessions!: empty private prompt for stream" b)))
-    (let* ((gdn-bank (and has-rec? (%mimo-gdn-bank-alloc prog K)))
-           (banked?  (and gdn-bank #t)))
-      (unless (mimo-coalesce-plan-admissible? has-rec? K P need min-cap gdn-banked?: banked?)
-        (%mimo-gdn-bank-free! prog gdn-bank)
-        (error "mimo-coalescer-run-heterogeneous-sessions!: plan violates MIMO KV/recurrence bounds"
-               has-rec? banked? K P need min-cap))
-      (let ((prev-rw #f)
-            (installed? #f))
-        (unwind-protect
-          (let* ((S      (fxquotient (fx- min-cap P) K))
-                 (nops   (gpu-prog-op-count prog))
-                 (mseq   (gpu-prog-max-seq prog))
-                 (emmu   (make-emmu-kv-tree mseq))
-                 (gov    (or gov-opt (create-entropy-tree-governor b1-bytes (gpu-program-has-moe? prog) #f)))
-                 (toks   (make-s32vector K 0))
-                 (outs   (make-s32vector K -1))
-                 (meta4  (make-u32vector 4 0))
-                 (depths (make-u32vector K 0))
-                 (pidx   (make-u32vector K 0))
-                 (gcnt   (make-u32vector K 0))
-                 (done?  (make-vector K #f))
-                 (hist   (make-vector K '()))
-                 (t0     (%now-ms)))
-            ;; 1. Reset, size batch capacity & Prefill shared immutable prefix `[0 .. P)` ONCE!
-            (gpu-prog-reset! prog)
-            (gpu-prog-ensure-batch-capacity! prog (fxmax K P))
-            (when (fx> P 0)
-              (let ((rc (gpu-prog-begin-wave! prog pvec P 0 #f)))
-                (unless (fx= rc 0)
-                  (error "mimo-coalescer-run-heterogeneous-sessions!: prefix begin-wave failed" rc))
-                (let ((tk (graph-tape-submit-range! tenc 0 nops P 0 0 0)))
-                  (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                  (gpu-prog-release-tickets! prog)
-                  (gpu-prog-end-wave! prog P 0 1 #f meta4))))
-            ;; Broadcast shared prefix GDN states (`conv_state` + `S_all`) to all `K` banks!
-            (when gdn-bank
-              (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank)
-              (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank))
-              (set! installed? #t))
-            ;; Seed initial token `prompt[b][0]` for every stream `b in [0 .. K-1]`.
-            (do ((b 0 (fx+ b 1))) ((fx>= b K))
-              (s32vector-set! toks b (s32vector-ref (vector-ref svecs b) 0)))
-            ;; 2. Heterogeneous Mixed Prefill+Decode `is_tree = 2` (`cb_mode`) MIMO Wave Loop!
-            (let loop ((w 0) (dec-w 0) (tot-gen 0) (dec-ms 0.0) (nan-c 0)) => mimo-coalesced-report
-              (let ((alive-n (let lp ((b 0) (c 0))
-                               (if (fx>= b K) c
-                                 (lp (fx+ b 1) (if (vector-ref done? b) c (fx+ c 1)))))))
-                (if (or (fx= alive-n 0) (fx>= w (fx+ max-plen max-gen 2)))
-                  (let* ((tot-ms (flmax 0.001 (fl- (%now-ms) t0)))
-                         (eff-ms (if (fl> dec-ms 0.0) dec-ms tot-ms))
-                         (atps   (fl/ (fl* (exact->inexact tot-gen) 1000.0) eff-ms))
-                         (ptps   (fl/ atps (exact->inexact K)))
-                         (outv   (make-vector K '()))
-                         (gs     (entropy-governor-stats gov)))
-                    (do ((b 0 (fx+ b 1))) ((fx>= b K))
-                      (vector-set! outv b (reverse (vector-ref hist b))))
-                    (make-mimo-coalesced-report
-                      K P S min-cap w dec-w tot-gen tot-ms eff-ms atps ptps
-                      (:- (cdr (assq 'bpat-gb gs)) :flonum)
-                      (:- (cdr (assq 'bpat-reduction-x gs)) :flonum)
-                      0 nan-c outv))
-                  (begin
-                    ;; RFC-0005 Dim III admission gate (`B_pri = 1`, `B_dark = K - 1`, `0 B` alien KV)
-                    (when (mimo-dark-slot-scheduler? sched-opt)
-                      (mimo-scheduler-admit-wave! sched-opt 'dense-projection 1 (fx- K 1) 0 0 0 0 0))
-                    (let* ((wt0     (%now-ms))
-                           (plan-u8 (stage-continuous-batch-plan! emmu K P S min-cap depths))
-                           (rc0     (gpu-prog-begin-wave! prog toks K 0 plan-u8))
-                           (tk      (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops K P 1 0) -1))
-                           (_wt     (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk)))
-                           (_rel    (gpu-prog-release-tickets! prog))
-                           ;; `advance-pos = 0`: shared prefix `P` stays immutable; `depths[b]` tracks lanes!
-                           (rc2     (if (fx>= tk 0) (gpu-prog-end-wave! prog K 1 0 outs meta4) -1))
-                           (wms     (flmax 0.01 (fl- (%now-ms) wt0)))
-                           (nf      (if (fx= rc2 0) (u32vector-ref meta4 0) 1)))
-                      (if (or (not (fx= rc2 0)) (fx> nf 0))
-                        (loop (fx+ max-plen max-gen 2) dec-w tot-gen dec-ms (fx+ nan-c (fxmax 1 nf)))
-                        (let ((w-gen 0))
-                          (do ((b 0 (fx+ b 1))) ((fx>= b K))
-                            (unless (vector-ref done? b)
-                              (let* ((sv   (vector-ref svecs b))
-                                     (slen (s32vector-length sv))
-                                     (pi   (u32vector-ref pidx b))
-                                     (dp   (u32vector-ref depths b))
-                                     (ndp  (fxmin (fx- S 1) (fx+ dp 1))))
-                                (if (fx< (fx+ pi 1) slen)
-                                  ;; Still prefilling stream `b`'s private prompt
-                                  (begin
-                                    (u32vector-set! pidx b (fx+ pi 1))
-                                    (u32vector-set! depths b ndp)
-                                    (s32vector-set! toks b (s32vector-ref sv (fx+ pi 1))))
-                                  ;; Emitting live decode token for stream `b` (`0-ULP`!)
-                                  (let ((nt (s32vector-ref outs b)))
-                                    (u32vector-set! pidx b slen)
-                                    (if (and (pair? eos-ids) (memv nt eos-ids))
-                                      (vector-set! done? b #t)
-                                      (let ((ng (fx+ (u32vector-ref gcnt b) 1)))
-                                        (vector-set! hist b (cons nt (vector-ref hist b)))
-                                        (u32vector-set! gcnt b ng)
-                                        (set! w-gen (fx+ w-gen 1))
-                                        (if (or (fx>= ng max-gen) (fx>= (fx+ dp 1) S))
-                                          (vector-set! done? b #t)
-                                          (begin
-                                            (u32vector-set! depths b ndp)
-                                            (s32vector-set! toks b nt))))))))))
-                          ;; Observe honest `BPAT`: dense shares 1.0x `b1-bytes`; MoE auto-scales by live expert-union latency!
-                          (when (fx> w-gen 0)
-                            (entropy-governor-observe-wave!
-                              gov K w-gen wms 0.0
-                              (if (gpu-program-has-moe? prog) -1.0 (entropy-tree-governor-b1-bytes gov))
-                              0.0))
-                          (loop (fx+ w 1)
-                                (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
-                                (fx+ tot-gen w-gen)
-                                (if (fx> w-gen 0) (fl+ dec-ms wms) dec-ms)
-                                nan-c)))))))))
-          (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
-          (%mimo-gdn-bank-free! prog gdn-bank))))))
+  (let* ((K  (if (vector? stream-prompts) (vector-length stream-prompts) (length stream-prompts)))
+         (qr (mimo-coalescer-run-continuous-queue!
+               prog tenc prefix-toks stream-prompts max-gen
+               max-lanes: K eos-ids: eos-ids sched-opt: sched-opt
+               gov-opt: gov-opt b1-bytes: b1-bytes)))
+    (using (r qr :- mimo-queue-report)
+      (make-mimo-coalesced-report
+        r.physical-lanes r.prefix-len r.lane-stride r.min-kv-cap
+        r.waves-total r.decode-waves r.total-gen-tokens r.elapsed-ms r.decode-ms
+        r.aggregate-tps r.per-stream-tps r.bpat-gb r.bpat-reduction-x
+        r.extra-weight-bytes r.nan-count r.request-tokens))))
 
 (.def (MimoWaveCoalescer. self [AlgorithmEngineBase.])
   feature-name:           'rfc-0005-heterogeneous-mimo-continuous-batch-coalescer
-  implementation-name:    'zero-extra-dram-is-tree-2-heterogeneous-mimo-coalescer
+  implementation-name:    'zero-extra-dram-is-tree-2-continuous-queue-mimo-coalescer
   zero-ulp-exact?:        #t
   max-streams:            +mimo-coalescer-max-streams+
+  max-streams-non-rec:    +mimo-coalescer-max-streams-non-recurrent+
   max-gdn-bank-bytes:     +mimo-gdn-max-bank-bytes+
   discover-min-kv-cap:    mimo-discover-min-kv-cap
   gdn-bank-bytes:         mimo-gdn-bank-bytes
   admissible?:            mimo-coalesce-plan-admissible?
+  run-queue!:             mimo-coalescer-run-continuous-queue!
   run-sessions!:          mimo-coalescer-run-heterogeneous-sessions!)

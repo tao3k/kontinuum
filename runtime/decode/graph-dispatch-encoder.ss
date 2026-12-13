@@ -302,7 +302,7 @@
               (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh? N K)))
               (sp-p (and sp (%pso enc 1 (plan-name sp))))
               (pk16? (and sp-p (string-prefix? "mg_glu_pk_m64_f16_" (plan-name sp))))
-              (emit-e? (and pk16? (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0) (fx<= B 2048) (fx<= N 16320))))
+              (emit-e? (and pk16? (not run-lm?) (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0) (fx<= B 2048) (fx<= N 16320))))
          (when emit-e?
            (let ((zpid (%pso enc 1 "mg_oopp_zero_u32_b")) (nw (fx* (%ceil-div B 64) 256)))
              (when zpid (%emit-tg! enc zpid (%ceil-div nw 256) 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 65536)) `((1 ,nw)))))
@@ -327,8 +327,8 @@
                                   (11 ,(%rt-slot enc 8) 16384))
                                 `((8 ,u0 ,u1 ,u2 ,rot ,pos0 0 ,qfl ,f0 ,f1) (9 ,kv-cap)) 0 -1)))
          (tape-patch-record-pos! col (fx+ base 192))))
-      ((7) ;; GQA_ATTN — Q-Tiled Epistemic Super32 AMX (B>=33) + Tree/Decode GQA (B<=32)
-       (let* ((ep (and (fx>= B 33) (epistemic-attn-dispatch-plan u0 u1 u2 u5 u6 B)))
+      ((7) ;; GQA_ATTN — Q-Tiled Epistemic Super32 AMX (Prefill B>=33) + Tree/CB/Decode GQA (run-lm? or B<=32)
+       (let* ((ep (and (not run-lm?) (fx>= B 33) (epistemic-attn-dispatch-plan u0 u1 u2 u5 u6 B)))
               (ep-pid (and ep (%pso enc 1 (car ep)))))
          (if ep-pid
            (let* ((br (cadr ep)) (sb (caddr ep)) (lb (cadddr ep)) (rest (cddddr ep))
@@ -419,7 +419,7 @@
             (let* ((bkt (%rt-slot enc 2)) (pln (%rt-slot enc 1)) (twb (%h-scratch (graph-tape-encoder-last-tw-buf enc)))
                    (cm1-nm (and spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
                    (pk16-gu? (and cm1-nm (string-prefix? "mg_moe_gu_pk_f16_" cm1-nm) (%pso enc 1 cm1-nm)))
-                   (all-amx? (and pk16-gu? (fx>= B 33) (not (prefill-audit-exact?))))
+                   (all-amx? (and pk16-gu? (not run-lm?) (fx>= B 33) (not (prefill-audit-exact?))))
                    (eb-arg   (if all-amx? (bitwise-ior expert-budget #x80000000) expert-budget)))
               (when conf?
                 (let* ((cpid (%pso enc 1 "mg_moe_confine_lookahead_b"))
@@ -476,7 +476,7 @@
             (let* ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3))
                    (cm1-nm (and spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
                    (f16-dn? (and cm1-nm (string-prefix? "mg_moe_dn_pk_f16_" cm1-nm) (%pso enc 1 cm1-nm)))
-                   (all-amx? (and f16-dn? (fx>= B 33) (not (prefill-audit-exact?)))))
+                   (all-amx? (and f16-dn? (not run-lm?) (fx>= B 33) (not (prefill-audit-exact?)))))
               (do ((q (if all-amx? 1 0) (fx+ q 1))) ((fx= q max-q))
                 (let* ((fast-nm  (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
                        (fast-pid (and fast-nm (%pso enc 1 fast-nm)))

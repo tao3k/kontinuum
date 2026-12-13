@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/decode/eagle-self-distiller
         :tao3k/kontinuum/runtime/decode/eagle-bottleneck-distiller
         :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
-        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder)
 
 (export shannon-entropy-bpat-pbt-test)
 
@@ -490,9 +491,9 @@
       (check (mimo-coalesce-plan-admissible? #f 8 24 120 1024) => #t)
       ;; Non-recurrent `K=16` (`0 B` bank RAM) admitted when `P + 16*S <= min-kv-cap` (`24 + 16*80 = 1304 <= 2048`)!
       (check (mimo-coalesce-plan-admissible? #f 16 24 80 2048) => #t)
-      ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=33 > 32`, or unbanked recurrent GDN!
+      ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=65 > 64`, or unbanked recurrent GDN!
       (check (mimo-coalesce-plan-admissible? #f 8 24 130 1024) => #f)
-      (check (mimo-coalesce-plan-admissible? #f 33 24 80 3072) => #f)
+      (check (mimo-coalesce-plan-admissible? #f 65 24 40 3072) => #f)
       (check (mimo-coalesce-plan-admissible? #t 4 24 120 1024) => #f))
 
     (test-case "19. Banked-State Hybrid GDN+GQA Multi-Session MIMO 5-Backend Lowering & Bounds (Theorem 23)"
@@ -523,13 +524,16 @@
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-gpu-native-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
-      ;; Non-recurrent `K=16..32` admitted vs recurrent `K=16/32` rejected (`> 512 MiB` UMA cap)
-      (check (= +mimo-coalescer-max-streams-non-recurrent+ 32) => #t)
+      ;; Non-recurrent `K=16..64` admitted vs recurrent `K=16/32/64` rejected (`> 512 MiB` UMA cap)
+      (check (= +mimo-coalescer-max-streams-non-recurrent+ 64) => #t)
       (check (mimo-coalesce-plan-admissible? #f 16 17 80 2048) => #t)
       (check (mimo-coalesce-plan-admissible? #f 32 17 90 3072) => #t)
-      (check (mimo-coalesce-plan-admissible? #f 33 17 90 3072) => #f)
+      (check (mimo-coalesce-plan-admissible? #f 64 12 47 3072) => #t)
+      (check (mimo-coalesce-plan-admissible? #f 64 12 48 3072) => #f)
+      (check (mimo-coalesce-plan-admissible? #f 65 12 40 3072) => #f)
       (check (mimo-coalesce-plan-admissible? #t 16 17 80 4096 gdn-banked?: #t) => #f)
       (check (mimo-coalesce-plan-admissible? #t 32 17 80 4096 gdn-banked?: #t) => #f)
+      (check (mimo-coalesce-plan-admissible? #t 64 12 47 4096 gdn-banked?: #t) => #f)
       (check (> (mimo-gdn-bank-bytes 16 24 32 128 8192) +mimo-gdn-max-bank-bytes+) => #t)
       ;; Maxwell's Demon Pruner Circuit-Breaker bounds (`trip = 4`, `cooldown = 32`)
       (check (= +exact-lmhead-breaker-trip+ 4) => #t)
@@ -544,4 +548,49 @@
       (check (moe-margin-certified? +nan.0 1.0 0.30 2.6) => #f)
       ;; Exact coupon-collector dominance check
       (check (moe-coupon-collector-beats-b1? 10.0 2.0 8 28 3.5) => #t)
-      (check (moe-coupon-collector-beats-b1? 10.0 2.0 8 40 2.0) => #f))))
+      (check (moe-coupon-collector-beats-b1? 10.0 2.0 8 40 2.0) => #f))
+
+    (test-case "22. Lean Theorems 28-29: K<=64 Non-Recurrent MIMO, Queue Report & POO Interface"
+      (check (= (.@ MimoWaveCoalescer. max-streams) 8) => #t)
+      (check (= (.@ MimoWaveCoalescer. max-streams-non-rec) 64) => #t)
+      (check (procedure? (.@ MimoWaveCoalescer. run-queue!)) => #t)
+      (let ((qr (make-mimo-queue-report
+                  24 8 12 496 4096 140 128 960 16 4 7.8 0.975 4.2
+                  6000.0 5800.0 165.5 20.7 0.31 7.6 0 0 (make-vector 24 '()))))
+        (check (mimo-queue-report? qr) => #t)
+        (check (= (mimo-queue-report-total-requests qr) 24) => #t)
+        (check (= (mimo-queue-report-recycled-slots qr) 16) => #t)
+        (check (= (mimo-queue-report-trailing-compactions qr) 4) => #t)))
+
+    (test-case "23. Lean Theorem 28: Decode B=48/64 Never Routes Prefill-Only Linear Super32 Attention"
+      (let* ((op (make-u32vector 40 0))
+             (seen '())
+             (next-id 10)
+             (read-op (lambda (_idx dst)
+                        (do ((k 0 (fx+ k 1))) ((fx>= k 40))
+                          (u32vector-set! dst k (u32vector-ref op k)))))
+             (resolve (lambda (_slot name _sk _ht _tt _hb _b64)
+                        (set! seen (cons name seen))
+                        (let ((id next-id)) (set! next-id (fx+ next-id 1)) id)))
+             (enc (new-graph-tape-encoder 1 read-op resolve (lambda (_t _n _s) 0) (lambda (ws) (u32vector-fill! ws 0)))))
+        ;; Synthetic Op 7 (`GQA_ATTN`): `n_q=16, n_kv=8, hd=256, kv_ring=3072, gated=0, swa=1024, max_blks=0`
+        (u32vector-set! op 0 7)
+        (u32vector-set! op 1 1) (u32vector-set! op 2 2) (u32vector-set! op 3 3) (u32vector-set! op 4 4)
+        (u32vector-set! op 25 16) (u32vector-set! op 26 8) (u32vector-set! op 27 256)
+        (u32vector-set! op 28 3072) (u32vector-set! op 29 0) (u32vector-set! op 30 1024) (u32vector-set! op 31 0)
+        ;; 1. Decode `run-lm? = #t` at `B = 48` & `B = 64`: MUST route to `mg_gqa_vgrp_d256_b` (`is_tree=1/2` aware)!
+        (set! seen '())
+        (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (graph-tape-encode-range! enc 0 1 48 12 #t 0)
+        (check (and (member "mg_gqa_vgrp_d256_b" seen) #t) => #t)
+        (check (member "mg_epistemic_super32_attn_d256_b" seen) => #f)
+        (set! seen '())
+        (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (graph-tape-encode-range! enc 0 1 64 12 #t 0)
+        (check (and (member "mg_gqa_vgrp_d256_b" seen) #t) => #t)
+        (check (member "mg_epistemic_super32_attn_d256_b" seen) => #f)
+        ;; 2. Prefill `run-lm? = #f` at `B = 64`: MUST still dispatch `mg_epistemic_super32_attn_d256_b`!
+        (set! seen '())
+        (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (graph-tape-encode-range! enc 0 1 64 0 #f 0)
+        (check (and (member "mg_epistemic_super32_attn_d256_b" seen) #t) => #t)))))
