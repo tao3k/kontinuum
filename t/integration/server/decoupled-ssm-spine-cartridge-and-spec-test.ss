@@ -9,7 +9,7 @@
 ;;;      SSM state (literal 0-ULP parity vs `w=0` serial over subsequent steps)
 ;;;      with zero peak-slot inflation and zero leaked KV/SSM slabs.
 ;;;   2. Exact-boundary mid-prefill decoupled-SSM HBM Global Spine & Single-Flight
-;;;      sharing (`server/scheduler-plane/serve-types.ss`, `server/scheduler-plane/prefill-coalescer.ss`):
+;;;      sharing (`server/scheduler-plane/serve-types.ss`, `server/continuation-plane/prefill-coalescer.ss`):
 ;;;      verifies chunk clamping at Stratum-0/1 boundaries, exact 0-ULP follow-up
 ;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
 ;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
@@ -20,7 +20,8 @@
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
 ;;;      (`corrupt_rejects >= 1`, zero leaked KV slabs, zero leaked SSM slots).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -34,11 +35,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/wire/spec-pipeline
+        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
@@ -82,7 +83,7 @@
                16 128 128 bpb tpb 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'kont-dssm-q) (make-condition-variable 'kont-dssm-q) '()
+               (make-completion-fifo-gate 'kont-dssm-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

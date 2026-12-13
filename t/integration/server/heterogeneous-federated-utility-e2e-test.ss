@@ -19,7 +19,8 @@
 ;;;        and dynamically scales live `kv-slice-slabs-config` + Prometheus gauge;
 ;;;      - Collapses immediately to `min-slabs` under `host-pressure = 2`.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/string/utf8
@@ -45,7 +46,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
@@ -65,7 +66,7 @@
                   8 256 blocks bpb 16 64
                   (make-hash-table) (make-hash-table)
                   (make-live-fact-store) (create-graph-kv-store) #f
-                  (make-mutex 'hfed-q) (make-condition-variable 'hfed-q) '()
+                  (make-completion-fifo-gate 'hfed-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

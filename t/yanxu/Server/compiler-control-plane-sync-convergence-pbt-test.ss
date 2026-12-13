@@ -15,7 +15,7 @@
 ;;;   - Atomic CAS-OR cone-mask invalidation (zero lost bits) and wait-free
 ;;;     `acquire`/`release` immutable rule-vector publication
 ;;;     (`server/epistemic-plane/symbolic-fastweight-store.ss`).
-;;;   - Owned-mutex table serialization (`server/scheduler-plane/mode-selector.ss`),
+;;;   - Owned-mutex table serialization (`server/speculative-plane/mode-selector.ss`),
 ;;;     fail-closed Pareto KDT custody & wait-free atomic temp nonces
 ;;;     (`server/scheduler-plane/pareto-kdt-governor.ss`,
 ;;;     `server/delimited-control/checkpoint.ss`), and `REQ-CCMS-1..6` registry
@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/idwr-mesh/objects)
 

@@ -40,8 +40,8 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "epistemic-short-circuit-adapter.ss"
@@ -688,97 +688,63 @@
 (def %http-mcone-sup (make-atomic-box #f))
 
 (def (default-http-mcone-hole-supervisor) => mcone-hole-supervisor
-  (:- (%ensure-atomic-sup!
-        %http-mcone-sup
+  (:- (%ensure-atomic-sup! %http-mcone-sup
         (lambda (x) (and (mcone-hole-supervisor? x) (not (mcone-hole-supervisor-closed? x))))
-        start-mcone-hole-supervisor!
-        stop-mcone-hole-supervisor!)
+        start-mcone-hole-supervisor! stop-mcone-hole-supervisor!)
       mcone-hole-supervisor))
-
 (def (reset-default-http-mcone-hole-supervisor!) => :void
   (%reset-atomic-sup! %http-mcone-sup mcone-hole-supervisor? stop-mcone-hole-supervisor!))
 
-;; Compiles an OpenAI request carrying a structured template (or explicit
-;; `hole_template`) into a space-like `mcone-hole-dag` via CLOS-MOP!
 (def (compile-mcone-hole-dag-from-openai obj (template-override : :string := "")
-                                         (dred-epoch : :fixnum := 1)
-                                         (engine MConeHoleEngine.))
-  (let* ((tpl (cond
-               ((fx> (string-length template-override) 0) template-override)
-               ((and (hash-table? obj) (string? (json-get obj "hole_template")))
-                (:- (json-get obj "hole_template") :string))
-               (else ""))))
-    (let-values (((summary _cm _sh _fh _hh _ih _cc)
-                  (decompose-openai-messages-cones obj tpl #f 0.0 1)))
+                                         (dred-epoch : :fixnum := 1) (engine MConeHoleEngine.))
+  (let* ((tpl (cond ((fx> (string-length template-override) 0) template-override)
+                    ((and (hash-table? obj) (string? (json-get obj "hole_template")))
+                     (:- (json-get obj "hole_template") :string))
+                    (else ""))))
+    (let-values (((summary _cm _sh _fh _hh _ih _cc) (decompose-openai-messages-cones obj tpl #f 0.0 1)))
       (let* ((base-reg (classify-serving-regime-fast engine summary))
-             (mcone-reg (if (eq? (.@ base-reg regime-symbol) 'tool-call)
-                          MConeToolCallRegime.
-                          MConeCodingEditRegime.))
-             (dag (decompose-turn-holes
-                    engine mcone-reg
-                    `((hole-template . ,tpl)
-                      (dred-epoch . ,dred-epoch)))))
+             (mcone-reg (if (eq? (.@ base-reg regime-symbol) 'tool-call) MConeToolCallRegime. MConeCodingEditRegime.))
+             (dag (decompose-turn-holes engine mcone-reg `((hole-template . ,tpl) (dred-epoch . ,dred-epoch)))))
         (values dag mcone-reg summary)))))
 
-(def (serve-openai-mcone-turn-actor! (sup : mcone-hole-supervisor)
-                                     (treq : mcone-turn-request))
-  => mcone-turn-receipt
+(def (serve-openai-mcone-turn-actor! (sup : mcone-hole-supervisor) (treq : mcone-turn-request)) => mcone-turn-receipt
   (serve-mcone-turn-via-actor! sup treq))
 
-;; ============================================================================
 ;; 6. Supervised HTTP Progressive Bit-Plane & Online Symbolic Fast-Weights
-;; ============================================================================
-
 (def %http-fastweight-sup (make-atomic-box #f))
-
 (def (default-http-fastweight-supervisor) => bitplane-fw-kernel-supervisor
-  (:- (%ensure-atomic-sup!
-        %http-fastweight-sup
+  (:- (%ensure-atomic-sup! %http-fastweight-sup
         (lambda (x) (and (bitplane-fw-kernel-supervisor? x) (not (bitplane-fw-kernel-supervisor-closed? x))))
-        start-bitplane-fw-kernel-supervisor!
-        stop-bitplane-fw-kernel-supervisor!)
+        start-bitplane-fw-kernel-supervisor! stop-bitplane-fw-kernel-supervisor!)
       bitplane-fw-kernel-supervisor))
-
 (def (reset-default-http-fastweight-supervisor!) => :void
   (%reset-atomic-sup! %http-fastweight-sup bitplane-fw-kernel-supervisor? stop-bitplane-fw-kernel-supervisor!))
-
 (def default-http-bitplane-fw-supervisor default-http-fastweight-supervisor)
 (def reset-default-http-bitplane-fw-supervisor! reset-default-http-fastweight-supervisor!)
 
-;; Zero-overhead Lane-A probe: only checks if the HTTP fastweight supervisor is
-;; already initialized, guaranteeing zero thread/actor overhead on cold requests.
-(def (try-match-openai-symbolic-fastweight (prompt-str : :string)
-                                           (regime-sym : :symbol := 'any))
+(def (try-match-openai-symbolic-fastweight (prompt-str : :string) (regime-sym : :symbol := 'any))
   (let ((cur (atomic-box-ref %http-fastweight-sup (memory-order acquire))))
     (if (and (bitplane-fw-kernel-supervisor? cur) (not (bitplane-fw-kernel-supervisor-closed? cur)))
       (with-catch (lambda (_e) #f)
-        (lambda ()
-          (bitplane-fw-supervisor-match-fastweight (:- cur bitplane-fw-kernel-supervisor) prompt-str regime-sym)))
+        (lambda () (bitplane-fw-supervisor-match-fastweight (:- cur bitplane-fw-kernel-supervisor) prompt-str regime-sym)))
       #f)))
 
 (def (serve-openai-fastweight-turn-actor! (sup : bitplane-fw-kernel-supervisor) (treq : bitplane-fw-turn-request)) => bitplane-fw-turn-receipt
   (serve-bitplane-fw-turn-via-actor! sup treq))
-
 (def serve-openai-bitplane-fw-turn-actor! serve-openai-fastweight-turn-actor!)
 
 ;; 7. Supervised HTTP 5-Tier Convergence Coordinator & Async Lane-B Bridge
 (def %http-live-conv-sup (make-atomic-box #f))
-
 (def (default-http-live-convergence-supervisor) => live-convergence-supervisor
-  (:- (%ensure-atomic-sup!
-        %http-live-conv-sup
+  (:- (%ensure-atomic-sup! %http-live-conv-sup
         (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
         (lambda ()
-          (let* ((br    (default-epistemic-bridge))
-                 (sp    (default-http-span-kernel-supervisor))
-                 (wf    (default-http-fastweight-supervisor))
-                 (fresh (start-live-convergence-supervisor! br sp wf)))
-            (register-epistemic-lane-b-observer!
-              'http-live-convergence-lane-b
+          (let* ((br (default-epistemic-bridge)) (sp (default-http-span-kernel-supervisor))
+                 (wf (default-http-fastweight-supervisor)) (fresh (start-live-convergence-supervisor! br sp wf)))
+            (register-epistemic-lane-b-observer! 'http-live-convergence-lane-b
               (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
-                (let-values (((summary _cm _sh _fh _hh _ih _cc)
-                              (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
-                  (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
+                (let-values (((summary _cm _sh _fh _hh _ih _cc) (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
+                  (let* ((reg (classify-serving-regime-fast DefaultSpanServingEngine. summary))
                          (reg-sym (:- (.@ reg regime-symbol) :symbol)))
                     (live-convergence-observe-completion-async!
                       fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
@@ -786,31 +752,21 @@
         stop-live-convergence-supervisor!)
       live-convergence-supervisor))
 
-;; Lazily arms HTTP 5-tier convergence supervisor on first eligible request.
 (def (ensure-http-live-convergence-armed!) => :boolean
   (let ((cur (atomic-box-ref %http-live-conv-sup (memory-order acquire))))
-    (unless (and (live-convergence-supervisor? cur)
-                 (not (live-convergence-supervisor-closed? cur)))
+    (unless (and (live-convergence-supervisor? cur) (not (live-convergence-supervisor-closed? cur)))
       (default-http-live-convergence-supervisor))
     #t))
 
-;; REQ-DELC-66: Lock-free observer unregister + atomic swap BEFORE off-lock stop.
 (def (reset-default-http-live-convergence-supervisor!) => :void
-  (%reset-atomic-sup!
-    %http-live-conv-sup
-    live-convergence-supervisor? stop-live-convergence-supervisor!
+  (%reset-atomic-sup! %http-live-conv-sup live-convergence-supervisor? stop-live-convergence-supervisor!
     (lambda () (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b))))
-(def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor)
-                                          (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
+(def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor) (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
   (serve-live-convergence-turn! sup treq))
 
-(def (try-serve-openai-zero-gpu-under-pressure! (req : Request)
-                                                (resp : ResponseHandler)
-                                                (is-chat? : :boolean)
-                                                (model-name : :string)
-                                                (parsed-obj #f)) => :boolean
-  (let ((obj (if (hash-table? parsed-obj)
-               parsed-obj
+(def (try-serve-openai-zero-gpu-under-pressure! (req : Request) (resp : ResponseHandler) (is-chat? : :boolean)
+                                                (model-name : :string) (parsed-obj #f)) => :boolean
+  (let ((obj (if (hash-table? parsed-obj) parsed-obj
                (with-catch (lambda (_e) #f) (lambda () (read-request-json req))))))
     (and (hash-table? obj)
          (serve-openai-zero-gpu-under-pressure-core!

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
+        :tao3k/kontinuum/server/wire/layer-slice-continuation)
 
 (export layer-slice-continuation-test)
 

@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector)
+        :tao3k/kontinuum/server/speculative-plane/mode-selector)
 
 (export serving-control-sync-single-authority-pbt-test
         serving-control-sync-single-authority-convergence-pbt-test)

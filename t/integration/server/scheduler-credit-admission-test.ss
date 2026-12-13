@@ -6,7 +6,8 @@
 ;;; Tier Offload, `/metrics` Telemetry & Real `engine-actor` P/D Execution Test
 ;;; (`t/integration/server/scheduler-credit-admission-test.ss`, `REQ-ANIP-1/2/6/7`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/actor
@@ -23,7 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
@@ -83,7 +84,7 @@
                max-batch 64 arena-blocks kv-b 4 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'cred-q) (make-condition-variable 'cred-q) '()
+               (make-completion-fifo-gate 'cred-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

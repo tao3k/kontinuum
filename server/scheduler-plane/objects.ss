@@ -11,6 +11,4 @@
     "scheduler-wave-exec"
     "scheduler-core"
     "causal-dispatch"
-    "runtime-profile"
-    "cadence-evolution-bootstrap"
-    "substrate-wave-actuator"))
+    "cadence-evolution-bootstrap"))

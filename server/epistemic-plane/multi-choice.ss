@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
 

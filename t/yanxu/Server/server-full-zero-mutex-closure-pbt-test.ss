@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/delta-strata/incremental-witness
         :tao3k/kontinuum/server/delta-strata/cartridge-plane)

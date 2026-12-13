@@ -35,8 +35,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
-        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
-        :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge)
+        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge)
 
 (export real-weight-metal-span-continuation-e2e-test)
 

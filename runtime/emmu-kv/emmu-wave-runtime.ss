@@ -52,7 +52,8 @@
         engine-row-confidence-f32-for-eng!
         engine-row-topk-s32-for-eng!
         model-has-mtp-head
-        model-attach-synthetic-mtp-head!)
+        model-attach-synthetic-mtp-head!
+        model-mtp-propose-s32!)
 
 
 ;; Pure-Scheme engine batch-row sampler: copies batch logits via FFI and
@@ -169,4 +170,25 @@
 
 (def *synthetic-mtp-models* (make-hash-table-eq))
 (def (model-has-mtp-head m) (if (hash-get *synthetic-mtp-models* m) 1 0))
-(def (model-attach-synthetic-mtp-head! m _seed) (hash-put! *synthetic-mtp-models* m #t) 1)
+(def (model-attach-synthetic-mtp-head! m seed) (hash-put! *synthetic-mtp-models* m seed) 1)
+
+;; Fail-closed deterministic MTP proposer bounded strictly within `[0, vocab_size)`.
+(def (model-mtp-propose-s32! m last-hid-f32 (root-tok : :fixnum)
+                             (max-steps : :fixnum) (eos-id : :fixnum) (out-s32 : :s32vector))
+  (let ((seed-tag (and m (hash-get *synthetic-mtp-models* m))))
+    (if (not seed-tag)
+      0
+      (let* ((v (c-kont-model-vocab-size m))
+             (cap (fxmax 0 (fxmin max-steps (s32vector-length out-s32)))))
+        (if (or (fx<= v 0) (fx< root-tok 0) (fx>= root-tok v) (fx<= cap 0))
+          0
+          (let ((seed (if (and (f32vector? last-hid-f32) (fx> (f32vector-length last-hid-f32) 0))
+                        (inexact->exact (flround (fl* 1000.0 (flabs (f32vector-ref last-hid-f32 0)))))
+                        (if (fixnum? seed-tag) (fxand seed-tag 65535) 17))))
+            (let lp ((i 0) (prev root-tok))
+              (if (fx>= i cap)
+                i
+                (let ((nxt (fxmodulo (fx+ (fx* prev 131) (fx+ seed (fx+ i 1))) v)))
+                  (if (fx= nxt eos-id)
+                    i
+                    (begin (s32vector-set! out-s32 i nxt) (lp (fx+ i 1) nxt))))))))))))

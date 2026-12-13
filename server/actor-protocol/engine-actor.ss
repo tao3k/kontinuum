@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory

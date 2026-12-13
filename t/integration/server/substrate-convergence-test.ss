@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter

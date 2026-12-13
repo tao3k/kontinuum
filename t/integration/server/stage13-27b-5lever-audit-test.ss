@@ -16,7 +16,8 @@
 ;;;   5. Stage XIII-A strict `Audit0ULP` Raw `PTQ1_0` (`B=1,4,8`) & Looped 0-ULP
 ;;;      hardware conformance on Apple Silicon Metal.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
@@ -27,7 +28,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
+        :tao3k/kontinuum/server/wire/layer-slice-continuation)
 
 (export stage13-27b-5lever-audit-test)
 
@@ -142,7 +143,7 @@
                           4 64 64 bpb 16 64
                           (make-hash-table) (make-hash-table)
                           (make-live-fact-store) (create-graph-kv-store) #f
-                          (make-mutex 's14-q) (make-condition-variable 's14-q) '()
+                          (make-completion-fifo-gate 's14-q) #f '()
                           (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -200,7 +201,7 @@
                           4 64 64 bpb 16 64
                           (make-hash-table) (make-hash-table)
                           (make-live-fact-store) (create-graph-kv-store) #f
-                          (make-mutex 's15-q) (make-condition-variable 's15-q) '()
+                          (make-completion-fifo-gate 's15-q) #f '()
                           (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -309,7 +310,7 @@
       8 256 arena-blks bpb 16 64
       (make-hash-table) (make-hash-table)
       (make-live-fact-store) (create-graph-kv-store) #f
-      (make-mutex 's13-q) (make-condition-variable 's13-q) '()
+      (make-completion-fifo-gate 's13-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

@@ -7,9 +7,9 @@
 (def module-name 'speculative-plane)
 (def module-runtime-plane 'actor-plane)
 (def library-roots
-  '("spec-prefix-admission"
-    "spec-decode-step"
+  '("runtime-profile"
+    "mode-selector"
+    "spec-verify"
     "spec-batch"
     "self-spec"
-    "spec-pipeline"
     "spec-wave-cascade"))

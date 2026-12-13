@@ -8,9 +8,15 @@
   defbuild-script:
   (.o spec:
       '("route-contract"
+        "sidecar-capabilities"
         "epistemic-wire-codec"
         "http-json"
         "http-framing"
+        "hw-calibration"
+        "spec-prefix-admission"
+        "spec-decode-step"
+        "spec-pipeline"
+        "layer-slice-continuation"
         "metrics-hooks"
         "agent-context-shield"
         "features/route-dispatch/types"

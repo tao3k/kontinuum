@@ -33,8 +33,8 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
-        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
@@ -44,10 +44,10 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 

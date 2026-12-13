@@ -18,7 +18,6 @@
         :tao3k/kontinuum/runtime/decode/features/speculative-draft/objects
         :tao3k/kontinuum/runtime/decode/features/speculative-draft/interface
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export speculative-draft-single-authority-core-spec-test
@@ -346,7 +345,7 @@
                                (when (= (modulo i 17) 0)
                                  (reset-live-spec-memo-index!))
                                (lp (+ i 1)))))))))
-                 ;; Thread 5: concurrent spec-wave-cascade fan-out wave + external-draft leaf parity
+                 ;; Thread 5: concurrent spec-wave-cascade fan-out wave + draft-provider telemetry parity
                  (spawn
                    (lambda ()
                      (with-catch
@@ -356,7 +355,6 @@
                            (let lp ((i 0))
                              (when (< i 80)
                                (spec-cascade-record-committed! 991234 0 hist 8)
-                               (external-draft-telemetry)
                                (draft-provider-telemetry)
                                (lp (+ i 1))))))))))))
           (for-each thread-join! threads))

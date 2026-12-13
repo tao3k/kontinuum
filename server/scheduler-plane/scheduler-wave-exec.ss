@@ -24,12 +24,12 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/spec-pipeline
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep)

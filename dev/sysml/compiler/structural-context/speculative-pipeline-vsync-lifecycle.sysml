@@ -59,19 +59,19 @@ package KontinuumSpeculativePipelineVsyncLifecycle {
   }
 
   part def SpecPrefixAdmissionModule {
-    attribute sourcePath : String = "server/speculative-plane/spec-prefix-admission.ss";
+    attribute sourcePath : String = "server/wire/spec-prefix-admission.ss";
     attribute strictDiskPrefixGuard : Boolean = true;
     attribute zeroTypeErasure : Boolean = true;
   }
 
   part def SpecDecodeStepModule {
-    attribute sourcePath : String = "server/speculative-plane/spec-decode-step.ss";
+    attribute sourcePath : String = "server/wire/spec-decode-step.ss";
     attribute vsyncClamped : Boolean = true;
     attribute abortCleanupBound : Boolean = true;
   }
 
   part def SpecPipelineFacadeModule {
-    attribute sourcePath : String = "server/speculative-plane/spec-pipeline.ss";
+    attribute sourcePath : String = "server/wire/spec-pipeline.ss";
     attribute trackedClosMopEngine : Boolean = true;
     attribute stdPipelineComposed : Boolean = true;
   }

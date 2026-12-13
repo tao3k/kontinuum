@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
+;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
 ;;; Feature:   Live Substrate Actuator Convergence Bridge:
 ;;;              1. `live-dfa-substrate-oracle` (`SpanOracleIface`) bridging live
 ;;;                 Byte-DFA jump-forward & PLE-bounded chunking + pure-Scheme

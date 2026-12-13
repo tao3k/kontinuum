@@ -4,9 +4,10 @@
 ;;;
 ;;; Actor-Fanout Server Unit Suite: POO-lowered AOT Runtime Profile Controller,
 ;;; Band-5 Monotonic Governance Floor, Live Self-Tuning Hot-Swap &
-;;; Fail-Closed Kernel Dispatch Selection (`server/scheduler-plane/runtime-profile.ss`).
+;;; Fail-Closed Kernel Dispatch Selection (`server/speculative-plane/runtime-profile.ss`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -21,7 +22,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile)
 
 (export runtime-profile-framework-test)
 
@@ -55,7 +56,7 @@
                16 64 64 bpb 4 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'kont-rprof-q) (make-condition-variable 'kont-rprof-q) '()
+               (make-completion-fifo-gate 'kont-rprof-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

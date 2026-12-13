@@ -62,7 +62,7 @@
           "server/delta-strata/subspace-head-bank.ss"
           "server/delta-strata/subspace-head-scorer.ss"
           "server/delta-strata/subspace-head-bank-governor.ss"
-          "server/compute-plane/spec-verify-lanes.ss"
+          "server/speculative-plane/spec-verify-lanes.ss"
           "server/actor-protocol/branch-lease-lane.ss"
           "server/actor-protocol/slab-buffer-pool.ss"
           "server/actor-protocol/epoch-ledger.ss"

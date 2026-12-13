@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec)
 

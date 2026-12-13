@@ -18,7 +18,8 @@
 ;;;     (`runtime/residency/features/spec-egress-broker/broker.ss` +
 ;;;      `server/speculative-plane/spec-tree-actors.ss`).
 
-(import :gerbil/runtime/thread
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :gerbil/runtime/thread
         :std/test
         :std/actor
         :std/actor/state
@@ -48,7 +49,7 @@
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'naspp-q) #f '()
+    (make-completion-fifo-gate 'naspp-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -72,14 +73,14 @@
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
     '() 0 (make-atomic-fxbox 0) (make-mutex 'naspp-finv) '() 0
-    (make-mutex 'naspp-ev) #f '() #f
+    (make-completion-fifo-gate 'naspp-ev) #f '() #f
     (default-kv-scope "1:0:1:4") ""
     0 #f #f #f))
 
 (def (make-zero-condvar-mock-fanout (n : :fixnum := 2))
   (make-fanout-group
     n 4 "naspp-leader" '() #f 0 0 #f #f (make-atomic-fxbox 0)
-    (make-mutex 'naspp-mux) #f '()))
+    (make-completion-fifo-gate 'naspp-mux) #f '()))
 
 (.def (NativeActorServingPlaneEngine. self [AlgorithmEngineBase.])
   feature-name:        'actor-serving-plane-protocol

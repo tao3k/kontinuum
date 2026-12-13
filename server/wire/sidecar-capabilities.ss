@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Capability-Oriented Native OS/Hardware Sidecar Facade
-;;; (`server/idwr-mesh/sidecar-capabilities.ss`, `REQ-IDWR-108`).
+;;; (`server/wire/sidecar-capabilities.ss`, `REQ-IDWR-108`).
 ;;;
 ;;; Architectural Mandate:
 ;;;   Gerbil/Gambit Scheme is the sole Tier-0 primary foundation (native Actors,

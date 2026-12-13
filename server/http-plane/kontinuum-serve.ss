@@ -39,28 +39,27 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
-        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/causal-dispatch
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
-        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
@@ -472,8 +471,6 @@
            (tpb             (bp "tokens_per_block" 16))
            (max-mem-mb      (bp "max_mem_mb" 0))
            (loop-overlay    (bp "loop_overlay" #f))
-           (draft-model-dir (bp "draft_model_dir" #f))
-           (has-draft-dir?  (bp "has_draft_dir" #f))
            (self-spec-req   (bp "self_spec" "off"))
            (prefill-chunk   (bp "prefill_chunk" 64))
            (gpu-batch       (bp "gpu_batch" 256))
@@ -686,21 +683,6 @@
                 model (memory-governor-budget-mb)
                 (single-machine-residency-binding-floor-gov residency-bind)
                 moe-lazy-hdl))
-           (_ (when has-draft-dir?
-                (let ((ddt (bp "draft_dtype" "auto")))
-                  (let-values (((d-ok? d-rsn) (admit-external-draft-track! residency-bind (:- draft-model-dir :string) ddt max-seq-len)))
-                    (unless (and d-ok?
-                                 (attach-external-draft-model!
-                                   (:- draft-model-dir :string) (bp "draft_format" "auto") ddt active-backend tpb
-                                   (c-kont-model-vocab-size model) (c-kont-tok-eos-id tok)
-                                   (bp "draft_arena_blocks" 256) max-seq-len (fxmax 64 prefill-chunk) (bp "draft_k" 1) det-flag))
-                    (for-each (lambda (f) (f))
-                              (list (lambda () (shutdown-single-machine-residency! residency-bind))
-                                    (lambda () (shutdown-default-moe-strata! model))
-                                    shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
-                                    shutdown-live-server-cadence-evolution! shutdown-live-pareto-kdt-governor!))
-                    (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (residency guard or vocab/EOS incompatible)"
-                           draft-model-dir d-rsn))))))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -752,7 +734,7 @@
       (for-each (lambda (f) (f))
                 (list (lambda () (with-catch void (lambda () (Server-stop! httpd))))
                       (lambda () (stop-serve-ensemble-listener! ens-hdl))
-                      shutdown-live-server-cadence-evolution! shutdown-external-draft!
+                      shutdown-live-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))
                       shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
                       shutdown-live-decision-head-runtime!

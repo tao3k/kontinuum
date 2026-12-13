@@ -172,7 +172,7 @@
       (suite-export slice-residency-governor-test))
     (fixture "vm-residency-governor"
       (requirement "REQ-DELC-54")
-      (domain "residency/vm-residency-governor, continuation-plane/continuation-vm-prefill, continuation-plane/continuation-vm-spec, speculative-plane/external-draft, speculative-plane/spec-tree-actors, speculative-plane/spec-prefix-admission, emmu-kv-tiering-plane/checkpoint-protocol, epistemic-plane/epistemic-execution-backbone")
+      (domain "residency/vm-residency-governor, continuation-plane/continuation-vm-prefill, continuation-plane/continuation-vm-spec, speculative-plane/spec-tree-actors, speculative-plane/spec-prefix-admission, emmu-kv-tiering-plane/checkpoint-protocol, epistemic-plane/epistemic-execution-backbone")
       (lean-proof "dev/proofs/lean/VmResidencyGovernorSafety.lean")
       (quint-spec "dev/proofs/quint/vm_residency_governor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/vm-residency-governor.ss")

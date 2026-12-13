@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
+        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 

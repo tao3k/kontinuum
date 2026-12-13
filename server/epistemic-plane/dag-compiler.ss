@@ -10,7 +10,7 @@
         :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types
         :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/scheduler-plane/hw-calibration)
+        :tao3k/kontinuum/server/wire/hw-calibration)
 
 (export (import: :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types)
         (import: :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer)

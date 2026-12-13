@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Scheme-Owned Persistent-Pool Actor-Fanout Coalesced Speculative Co-Execution
-;;; & Cooperative Async Verification Engine (`server/compute-plane/spec-verify.ss`).
+;;; & Cooperative Async Verification Engine (`server/speculative-plane/spec-verify.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
 ;;; Re-exports lane helpers from `runtime/decode/features/spec-verify-lanes/lanes.ss`.
 
@@ -14,9 +14,9 @@
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine

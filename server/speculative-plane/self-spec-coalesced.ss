@@ -32,11 +32,11 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/compute-plane/spec-verify)
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/server/speculative-plane/spec-verify)
 
 (export compute-coalesced-chunk-limit
         compute-adaptive-lineage-window

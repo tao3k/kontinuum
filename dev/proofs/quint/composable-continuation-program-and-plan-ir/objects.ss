@@ -34,7 +34,7 @@
                    "runtime/emmu-kv/features/kv-disk-store/store.ss"
                    "runtime/residency/features/checkpoint-protocol/protocol.ss"
                    "server/wire/route-contract.ss"
-                   "server/compute-plane/spec-verify.ss"
+                   "server/speculative-plane/spec-verify.ss"
                    "compiler/graph-ir/dag-lowerer.ss"
                    "compiler/graph-ir/plan-bytecode.ss"
                    "kernel/tile-pipeline/features/msl-staging/msl-staging.ss"

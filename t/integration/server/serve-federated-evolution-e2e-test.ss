@@ -20,7 +20,8 @@
 ;;;   3. Production `start-live-server-cadence-evolution!` + `live-pareto-kdt-observe-wave!`
 ;;;      + `/metrics` JSON exposition + idempotent zero-leak teardown (`Lean 4 Thm 4`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid
@@ -70,7 +71,7 @@
                   8 256 arena-blocks kv-bytes 16 64
                   (make-hash-table) (make-hash-table)
                   (make-live-fact-store) (create-graph-kv-store) #f
-                  (make-mutex 'p30-q) (make-condition-variable 'p30-q) '()
+                  (make-completion-fifo-gate 'p30-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

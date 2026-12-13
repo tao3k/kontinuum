@@ -9,4 +9,5 @@
       '("dag-compiler"
         "dfa-tools"
         "multi-choice"
-        "program-verifiers")))
+        "program-verifiers"
+        "substrate-wave-actuator")))

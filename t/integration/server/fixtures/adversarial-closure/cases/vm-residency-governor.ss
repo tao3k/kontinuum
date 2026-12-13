@@ -15,9 +15,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
-        :tao3k/kontinuum/server/speculative-plane/spec-prefix-admission
+        :tao3k/kontinuum/server/wire/spec-prefix-admission
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
@@ -96,22 +95,6 @@
       (check (vm-residency-spec-draft-width 6 #t #t 2) => 0)
       (check (vm-residency-spec-draft-width 6 #f #t 0) => 0)
       (check (hash-key? (continuation-vm-spec-metrics) "pressure_denials") => #t))
-
-    (test-case "RT-169: External secondary-GPU draft plan & fail-closed attach gate"
-      (let-values (((w0 k0 ok0) (vm-residency-external-draft-plan 6 4 #t #t 0)))
-        (check (list w0 k0 ok0) => '(6 4 #t)))
-      (let-values (((w1 k1 ok1) (vm-residency-external-draft-plan 6 4 #t #t 1)))
-        (check (list w1 k1 ok1) => '(2 1 #t)))
-      (let-values (((w2 k2 ok2) (vm-residency-external-draft-plan 6 4 #t #t 2)))
-        (check (list w2 k2 ok2) => '(0 0 #f)))
-      (let-values (((w3 k3 ok3) (vm-residency-external-draft-plan 6 4 #f #t 0)))
-        (check (list w3 k3 ok3) => '(0 0 #f)))
-      ;; Live fail-closed attach under breaker OPEN (never touches model/arena)
-      (reset-external-draft-metrics!)
-      (with-mock-horizon-state #f #t 3
-        (lambda ()
-          (check (attach-external-draft-handle! #f "redteam-draft" "metal" 32000) => #f)
-          (check (fx>= (hash-ref (external-draft-telemetry) "pressure_skips") 1) => #t))))
 
     (test-case "RT-170: Spec-tree root-only clamp, verify firewall & prefix hydration gate"
       (let ((pool (spawn-spec-tree-actor-pool! 2)))

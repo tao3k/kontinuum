@@ -8,7 +8,8 @@
 ;;; Grounded in `dev/proofs/lean/ActorWireCoalescingAndOverlapSafety.lean`.
 ;;; Strictly zero `thread-sleep!`, pure Feature Name symbols.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/actor
@@ -36,7 +37,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
@@ -122,7 +123,7 @@
                4 64 arena-blocks kv-b 4 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'zb-q) (make-condition-variable 'zb-q) '()
+               (make-completion-fifo-gate 'zb-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

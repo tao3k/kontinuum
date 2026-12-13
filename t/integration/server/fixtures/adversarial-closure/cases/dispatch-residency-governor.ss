@@ -7,7 +7,8 @@
 ;;; Multi-Choice Fanout, Context-Shield & Bounded Tape-Cache Governance
 ;;; (`REQ-DELC-50`, `RT-153..RT-159`).
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .@ .o .+ .call)
@@ -18,7 +19,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
@@ -64,7 +65,7 @@
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'drg-q) (make-condition-variable 'drg-q) '()
+    (make-completion-fifo-gate 'drg-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -88,7 +89,7 @@
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
     '() 0 (make-atomic-fxbox 0) (make-mutex 'drg-finv) '() 0
-    (make-mutex 'drg-ev) (make-condition-variable 'drg-ev) '() #f
+    (make-completion-fifo-gate 'drg-ev) #f '() #f
     (default-kv-scope) ""
     0 #f #f
     #f))

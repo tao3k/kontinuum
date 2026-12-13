@@ -789,12 +789,9 @@
     `((H . ,d.H) (I-d . ,d.I-d) (n-q . ,d.n-q) (n-kv . ,d.n-kv) (hd . ,d.hd) (max-t . ,d.max-t) (k-sub . ,d.k-sub)
       (steps . ,d.step-count) (workspace-mb . ,(fl/ (exact->inexact d.workspace-bytes) 1048576.0)) (destroyed? . ,d.destroyed?))))
 (.def (EagleSelfDistiller. self [AlgorithmEngineBase.])
-  feature-name: 'eagle-pure-scheme-gpu-self-distiller
-  implementation-name: 'direct-2h-gpu-graph-full-bptt-ttt-kl-adamw-keg3-distiller
-  zero-ulp-exact?: #t max-workspace-bytes: +eagle-distill-max-workspace-bytes+
-  workspace-bytes: eagle-distiller-workspace-bytes create: eagle-distiller-create
-  seed-from-target!: eagle-distiller-seed-from-target-layer! harvest-flat!: eagle-distiller-harvest-flat!
-  destroy!: eagle-distiller-destroy! set-shortlist!: eagle-distiller-set-shortlist!
-  build-freq-table: eagle-distiller-build-freq-table train-chunk!: eagle-distiller-train-chunk!
-  eval-chunk!: eagle-distiller-eval-chunk! eval-depths!: eagle-distiller-eval-depths!
+  feature-name: 'eagle-pure-scheme-gpu-self-distiller implementation-name: 'direct-2h-gpu-graph-full-bptt-ttt-kl-adamw-keg3-distiller
+  zero-ulp-exact?: #t max-workspace-bytes: +eagle-distill-max-workspace-bytes+ workspace-bytes: eagle-distiller-workspace-bytes
+  create: eagle-distiller-create seed-from-target!: eagle-distiller-seed-from-target-layer! harvest-flat!: eagle-distiller-harvest-flat!
+  destroy!: eagle-distiller-destroy! set-shortlist!: eagle-distiller-set-shortlist! build-freq-table: eagle-distiller-build-freq-table
+  train-chunk!: eagle-distiller-train-chunk! eval-chunk!: eagle-distiller-eval-chunk! eval-depths!: eagle-distiller-eval-depths!
   export-keg3!: eagle-distiller-export-keg3! stats: eagle-distiller-stats)

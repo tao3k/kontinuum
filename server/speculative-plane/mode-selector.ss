@@ -6,7 +6,7 @@
 ;;; Heterogeneous Per-Request Speculative Window Allocator (`M0..M3`).
 ;;;
 ;;; Hardware wave-curve calibration, adaptive prefill chunking, and Phase N1
-;;; ITL self-healing live in `:tao3k/kontinuum/server/scheduler-plane/hw-calibration` and are
+;;; ITL self-healing live in `:tao3k/kontinuum/server/wire/hw-calibration` and are
 ;;; transparently re-exported here for zero caller churn.
 ;;;
 ;;; Formal grounding:
@@ -27,12 +27,12 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile)
 
 (export +mode-auto+
         +mode-ridge-cap+

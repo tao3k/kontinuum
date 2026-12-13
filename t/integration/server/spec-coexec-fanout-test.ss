@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/compute-plane/spec-verify)
+        :tao3k/kontinuum/server/speculative-plane/spec-verify)
 
 (export spec-coexec-fanout-test)
 

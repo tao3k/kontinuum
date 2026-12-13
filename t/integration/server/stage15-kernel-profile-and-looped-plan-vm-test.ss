@@ -20,7 +20,8 @@
 ;;;   4. `server/actor-protocol/tree-repair-actor.ss` algebraic-effect runtime coverage
 ;;;      (`'tree-branch-repair` SRFI-226 aborts, isolated COW rewind, `cow-slabs-after == 0`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -134,7 +135,7 @@
       max-batch max-seq 256 bpb tpb 32
       (make-hash-table) (make-hash-table)
       (make-live-fact-store) (create-graph-kv-store) #f
-      (make-mutex 'kont-tree-q) (make-condition-variable 'kont-tree-q) '()
+      (make-completion-fifo-gate 'kont-tree-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

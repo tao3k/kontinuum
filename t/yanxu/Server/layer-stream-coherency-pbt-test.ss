@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/coherency
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export layer-stream-coherency-core-spec-test

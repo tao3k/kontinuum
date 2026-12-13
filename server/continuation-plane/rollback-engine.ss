@@ -23,10 +23,9 @@
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
-        :tao3k/kontinuum/server/speculative-plane/external-draft
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
-        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/wire/spec-pipeline
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
+        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
@@ -63,7 +62,6 @@
     (kv-disk-discard-prefetched-prefix! r.id)
     (server-credit-release-req! s r.id)
     (cleanup-req-mode-state! r.id)
-    (release-external-draft-req! r.id)
     (release-single-flight-req! r)
     (fanout-on-req-finish! s r reason finish-req!)
     (when r.in-repair?

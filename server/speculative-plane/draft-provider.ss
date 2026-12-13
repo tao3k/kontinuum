@@ -2,17 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XXI-2 (ADR-0071 Step 2): Pluggable `DraftProvider` Chain Outputting
-;;; Unified `SpecFrontier` Trees (`server/speculative-plane/draft-provider.ss`).
+;;; Stage XXI-2 + 54.02 Shannon Predictive Entropy Law: Pluggable `DraftProvider`
+;;; Chain Outputting Unified `SpecFrontier` Trees (`server/speculative-plane/draft-provider.ss`).
 ;;;
-;;; Replaces the empty Lineage-only `mode="tree"` stub on cold prompts with a
-;;; clean priority-ordered provider chain (zero duplicate ad-hoc branches):
-;;;   1. `LineageSuffix`      (0 ms warm suffix/n-gram multi-branch tree)
-;;;   2. `ExternalTinyDraft`  (pluggable external draft model / native `mtp.*` head,
-;;;                            cuts 27B cold wave traffic 30.0 -> ~8.6 GB = -71.3%)
-;;;   3. `SelfSpecTopKTree`   (zero-extra-RAM cold multi-branch top-K tree from
-;;;                            T=1 logits via `c-kont-engine-row-topk-s32` +
-;;;                            coalesced `B=K` greedy branch expansion)
+;;; Priority-ordered provider chain under Core First Law (`54.02`):
+;;;   0.5. `SymbolicDFA`       (0 ms Byte-DFA / `gerbil-parser` deterministic spans)
+;;;   1.   `LineageSuffix`     (0 ms warm 16K prefix-trie suffix/n-gram multi-branch tree)
+;;;   2.   Endogenous Drafter  (pluggable lightweight frontier proposer such as 1-Layer
+;;;                             EAGLE-3 or native zero-extra-RAM `mtp.*` head)
+;;;   3.   `root-only` (`B*=1`) clean fallback under high conditional entropy `H_t > 3.5` bits
+;;;        (co-resident external draft models and full-depth serial `SelfSpecTopKTree`
+;;;        were permanently purged under `54.02` Theorem 16 Maxwell's Demon).
 ;;;
 ;;; Exact draft accounting invariant (`Step2DraftProviderMixedDepthMoe.lean` Thm 1,
 ;;; closes BUG E): returns exact `(values frontier n-branches drafted-nodes provider-id)`
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)
 
 (export (struct-out draft-provider)
@@ -46,7 +46,6 @@
         propose-lineage-tree-frontier-scratch!
         salvage-rejected-spec-suffix-zero-ulp
         propose-mtp-head-frontier!
-        propose-self-spec-topk-tree-frontier!
         draft-provider-propose-frontier!
         draft-provider-vsync-width-cap
         draft-provider-observe-verified-token!
@@ -260,135 +259,6 @@
     *default-spec-draft-coordinator*
     draft-tokens reject-idx target-tok spine-pos-before anchor-pos max-seq max-graft wave-epoch))
 
-;; 2. Zero-Extra-RAM Cold `SelfSpecTopKTree` Provider (T=1 logits -> K branches x depth D).
-;;    - Uses O(1) COW forks (fail-closed `dynamic-wind` restoring `loop_passes` and releasing
-;;      all forks on normal exit or exception).
-;;    - Depth 1 splits root into exact deterministic top-K tokens (`c-kont-engine-row-topk-s32`).
-;;    - Depths 2..max-d run ONE coalesced `B=K` T=1 forward step per level!
-(def (propose-self-spec-topk-tree-frontier! eng model bctx seq
-                                            (cur-pos : :fixnum) (root-tok : :fixnum)
-                                            (max-depth : :fixnum) (max-b : :fixnum)
-                                            (eos : :fixnum) (det : :fixnum)
-                                            (f : spec-tree-frontier))
-  (let* ((orig-passes (c-kont-model-loop-passes model))
-         (k-req (fxmax 1 (fxmin 4 max-b)))
-         (d-req (fxmax 1 (fxmin 4 max-depth))))
-    (if (or (not seq) (fx<= orig-passes 1))
-      (values 0 0)
-      (let ((root-fork #f)
-            (bforks (make-vector k-req #f))
-            (bnodes (make-s32vector k-req -1))
-            (btoks  (make-s32vector k-req -1))
-            (switched? #f)
-            (n-branches 0)
-            (added 0))
-        (dynamic-wind
-          void
-          (lambda ()
-            (set! root-fork (emmu-seq-fork seq))
-            (when (and root-fork (not (fx= (c-kont-model-set-loop-passes model 1) 0)))
-              (set! switched? #t)
-              (c-kont-batch-reset bctx)
-              (when (fx>= (c-kont-batch-push-unmasked bctx root-fork cur-pos root-tok) 0)
-                (when (fx= (c-kont-engine-batch-exec eng bctx det 3) 1)
-                  (let* ((top-ids (make-s32vector k-req -1))
-                         (top-pr  (make-f32vector k-req 0.0))
-                         (got (engine-row-topk-s32-for-eng! eng 0 k-req top-ids top-pr))
-                         (p0  (if (fx> got 0) (f32vector-ref top-pr 0) 0.0))
-                         (k-eff (fxmin got (adaptive-topk-branch-k k-req p0 0.30 0.55))))
-                    ;; Depth 1: append top-K_eff distinct non-EOS child tokens under root 0.
-                    (let ilp ((i 0))
-                      (when (fx< i k-eff)
-                        (let ((tid (s32vector-ref top-ids i)))
-                          (when (and (fx>= tid 0) (or (fx< eos 0) (not (fx= tid eos))))
-                            (let ((nid (spec-tree-atomic-append! f 0 tid)))
-                              (when (fx> nid 0)
-                                (s32vector-set! bnodes n-branches nid)
-                                (s32vector-set! btoks n-branches tid)
-                                (set! n-branches (fx+ n-branches 1))
-                                (set! added (fx+ added 1))))))
-                        (ilp (fx+ i 1))))
-                    ;; Depths 2..d-req:
-                    ;;   - K_eff == 1: expand directly on `root-fork` (ZERO `bforks` 64 MiB SSM copies;
-                    ;;     emits pure linear chain routed to Stride-S=4 sparse ring fast path!).
-                    ;;   - K_eff >= 2: coalesced B=n-branches greedy expansion via O(1) COW forks.
-                    (cond
-                      ((fx= n-branches 1)
-                       (spec-draft-record-metric! *default-spec-draft-coordinator* 'adaptive-k1-waves 1)
-                       (when (fx> d-req 1)
-                         (let dlp1 ((d 1) (par (s32vector-ref bnodes 0)) (tok (s32vector-ref btoks 0)))
-                           (when (fx< d d-req)
-                             (c-kont-batch-reset bctx)
-                             (when (and (fx>= (c-kont-batch-push-unmasked bctx root-fork (fx+ cur-pos d) tok) 0)
-                                        (fx= (c-kont-engine-batch-exec eng bctx det 1) 1))
-                               (let ((nt (c-kont-batch-result-token bctx 0)))
-                                 (when (and (fx>= nt 0) (or (fx< eos 0) (not (fx= nt eos))))
-                                   (let ((nid (spec-tree-atomic-append! f par nt)))
-                                     (when (fx> nid 0)
-                                       (set! added (fx+ added 1))
-                                       (dlp1 (fx+ d 1) nid nt))))))))))
-                      ((and (fx> n-branches 1) (fx> d-req 1))
-                       (spec-draft-record-metric! *default-spec-draft-coordinator* 'adaptive-branch-waves 1)
-                       (let ((fk-ok? #t))
-                         (let flp ((b 0))
-                           (when (and fk-ok? (fx< b n-branches))
-                             (let ((bf (emmu-seq-fork root-fork)))
-                               (if bf
-                                 (vector-set! bforks b bf)
-                                 (set! fk-ok? #f)))
-                             (flp (fx+ b 1))))
-                         (when fk-ok?
-                           (let ((alive (make-vector n-branches #t))
-                                 (slot->b (make-s32vector n-branches 0)))
-                             (let dlp ((d 1))
-                               (when (fx< d d-req)
-                                 (c-kont-batch-reset bctx)
-                                 (let ((np 0) (pok? #t))
-                                   (let plp ((b 0))
-                                     (when (and pok? (fx< b n-branches))
-                                       (when (vector-ref alive b)
-                                         (if (fx>= (c-kont-batch-push-unmasked
-                                                     bctx (vector-ref bforks b)
-                                                     (fx+ cur-pos d) (s32vector-ref btoks b))
-                                                   0)
-                                           (begin
-                                             (s32vector-set! slot->b np b)
-                                             (set! np (fx+ np 1)))
-                                           (set! pok? #f)))
-                                       (plp (fx+ b 1))))
-                                   (when (and pok? (fx> np 0)
-                                              (fx= (c-kont-engine-batch-exec eng bctx det 1) np))
-                                     (let rlp ((sl 0))
-                                       (when (fx< sl np)
-                                         (let* ((b (s32vector-ref slot->b sl))
-                                                (nt (c-kont-batch-result-token bctx sl)))
-                                           (if (or (fx< nt 0) (and (fx>= eos 0) (fx= nt eos)))
-                                             (vector-set! alive b #f)
-                                             (let ((nid (spec-tree-atomic-append!
-                                                          f (s32vector-ref bnodes b) nt)))
-                                               (if (fx> nid 0)
-                                                 (begin
-                                                   (s32vector-set! bnodes b nid)
-                                                   (s32vector-set! btoks b nt)
-                                                   (set! added (fx+ added 1)))
-                                                 (vector-set! alive b #f)))))
-                                         (rlp (fx+ sl 1))))
-                                     (dlp (fx+ d 1))))))))))))))))
-          (lambda ()
-            (when switched?
-              (c-kont-model-set-loop-passes model orig-passes))
-            (let cl ((b 0))
-              (when (fx< b k-req)
-                (let ((bf (vector-ref bforks b)))
-                  (when bf
-                    (emmu-seq-release-all! bf)
-                    (vector-set! bforks b #f)))
-                (cl (fx+ b 1))))
-            (when root-fork
-              (emmu-seq-release-all! root-fork)
-              (set! root-fork #f))))
-        (values n-branches added)))))
-
 (def (draft-provider-vsync-width-cap (req-w : :fixnum) (per-tok-us : :fixnum := 90)) => :fixnum
   (spec-draft-vsync-width-cap req-w per-tok-us))
 
@@ -426,7 +296,7 @@
                 (spec-draft-record-metric! coord 'drafted-nodes dr-l)
                 (%fire-frontier-lookahead! f dr-l 'lineage)
                 (values f nb-l dr-l 'lineage))
-              ;; Tier 2: Pluggable ExternalTinyDraft / native MTPHead
+              ;; Tier 2: Pluggable endogenous frontier proposer (e.g. 1-Layer EAGLE-3) / native MTPHead
               (let ((ext (active-external-draft-provider)))
                 (let-values (((nb-e dr-e)
                               (if ext
@@ -452,31 +322,13 @@
                           (spec-draft-record-metric! coord 'drafted-nodes dr-m)
                           (%fire-frontier-lookahead! f dr-m 'mtp-head)
                           (values f nb-m dr-m 'mtp-head))
-                        ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
-                        (let-values (((nb-t dr-t)
-                                      (if (and (fx> max-w 0)
-                                               (fx> (c-kont-model-loop-passes s.model) 1)
-                                               ;; Guard decoupled SSM slot headroom before forking K branches
-                                               (or (fx= (c-kont-model-ssm-decoupled s.model) 0)
-                                                   (fx>= (fx- (emmu-arena-ssm-capacity s.arena)
-                                                              (emmu-arena-ssm-live-slots s.arena))
-                                                         (fx+ 1 max-b))))
-                                        (propose-self-spec-topk-tree-frontier!
-                                          s.engine s.model s.bctx r.seq cur-pos r.last-tok
-                                          (fxmin 3 max-w) max-b eos det f)
-                                        (values 0 0))))
-                          (if (fx> dr-t 0)
-                            (begin
-                              (spec-draft-record-metric! coord 'topk-tree-hits 1)
-                              (spec-draft-record-metric! coord 'drafted-nodes dr-t)
-                              (%fire-frontier-lookahead! f dr-t 'self-spec-topk-tree)
-                              (values f nb-t dr-t 'self-spec-topk-tree))
-                            (begin
-                              (when (and (not r.dfa)
-                                         (draft-provider-cold-novelty-bypass? #f #f 0))
-                                (spec-draft-record-metric! coord 'cold-novelty-bypasses 1))
-                              (spec-draft-record-metric! coord 'root-fallbacks 1)
-                              (values f 0 0 'root-only))))))))))))))))
+                        ;; Tier 3 (`54.02` Law 0): High-surprisal cold prose gates cleanly to B*=1 root-only.
+                        (begin
+                          (when (and (not r.dfa)
+                                     (draft-provider-cold-novelty-bypass? #f #f 0))
+                            (spec-draft-record-metric! coord 'cold-novelty-bypasses 1))
+                          (spec-draft-record-metric! coord 'root-fallbacks 1)
+                          (values f 0 0 'root-only))))))))))))))
 
 (def (draft-provider-telemetry)
   (spec-draft-telemetry *default-spec-draft-coordinator*))

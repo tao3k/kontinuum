@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/compute-plane/spec-verify)
+        :tao3k/kontinuum/server/speculative-plane/spec-verify)
 
 (export stage1a-wedge-a-compaction-and-hybrid-4in1-test)
 

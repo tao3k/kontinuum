@@ -11,7 +11,8 @@
 ;;; aborted-request dual cleanup, VSync-clamped four-tier decode guards,
 ;;; and POO / tracked CLOS-MOP / `Std.Pipelines` integration.
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/objects
@@ -25,7 +26,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline)
+        :tao3k/kontinuum/server/wire/spec-pipeline)
 
 (export speculative-pipeline-vsync-lifecycle-spec-test
         speculative-pipeline-vsync-lifecycle-pbt-test)
@@ -36,7 +37,7 @@
     4 64 8 64 4 32
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'test-q) (make-condition-variable 'test-q) '()
+    (make-completion-fifo-gate 'test-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -60,7 +61,7 @@
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
     '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-    (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
+    (make-completion-fifo-gate 'req-ev) #f '() #f
     (default-kv-scope "1:0:1:4") ""
     0 #f #f #f))
 

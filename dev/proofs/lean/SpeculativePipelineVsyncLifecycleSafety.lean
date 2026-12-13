@@ -8,9 +8,9 @@
   Zero-import Lean 4 formal verification of the modular Speculative-Plane
   post-egress broker, strict-prefix admission, and VSync-bounded four-tier
   speculative decode step (`server/speculative-plane/spec-egress-broker.ss`,
-  `server/speculative-plane/spec-prefix-admission.ss`,
-  `server/speculative-plane/spec-decode-step.ss`,
-  `server/speculative-plane/spec-pipeline.ss`).
+  `server/wire/spec-prefix-admission.ss`,
+  `server/wire/spec-decode-step.ss`,
+  `server/wire/spec-pipeline.ss`).
 
   Proves five Red-Team counterexamples against the prior monolithic pipeline
   and inductive/multi-step preservation of the Blue-Team lifecycle and

@@ -24,7 +24,8 @@
         actor-protocol-sync-convergence-pbt-test
         actor-protocol-sync-convergence-unit-test)
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         :std/sync/nursery
         (only-in :clan/poo/object .def)
@@ -48,7 +49,7 @@
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'mock-apsc-q) (make-condition-variable 'mock-apsc-q) '()
+    (make-completion-fifo-gate 'mock-apsc-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

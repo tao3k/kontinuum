@@ -15,7 +15,8 @@
 ;;;      after `drift-ttl` unrelated transitions with zero hits or evictions, while fresh
 ;;;      misses cleanly re-arm the thaw window.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
@@ -68,7 +69,7 @@
                   8 256 arena-blocks kv-bytes 16 64
                   (make-hash-table) (make-hash-table)
                   (make-live-fact-store) (create-graph-kv-store) #f
-                  (make-mutex 'p53-q) (make-condition-variable 'p53-q) '()
+                  (make-completion-fifo-gate 'p53-q) #f '()
                   (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                   (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

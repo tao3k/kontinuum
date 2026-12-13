@@ -14,7 +14,8 @@
 ;;;     4. 3-tier closed-loop Memory Governor (`normal -> soft -> hard -> critical -> normal`)
 ;;;        proactive idle eviction, fail-closed critical backpressure, and zero-leak drain.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
@@ -32,7 +33,7 @@
     8 256 arena-blocks kv-bytes 16 64
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'gov-q) (make-condition-variable 'gov-q) '()
+    (make-completion-fifo-gate 'gov-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

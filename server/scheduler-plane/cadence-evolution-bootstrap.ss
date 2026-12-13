@@ -42,13 +42,13 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-dynamic-config-runtime)
-        :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage
         :tao3k/kontinuum/runtime/residency/features/crucible-cadence/gossip
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 

@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep fanout-adaptive-worker-count))
+        (only-in :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/core fanout-adaptive-worker-count))
 
 (export (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types)
         (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier)

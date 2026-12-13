@@ -15,7 +15,8 @@
 ;;;      O(1) COW counterfactual top-K fork, CAS winner + loser pruning, trunk
 ;;;      token conservation, and exact 0 leaked COW slabs.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
@@ -57,7 +58,7 @@
       max-batch max-seq 512 bpb tpb pf-chunk
       (make-hash-table) (make-hash-table)
       (make-live-fact-store) (create-graph-kv-store) #f
-      (make-mutex 'kont-vm2-q) (make-condition-variable 'kont-vm2-q) '()
+      (make-completion-fifo-gate 'kont-vm2-q) #f '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 1)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

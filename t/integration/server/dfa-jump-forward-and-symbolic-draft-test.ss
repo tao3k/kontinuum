@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/compute-plane/spec-verify)
+        :tao3k/kontinuum/server/speculative-plane/spec-verify)
 
 (export dfa-jump-forward-and-symbolic-draft-test)
 

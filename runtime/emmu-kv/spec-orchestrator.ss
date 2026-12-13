@@ -33,7 +33,6 @@
         mixed-depth-batch!
         engine-row-confidence-f32!
         engine-row-topk-s32!
-        model-mtp-propose-s32!
         spec-policy-install-u32!
         spec-policy-active-digest
         spec-policy-active-generation
@@ -173,21 +172,6 @@
                     (wr (fx+ p 1))))
                 (z-lp (fx+ i 1) (fl+ z (flexp (fl- (f32vector-ref logits i) m1))))))))
         tk))))
-
-;; Pure-Scheme deterministic MTP proposer fallback
-(def (model-mtp-propose-s32! _model last-hid-f32 (root-tok : :fixnum)
-                                  (max-steps : :fixnum) (eos-id : :fixnum) (out-s32 : :s32vector))
-  (let* ((cap (fxmin max-steps (s32vector-length out-s32)))
-         (seed (if (and (f32vector? last-hid-f32) (fx> (f32vector-length last-hid-f32) 0))
-                 (inexact->exact (flround (fl* 1000.0 (flabs (f32vector-ref last-hid-f32 0)))))
-                 17)))
-    (let lp ((i 0) (prev root-tok))
-      (if (fx>= i cap)
-        i
-        (let ((nxt (fxmodulo (fx+ (fx* prev 131) (fx+ seed (fx+ i 1))) 256)))
-          (if (fx= nxt eos-id)
-            i
-            (begin (s32vector-set! out-s32 i nxt) (lp (fx+ i 1) nxt))))))))
 
 ;; --- Speculative Wave (Pure-Scheme COW Fork -> Stateless Submit -> Verify -> Adopt) ---
 (def (spec-wave-create (max-reqs : :fixnum) (max-w : :fixnum))

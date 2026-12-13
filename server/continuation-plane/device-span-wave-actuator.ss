@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+;;; Namespace: :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
 ;;; Feature:   Platform-Agnostic Device Span (`DeviceSpanSessionIface`,
 ;;;            `WaveActuatorIface`) and Space-Like M-Cone (`BatchedWaveActuatorIface`)
 ;;;            Continuation Actuator bridging live accelerator/CPU engines with:
@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/telemetry
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
-        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export

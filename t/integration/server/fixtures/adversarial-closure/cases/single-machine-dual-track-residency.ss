@@ -47,10 +47,6 @@
               (check (floor-admission-verdict-admitted? draft-v) => #f)
               (check (floor-admission-verdict-reclaimed-mib draft-v) => 0))
             (check (floor-governor-release-wave-borrow! fg 'model 'primary-gen) => #t)
-            ;; Attempting to co-host a missing external draft dir MUST FAIL CLOSED!
-            (let-values (((d-ok? d-rsn) (admit-external-draft-track! bind "/nonexistent-draft" "q4_0" 4096)))
-              (check d-ok? => #f)
-              (check d-rsn => 'draft-dir-missing))
             ;; Even after releasing borrow (allowing Stage-3 cold-slice eviction), a 2.4 GiB
             ;; aux-decision track STILL exceeds the 5 GiB floor and MUST FAIL CLOSED!
             (let* ((aux-spec (derive-aux-decision-floor-spec 'aux-4b (* 2400 1024 1024) 12 4096))

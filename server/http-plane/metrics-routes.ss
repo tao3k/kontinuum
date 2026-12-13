@@ -21,11 +21,11 @@
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
-        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -42,26 +42,25 @@
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-tiering/tiering
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector
+        :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/server/speculative-plane/spec-batch
-        :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
+        :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
@@ -310,7 +309,6 @@
             ("self_spec" (self-spec-metrics))
             ("spec_tree" (spec-tree-telemetry))
             ("draft_provider" (draft-provider-telemetry))
-            ("external_draft" (external-draft-telemetry))
             ("dual_slot_pipeline" (dual-slot-pipeline-telemetry))
             ("pareto_kdt_governor" (pareto-kdt-governor-telemetry))
             ("moe_strata_cache" (moe-strata-telemetry s.model))

@@ -9,7 +9,8 @@
 ;;;            `Server.scheduler-plane` `serve-types-records` converged onto
 ;;;            native `:std/sync/atomic` and `:std/sync/mutex-guard`.
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/objects
@@ -32,7 +33,7 @@
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'mock-q) (make-condition-variable 'mock-q) '()
+    (make-completion-fifo-gate 'mock-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -56,14 +57,14 @@
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
     '() 0 (make-atomic-fxbox 0) (make-mutex 'mock-finv) '() 0
-    (make-mutex 'mock-ev) (make-condition-variable 'mock-ev) '() #f
+    (make-completion-fifo-gate 'mock-ev) #f '() #f
     (default-kv-scope "1:0:1:4") ""
     0 #f #f #f))
 
 (def (make-mock-fanout (n : :fixnum := 2))
   (make-fanout-group
     n 4 "leader-0" '() #f 0 0 #f #f (make-atomic-fxbox 0)
-    (make-mutex 'mock-mux) (make-condition-variable 'mock-mux) '()))
+    (make-completion-fifo-gate 'mock-mux) #f '()))
 
 (define-algorithm-spec ServeRecordsSyncLifecycleSpec. [AlgorithmVerificationSpec.]
   (engine: ServeRecordsEngine.)

@@ -45,7 +45,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
 
 (export wave-a-live-sse-spec-test
@@ -258,7 +258,7 @@
                '("runtime/concurrency/features/worker-io-lane/lane.ss"
                  "runtime/concurrency/features/fiber-continuation-lane/lane.ss"
                  "runtime/concurrency/features/actor-executor/executor.ss"
-                 "server/scheduler-plane/runtime-profile.ss"
+                 "server/speculative-plane/runtime-profile.ss"
                  "server/scheduler-plane/online-profile-tuner.ss"))
              (fx-hits
                (filter (lambda (p)

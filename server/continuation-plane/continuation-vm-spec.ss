@@ -37,11 +37,11 @@
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export vm-run-quantum!

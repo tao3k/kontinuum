@@ -10,7 +10,7 @@ package KontinuumDelcDeviceShadowAnchorConvergence {
     requirement def <'REQ-DELC-43'> MetalShadowAnchorConvergenceRequirement {
         doc /*
          * Converges the live Apple Silicon Metal zero-reset multi-turn serving
-         * hot path (`server/compute-plane/device-graph-span-bridge.ss`, `server/compute-plane/device-span-wave-actuator.ss`)
+         * hot path (`server/continuation-plane/device-graph-span-bridge.ss`, `server/continuation-plane/device-span-wave-actuator.ss`)
          * and Concave Residency Circuit Breaker (`adaptive-circuit-breaker.ss`,
          * `residency-wave-guard.ss`) onto `MetalShadowAnchorCoordinator`
          * (`runtime/residency/device-shadow-anchor-bridge.ss`) with ZERO raw

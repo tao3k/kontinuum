@@ -6,7 +6,8 @@
 ;;; Zero-Legacy Speculative, Prefill, Shadow-DRAM & Causal-Dispatch
 ;;; Wave-Horizon Governance (`REQ-DELC-49`, `RT-146..RT-152`).
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .@ .call)
@@ -20,7 +21,7 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
-        :tao3k/kontinuum/server/speculative-plane/spec-decode-step
+        :tao3k/kontinuum/server/wire/spec-decode-step
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/reasoning/temporal-causality/store
@@ -63,7 +64,7 @@
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'wh-q) (make-condition-variable 'wh-q) '()
+    (make-completion-fifo-gate 'wh-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

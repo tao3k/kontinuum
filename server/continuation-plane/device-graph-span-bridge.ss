@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge
+;;; Namespace: :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
 ;;; Feature:   Portable Device Graph Session Bridge (`DeviceSpanSessionIface`,
 ;;;            `WaveActuatorIface`, `TreeWaveActuatorIface`,
 ;;;            `BatchedWaveActuatorIface`, `StratumWaveActuatorIface`) guarded by

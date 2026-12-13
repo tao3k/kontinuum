@@ -46,7 +46,7 @@ package KontinuumCompilerControlPlaneSyncConvergence {
   }
 
   requirement def ModeSelectorTableAndCondvarOwnedGuardReq {
-    doc /* REQ-CCMS-4: `server/scheduler-plane/mode-selector.ss` MUST serialize
+    doc /* REQ-CCMS-4: `server/speculative-plane/mode-selector.ss` MUST serialize
            `get-req-mode-state!`, `cleanup-req-mode-state!`, and
            `reset-mode-selector-stats!` consistently under native
            `with-owned-mutex-wait` (eliminating unlocked concurrent hash-table

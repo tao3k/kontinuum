@@ -6,4 +6,4 @@
 
 (def module-name 'continuation-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("continuation-vm" "rollback-engine"))
+(def library-roots '("prefill-coalescer" "continuation-vm" "device-span-wave-actuator" "device-graph-span-bridge" "rollback-engine"))

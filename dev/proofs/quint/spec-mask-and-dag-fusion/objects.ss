@@ -23,7 +23,7 @@
   (make-formal-proof-funflow
     identity: 'spec-mask-and-dag-fusion
     scope-paths: '("csrc/core/spec_batch.c"
-                   "server/compute-plane/spec-verify.ss"
+                   "server/speculative-plane/spec-verify.ss"
                    "compiler/graph-ir/dag-lowerer.ss"
                    "csrc/core/model_spec.c"
                    "dev/codegen/spec-gen.ss")

@@ -126,10 +126,6 @@
   loop-coda-layers:     12
   loop-lora-alpha:      32.0
   loop-omega:           0.5
-  draft-format:         "auto"
-  draft-dtype:          "auto"
-  draft-k:              1
-  draft-arena-blocks:   256
   self-spec:            "off"
   dynamic-depth-margin: 1.5
   dynamic-depth-prob:   0.70
@@ -367,33 +363,15 @@
                                     (env-real-opt "KONTINUUM_LOOP_LORA_ALPHA") 'absent 'absent (.@ base-proto loop-lora-alpha)))
                      (_lom        (%sbc-resolve-param! params prov "loop_omega"
                                     (env-real-opt "KONTINUUM_LOOP_OMEGA") 'absent 'absent (.@ base-proto loop-omega)))
-                     (draft-dir   (%sbc-resolve-param! params prov "draft_model_dir"
-                                    (env-str-opt "KONTINUUM_DRAFT_MODEL_DIR") 'absent 'absent #f))
-                     (has-draft?  (%sbc-nonempty? draft-dir))
-                     (_dfmt       (%sbc-resolve-param! params prov "draft_format"
-                                    (env-str-opt "KONTINUUM_DRAFT_FORMAT") 'absent 'absent (.@ base-proto draft-format)))
-                     (_ddt        (%sbc-resolve-param! params prov "draft_dtype"
-                                    (env-str-opt "KONTINUUM_DRAFT_DTYPE") 'absent 'absent (.@ base-proto draft-dtype)))
-                     (_dk         (%sbc-resolve-param! params prov "draft_k"
-                                    (let ((v (env-int-opt "KONTINUUM_DRAFT_K")))
-                                      (if (eq? v 'absent) 'absent (fxmax 1 (fxmin 4 v))))
-                                    'absent 'absent (.@ base-proto draft-k)))
-                     (_dab        (%sbc-resolve-param! params prov "draft_arena_blocks"
-                                    (let ((v (env-int-opt "KONTINUUM_DRAFT_ARENA_BLOCKS")))
-                                      (if (eq? v 'absent) 'absent (fxmax 32 v)))
-                                    'absent 'absent (.@ base-proto draft-arena-blocks)))
                      (ss-env      (env-str "KONTINUUM_SELF_SPEC"))
                      (self-spec   (%sbc-resolve-param! params prov "self_spec"
                                     (if (and ss-env (not (string=? ss-env "auto"))) ss-env 'absent)
-                                    'absent 'absent (if has-draft? "tree" (.@ base-proto self-spec))))
+                                    'absent 'absent (.@ base-proto self-spec)))
                      (_ddm        (%sbc-resolve-param! params prov "dynamic_depth_margin"
                                     (env-real-opt "KONTINUUM_DYNAMIC_DEPTH_MARGIN") 'absent 'absent (.@ base-proto dynamic-depth-margin)))
                      (_ddp        (%sbc-resolve-param! params prov "dynamic_depth_prob"
                                     (env-real-opt "KONTINUUM_DYNAMIC_DEPTH_PROB") 'absent 'absent (.@ base-proto dynamic-depth-prob)))
-                     (ss-win-base (cond
-                                   ((and has-draft? (string=? self-spec "tree")) 5)
-                                   ((or (string=? self-spec "looped") (string=? self-spec "tree")) 4)
-                                   (else 1)))
+                     (ss-win-base (if (or (string=? self-spec "looped") (string=? self-spec "tree")) 4 1))
                      (_ssw        (%sbc-resolve-param! params prov "self_spec_window"
                                     (env-int-opt "KONTINUUM_SELF_SPEC_WINDOW") 'absent 'absent ss-win-base))
                      (pf-chunk    (%sbc-resolve-param! params prov "prefill_chunk"
@@ -436,7 +414,6 @@
                      (admitted?   (not bounds-err)))
                 (hash-put! params "prefill_chunk_max" pf-max)
                 (hash-put! params "gpu_batch" gpu-batch)
-                (hash-put! params "has_draft_dir" has-draft?)
                 (hash-put! params "has_loop_overlay" (%sbc-nonempty? loop-ov))
                 (hash-put! params "active_model_profiles"
                            (if (memq 'models (dynamic-config-domain-ids rt))

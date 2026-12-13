@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Unit Tests for `runtime/emmu-kv/features/lineage-session/session.ss` and transparent
-;;; re-export parity via `server/speculative-plane/spec-pipeline.ss`:
+;;; re-export parity via `server/wire/spec-pipeline.ss`:
 ;;;   - Phase K1 `salt-lineage-key-with-producer` (Lean Thm 53 & Quint #15):
 ;;;     non-zero, deterministic, and distinct ProducerDigests never alias
 ;;;   - Unsigned 64-bit `fnv64-chain` determinism & avalanche
@@ -13,7 +13,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline)
+        :tao3k/kontinuum/server/wire/spec-pipeline)
 
 (export lineage-pool-test)
 

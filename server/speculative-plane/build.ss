@@ -6,11 +6,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("spec-prefix-admission"
-        "spec-decode-step"
-        "spec-pipeline"
-        "draft-provider"
-        "external-draft"
+      '("draft-provider"
+        "runtime-profile"
+        "mode-selector"
+        "spec-verify"
         "self-spec-core"
         "self-spec-coalesced"
         "self-spec"

@@ -15,16 +15,15 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
+        :tao3k/kontinuum/server/wire/layer-slice-continuation)
 
 (export proto:/kontinuum-spec-actor
         (struct-out spec-actor-ctx)
@@ -356,9 +355,9 @@
        ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
        ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
        ((string=? %self-spec-mode "tree")
-        ;; Stage XXI-2 (ADR-0071 Step 2): Pluggable `DraftProvider` chain
-        ;; (`LineageSuffix` -> `ExternalTinyDraft`/`MTPHead` -> cold `SelfSpecTopKTree`)
-        ;; replacing the legacy Lineage-only cold stub, with exact draft count (BUG E fix).
+        ;; 54.02 Shannon Predictive Entropy Law: Pluggable `DraftProvider` chain
+        ;; (`SymbolicDFA` -> `LineageSuffix` -> endogenous drafter/`MTPHead` -> `B*=1 root-only`)
+        ;; with exact draft accounting (BUG E fix).
         (let ((max-w (fxmin 7 (fxmax 0 (fxmin %self-spec-window rem-cap)))))
           (let-values (((f nb exact-dr prov-id)
                         (draft-provider-propose-frontier! st req cur-pos max-w eos det 3)))
@@ -390,12 +389,6 @@
                     (let ((hits (fxmax 0 (fx- acc 1))))
                       ;; BUG E fix: record exact proposed draft node count (`0` on root-only).
                       (record-self-spec-req-stats! st exact-dr hits acc)
-                      (when (external-draft-active?)
-                        (record-external-draft-feedback!
-                          r.id
-                          (if (eq? prov-id 'external-tiny-draft) exact-dr 0)
-                          (if (eq? prov-id 'external-tiny-draft) hits 0)
-                          ms))
                       (let ((res (commit-self-spec-tokens! st req ctx acc eos)))
                         (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
                         (when (eq? res 'continue) (maybe-publish-stream-chunk! r))

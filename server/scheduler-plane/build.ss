@@ -6,16 +6,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '(
-        "substrate-wave-actuator"
-        "scheduler-admission"
+      '("scheduler-admission"
         "scheduler-ingress-admit"
         "scheduler-wave-exec"
         "scheduler-core"
         "causal-dispatch"
-        "prefill-coalescer"
-        "mode-selector"
         "online-profile-tuner"
-        "runtime-profile"
-        "hw-calibration"
         "cadence-evolution-bootstrap")))

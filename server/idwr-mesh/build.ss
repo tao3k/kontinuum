@@ -6,8 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("sidecar-capabilities"
-        "epoch-burst-decoder"
+      '("epoch-burst-decoder"
         "full-rt-span-bridge"
         "full-rt-rpc"
         "remote-moe-worker"

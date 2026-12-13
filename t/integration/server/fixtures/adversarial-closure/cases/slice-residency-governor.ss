@@ -10,16 +10,17 @@
 ;;; firewalls, antitone contractions, HBM->DRAM reclaim liveness, and L0
 ;;; zero-GPU relief immunity with deterministic state restoration.
 
-(import :std/test
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+        :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
-        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
@@ -45,7 +46,7 @@
     8 256 64 (* 2 1024 1024) 16 64
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'srg-q) #f '()
+    (make-completion-fifo-gate 'srg-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -69,7 +70,7 @@
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
     '() 0 (make-atomic-fxbox 0) (make-mutex 'srg-finv) '() 0
-    (make-mutex 'srg-ev) #f '() #f
+    (make-completion-fifo-gate 'srg-ev) #f '() #f
     (default-kv-scope) ""
     0 #f #f
     #f))

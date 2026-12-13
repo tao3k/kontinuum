@@ -41,7 +41,6 @@
         bootstrap-single-machine-residency!
         attach-primary-moe-lazy-residency!
         admit-and-install-aux-decision-track!
-        admit-external-draft-track!
         shutdown-single-machine-residency!)
 
 (defstruct single-machine-residency-binding
@@ -287,25 +286,6 @@
                  (set! (single-machine-residency-binding-aux-admitted? binding) #f)
                  (set! (single-machine-residency-binding-aux-reason binding) 'blocked-by-single-machine-floor)
                  (values #f #f 'blocked-by-single-machine-floor))))))))))
-
-;; Gate external draft model admission through `MemoryFloorGovernor` before Metal allocation.
-(def (admit-external-draft-track! (binding : single-machine-residency-binding)
-                                  (draft-dir : :string)
-                                  (draft-dtype : :string := "q4_0")
-                                  (max-seq : :fixnum := 4096))
-  (let ((fg (single-machine-residency-binding-floor-gov binding)))
-    (cond
-      ((not (memory-floor-gov? fg))
-       (values #f 'residency-guard-unavailable))
-      ((or (not (string? draft-dir)) (not (file-exists? draft-dir)))
-       (values #f 'draft-dir-missing))
-      (else
-       (let-values (((gguf _tok) (discover-decision-head-gguf-and-tok draft-dir draft-dtype)))
-         (let* ((gbytes (if (and (string? gguf) (file-exists? gguf)) (%file-size-bytes-safe gguf) (* 512 1024 1024)))
-                (dspec  (derive-aux-decision-floor-spec 'aux-draft gbytes 4 max-seq))
-                (v      (floor-governor-admit-model! fg dspec)))
-           (values (floor-admission-verdict-admitted? v)
-                   (floor-admission-verdict-reason v))))))))
 
 (def (shutdown-single-machine-residency! binding) => :void
   (when (single-machine-residency-binding? binding)

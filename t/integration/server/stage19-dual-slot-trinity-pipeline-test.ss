@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors
+        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)
@@ -254,29 +254,7 @@
           (check (hash-ref (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
           (shutdown-default-dual-slot-pipeline!))))
 
-    (test-case "Stage XXI-2 (ADR-0071 Step 2) DraftProvider, Mixed-Depth T=1<->T=3 & Live MoE Strata"
-      ;; Cold SelfSpecTopKTree produces non-trivial multi-branch SpecFrontier (zero extra RAM)
-      (let* ((m (c-kont-model-create-hybrid-ssm 4 64 4 2 1 4 16 16 4 "SSSA" 0 0 64 32 64 4 20261206))
-             (_ (check (c-kont-model-attach-synthetic-looped-adapter m 1 3 4 3 4 4 4 8.0 1 0.5 0 8822) => 1))
-             (ar (emmu-arena-create 64 (c-kont-model-kv-block-bytes m)))
-             (eng (c-kont-engine-create (if (fx> (c-kont-metal-available) 0) "metal" "cpu") m ar 16 32))
-             (bc (c-kont-batch-ctx-create m 16 32))
-             (seq (emmu-seq-create ar 16))
-             (f (create-spec-tree-frontier 7 16)))
-        (c-kont-batch-reset bc)
-        (c-kont-batch-push-unmasked bc seq 0 5)
-        (check (c-kont-engine-batch-exec eng bc 1 1) => 1)
-        (let-values (((nb added) (propose-self-spec-topk-tree-frontier! eng m bc seq 1 7 3 3 -1 1 f)))
-          (check nb => 3)
-          (check added => 9) ;; 3 branches x depth 3 = 9 drafted nodes on a COLD prompt!
-          (check (spec-tree-finalize! f) => 3)
-          (check (c-kont-model-loop-passes m) => 3))
-        (emmu-seq-release-all! seq)
-        (check (emmu-arena-live-blocks ar) => 0)
-        (c-kont-batch-ctx-destroy bc)
-        (c-kont-engine-destroy eng)
-        (emmu-arena-destroy! ar)
-        (c-kont-model-destroy m))
+    (test-case "Stage XXI-2 (ADR-0071 Step 2) Pluggable DraftProvider & Live MoE Strata"
       ;; BUG G: MoE lookahead actor handles bad message with error reply & stays alive!
       (let* ((tbl (create-moe-strata-table 2 8 4096 (* 8 4096) (* 8 4096)))
              (act (spawn-moe-lookahead-actor! tbl)))
@@ -289,40 +267,13 @@
         (check (actor-call act ['unpin-lookahead 0 '#(1 2)]
                            proto:/kontinuum-moe-lookahead timeout: 5.0) => 'ok)
         (check (stop-moe-lookahead-actor! act) => 'stopped))
-      ;; External DraftProvider registration round-trip & live MoE telemetry flag
-      (let ((p (make-draft-provider 'tiny-ext 'external (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
+      ;; Pluggable endogenous DraftProvider registration round-trip & live MoE telemetry flag
+      (let ((p (make-draft-provider 'eagle-endog 'external (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
         (register-external-draft-provider! p)
-        (check (hash-ref (draft-provider-telemetry) "external_registered") => "tiny-ext")
+        (check (hash-ref (draft-provider-telemetry) "external_registered") => "eagle-endog")
         (unregister-external-draft-provider!)
         (check (hash-ref (draft-provider-telemetry) "external_registered") => #f))
       (check (hash-ref (moe-strata-telemetry #f) "hot_path_wired") => #t))
-
-    (test-case "Stage XXI-3: BUG H native F32/F16/Q8_0 zero-clone SSM tree + stateful ExternalTinyDraft guard"
-      ;; Fail-closed vocab/EOS compatibility guard (Lean Thm 1: Qwen2.5 151936 != Qwen3.5 248320).
-      (check (external-draft-compatible? 151936 151936 151645 151645) => #t)
-      (check (external-draft-compatible? 151936 151936 151645 -1) => #t)
-      (check (external-draft-compatible? 248320 151936 248044 151645) => #f)
-      (check (external-draft-compatible? 151936 151936 151645 999) => #f)
-      (check (external-draft-compatible? 0 0 -1 -1) => #f)
-      ;; Live synthetic draft handle attach / reject / zero-leak shutdown round-trip.
-      (let ((dm (c-kont-model-create-hybrid-ssm 2 32 4 2 1 4 8 8 4 "SA" 0 0 64 32 48 4 4242)))
-        (check (not (not dm)) => #t)
-        (check (attach-external-draft-handle! dm "bad-vocab" "cpu" 999 -1 -1 32 64 8 1 1 #f) => #f)
-        (check (external-draft-active?) => #f)
-        (check (attach-external-draft-handle! dm "ok-draft" "cpu" 48 2 2 32 64 8 2 1 #f) => #t)
-        (check (external-draft-active?) => #t)
-        (check (hash-ref (draft-provider-telemetry) "external_registered") => "external-tiny-draft")
-        (let ((tm (external-draft-telemetry)))
-          (check (hash-ref tm "attached") => #t)
-          (check (hash-ref tm "hot_path_wired") => #t)
-          (check (hash-ref tm "vocab_size") => 48)
-          (check (hash-ref tm "branch_k") => 2)
-          (check (hash-ref tm "live_draft_seqs") => 0)
-          (check (hash-ref tm "live_draft_slabs") => 0))
-        (shutdown-external-draft!)
-        (check (external-draft-active?) => #f)
-        (check (hash-ref (draft-provider-telemetry) "external_registered") => #f)
-        (c-kont-model-destroy dm)))
 
     (test-case "Stage XXI-4: zero-capture abort-effect isolation, adaptive draft, and native MTPHead"
       ;; Lean Thm 6: nested zero-capture abort-effect-handler token isolation.
@@ -348,18 +299,18 @@
                (lambda () (perform! 'inner-abort 41) 0)
                'stage21-4-one)
              => 42)
-      ;; Lean Thm 1: adaptive-draft-step bounds & recovery probe liveness.
-      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 6000 2500 #f)))
+      ;; Lean Thm 1: spec-draft-adaptive-window-step bounds & recovery probe liveness.
+      (let-values (((w cd) (spec-draft-adaptive-window-step 5 2 4 0 6000 2500 #f)))
         (check w => 5) (check cd => 0))
-      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 3500 2500 #f)))
+      (let-values (((w cd) (spec-draft-adaptive-window-step 5 2 4 0 3500 2500 #f)))
         (check w => 2) (check cd => 0))
-      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 1500 2500 #f)))
+      (let-values (((w cd) (spec-draft-adaptive-window-step 5 2 4 0 1500 2500 #f)))
         (check w => 0) (check cd => 4))
-      (let-values (((w cd) (adaptive-draft-step 5 2 4 3 1500 2500 #f)))
+      (let-values (((w cd) (spec-draft-adaptive-window-step 5 2 4 3 1500 2500 #f)))
         (check w => 0) (check cd => 2))
-      (let-values (((w cd) (adaptive-draft-step 5 2 4 0 1500 2500 #t)))
+      (let-values (((w cd) (spec-draft-adaptive-window-step 5 2 4 0 1500 2500 #t)))
         (check w => 2) (check cd => 0))
-      ;; Lean Thm 4: confidence-adaptive SelfSpecTopKTree branch pruning.
+      ;; Lean Thm 4: confidence-adaptive top-K branch pruning.
       (check (adaptive-topk-branch-k 3 0.70) => 1)
       (check (adaptive-topk-branch-k 3 0.40) => 2)
       (check (adaptive-topk-branch-k 3 0.15) => 3)
@@ -382,13 +333,4 @@
             (check nb => 1)
             (check added => 3)
             (check (spec-tree-finalize! f) => 3)))
-        ;; Private decode DAG installed on ExternalTinyDraft handle & telemetry exposed.
-        (check (attach-external-draft-handle! mm "dag-draft" "cpu" 48 -1 -1 32 64 8 1 1 #f) => #t)
-        (let ((tm (external-draft-telemetry)))
-          (check (hash-ref tm "dag_installed") => #t)
-          (check (hash-key? tm "early_stops") => #t)
-          (check (hash-key? tm "cooldown_skips") => #t)
-          (check (hash-key? tm "probe_waves") => #t))
-        (record-external-draft-feedback! "nonexistent-req" 3 1 25.0)
-        (shutdown-external-draft!)
         (c-kont-model-destroy mm)))))

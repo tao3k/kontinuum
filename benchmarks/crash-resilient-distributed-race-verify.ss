@@ -25,7 +25,8 @@
 ;;;     stop while `worker-fast-4` stays alive & connected, an `Audit0ULP` race MUST
 ;;;     fail closed (`error = audit-0ulp-fail-closed`, `fast_worker_served = 0`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/actor
@@ -51,7 +52,7 @@
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
@@ -90,7 +91,7 @@
                (make-live-fact-store)
                (create-graph-kv-store)
                #f
-               (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
+               (make-completion-fifo-gate 'kont-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

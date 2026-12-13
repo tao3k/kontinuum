@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live POO-lowered AOT Runtime Profile Controller (`server/scheduler-plane/runtime-profile.ss`):
+;;; Live POO-lowered AOT Runtime Profile Controller (`server/speculative-plane/runtime-profile.ss`):
 ;;;   Bridges `profiles/inference/runtime-core.ss` with `kontinuum-serve`
 ;;;   startup, online hot-swap self-tuning, `/health`, and `/metrics`.
 ;;;

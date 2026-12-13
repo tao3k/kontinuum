@@ -20,13 +20,14 @@
         :tao3k/kontinuum/dev/check-actuator-boundary
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
-        :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge
+        :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         (rename-in (only-in :tao3k/kontinuum/server/http-plane/objects library-roots) (library-roots http-library-roots))
         (rename-in (only-in :tao3k/kontinuum/server/compute-plane/objects library-roots) (library-roots comp-library-roots))
+        (rename-in (only-in :tao3k/kontinuum/server/continuation-plane/objects library-roots) (library-roots cont-library-roots))
         (rename-in (only-in :tao3k/kontinuum/server/scheduler-plane/objects library-roots) (library-roots sched-library-roots)))
 
 (export device-span-interface-boundary-pbt-test)
@@ -98,8 +99,8 @@
           (lambda (r) (check (%contains-vendor? r) => #f))
           http-library-roots)
         (check (and (member "causal-ir-serving-executor" http-library-roots) #t) => #t)
-        (check (and (member "device-span-wave-actuator" comp-library-roots) #t) => #t)
-        (check (and (member "device-graph-span-bridge" comp-library-roots) #t) => #t)
+        (check (and (member "device-span-wave-actuator" cont-library-roots) #t) => #t)
+        (check (and (member "device-graph-span-bridge" cont-library-roots) #t) => #t)
         ;; `device-mcone-wave-driver` and `device-stratum-actuator` converged into `(residency +device-wave-drivers)`
         (check (not (member "device-mcone-wave-driver" comp-library-roots)) => #t)
         (check (not (member "device-stratum-actuator" comp-library-roots)) => #t)

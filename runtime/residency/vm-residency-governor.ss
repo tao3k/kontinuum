@@ -65,8 +65,6 @@
   vm-residency-spec-subwave-cap
   vm-residency-spec-draft-width
   vm-residency-counterfactual-fork-cap
-  vm-residency-external-draft-plan
-  vm-residency-external-draft-attach-admissible?
   vm-residency-spec-tree-node-cap
   vm-residency-prefix-hydration-admissible?
   vm-residency-checkpoint-policy
@@ -80,7 +78,6 @@
   default-vm-residency-governor
   vm-residency-governor-record-prefill-denial!
   vm-residency-governor-record-spec-denial!
-  vm-residency-governor-record-ext-draft-skip!
   vm-residency-governor-record-spec-tree-denial!
   vm-residency-governor-record-prefix-suppression!
   vm-residency-governor-record-ckpt-demotion!
@@ -229,31 +226,6 @@
       ((fx= cl 1) (fxmin rk +vrg-fork-warn-cap+))
       (else rk))))
 
-;; RT-169: External secondary-GPU draft plan `(values eff-w eff-k admit?)`.
-;; Breaker OPEN or `lvl >= 2` -> `(values 0 0 #f)` (0 secondary GPU work).
-;; `lvl = 1` -> linear-only (`k = 1`, `w <= 2`) blocking COW tree fork explosion.
-(def (vm-residency-external-draft-plan (req-w : :fixnum)
-                                       (req-k : :fixnum)
-                                       (admit-gpu? : :boolean)
-                                       (mem-admit? : :boolean)
-                                       (lvl : :fixnum))
-  (let ((cl (%clamp-lvl lvl))
-        (rw (fxmax 0 req-w))
-        (rk (fxmax 1 (fxmin 4 req-k))))
-    (cond
-      ((or (fx<= rw 0) (not admit-gpu?) (not mem-admit?) (fx>= cl 2))
-       (values 0 0 #f))
-      ((fx= cl 1)
-       (values (fxmin rw +vrg-spec-draft-warn-cap+) 1 #t))
-      (else
-       (values rw rk #t)))))
-
-;; RT-169: Secondary draft model arena/engine attach denied under `lvl >= 2` / OPEN.
-(def (vm-residency-external-draft-attach-admissible? (admit-gpu? : :boolean)
-                                                     (mem-admit? : :boolean)
-                                                     (lvl : :fixnum)) => :boolean
-  (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 2)))
-
 ;; RT-170: Antitone speculative tree node ceiling (`min(32,req) -> min(8,req) -> 1 -> 1`).
 (def (vm-residency-spec-tree-node-cap (req-nodes : :fixnum)
                                       (admit-gpu? : :boolean)
@@ -342,7 +314,6 @@
 (defmethod/tracked (vm-residency-policy-capabilities (p (prototype VmResidencyPolicy.)))
   '(vm-residency-fail-closed-base
     continuation-vm-prefill-and-spec-contraction
-    external-draft-secondary-gpu-firewall
     spec-tree-and-prefix-hydration-gate
     checkpoint-replay-demotion-and-atomic-release
     epistemic-backbone-zero-gpu-immunity))
@@ -350,7 +321,6 @@
 (defmethod/tracked (vm-residency-policy-capabilities (p (prototype DefaultVmResidencyPolicy.)))
   '(vm-residency-fail-closed-base
     continuation-vm-prefill-and-spec-contraction
-    external-draft-secondary-gpu-firewall
     spec-tree-and-prefix-hydration-gate
     checkpoint-replay-demotion-and-atomic-release
     epistemic-backbone-zero-gpu-immunity
@@ -370,7 +340,6 @@
   policy:               DefaultVmResidencyPolicy.
   prefill-denials-box:  (make-atomic-fxbox 0)
   spec-denials-box:     (make-atomic-fxbox 0)
-  ext-draft-skips-box:  (make-atomic-fxbox 0)
   spec-tree-denials-box: (make-atomic-fxbox 0)
   prefix-suppr-box:     (make-atomic-fxbox 0)
   ckpt-demotions-box:   (make-atomic-fxbox 0)
@@ -387,7 +356,6 @@
       policy:                pol
       prefill-denials-box:   (make-atomic-fxbox 0)
       spec-denials-box:      (make-atomic-fxbox 0)
-      ext-draft-skips-box:   (make-atomic-fxbox 0)
       spec-tree-denials-box: (make-atomic-fxbox 0)
       prefix-suppr-box:      (make-atomic-fxbox 0)
       ckpt-demotions-box:    (make-atomic-fxbox 0)
@@ -403,10 +371,6 @@
 
 (def (vm-residency-governor-record-spec-denial! (gov : :t := default-vm-residency-governor)) => :void
   (atomic-fxbox-fetch-add! (.@ gov spec-denials-box) 1 (memory-order relaxed))
-  (void))
-
-(def (vm-residency-governor-record-ext-draft-skip! (gov : :t := default-vm-residency-governor)) => :void
-  (atomic-fxbox-fetch-add! (.@ gov ext-draft-skips-box) 1 (memory-order relaxed))
   (void))
 
 (def (vm-residency-governor-record-spec-tree-denial! (gov : :t := default-vm-residency-governor)) => :void
@@ -433,7 +397,6 @@
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list (.@ gov prefill-denials-box)
           (.@ gov spec-denials-box)
-          (.@ gov ext-draft-skips-box)
           (.@ gov spec-tree-denials-box)
           (.@ gov prefix-suppr-box)
           (.@ gov ckpt-demotions-box)
@@ -446,7 +409,6 @@
   (hash
     ("prefill_denials"     (atomic-fxbox-ref (.@ gov prefill-denials-box) (memory-order acquire)))
     ("spec_denials"        (atomic-fxbox-ref (.@ gov spec-denials-box) (memory-order acquire)))
-    ("ext_draft_skips"     (atomic-fxbox-ref (.@ gov ext-draft-skips-box) (memory-order acquire)))
     ("spec_tree_denials"   (atomic-fxbox-ref (.@ gov spec-tree-denials-box) (memory-order acquire)))
     ("prefix_suppressions" (atomic-fxbox-ref (.@ gov prefix-suppr-box) (memory-order acquire)))
     ("ckpt_demotions"      (atomic-fxbox-ref (.@ gov ckpt-demotions-box) (memory-order acquire)))

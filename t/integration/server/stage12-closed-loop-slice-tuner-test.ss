@@ -16,7 +16,8 @@
 ;;;        telemetry accounting (`live_sliced_waves`, `slice_segments_executed`,
 ;;;        `slice_prefetch_submitted`, `slice_evict_submitted`, `slice_yields_total`).
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
@@ -28,12 +29,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
+        :tao3k/kontinuum/server/wire/layer-slice-continuation)
 
 (export stage12-closed-loop-slice-tuner-test)
 
@@ -64,7 +65,7 @@
                8 64 64 bpb 4 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'kont-s12-q) (make-condition-variable 'kont-s12-q) '()
+               (make-completion-fifo-gate 'kont-s12-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

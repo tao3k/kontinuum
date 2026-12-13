@@ -5,7 +5,7 @@
 ;;; Hardware Wave-Curve Self-Calibration, Phase L1/M2 Closed-Loop EWMA
 ;;; Adaptive Prefill Chunking, and Phase N1 Minimum-Envelope ITL Self-Healing.
 ;;;
-;;; Extracted from `server/scheduler-plane/mode-selector.ss` (cutting it from 933L -> ~440L) so
+;;; Extracted from `server/speculative-plane/mode-selector.ss` (cutting it from 933L -> ~440L) so
 ;;; hardware calibration & ITL budgeting stay cleanly decoupled from per-request
 ;;; speculative window selection. Re-exported transparently by `mode-selector.ss`.
 ;;;

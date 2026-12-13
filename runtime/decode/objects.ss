@@ -7,8 +7,7 @@
 (import :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         "types.ss"
-        "engine.ss"
-        "features/epistemic-orchestrator/engine.ss")
+        "engine.ss")
 
 (export
   registered-decode-strategies
@@ -18,11 +17,7 @@
   classify-entropy-tier
   entropy-observer-admissible?
   EntropyTreeGovernor.
-  run-decode-lossless-parity-check
-  EpistemicDecodeOrchestrator.
-  make-default-epistemic-hooks
-  margin-certified-depth-exit-admissible?
-  epistemic-decode-run!)
+  run-decode-lossless-parity-check)
 
 ;; Built-in deterministic mock-oracle 0-ULP parity self-check:
 ;; Verifies that ANY lossless strategy emits bit-identical tokens to `b1-baseline`

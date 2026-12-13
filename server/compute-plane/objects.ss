@@ -6,8 +6,4 @@
 
 (def module-name 'compute-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots
-  '("batch-prep"
-    "spec-verify"
-    "device-span-wave-actuator"
-    "device-graph-span-bridge"))
+(def library-roots '("batch-prep"))

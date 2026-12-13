@@ -20,17 +20,17 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/compute-plane/spec-verify
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
         :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor
         :tao3k/kontinuum/reasoning/temporal-causality/objects
-        :tao3k/kontinuum/server/scheduler-plane/mode-selector)
+        :tao3k/kontinuum/server/speculative-plane/mode-selector)
 
 (export dispatch-decode-wave!
         spec-batch-compile-wave-dispatch-plan
@@ -316,7 +316,7 @@
       (spec-wave-reset! wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
       ;; while also recording disjoint per-request descriptors for Scheme Actor-Fanout
-      ;; cooperative speculative verification (`server/compute-plane/spec-verify.ss`).
+      ;; cooperative speculative verification (`server/speculative-plane/spec-verify.ss`).
       (let stage-lp ((xs req-w-items :- :list) (item-idx 0 :- :fixnum)
                      (entries-rev '() :- :list) (fanout-items-rev '() :- :list)
                      (cur-active active :- :list)

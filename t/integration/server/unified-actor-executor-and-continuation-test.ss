@@ -7,7 +7,8 @@
 ;;; Hot-Swap Propagation, Lane A/B/C Execution, and SRFI-226 Delimited-
 ;;; Continuation Memory-Pressure Preemption & 1-Shot Guard Custody.
 
-(import
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
+       
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
@@ -23,7 +24,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
+        :tao3k/kontinuum/server/speculative-plane/runtime-profile)
 
 (export unified-actor-executor-and-continuation-test)
 
@@ -57,7 +58,7 @@
                16 64 64 bpb 4 32
                (make-hash-table) (make-hash-table)
                (make-live-fact-store) (create-graph-kv-store) #f
-               (make-mutex 'kont-exec-q) (make-condition-variable 'kont-exec-q) '()
+               (make-completion-fifo-gate 'kont-exec-q) #f '()
                (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
