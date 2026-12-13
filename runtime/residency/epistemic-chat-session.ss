@@ -115,11 +115,19 @@
     (when (fx> nops 0)
       (for-each
         (lambda (B)
-          (with-catch (lambda (_e) (void))
-                      (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0) (void))))
+          (with-catch
+            (lambda (e)
+              (display (string-append "[epistemic-chat] warmup tape compile fault (B="
+                                      (number->string B) "): " (error-message e) "\n")
+                       (current-error-port)))
+            (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0) (void))))
         bs)
-      (with-catch (lambda (_e) (void))
-                  (lambda () (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0) (void)))
+      (with-catch
+        (lambda (e)
+          (display (string-append "[epistemic-chat] warmup single-step compile fault: "
+                                  (error-message e) "\n")
+                   (current-error-port)))
+        (lambda () (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0) (void)))
       (for-each
         (lambda (nm)
           (with-catch (lambda (_e) (void))
@@ -133,7 +141,11 @@
 
 (def (%warmup-decode-gpu-residency! sess prog tenc prn) => :void
   (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
-    (with-catch (lambda (_e) (void))
+    (with-catch
+      (lambda (e)
+        (display (string-append "[epistemic-chat] warmup GPU residency fault: "
+                                (error-message e) "\n")
+                 (current-error-port)))
       (lambda ()
         (let ((m4 (make-u32vector 4 0)) (nops (gpu-prog-op-count prog)))
           (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)

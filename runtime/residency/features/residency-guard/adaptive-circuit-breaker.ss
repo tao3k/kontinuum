@@ -401,7 +401,7 @@
     (lambda (entry)
       (let ((fn (cdr entry)))
         (when (procedure? fn)
-          (with-catch void fn))))
+          (with-catch (lambda (e) (display (string-append "[circuit-breaker] evict hook fault: " (error-message e) "\n") (current-error-port))) fn))))
     hooks)
   (void))
 

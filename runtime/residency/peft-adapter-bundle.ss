@@ -742,9 +742,8 @@
                        (if (null? xs) s (lp (cdr xs) (+ s (hash-get (car xs) "norm_bps"))))))))
         (values #f 'invalid-manifest))
        (else
-        (let ((exp (with-catch (lambda (_) #f)
-                     (lambda () (number->string (fnv64-string (%canonical-manifest-payload m)) 16)))))
-          (if (and exp (equal? seal exp))
+        (let ((exp (number->string (fnv64-string (%canonical-manifest-payload m)) 16)))
+          (if (equal? seal exp)
             (values #t m)
             (values #f 'seal-mismatch))))))))
 

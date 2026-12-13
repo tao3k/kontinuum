@@ -23,8 +23,8 @@
 (def *layer-extents-map* (make-hash-table-eq))
 
 (def (%index-model-on-load! model path)
-  (when (and model (string? path))
-    (let* ((nl  (with-catch (lambda (_e) 0) (lambda () (c-kont-model-n-layers model))))
+  (when (and (##foreign? model) (string? path))
+    (let* ((nl  (c-kont-model-n-layers model))
            (tbl (and (fx> nl 0) (build-layer-slice-extents path nl))))
       (when tbl
         (with-completion-fifo-gate *layer-extents-mu*
@@ -72,6 +72,5 @@
       (let ((bytes (layer-extents-evict-bytes tbl layer-start layer-end)))
         (when (> bytes 0)
           ;; Trigger OS/GPU idle cold-weight reclamation without stalling active slots
-          (with-catch (lambda (_e) (void))
-            (lambda () (c-kont-engine-advise-cold-weights eng 1))))
+          (c-kont-engine-advise-cold-weights eng 1))
         bytes))))

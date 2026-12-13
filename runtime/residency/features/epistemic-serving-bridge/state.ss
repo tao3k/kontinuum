@@ -243,5 +243,21 @@
                 (with-bridge-lock (epistemic-bridge-mu br)
                   (epistemic-bridge-bridge-observers br))
                 '())))
-    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) gobs)
-    (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) bobs)))
+    (for-each (lambda (p)
+                (with-catch
+                  (lambda (e)
+                    (display (string-append "[epistemic-bridge] observer fault ("
+                                            (symbol->string (car p)) "): "
+                                            (error-message e) "\n")
+                             (current-error-port)))
+                  (lambda () ((cdr p) op mask fact-id world-epoch))))
+              gobs)
+    (for-each (lambda (p)
+                (with-catch
+                  (lambda (e)
+                    (display (string-append "[epistemic-bridge] bridge-observer fault ("
+                                            (symbol->string (car p)) "): "
+                                            (error-message e) "\n")
+                             (current-error-port)))
+                  (lambda () ((cdr p) op mask fact-id world-epoch))))
+              bobs)))

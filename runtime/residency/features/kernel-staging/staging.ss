@@ -328,13 +328,16 @@
   (stage-and-promote-kernel-profile!
     +kernel-profile-apple8-q2t+ evo-engine (list (cons 'hidden k-dim)) #t cache-dir bm "metal"))
 
-;;; Server startup hook controlled by `KONTINUUM_STAGE_MSL`.
+(def *kernel-stage-msl-enabled* (make-parameter #f))
+(def *kernel-stage-msl-cache-dir* (make-parameter ".cache/msl-staging"))
+
+;;; Server startup hook controlled declaratively by `*kernel-stage-msl-enabled*`.
 (def (stage-server-kernels! (st : server-state) (evo-engine : evolution-engine))
   (using (s st :- server-state)
-    (let* ((env-on  (getenv "KONTINUUM_STAGE_MSL" "0"))
-           (enable? (or (string=? env-on "1") (string=? env-on "true")))
-           (cdir    (getenv "KONTINUUM_MSL_STAGE_CACHE" ".cache/msl-staging")))
-      (stage-and-promote-model-kernels! s.engine s.model evo-engine enable? cdir))))
+    (stage-and-promote-model-kernels!
+      s.engine s.model evo-engine
+      (if (*kernel-stage-msl-enabled*) #t #f)
+      (:- (*kernel-stage-msl-cache-dir*) :string))))
 
 (def (staged-kernels-health-payload)
   (or *staged-kernels-state*

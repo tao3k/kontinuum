@@ -72,19 +72,24 @@
 (def (live-server-evolution-controller)
   (unbox *live-server-evo-ctrl*))
 
-(def (%env-pos-int (name : :string) (fallback : :integer)) => :integer
-  (let* ((s (getenv name #f))
-         (n (and (string? s) (string->number s))))
-    (if (and (integer? n) (exact? n) (> n 0))
-      (:- n :integer)
-      fallback)))
+(def *cadence-evolution-enabled* (make-parameter #t))
+(def *cadence-async-enabled* (make-parameter #t))
+(def *crucible-cadence-enabled* (make-parameter #t))
+(def *host-reserve-override-mb* (make-parameter 0))
+(def *evolution-cadence-waves* (make-parameter 8))
+(def *evolution-actuator-every* (make-parameter 8))
+(def *evolution-max-wave-us* (make-parameter 0))
+(def *evolution-adaptive-max-waves* (make-parameter 0))
+(def *evolution-ema-alpha-x100* (make-parameter 100))
+(def *kv-dram-lane-min-blocks* (make-parameter 4))
+(def *kv-dram-lane-max-blocks* (make-parameter 0))
 
 ;; Hardware-derived default host reserve (15% of live detected unified RAM,
-;; or explicit `KONTINUUM_HOST_RESERVE_MB` override — ZERO hardcoded GiB floor!).
+;; or explicit `override-mb` / `*host-reserve-override-mb*` — ZERO hardcoded GiB floor!).
 (def (compute-dynamic-host-reserve-bytes (override-mb : :integer := 0)) => :integer
-  (let* ((env-mb (if (> override-mb 0)
-                   override-mb
-                   (%env-pos-int "KONTINUUM_HOST_RESERVE_MB" 0)))
+  (let* ((param-mb (let ((v (*host-reserve-override-mb*)))
+                     (if (and (integer? v) (> v 0)) (:- v :integer) 0)))
+         (env-mb (if (> override-mb 0) override-mb param-mb))
          (mib    1048576))
     (if (> env-mb 0)
       (* env-mb mib)
@@ -167,17 +172,21 @@
                            (compute-dynamic-host-reserve-bytes)))
            (eff-cad      (if (and (fixnum? cadence-waves) (fx> cadence-waves 0))
                            cadence-waves
-                           (:- (%env-pos-int "KONTINUUM_EVOLUTION_CADENCE_WAVES" 8) :fixnum)))
+                           (let ((v (*evolution-cadence-waves*)))
+                             (if (and (fixnum? v) (fx> v 0)) v 8))))
            (eff-lin      (or lineage-path
                              (let ((p (getenv "KONTINUUM_EVOLUTION_LINEAGE_PATH" #f)))
                                (and (string? p) (fx> (string-length p) 0) p))))
            (eff-min-blk  (if (and (integer? kv-min-blocks) (> kv-min-blocks 0))
                            (:- kv-min-blocks :integer)
-                           (%env-pos-int "KONTINUUM_KV_DRAM_LANE_MIN_BLOCKS" 4)))
+                           (let ((v (*kv-dram-lane-min-blocks*)))
+                             (if (and (integer? v) (> v 0)) (:- v :integer) 4))))
            (eff-max-blk  (if (and (integer? kv-max-blocks) (> kv-max-blocks 0))
                            (:- kv-max-blocks :integer)
-                           (%env-pos-int "KONTINUUM_KV_DRAM_LANE_MAX_BLOCKS"
-                                         (max 64 (* 4 s.arena-blocks)))))
+                           (let ((v (*kv-dram-lane-max-blocks*)))
+                             (if (and (integer? v) (> v 0))
+                               (:- v :integer)
+                               (max 64 (* 4 s.arena-blocks))))))
            (eff-radix-bpe (if (and (integer? radix-bytes-per-entry) (> radix-bytes-per-entry 0))
                             (:- radix-bytes-per-entry :integer)
                             (max 4096 (* 4 s.bytes-per-block))))
@@ -234,13 +243,15 @@
                                OverclockStrategyCandidate.))
            (eff-max-wus  (if (and (integer? max-wave-us) (> max-wave-us 0))
                            (:- max-wave-us :integer)
-                           (%env-pos-int "KONTINUUM_EVOLUTION_MAX_WAVE_US" 0)))
+                           (let ((v (*evolution-max-wave-us*)))
+                             (if (and (integer? v) (> v 0)) (:- v :integer) 0))))
            (eff-guards   (if (> eff-max-wus 0)
                            (append guards (list (make-wave-latency-sla-guard eff-max-wus)))
                            guards))
            (eff-ad-max   (if (and (fixnum? adaptive-max-waves) (fx> adaptive-max-waves 0))
                            adaptive-max-waves
-                           (:- (%env-pos-int "KONTINUUM_EVOLUTION_ADAPTIVE_MAX_WAVES" 0) :fixnum)))
+                           (let ((v (*evolution-adaptive-max-waves*)))
+                             (if (and (fixnum? v) (fx> v 0)) v 0))))
            (adapt-ctrl   (and (fx> eff-ad-max eff-cad)
                               (make-adaptive-cadence-controller eff-cad eff-ad-max)))
            (reg-rules    (let lp ((ms mutators))
@@ -350,7 +361,8 @@
                            "vpt_hysteresis_blocks"))
            (eff-alpha    (if (and (integer? ema-alpha-x100) (> ema-alpha-x100 0))
                            (:- ema-alpha-x100 :integer)
-                           (%env-pos-int "KONTINUUM_EVOLUTION_EMA_ALPHA" 100)))
+                           (let ((v (*evolution-ema-alpha-x100*)))
+                             (if (and (integer? v) (> v 0)) (:- v :integer) 100))))
            (base-xmet    (or extra-metrics-fn
                              (make-delta-metrics-sampler
                                (lambda ()
@@ -403,8 +415,7 @@
                            (lambda () (unbox active-lw-b))
                            (lambda () (unbox active-res-b))
                            probe-fn actuator-every 'host-lane-actuators))
-           (eff-cr-en?   (or enable-crucible-cadence?
-                             (equal? (getenv "KONTINUUM_CRUCIBLE_CADENCE" "0") "1")))
+           (eff-cr-en?   (if enable-crucible-cadence? #t #f))
            (eff-cr-cad   (if (and (fixnum? crucible-cadence-every) (fx> crucible-cadence-every 0))
                            crucible-cadence-every
                            eff-cad))
@@ -412,7 +423,10 @@
                              (active-serve-dynamic-config-runtime)))
            (_sync-cr-cfg (when (and eff-cr-en? eff-cr-dcfg)
                            (with-catch
-                             void
+                             (lambda (e)
+                               (display (string-append "[cadence-bootstrap] crucible config sync fault: "
+                                                       (error-message e) "\n")
+                                        (current-error-port)))
                              (lambda ()
                                (sync-quiescent-crucible-from-config-runtime!
                                  eff-cr-dcfg
@@ -471,11 +485,12 @@
 ;; self-evolution + KV DRAM physical lane actuator + optional mTLS federation,
 ;; and binds `register-live-wave-observer!` + `/metrics` atomically.
 (def (start-live-server-cadence-evolution! (st : server-state) (ens-hdl #f))
-  (if (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")
+  (if (not (*cadence-evolution-enabled*))
     #f
-    (let* ((act-every (%env-pos-int "KONTINUUM_ACTUATOR_EVERY" 8))
-           (async?    (not (equal? (getenv "KONTINUUM_CADENCE_ASYNC" "1") "0")))
-           (cruc-en?  (not (equal? (getenv "KONTINUUM_CRUCIBLE_CADENCE" "1") "0"))))
+    (let* ((act-raw   (*evolution-actuator-every*))
+           (act-every (if (and (integer? act-raw) (> act-raw 0)) (:- act-raw :integer) 8))
+           (async?    (if (*cadence-async-enabled*) #t #f))
+           (cruc-en?  (if (*crucible-cadence-enabled*) #t #f)))
       (let-values (((orch ctrl)
                     (build-live-server-cadence-orchestrator
                       st ens-hdl

@@ -38,9 +38,11 @@
 (def %solver-replay-denials (make-atomic-fxbox 0))
 (def %solver-saved-us (make-atomic-fxbox 0))
 
+(def *online-cut-policy-mode* (make-parameter "auto"))
+
 (def (%active-cut-mode)
   => :string
-  (let ((raw (getenv "KONTINUUM_CUT_POLICY" #f)))
+  (let ((raw (*online-cut-policy-mode*)))
     (cond
      ((not (string? raw)) "auto")
      ((string=? raw "always-keep") "always-keep")

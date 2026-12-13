@@ -189,7 +189,12 @@
                (b      (eq-ct-ref %cluster-down-hook-ct cs))
                (hook   (and (box? b) (unbox b))))
           (when (procedure? hook)
-            (with-catch void (lambda () (hook cs wid new-ep))))
+            (with-catch
+              (lambda (e)
+                (display (string-append "[cluster-placement] down-hook fault: "
+                                        (error-message e) "\n")
+                         (current-error-port)))
+              (lambda () (hook cs wid new-ep))))
           new-ep)
         (atomic-fxbox-ref s.epoch-b (memory-order acquire))))))
 

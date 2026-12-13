@@ -114,7 +114,11 @@
                     (['prefetch-lookahead-notify layer experts]
                      ;; Fire-and-forget warm promotion using exact caller-owned receipts
                      ;; so partial reservation failures never unpin another wave's pin.
-                     (with-catch void
+                     (with-catch
+                       (lambda (e)
+                         (display (string-append "[moe-strata] lookahead prefetch fault: "
+                                                 (error-message e) "\n")
+                                  (current-error-port)))
                        (lambda ()
                          (let* ((l (:- layer :fixnum))
                                 (ev (:- experts :vector))

@@ -258,7 +258,11 @@
           (lambda (dom-entry)
             (let ((did      (car dom-entry))
                   (bindings (cdr dom-entry)))
-              (with-catch void
+              (with-catch
+                (lambda (e)
+                  (display (string-append "[dynamic-config] reload domain resolve fault: "
+                                          (error-message e) "\n")
+                           (current-error-port)))
                 (lambda ()
                   (let-values (((canon _ent _n) (dc-resolve-rt-domain rt did)))
                     (for-each
@@ -300,7 +304,11 @@
           (lambda (dom-entry)
             (let ((did      (car dom-entry))
                   (bindings (cdr dom-entry)))
-              (with-catch void
+              (with-catch
+                (lambda (e)
+                  (display (string-append "[dynamic-config] watch domain resolve fault: "
+                                          (error-message e) "\n")
+                           (current-error-port)))
                 (lambda ()
                   (let-values (((_c ent _n) (dc-resolve-rt-domain rt did)))
                     (let ((added (map (lambda (b)

@@ -172,6 +172,8 @@
           *default-lineage-session* lkey r.pvec r.plen r.gen-ids max-gen)))
     (void)))
 
+(def *default-spec-mode* (make-parameter "off"))
+
 ;; Extracts speculative request options:
 ;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
 ;; `spec-w`: 0..63 fixed window, -1 => "auto", -2 => "ridge_cap".
@@ -182,7 +184,7 @@
   (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
     (let* ((em-raw (%lineage-opt-get obj "execution_mode"))
            (sw-raw (or (%lineage-opt-get obj "speculative_w") (%lineage-opt-get obj "speculative_k")))
-           (def-em (or (getenv "KONTINUUM_DEFAULT_SPEC_MODE" #f) "off"))
+           (def-em (let ((m (*default-spec-mode*))) (if (string? m) m "off")))
            (raw-w (cond
                    ((and (string? em-raw) (string=? em-raw "auto")) -1)
                    ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)

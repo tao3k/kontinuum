@@ -323,7 +323,12 @@
                            pw
                            (make-hash-table)
                            (create-cegar-live-session prog tenc)))))
-            (with-catch void (lambda () (gpu-prog-prewarm-dyadic-waves! prog tenc pw)))
+            (with-catch
+              (lambda (e)
+                (display (string-append "[device-graph-span] dyadic prewarm fault: "
+                                        (error-message e) "\n")
+                         (current-error-port)))
+              (lambda () (gpu-prog-prewarm-dyadic-waves! prog tenc pw)))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid

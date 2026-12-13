@@ -93,11 +93,13 @@
   (let ((v (getenv name #f)))
     (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off"))))))
 
+(def *kv-prefetch-gate-mode* (make-parameter "cost"))
+
 (def (%read-kv-gate-mode) => :string
-  (let ((v (getenv "KONTINUUM_KV_PREFETCH_GATE" #f)))
+  (let ((v (*kv-prefetch-gate-mode*)))
     (cond
-     ((and v (or (string=? v "always") (string=? v "blind"))) "always")
-     ((and v (or (string=? v "hint") (string=? v "hint-only"))) "hint")
+     ((and (string? v) (or (string=? v "always") (string=? v "blind"))) "always")
+     ((and (string? v) (or (string=? v "hint") (string=? v "hint-only"))) "hint")
      (else "cost"))))
 
 (def (%build-kv-cfg-snapshot) => :vector

@@ -725,8 +725,7 @@
 (def (try-match-openai-symbolic-fastweight (prompt-str : :string) (regime-sym : :symbol := 'any))
   (let ((cur (atomic-box-ref %http-fastweight-sup (memory-order acquire))))
     (if (and (bitplane-fw-kernel-supervisor? cur) (not (bitplane-fw-kernel-supervisor-closed? cur)))
-      (with-catch (lambda (_e) #f)
-        (lambda () (bitplane-fw-supervisor-match-fastweight (:- cur bitplane-fw-kernel-supervisor) prompt-str regime-sym)))
+      (bitplane-fw-supervisor-match-fastweight (:- cur bitplane-fw-kernel-supervisor) prompt-str regime-sym)
       #f)))
 
 (def (serve-openai-fastweight-turn-actor! (sup : bitplane-fw-kernel-supervisor) (treq : bitplane-fw-turn-request)) => bitplane-fw-turn-receipt

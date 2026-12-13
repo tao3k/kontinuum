@@ -102,7 +102,7 @@
                (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name
                                           rx-pool: (ensemble-host-rx-pool ehost)
                                           ensemble-host: ehost))
-               (fed-enabled? (not (equal? (getenv "KONTINUUM_CADENCE_EVOLUTION" "1") "0")))
+               (fed-enabled? #t)
                (sinbox (and fed-enabled? (new-federated-strategy-inbox did 5)))
                (gact   (and sinbox
                             (spawn-federated-strategy-gossip-actor!

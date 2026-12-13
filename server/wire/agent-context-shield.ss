@@ -59,13 +59,11 @@
         ("cartridge_pin_demotions" (atomic-fxbox-ref %shield-pin-demotions (memory-order acquire)))
         ("ttl_pressure_clamps" (atomic-fxbox-ref %shield-ttl-clamps (memory-order acquire)))))
 
+(def *agent-shield-default-enabled* (make-parameter #f))
+
 (def (agent-shield-env-default?)
   => :boolean
-  (let ((v (getenv "KONTINUUM_AGENT_C4_SHIELD" #f)))
-    (and (string? v)
-         (or (string=? v "1")
-             (string=? v "true")
-             (string=? v "on")))))
+  (if (*agent-shield-default-enabled*) #t #f))
 
 (def (agent-shield-enabled-for-request? obj (is-chat? : :boolean))
   => :boolean

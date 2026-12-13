@@ -302,7 +302,12 @@
                 (lambda ()
                   (stop-self-evolution-daemon! dm)
                   (when (string? persist-path)
-                    (with-catch void (lambda () (self-evolution-save-lineage! ctrl persist-path))))
+                    (with-catch
+                      (lambda (e)
+                        (display (string-append "[cadence-orchestrator] lineage save fault: "
+                                                (error-message e) "\n")
+                                 (current-error-port)))
+                      (lambda () (self-evolution-save-lineage! ctrl persist-path))))
                   (void)))
           CadenceStageProto.)))
 
@@ -467,9 +472,19 @@
                 (lambda ()
                   (stop-self-evolution-daemon! dm)
                   (when (string? persist-path)
-                    (with-catch void (lambda () (self-evolution-save-lineage! ctrl persist-path))))
+                    (with-catch
+                      (lambda (e)
+                        (display (string-append "[cadence-orchestrator] lineage save fault: "
+                                                (error-message e) "\n")
+                                 (current-error-port)))
+                      (lambda () (self-evolution-save-lineage! ctrl persist-path))))
                   (when (and regime-mem reg-path)
-                    (with-catch void (lambda () (.call regime-mem .save-json! reg-path))))
+                    (with-catch
+                      (lambda (e)
+                        (display (string-append "[cadence-orchestrator] regime-memory save fault: "
+                                                (error-message e) "\n")
+                                 (current-error-port)))
+                      (lambda () (.call regime-mem .save-json! reg-path))))
                   (void)))
           CadenceStageProto.)))
 

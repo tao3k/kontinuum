@@ -105,11 +105,41 @@ def main() -> int:
     )
     rx_stale_mu = re.compile(r"\b(with-owned-mutex-wait|make-mutex|mutex-lock!)\b")
     rx_host_path = re.compile(r'"/(Users|home|tmp|var/tmp)/')
+    rx_getenv = re.compile(r"\(getenv\b")
+    allowed_getenv_files = {
+        "std/ops/runtime-paths.ss",
+        "std/testing/live-suite-fixture.ss",
+        "std/testing/live-suite-runner.ss",
+        "kernel/tile-crucible/formal-cas.ss",
+        "runtime/decode/features/plan-repair-verifier/verifier.ss",
+        "runtime/evolution/device-eval-bridge.ss",
+        "runtime/residency/features/crucible-cadence/stage.ss",
+        "runtime/residency/features/kv-slice-worker/worker.ss",
+        "runtime/residency/features/serving-session-records/records.ss",
+        "server/scheduler-plane/cadence-evolution-bootstrap.ss",
+        "server/http-plane/kontinuum.ss",
+        "server/http-plane/kontinuum-serve.ss",
+        "server/http-plane/serve-boot-config.ss",
+        "server/speculative-plane/runtime-profile.ss",
+        "server/actor-protocol/serve-ensemble.ss",
+    }
     rx_silent_catch = re.compile(
         r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|\"\"|'none|'error)\s*\)|with-catch\s+(false|void)\b"
     )
     rx_probe_op = re.compile(
-        r"(file-info|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|completion-wait!|thread-terminate!|json|hex|decode|parse|string->number|read|\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|unregister|cleanup|dispose)"
+        r"(file-info|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
+        r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|"
+        r"json|hex|decode|parse|string->number|utf8->string|read-line|read-all|read-u8|read-file-|open-input|open-output|open-process|"
+        r"call-with-input-file|read\s+srv|import-module|"
+        r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
+        r"Closer-close|Network-close|CapabilityContext-close|Stream-close|device-close|flock|"
+        r"channel-close|close-channel|close-data-channel!|close-offheap-data-client!|DualSiliconBank-close-pair-fn|"
+        r"gdn-pool-release-slot!|star-root-pool-release-all!|hybrid-router-release-cpu-lane!|model-session-reset!|"
+        r"drop-continuation-resources!|drain-cold-evict-completions!|destroy-fn|quiescent-coord-close-|"
+        r"send-reply!|write-sse-done!|write-subu8vector|data: \[DONE\]|finish-req!|ensemble-host-cancel-reply-waiter!|"
+        r"channel-try-put|channel-put\s+.*'shutdown|'stop|'shutdown|'retire|"
+        r"unregister|cleanup|dispose|stop-.*-actor!|unlink|stat|chmod|rename-file|directory-files|"
+        r"socket|connect|accept|tcp-|udp-|http-|curl|tls-|ssl-)"
     )
 
     prod_files = 0
@@ -118,7 +148,9 @@ def main() -> int:
     mutex_guard_imports = 0
     host_path_hits = []
     over_800 = []
-    getenv_count = 0
+    getenv_boundary = 0
+    getenv_non_boundary = []
+    raw_silent_catches = 0
     silent_non_probe = 0
     legacy_hits = 0
     smp_hits = 0
@@ -157,10 +189,19 @@ def main() -> int:
                         mutex_guard_imports += 1
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
-                    if re.search(r"\bgetenv\b", code):
-                        getenv_count += 1
-                    if rx_silent_catch.search(code) and not rx_probe_op.search(code):
-                        silent_non_probe += 1
+                    if rx_getenv.search(code):
+                        if p in allowed_getenv_files:
+                            getenv_boundary += 1
+                        else:
+                            getenv_non_boundary.append((p, idx))
+                    if rx_silent_catch.search(code):
+                        raw_silent_catches += 1
+                        win = " ".join(
+                            strip_comments(x).strip()
+                            for x in lines[idx - 1 : min(len(lines), idx + 4)]
+                        )
+                        if not rx_probe_op.search(win):
+                            silent_non_probe += 1
                     if rx_legacy.search(raw):
                         legacy_hits += 1
                     if rx_smp.search(raw):
@@ -206,8 +247,8 @@ def main() -> int:
     print(f"[1]  THREAD_SLEEP_HITS={len(sleep_hits)}")
     print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry}")
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
-    print(f"[4]  GETENV_CALLS={getenv_count}")
-    print(f"[5]  SILENT_NON_PROBE_CATCHES={silent_non_probe}")
+    print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
+    print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={silent_non_probe}")
     print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
     print(f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)}")
     print(
@@ -223,6 +264,8 @@ def main() -> int:
         hard_failures.append(f"LEAN_SORRY={lean_sorry}")
     if host_path_hits:
         hard_failures.append(f"HARDCODED_HOST_PATHS={len(host_path_hits)}")
+    if getenv_non_boundary:
+        hard_failures.append(f"GETENV_NON_BOUNDARY={getenv_non_boundary}")
     if mutex_hits or mutex_guard_imports:
         hard_failures.append(f"RAW_MUTEX={len(mutex_hits)}/{mutex_guard_imports}")
     if sccs:

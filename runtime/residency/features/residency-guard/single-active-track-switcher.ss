@@ -140,18 +140,26 @@
          #t)))))
 
 (def (%rss-mib-safe) => :fixnum
-  (:- (with-catch (lambda (_e) 0)
-        (lambda () (quotient (max 0 (host-os-process-rss-bytes (##os-getpid))) 1048576)))
-      :fixnum))
+  (:- (quotient (max 0 (host-os-process-rss-bytes (##os-getpid))) 1048576) :fixnum))
 
 (def (%run-cb-bool fn) => :boolean
-  (and (with-catch (lambda (_e) #f)
+  (and (with-catch
+         (lambda (e)
+           (display (string-append "[track-switcher] track callback fault: "
+                                   (error-message e) "\n")
+                    (current-error-port))
+           #f)
          (lambda () (if (fn) #t #f)))
        #t))
 
 (def (%run-lazy-evict! fn) => :void
   (when (procedure? fn)
-    (with-catch void (lambda () (fn))))
+    (with-catch
+      (lambda (e)
+        (display (string-append "[track-switcher] lazy-evict callback fault: "
+                                (error-message e) "\n")
+                 (current-error-port)))
+      (lambda () (fn))))
   (void))
 
 (def (%hibernate-entry! (gov : memory-floor-gov) (ent : single-active-track-entry)) => :boolean

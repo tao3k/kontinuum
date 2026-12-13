@@ -145,6 +145,11 @@
       (fl+ (fl* 0.50 prior) (fl* 0.50 *hw-kv-res-ms*))
       prior)))
 
+(def *hw-prefill-chunk-mode* (make-parameter "adaptive"))
+(def *hw-prefill-closed-loop-default* (make-parameter #t))
+(def *hw-itl-self-heal-default* (make-parameter #t))
+(def *hw-itl-calib-stress-mult* (make-parameter 1.0))
+
 ;; Startup self-calibration (< 750 ms, 0 leaked slabs): probes real GPU `T_gemm(B)`
 ;; at `B in {1, 4, 8, 16, 32, 60}` over `ctx=128`, a `ctx=640` KV-attention slope probe,
 ;; and Phase L1 prefill chunk latencies across `C in {32, 64, 128, 256}`.
@@ -156,7 +161,7 @@
            (large-slab? (or (fx>= s.bytes-per-block 16777216)
                             (fx>= (c-kont-model-ssm-pool-slot-bytes s.model) 16777216)))
            (det-flag s.deterministic-gemm)
-           (pf-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
+           (pf-mode (let ((m (*hw-prefill-chunk-mode*))) (if (string? m) m "adaptive")))
            (pf-max-cfg (if (string=? pf-mode "fixed")
                          s.prefill-chunk
                          (fxmax s.prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK_MAX" 256))))
@@ -186,9 +191,7 @@
            (base-max-blks (fxmax 16 (fx+ (fxquotient (fx+ ctx-long (fx- tpb 1)) tpb) 8)))
            (base-seq (if skip-calib? #f (emmu-seq-create s.arena base-max-blks))))
       (set! *pf-chunk-mode* pf-mode)
-      (let ((cl-env (getenv "KONTINUUM_PREFILL_CLOSED_LOOP" #f)))
-        (set! *pf-closed-loop?*
-              (not (and cl-env (or (string=? cl-env "0") (string=? cl-env "false"))))))
+      (set! *pf-closed-loop?* (if (*hw-prefill-closed-loop-default*) #t #f))
       (set! *hw-pf-scale-ewma* 1.0)
       (set! *hw-dec-obs-ms* 0.0)
       (set! *hw-pf-gpu-batch* gpu-batch)
@@ -384,15 +387,12 @@
                 (clp (fx+ idx 1))))
             (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch best-c))))
           (let* ((itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0))
-                 (sh-env (getenv "KONTINUUM_ITL_SELF_HEAL" #f))
-                 (stress-raw (getenv "KONTINUUM_ITL_CALIB_STRESS_MULT" #f))
-                 (stress-num (and stress-raw (string->number stress-raw)))
+                 (stress-num (*hw-itl-calib-stress-mult*))
                  (stress-mult (if (and (real? stress-num) (> stress-num 1.0))
                                 (flmin 8.0 (exact->inexact stress-num))
                                 1.0))
                  (eff-t1 (fl* t1 stress-mult)))
-            (set! *hw-itl-self-heal?*
-                  (not (and sh-env (or (string=? sh-env "0") (string=? sh-env "false")))))
+            (set! *hw-itl-self-heal?* (if (*hw-itl-self-heal-default*) #t #f))
             (set! *hw-itl-operator-pinned?* (fx> itl-env 0))
             (set! *hw-t1-startup-ms* eff-t1)
             (set! *hw-t1-min-env-ms* eff-t1)

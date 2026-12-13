@@ -345,7 +345,11 @@
              (os-rsv  (memory-floor-gov-os-reserve-mib fg))
              (deficit (fxmax 256 (fx- os-rsv lav))))
         (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 5 1)
-        (with-catch void
+        (with-catch
+          (lambda (e)
+            (display (string-append "[residency-wave-guard] reclaim ladder fault: "
+                                    (error-message e) "\n")
+                     (current-error-port)))
           (lambda () (floor-governor-run-reclaim-ladder! fg deficit allow-aux-hib?))))))
   (void))
 

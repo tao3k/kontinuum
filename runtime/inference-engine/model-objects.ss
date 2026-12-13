@@ -244,8 +244,8 @@
 
 (def (model-instance? x)
   (and (object? x)
-       (with-catch (lambda (_e) #f)
-                   (lambda () (eq? (.get x model-tag) 'kont-model)))))
+       (.has? x model-tag)
+       (eq? (.get x model-tag) 'kont-model)))
 
 (def (model-prop m key (default #f))
   (if (not (model-instance? m))
@@ -254,7 +254,7 @@
            (v  (hash-ref st key '%missing)))
       (if (not (eq? v '%missing))
         v
-        (with-catch (lambda (_e) default) (lambda () (.ref m key)))))))
+        (if (.slot? m key) (.ref m key) default)))))
 
 (def (model-set-prop! m key val)
   (when (model-instance? m)
@@ -279,7 +279,12 @@
 
 (def (run-model-load-hooks! m path)
   (model-set-prop! m 'loaded-path path)
-  (for-each (lambda (fn) (with-catch (lambda (_e) (void)) (lambda () (fn m path))))
+  (for-each (lambda (fn)
+              (with-catch
+                (lambda (e)
+                  (display (string-append "[model-objects] load-hook fault: " (error-message e) "\n")
+                           (current-error-port)))
+                (lambda () (fn m path))))
             *model-load-hooks*))
 
 (def (model-loaded-path m)
@@ -290,7 +295,12 @@
 
 (def (model-destroy! m)
   (when (model-instance? m)
-    (for-each (lambda (fn) (with-catch (lambda (_e) (void)) (lambda () (fn m))))
+    (for-each (lambda (fn)
+                (with-catch
+                  (lambda (e)
+                    (display (string-append "[model-objects] destroy-hook fault: " (error-message e) "\n")
+                             (current-error-port)))
+                  (lambda () (fn m))))
               *model-destroy-hooks*)
     (model-set-prop! m 'destroyed? #t))
   (void))

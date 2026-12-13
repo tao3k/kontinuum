@@ -17,7 +17,7 @@
 ;;;       4. `TileOpContract` validation + 5-backend lowering + FNV-1a CAS
 ;;;   - Strictly ZERO C/FFI, ZERO `Any`, ZERO raw mutex (`:std/sync/spinlock`).
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix .cc)
+(import (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element? validate)
         :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
@@ -121,10 +121,11 @@
 (def (%resolve-limits limits-or-hw)
   (cond
     ((element? TileOpLimitsContract limits-or-hw) limits-or-hw)
-    ((with-catch (lambda (_e) #f)
-                 (lambda ()
-                   (let ((l (tile-op-limits-from-hardware limits-or-hw)))
-                     (and (element? TileOpLimitsContract l) l)))))
+    ((and (object? limits-or-hw)
+          (.has? limits-or-hw core-sram-bytes)
+          (.has? limits-or-hw max-live-mma-tiles))
+     (let ((l (tile-op-limits-from-hardware limits-or-hw)))
+       (and (element? TileOpLimitsContract l) l)))
     (else #f)))
 
 (.def (TileOpResultBase. self)
