@@ -25,6 +25,7 @@
   DeepReasoningVerifiedPreset.
   DenseHighThroughputPreset.
   HostSymbioticQuietPreset.
+  EpistemicAnnihilationVerifiedPreset.
   DefaultWorkloadPresetCatalog.
   list-workload-presets
   resolve-workload-preset
@@ -39,8 +40,9 @@
   models-patch:      #f
   serving-patch:     #f
   concurrency-patch:  #f
-  headroom-patch:     #f
-  tile-catalog-patch: #f)
+  headroom-patch:               #f
+  tile-catalog-patch:           #f
+  epistemic-annihilation-patch: #f)
 
 ;; 1. Low-latency interactive serving on sparse MoE with disabled thinking overhead.
 (.def (InteractiveLowLatencyPreset. @ [WorkloadPresetBase.])
@@ -131,12 +133,48 @@
     (hash ("kv-slice-slabs"          128)
           ("cont-vm-quanta-per-tick" 1)))
 
+;; 5. Formally-verified four-dimensional epistemic annihilation preset (`0-ULP` + MIMO + quotient + Trace-JIT).
+(.def (EpistemicAnnihilationVerifiedPreset. @ [WorkloadPresetBase.])
+  preset-id:   'epistemic-annihilation-verified
+  title:       "Epistemic Annihilation Verified"
+  description: "Activates directed-affine 0-ULP Super32 annihilation, persistent CPS FFN, post-EOS-frozen MIMO coalescing, idempotent canonical quotient, and k-anonymous Trace-JIT"
+  models-patch:
+    (hash ("default-model-id"    "qwen4-35b-a3b-moe")
+          ("active-profile-ids"  '("qwen4-35b-a3b-moe"))
+          ("fallback-profile-id" "qwen4-35b-a3b-moe")
+          ("routing-policy"      "profile-match"))
+  serving-patch:
+    (hash ("slice-us"            1000)
+          ("max-tree-width"      8)
+          ("host-share-pct"      80)
+          ("vsync-yield-us"      200)
+          ("enable-thinking"     #t)
+          ("thinking-max-tokens" 512)
+          ("answer-max-tokens"   256))
+  epistemic-annihilation-patch:
+    (hash ("super32-enabled"                 #t)
+          ("super32-base-cutoff-milli"       18020)
+          ("cps-ffn-enabled"                 #t)
+          ("mimo-enabled"                    #t)
+          ("mimo-max-coalesced-streams"      16)
+          ("mimo-freeze-eos-slots"           #t)
+          ("quotient-policy"                 "whitespace-punct")
+          ("quotient-kl-limit-milli"         40)
+          ("trace-jit-enabled"               #t)
+          ("trace-jit-anchor-window"         6)
+          ("trace-jit-min-distinct-sessions" 3)
+          ("trace-jit-max-entries"           512)
+          ("trace-jit-max-candidates"        1024)
+          ("require-zero-ulp-annihilation"   #t)
+          ("require-idempotent-quotient"     #t)))
+
 ;; Extensible POO preset catalog (users inherit to add custom domain presets!).
 (.def (DefaultWorkloadPresetCatalog. @ [])
-  interactive-low-latency: InteractiveLowLatencyPreset.
-  deep-reasoning-verified: DeepReasoningVerifiedPreset.
-  dense-high-throughput:   DenseHighThroughputPreset.
-  host-symbiotic-quiet:    HostSymbioticQuietPreset.)
+  interactive-low-latency:         InteractiveLowLatencyPreset.
+  deep-reasoning-verified:         DeepReasoningVerifiedPreset.
+  dense-high-throughput:           DenseHighThroughputPreset.
+  host-symbiotic-quiet:            HostSymbioticQuietPreset.
+  epistemic-annihilation-verified: EpistemicAnnihilationVerifiedPreset.)
 
 (def (list-workload-presets (catalog DefaultWorkloadPresetCatalog.))
   (if (object? catalog) (.all-slots catalog) '()))
@@ -156,12 +194,15 @@
           (sp (and (.slot? preset 'serving-patch) (.@ preset serving-patch)))
           (cp (and (.slot? preset 'concurrency-patch) (.@ preset concurrency-patch)))
           (hp (and (.slot? preset 'headroom-patch) (.@ preset headroom-patch)))
-          (tp (and (.slot? preset 'tile-catalog-patch) (.@ preset tile-catalog-patch))))
+          (tp (and (.slot? preset 'tile-catalog-patch) (.@ preset tile-catalog-patch)))
+          (ep (and (.slot? preset 'epistemic-annihilation-patch)
+                   (.@ preset epistemic-annihilation-patch))))
       (when (hash-table? mp) (hash-put! dm "models" mp))
       (when (hash-table? sp) (hash-put! dm "serving" sp))
       (when (hash-table? cp) (hash-put! dm "concurrency" cp))
       (when (hash-table? hp) (hash-put! dm "headroom" hp))
-      (when (hash-table? tp) (hash-put! dm "tile-catalog" tp)))
+      (when (hash-table? tp) (hash-put! dm "tile-catalog" tp))
+      (when (hash-table? ep) (hash-put! dm "epistemic-annihilation" ep)))
     dm))
 
 (def (workload-preset->summary-hash preset)

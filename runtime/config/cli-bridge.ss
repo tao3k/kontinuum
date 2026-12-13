@@ -34,6 +34,7 @@
   active-serve-models-desc
   active-serve-grammars-desc
   active-serve-tile-catalog-desc
+  active-serve-epistemic-annihilation-desc
   active-tile-catalog-platform-id
   active-tile-catalog-sram-ceiling-bytes
   active-tile-catalog-bundle-dir
@@ -69,8 +70,9 @@
 ;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
 (def *active-serving-snapshot-ab*      (make-atomic-box #f))
 (def *active-models-snapshot-ab*       (make-atomic-box #f))
-(def *active-grammars-snapshot-ab*     (make-atomic-box #f))
-(def *active-tile-catalog-snapshot-ab* (make-atomic-box #f))
+(def *active-grammars-snapshot-ab*               (make-atomic-box #f))
+(def *active-tile-catalog-snapshot-ab*           (make-atomic-box #f))
+(def *active-epistemic-annihilation-snapshot-ab* (make-atomic-box #f))
 (def *active-serve-preset-ab*          (make-atomic-box #f))
 (def *serve-config-ticks-af*          (make-atomic-fxbox 0))
 (def *serve-config-stride-af*         (make-atomic-fxbox 64))
@@ -112,12 +114,18 @@
                (bundle (make-serve-config-snapshot
                          rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
           (atomic-box-set! *active-tile-catalog-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'epistemic-annihilation dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'epistemic-annihilation))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* bundle (memory-order release))))
       #t)
     (begin
       (atomic-box-set! *active-serving-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-models-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-tile-catalog-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* #f (memory-order release))
       #f)))
 
 (def (refresh-serve-dynamic-config-cache! (rt-override #f))
@@ -186,6 +194,12 @@
                (not (and snap
                          (eq? (serve-config-snapshot-rt snap) rt)
                          (fx= (dynamic-config-active-gen rt 'tile-catalog)
+                              (serve-config-snapshot-gen snap))))))
+        (and (memq 'epistemic-annihilation dids)
+             (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'epistemic-annihilation)
                               (serve-config-snapshot-gen snap)))))))))
 
 (def (poll-serve-dynamic-config!)
@@ -247,6 +261,13 @@
                 (serve-config-snapshot-proto snap)
                 (serve-config-snapshot-desc snap))
         (values -1 #f #f))))
+   ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
+    (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (if rt
@@ -269,6 +290,9 @@
    ((or (eq? domain-id 'tile-catalog) (eq? domain-id 'operator-catalog))
     (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
+   ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
+    (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-proto rt domain-id))))))
@@ -287,6 +311,9 @@
    ((or (eq? domain-id 'tile-catalog) (eq? domain-id 'operator-catalog))
     (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
+   ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
+    (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-desc rt domain-id))))))
@@ -301,6 +328,10 @@
 
 (def (active-serve-tile-catalog-desc)
   (let ((snap (atomic-box-ref *active-tile-catalog-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-epistemic-annihilation-desc)
+  (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
 
 (def (active-tile-catalog-platform-id (fallback 'macos-apple-pro))

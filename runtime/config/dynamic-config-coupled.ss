@@ -129,6 +129,7 @@
          (h-proto (%dcc-domain-proto rt 'headroom proto-overrides))
          (c-proto (%dcc-domain-proto rt 'concurrency proto-overrides))
          (t-proto (%dcc-domain-proto rt 'tile-catalog proto-overrides))
+         (e-proto (%dcc-domain-proto rt 'epistemic-annihilation proto-overrides))
          (act-ids (if (and (object? m-proto) (.slot? m-proto 'active-profile-ids))
                     (.@ m-proto active-profile-ids)
                     '()))
@@ -249,6 +250,54 @@
                       "default platform tile-catalog active with FNV-1a seal & turn-pin guards")
                     (string-append "tile-catalog bundle directory missing sealed manifest/calibration: " bdir))
                   "Point tile-catalog.catalog-bundle-dir to an FNV-1a-sealed bundle directory (or leave empty for built-in platform catalog).")
+                rows))))
+
+    ;; Obligation F: epistemic-annihilation x tile-catalog coupled 0-ULP / SRAM / quotient / k-anon safety (Lean 4 Theorem 56)
+    (when (object? e-proto)
+      (let* ((tile-sram (if (and (object? t-proto) (.slot? t-proto 'max-sram-ceiling-bytes))
+                          (.@ t-proto max-sram-ceiling-bytes)
+                          32768))
+             (s32-cut   (.@ e-proto super32-base-cutoff-milli))
+             (cps-sram  (.@ e-proto cps-sram-budget-bytes))
+             (mimo-k    (.@ e-proto mimo-max-coalesced-streams))
+             (mimo-frz  (.@ e-proto mimo-freeze-eos-slots))
+             (q-kl      (.@ e-proto quotient-kl-limit-milli))
+             (tj-sess   (.@ e-proto trace-jit-min-distinct-sessions))
+             (tj-ent    (.@ e-proto trace-jit-max-entries))
+             (tj-cand   (.@ e-proto trace-jit-max-candidates))
+             (req-0ulp  (.@ e-proto require-zero-ulp-annihilation))
+             (req-idem  (.@ e-proto require-idempotent-quotient))
+             (sram-ok?  (and (fixnum? cps-sram) (fixnum? tile-sram)
+                             (fx>= cps-sram 8192) (fx<= cps-sram tile-sram)))
+             (ok?       (and sram-ok?
+                             (eq? req-0ulp #t)
+                             (eq? req-idem #t)
+                             (eq? mimo-frz #t)
+                             (fixnum? s32-cut) (fx>= s32-cut 18020)
+                             (fixnum? mimo-k) (fx>= mimo-k 1) (fx<= mimo-k 32)
+                             (fixnum? q-kl) (fx>= q-kl 0) (fx<= q-kl 250)
+                             (fixnum? tj-sess) (fx>= tj-sess 2)
+                             (fixnum? tj-ent) (fx>= tj-ent 16) (fx<= tj-ent 4096)
+                             (fixnum? tj-cand) (fx>= tj-cand 16) (fx<= tj-cand 4096))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "epistemic-annihilation-coupled-safety"
+                  ok?
+                  '("epistemic-annihilation.cps-sram-budget-bytes"
+                    "tile-catalog.max-sram-ceiling-bytes"
+                    "epistemic-annihilation.super32-base-cutoff-milli"
+                    "epistemic-annihilation.quotient-kl-limit-milli"
+                    "epistemic-annihilation.trace-jit-min-distinct-sessions")
+                  (if ok?
+                    (string-append "cps-sram-budget-bytes (" (number->string cps-sram)
+                                   ") <= tile-catalog.max-sram-ceiling-bytes (" (number->string tile-sram)
+                                   ") with 0-ULP cutoff=" (number->string s32-cut)
+                                   "m, KL<=" (number->string q-kl) "m, k-anon>=" (number->string tj-sess))
+                    (if (not sram-ok?)
+                      (string-append "epistemic-annihilation.cps-sram-budget-bytes (" (number->string cps-sram)
+                                     ") exceeds tile-catalog.max-sram-ceiling-bytes (" (number->string tile-sram) ")")
+                      "epistemic-annihilation formal safety invariants (0-ULP cutoff, idempotent KL, MIMO EOS freeze, or k-anon) violated"))
+                  "Keep cps-sram-budget-bytes <= tile-catalog.max-sram-ceiling-bytes and preserve 0-ULP, idempotent quotient, and k-anonymity bounds.")
                 rows))))
 
     (let* ((ordered (reverse rows))

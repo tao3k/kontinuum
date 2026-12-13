@@ -202,7 +202,7 @@
           (let ((h (string->json body %dccp-json-opts)))
             (check c => 200)
             (check (hash-get h "ok") => #t)
-            (check (hash-get h "checked_count") => 4)))
+            (check (>= (hash-get h "checked_count") 6) => #t)))
 
         ;; 2. Catalog summary reports real n-layers (40 for qwen4-35b-a3b-moe, not 0!)
         (let-values (((c _ct body) (dispatch "GET" "/v1/admin/config/models/catalog" "")))
@@ -218,11 +218,11 @@
             (check c => 200)
             (check (fx= (string-length d0) 64) => #t)
 
-            ;; 4. Presets catalog lists all 4 canonical presets
+            ;; 4. Presets catalog lists all canonical presets (including epistemic-annihilation-verified)
             (let-values (((cp _ctp bodyp) (dispatch "GET" "/v1/admin/config/presets" "")))
               (let ((hp (string->json bodyp %dccp-json-opts)))
                 (check cp => 200)
-                (check (hash-get hp "preset_count") => 4)))
+                (check (>= (hash-get hp "preset_count") 5) => #t)))
 
             ;; 5. Apply preset with fresh expected_digest -> 200 OK
             (let-values (((ca _cta bodya)

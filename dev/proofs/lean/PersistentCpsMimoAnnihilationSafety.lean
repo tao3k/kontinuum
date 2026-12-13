@@ -1808,4 +1808,177 @@ theorem decode_engine_opt_in_feature_isolation_and_clean_teardown
   unfold decodeEngineTeardown decodeEngineEffectiveToken
   simp
 
+/-! ## Section 22: Declarative `EpistemicAnnihilationConfigDomain`, Cross-Domain
+    Coupled Safety Obligations & Live Cascade Wait-Free Snapshot Gating -/
+
+/-- Quotient verification policy enum mirrored in `EpistemicAnnihilationContract`. -/
+inductive QuotientPolicyMode where
+  | off
+  | whitespacePunct
+  | strictAlnum
+  deriving DecidableEq, Repr
+
+/-- Declarative configuration state for `EpistemicAnnihilationConfigDomain`. -/
+structure EpistemicAnnihilationCfg where
+  super32Enabled                : Bool
+  super32BaseCutoffMilli        : Nat
+  super32EnvelopeCapBlocks      : Nat
+  cpsFfnEnabled                 : Bool
+  cpsSramBudgetBytes            : Nat
+  mimoEnabled                   : Bool
+  mimoMaxCoalescedStreams       : Nat
+  mimoFreezeEosSlots            : Bool
+  quotientPolicy                : QuotientPolicyMode
+  quotientKlLimitMilli          : Nat
+  traceJitEnabled               : Bool
+  traceJitAnchorWindow          : Nat
+  traceJitMinDistinctSessions   : Nat
+  traceJitMaxEntries            : Nat
+  traceJitMaxCandidates         : Nat
+  requireZeroUlpAnnihilation    : Bool
+  requireIdempotentQuotient     : Bool
+  deriving DecidableEq, Repr
+
+/-- Coupled cross-domain admission predicate over `epistemic-annihilation x tile-catalog`. -/
+def epistemicConfigCoupledAdmissible
+    (cfg : EpistemicAnnihilationCfg)
+    (tileMaxSramCeilingBytes : Nat) : Bool :=
+  cfg.requireZeroUlpAnnihilation &&
+  cfg.requireIdempotentQuotient &&
+  cfg.mimoFreezeEosSlots &&
+  (cfg.super32BaseCutoffMilli ≥ 18020) &&
+  (cfg.super32EnvelopeCapBlocks ≥ 32) &&
+  (cfg.cpsSramBudgetBytes ≥ 8192) &&
+  (cfg.cpsSramBudgetBytes ≤ tileMaxSramCeilingBytes) &&
+  (cfg.mimoMaxCoalescedStreams ≥ 1) &&
+  (cfg.mimoMaxCoalescedStreams ≤ 32) &&
+  (cfg.quotientKlLimitMilli ≤ 250) &&
+  (cfg.traceJitAnchorWindow ≥ 4) &&
+  (cfg.traceJitAnchorWindow ≤ 16) &&
+  (cfg.traceJitMinDistinctSessions ≥ 2) &&
+  (cfg.traceJitMaxEntries ≥ 16) &&
+  (cfg.traceJitMaxEntries ≤ 4096) &&
+  (cfg.traceJitMaxCandidates ≥ 16) &&
+  (cfg.traceJitMaxCandidates ≤ 4096)
+
+/-- Theorem 56: Coupled cross-domain admission of `EpistemicAnnihilationConfigDomain`
+    against `TileCatalogConfigDomain.maxSramCeilingBytes` unconditionally guarantees:
+    (a) Directed-affine `0-ULP` guard (`requireZeroUlpAnnihilation = true`, `cutoff ≥ 18020`
+        milli-nats, i.e., `≥ 18.02`);
+    (b) CPS persistent SRAM budget fits inside the active platform's `tile-catalog` SRAM ceiling
+        (`cpsSramBudgetBytes ≤ tileMaxSramCeilingBytes`);
+    (c) MIMO stream coalescing stays within `[1, 32]` with post-EOS slot freeze armed;
+    (d) Canonical quotient verification enforces idempotence and `KL ≤ 250` milli-nats;
+    (e) Trace-JIT enforces cross-session k-anonymity (`≥ 2` distinct sessions) and bounded
+        `[16, 4096]` table ceilings. -/
+theorem epistemic_config_coupled_sram_and_safety_laws
+    (cfg : EpistemicAnnihilationCfg)
+    (tileMaxSramCeilingBytes : Nat)
+    (hAdmit : epistemicConfigCoupledAdmissible cfg tileMaxSramCeilingBytes = true) :
+    cfg.requireZeroUlpAnnihilation = true ∧
+    cfg.super32BaseCutoffMilli ≥ 18020 ∧
+    cfg.cpsSramBudgetBytes ≤ tileMaxSramCeilingBytes ∧
+    (1 ≤ cfg.mimoMaxCoalescedStreams ∧ cfg.mimoMaxCoalescedStreams ≤ 32) ∧
+    cfg.mimoFreezeEosSlots = true ∧
+    cfg.requireIdempotentQuotient = true ∧
+    cfg.quotientKlLimitMilli ≤ 250 ∧
+    cfg.traceJitMinDistinctSessions ≥ 2 ∧
+    cfg.traceJitMaxEntries ≤ 4096 ∧
+    cfg.traceJitMaxCandidates ≤ 4096 := by
+  unfold epistemicConfigCoupledAdmissible at hAdmit
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+  rcases hAdmit with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hZero, hIdem⟩, hFreeze⟩, hCut⟩, _hEnv⟩, _hSramLo⟩, hSramHi⟩, hMimoLo⟩, hMimoHi⟩, hKl⟩, _hAwLo⟩, _hAwHi⟩, hMinSess⟩, _hEntLo⟩, hEntHi⟩, _hCandLo⟩, hCandHi⟩
+  exact ⟨hZero, hCut, hSramHi, ⟨hMimoLo, hMimoHi⟩, hFreeze, hIdem, hKl, hMinSess, hEntHi, hCandHi⟩
+
+/-- Cold-slot mutation predicate (`cpsSramBudgetBytes` or `super32EnvelopeCapBlocks`). -/
+def coldSlotChanged (cur next : EpistemicAnnihilationCfg) : Bool :=
+  (cur.cpsSramBudgetBytes != next.cpsSramBudgetBytes) ||
+  (cur.super32EnvelopeCapBlocks != next.super32EnvelopeCapBlocks)
+
+structure LiveConfigState where
+  activeGen : Nat
+  activeCfg : EpistemicAnnihilationCfg
+  deriving DecidableEq, Repr
+
+/-- Hot-reload transition under `DynamicConfig`: rejects cold-slot mutations or coupled
+    invariant violations fail-closed with zero state mutation; commits valid hot changes
+    with strictly monotonic generation increment. -/
+def tryHotReloadEpistemicConfig
+    (st : LiveConfigState)
+    (cand : EpistemicAnnihilationCfg)
+    (tileMaxSramCeilingBytes : Nat) : Bool × LiveConfigState :=
+  if coldSlotChanged st.activeCfg cand then
+    (false, st)
+  else if epistemicConfigCoupledAdmissible cand tileMaxSramCeilingBytes then
+    (true, { activeGen := st.activeGen + 1, activeCfg := cand })
+  else
+    (false, st)
+
+/-- Theorem 57 (Cold-Slot Immutability & Atomic Generation Monotonicity):
+    (a) Any hot-reload attempt that alters a cold slot (`cpsSramBudgetBytes` or
+        `super32EnvelopeCapBlocks`) is strictly rejected (`false`) with zero mutation
+        to `activeGen` or `activeCfg`;
+    (b) Any accepted hot-reload strictly advances `activeGen` by `1` while keeping
+        both cold slots bitwise identical and preserving the coupled safety invariant. -/
+theorem epistemic_config_cold_slot_and_atomic_snapshot_monotone
+    (st : LiveConfigState)
+    (cand : EpistemicAnnihilationCfg)
+    (tileMaxSramCeilingBytes : Nat) :
+    (coldSlotChanged st.activeCfg cand = true →
+      tryHotReloadEpistemicConfig st cand tileMaxSramCeilingBytes = (false, st)) ∧
+    (coldSlotChanged st.activeCfg cand = false →
+      epistemicConfigCoupledAdmissible cand tileMaxSramCeilingBytes = true →
+      let res := tryHotReloadEpistemicConfig st cand tileMaxSramCeilingBytes
+      res.1 = true ∧
+      res.2.activeGen = st.activeGen + 1 ∧
+      res.2.activeCfg = cand ∧
+      cand.cpsSramBudgetBytes = st.activeCfg.cpsSramBudgetBytes ∧
+      cand.super32EnvelopeCapBlocks = st.activeCfg.super32EnvelopeCapBlocks) := by
+  constructor
+  · intro hCold
+    unfold tryHotReloadEpistemicConfig
+    simp [hCold]
+  · intro hNoCold hAdmit
+    unfold tryHotReloadEpistemicConfig
+    have hColdEq :
+        cand.cpsSramBudgetBytes = st.activeCfg.cpsSramBudgetBytes ∧
+        cand.super32EnvelopeCapBlocks = st.activeCfg.super32EnvelopeCapBlocks := by
+      unfold coldSlotChanged at hNoCold
+      simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hNoCold
+      exact ⟨hNoCold.1.symm, hNoCold.2.symm⟩
+    simp [hNoCold, hAdmit, hColdEq.1, hColdEq.2]
+
+/-- Live `spec-wave-cascade` wait-free Trace-JIT gating model. -/
+def cascadeTraceJitRecordCount (cfg : EpistemicAnnihilationCfg) (priorCount : Nat) : Nat :=
+  if cfg.traceJitEnabled then priorCount + 1 else priorCount
+
+def cascadeTraceJitProposeLen (cfg : EpistemicAnnihilationCfg) (matchedLen maxW : Nat) : Nat :=
+  if cfg.traceJitEnabled then Nat.min matchedLen maxW else 0
+
+/-- Theorem 58 (Live Cascade Policy Gating & Zero-Mutation Opt-In Isolation):
+    (a) When `traceJitEnabled = false` in the active wait-free snapshot, recording leaves
+        Trace-JIT cartridge state strictly unchanged (`priorCount`) and draft proposal emits
+        exactly `0` tokens;
+    (b) When `traceJitEnabled = true` on an admitted configuration, proposed macro-draft length
+        is strictly bounded by `maxW` and the active k-anonymity floor is `≥ 2` distinct sessions. -/
+theorem cascade_live_policy_gating_zero_mutation_when_disabled
+    (cfg : EpistemicAnnihilationCfg)
+    (tileMaxSramCeilingBytes priorCount matchedLen maxW : Nat)
+    (hAdmit : epistemicConfigCoupledAdmissible cfg tileMaxSramCeilingBytes = true) :
+    (cfg.traceJitEnabled = false →
+      cascadeTraceJitRecordCount cfg priorCount = priorCount ∧
+      cascadeTraceJitProposeLen cfg matchedLen maxW = 0) ∧
+    (cfg.traceJitEnabled = true →
+      cascadeTraceJitProposeLen cfg matchedLen maxW ≤ maxW ∧
+      cfg.traceJitMinDistinctSessions ≥ 2) := by
+  have hLaws := epistemic_config_coupled_sram_and_safety_laws cfg tileMaxSramCeilingBytes hAdmit
+  constructor
+  · intro hOff
+    unfold cascadeTraceJitRecordCount cascadeTraceJitProposeLen
+    simp [hOff]
+  · intro hOn
+    unfold cascadeTraceJitProposeLen
+    simp [hOn]
+    exact ⟨Nat.min_le_right matchedLen maxW, hLaws.2.2.2.2.2.2.2.1⟩
+
 end Kontinuum.PersistentCpsMimoAnnihilation

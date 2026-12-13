@@ -39,6 +39,9 @@
           TileCatalogContract: impl.TileCatalogContract
           TileCatalogProfile.: impl.TileCatalogProfile.
           TileCatalogConfigDomain.: impl.TileCatalogConfigDomain.
+          EpistemicAnnihilationContract: impl.EpistemicAnnihilationContract
+          EpistemicAnnihilationProfile.: impl.EpistemicAnnihilationProfile.
+          EpistemicAnnihilationConfigDomain.: impl.EpistemicAnnihilationConfigDomain.
           DefaultConfigInterface.: impl.DefaultConfigInterface.
           config-interface-domain-ids: impl.config-interface-domain-ids
           resolve-config-domain-entry: impl.resolve-config-domain-entry

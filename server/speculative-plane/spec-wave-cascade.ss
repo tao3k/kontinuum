@@ -18,8 +18,27 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :std/sync/atomic
+        (only-in :clan/poo/object .o)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/profiles/config/epistemic-annihilation
+                 epistemic-annihilation-desc?
+                 epistemic-annihilation-desc-super32-enabled
+                 epistemic-annihilation-desc-super32-base-cutoff-milli
+                 epistemic-annihilation-desc-cps-ffn-enabled
+                 epistemic-annihilation-desc-cps-sram-budget-bytes
+                 epistemic-annihilation-desc-mimo-enabled
+                 epistemic-annihilation-desc-mimo-max-coalesced-streams
+                 epistemic-annihilation-desc-mimo-freeze-eos-slots
+                 epistemic-annihilation-desc-quotient-policy
+                 epistemic-annihilation-desc-quotient-kl-limit-milli
+                 epistemic-annihilation-desc-trace-jit-enabled
+                 epistemic-annihilation-desc-trace-jit-anchor-window
+                 epistemic-annihilation-desc-trace-jit-min-distinct-sessions
+                 epistemic-annihilation-desc-trace-jit-max-entries
+                 epistemic-annihilation-desc-trace-jit-max-candidates)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-epistemic-annihilation-desc)
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
@@ -42,6 +61,7 @@
         spec-cascade-admit-trace-gossip!
         spec-cascade-export-trace-gossip
         spec-cascade-export-all-trace-gossip
+        spec-cascade-active-epistemic-policy
         spec-cascade-propose-drafts-with-slab!
         spec-cascade-propose-drafts!
         spec-cascade-propose-wave-fanout!)
@@ -57,15 +77,62 @@
 (def *spec-chained-tokens* (make-atomic-fxbox 0))
 (def *spec-fanout-cascade-waves* (make-atomic-fxbox 0))
 
+;; Wait-free Trace-JIT policy check derived from `DynamicConfig` (`epistemic-annihilation` domain).
+;; When no `DynamicConfig` runtime is mounted (`#f`), standalone callers keep default enabled behavior;
+;; when mounted, `trace-jit-enabled = #f` strictly gates recording/proposal/gossip (Lean 4 Theorem 58).
+(def (%live-trace-jit-allowed?) => :boolean
+  (let ((d (active-serve-epistemic-annihilation-desc)))
+    (if (epistemic-annihilation-desc? d)
+      (epistemic-annihilation-desc-trace-jit-enabled d)
+      #t)))
+
+(def (%live-trace-jit-anchor-window) => :fixnum
+  (let ((d (active-serve-epistemic-annihilation-desc)))
+    (if (epistemic-annihilation-desc? d)
+      (epistemic-annihilation-desc-trace-jit-anchor-window d)
+      6)))
+
+(def (spec-cascade-active-epistemic-policy)
+  (let ((d (active-serve-epistemic-annihilation-desc)))
+    (if (not (epistemic-annihilation-desc? d))
+      #f
+      (.o (super32-enabled?                 := (epistemic-annihilation-desc-super32-enabled d))
+          (super32-base-cutoff-milli        := (epistemic-annihilation-desc-super32-base-cutoff-milli d))
+          (cps-ffn-enabled?                 := (epistemic-annihilation-desc-cps-ffn-enabled d))
+          (cps-sram-budget-bytes            := (epistemic-annihilation-desc-cps-sram-budget-bytes d))
+          (mimo-enabled?                    := (epistemic-annihilation-desc-mimo-enabled d))
+          (mimo-max-coalesced-streams       := (epistemic-annihilation-desc-mimo-max-coalesced-streams d))
+          (mimo-freeze-eos-slots?           := (epistemic-annihilation-desc-mimo-freeze-eos-slots d))
+          (quotient-policy                  := (epistemic-annihilation-desc-quotient-policy d))
+          (quotient-kl-limit-milli          := (epistemic-annihilation-desc-quotient-kl-limit-milli d))
+          (trace-jit-enabled?               := (epistemic-annihilation-desc-trace-jit-enabled d))
+          (trace-jit-anchor-window          := (epistemic-annihilation-desc-trace-jit-anchor-window d))
+          (trace-jit-min-distinct-sessions  := (epistemic-annihilation-desc-trace-jit-min-distinct-sessions d))
+          (trace-jit-max-entries            := (epistemic-annihilation-desc-trace-jit-max-entries d))
+          (trace-jit-max-candidates         := (epistemic-annihilation-desc-trace-jit-max-candidates d))))))
+
 (def (%ensure-live-trace-jit-locked! (model-digest : :integer)) => epistemic-trace-jit
-  (let ((cur (hash-get *live-trace-jit-table* model-digest)))
-    (if (epistemic-trace-jit? cur)
+  (let* ((d       (active-serve-epistemic-annihilation-desc))
+         (aw      (if (epistemic-annihilation-desc? d)
+                    (epistemic-annihilation-desc-trace-jit-anchor-window d)
+                    6))
+         (phits   (if (epistemic-annihilation-desc? d)
+                    (epistemic-annihilation-desc-trace-jit-min-distinct-sessions d)
+                    2))
+         (max-ent (if (epistemic-annihilation-desc? d)
+                    (epistemic-annihilation-desc-trace-jit-max-entries d)
+                    512))
+         (cur     (hash-get *live-trace-jit-table* model-digest)))
+    (if (and (epistemic-trace-jit? cur)
+             (fx= (epistemic-trace-jit-anchor-window (:- cur epistemic-trace-jit)) aw)
+             (fx= (epistemic-trace-jit-promote-hits (:- cur epistemic-trace-jit)) phits)
+             (fx= (epistemic-trace-jit-max-entries (:- cur epistemic-trace-jit)) max-ent))
       (:- cur epistemic-trace-jit)
       (let ((fresh (create-epistemic-trace-jit
                      model-fingerprint: model-digest
-                     anchor-window: 6
-                     promote-hits: 2
-                     max-entries: 512)))
+                     anchor-window: aw
+                     promote-hits: phits
+                     max-entries: max-ent)))
         (hash-put! *live-trace-jit-table* model-digest fresh)
         fresh))))
 
@@ -131,17 +198,18 @@
 (def (%live-trace-jit-record! (model-digest : :integer)
                               (hist : :s32vector)
                               (hlen : :fixnum)) => :void
-  (when (fx>= hlen 10)
-    (let* ((aw       6)
-           (span-len (fxmin 48 (fx- hlen aw)))
-           (span-off (fx- hlen span-len))
-           (anc-off  (fx- span-off aw))
-           (anc-u32  (%extract-nonneg-u32-slice hist anc-off aw))
-           (span-u32 (and anc-u32 (%extract-nonneg-u32-slice hist span-off span-len))))
-      (when (and anc-u32 span-u32)
-        (with-completion-fifo-gate *live-trace-jit-gate*
-          (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
-            (trace-jit-record-verified-span! jit anc-u32 span-u32))))))
+  (when (%live-trace-jit-allowed?)
+    (let ((aw (%live-trace-jit-anchor-window)))
+      (when (fx>= hlen (fx+ aw 4))
+        (let* ((span-len (fxmin 48 (fx- hlen aw)))
+               (span-off (fx- hlen span-len))
+               (anc-off  (fx- span-off aw))
+               (anc-u32  (%extract-nonneg-u32-slice hist anc-off aw))
+               (span-u32 (and anc-u32 (%extract-nonneg-u32-slice hist span-off span-len))))
+          (when (and anc-u32 span-u32)
+            (with-completion-fifo-gate *live-trace-jit-gate*
+              (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+                (trace-jit-record-verified-span! jit anc-u32 span-u32))))))))
   (void))
 
 (def (%live-trace-jit-propose! (model-digest : :integer)
@@ -149,37 +217,42 @@
                                (hlen : :fixnum)
                                (max-w : :fixnum)
                                (out-drafts : :s32vector)) => :fixnum
-  (if (or (fx< hlen 6) (fx<= max-w 0))
+  (if (not (%live-trace-jit-allowed?))
     0
-    (let ((anc-u32 (%extract-nonneg-u32-slice hist (fx- hlen 6) 6)))
-      (if (not anc-u32)
+    (let ((aw (%live-trace-jit-anchor-window)))
+      (if (or (fx< hlen aw) (fx<= max-w 0))
         0
-        (let ((draft
-               (with-completion-fifo-gate *live-trace-jit-gate*
-                 (let ((jit (hash-get *live-trace-jit-table* model-digest)))
-                   (and (epistemic-trace-jit? jit)
-                        (trace-jit-propose-macro-draft
-                          (:- jit epistemic-trace-jit) anc-u32 max-len: max-w))))))
-          (if (not (u32vector? draft))
+        (let ((anc-u32 (%extract-nonneg-u32-slice hist (fx- hlen aw) aw)))
+          (if (not anc-u32)
             0
-            (let* ((dv (:- draft :u32vector))
-                   (n  (fxmin max-w (u32vector-length dv))))
-              (let cp ((i 0 :- :fixnum))
-                (when (fx< i n)
-                  (s32vector-set! out-drafts i (u32vector-ref dv i))
-                  (cp (fx+ i 1))))
-              (when (fx> n 0)
-                (atomic-fxbox-fetch-add! *spec-trace-jit-hits* 1 (memory-order relaxed)))
-              n)))))))
+            (let ((draft
+                   (with-completion-fifo-gate *live-trace-jit-gate*
+                     (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+                       (and (epistemic-trace-jit? jit)
+                            (trace-jit-propose-macro-draft
+                              (:- jit epistemic-trace-jit) anc-u32 max-len: max-w))))))
+              (if (not (u32vector? draft))
+                0
+                (let* ((dv (:- draft :u32vector))
+                       (n  (fxmin max-w (u32vector-length dv))))
+                  (let cp ((i 0 :- :fixnum))
+                    (when (fx< i n)
+                      (s32vector-set! out-drafts i (u32vector-ref dv i))
+                      (cp (fx+ i 1))))
+                  (when (fx> n 0)
+                    (atomic-fxbox-fetch-add! *spec-trace-jit-hits* 1 (memory-order relaxed)))
+                  n)))))))))
 
 ;; Fail-closed Byzantine gossip admission (`<= 256 B`, FNV-63 seal, model-fp isolation, k >= min-k).
 (def (spec-cascade-admit-trace-gossip! (model-digest : :integer) (frame-u8 : :u8vector))
-  (with-completion-fifo-gate *live-trace-jit-gate*
-    (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
-      (let-values (((ok? reason) (trace-jit-admit-gossip-frame! jit frame-u8)))
-        (when ok?
-          (atomic-fxbox-fetch-add! *spec-trace-jit-gossip-admitted* 1 (memory-order relaxed)))
-        (values ok? reason)))))
+  (if (not (%live-trace-jit-allowed?))
+    (values #f 'trace-jit-disabled)
+    (with-completion-fifo-gate *live-trace-jit-gate*
+      (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+        (let-values (((ok? reason) (trace-jit-admit-gossip-frame! jit frame-u8)))
+          (when ok?
+            (atomic-fxbox-fetch-add! *spec-trace-jit-gossip-admitted* 1 (memory-order relaxed)))
+          (values ok? reason))))))
 
 ;; Export a promoted local relocatable macro-draft cartridge as a `< 256 B` gossip wire frame.
 (def (spec-cascade-export-trace-gossip (model-digest : :integer) (anchor-tokens : :u32vector))

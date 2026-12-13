@@ -22,7 +22,8 @@
                  resolve-model-profile list-model-profiles)
         "types.ss"
         "grammar-catalog.ss"
-        "tile-catalog.ss")
+        "tile-catalog.ss"
+        "epistemic-annihilation.ss")
 
 (export
   (struct-out host-symbiotic-serving-desc)
@@ -55,6 +56,13 @@
   TileCatalogProfile.
   validate-tile-catalog-proto!
   TileCatalogConfigDomain.
+  (struct-out epistemic-annihilation-desc)
+  EpistemicAnnihilationContract
+  epistemic-annihilation-proto->desc
+  EpistemicAnnihilationJson
+  EpistemicAnnihilationProfile.
+  validate-epistemic-annihilation-proto!
+  EpistemicAnnihilationConfigDomain.
   DefaultConfigInterface.
   config-interface-domain-ids
   resolve-config-domain-entry)
@@ -382,16 +390,19 @@
   models:                ModelCatalogConfigDomain.
   grammars:              GrammarCatalogConfigDomain.
   tile-catalog:          TileCatalogConfigDomain.
+  epistemic-annihilation: EpistemicAnnihilationConfigDomain.
   ;; Declarative domain-level migrations (renamed domain -> target domain):
   serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
   model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
   grammar-catalog:       (make-config-domain-alias 'grammars "Consolidated into canonical `grammars` domain")
   operator-catalog:      (make-config-domain-alias 'tile-catalog "Consolidated into canonical `tile-catalog` domain")
+  annihilation-plane:    (make-config-domain-alias 'epistemic-annihilation "Consolidated into canonical `epistemic-annihilation` domain")
   ;; Declarative retired domain tombstones:
   static-beam:           (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving)
   hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models)
   regex-dfa-grammar:     (make-config-domain-retired "Replaced by gerbil-parser `grammars` domain" 'grammars)
-  static-tile-mount:     (make-config-domain-retired "Replaced by four-layer governed `tile-catalog` domain" 'tile-catalog))
+  static-tile-mount:     (make-config-domain-retired "Replaced by four-layer governed `tile-catalog` domain" 'tile-catalog)
+  naive-fixed-skip-plane: (make-config-domain-retired "Replaced by formally-guarded `epistemic-annihilation` domain" 'epistemic-annihilation))
 
 (def (config-interface-domain-ids (iface DefaultConfigInterface.))
   (.all-slots iface))
