@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-ticket-wait-continue?)
         :tao3k/kontinuum/profiles/platforms/platform-profile)
 
@@ -506,7 +506,7 @@
           overlap-aux-fiber?: #t
           description: "Single-CB minimum-overhead async ticket scheduler yielding Actor-Fanout fibers")))
 
-;; Post-Bandwidth 120Hz VSync Pareto Micro-Quantum Scheduler:
+;; Epistemic 120Hz VSync Pareto Micro-Quantum Scheduler:
 ;; Enforces `[800, 1500] us` micro-quanta, `inFlight <= 2`, mandatory streaming
 ;; `No-Allocate` SLC bypass, global `FrameQuantumBank` admission (`<= 4000 us`),
 ;; and `> 15%` slice-jitter cooperative breath yield (`0` busy-spin cores).

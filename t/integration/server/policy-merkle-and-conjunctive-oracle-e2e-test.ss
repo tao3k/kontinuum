@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle

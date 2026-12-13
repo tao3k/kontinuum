@@ -18,8 +18,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
-        :tao3k/kontinuum/server/idwr-mesh/epoch-burst-decoder
-        :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc)
 
 (export
   +moe-rpc-magic+

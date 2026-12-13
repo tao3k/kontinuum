@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/speculative-plane/spec-verify)
 
 (export compute-coalesced-chunk-limit

@@ -13,7 +13,7 @@
 ;;; Verifies 100% bit-exact token-ID & length parity (`W=1 == W=4`).
 
 (import :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 (export main)
 

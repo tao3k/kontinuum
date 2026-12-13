@@ -41,7 +41,7 @@
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        (only-in :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
                  slice-residency-live-state))
 
 (export

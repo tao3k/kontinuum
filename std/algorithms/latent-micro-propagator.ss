@@ -662,7 +662,7 @@
         (lambda () (thread-join! act)))))
   st)
 
-;; Post-Bandwidth Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).
+;; Epistemic Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).
 ;; Scores strictly inside the DFA/AST legal candidate slice `legal-s32[0..n-legal)`
 ;; at `0.0 GB/s` external DRAM using Engram + L2 Bigram + Rank-1 Sherman-Morrison RLS.
 ;; Returns `(values best-tok best-score second-score)` (`best-tok = -1` if `n-legal <= 0`).

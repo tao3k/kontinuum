@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Apple M2 Pro Metal 3 + ARM64 I8MM End-to-End Token-In -> Token-Out
-;;; Roofline Benchmark (`benchmarks/emmu-unified-e2e-bench.ss`, `ADR-0113`):
+;;; Pareto Overlap Benchmark (`benchmarks/emmu-unified-e2e-bench.ss`):
 ;;;   Proves Amdahl's Law annihilation across the COMPLETE stack:
 ;;;     16L x 128E Metal 3 11-Lever MoE Ring (4x4,096 tok, N=2 Banks)
 ;;;     + Causal Leaf-Tail Extraction (4,096 -> 32, 128x exact cut)
@@ -78,7 +78,7 @@
     (dynamic-wind
       void
       (lambda ()
-        (displayln "=== ADR-0113 Live M2 Pro End-to-End Token-In -> Token-Out Roofline (16L x 128E, H=512, F=256, V=16,384 Q6_K, 4x4,096 tok) ===")
+        (displayln "=== ADR-0113 Live M2 Pro End-to-End Token-In -> Token-Out Pareto (16L x 128E, H=512, F=256, V=16,384 Q6_K, 4x4,096 tok) ===")
         (migrate-cold-tail-online! eng pol-bb)
         (let-values (((x t d s sp sr) (mk-e2e-bench-wave n-reqs seq-len hdim 112)))
           ;; Warmup backbone + head

@@ -52,9 +52,9 @@
         spec-draft-coordinator-closed?
         spec-draft-coordinator-close!
         spec-draft-provider-gen
-        spec-draft-register-external-provider!
-        spec-draft-unregister-external-provider!
-        spec-draft-active-external-provider
+        spec-draft-register-endogenous-provider!
+        spec-draft-unregister-endogenous-provider!
+        spec-draft-active-endogenous-provider
         spec-draft-register-lookahead-hook!
         spec-draft-unregister-lookahead-hook!
         spec-draft-fire-lookahead!
@@ -402,7 +402,7 @@
 (def +m-sym-dfa-hits+    0)
 (def +m-sym-dfa-toks+    1)
 (def +m-lineage-hits+    2)
-(def +m-external-hits+   3)
+(def +m-endogenous-hits+ 3)
 (def +m-mtp-hits+        4)
 (def +m-topk-tree-hits+  5)
 (def +m-adapt-k1+        6)
@@ -495,10 +495,10 @@
 (def (spec-draft-provider-gen (coord : speculative-draft-coordinator)) => :fixnum
   (atomic-fxbox-ref (speculative-draft-coordinator-ext-provider-gen-box coord) (memory-order acquire)))
 
-;; Register external draft provider, advancing monotonic generation.
+;; Register endogenous draft provider, advancing monotonic generation.
 ;; Returns positive provider generation, or `0` if coordinator is closed.
-(def (spec-draft-register-external-provider! (coord : speculative-draft-coordinator)
-                                             (prov : draft-provider))
+(def (spec-draft-register-endogenous-provider! (coord : speculative-draft-coordinator)
+                                               (prov : draft-provider))
   => :fixnum
   (if (spec-draft-coordinator-closed? coord)
     0
@@ -515,10 +515,10 @@
             ng)))
       :fixnum)))
 
-;; Unregister external draft provider. When `expected-gen >= 0`, clears strictly
+;; Unregister endogenous draft provider. When `expected-gen >= 0`, clears strictly
 ;; if the active generation equals `expected-gen` (stale unregisters are no-ops).
-(def (spec-draft-unregister-external-provider! (coord : speculative-draft-coordinator)
-                                               (expected-gen : :fixnum := -1))
+(def (spec-draft-unregister-endogenous-provider! (coord : speculative-draft-coordinator)
+                                                 (expected-gen : :fixnum := -1))
   => :boolean
   (:-
     (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
@@ -534,8 +534,8 @@
           #f)))
     :boolean))
 
-;; Wait-free acquire read of the currently registered external draft provider.
-(def (spec-draft-active-external-provider (coord : speculative-draft-coordinator))
+;; Wait-free acquire read of the currently registered endogenous draft provider.
+(def (spec-draft-active-endogenous-provider (coord : speculative-draft-coordinator))
   (if (spec-draft-coordinator-closed? coord)
     #f
     (atomic-box-ref (speculative-draft-coordinator-ext-provider-box coord) (memory-order acquire))))
@@ -684,7 +684,7 @@
            ((symbolic-dfa-hits)      +m-sym-dfa-hits+)
            ((symbolic-dfa-tokens)    +m-sym-dfa-toks+)
            ((lineage-hits)           +m-lineage-hits+)
-           ((external-hits)          +m-external-hits+)
+           ((endogenous-hits)        +m-endogenous-hits+)
            ((mtp-hits)               +m-mtp-hits+)
            ((topk-tree-hits)         +m-topk-tree-hits+)
            ((adaptive-k1-waves)      +m-adapt-k1+)
@@ -708,12 +708,12 @@
   (void))
 
 (def (spec-draft-telemetry (coord : speculative-draft-coordinator))
-  (let ((ext (spec-draft-active-external-provider coord)))
+  (let ((endog (spec-draft-active-endogenous-provider coord)))
     (hash ("hot_path_wired"        #t)
           ("symbolic_dfa_hits"     (%metric-ref coord +m-sym-dfa-hits+))
           ("symbolic_dfa_tokens"   (%metric-ref coord +m-sym-dfa-toks+))
           ("lineage_hits"          (%metric-ref coord +m-lineage-hits+))
-          ("external_hits"         (%metric-ref coord +m-external-hits+))
+          ("endogenous_hits"       (%metric-ref coord +m-endogenous-hits+))
           ("mtp_hits"              (%metric-ref coord +m-mtp-hits+))
           ("topk_tree_hits"        (%metric-ref coord +m-topk-tree-hits+))
           ("adaptive_k1_waves"     (%metric-ref coord +m-adapt-k1+))
@@ -728,7 +728,7 @@
           ("cold_novelty_bypasses" (%metric-ref coord +m-cold-bypasses+))
           ("provider_gen"          (spec-draft-provider-gen coord))
           ("closed"                (spec-draft-coordinator-closed? coord))
-          ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))
+          ("endogenous_registered" (if endog (symbol->string (draft-provider-id (:- endog draft-provider))) #f)))))
 
 ;; =========================================================================
 ;; 4. Tracked CLOS-MOP Prototype & Serving-Regime Specialization

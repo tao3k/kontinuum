@@ -16,7 +16,6 @@
         "spec-prefix-admission"
         "spec-decode-step"
         "spec-pipeline"
-        "layer-slice-continuation"
         "metrics-hooks"
         "agent-context-shield"
         "features/route-dispatch/types"

@@ -18,12 +18,12 @@
         (only-in :tao3k/kontinuum/compiler/graph-ir/dag-flags
                  +dag-require-0ulp+ +dag-fast-only-flags-mask+ +dag-known-flags-mask+
                  +dag-default-flags+ +dag-scheme-owned+)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog dag-desc-compute-digest-fields)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/profile-bundle register-profile-bundle-kdt-installer!)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog dag-desc-compute-digest-fields)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle register-profile-bundle-kdt-installer!)
         (only-in :tao3k/kontinuum/models/profile/binding-core
                  +universal-default-weight-bindings+ pack-weight-binding-entries-u8
                  weight-binding-entries-digest-fnv64)
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  platform-max-batch-cap)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
 
@@ -399,13 +399,13 @@
     (atomic-box-set! *active-kdt-b* #f (memory-order release)))
   (void))
 
-;; Register `kdt-install-u32!` into `runtime/emmu-kv/profile-bundle.ss`
+;; Register `kdt-install-u32!` into `runtime/substrate-bridge/profile-bundle.ss`
 ;; (strictly acyclic `Runtime.inference-engine -> Runtime.emmu-kv` direction).
 (register-profile-bundle-kdt-installer! kdt-install-u32!)
 
 ;; ============================================================================
 ;; 3. Scheme Compute DAG Descriptor — Delegated to `compiler/graph-ir/dag-flags`
-;;    & `runtime/emmu-kv/platform-catalog::dag-desc-compute-digest-fields`
+;;    & `runtime/substrate-bridge/platform-catalog::dag-desc-compute-digest-fields`
 ;; ============================================================================
 
 (def +dag-fast-only-mask+ +dag-fast-only-flags-mask+)

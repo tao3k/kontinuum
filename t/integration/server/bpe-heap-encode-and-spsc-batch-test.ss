@@ -17,7 +17,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/compute-plane/batch-prep)
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
 
 (export bpe-heap-encode-and-spsc-batch-test)
 

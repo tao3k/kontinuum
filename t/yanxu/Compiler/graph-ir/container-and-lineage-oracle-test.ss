@@ -13,7 +13,7 @@
 ;;;   4. Scheme Compute DAG Bit 24 (`+dag-cuda-lineage-gqa+`) `Audit0ULP` Acceptance,
 ;;;      Scheme == C11 FNV-64 Digest Parity & Unknown-Bit-25 Fail-Closed Rejection (50 cases).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+(import :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object

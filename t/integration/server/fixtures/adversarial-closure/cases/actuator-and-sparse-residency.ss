@@ -23,10 +23,9 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/device-slab/types
         :tao3k/kontinuum/runtime/decode/features/device-slab/objects
-        :tao3k/kontinuum/runtime/decode/features/device-slab/interface
-        :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/types
-        :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
-        :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/interface
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/device-slab/interface dev-slab-feat-)
+        :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/interface ser-feat-)
         :tao3k/kontinuum/runtime/residency/interface
         :tao3k/kontinuum/runtime/decode/interface
         :tao3k/kontinuum/runtime/emmu-kv/interface)

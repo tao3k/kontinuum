@@ -16,7 +16,6 @@
         "session-timeline-persistence"
         "session-timeline-store"
         "session-timeline"
-        "ascent-workflow-planner"
         "proof-ledger"
         "dag-auto-merge"
         "workflow-engine"

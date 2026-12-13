@@ -24,7 +24,7 @@
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
-        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         "./types.ss")

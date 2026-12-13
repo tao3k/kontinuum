@@ -14,7 +14,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-dram-restore-admit?))
 
 (export (struct-out emmu-native-arena)

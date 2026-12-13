@@ -13,7 +13,9 @@
 
 (import (only-in :clan/poo/object .@ .call object-revision)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        (only-in :tao3k/kontinuum/profiles/platforms/objects active-machine-profile)
+        (only-in :tao3k/kontinuum/profiles/platforms/objects
+                 active-machine-profile
+                 register-dispatch-cache-flush-hook!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/objects
                  plan-head-role-split
                  head-role-split-plan-retrieval-head-mask
@@ -67,6 +69,8 @@
 (def (flush-graph-dispatch-spec-cache!)
   (flush-tile-dispatch-cache!)
   (shape-plan-memo-bump-rev! %graph-dispatch-spec-memo))
+
+(register-dispatch-cache-flush-hook! flush-graph-dispatch-spec-cache!)
 
 (def (graph-dispatch-spec-cache-stats)
   (shape-plan-memo-stats %graph-dispatch-spec-memo))

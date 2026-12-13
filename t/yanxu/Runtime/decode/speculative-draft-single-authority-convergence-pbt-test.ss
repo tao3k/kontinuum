@@ -85,19 +85,19 @@
       (seed: 11251)
       ((tok (gen-fixnum-range 1 1000)))
       (let* ((coord (create-speculative-draft-coordinator))
-             (prov  (make-draft-provider 'pbt-ext 'external
+             (prov  (make-draft-provider 'pbt-endog 'endogenous
                       (lambda (_st _rq _cp _mw _mb _f) (values 0 0))))
-             (g1    (spec-draft-register-external-provider! coord prov))
+             (g1    (spec-draft-register-endogenous-provider! coord prov))
              (c1    (spec-draft-coordinator-close! coord))
              (c2    (spec-draft-coordinator-close! coord))
-             (g2    (spec-draft-register-external-provider! coord prov))
+             (g2    (spec-draft-register-endogenous-provider! coord prov))
              (hk?   (spec-draft-register-lookahead-hook! coord (lambda (_f _d _p) (void)))))
         (and (> g1 0)
              c1
              (not c2)
              (= g2 0)
              (not hk?)
-             (not (spec-draft-active-external-provider coord))
+             (not (spec-draft-active-endogenous-provider coord))
              (spec-draft-coordinator-closed? coord)
              (begin
                (spec-draft-observe-verified-token! coord tok #t #t)
@@ -110,16 +110,16 @@
       (sizes: (32 64 128 256))
       (setup: (n)
         (let ((coord (create-speculative-draft-coordinator))
-              (prov  (make-draft-provider 'bench-ext 'external
+              (prov  (make-draft-provider 'bench-endog 'endogenous
                        (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
           (let lp ((i 0))
             (when (< i n)
               (spec-draft-observe-verified-token! coord (+ 10 i) #t #f)
               (lp (+ i 1))))
-          (spec-draft-register-external-provider! coord prov)
+          (spec-draft-register-endogenous-provider! coord prov)
           coord))
       (op: (coord _n)
-        (let ((p (spec-draft-active-external-provider coord)))
+        (let ((p (spec-draft-active-endogenous-provider coord)))
           (let-values (((w _cd) (spec-draft-adaptive-window-step 8 2 4 0 7200 2200 #f)))
             (if (and p (> w 0)) w 0))))
       (samples: 5)
@@ -133,12 +133,12 @@
       (max-us-per-op: 25.0)
       (setup: ()
         (let ((coord (create-speculative-draft-coordinator))
-              (prov  (make-draft-provider 'bench-ext 'external
+              (prov  (make-draft-provider 'bench-endog 'endogenous
                        (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
-          (spec-draft-register-external-provider! coord prov)
+          (spec-draft-register-endogenous-provider! coord prov)
           coord))
       (op: (coord)
-        (let ((p (spec-draft-active-external-provider coord)))
+        (let ((p (spec-draft-active-endogenous-provider coord)))
           (spec-draft-vsync-width-cap (if p 12 4) 90))))))
 
 (define-algorithm-test-suite speculative-draft-single-authority-core-spec-test
@@ -230,17 +230,17 @@
 
     (test-case "Generation-fenced provider registry, finite guards, and unwind-safe scratch pool"
       (let* ((coord (create-speculative-draft-coordinator))
-             (p1    (make-draft-provider 'ext-one 'external (lambda (_s _r _c _w _b _f) (values 0 0))))
-             (p2    (make-draft-provider 'ext-two 'external (lambda (_s _r _c _w _b _f) (values 0 0))))
-             (g1    (spec-draft-register-external-provider! coord p1))
-             (g2    (spec-draft-register-external-provider! coord p2)))
+             (p1    (make-draft-provider 'endog-one 'endogenous (lambda (_s _r _c _w _b _f) (values 0 0))))
+             (p2    (make-draft-provider 'endog-two 'endogenous (lambda (_s _r _c _w _b _f) (values 0 0))))
+             (g1    (spec-draft-register-endogenous-provider! coord p1))
+             (g2    (spec-draft-register-endogenous-provider! coord p2)))
         (check (> g2 g1) => #t)
         ;; Stale generation unregister MUST be a no-op!
-        (check (spec-draft-unregister-external-provider! coord g1) => #f)
-        (check (eq? (spec-draft-active-external-provider coord) p2) => #t)
+        (check (spec-draft-unregister-endogenous-provider! coord g1) => #f)
+        (check (eq? (spec-draft-active-endogenous-provider coord) p2) => #t)
         ;; Matching generation unregister clears cleanly!
-        (check (spec-draft-unregister-external-provider! coord g2) => #t)
-        (check (spec-draft-active-external-provider coord) => #f)
+        (check (spec-draft-unregister-endogenous-provider! coord g2) => #t)
+        (check (spec-draft-active-endogenous-provider coord) => #f)
         ;; Non-finite flonum EWMA & cost-bp & confidence guards fail closed without crashing!
         (check (spec-draft-adaptive-topk-branch-k 4 +nan.0) => 1)
         (check (spec-draft-adaptive-topk-branch-k 4 +inf.0) => 1)

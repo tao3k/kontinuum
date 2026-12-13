@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/continuation-plane/device-graph-span-bridge
-        :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc)
 
 (export real-weight-metal-multiturn-conversation-tqs-test)
 

@@ -7,7 +7,11 @@
 (import :std/interface
         (only-in :clan/poo/object .o object?)
         "./types.ss"
-        "./coherency.ss")
+        "./coherency.ss"
+        (only-in "./layer-slice-continuation.ss"
+                 compile-layer-slice-plan
+                 execute-live-sliced-wave!
+                 run-cooperative-hot-cold-wave!))
 
 (export make-layer-stream-coherency-iface
         ResidencyLayerStreamCoherencyExports
@@ -30,7 +34,10 @@
       (library := 'tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/interface)
       (layer-stream-coherency-iface := (make-layer-stream-coherency-iface))
       (layer-stream-default-coord := layer-stream-default-coord)
-      (layer-stream-coord-create := layer-stream-coord-create)))
+      (layer-stream-coord-create := layer-stream-coord-create)
+      (compile-layer-slice-plan := compile-layer-slice-plan)
+      (execute-live-sliced-wave! := execute-live-sliced-wave!)
+      (run-cooperative-hot-cold-wave! := run-cooperative-hot-cold-wave!)))
 
 (def (EnableResidencyLayerStreamCoherency (inherited :~ object?))
   (.o (:: self inherited)

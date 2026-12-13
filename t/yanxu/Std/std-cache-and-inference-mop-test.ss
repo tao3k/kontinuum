@@ -32,7 +32,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/testing/interface
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects

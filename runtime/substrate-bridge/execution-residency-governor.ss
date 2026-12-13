@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
 ;;; Feature:   ExecutionResidencyGovernor (`REQ-DELC-57`, `RT-188..RT-194`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP execution residency governor
@@ -25,9 +25,9 @@
         (only-in :clan/poo/object .def .@ .o .call)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        (only-in :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
                  slice-residency-live-state)
-        "platforms.ss")
+        "execution-residency-platforms.ss")
 
 (export
   ;; C4-linearized `:clan/poo` policy hierarchy
@@ -244,19 +244,25 @@
 
 (def (exec-residency-live-prewarm-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-live-state)))
-    (let ((ok? (if (exec-residency-prewarm-admit? pol ag? ma? plvl) #t #f)))
+    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+                 (and ag? ma? (fx< (%clamp-lvl plvl) 2))
+                 (if (exec-residency-prewarm-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-prewarm-skips-b*))
       ok?)))
 
 (def (exec-residency-live-engine-batch-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-live-state)))
-    (let ((ok? (if (exec-residency-engine-batch-admit? pol ag? ma? plvl) #t #f)))
+    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+                 (and ag? ma? (fx< (%clamp-lvl plvl) 3))
+                 (if (exec-residency-engine-batch-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-engine-denials-b*))
       ok?)))
 
 (def (exec-residency-live-dram-restore-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-live-state)))
-    (let ((ok? (if (exec-residency-dram-restore-admit? pol ag? ma? plvl) #t #f)))
+    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+                 (and ag? ma? (fx< (%clamp-lvl plvl) 3))
+                 (if (exec-residency-dram-restore-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-restore-denials-b*))
       ok?)))
 

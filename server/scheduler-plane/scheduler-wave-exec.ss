@@ -4,7 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec
 ;;; Feature:   Bounds-checked decode wave staging, parallel Gambit-Multicore
-;;;            Byte-DFA bitset pre-staging, unified Post-Bandwidth `[800, 1500] us`
+;;;            Byte-DFA bitset pre-staging, unified Epistemic Pareto `[800, 1500] us`
 ;;;            120Hz VSync pre-wave admission, async/sliced GPU dispatch,
 ;;;            parallel fan-out stochastic sampling, and deterministic wave
 ;;;            retirement.
@@ -29,10 +29,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/compute-plane/batch-prep)
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
 
 (export scheduler-stage-decode-wave!
         scheduler-retire-decode-wave!)
@@ -106,7 +106,7 @@
 
 ;; Stage and submit a decode wave on `s.bctx` (Slot 1 when overlapped with
 ;; prefill), validating prompt/position/token bounds before any vector read
-;; or GPU batch push and enforcing Post-Bandwidth `[800, 1500] us` VSync
+;; or GPU batch push and enforcing Epistemic Pareto `[800, 1500] us` VSync
 ;; admission with real `last-wave-slice-us` jitter feedback.
 ;; Returns `(values next-active ordered-wave wlen dec-retire-thunk dec-async-overlap? dec-submit-s dec-slot-active? dec-slot-exec?)`.
 (def (scheduler-stage-decode-wave! (st : server-state)

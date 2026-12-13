@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/http-five-tier-router
-;;; Feature:   Unified HTTP 5-Tier Post-Bandwidth OpenAI Router & 128B `still`
+;;; Feature:   Unified HTTP 5-Tier Epistemic OpenAI Router & 128B `still`
 ;;;            Amplification Telemetry:
 ;;;              - Tier 0: Exact L0 Epistemic Short-Circuit (zero actor hop!)
 ;;;              - Tier 1: Complete Symbolic Fast-Weight (0 GPU waves, 0 DRAM)

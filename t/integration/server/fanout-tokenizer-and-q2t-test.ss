@@ -24,7 +24,7 @@
         :tao3k/kontinuum/models/oracles/tokenizer-and-ternary-oracles
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler)
 
 (export fanout-tokenizer-and-q2t-test)

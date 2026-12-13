@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature refinement object for `(decode +execution-residency)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
-        :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
+        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/continuation-batch)

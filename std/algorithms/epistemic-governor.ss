@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Yuanxu `Std.Algorithms` Engine: Post-Bandwidth Epistemic
+;;; Top-Level Yuanxu `Std.Algorithms` Engine: Entropy-Law Epistemic
 ;;; Convergence Governor, 120Hz Global FrameQuantumBank, 3-Trigger Fault
 ;;; Elevator & Sealed Local Policy Evolution (`std/algorithms/epistemic-governor.ss`).
 ;;;
@@ -74,7 +74,7 @@
   evolve-policy-safe
   EpistemicGovernor.)
 
-;; ── Sealed Post-Bandwidth Hardware & Protocol Constants ─────────────────────
+;; ── Sealed Entropy-Law Hardware & Protocol Constants ─────────────────────
 (def +vsync-frame-us+            8333)
 (def +vsync-slice-min-us+        800)
 (def +vsync-slice-max-us+        1500)

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
         :tao3k/kontinuum/server/delimited-control/control-plane)
 
 (export

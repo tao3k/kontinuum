@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/slice-residency-governor
+;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
 ;;; Feature:   SliceResidencyGovernor (`REQ-DELC-52`, `RT-160..RT-166`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor

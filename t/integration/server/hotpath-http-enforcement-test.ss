@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/idwr-mesh/epoch-burst-decoder
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane

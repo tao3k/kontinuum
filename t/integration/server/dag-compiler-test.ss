@@ -17,11 +17,11 @@
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
         :std/test
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
-        :tao3k/kontinuum/server/compute-plane/batch-prep)
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
 
 (export dag-compiler-test)
 

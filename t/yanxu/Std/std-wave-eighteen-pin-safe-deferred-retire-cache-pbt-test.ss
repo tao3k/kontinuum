@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache)
 
 (export std-wave-eighteen-pin-safe-deferred-retire-cache-pbt-test)

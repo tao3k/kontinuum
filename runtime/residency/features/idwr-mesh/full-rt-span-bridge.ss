@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/idwr-mesh/full-rt-span-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
 ;;; Feature:   Worker-side Span-First `'fast-abort` Continuation Streaming,
 ;;;            Zero-Reset Live-Cursor LCP KV+GDN Prefix Reuse, and Deadlock-Free
 ;;;            Adaptive Residency Circuit-Breaker Eviction for `full-rt-rpc`.

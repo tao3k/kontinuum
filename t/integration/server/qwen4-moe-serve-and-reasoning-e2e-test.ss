@@ -220,7 +220,7 @@
             (check (validate-compiled-runtime-profile cp) => 'ok)
             (check (hash-get hp "installed") => #t)
             (check (fx> (c-kont-model-n-routed-experts m) 0) => #t)
-            (register-external-draft-provider! prov)
+            (register-endogenous-draft-provider! prov)
             (let-values (((req _plen) (build-gen-req st "q4-hook-1" "abc" 8 #f #f #f #f #f #f #f "q4-e2e" 6 2 0 #f #f)))
               (let-values (((_f nb drafted pid) (draft-provider-propose-frontier! st req 3 6 0 1 2)))
                 (check nb => 1)
@@ -240,7 +240,7 @@
                 (check seen-drafted => 2)
                 (check (hash-get (draft-provider-telemetry) "lookahead_hook_fires") => 2))))
           (begin
-            (unregister-external-draft-provider!)
+            (unregister-endogenous-draft-provider!)
             (reset-server-runtime-profile!)
             (shutdown-moe-strata-cache!)
             (radix-destroy! radix)

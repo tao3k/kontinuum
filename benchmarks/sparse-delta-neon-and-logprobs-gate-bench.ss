@@ -10,7 +10,7 @@
 ;;;     3. `M14c` `fanout-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — Actor-Fanout!)
 ;;;   Verifies 100% bit-exact (`0-ULP`) parity and `gc=0` across 5 trials.
 
-(import :tao3k/kontinuum/server/compute-plane/batch-prep
+(import :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 

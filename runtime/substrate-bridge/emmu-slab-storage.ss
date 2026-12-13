@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme EMMU Slab Arena Storage Plane (`runtime/emmu-kv/emmu-slab-storage.ss`,
+;;; Pure-Scheme EMMU Slab Arena Storage Plane (`runtime/substrate-bridge/emmu-slab-storage.ss`,
 ;;; ADR-0191 / ADR-0203 / Wave-23 Ceiling XLI).
 ;;;
 ;;; Zero direct FFI imports! Zero `Any`! Strictly < 800 lines.
@@ -22,7 +22,7 @@
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine)
 
 (export (struct-out emmu-slab-arena)
         (struct-out emmu-pt-seg)

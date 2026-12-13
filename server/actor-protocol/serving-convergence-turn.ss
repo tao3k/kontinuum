@@ -5,7 +5,7 @@
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/serving-convergence-turn
 ;;; Feature:   ActorServingSupervisorProtocol
 ;;;
-;;; Five-tier post-bandwidth serving escalation engine, non-blocking background
+;;; Five-tier entropy-law serving escalation engine, non-blocking background
 ;;; distiller enqueue/flush helpers, typed records, and telemetry sink.
 
 (import :std/actor

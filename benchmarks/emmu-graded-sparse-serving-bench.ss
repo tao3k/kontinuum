@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Apple M2 Pro Metal 3 + ARM64 I8MM 13-Lever Graded-K + K64 Block-Sparse-DN
-;;; & Online Integer EMA Self-Calibrating E2E Serving Roofline Benchmark
+;;; & Online Integer EMA Self-Calibrating E2E Serving Pareto Benchmark
 ;;; (`benchmarks/emmu-graded-sparse-serving-bench.ss`, `ADR-0115`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave

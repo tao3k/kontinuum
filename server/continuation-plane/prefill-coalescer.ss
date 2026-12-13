@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/speculative-plane/mode-selector
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/wire/layer-slice-continuation)
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
 
 (export reset-prefill-coalescer-state!
         admit-req-single-flight!

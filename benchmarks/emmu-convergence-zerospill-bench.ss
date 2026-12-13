@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Metal 3 Roofline Benchmark for ADR-0112:
+;;; Live Apple Silicon Metal 3 Pareto Overlap Benchmark:
 ;;;   Adaptive Merkle-Pyramid Crossover x Online Residual-Convergence Depth-Skip
 ;;;   x Zero-Spill Paired-AMX x Compact FP16 Activation Pipe x Autonomous Single-CB
 ;;;   VPT Migration x Open N-Bank Disjoint Mega-Wave Ring (`16L x 128E, 4096 tok`).
@@ -112,7 +112,7 @@
     (dynamic-wind
       void
       (lambda ()
-        (displayln "=== ADR-0112 Live M2 Pro Metal 3 11-Lever Roofline (16L x 128E, H=512, F=256, 4x4096 tok, N=2 Banks) ===")
+        (displayln "=== ADR-0112 Live M2 Pro Metal 3 11-Lever Pareto (16L x 128E, H=512, F=256, 4x4096 tok, N=2 Banks) ===")
         (let-values (((x0 t0 d0 s0 sp0 sr0) (mk-bench-wave n-reqs seq-len hdim 0))
                      ((x75 t75 d75 s75 sp75 sr75) (mk-bench-wave n-reqs seq-len hdim 96))
                      ((x87 t87 d87 s87 sp87 sr87) (mk-bench-wave n-reqs seq-len hdim 112)))

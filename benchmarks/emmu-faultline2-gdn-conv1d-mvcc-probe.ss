@@ -14,7 +14,7 @@
 ;;;   - Arm 4: Partial Rollback (`S_499` restored to `0-ULP`, `Short-Conv1D` ring left at `Conv_1098`)
 ;;;   - Arm 5: Full Invariant 2 — Ternary MVCC Restore `(S_499, Conv1D_499, KV_499)` + `B=25` `WY-Fold`
 
-(import :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
+(import :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         (only-in :tao3k/kontinuum/std/ops/tensor-ops silu-f64))
 
 (export main

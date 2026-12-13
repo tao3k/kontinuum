@@ -15,7 +15,7 @@
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
                  create-sparse-expert-controller
                  sparse-expert-register-spine!
                  sparse-expert-register!
@@ -62,21 +62,16 @@
                    (ids (mg-tok-encode-list tok (%replace-space-spm seg))))
               (lp end (append (reverse ids) acc)))))))))
 
-;; Lock-free COW bounded monoidal per-turn token cache (ZERO mutexes, O(1) read,
-;; eliminates O(T^2) BPE re-encoding across long conversations while preserving
-;; 100% bit-identical token sequences).
 (def (%make-turn-token-cache (cap : :fixnum := 256))
   (let ((ht-ab (make-atomic-box (make-hash-table))))
     (lambda (key thunk)
-      (let* ((cur (atomic-box-ref ht-ab (memory-order acquire)))
-             (hit (hash-get cur key)))
-        (or hit
-            (let* ((val (thunk))
-                   (nxt (if (fx>= (hash-length cur) cap)
-                          (make-hash-table)
-                          (let ((c (make-hash-table)))
-                            (hash-for-each (lambda (k v) (hash-put! c k v)) cur)
-                            c))))
+      (let ((cur (atomic-box-ref ht-ab (memory-order acquire))))
+        (or (hash-get cur key)
+            (let ((val (thunk))
+                  (nxt (if (fx>= (hash-length cur) cap)
+                         (make-hash-table)
+                         (let ((c (make-hash-table)))
+                           (hash-for-each (lambda (k v) (hash-put! c k v)) cur) c))))
               (hash-put! nxt key val)
               (atomic-box-set! ht-ab nxt (memory-order release))
               val))))))
@@ -753,40 +748,26 @@
           (if par-moe?
             (begin
               (mg-emit! g +mg-op-rmsnorm+ (list b-x b-h) (list (mg-bind-w! g (t "ffn_norm.weight"))) (list H) (list eps))
-              (mg-emit! g +mg-op-glu-linear+ (list b-h b-ff-act)
-                        (list (mg-bind-w! g (t "ffn_gate.weight")) (mg-bind-w! g (t "ffn_up.weight")))
-                        (list dense-ffn H 0))
+              (mg-emit! g +mg-op-glu-linear+ (list b-h b-ff-act) (list (mg-bind-w! g (t "ffn_gate.weight")) (mg-bind-w! g (t "ffn_up.weight"))) (list dense-ffn H 0))
               (mg-emit! g +mg-op-linear+ (list b-ff-act b-yd) (list (mg-bind-w! g (t "ffn_down.weight"))) (list H dense-ffn 0))
               (mg-emit! g +mg-op-rmsnorm+ (list b-yd b-yd-norm) (list (mg-bind-w! g (t "post_ffw_norm_1.weight"))) (list H) (list eps))
               (mg-emit! g +mg-op-router-topk+ (list b-x b-top-ids b-top-w +mg-none-buf+)
-                        (list (mg-bind-w! g (t "ffn_gate_inp.weight"))
-                              (mg-bind-w! g (t "ffn_gate_inp.scale"))
-                              (mg-bind-w! g (t "ffn_down_exps.scale"))
-                              +mg-none-w+)
+                        (list (mg-bind-w! g (t "ffn_gate_inp.weight")) (mg-bind-w! g (t "ffn_gate_inp.scale")) (mg-bind-w! g (t "ffn_down_exps.scale")) +mg-none-w+)
                         (list H n-experts top-k 3) (list eps))
               (mg-emit! g +mg-op-rmsnorm+ (list b-x b-hm) (list (mg-bind-w! g (t "pre_ffw_norm_2.weight"))) (list H) (list eps))
-              (mg-emit! g +mg-op-moe-gu+ (list b-hm b-top-ids b-moe-act)
-                        (list (mg-bind-w! g (t "ffn_gate_up_exps.weight")) +mg-none-w+)
-                        (list H moe-ffn top-k 0))
-              (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-ym)
-                        (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
+              (mg-emit! g +mg-op-moe-gu+ (list b-hm b-top-ids b-moe-act) (list (mg-bind-w! g (t "ffn_gate_up_exps.weight")) +mg-none-w+) (list H moe-ffn top-k 0))
+              (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-ym) (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
               (mg-emit! g +mg-op-rmsnorm+ (list b-ym b-ym-norm) (list (mg-bind-w! g (t "post_ffw_norm_2.weight"))) (list H) (list eps))
               (mg-emit! g +mg-op-merge-norm-scale+ (list b-yd-norm b-ym-norm b-x)
-                        (list (mg-bind-w! g (t "post_ffw_norm.weight"))
-                              (mg-bind-w-opt! g (t "layer_output_scale.weight")))
-                        (list H) (list eps)))
+                        (list (mg-bind-w! g (t "post_ffw_norm.weight")) (mg-bind-w-opt! g (t "layer_output_scale.weight"))) (list H) (list eps)))
             (begin
               (mg-emit! g +mg-op-rmsnorm+ (list b-x b-h) (list (mg-bind-w! g (t "ffn_norm.weight"))) (list H) (list eps))
-              (mg-emit! g +mg-op-glu-linear+ (list b-h b-ff-act)
-                        (list (mg-bind-w! g (t "ffn_gate.weight")) (mg-bind-w! g (t "ffn_up.weight")))
-                        (list dense-ffn H 1))
+              (mg-emit! g +mg-op-glu-linear+ (list b-h b-ff-act) (list (mg-bind-w! g (t "ffn_gate.weight")) (mg-bind-w! g (t "ffn_up.weight"))) (list dense-ffn H 1))
               (mg-emit! g +mg-op-linear+ (list b-ff-act b-o) (list (mg-bind-w! g (t "ffn_down.weight"))) (list H dense-ffn 0))
               (mg-emit! g +mg-op-residual-add+ (list b-x b-o) '() (list H) (list 1.0))))
           (lp (+ l 1)))))
-
     (mg-emit! g +mg-op-rmsnorm+ (list b-x b-h) (list w-out-norm) (list H) (list eps))
-    (mg-emit! g +mg-op-lm-head-argmax+ (list b-h b-logits b-blk-val b-blk-idx b-out-tok b-out-val)
-              (list w-output) (list vocab-size H) (list softcap))
+    (mg-emit! g +mg-op-lm-head-argmax+ (list b-h b-logits b-blk-val b-blk-idx b-out-tok b-out-val) (list w-output) (list vocab-size H) (list softcap))
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
     (values (%make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) bos-id)
             (cons eos-id (.@ proto eos-ids))
@@ -806,8 +787,4 @@
   proto)
 
 (def (register-model-json-file! json-path (base-proto ModelGraphBase.) (dir "."))
-  ;; Runtime extensibility: load any user-authored L1 JSON profile and compose
-  ;; over `base-proto` via POO inheritance!
-  (let* ((layer (json-proto-at ModelGraphContract json-path dir))
-         (proto (.+ base-proto layer)))
-    (register-model-proto! proto)))
+  (register-model-proto! (.+ base-proto (json-proto-at ModelGraphContract json-path dir))))

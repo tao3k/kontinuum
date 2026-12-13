@@ -13,7 +13,7 @@
 ;;;        - Verifies literal 0-ULP FNV-64 logits parity across unsliced vs
 ;;;          SRFI-226 Delimited-Continuation sliced execution + interleaved hot GPU
 ;;;          waves + 92% hard-watermark preemption (`live_blocks == 0`).
-;;;   2. Live 27B silicon roofline probes on Apple Metal (`PTQ1_0` GB/s at
+;;;   2. Live 27B silicon Pareto overlap probes on Apple Metal (`PTQ1_0` GB/s at
 ;;;      `H=5120, FFN=17408` + Hybrid-SSM Lineage-GQA speedup & KV slab savings).
 
 (import
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/wire/layer-slice-continuation)
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
 
 (export main)
 
@@ -234,7 +234,7 @@
           (when (file-exists? gguf-path) (delete-file gguf-path))
           (actor-exec-shutdown!))))))
 
-(def (%bench-27b-metal-roofline!)
+(def (%bench-27b-metal-pareto!)
   (displayln "=== [2/3] LIVE APPLE METAL 27B RAW PTQ1_0 & HYBRID-SSM LINEAGE-GQA PROBES ===")
   ;; 1. Live Raw PTQ1_0 (KONT_DTYPE_PTQ1_0 = 11) 1.75bpw GEMM bandwidth at 27B hidden_dim=5120
   (for-each
@@ -264,9 +264,9 @@
     (displayln "  Hot resident 52/64 layers: " (%fmt2 hot-52-gib) " GiB  |  Rolling cold 12/64 layers (F_RDADVISE/MADV_DONTNEED): " (%fmt2 cold-12-gib) " GiB")
     (displayln "  Steady unified footprint (52L hot + decoupled SSM/KV + Metal scratch): ~" (%fmt2 steady-total-gib) " GiB (strictly <= 4.50 GiB target)")
     (displayln "  Live 64L mmap measured reclaim=" (%fmt2 reclaim-pct) "%  SRFI-226 slice delta=" (%fmt2 slice-ov-ms) " ms/step")
-    (displayln "BENCH_27B_4G_SLICE_AND_PREFIX_ROOFLINE_OK")))
+    (displayln "BENCH_SLICE_AND_PREFIX_PARETO_OK")))
 
 (def (main . _args)
   (let ((res (%bench-64l-rolling-mmap-slice!)))
-    (%bench-27b-metal-roofline!)
+    (%bench-27b-metal-pareto!)
     (%print-27b-4g-envelope-summary! (car res) (cadr res))))

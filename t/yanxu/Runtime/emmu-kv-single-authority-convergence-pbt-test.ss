@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra

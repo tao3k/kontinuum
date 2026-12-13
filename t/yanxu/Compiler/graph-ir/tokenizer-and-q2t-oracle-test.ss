@@ -15,7 +15,7 @@
 ;;;      Prefix-Block Merkle Hash Parity (50 cases).
 
 (import
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object

@@ -12,7 +12,7 @@
 ;;;   2. `AsymmetricSiliconPillar.` (`lowmem-asymmetric-silicon.ss`, Ceiling XVII + M4)
 ;;;   3. `PingPongStreamPillar.`    (`lowmem-pingpong-stream.ss`,    Ceiling XVIII + M5)
 ;;;   4. `lowmem-energy-store`      (`lowmem-energy-store.ss`,       128B Audit + Seqlock)
-;;; Plus 3 Live Post-Bandwidth Bridges (MCDE #41, ESJS #40, SRT #39),
+;;; Plus 3 Live Epistemic Bridges (MCDE, ESJS, SRT),
 ;;; `Std.Codec` staged RFC-8259 JSON, `Std.Protocols` CLOS-MOP 3-arg fast cache,
 ;;; native `:std/interface` `EpistemicStage`, and `Std.Telemetry` collector.
 
@@ -49,7 +49,7 @@
   (import: "./lowmem-asymmetric-silicon.ss")
   (import: "./lowmem-pingpong-stream.ss")
   (import: "./lowmem-energy-store.ss")
-  ;; 3 Live Post-Bandwidth Cross-Engine Bridges (MCDE #41, ESJS #40, SRT #39)
+  ;; 3 Live Epistemic Cross-Engine Bridges (MCDE, ESJS, SRT)
   lowmem-stream-with-mcde-exit! lowmem-route-and-fuse-tile! lowmem-fold-and-pack-residual!
   ;; Std.Codec Staged RFC-8259 JSON Wire Codec
   LowmemStepPacketContract make-lowmem-step-packet
@@ -64,7 +64,7 @@
   LowmemEnergyStoreType LowmemEnergyAlistType
   LowmemEnergyEngineContract derive-lowmem-energy-engine SingleNodeLowmemEnergyEngine.)
 
-;; 1. Live Post-Bandwidth Cross-Engine Bridges (MCDE #41, ESJS #40, SRT #39)
+;; 1. Live Epistemic Cross-Engine Bridges (MCDE, ESJS, SRT)
 (def (lowmem-stream-with-mcde-exit! (st : lowmem-energy-store) (mcde : mcde-store)
                                     (layer : :fixnum) (z1 : :fixnum) (z2 : :fixnum)
                                     (check-us : :fixnum) (slice-us : :fixnum)

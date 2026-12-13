@@ -17,7 +17,7 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
        
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/test
         :std/os/pid

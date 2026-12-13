@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Gambit Zero-FFI Quantized SIMD, GDN Chunked-WY, LM-Head & Super32 KV Kernels
-;;; (`runtime/emmu-kv/simd-kernels.ss`, ADR-0191).
+;;; (`runtime/substrate-bridge/simd-kernels.ss`, ADR-0191).
 ;;;
 ;;; Completely replaces ALL 16 excised `csrc/include/kont_simd_*.h` headers and ALL
 ;;; `substrate_{i8mm,q4k_glu,q6k,lmhead,gdn_wy,emmu_exec,superwave}_ops.c` C files!

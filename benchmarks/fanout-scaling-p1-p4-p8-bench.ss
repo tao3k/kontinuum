@@ -17,7 +17,7 @@
 ;;; Every workload verifies exact bit-for-bit checksum parity between
 ;;; single-worker (`W=1`) and multi-worker (`W=P`) execution!
 
-(import :tao3k/kontinuum/server/compute-plane/batch-prep
+(import :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles)
 

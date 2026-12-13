@@ -19,7 +19,7 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/init)

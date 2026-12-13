@@ -268,11 +268,11 @@
                            proto:/kontinuum-moe-lookahead timeout: 5.0) => 'ok)
         (check (stop-moe-lookahead-actor! act) => 'stopped))
       ;; Pluggable endogenous DraftProvider registration round-trip & live MoE telemetry flag
-      (let ((p (make-draft-provider 'eagle-endog 'external (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
-        (register-external-draft-provider! p)
-        (check (hash-ref (draft-provider-telemetry) "external_registered") => "eagle-endog")
-        (unregister-external-draft-provider!)
-        (check (hash-ref (draft-provider-telemetry) "external_registered") => #f))
+      (let ((p (make-draft-provider 'eagle-endog 'endogenous (lambda (_st _rq _cp _mw _mb _f) (values 0 0)))))
+        (register-endogenous-draft-provider! p)
+        (check (hash-ref (draft-provider-telemetry) "endogenous_registered") => "eagle-endog")
+        (unregister-endogenous-draft-provider!)
+        (check (hash-ref (draft-provider-telemetry) "endogenous_registered") => #f))
       (check (hash-ref (moe-strata-telemetry #f) "hot_path_wired") => #t))
 
     (test-case "Stage XXI-4: zero-capture abort-effect isolation, adaptive draft, and native MTPHead"

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Plane-2 Pure OOPP-3 Loss-Gated Tri-Path MoE Prefill Router & Protected Spine N
-;;; (`runtime/residency/moe-exfold-tripath.ss`, ADR-0097 REQ-OOPP-1 / REQ-OOPP-3).
+;;; (`runtime/substrate-bridge/moe-exfold-tripath.ss`, ADR-0097 REQ-OOPP-1 / REQ-OOPP-3).
 ;;;
 ;;; Strict Plane Separation & Zero-C Guarantee:
 ;;;   - ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).

@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects

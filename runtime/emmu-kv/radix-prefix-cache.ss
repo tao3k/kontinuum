@@ -14,7 +14,7 @@
 ;;;     cache telemetry (`radix-cache-stats`, `radix-cache-telemetry-collector`).
 
 (import :tao3k/kontinuum/std/cache/objects
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset)
 
 (export

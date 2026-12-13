@@ -7,7 +7,7 @@
  *          Sparse Attention (`VSA-64` Coarse Mean-Pool, `Sparge-32`, `FG-Attn-8`) on
  *          Needle-in-Haystack Orthogonal Symbolic Premises (`L = 16,384`, `d = 128`,
  *          `softcap = 30.0`, 64 randomized episodes).
- *   Part 2 (Direction 1): Huawei Ascend DaVinci Asymmetric Roofline (`Vector/UB` vs
+ *   Part 2 (Direction 1): Huawei Ascend DaVinci Asymmetric Pareto Overlap (`Vector/UB` vs
  *          2-Bank Ping-Pong `UB -> Dense-Packed Cube` vs `Scattered Fragmented VSA Cube`)
  *          across `B_Q in {1, 2, 4, 8, 16, 32, 64, 128}` (`256 KiB` UB, `<= 35 W` TDP),
  *          deriving exact `J/VCA` energy & latency crossover `B_knee*`.
@@ -392,7 +392,7 @@ static void run_part2_ascend_davinci_jvca_crossover(void) {
     const double n_heads = 32.0;
     const double kv_bytes = 2.0 * L_surv * D * 2.0 * 4.0; /* 4 KV heads * K,V * FP16 = 2.0 MiB */
 
-    printf("=== PART 2: ASCEND DAVINCI ASYMMETRIC ROOFLINE & UB-PACKED CUBE J/VCA CROSSOVER ===\n");
+    printf("=== PART 2: ASCEND DAVINCI ASYMMETRIC PARETO OVERLAP & UB-PACKED CUBE J/VCA CROSSOVER ===\n");
     printf("  B_Q | Vec/UB (us, uJ)       | Scattered-Cube (us, uJ, Util) | UB-Packed-Cube (us, uJ, Util) | Optimal Island\n");
     for (int i = 0; i < 8; ++i) {
         int bq = batches[i];

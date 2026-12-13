@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu Feature refinement object for `(continuation +certified-orchestrator)`.
+;;; Yuanxu Feature refinement object for `(emmu-kv +certified-orchestrator)`.
 
 (import (only-in :clan/poo/object .o object?)
         "./orchestrator.ss")
@@ -13,7 +13,7 @@
 (def ContinuationCertifiedOrchestratorExports
   (.o (feature := 'continuation-certified-orchestrator)
       (implementation := 'continuation-certified-evacuation-and-routing-orchestrator)
-      (library := 'tao3k/kontinuum/runtime/continuation/features/certified-orchestrator/interface)
+      (library := 'tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/interface)
       (certified-orchestrator-iface := (make-certified-orchestrator-iface))
       (emmu-certified-tail-manifest := emmu-certified-tail-manifest)
       (emmu-certified-failover-guard-manifest := emmu-certified-failover-guard-manifest)

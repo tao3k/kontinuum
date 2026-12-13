@@ -25,7 +25,7 @@
         :tao3k/kontinuum/csrc/ffi-gpu-device
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  register-gpu-prog-staging-hooks!)
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"

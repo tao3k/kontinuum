@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme MAP_SHARED Slab Ring State Machine & Atomic Batch Engine
-;;; (`runtime/emmu-kv/shm-slab-engine.ss`, ADR-0188).
+;;; (`runtime/substrate-bridge/shm-slab-engine.ss`, ADR-0188).
 ;;;
 ;;; Zero direct FFI imports: operates over an injected 5-primitive OS `mmap`
 ;;; descriptor (`shm-mmap-ops`) for cross-process `MAP_SHARED` physical page

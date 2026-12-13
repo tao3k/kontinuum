@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/wire/layer-slice-continuation)
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation)
 
 (export proto:/kontinuum-spec-actor
         (struct-out spec-actor-ctx)

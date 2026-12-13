@@ -31,7 +31,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server)
 

@@ -219,9 +219,14 @@
       (error "unknown dtype symbol" sym))))
 
 (def (dtype-bytes-for-elems (sym : :symbol) (n-elems : :fixnum)) => :fixnum
-  (let ((proto (hash-get +dtype-proto-table+ sym)))
-    (unless proto (error "unknown dtype symbol" sym))
-    (dtype-proto-bytes-for-elems proto n-elems)))
+  (let ((sp (hash-get +dtype-spec-table+ sym)))
+    (unless sp (error "unknown dtype symbol" sym))
+    (if (fx<= n-elems 0)
+      0
+      (let* ((be (dtype-spec-block-elems sp))
+             (bb (dtype-spec-block-bytes sp))
+             (nb (fxquotient (fx+ n-elems (fx- be 1)) be)))
+        (fx* nb bb)))))
 
 (def (dtype-all-specs) => :list
   (hash-values +dtype-spec-table+))

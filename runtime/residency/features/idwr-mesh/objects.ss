@@ -7,7 +7,9 @@
 (import :std/interface
         (only-in :clan/poo/object .o object?)
         "./types.ss"
-        "./inline-router.ss")
+        "./inline-router.ss"
+        (only-in "./epoch-burst-decoder.ss" idwr-epoch-burst-decode-admitted? epoch-burst-decode-run!)
+        (only-in "./full-rt-rpc.ss" make-full-rt-worker-state full-rt-worker-handle-stream!))
 
 (export make-idwr-mesh-iface
         ResidencyIdwrMeshExports
@@ -31,7 +33,11 @@
       (idwr-policy-admitted? := idwr-policy-admitted?)
       (idwr-witness-pack := idwr-witness-pack)
       (idwr-witness-unpack := idwr-witness-unpack)
-      (idwr-route-wave! := idwr-route-wave!)))
+      (idwr-route-wave! := idwr-route-wave!)
+      (idwr-epoch-burst-decode-admitted? := idwr-epoch-burst-decode-admitted?)
+      (epoch-burst-decode-run! := epoch-burst-decode-run!)
+      (make-full-rt-worker-state := make-full-rt-worker-state)
+      (full-rt-worker-handle-stream! := full-rt-worker-handle-stream!)))
 
 (def (EnableResidencyIdwrMesh (inherited :~ object?))
   (.o (:: self inherited)

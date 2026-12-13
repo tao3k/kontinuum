@@ -6,7 +6,7 @@
 ;;; (`runtime/emmu-kv/short-circuit-mmu.ss`, ADR-0191 / Ceiling XXXIX).
 ;;;
 ;;; Uses Gerbil POO prototype inheritance (`:clan/poo/object`) and ADR-0203
-;;; tracked CLOS-MOP (`defmethod/tracked`) to compose the post-bandwidth
+;;; tracked CLOS-MOP (`defmethod/tracked`) to compose the entropy-law
 ;;; Short-Circuit EMMU cleanly with zero FFI and zero-alloc hot L0 path:
 ;;;   - Translation Levels: `L0MorphismTlbLevel.`, `L1SlcMicroCoreLevel.`, `L2EpistemicFaultLevel.`
 ;;;     inheriting from `EpistemicLevelBase.`.

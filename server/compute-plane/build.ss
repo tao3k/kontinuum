@@ -6,4 +6,4 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("batch-prep")))
+      '()))

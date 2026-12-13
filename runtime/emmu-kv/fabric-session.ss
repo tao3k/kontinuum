@@ -19,14 +19,14 @@
         :tao3k/kontinuum/std/protocols/objects
         "./delc-graph-session.ss"
         "./still-arena-ops.ss"
-        "./profile-bundle.ss"
+        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
         "./container-lineage-ops.ss"
         "./spec-memo-index.ss"
         "./epoch-continuation-ring.ss"
         "./offheap-tcp-lane.ss"
         "./delc-zero-trust-ensemble.ss"
         "./epistemic-arena.ss"
-        "./emmu-slab-storage.ss"
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage
         "./tier-disk-store.ss"
         "./branch-steal-table.ss")
 

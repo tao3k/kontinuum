@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Types and `:std/interface` contract for `(continuation +certified-orchestrator)`.
+;;; Types and `:std/interface` contract for `(emmu-kv +certified-orchestrator)`.
 
 (import :std/interface
         (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
@@ -32,7 +32,7 @@
 
 (def ContinuationCertifiedOrchestratorFeatureContract
   (make-feature-scope-contract
-    'continuation/certified-orchestrator-feature
+    'emmu-kv/certified-orchestrator-feature
     'certified-orchestrator
     'continuation-certified-orchestrator
     'continuation-certified-evacuation-and-routing-orchestrator

@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/speculative-plane/draft-provider)
 
 (export post-bandwidth-live-serving-closure-test)

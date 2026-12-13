@@ -9,7 +9,7 @@
  * Mirrors the exact mathematical recurrence of:
  *   - `runtime/inference-engine/forward-kernels.ss` (`%exec-ssm-layer!`:
  *      Causal Depthwise Short-Conv1D [ck=4] + SiLU -> Gated DeltaNet Recurrence)
- *   - `runtime/emmu-kv/simd-kernels.ss` (`simd-gdn-wy-fused-heads-range!`)
+ *   - `runtime/substrate-bridge/simd-kernels.ss` (`simd-gdn-wy-fused-heads-range!`)
  *   - `runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront.ss` (`wy_max_rank=16`)
  */
 #include <math.h>
@@ -88,7 +88,7 @@ static double now_us(void) {
 
 /* ============================================================================
  * Exact Mirror of `simd-gdn-wy-eval-heads-range!` + `simd-gdn-wy-commit-heads-range!`
- * (`runtime/emmu-kv/simd-kernels.ss` lines 308-384).
+ * (`runtime/substrate-bridge/simd-kernels.ss` lines 308-384).
  * Contract invariant: `out_y != out_u` (disjoint buffers)!
  * ============================================================================ */
 static void simd_gdn_wy_fused_chunk(

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
 ;;; Feature:   ExecutionResidencyPlatforms (`REQ-DELC-57`, `RT-188`, `RT-190`, `RT-194`)
 ;;;
 ;;; Multi-platform `:clan/poo` execution hardware capability prototypes and

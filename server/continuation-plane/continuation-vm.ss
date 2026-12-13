@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/server/epistemic-plane/program-verifiers
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec

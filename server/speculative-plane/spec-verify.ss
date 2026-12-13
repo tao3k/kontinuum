@@ -11,13 +11,13 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)

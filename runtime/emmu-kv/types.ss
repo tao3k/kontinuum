@@ -189,6 +189,7 @@
         prompt-prefix-cache:         [Object optional: #t]
         kv-slice-worker:             [Object optional: #t]
         kv-tiering:                  [Object optional: #t]
-        kv-disk-store:               [Object optional: #t])
+        kv-disk-store:               [Object optional: #t]
+        certified-orchestrator:      [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

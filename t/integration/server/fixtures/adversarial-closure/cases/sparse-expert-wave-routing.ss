@@ -17,9 +17,8 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
-        :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/types
-        :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
+                :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
         :tao3k/kontinuum/runtime/inference-engine/execution-engine)
 
 (export run-sparse-expert-wave-routing-adversarial-tests!)

@@ -7,7 +7,10 @@
 (import :std/interface
         (only-in :clan/poo/object .o object?)
         "./types.ss"
-        "./cone.ss")
+        "./cone.ss"
+        (only-in "./workflow-planner.ss"
+                 ascent-verify-workflow-schedule
+                 ascent-workflow-ready-frontier))
 
 (export make-ascent-policy-cone-iface
         ResidencyAscentPolicyConeExports
@@ -34,7 +37,9 @@
       (library := 'tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/interface)
       (ascent-policy-cone-iface := (make-ascent-policy-cone-iface))
       (ascent-compute-policy-dirty-cone := ascent-compute-policy-dirty-cone)
-      (ascent-verify-dirty-cone-parity := ascent-verify-dirty-cone-parity)))
+      (ascent-verify-dirty-cone-parity := ascent-verify-dirty-cone-parity)
+      (ascent-verify-workflow-schedule := ascent-verify-workflow-schedule)
+      (ascent-workflow-ready-frontier := ascent-workflow-ready-frontier)))
 
 (def (EnableResidencyAscentPolicyCone (inherited :~ object?))
   (.o (:: self inherited)

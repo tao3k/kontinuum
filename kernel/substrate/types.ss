@@ -6,7 +6,7 @@
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly String)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring epoch-ring?)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena emmu-slab-arena? emmu-seq?))
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena emmu-slab-arena? emmu-seq?))
 (export BackendSymbol
         ForeignHandleValue
         EpochRingValue

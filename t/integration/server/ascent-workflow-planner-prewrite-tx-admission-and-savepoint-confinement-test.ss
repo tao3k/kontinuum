@@ -21,7 +21,7 @@
 (import :std/test
         (only-in :clan/poo/object .o .call)
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
@@ -328,7 +328,7 @@
 
     (test-case "REQ-JPROTO-90: Upstream zero-alloc closure & repo-wide hygiene gate"
       (let* ((plas-txt (%read-text "server/idwr-mesh/plas-policy-evolution.ss"))
-             (wf-txt   (%read-text "server/delimited-control/ascent-workflow-planner.ss"))
+             (wf-txt   (%read-text "runtime/residency/features/ascent-policy-cone/workflow-planner.ss"))
              (b-loc    (%count-lines "build.ss"))
              (max-res  (apply max (map %count-lines (%list-ss-recursive "runtime/residency"))))
              (max-srv  (apply max (map %count-lines (%list-ss-recursive "server")))))

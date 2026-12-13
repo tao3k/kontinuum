@@ -774,8 +774,7 @@
    ((not (vector-ref sess 8)) -1)
    ((vector-ref sess 9)
     (u32vector-set! out-u32-4 0 0) (u32vector-set! out-u32-4 1 1)
-    (u32vector-set! out-u32-4 2 0) (u32vector-set! out-u32-4 3 0)
-    0)
+    (u32vector-set! out-u32-4 2 0) (u32vector-set! out-u32-4 3 0) 0)
    (else
     (let* ((g (vector-ref sess 2)) (tok (vector-ref sess 3)) (eos-ids (vector-ref sess 5))
            (clean (vector-ref sess 6)) (in-tok (vector-ref sess 7))
@@ -783,11 +782,8 @@
            (sc  (and (> (vector-length sess) 16) (vector-ref sess 16)))
            (st4 (if sc (vector-ref sc 0) (make-u32vector 4 0)))
            (rc  (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4 #f
-                                    (and sc (vector-ref sc 1))
-                                    (and sc (vector-ref sc 2))
-                                    (and sc (vector-ref sc 3)))))
-      (if (not (= rc 0))
-        -2
+                                    (and sc (vector-ref sc 1)) (and sc (vector-ref sc 2)) (and sc (vector-ref sc 3)))))
+      (if (not (= rc 0)) -2
         (let* ((next-tok (u32vector-ref st4 0)) (nan-inf (u32vector-ref st4 1))
                (step-us (u32vector-ref st4 2)) (is-eos? (not (not (memv next-tok eos-ids)))))
           (vector-set! sess 7 next-tok) (when is-eos? (vector-set! sess 9 #t))

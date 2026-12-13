@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme COW KV/MLA/SSM Slab Arena & O(1) Persistent Prefix-Tree Sequences
-;;; (`runtime/emmu-kv/emmu-slab-arena.ss`, ADR-0191 / Wave-23 Ceiling XLI).
+;;; (`runtime/substrate-bridge/emmu-slab-arena.ss`, ADR-0191 / Wave-23 Ceiling XLI).
 ;;;
 ;;; Zero direct FFI imports! Zero `Any`! Strictly < 800 lines.
 ;;; Re-exports all storage symbols from `emmu-slab-storage.ss` for 100% caller
@@ -14,9 +14,9 @@
 ;;; liveness-validated `emmu-seq-assemble-from-blocks`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-storage)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage)
 
-(export (import: :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-storage)
+(export (import: :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage)
         emmu-arena-bench-cow-ops
         emmu-seq-create
         emmu-seq-fork

@@ -40,7 +40,7 @@
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/compute-plane/batch-prep
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
         :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 

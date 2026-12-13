@@ -37,7 +37,7 @@
         :std/sync/mutex-guard
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
-        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath)
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath)
 
 (export +expert-tier-cold+
         +expert-tier-q2-warm+

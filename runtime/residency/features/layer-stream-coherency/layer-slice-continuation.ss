@@ -24,7 +24,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers

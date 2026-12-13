@@ -4,7 +4,7 @@
 ;;;
 ;;; Property-Based Test Suite verifying Single-Authority Yuanxu Features:
 ;;;   1. `(concurrency +worker-io-lane)` (`WorkerIoLaneIface`)
-;;;   2. `(continuation +certified-orchestrator)` (`CertifiedOrchestratorIface`)
+;;;   2. `(emmu-kv +certified-orchestrator)` (`CertifiedOrchestratorIface`)
 ;;;   3. `(residency +moe-strata-cache)` (`MoeStrataCacheIface`)
 ;;;   4. `(residency +spec-tree-actors)` (`SpecTreeActorsIface`)
 ;;;   5. `(residency +think-continuation-trap)` (`ThinkContinuationTrapIface`)
@@ -17,9 +17,9 @@
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/types
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/objects
-        :tao3k/kontinuum/runtime/continuation/features/certified-orchestrator/types
-        :tao3k/kontinuum/runtime/continuation/features/certified-orchestrator/orchestrator
-        :tao3k/kontinuum/runtime/continuation/features/certified-orchestrator/objects
+        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/types
+        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/orchestrator
+        :tao3k/kontinuum/runtime/emmu-kv/features/certified-orchestrator/objects
         :tao3k/kontinuum/runtime/continuation/features/think-trap/types
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
@@ -63,7 +63,7 @@
               (WorkerIoLaneIface-shutdown! iface)))
           (check (WorkerIoLaneIface-active-count iface) => 0))))
 
-    (test-case "2. (continuation +certified-orchestrator) CertifiedOrchestratorIface manifests & evacuation lifecycle"
+    (test-case "2. (emmu-kv +certified-orchestrator) CertifiedOrchestratorIface manifests & evacuation lifecycle"
       (let ((iface (.@ ContinuationCertifiedOrchestratorExports certified-orchestrator-iface)))
         (check (CertifiedOrchestratorIface? iface) => #t)
         (check (fx>= (CertifiedOrchestratorIface-schema-epoch iface) 1) => #t)

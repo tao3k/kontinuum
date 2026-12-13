@@ -31,8 +31,6 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/profiles/platforms/objects
-        (only-in :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-                 flush-graph-dispatch-spec-cache!)
         "./device-eval-bridge.ss")
 
 (export
@@ -288,7 +286,7 @@
           (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
           (when (quiescent-catalog-coordinator-publish-global? coord)
             (publish-authoritative-machine-profile! mach))
-          (flush-graph-dispatch-spec-cache!)
+          (invoke-dispatch-cache-flush-hooks!)
           (.o admitted?:      #t
               outcome:        outcome-sym
               selected-route: (string->symbol (hash-ref adm-res "selected_route" "quiescent-reuse-kv"))
@@ -525,7 +523,7 @@
               (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
               (when (quiescent-catalog-coordinator-publish-global? coord)
                 (publish-authoritative-machine-profile! prev-mach))
-              (flush-graph-dispatch-spec-cache!)
+              (invoke-dispatch-cache-flush-hooks!)
               (atomic-fxbox-fetch-add! (quiescent-catalog-coordinator-rollbacks-b coord) 1)
               (.o admitted?:      #t
                   outcome:        'rolled-back-monotonic

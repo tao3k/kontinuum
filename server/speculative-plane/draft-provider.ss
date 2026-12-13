@@ -33,11 +33,11 @@
 
 (export (struct-out draft-provider)
         default-spec-draft-coordinator
-        register-external-draft-provider!
-        register-external-draft-provider-with-gen!
-        unregister-external-draft-provider!
-        unregister-external-draft-provider-if-gen!
-        active-external-draft-provider
+        register-endogenous-draft-provider!
+        register-endogenous-draft-provider-with-gen!
+        unregister-endogenous-draft-provider!
+        unregister-endogenous-draft-provider-if-gen!
+        active-endogenous-draft-provider
         register-frontier-lookahead-hook!
         unregister-frontier-lookahead-hook!
         adaptive-topk-branch-k
@@ -73,22 +73,22 @@
 (def (%dp-rank-closed-set-in-place! (bbuf : :s32vector) (deg : :fixnum)) => :boolean
   (spec-draft-rank-closed-set-in-place! *default-spec-draft-coordinator* bbuf deg))
 
-(def (register-external-draft-provider-with-gen! (prov : draft-provider)) => :fixnum
-  (spec-draft-register-external-provider! *default-spec-draft-coordinator* prov))
+(def (register-endogenous-draft-provider-with-gen! (prov : draft-provider)) => :fixnum
+  (spec-draft-register-endogenous-provider! *default-spec-draft-coordinator* prov))
 
-(def (register-external-draft-provider! (prov : draft-provider)) => :void
-  (spec-draft-register-external-provider! *default-spec-draft-coordinator* prov)
+(def (register-endogenous-draft-provider! (prov : draft-provider)) => :void
+  (spec-draft-register-endogenous-provider! *default-spec-draft-coordinator* prov)
   (void))
 
-(def (unregister-external-draft-provider-if-gen! (expected-gen : :fixnum)) => :boolean
-  (spec-draft-unregister-external-provider! *default-spec-draft-coordinator* expected-gen))
+(def (unregister-endogenous-draft-provider-if-gen! (expected-gen : :fixnum)) => :boolean
+  (spec-draft-unregister-endogenous-provider! *default-spec-draft-coordinator* expected-gen))
 
-(def (unregister-external-draft-provider!) => :void
-  (spec-draft-unregister-external-provider! *default-spec-draft-coordinator* -1)
+(def (unregister-endogenous-draft-provider!) => :void
+  (spec-draft-unregister-endogenous-provider! *default-spec-draft-coordinator* -1)
   (void))
 
-(def (active-external-draft-provider)
-  (spec-draft-active-external-provider *default-spec-draft-coordinator*))
+(def (active-endogenous-draft-provider)
+  (spec-draft-active-endogenous-provider *default-spec-draft-coordinator*))
 
 (def (register-frontier-lookahead-hook! (fn : :procedure)) => :void
   (spec-draft-register-lookahead-hook! *default-spec-draft-coordinator* fn)
@@ -297,17 +297,17 @@
                 (%fire-frontier-lookahead! f dr-l 'lineage)
                 (values f nb-l dr-l 'lineage))
               ;; Tier 2: Pluggable endogenous frontier proposer (e.g. 1-Layer EAGLE-3) / native MTPHead
-              (let ((ext (active-external-draft-provider)))
+              (let ((endog (active-endogenous-draft-provider)))
                 (let-values (((nb-e dr-e)
-                              (if ext
-                                (using (ep ext :- draft-provider)
+                              (if endog
+                                (using (ep endog :- draft-provider)
                                   (ep.propose-fn st req cur-pos max-w max-b f))
                                 (values 0 0))))
                   (if (fx> dr-e 0)
                     (begin
-                      (spec-draft-record-metric! coord 'external-hits 1)
+                      (spec-draft-record-metric! coord 'endogenous-hits 1)
                       (spec-draft-record-metric! coord 'drafted-nodes dr-e)
-                      (let ((eid (using (ep ext :- draft-provider) ep.id)))
+                      (let ((eid (using (ep endog :- draft-provider) ep.id)))
                         (%fire-frontier-lookahead! f dr-e eid)
                         (values f nb-e dr-e eid)))
                     ;; Tier 2b: Native zero-extra-RAM `MTPHead` forward projector (`mtp.*`).

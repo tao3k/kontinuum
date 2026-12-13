@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/emmu-kv/wave-executor
-        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle

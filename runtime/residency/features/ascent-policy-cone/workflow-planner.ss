@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure-Scheme Embedded `:gerbil-ascent` Stratified Semi-Naive Datalog
 ;;; Workflow-DAG Schedule Verifier, Transitive Blocker Propagator & Ready-Frontier
-;;; Engine (`server/delimited-control/ascent-workflow-planner.ss`, ADR-0176,
+;;; Engine (`runtime/residency/features/ascent-policy-cone/workflow-planner.ss`, ADR-0176,
 ;;; REQ-JPROTO-86).
 ;;;
 ;;; ZERO C/FFI imports. Compiles and caches two stratified `:gerbil-ascent`
@@ -24,11 +24,12 @@
 ;;;      - Computes exact stratified `unmet_dep` and `ready_task` frontiers.
 
 (import :gerbil-ascent/program/api
-        :tao3k/kontinuum/runtime/continuation/control-sync-governor
-        :tao3k/kontinuum/server/wire/route-contract)
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor)
 
 (export ascent-verify-workflow-schedule
         ascent-workflow-ready-frontier)
+
+(def +rc-max-u32+ #xffffffff)
 
 (def (%make-workflow-schedule-program)
   (relational-program

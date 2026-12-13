@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Apple M2 Pro Metal 3 + ARM64 I8MM Adaptive Inline-vs-Async Crossover
-;;; & Closed-Loop Surgical CEGAR Roofline Benchmark (`benchmarks/emmu-adaptive-serving-bench.ss`, `ADR-0114`).
+;;; & Closed-Loop Surgical CEGAR Pareto Benchmark (`benchmarks/emmu-adaptive-serving-bench.ss`, `ADR-0114`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
         :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
@@ -88,7 +88,7 @@
     (dynamic-wind
       void
       (lambda ()
-        (displayln "=== ADR-0114 Live M2 Pro Adaptive Serving Governor & Closed-Loop CEGAR Roofline (16L x 128E, V=16,384 Q6_K, 4x4,096 tok) ===")
+        (displayln "=== ADR-0114 Live M2 Pro Adaptive Serving Governor & Closed-Loop CEGAR Pareto (16L x 128E, V=16,384 Q6_K, 4x4,096 tok) ===")
         (migrate-cold-tail-online! eng pol-fast)
         (let-values (((x t d s sp sr) (mk-bench-inputs n-reqs seq-len hdim 112)))
           ;; Warmup

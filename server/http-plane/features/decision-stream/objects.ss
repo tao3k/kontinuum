@@ -18,6 +18,7 @@
 ;;; `decoupled_decision_stream_spec.qnt` 1:1.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :clan/poo/object .o .@ object?)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
@@ -78,9 +79,9 @@
     ((string? hint)
      (let ((lc (string-downcase hint)))
        (cond
-         ((or (string-contains lc "gemma") (string-contains lc "paligemma")) 'gemma)
-         ((or (string-contains lc "llama") (string-contains lc "mistral"))   'llama)
-         ((or (string-contains lc "qwen")  (string-contains lc "openjev"))   'qwen)
+         ((or (str-find-sub lc "gemma") (str-find-sub lc "paligemma")) 'gemma)
+         ((or (str-find-sub lc "llama") (str-find-sub lc "mistral"))   'llama)
+         ((or (str-find-sub lc "qwen")  (str-find-sub lc "openjev"))   'qwen)
          (else 'generic))))
     (else 'generic)))
 

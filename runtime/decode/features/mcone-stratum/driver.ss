@@ -24,7 +24,7 @@
 ;;; names, ZERO HTTP imports, ZERO C/FFI imports, ZERO `Any`, ZERO raw locks.
 
 (import :std/interface
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-mcone-stratum-width)
         "types.ss"
         "scheduler.ss")

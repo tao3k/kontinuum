@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Model Metal 3 Coherent Chat RPC Companion (`server/idwr-mesh/full-rt-rpc.ss`).
+;;; Full-Model Metal 3 Coherent Chat RPC Companion (`runtime/residency/features/idwr-mesh/full-rt-rpc.ss`).
 ;;;   Runs declarative Gerbil Scheme Top-Level Model Modules (`models/mtl-graph/registry`)
 ;;;   over the model-agnostic Metal platform graph interface (`kont_mtl_graph_t`)
 ;;;   STRICTLY inside the Worker OS process so the Coordinator holds `0 MB` GPU
@@ -204,7 +204,7 @@
 
 ;; Opcode 27 (`+op-idwr-full-stream+`): Zero-Bubble Persistent Single-TCP Burst Stream!
 ;; Supports `"span-first"` (`execute-span-turn-actor!` `'fast-abort` continuation kernel),
-;; `"post-bandwidth"` / `"forced-first"`, and modular `runtime/decode/` strategies with
+;; `"epistemic"` / `"forced-first"`, and modular `runtime/decode/` strategies with
 ;; zero-reset LCP KV+GDN multi-turn prefix reuse and adaptive residency circuit breaker!
 (def (full-rt-worker-handle-stream! host st conn req seq close-moe-fn)
   (with-catch
@@ -282,7 +282,7 @@
                         (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
                         0 64 conn)
                       (force-output conn)
-                      ;; 2. Stream tokens via Span-First, Post-Bandwidth, or modular decode engine
+                      ;; 2. Stream tokens via Span-First, Epistemic, or modular decode engine
                       (let* ((emit-token!
                               (lambda (tok-id)
                                 (unless (unbox broken?)

@@ -5,7 +5,7 @@
 ;;; Namespace: Kontinuum.Server.SpeculativePlane.DecodeStep
 ;;; Feature: speculative-pipeline-vsync-lifecycle-closure
 ;;;
-;;; Post-Bandwidth VSync-bounded four-tier speculative decode step, online
+;;; Entropy-Law VSync-bounded four-tier speculative decode step, online
 ;;; break-even fast-bypass, Tier-0 forced-span short-circuit, bounds-checked
 ;;; winning-branch accounting, deterministic abort reclamation, and response
 ;;; metadata builder. Strictly ZERO `Any` / `:t`, ZERO FFI.

@@ -25,7 +25,7 @@
         :std/sync/threads
         :std/crypto/cipher
         :tao3k/kontinuum/std/ops/hash-ops
-        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
+        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire)
 
 (export (struct-out tcp-data-server)

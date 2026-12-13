@@ -24,7 +24,7 @@
                  lr-checkpoint-feed)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         "types.ss"
         "registry.ss")

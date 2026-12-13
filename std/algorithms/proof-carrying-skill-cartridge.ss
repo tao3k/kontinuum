@@ -575,7 +575,7 @@
   (and (fx>= namespace-id 0) (fx>= local-proofs 1)))
 
 (defmethod/tracked (cartridge-regime-gate (regime (prototype EpistemicServingRegime.)) namespace-id local-proofs)
-  ;; Post-bandwidth regime requires >= 1 verified local proof before L0 short-circuit.
+  ;; Epistemic entropy-law regime requires >= 1 verified local proof before L0 short-circuit.
   (and (fx>= namespace-id 0) (fx>= local-proofs 1)))
 
 (defmethod/tracked (cartridge-regime-gate (regime (prototype ColdNoveltyServingRegime.)) namespace-id local-proofs)

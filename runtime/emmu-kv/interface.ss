@@ -121,4 +121,5 @@
               prompt-prefix-cache
               kv-slice-worker
               kv-tiering
-              kv-disk-store))
+              kv-disk-store
+              certified-orchestrator))

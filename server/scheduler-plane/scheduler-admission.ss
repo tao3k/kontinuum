@@ -73,7 +73,7 @@
        (fx>= in-tok 0)
        (fx< in-tok vocab-size)))
 
-;; Pure Post-Bandwidth Pareto wave slice estimator clamped into `[800, 1500] us`.
+;; Pure Epistemic Pareto wave slice estimator clamped into `[800, 1500] us`.
 (def (scheduler-estimate-wave-slice-us (wlen : :fixnum)
                                        (need-dense? : :boolean)
                                        (overlapped-pf? : :boolean))

@@ -6,7 +6,7 @@
 ;;; (`runtime/emmu-kv/emmu-attention-kernels.ss`, ADR-0191).
 
 (import :std/sync/threads
-        :tao3k/kontinuum/runtime/emmu-kv/simd-kernels)
+        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels)
 
 (export
   emmu-super32-attn-range!

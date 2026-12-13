@@ -11,7 +11,7 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Plane-3 Native Certified Delimited-Continuation Distributed EMMU Effect
-;;; Orchestrator (`runtime/continuation/features/certified-orchestrator/orchestrator.ss`,
+;;; Orchestrator (`runtime/emmu-kv/features/certified-orchestrator/orchestrator.ss`,
 ;;; formal contract).
 ;;;
 ;;; Demonstrates the full architectural payoff of Kontinuum's Pure Gerbil-Scheme

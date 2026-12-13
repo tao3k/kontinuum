@@ -11,7 +11,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/server/compute-plane/batch-prep)
+        :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep)
 
 (export sparse-delta-neon-and-logprobs-gate-test)
 

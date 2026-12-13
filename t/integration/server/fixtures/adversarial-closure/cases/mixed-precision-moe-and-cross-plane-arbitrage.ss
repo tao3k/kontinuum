@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         :tao3k/kontinuum/runtime/residency/expert-mixin
-        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/pressure-adaptive-strata
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe

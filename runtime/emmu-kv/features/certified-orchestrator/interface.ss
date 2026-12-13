@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu Feature interface for `(continuation +certified-orchestrator)`.
+;;; Yuanxu Feature interface for `(emmu-kv +certified-orchestrator)`.
 
 (import (only-in :clan/poo/object .def)
         "./types.ss"

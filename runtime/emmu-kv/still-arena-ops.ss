@@ -30,7 +30,7 @@
                  u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
                  make-shm-mmap-ops)
         :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects)
 

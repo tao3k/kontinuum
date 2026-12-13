@@ -180,7 +180,7 @@
   uses-1d-radix-prefix?:   #f
   ast-bridge-cap-pct:      8)
 
-;; Pillar 4+5: Aggressive Phase-4 Symbolic Escape & Post-Bandwidth NSR Policy (`REQ-DELC-4`, `REQ-DELC-5`)
+;; Pillar 4+5: Aggressive Symbolic Escape & Epistemic NSR Policy
 (.def (DelcSymbolicEscapePolicy. @ [DelcGraphKvBase.])
   policy-name:             "delc-symbolic-escape-epistemic"
   uses-1d-radix-prefix?:   #f

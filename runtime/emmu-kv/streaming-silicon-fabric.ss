@@ -13,7 +13,7 @@
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
+        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine

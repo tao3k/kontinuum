@@ -8,14 +8,14 @@
 ;;; Delegates ALL core FP32 linear algebra, RMSNorm, RoPE, Softmax, SwiGLU,
 ;;; Argmax, quantization codecs, COW KV/SSM slab storage, and vocab bitset
 ;;; masking directly to `std/ops/tensor-ops`, `std/algorithms/quant-codecs`,
-;;; `runtime/emmu-kv/emmu-slab-arena`, and `runtime/emmu-kv/vocab-bitset`.
+;;; `runtime/substrate-bridge/emmu-slab-arena`, and `std/algorithms/vocab-bitset`.
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops
                  dot-f32 axpy-f32! argmax-f32 rmsnorm-f32!
                  silu-f64 swiglu-f32! softmax-f32! rope-neox-f32! matvec-f32!)
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  looped-cd-hidden-eval-f32!)
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/model-objects)

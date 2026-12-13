@@ -51,7 +51,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena)
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create

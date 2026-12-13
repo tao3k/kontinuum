@@ -22,7 +22,7 @@
 
 (import
  :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
+        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine

@@ -31,9 +31,9 @@
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-engine-batch-admit?)
-        (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
                  execute-sparse-expert-routed-waves!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
                  create-engine-state-index

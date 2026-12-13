@@ -6,7 +6,7 @@
 ;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Native `:std/actor` (`spawn-actor` + eager `actor-local-state`) supervisor
-;;; facade for the unified 5-tier post-bandwidth serving convergence mesh:
+;;; facade for the unified 5-tier entropy-law serving convergence mesh:
 ;;;   - Derives coordinator and background distiller shard counts from live host
 ;;;     hardware telemetry (`resolve-adaptive-serving-mesh-shards`, zero hardcoded
 ;;;     core counts).

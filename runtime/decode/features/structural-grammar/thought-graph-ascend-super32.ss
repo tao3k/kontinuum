@@ -275,7 +275,7 @@
 ;;   (1) Exact `Super32` outward-rounded interval union pruning (`0` false negatives),
 ;;   (2) `WY-Fold` L1-Spine residency promotion (`'l1-spine` iff `wy-folded?` and
 ;;       `n-surviving <= +ascend-l1-spine-max-blocks+`, else `'hbm`),
-;;   (3) Post-bandwidth margin-safe certificate (`margin-safe-attention-certify`), and
+;;   (3) Epistemic margin-safe certificate (`margin-safe-attention-certify`), and
 ;;   (4) Huawei Ascend DaVinci GQA-folded 2-bank Ping-Pong `UB-Cube` `J/VCA` dispatch!
 (def (schedule-mcone-wave-super32-ascend
        (slab                  : interval-pruner-slab)

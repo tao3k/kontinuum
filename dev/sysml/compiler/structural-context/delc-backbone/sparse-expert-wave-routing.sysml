@@ -12,7 +12,7 @@ package KontinuumDelcSparseExpertWaveRouting {
   requirement def <'REQ-DELC-64'> SparseExpertWaveRoutingRequirement {
     doc /*
      * SparseExpertWaveRouting: eliminates all hot-path mutexes from
-     * `runtime/residency/moe-exfold-tripath.ss` (`ProtectedSpineMaskProto.` and
+     * `runtime/substrate-bridge/moe-exfold-tripath.ss` (`ProtectedSpineMaskProto.` and
      * `ExFoldTableProto.`) using wait-free `:std/sync/atomic` COW snapshots;
      * integrates `route-moe-prefill-tripath`, Jacobi `G4` lookahead expert
      * confinement (`|V_exp U J_confined| == |V_exp|`), and `SparseExpertResidency`

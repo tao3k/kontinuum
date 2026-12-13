@@ -8,7 +8,8 @@
         (only-in :clan/poo/object .o object?)
         "./types.ss"
         "./core.ss"
-        "./lanes.ss")
+        "./lanes.ss"
+        (only-in "./batch-prep.ss" fanout-propose-drafts fanout-propose-drafts-c11))
 
 (export make-batch-prep-lanes-iface
         ResidencyBatchPrepLanesExports
@@ -35,7 +36,9 @@
       (fanout-sample-batch! := fanout-sample-batch!)
       (fanout-hash-tensor-spans! := fanout-hash-tensor-spans!)
       (fanout-compile-c4-dags! := fanout-compile-c4-dags!)
-      (fanout-plas-schedule-shards! := fanout-plas-schedule-shards!)))
+      (fanout-plas-schedule-shards! := fanout-plas-schedule-shards!)
+      (fanout-propose-drafts := fanout-propose-drafts)
+      (fanout-propose-drafts-c11 := fanout-propose-drafts-c11)))
 
 (def (EnableResidencyBatchPrepLanes (inherited :~ object?))
   (.o (:: self inherited)

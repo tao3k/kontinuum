@@ -18,7 +18,7 @@
         :std/crypto/libcrypto
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-be! u8-ref-u32-be u8-put-u64-be! u8-ref-u64-be)
-        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine)
+        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine)
 
 (export +tcp-frame-magic+
         +tcp-hdr-bytes+

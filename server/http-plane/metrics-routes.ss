@@ -60,7 +60,7 @@
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
@@ -79,7 +79,7 @@
                  QuiescentCatalogSwapTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/http-plane/tile-crucible-serving
                  server-quiescent-crucible-telemetry-hash)
-        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
+        (only-in :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep
                  fanout-tokenize-waves-count
                  fanout-c4-compile-waves-count))
 

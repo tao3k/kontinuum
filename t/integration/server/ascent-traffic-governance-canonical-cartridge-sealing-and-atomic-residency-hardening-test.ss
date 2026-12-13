@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/features/cartridge-plane/bank
-        :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
+        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
         :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope

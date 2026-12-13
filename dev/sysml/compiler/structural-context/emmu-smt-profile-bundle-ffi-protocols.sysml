@@ -19,7 +19,7 @@ package KontinuumZeroLegacyEmmuSmtProfileBundleFfiProtocols {
     }
 
     requirement def ProfileBundleAtomicZeroLegacyReq {
-        doc /* Atomic Double-Buffered Profile Bundle Validator, Ticket-Pinned Registry, and O(1) Rollback (9 FFI) migrated to native Scheme runtime/emmu-kv/profile-bundle.ss; csrc/core/profile_bundle.c and csrc/include/kont_profile_bundle.h physically deleted and permanently forbidden. */
+        doc /* Atomic Double-Buffered Profile Bundle Validator, Ticket-Pinned Registry, and O(1) Rollback (9 FFI) migrated to native Scheme runtime/substrate-bridge/profile-bundle.ss; csrc/core/profile_bundle.c and csrc/include/kont_profile_bundle.h physically deleted and permanently forbidden. */
     }
 
     requirement def MiscThreadBucketBitsetBenchZeroLegacyReq {

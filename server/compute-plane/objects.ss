@@ -6,4 +6,4 @@
 
 (def module-name 'compute-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("batch-prep"))
+(def library-roots '())

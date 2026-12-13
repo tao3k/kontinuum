@@ -136,7 +136,7 @@
                                    (let ((ln (read-line p)))
                                      (if (eof-object? ln)
                                        0
-                                       (let ((pos (string-contains ln "AST FNV-1a 64-bit digest: 0x")))
+                                       (let ((pos (str-find-sub ln "AST FNV-1a 64-bit digest: 0x")))
                                          (if pos
                                            (or (string->number (str-trim (substring ln (+ pos 28) (string-length ln))) 16) 0)
                                            (lp (fx+ i 1))))))))))))))

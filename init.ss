@@ -90,8 +90,7 @@
       +demand-ascent
       +effect-handlers
       +dual-slot-pipeline
-      +dag-effects
-      +certified-orchestrator)
+      +dag-effects)
     (concurrency
       +actor-coordination
       +adaptive-actor-plan
@@ -205,7 +204,8 @@
       +prompt-prefix-cache
       +kv-slice-worker
       +kv-tiering
-      +kv-disk-store)
+      +kv-disk-store
+      +certified-orchestrator)
     (recurrent-state)
     (inference-engine
       +execution-policy)

@@ -22,7 +22,7 @@
                  jacobi-lookahead-planner
                  jacobi-lookahead-planner?
                  jacobi-plan-disjoint-wave!)
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/types

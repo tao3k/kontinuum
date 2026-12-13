@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner)
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner)
 
 (export
   idwr-proof-merkle-dag-admitted?

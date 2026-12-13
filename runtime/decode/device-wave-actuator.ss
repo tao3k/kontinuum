@@ -13,7 +13,7 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe host-os-telemetry-u64!)
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
-        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-decode-wave-admit?
                  exec-residency-live-prewarm-admit?)
         "device-program.ss"

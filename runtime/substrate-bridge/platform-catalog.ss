@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ADR-0175: Native Scheme Platform Catalog, Format/Backend Naming, DAG Digest
-;;; & KV/MLA Slot Geometry (`runtime/emmu-kv/platform-catalog.ss`).
+;;; & KV/MLA Slot Geometry (`runtime/substrate-bridge/platform-catalog.ss`).
 ;;;
 ;;; Replaces 16 pure-static / pure-arithmetic C FFI bindings across
 ;;; `csrc/ffi-platform.ss` (8), `csrc/ffi-engine.ss` (7), and `csrc/ffi-emmu.ss` (1)

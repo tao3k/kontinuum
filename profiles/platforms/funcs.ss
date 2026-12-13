@@ -48,6 +48,8 @@
   authoritative-machine-profile
   publish-authoritative-machine-profile!
   clear-authoritative-machine-profile!
+  register-dispatch-cache-flush-hook!
+  invoke-dispatch-cache-flush-hooks!
   active-machine-profile
   set-active-machine-profile!
   with-machine-profile)
@@ -417,6 +419,24 @@
   (validate-machine-profile! mach)
   (atomic-box-set! +authoritative-active-machine-box+ mach (memory-order release))
   mach)
+
+(def +dispatch-cache-flush-hooks-box+ (make-atomic-box '()))
+
+(def (register-dispatch-cache-flush-hook! (fn : :procedure)) => :void
+  (let lp ()
+    (let* ((cur (atomic-box-ref +dispatch-cache-flush-hooks-box+ (memory-order acquire)))
+           (nxt (if (memq fn cur) cur (cons fn cur))))
+      (unless (or (eq? cur nxt)
+                  (eq? (atomic-box-compare-and-swap!
+                         +dispatch-cache-flush-hooks-box+ cur nxt (memory-order acquire-release))
+                       cur))
+        (lp))))
+  (void))
+
+(def (invoke-dispatch-cache-flush-hooks!) => :void
+  (for-each (lambda (fn) (fn))
+            (atomic-box-ref +dispatch-cache-flush-hooks-box+ (memory-order acquire)))
+  (void))
 
 (def (clear-authoritative-machine-profile!) => :void
   (atomic-box-set! +authoritative-active-machine-box+ #f (memory-order release))

@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/stratum-exit
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/server/wire/layer-slice-continuation
+        :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge)
 
 (export frontier-depth-exit-vsync-closure-spec-test

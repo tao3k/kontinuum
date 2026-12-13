@@ -6,10 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("epoch-burst-decoder"
-        "full-rt-span-bridge"
-        "full-rt-rpc"
-        "remote-moe-worker"
+      '("remote-moe-worker"
         "desktop-session"
         "depth-width-wavefront"
         "scheme-model-bundle"
