@@ -318,18 +318,23 @@ def main() -> int:
 
     sccs = tarjan_sccs(pkgs, edges)
 
-    # Lean 4 real sorry check
+    # Lean 4 real sorry & < 800 LOC modularity check
     lean_files = 0
     lean_theorems = 0
     lean_sorry = 0
+    lean_over_800 = []
     if os.path.isdir("dev/proofs/lean"):
         for root, _, files in os.walk("dev/proofs/lean"):
             for f in sorted(files):
                 if not f.endswith(".lean"):
                     continue
                 lean_files += 1
-                with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                lp = os.path.join(root, f)
+                with open(lp, encoding="utf-8", errors="replace") as fh:
                     txt = fh.read()
+                line_cnt = len(txt.splitlines())
+                if line_cnt > 800:
+                    lean_over_800.append((lp, line_cnt))
                 lean_theorems += len(
                     re.findall(r"^\s*(theorem|lemma)\s+", txt, flags=re.M)
                 )
@@ -340,7 +345,7 @@ def main() -> int:
 
     print(f"PROD_SS_FILES={prod_files}")
     print(f"[1]  THREAD_SLEEP_HITS={len(sleep_hits)}")
-    print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry}")
+    print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry} LEAN_OVER_800_LOC={len(lean_over_800)}")
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
@@ -371,6 +376,8 @@ def main() -> int:
         hard_failures.append(f"THREAD_SLEEP_HITS={len(sleep_hits)}")
     if lean_sorry:
         hard_failures.append(f"LEAN_SORRY={lean_sorry}")
+    if lean_over_800:
+        hard_failures.append(f"LEAN_OVER_800_LOC={lean_over_800}")
     if host_path_hits:
         hard_failures.append(f"HARDCODED_HOST_PATHS={len(host_path_hits)}")
     if getenv_non_boundary:

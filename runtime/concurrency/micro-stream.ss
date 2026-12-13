@@ -13,7 +13,7 @@
 ;;;   - Upstream `:std/sync/concurrent` `LFQueue`, `ConcurrentTable`,
 ;;;     `:std/sync/completion` 4-state `%completion-wait-deadline!`, and
 ;;;     `:std/actor/interaction` `thread-send-fast!`.
-;;;   - `dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
+;;;   - `dev/proofs/lean/ActorRaceQuorumStream/` (lean-poo).
 ;;;   - `dev/proofs/quint/actor_race_quorum_stream_spec.qnt`.
 ;;;   - `dev/proofs/lean/TwoQueueReceiptMerge.lean` & `MicroStreamReceiptSafety.lean`.
 ;;;   - Zero `make-condition-variable`, zero `thread-sleep!`, zero `server/` or `csrc/` FFI.

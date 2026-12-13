@@ -7,7 +7,7 @@
 ;;;
 ;;; Grounded directly in:
 ;;;   - Decision 54.02: Shannon Predictive Entropy Law, BPAT & Entropy-Gated Trees
-;;;   - Lean 4: `dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean` (Theorems 1-18)
+;;;   - Lean 4: `dev/proofs/lean/ShannonEntropyBpat/` (`tao3k/lean-poo`)
 ;;;   - Quint:  `dev/proofs/quint/shannon_entropy_bpat_red_blue_spec.qnt`
 
 (import (only-in :clan/poo/object .cc)

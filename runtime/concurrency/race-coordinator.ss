@@ -11,7 +11,7 @@
 ;;; (`runtime/concurrency/race-coordinator.ss`).
 ;;;
 ;;; Implements `REQ-ANIP-3` and `REQ-NARQS-1..2`, grounded in:
-;;;   - `dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
+;;;   - `dev/proofs/lean/ActorRaceQuorumStream/` (lean-poo).
 ;;;   - `dev/proofs/quint/actor_race_quorum_stream_spec.qnt`.
 ;;;   - `dev/proofs/lean/StreamingRaceCalmSafety.lean` & `BiTemporalIncrementalLatticeAscent.lean`.
 ;;;   - Zero `make-condition-variable`, zero `%cv-wait-relock*`, zero `thread-sleep!`,
