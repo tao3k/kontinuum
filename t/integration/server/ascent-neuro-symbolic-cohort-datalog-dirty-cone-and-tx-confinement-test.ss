@@ -21,10 +21,15 @@
 ;;;      `max_res < 800`, `max_srv < 800`, pure-Scheme actuator boundary PASS.
 
 (import :std/test
-        (only-in :clan/poo/object .call)
+        (only-in :clan/poo/object .call .@ .o)
+        (only-in :clan/poo/type element?)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/rest
-        :tao3k/kontinuum/server/delta-strata/ascent-policy-cone
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/types
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/interface
+                   (Feature AscentPolicyConeFeature))
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/server/delta-strata/proof-audit
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
@@ -309,12 +314,15 @@
     (test-case "REQ-JPROTO-81 & 85: first-class Ascent build cohort and structural invariants gate"
       (let* ((ap-build (%read-all-text "server/actor-protocol/build.ss"))
              (ds-build (%read-all-text "server/delta-strata/build.ss"))
-             (promoted '("idwr-engine-mesh" "idwr-ascent-mesh" "idwr-fanout-amb"
+             (promoted '("idwr-engine-mesh" "idwr-ascent-mesh" "idwr-actor-amb"
                          "idwr-mesh-actor" "idwr-formal-oracles"
                          "idwr-triplane-tx" "idwr-nested-triplane"))
              (all-promoted? (andmap (lambda (m) (rc-string-contains? ap-build (string-append "\"" m "\"")))
                                     promoted))
-             (has-cone? (rc-string-contains? ds-build "\"ascent-policy-cone\""))
+             (init-src (%read-all-text "init.ss"))
+             (has-cone? (and (rc-string-contains? init-src "+ascent-policy-cone")
+                             (file-exists? "runtime/residency/features/ascent-policy-cone/cone.ss")
+                             (not (file-exists? "server/delta-strata/ascent-policy-cone.ss"))))
              (build-loc (length (%read-all-lines "build.ss")))
              (bare-sc   (%count-bare-sc '("compiler" "profiles" "runtime" "server")))
              (max-res   (%max-loc "runtime/residency"))
@@ -326,5 +334,17 @@
         (check bare-sc => 0)
         (check (fx< max-res 800) => #t)
         (check (fx< max-srv 800) => #t)
+        ;; Verify `(residency +ascent-policy-cone)` Yuanxu Feature & `:std/interface` contract:
+        (let* ((scope ((.@ AscentPolicyConeFeature refine) (.o)))
+               (iface (make-ascent-policy-cone-iface)))
+          (check (element? ResidencyAscentPolicyConeFeatureContract scope) => #t)
+          (check (.@ AscentPolicyConeFeature requires) => '(emmu-kv/dag-sealing))
+          (check (AscentPolicyConeIface? iface) => #t)
+          (let-values (((ok? code rep)
+                        (AscentPolicyConeIface-compute-dirty-cone
+                          iface '("n0" "n1") '(("n0" . "n1")) '("n0") '(("n0" . 7) ("n1" . 7)) 7 '())))
+            (check ok? => #t)
+            (check code => 200)
+            (check (hash-get rep "dirty_cone_nodes") => '("n0" "n1"))))
         (displayln "ADR-0173-GATE | promoted_ascent=7 | pure_ascent_cone=#t | bare_sc=" bare-sc
                    " | build_ss_loc=" build-loc " | max_res=" max-res " | max_srv=" max-srv)))))

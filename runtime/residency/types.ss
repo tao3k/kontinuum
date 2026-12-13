@@ -47,6 +47,7 @@
         ensemble-peer-tx: [Object optional: #t]
         ensemble-peer-rx: [Object optional: #t]
         semantic-repair-actor: [Object optional: #t]
-        crucible-cadence: [Object optional: #t])
+        crucible-cadence: [Object optional: #t]
+        ascent-policy-cone: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

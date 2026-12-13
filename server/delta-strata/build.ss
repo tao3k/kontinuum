@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("timeline-binding"
-        "ascent-policy-cone"
         "proof-audit"
         "incremental-witness"
         "cartridge-plane"

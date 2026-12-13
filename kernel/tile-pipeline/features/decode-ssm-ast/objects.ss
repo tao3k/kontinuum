@@ -15,7 +15,6 @@
       (library := 'tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/interface)
       (modules := '('decode-fast-ast
          'decode-stage-b-ast
-         'decode-stage-bw-ast
          'fused-decode-stage-ast
          'fused-ext-ast
          'gemm-core-ast

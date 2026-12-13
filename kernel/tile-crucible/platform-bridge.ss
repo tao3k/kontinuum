@@ -207,7 +207,7 @@
        actuator:         (act LiveMetalTapeActuator.)
        warmup-iters:     (warmup 1)
        timed-iters:      (iters 3)
-       fallback-policy:  (fb-policy 'roofline-when-unavailable)
+       fallback-policy:  (fb-policy 'pareto-model-when-unavailable)
        crystallize-path: (out-ss-path #f))
   (let* ((base-mach (cond
                       ((and (object? plat-spec) (element? MachineProfileContract plat-spec))
@@ -319,7 +319,7 @@
        actuator:            (act LiveMetalTapeActuator.)
        warmup-iters:        (warmup 1)
        timed-iters:         (iters 3)
-       fallback-policy:     (fb-policy 'roofline-when-unavailable)
+       fallback-policy:     (fb-policy 'pareto-model-when-unavailable)
        crystallize-path:    (out-ss-path #f)
        host-jitter-pct:     (jitter-pct 0)
        expected-base-gen:   (exp-gen-opt #f)

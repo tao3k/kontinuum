@@ -148,8 +148,7 @@
         (check handwritten => '()))
       ;; All 31 generated single-source CST headers match expected kernel counts & live C11 compiled digests bit-for-bit:
       (let ((families
-              '(("ptq1_s18_roofline" 7)
-                ("ptq1_s20_pretrans" 6)
+              '(("ptq1_s20_pretrans" 6)
                 ("ptq1_x3_fast"      12)
                 ("ptq1_x3_strict"    10)
                 ("looped_depth"      18)
@@ -166,7 +165,6 @@
                 ("p3b_decode"        8)
                 ("q2t"               13)
                 ("spec_tree"         4)
-                ("p3c_decode_bw"     1)
                 ("attn"              14)
                 ("flash_gqa"         14)
                 ("lineage_gqa"       8)
@@ -182,7 +180,7 @@
                 ("moe_fused"         32)
                 ("qwen4_moe"         17)))
             (metal-live? (> (c-kont-metal-generated-shader-digest "gemm") 0)))
-        (check (length families) => 33)
+        (check (length families) => 31)
         (for-each
           (lambda (spec)
             (let* ((name   (car spec))

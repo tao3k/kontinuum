@@ -56,7 +56,7 @@
         (when (and (string? out-report) (fx> (string-length out-report) 0))
           (config-atomic-write-string! out-report (json->string err-ht)))
         err-ht)
-      (let* ((fb-pol   (if req-hw? 'require-hardware 'roofline-when-unavailable))
+      (let* ((fb-pol   (if req-hw? 'require-hardware 'pareto-model-when-unavailable))
              (cal-snap (capture-hardware-wave-and-tier-calibration!
                          platform-spec:   'macos-apple-pro
                          actuator:        LiveMetalTapeActuator.

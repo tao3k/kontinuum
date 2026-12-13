@@ -49,7 +49,7 @@
 ;; ---------------------------------------------------------------------------
 
 (define-type MetalTimingFallbackPolicySymbol
-  (Or (Exactly 'roofline-when-unavailable)
+  (Or (Exactly 'pareto-model-when-unavailable)
       (Exactly 'require-hardware)))
 
 (define-type (U32VectorObjType @ Type.)
@@ -475,7 +475,7 @@
        timed-iters:     (iters 3)
        max-alloc-rot:   (max-rot 16)
        seed-real-data?: (seed-data? #t)
-       fallback-policy: (fb-policy 'roofline-when-unavailable)
+       fallback-policy: (fb-policy 'pareto-model-when-unavailable)
        calibration:     (cal +default-tile-solver-calibration+))
   (unless (element? GpuTapeActuatorContract act)
     (error "make-metal-crucible-measure-fn: invalid GpuTapeActuatorContract" act))

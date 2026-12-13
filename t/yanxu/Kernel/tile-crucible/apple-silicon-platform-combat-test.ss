@@ -209,7 +209,7 @@
                                   actuator:        LiveMetalTapeActuator.
                                   warmup-iters:    1
                                   timed-iters:     2
-                                  fallback-policy: 'roofline-when-unavailable))
+                                  fallback-policy: 'pareto-model-when-unavailable))
                    (lstats      (.@ live-combat timer-stats)))
               (check (element? PlatformAdaptationReceiptContract live-combat) => #t)
               (check (.@ live-combat admitted?) => #t)

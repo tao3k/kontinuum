@@ -109,9 +109,6 @@
     ("shaders_spec_tree.gen.h" "KONTINUUM_SHADERS_SPEC_TREE_GEN_H"
      "kKontinuumMslSpecTreePart" "kKontinuumAstDigestSpecTree"
      "spec_tree" emit-spec-tree-bundle)
-    ("shaders_p3c_decode_bw.gen.h" "KONTINUUM_SHADERS_P3C_DECODE_BW_GEN_H"
-     "kKontinuumMslP3cDecodeBwPart" "kKontinuumAstDigestP3cDecodeBw"
-     "p3c_decode_bw" emit-p3c-decode-bw-bundle)
     ("shaders_idwr.gen.h" "KONTINUUM_SHADERS_IDWR_GEN_H"
      "kKontinuumMslIdwrPart" "kKontinuumAstDigestIdwr"
      "idwr" emit-idwr-bundle)))

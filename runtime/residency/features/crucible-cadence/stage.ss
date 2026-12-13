@@ -376,7 +376,7 @@
                                                      (else
                                                       (hash-put! base-tbl reg ewma-us)
                                                       ewma-us)))
-                                        (norm-bps  (compute-normalized-roofline-drift-bps
+                                        (norm-bps  (compute-normalized-pareto-drift-bps
                                                      ewma-us exp-us
                                                      clock-ratio-bps: clk-bps
                                                      power-cap-ratio-bps: pwr-bps))
@@ -424,7 +424,7 @@
                                            actuator:        eff-act
                                            warmup-iters:    warmup
                                            timed-iters:     iters
-                                           fallback-policy: 'roofline-when-unavailable))
+                                           fallback-policy: 'pareto-model-when-unavailable))
                                (raw-outc (.@ hs-rcpt outcome))
                                (outc     (case raw-outc
                                            ((committed-quiescent)           'committed-immediately)

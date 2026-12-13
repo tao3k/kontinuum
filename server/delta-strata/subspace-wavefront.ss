@@ -337,7 +337,7 @@
                             ("gdn_mutated"   #f)
                             ("cow_copy_bytes" 0)
                             ("rows_loaded"   (hash-get lrep "rows_loaded"))
-                            ("bandwidth"     (hash-get lrep "bandwidth"))
+                            ("bpat_savings"     (hash-get lrep "bpat_savings"))
                             ("forked_k"      (unbox fk-box))
                             ("disposed_k"    (unbox dp-box))
                             ("leaked_k"      (fx- (unbox fk-box) (unbox dp-box)))
@@ -364,7 +364,7 @@
                               ("cow_copy_bytes" 0)
                               ("rows_loaded"    (hash-get lrep "rows_loaded"))
                               ("lora_applied"   (hash-get lrep "lora_applied"))
-                              ("bandwidth"      (hash-get lrep "bandwidth"))
+                              ("bpat_savings"      (hash-get lrep "bpat_savings"))
                               ("narrow"         (hash-get lrep "narrow")))))))))))))
 
 (def (%wf-json-resp (ok? : :boolean) (code : :fixnum) ht)
@@ -394,8 +394,8 @@
                 (if (not ok?)
                   (%wf-json-resp #f code u-or-e)
                   (let ((out (hash-copy stats)))
-                    (hash-put! out "bandwidth"
-                               (compute-subspace-bandwidth-savings V (hash-get stats "union_count") H))
+                    (hash-put! out "bpat_savings"
+                               (compute-subspace-bpat-savings V (hash-get stats "union_count") H))
                     (%wf-json-resp #t 200 out))))
               (let ((syn     (hash-get j "syntax_ids"))
                     (scp     (hash-get j "scope_ids"))
@@ -409,7 +409,7 @@
                     (if (not ok?)
                       (%wf-json-resp #f code c-or-e)
                       (let ((out (hash-copy rep)))
-                        (hash-put! out "bandwidth"
-                                   (compute-subspace-bandwidth-savings V (hash-get rep "active_count") H))
+                        (hash-put! out "bpat_savings"
+                                   (compute-subspace-bpat-savings V (hash-get rep "active_count") H))
                         (%wf-json-resp #t 200 out))))))))))))
    (else #f)))

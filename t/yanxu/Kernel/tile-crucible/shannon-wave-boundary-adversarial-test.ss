@@ -391,5 +391,5 @@
       ;; R2-5: Pure SoC DVFS `0.75x` clock throttle (`400 us` vs `300 us` at `7500 bps` clock)
       ;; normalizes to `10000 bps < 11500 bps` (0 false positive!), while structural `1.25x`
       ;; slowdown (`500 us` at `7500 bps` clock) scores `12500 bps >= 11500 bps`!
-      (check (compute-normalized-roofline-drift-bps 400 300 clock-ratio-bps: 7500) => 10000)
-      (check (compute-normalized-roofline-drift-bps 500 300 clock-ratio-bps: 7500) => 12500))))
+      (check (compute-normalized-pareto-drift-bps 400 300 clock-ratio-bps: 7500) => 10000)
+      (check (compute-normalized-pareto-drift-bps 500 300 clock-ratio-bps: 7500) => 12500))))

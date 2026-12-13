@@ -202,7 +202,7 @@
                [(.cc Function. inputs: [DomainValueType]
                                optional: [Object]
                                outputs: [CrossNodeFailoverReceiptContract])]
-               compute-normalized-roofline-drift-bps:
+               compute-normalized-pareto-drift-bps:
                [(.cc Function. inputs: [Integer Integer]
                                rest: (Or Keyword Integer)
                                outputs: [PositiveInt])]

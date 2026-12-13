@@ -154,7 +154,7 @@
              '("fp16-high-throughput" "mega-prefill-64")))
     (else
      (values 'sync_mode
-             "Near intra-kernel roofline: eliminate inter-kernel DRAM expansion via fused-in-register or closed-set-shortlist."
+             "Near intra-kernel Pareto envelope: eliminate inter-kernel DRAM expansion via fused-in-register or closed-set-shortlist."
              '("fused-in-register" "tile-lamport-overlap" "closed-set-shortlist")))))
 
 (def +ordered-bottlenecks+
@@ -163,7 +163,7 @@
     sub-128b-dram-burst-scatter
     grid-cu-starvation
     compute-mma-bound
-    memory-roofline-bound))
+    memory-transfer-bound))
 
 (def (derive-crucible-mutation-hints (trials : :list)) => :list
   (let ((counts       (make-hash-table-eq))
@@ -202,7 +202,7 @@
 ;; 3. Contract-Verified Feedback Builder & Unified JSON Serializer / Parser
 ;; ---------------------------------------------------------------------------
 
-(def (%compute-roofline-aggregates (trials : :list))
+(def (%compute-pareto-residual-aggregates (trials : :list))
   (if (null? trials)
     (values 0.0 0.0 0.0)
     (let lp ((xs trials) (max-d 0.0) (max-c 0.0) (sum-r 0.0) (n 0))
@@ -256,7 +256,7 @@
          (hints  (derive-crucible-mutation-hints trials))
          (tier   (classify-formal-cas-tier fg))
          (cal    (calibrate-solver-from-crucible-report report base-cal)))
-    (let-values (((pk-d pk-c mean-r) (%compute-roofline-aggregates trials))
+    (let-values (((pk-d pk-c mean-r) (%compute-pareto-residual-aggregates trials))
                  ((b-led e-led)      (%resolve-shannon-ledgers report wave-boundary-receipt)))
       (let* ((wb-bad? (and (object? wave-boundary-receipt)
                            (element? WaveBoundaryValidationReceiptContract wave-boundary-receipt)
@@ -321,7 +321,7 @@
            ("candidate_count"   (.@ fb candidate-count))
            ("invariant_l1_hits" (.@ fb invariant-l1-hits))
            ("trials_executed"   (.@ fb trials-executed))))
-    ("roofline_summary"
+    ("pareto_residual_summary"
      (hash ("peak_dram_roof_pct"  (.@ fb peak-dram-roof-pct))
            ("peak_comp_roof_pct"  (.@ fb peak-comp-roof-pct))
            ("mean_residual_ratio" (.@ fb mean-residual-ratio))))

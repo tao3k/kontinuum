@@ -292,10 +292,14 @@
             (write xfs p))
           (for-each
             (lambda (entry)
-              (display "\n    " p)
-              (display (symbol->string (cadr entry)) p)
-              (display " " p)
-              (write (caddr entry) p))
+              (let ((slot-k (cadr entry)))
+                (display "\n    " p)
+                (display (if (keyword? slot-k)
+                           (string-append (keyword->string slot-k) ":")
+                           (symbol->string slot-k))
+                         p)
+                (display " " p)
+                (write (caddr entry) p)))
             ovs)
           (display "))" p))))))
 

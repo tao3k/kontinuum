@@ -107,7 +107,7 @@
              (sol (solve-tile-dispatch-plan
                     profile (op-dag-node-op-kind nd) (op-dag-node-weight-dtype nd)
                     B (op-dag-node-n-dim nd) (op-dag-node-k-dim nd) sxhalf? #t))
-             ;; Non-GEMM elementwise/norm ops priced by memory bandwidth (~2*B*N*4B / bw)
+             ;; Non-GEMM elementwise/norm ops priced by memory transfer rate (~2*B*N*4B / rate)
              (us  (if sol
                     (tile-dispatch-plan-estimated-us sol)
                     (/ (* 8.0 (exact->inexact B) (exact->inexact (max 1 (op-dag-node-n-dim nd))) 1e-3)

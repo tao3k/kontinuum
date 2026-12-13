@@ -179,7 +179,7 @@
 (def (%maybe-run-calibration-or-recovery! opt warmup iters mock? req-hw?)
   (let ((plat-sym (string->symbol (hash-get opt 'platform)))
         (act      (if mock? (make-deterministic-mock-tape-actuator) LiveMetalTapeActuator.))
-        (fb-pol   (if req-hw? 'require-hardware 'roofline-when-unavailable)))
+        (fb-pol   (if req-hw? 'require-hardware 'pareto-model-when-unavailable)))
     (cond
       ((hash-get opt 'capture-calibration)
        (let ((snap (capture-hardware-wave-and-tier-calibration!
@@ -330,7 +330,7 @@
                (act         (if mock?
                               (make-deterministic-mock-tape-actuator)
                               LiveMetalTapeActuator.))
-               (fb-pol      (if req-hw? 'require-hardware 'roofline-when-unavailable))
+               (fb-pol      (if req-hw? 'require-hardware 'pareto-model-when-unavailable))
                (adpt        (run-crucible-platform-adaptation!
                               spec2
                               platform-spec:    plat-sym

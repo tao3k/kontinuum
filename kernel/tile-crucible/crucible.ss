@@ -53,7 +53,7 @@
       (Exactly 'sub-128b-dram-burst-scatter)
       (Exactly 'grid-cu-starvation)
       (Exactly 'compute-mma-bound)
-      (Exactly 'memory-roofline-bound)))
+      (Exactly 'memory-transfer-bound)))
 
 (define-type TileCrucibleTrialReceiptContract
   (.cc (Record pso-name:            [String]
@@ -428,7 +428,7 @@
     (reverse out)))
 
 ;; ---------------------------------------------------------------------------
-;; 5. White-Box Roofline Residual Attribution & Solver Inverse Calibration
+;; 5. White-Box Pareto Residual Attribution & Solver Inverse Calibration
 ;; ---------------------------------------------------------------------------
 
 (def (attribute-tile-bottleneck op (desc : tile-kernel-descriptor) hw
@@ -458,7 +458,7 @@
       ((and mma? (fx>= bn 64) (< row-chunk 32.0))    'sub-128b-dram-burst-scatter)
       ((fx< tot-tgs cus)                             'grid-cu-starvation)
       ((> compute-roof-pct dram-roof-pct)            'compute-mma-bound)
-      (else                                          'memory-roofline-bound))))
+      (else                                          'memory-transfer-bound))))
 
 (def (evaluate-tile-crucible-trial op hw (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                    cache-regime:   (regime 'cold-dram)
@@ -548,7 +548,7 @@
 
 (.def (TileCrucibleEngine. self [AlgorithmEngineBase.])
   feature-name:        'poo-tile-crucible-engine
-  implementation-name: 'funflow-cas-and-roofline-attribution-crucible
+  implementation-name: 'funflow-cas-and-pareto-attribution-crucible
   zero-ulp-exact?:     #t
   zero-ffi?:           #t)
 

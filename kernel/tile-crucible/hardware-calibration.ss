@@ -176,7 +176,7 @@
 (def (capture-hardware-wave-and-tier-calibration!
        platform-spec:   (plat-spec 'macos-apple-pro)
        actuator:        (req-act LiveMetalTapeActuator.)
-       fallback-policy: (fb-policy 'roofline-when-unavailable)
+       fallback-policy: (fb-policy 'pareto-model-when-unavailable)
        warmup-iters:    (warmup 1)
        timed-iters:     (iters 2)
        out-path:        (out-path #f))

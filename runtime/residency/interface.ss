@@ -60,4 +60,5 @@
               ensemble-peer-tx
               ensemble-peer-rx
               semantic-repair-actor
-              crucible-cadence))
+              crucible-cadence
+              ascent-policy-cone))

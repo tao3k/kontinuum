@@ -134,7 +134,7 @@
                               (cons 'catalog-bundle-dir #f))
                         (cons 'platform-id
                               (cons 'target-platform-id #f))
-                        (cons 'roofline-drift-bps
+                        (cons 'pareto-drift-bps
                               (cons 'drift-threshold-bps #f)))
   retired-slots:  (list (cons 'static-entrypoint-cold-mount
                               (cons "Removed: configure crystallized operator catalogs declaratively via the Dynamic Configuration `tile-catalog` domain and four-layer boot precedence"

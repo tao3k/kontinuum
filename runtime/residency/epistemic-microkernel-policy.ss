@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
-                 compute-subspace-bandwidth-savings)
+                 compute-subspace-bpat-savings)
         (only-in :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
                  compute-handoff-tax-savings)
         (only-in :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
@@ -227,7 +227,7 @@
        probe-us: (probe-us 1800)
        warmup-us: (warmup-us 14200)
        ep-issue-us: (ep-issue-us 600))
-  (let* ((subw (compute-subspace-bandwidth-savings vocab-v cand-c h-dim))
+  (let* ((subw (compute-subspace-bpat-savings vocab-v cand-c h-dim))
          (htax (compute-handoff-tax-savings n-th h-dim json-b reprefill-t d-dst n-layers))
          (ep   (compute-ep-barrier-overlap n-layers delta layer-us ep-us))
          (slk  (compute-lookahead-slack-budget probe-us warmup-us ep-issue-us))

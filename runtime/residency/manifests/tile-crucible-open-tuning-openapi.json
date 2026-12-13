@@ -1113,10 +1113,10 @@
           "fallback_policy": {
             "type": "string",
             "enum": [
-              "roofline-when-unavailable",
+              "pareto-model-when-unavailable",
               "require-hardware"
             ],
-            "default": "roofline-when-unavailable"
+            "default": "pareto-model-when-unavailable"
           },
           "batch_m": {
             "type": "integer",
@@ -1221,10 +1221,10 @@
           "fallback_policy": {
             "type": "string",
             "enum": [
-              "roofline-when-unavailable",
+              "pareto-model-when-unavailable",
               "require-hardware"
             ],
-            "default": "roofline-when-unavailable"
+            "default": "pareto-model-when-unavailable"
           },
           "out_path": {
             "type": "string",
@@ -1594,10 +1594,10 @@
           "fallback_policy": {
             "type": "string",
             "enum": [
-              "roofline-when-unavailable",
+              "pareto-model-when-unavailable",
               "require-hardware"
             ],
-            "default": "roofline-when-unavailable"
+            "default": "pareto-model-when-unavailable"
           },
           "json_specs": {
             "type": "array",
@@ -2093,7 +2093,7 @@
             "minimum": 10100,
             "maximum": 30000
           },
-          "roofline-drift-bps": {
+          "pareto-drift-bps": {
             "type": "integer",
             "minimum": 10100,
             "maximum": 30000

@@ -30,7 +30,7 @@
              (snap     (capture-hardware-wave-and-tier-calibration!
                          platform-spec:   'macos-apple-pro
                          actuator:        mock-act
-                         fallback-policy: 'roofline-when-unavailable
+                         fallback-policy: 'pareto-model-when-unavailable
                          warmup-iters:    0
                          timed-iters:     2
                          out-path:        tmp-cal)))

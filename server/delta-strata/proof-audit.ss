@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/ascent-policy-cone)
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone)
 
 (export fnv64-witness-mix
         audit-policy-layer-radix-receipt

@@ -119,7 +119,6 @@
         "features/attention-moe-ast/moe-router-ast"
         "features/attention-moe-ast/qwen-hybrid-ops-ast"
         "features/attention-moe-ast/qwen-moe-layer-ast"
-        "features/decode-ssm-ast/decode-stage-bw-ast"
         "features/decode-ssm-ast/hybrid-ssm-ast"
         "features/decode-ssm-ast/looped-depth-ast"
         "features/decode-ssm-ast/openjev-head-ast"

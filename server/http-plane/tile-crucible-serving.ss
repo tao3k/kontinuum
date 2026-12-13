@@ -267,7 +267,7 @@
              (x-tier?    (rc-opt-bool j "compare_cross_tier" #f))
              (all-tiers? (rc-opt-bool j "compare_all_tiers" #f))
              (act-mode   (rc-opt-string j "actuator_mode" "mock"))
-             (fb-pol-str (rc-opt-string j "fallback_policy" "roofline-when-unavailable"))
+             (fb-pol-str (rc-opt-string j "fallback_policy" "pareto-model-when-unavailable"))
              (B          (rc-opt-exact-int j "batch_m" (if base-wspec (.@ base-wspec batch-m) 8) 1 256))
              (K-in       (rc-opt-exact-int j "dim_in" (if base-wspec (.@ base-wspec dim-in) 512) 64 16384))
              (N-mid      (rc-opt-exact-int j "dim_mid" (if base-wspec (.@ base-wspec dim-mid) 512) 64 16384))
@@ -284,7 +284,7 @@
            (%tc-json-resp #f 404 (hash ("error" "unknown_wave_preset") ("wave_preset" wpreset-nm))))
           ((not (or (string=? act-mode "mock") (string=? act-mode "hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_actuator_mode"))))
-          ((not (or (string=? fb-pol-str "roofline-when-unavailable")
+          ((not (or (string=? fb-pol-str "pareto-model-when-unavailable")
                     (string=? fb-pol-str "require-hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_fallback_policy"))))
           ((and (string=? act-mode "hardware")
@@ -325,7 +325,7 @@
       (%tc-json-resp #f 400 (hash ("error" "invalid_json_body")))
       (let* ((preset-name (rc-opt-string j "preset" "apple-silicon-combat"))
              (act-mode    (rc-opt-string j "actuator_mode" "mock"))
-             (fb-pol-str  (rc-opt-string j "fallback_policy" "roofline-when-unavailable"))
+             (fb-pol-str  (rc-opt-string j "fallback_policy" "pareto-model-when-unavailable"))
              (crys-path   (rc-opt-string j "crystallize_path" ""))
              (cas-dir     (rc-opt-string j "formal_cas_dir" ""))
              (warmup      (rc-opt-exact-int j "warmup_iters" 1 0 32))
@@ -345,7 +345,7 @@
            (%tc-json-resp #f 400 (hash ("error" "invalid_adapt_parameters"))))
           ((not (or (string=? act-mode "mock") (string=? act-mode "hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_actuator_mode"))))
-          ((not (or (string=? fb-pol-str "roofline-when-unavailable")
+          ((not (or (string=? fb-pol-str "pareto-model-when-unavailable")
                     (string=? fb-pol-str "require-hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_fallback_policy"))))
           ((and wb-rcpt (not (.@ wb-rcpt admitted?)))
@@ -371,7 +371,7 @@
                                      (make-deterministic-mock-tape-actuator)))
                           (fb-pol  (if (string=? fb-pol-str "require-hardware")
                                      'require-hardware
-                                     'roofline-when-unavailable))
+                                     'pareto-model-when-unavailable))
                           (hs-rcpt (run-and-hotswap-crucible-platform!
                                      coord spec2
                                      actuator: act warmup-iters: warmup timed-iters: iters
@@ -534,7 +534,7 @@
     (if (not (hash-table? j))
       (%tc-json-resp #f 400 (hash ("error" "invalid_json_body")))
       (let* ((act-mode   (rc-opt-string j "actuator_mode" "hardware"))
-             (fb-pol-str (rc-opt-string j "fallback_policy" "roofline-when-unavailable"))
+             (fb-pol-str (rc-opt-string j "fallback_policy" "pareto-model-when-unavailable"))
              (out-path   (rc-opt-string j "out_path" ""))
              (warmup     (rc-opt-exact-int j "warmup_iters" 1 0 16))
              (iters      (rc-opt-exact-int j "timed_iters" 2 1 32)))
@@ -543,7 +543,7 @@
            (%tc-json-resp #f 400 (hash ("error" "invalid_capture_calibration_parameters"))))
           ((not (or (string=? act-mode "mock") (string=? act-mode "hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_actuator_mode"))))
-          ((not (or (string=? fb-pol-str "roofline-when-unavailable")
+          ((not (or (string=? fb-pol-str "pareto-model-when-unavailable")
                     (string=? fb-pol-str "require-hardware")))
            (%tc-json-resp #f 400 (hash ("error" "invalid_fallback_policy"))))
           ((and (string=? act-mode "hardware")
@@ -556,7 +556,7 @@
                             (make-deterministic-mock-tape-actuator)))
                   (fb-pol (if (string=? fb-pol-str "require-hardware")
                             'require-hardware
-                            'roofline-when-unavailable))
+                            'pareto-model-when-unavailable))
                   (snap   (capture-hardware-wave-and-tier-calibration!
                             platform-spec: (quiescent-coord-active-machine coord)
                             actuator: act fallback-policy: fb-pol

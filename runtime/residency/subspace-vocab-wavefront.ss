@@ -29,7 +29,7 @@
 (export +q6k-superblock-bytes+
         +max-wavefront-width+
         q6k-vocab-row-bytes
-        compute-subspace-bandwidth-savings
+        compute-subspace-bpat-savings
         narrow-active-vocab-subspace
         coalesce-wavefront-subspaces
         extract-canonical-topk-from-scores
@@ -49,7 +49,7 @@
 (def (q6k-vocab-row-bytes (hidden-dim : :fixnum)) => :integer
   (* (quotient hidden-dim 256) +q6k-superblock-bytes+))
 
-(def (compute-subspace-bandwidth-savings (vocab-size : :fixnum)
+(def (compute-subspace-bpat-savings (vocab-size : :fixnum)
                                          (cand-count : :fixnum)
                                          (hidden-dim : :fixnum))
   (let* ((rb    (q6k-vocab-row-bytes hidden-dim))
@@ -322,7 +322,7 @@
           (if (not nok)
             (values #f ncode cands)
             (let* ((C   (u32vector-length cands))
-                   (bw  (compute-subspace-bandwidth-savings V C H))
+                   (bw  (compute-subspace-bpat-savings V C H))
                    (eff-k (fxmin k-top C)))
               (if (not commit?)
                 (values #t 200 (hash ("status"      'readonly-aborted)
@@ -331,7 +331,7 @@
                                      ("rows_loaded" 0)
                                      ("out_mutated" #f)
                                      ("narrow"      nrep)
-                                     ("bandwidth"   bw)))
+                                     ("bpat_savings"   bw)))
                 (let* ((plan   (compile-vocab-wave-plan B V H (fxmin k-top V) C softcap desired-w))
                        (pre-n  (:- (simd-q8-prepack-bytes B H) :fixnum))
                        (pre-u8 (make-u8vector pre-n 0))
@@ -363,7 +363,7 @@
                                            ("topk_per_row"  topks)
                                            ("out_mutated"   #t)
                                            ("narrow"        nrep)
-                                           ("bandwidth"     bw)))))))))))))))
+                                           ("bpat_savings"     bw)))))))))))))))
 
 ;; Union-coalesced width-`W` multi-branch sparse `Q6_K` wavefront (`REQ-SUBW-3`).
 ;; Loads union `U = union_b C_b` ONCE across all `W` branches, then restricts each
@@ -423,4 +423,4 @@
                                    ("sum_branch_cands"    (hash-get cstats "sum_branch_cands"))
                                    ("shared_rows_saved"   (hash-get cstats "shared_rows_saved"))
                                    ("branch_topk"         b-topks)
-                                   ("bandwidth"           (hash-get erep "bandwidth")))))))))))
+                                   ("bpat_savings"           (hash-get erep "bpat_savings")))))))))))

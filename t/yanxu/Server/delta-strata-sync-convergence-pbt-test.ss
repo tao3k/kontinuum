@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/server/delta-strata/objects
-        :tao3k/kontinuum/server/delta-strata/ascent-policy-cone
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/cone
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
         :tao3k/kontinuum/server/delta-strata/incremental-witness
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

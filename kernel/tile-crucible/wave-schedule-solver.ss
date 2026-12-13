@@ -3,19 +3,19 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Finite-Choice Wave-Level Co-Scheduling & 4 MiB SLC Relay Spill Solver
-;;; (`WaveScheduleSolver.`), Cross-Node Failover Gate (`R2-2`) & DVFS-Normalized
-;;; Roofline Drift Estimator (`R2-5`) (`kernel/tile-crucible/wave-schedule-solver.ss`).
+;;; (`WaveScheduleSolver.`), Cross-Node Failover Gate & DVFS-Normalized
+;;; Pareto Drift Estimator (`kernel/tile-crucible/wave-schedule-solver.ss`).
 ;;;
 ;;; Evaluates `{split-2stage, fused-direct} x {serial-aux, co-schedule-aux}` under:
 ;;;   1. Linear DPS hazard-free concurrency (`Write(Main) \cap RW(Aux) = \emptyset`)
 ;;;      with shared read-only `x_in` cold-DRAM deduplication.
 ;;;   2. 4 MiB SLC thermal relay residency vs. cold-DRAM + TLB spill phase transition.
-;;;   3. Orthogonal 2-resource Roofline overlap (TensorCore/ALU compute vs. DRAM bus)
+;;;   3. Orthogonal 2-resource Pareto overlap (TensorCore/ALU compute vs. DRAM transfer)
 ;;;      under finite-codebook (`SRAM <= 32 KiB`, `I-Cache <= 64 ops`), single-owner
 ;;;      CoW, cross-tier isolation, and the `6.5 us` SM co-scheduling net-gain gate.
-;;;   4. 120Hz host VSync `<= 1500 us` Chunked-M micro-quantum slicing (`R2-3`).
+;;;   4. 120Hz host VSync `<= 1500 us` Chunked-M micro-quantum slicing.
 ;;;   5. Homogeneous `Audit0ULP` `memcmp == 0` vs. heterogeneous Tier-C margin-witness
-;;;      cross-node failover (`R2-2`) & clock/power-normalized Roofline drift (`R2-5`).
+;;;      cross-node failover & clock/power-normalized Pareto drift.
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `eval`, ZERO `Any`, ZERO raw mutexes, `< 800L`.
 
@@ -41,7 +41,7 @@
   compute-wave-relay-latency-us
   solve-wave-schedule-plan
   validate-cross-node-failover-witness
-  compute-normalized-roofline-drift-bps)
+  compute-normalized-pareto-drift-bps)
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Closed-Alphabet Domain Symbols & Composable `Record` Contracts (ZERO `Any`)
@@ -533,7 +533,7 @@
              consistency-tier: 'heterogeneous-tier-c-envelope
              replayed-tail-tokens: tail-toks bitwise-exact?: (fx= mem-diff 0)))))))
 
-(def (compute-normalized-roofline-drift-bps
+(def (compute-normalized-pareto-drift-bps
        (ewma-us           : :fixnum)
        (expected-us       : :fixnum)
        clock-ratio-bps:   (clk-bps 10000)

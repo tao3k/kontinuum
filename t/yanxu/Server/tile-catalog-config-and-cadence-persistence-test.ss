@@ -38,10 +38,10 @@
     (test-case "TileCatalogConfigDomain aliases, tombstones, cold-slots & UserCase > Evolution precedence"
       (let ((rt (make-dynamic-config-runtime DefaultConfigInterface.)))
         (check (and (memq 'tile-catalog (dynamic-config-domain-ids rt)) #t) => #t)
-        ;; 1. Domain alias `operator-catalog -> tile-catalog` & slot alias `roofline-drift-bps -> drift-threshold-bps`
+        ;; 1. Domain alias `operator-catalog -> tile-catalog` & slot alias `pareto-drift-bps -> drift-threshold-bps`
         (let-values (((ok? gen _us)
                       (dynamic-config-reload-json!
-                        rt 'operator-catalog "{\"roofline-drift-bps\": 12200, \"zero-shift-factor\": 0.945}")))
+                        rt 'operator-catalog "{\"pareto-drift-bps\": 12200, \"zero-shift-factor\": 0.945}")))
           (check ok? => #t)
           (check gen => 2)
           (let ((p (dynamic-config-active-proto rt 'tile-catalog)))

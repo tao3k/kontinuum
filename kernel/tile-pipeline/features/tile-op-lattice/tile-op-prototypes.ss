@@ -12,7 +12,7 @@
 ;;;
 ;;; Every operator prototype satisfies `TileOpContract` (composable `Record`
 ;;; contract) and unifies 5-backend GPU Tile AST emission (`TileLoweringBase.`)
-;;; with algebraic Roofline/SRAM/Occupancy descriptors (`tile-dispatch-solver`).
+;;; with algebraic Pareto/SRAM/Occupancy descriptors (`tile-dispatch-solver`).
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .def .@ .call .mix .cc)
@@ -318,6 +318,17 @@
 ;; Canonical Algebraic Skeleton Alias #2: Zero-SRAM Register-Stream Skeleton
 (def RegisterStreamSkeleton. ZeroShiftHoistedGemvOp.)
 
+(def (%sym->c-ident (s : :symbol)) => :string
+  (let* ((raw (symbol->string s))
+         (n   (string-length raw))
+         (out (make-string n #\_)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (let ((ch (string-ref raw i)))
+          (string-set! out i (if (char=? ch #\-) #\_ ch)))
+        (lp (fx+ i 1))))
+    out))
+
 ;; First-Class Recurrent GDN / SSM Copy-on-Write (CoW) Prototype.
 (.def (RecurrentGdnTileOp. self [TileOpBase.])
   op-family: 'recurrent-gdn feature-name: 'fused-gdn-recurrence
@@ -333,7 +344,7 @@
                                        "_" (.@ self qname))))
               (if (eq? (.@ self prologue-id) 'identity)
                 base
-                (string-append base "_" (symbol->string (.@ self prologue-id)))))
+                (string-append base "_" (%sym->c-ident (.@ self prologue-id)))))
   .emit-ast:
     (lambda (L)
       (let* ((bn       (.@ self bn))
@@ -392,7 +403,7 @@
                                        "_" (.@ self qname))))
               (if (eq? (.@ self prologue-id) 'identity)
                 base
-                (string-append base "_" (symbol->string (.@ self prologue-id)))))
+                (string-append base "_" (%sym->c-ident (.@ self prologue-id)))))
   .emit-ast:
     (lambda (L)
       (let* ((bn       (.@ self bn))

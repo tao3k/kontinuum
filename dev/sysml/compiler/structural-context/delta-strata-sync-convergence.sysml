@@ -30,7 +30,7 @@ package KontinuumDeltaStrataSyncConvergence {
 
   requirement def DeltaStrataAtomicBoxDclAndWaitFreeScorerReq {
     doc /* REQ-DSSC-3: Policy-cone Ascent Datalog compilation and write-once
-           wavefront scorers in `ascent-policy-cone.ss`, `subspace-head-scorer.ss`,
+           wavefront scorers in `runtime/residency/features/ascent-policy-cone/cone.ss`, `subspace-head-scorer.ss`,
            and `microkernel-serving.ss` MUST publish immutable snapshots via
            `:std/sync/atomic` `atomic-box` (`release`/`acquire` fences) and
            account per-token calls via wait-free `atomic-fxbox` increments. */

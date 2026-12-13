@@ -133,7 +133,7 @@
                                   winner-pso: (.@ custom-op pso-name)
                                   winner-content-key: (.@ custom-op content-key)
                                   measured-us: 42.5 dram-roof-pct: 84.2
-                                  dominant-bottleneck: 'memory-roofline-bound))
+                                  dominant-bottleneck: 'memory-transfer-bound))
                    (c-ent     (crystallize-pareto-winner fake-win custom-op))
                    (c-synth   (synthesize-tile-op-from-json
                                 (.@ c-ent dsl-spec-json)

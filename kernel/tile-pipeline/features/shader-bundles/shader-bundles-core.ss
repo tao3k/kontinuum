@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Source Metal Shader Bundles — Group 2 (`core`):
-;;;   GEMM / F16 / Decode-Fast / P3b / Q2T / Spec-Tree / P3c families
-;;;   (7 `.gen.h` headers, 72 concrete kernels).
+;;;   GEMM / F16 / Decode-Fast / P3b / Q2T / Spec-Tree / IDWR families
+;;;   (7 `.gen.h` headers, 76 concrete kernels).
 ;;; Compiled AOT Actor-Fanout shader bundle module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/shader-bundle-core
@@ -15,7 +15,6 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/ternary-quant-core-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/ternary-quant-core-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/spec-tree-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/decode-stage-bw-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/option-interact-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/openjev-head-ast)
 
@@ -25,7 +24,6 @@
         emit-p3b-decode-bundle
         emit-q2t-bundle
         emit-spec-tree-bundle
-        emit-p3c-decode-bw-bundle
         emit-idwr-bundle)
 
 (def (emit-gemm-bundle)
@@ -65,12 +63,6 @@
       (cons (stage-msl-ssm-deltanet-tree-depth-0ulp)  "kont_msl_ssm_deltanet_tree_depth_0ulp")
       (cons (stage-msl-gqa-rope-tree-kv-0ulp)         "kont_msl_gqa_rope_tree_kv_0ulp")
       (cons (stage-msl-gqa-tree-attend-0ulp)          "kont_msl_gqa_tree_attend_0ulp"))
-    #t))
-
-(def (emit-p3c-decode-bw-bundle)
-  (assemble-metal-shader-bundle
-    (list
-      (cons (stage-msl-fused-qkv-q4-8x32)             "kont_msl_fused_qkv_q4_8x32"))
     #t))
 
 (def (emit-idwr-bundle)

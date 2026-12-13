@@ -406,7 +406,7 @@
        (bundle-dir : :string)
        platform-spec:   (plat-spec 'macos-apple-pro)
        actuator:        (req-act LiveMetalTapeActuator.)
-       fallback-policy: (fb-policy 'roofline-when-unavailable)
+       fallback-policy: (fb-policy 'pareto-model-when-unavailable)
        warmup-iters:    (warmup 0)
        timed-iters:     (iters 1))
   (let* ((base-mach  (load-machine-profile plat-spec))

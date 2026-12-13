@@ -2,24 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Embedded `:gerbil-ascent` Semi-Naive Datalog Policy Dirty-Cone,
+;;; Embedded `:gerbil-ascent` Semi-Naive Datalog Policy Dirty-Cone,
 ;;; Cycle-Detection & Stratified Cross-Tenant Isolation Oracle
-;;; (`server/delta-strata/ascent-policy-cone.ss`, ADR-0173, REQ-JPROTO-83).
+;;; (`runtime/residency/features/ascent-policy-cone/cone.ss`).
 ;;;
-;;; Pure Scheme (ZERO C/FFI imports): runs a compiled, lazily mutex-cached
-;;; `:gerbil-ascent/program/api` stratified Datalog fixpoint over policy
-;;; timeline DAGs and verifies 1:1 parity against `:std/algorithm/graph` CSR
-;;; `compact-graph-dirty-cone` (failing closed on cycle, leak, or divergence).
+;;; Pure Scheme (ZERO C/FFI imports, ZERO `server/` imports): runs a compiled,
+;;; lazily cached `:gerbil-ascent/program/api` stratified Datalog fixpoint over
+;;; policy timeline DAGs and verifies exact set parity against CSR dirty cones,
+;;; failing closed on cycles, tenant leaks, or divergence.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
-        :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
-(export ascent-compute-policy-dirty-cone
+(export +max-policy-domain-u32+
+        ascent-compute-policy-dirty-cone
         ascent-verify-dirty-cone-parity)
+
+(def +max-policy-domain-u32+ #xffffffff)
 
 (def (%make-policy-dirty-cone-program)
   (relational-program
@@ -39,7 +41,7 @@
     (relation tenant_leak (n dom))
     (relation clean (n))
 
-    ;; 1. Transitive reachability & exact cycle detection
+    ;; Transitive reachability & exact cycle detection
     (rule (reach ?u ?v)
       (dep_edge ?u ?v))
     (rule (reach ?u ?w)
@@ -48,21 +50,21 @@
     (rule (cycle_node ?n)
       (reach ?n ?n))
 
-    ;; 2. Transitive semi-naive dirty-cone propagation (parent -> dependent child)
+    ;; Transitive semi-naive dirty-cone propagation (parent -> dependent child)
     (rule (dirty ?n)
       (seed_node ?n))
     (rule (dirty ?c)
       (dirty ?p)
       (dep_edge ?p ?c))
 
-    ;; 3. Transitive tenant authorization closure
+    ;; Transitive tenant authorization closure
     (rule (authorized_dom ?d)
       (req_domain ?d))
     (rule (authorized_dom ?owner)
       (domain_delegates ?owner ?reader)
       (authorized_dom ?reader))
 
-    ;; 4. Stratified negation: cross-tenant dirty-cone leak & clean partition
+    ;; Stratified negation: cross-tenant dirty-cone leak & clean partition
     (rule (tenant_leak ?n ?d)
       (dirty ?n)
       (node_domain ?n ?d)
@@ -74,19 +76,19 @@
 
     (limits 4096 32768 131072)))
 
-(def %policy-cone-mu (make-completion-fifo-gate 'kont-ascent-policy-cone))
+(def %policy-cone-gate (make-completion-fifo-gate 'kont-ascent-policy-cone))
 (def %policy-cone-prog (make-atomic-box #f))
 
 (def (%get-policy-dirty-cone-program)
   (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
-      (with-completion-fifo-gate %policy-cone-mu
+      (with-completion-fifo-gate %policy-cone-gate
         (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
             (let ((prog (%make-policy-dirty-cone-program)))
               (atomic-box-set! %policy-cone-prog prog (memory-order release))
               prog)))))
 
 (def (%valid-u32-dom? x) => :boolean
-  (and (integer? x) (exact? x) (>= x 1) (<= x +rc-max-u32+)))
+  (and (integer? x) (exact? x) (>= x 1) (<= x +max-policy-domain-u32+)))
 
 (def (%valid-node-list? xs) => :boolean
   (and (list? xs) (andmap string? xs)))
@@ -104,10 +106,6 @@
        (andmap (lambda (e) (and (pair? e) (%valid-u32-dom? (car e)) (%valid-u32-dom? (cdr e)))) xs)))
 
 ;; Run compiled `:gerbil-ascent` Semi-Naive Datalog over `(nodes, dep-edges, seeds, node-doms)`.
-;;   - `dep-edges` is a list of `(parent-key . child-key)` invalidation edges.
-;;   - `node-doms` is a list of `(node-key . u32-domain-tag)` pairs.
-;;   - `domain-tag:` is `#f` (all tenants) or exact integer in `[1, 2^32-1]`.
-;;   - `delegations:` is an optional list of `(owner-dom . reader-dom)` tenant delegations.
 ;; Fails closed:
 ;;   - `400` on malformed nodes/edges/seeds/domains/delegations,
 ;;   - `422` if `cycle_node` is non-empty (cyclic dependency DAG),
@@ -215,10 +213,9 @@
          (else
           (values #t 200 rep))))))))
 
-;; Dual-engine cross-check: runs live `:gerbil-ascent` Semi-Naive Datalog dirty-cone
-;; and enforces exact 1:1 set equality with `:std/algorithm/graph` CSR `csr-dirty`.
-;; Fails closed with `422` if any dual-engine divergence or cycle is observed, or `403`
-;; if the Datalog fixpoint derives any `tenant_leak`.
+;; Dual-engine cross-check: runs `:gerbil-ascent` Semi-Naive Datalog dirty-cone
+;; and enforces exact set equality with `:std/algorithm/graph` CSR `csr-dirty`.
+;; Fails closed with `422` on divergence or cycle, or `403` on `tenant_leak`.
 (def (ascent-verify-dirty-cone-parity nodes dep-edges seeds node-doms dtag csr-dirty
                                       delegations: (dels '()))
   (let-values (((ok? code rep)

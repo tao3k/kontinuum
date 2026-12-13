@@ -59,8 +59,8 @@
 
 (def +default-ascend-davinci-physics+
   (make-ascend-davinci-physics
-    64.0    ;; Coalesced HBM slice bandwidth (GB/s)
-    256.0   ;; On-chip L1 `H_spine` buffer bandwidth (GB/s)
+    64.0    ;; Coalesced HBM slice transfer rate (GB/s)
+    256.0   ;; On-chip L1 `H_spine` buffer transfer rate (GB/s)
     1.6     ;; Vector SIMD FP16/FP32 throughput (TFLOPS/core)
     12.8    ;; Cube 16x16 Fractal MMA throughput (TFLOPS/core)
     0.6     ;; Vector dispatch wakeup overhead (us)

@@ -18,7 +18,7 @@
           kontinuum.layer.kernel
           kontinuum.cap.declarative-tile-crucible
           kontinuum.cap.funflow-formal-cas-skip
-          kontinuum.cap.roofline-residual-attribution
+          kontinuum.cap.pareto-residual-attribution
           kontinuum.cap.pareto-self-crystallization
           kontinuum.cap.llm-json-feedback
           kontinuum.cap.shannon-wave-boundary-verification
@@ -132,7 +132,7 @@
           compute-wave-relay-latency-us:                   impl.compute-wave-relay-latency-us
           solve-wave-schedule-plan:                        impl.solve-wave-schedule-plan
           validate-cross-node-failover-witness:            impl.validate-cross-node-failover-witness
-          compute-normalized-roofline-drift-bps:           impl.compute-normalized-roofline-drift-bps
+          compute-normalized-pareto-drift-bps:             impl.compute-normalized-pareto-drift-bps
           wave-boundary-receipt->hash:                     impl.wave-boundary-receipt->hash
           build-crucible-llm-feedback:                     impl.build-crucible-llm-feedback
           crucible-llm-feedback->json:                     impl.crucible-llm-feedback->json

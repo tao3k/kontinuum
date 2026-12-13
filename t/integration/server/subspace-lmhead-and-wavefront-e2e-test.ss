@@ -85,8 +85,8 @@
   (test-suite "Phase 74: ADR-0121 Active-Subspace Sparse LM-Head & SRFI-226 Branching Wavefront"
 
     (test-case "1. Pre-GEMV multi-plane intersection, empty 422 & Qwen4/Gemma-4 DRAM savings"
-      (let ((qw (compute-subspace-bandwidth-savings 151665 128 2048))
-            (gm (compute-subspace-bandwidth-savings 262144 128 3840)))
+      (let ((qw (compute-subspace-bpat-savings 151665 128 2048))
+            (gm (compute-subspace-bpat-savings 262144 128 3840)))
         (check (hash-get qw "row_bytes_q6k") => 1680)
         (check (< (* (hash-get qw "sparse_weight_bytes") 1000) (hash-get qw "dense_weight_bytes")) => #t)
         (check (< (* (hash-get gm "sparse_weight_bytes") 2000) (hash-get gm "dense_weight_bytes")) => #t))
