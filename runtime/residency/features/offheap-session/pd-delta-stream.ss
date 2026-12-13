@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency
 ;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Pipelined Chunk-Overlap Disaggregated Prefill/Decode `Delta-KV` Stream Lane
-;;; (`server/actor-protocol/pd-delta-stream.ss`, `REQ-NADPLP-1`, `REQ-NADPLP-6`).
+;;; (`runtime/residency/features/offheap-session/pd-delta-stream.ss`, `REQ-NADPLP-1`, `REQ-NADPLP-6`).
 ;;;
 ;;; Extracted from `pd-handoff.ss` (re-exported there for 100% ABI parity):
 ;;;   - Zero heap-allocated boxed counters: all 5 stream counters + 128B-isolated
@@ -21,7 +21,7 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-session
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
 

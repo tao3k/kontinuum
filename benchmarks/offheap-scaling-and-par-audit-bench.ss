@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-session)
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/session)
 
 (def %pass (string->utf8 "kont-oh-scale-pass"))
 (def (now-s) (exact->inexact (time->seconds (current-time))))

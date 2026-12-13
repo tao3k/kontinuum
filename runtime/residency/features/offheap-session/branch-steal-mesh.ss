@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Cross-Process `WSDeque` Speculative Branch Stealing Mesh
-;;; (`server/actor-protocol/branch-steal-mesh.ss`, Lever H15).
+;;; (`runtime/residency/features/offheap-session/branch-steal-mesh.ss`, Lever H15).
 ;;;
 ;;; Enables lock-free, at-most-once stealing of parked delimited-continuation
 ;;; `BranchActor` slots across OS processes / TB5 peers over authenticated
@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/merkle-kv-prefix)
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix)
 
 (export branch-steal-victim
         branch-steal-victim?

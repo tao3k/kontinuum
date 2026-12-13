@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency
 ;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
 ;;; Bi-Temporal Causal Merkle KV-Prefix Index & 1-RTT Bit-30 Opcode-12 Probe
-;;; Actor (`server/actor-protocol/merkle-kv-prefix.ss`):
+;;; Actor (`runtime/residency/features/offheap-session/merkle-kv-prefix.ss`):
 ;;;   - Zero raw mutexes: 32-shard inline CAS chain directory, `ConcurrentTable`
 ;;;     atomic `concurrent-table-update!` hash buckets, atomic `watermark-snap`
 ;;;     retraction join-semilattice, and monotonic CAS-min `valid-len` shrink.

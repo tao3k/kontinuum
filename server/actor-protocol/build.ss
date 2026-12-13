@@ -8,16 +8,9 @@
   (.o spec:
       '("serve-ensemble"
         "cluster-router"
-        "offheap-session"
-        "pd-delta-stream"
-        "merkle-kv-prefix"
-        "branch-steal-mesh"
         "idwr-mesh-actor"
         "idwr-formal-oracles"
         "idwr-triplane-tx"
         "idwr-nested-triplane"
-        "expert-mesh-directory"
-        "expert-raw-slab-lane"
-        "residency-mesh-bridge"
         "serving-convergence-turn"
         "serving-convergence-actor")))

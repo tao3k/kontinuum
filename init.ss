@@ -260,7 +260,9 @@
       +silicon-concurrency
       +triple-overlap-scheduler
       +request-cascade
-      +idwr-mesh)
+      +idwr-mesh
+      +offheap-session
+      +expert-mesh)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

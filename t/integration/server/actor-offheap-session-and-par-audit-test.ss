@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-session
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/session
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/pd-handoff)
 

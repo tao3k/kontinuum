@@ -63,6 +63,8 @@
         silicon-concurrency: [Object optional: #t]
         triple-overlap-scheduler: [Object optional: #t]
         request-cascade: [Object optional: #t]
-        idwr-mesh: [Object optional: #t])
+        idwr-mesh: [Object optional: #t]
+        offheap-session: [Object optional: #t]
+        expert-mesh: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

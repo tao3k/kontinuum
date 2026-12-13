@@ -27,11 +27,11 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-session
-        :tao3k/kontinuum/server/actor-protocol/pd-delta-stream
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/session
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/pd-delta-stream
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
 
-(export (import: :tao3k/kontinuum/server/actor-protocol/pd-delta-stream)
+(export (import: :tao3k/kontinuum/runtime/residency/features/offheap-session/pd-delta-stream)
         cluster-credit-ledger
         cluster-takeover-tracker
         cluster-install-takeover-hook!

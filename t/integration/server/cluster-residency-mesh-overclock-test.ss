@@ -32,8 +32,8 @@
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
         :tao3k/kontinuum/runtime/residency/cluster-overclock-planner
-        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
-        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
 
 (export cluster-residency-mesh-overclock-test)
 

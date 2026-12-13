@@ -43,7 +43,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/server/actor-protocol/expert-raw-slab-lane)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/raw-slab-lane)
 
 (export tier1-hot-slab-exec-and-cross-host-transfer-test)
 

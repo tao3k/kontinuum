@@ -48,8 +48,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
-        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
 
 (export cluster-slab-transfer-and-gossip-test)
 

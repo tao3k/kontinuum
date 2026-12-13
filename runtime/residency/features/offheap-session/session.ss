@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency
 ;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
 ;;; Authenticated Lane-0 `HKDF-SHA256` Off-Heap Session Negotiation & Zero-GC
-;;; Bulk Slab Streamer (`server/actor-protocol/offheap-session.ss`):
+;;; Bulk Slab Streamer (`runtime/residency/features/offheap-session/session.ss`):
 ;;;   - Zero raw mutexes: single-owner `spawn-actor` acceptor lifecycle +
 ;;;     wait-free `ConcurrentTable` peer-servers + atomic CAS `%oh-sess-snap`
 ;;;     rekey-vs-close client ownership (zero leaked sockets, zero double-close).

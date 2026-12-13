@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Distributed `ADR-0074` P2P Cold-Expert Residency Directory
-;;; (`server/actor-protocol/expert-mesh-directory.ss`, Lever H6 prep).
+;;; (`runtime/residency/features/expert-mesh/directory.ss`, Lever H6 prep).
 ;;;
 ;;; Zero-FFI lock-free `ConcurrentTable` directory tracking peer residency of
 ;;; MoE experts across `Qwen4-35B-A3B` / `Gemma-4-26B-A4B-it` clusters using the

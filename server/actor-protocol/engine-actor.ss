@@ -40,7 +40,7 @@
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage

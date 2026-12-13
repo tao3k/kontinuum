@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 
 (export regime-champion-federated-transfer-e2e-test)

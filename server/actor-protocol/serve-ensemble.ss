@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
-        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
 
 (export serve-ensemble-handle
         make-serve-ensemble-handle

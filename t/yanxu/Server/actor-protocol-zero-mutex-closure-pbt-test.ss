@@ -31,10 +31,10 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest
-        :tao3k/kontinuum/server/actor-protocol/merkle-kv-prefix
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-router
-        :tao3k/kontinuum/server/actor-protocol/offheap-session
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/session
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
 (export actor-protocol-zero-mutex-closure-spec-test

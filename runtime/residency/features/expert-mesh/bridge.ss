@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Cluster Actor-Protocol Residency Mesh Bridge
-;;; (`server/actor-protocol/residency-mesh-bridge.ss`, ADR-0074 Phases 21–22).
+;;; (`runtime/residency/features/expert-mesh/bridge.ss`, ADR-0074 Phases 21–22).
 ;;;
 ;;; Cleanly bridges standalone runtime residency/causality engines:
 ;;;   - `runtime/residency/stratum-lazy-loader`
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/directory
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime)
 

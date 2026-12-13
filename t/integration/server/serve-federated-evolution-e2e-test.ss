@@ -52,7 +52,7 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap)
 
