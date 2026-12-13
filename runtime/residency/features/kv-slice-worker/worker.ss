@@ -110,7 +110,7 @@
             (%read-kv-gate-mode)
             (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))))
 
-;; RT-161: Lock-free immutable config snapshot eliminates bare-mutable fan-out races.
+;; Lock-free immutable config snapshot eliminates bare-mutable fan-out races.
 (def *kv-cfg-snapshot* (make-atomic-box (%build-kv-cfg-snapshot)))
 (def *kv-cfg-slice-slabs-override* (make-atomic-fxbox 0))
 
@@ -135,7 +135,7 @@
 (def (kv-prefetch-gate-mode) => :string (:- (vector-ref (%kv-cfg) 5) :string))
 
 ;; Maximum slabs copied per interleaved wave while an SSE/SLA streaming victim is active.
-;; RT-161: Pressure-adaptive contraction via `SliceResidencyGovernor` (192 -> 96 -> 32 -> 0).
+;; Pressure-adaptive contraction via `SliceResidencyGovernor` (192 -> 96 -> 32 -> 0).
 (def (kv-slice-slabs-config)
   => :fixnum
   (let* ((ov (atomic-fxbox-ref *kv-cfg-slice-slabs-override* (memory-order acquire)))
@@ -184,7 +184,7 @@
 
 ;; Unified Lane B background worker handlers executing bounded `'restore-slice`
 ;; (DRAM->HBM) and `'offload-slice` (HBM->DRAM) transfers over disjoint slabs.
-;; RT-111: Unwind-safe fail-closed exception handling guarantees `p.pf-state`/`p.off-state`
+;; Unwind-safe fail-closed exception handling guarantees `p.pf-state`/`p.off-state`
 ;; transitions to `3` and `(completion-post! comp next-st)` ALWAYS executes, preventing
 ;; permanent scheduler deadlock in `await-pinned-prefetch!` / `abort-pinned-offload!`.
 (def (%handle-restore-slice-msg! msg)
@@ -203,7 +203,7 @@
       (with-catch
         (lambda (_e) (set! next-st 3))
         (lambda ()
-          ;; RT-161: Abort DRAM->HBM restore slice fail-closed if breaker tripped OPEN
+          ;; Abort DRAM->HBM restore slice fail-closed if breaker tripped OPEN
           ;; or MemoryGovernor denied GPU admission (never copies into HBM under critical!).
           (let-values (((adm? plvl madm?) (slice-residency-live-state)))
             (if (not (slice-residency-kv-restore-admissible? adm? plvl madm?))

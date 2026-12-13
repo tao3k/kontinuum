@@ -320,7 +320,7 @@
 
 ;; Atomic sealed local policy transition (`SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean`):
 ;; Rejects out-of-envelope mutations, trust-radius widening, or unsolicited
-;; distributed `RT-1..RT-12` activation, retaining `cur` unchanged.
+;; distributed ` activation, retaining `cur` unchanged.
 (def (evolve-policy-safe (cur : sealed-epistemic-policy)
                          (cand : sealed-epistemic-policy)) => sealed-epistemic-policy
   (if (and (policy-within-envelope? cand)

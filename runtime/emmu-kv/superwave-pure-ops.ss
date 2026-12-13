@@ -345,7 +345,7 @@
           (not (fx= (u32vector-ref parent 0) 0))
           (not (fx= (u16vector-ref ancestor-mask 0) 1)))
     0
-    ;; Validate causal DAG & exact ancestor closure (RT-1)
+    ;; Validate causal DAG & exact ancestor closure
     (let vlp ((i 1 :- :fixnum))
       (cond
         ((fx< i K)

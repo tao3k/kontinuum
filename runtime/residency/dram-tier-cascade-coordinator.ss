@@ -4,7 +4,7 @@
 ;;;
 ;;; Unified 3-Tier NVMe <-> Ping-Pong Active DRAM <-> Sparse HBM Epistemic
 ;;; Cascade Coordinator (`runtime/residency/dram-tier-cascade-coordinator.ss`,
-;;; `REQ-DELC-40`, `RT-112`, `RT-116`).
+;;; `REQ-DELC-40`).
 ;;;
 ;;; Breaks BOTH the "Destructive Restore Ping-Pong" shackle AND the "Tier-3
 ;;; NVMe -> HBM OOM Bypass" shackle in pure Gerbil Scheme (`:clan/poo` +
@@ -19,11 +19,11 @@
 ;;;   4. Selective `{sinks} U Top-K` NVMe -> DRAM promotion streamed strictly through
 ;;;      `DramDoubleBufferStreamer` (`O(2 * bank_bytes)`) with per-slab Merkle digest
 ;;;      verification and atomic rollback on any mid-flight I/O or checksum failure
-;;;      (`0` orphan DRAM slabs leaked, `RT-116`).
+;;;      (`0` orphan DRAM slabs leaked).
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
@@ -217,7 +217,7 @@
                              (+ (unbox (.@ self shadow-bytes-box)) need))
                    'ok)))))))))
 
-  ;; RT-112: Zero-Copy Instant HBM Drop (`'dual-shadow -> 'dram-only`, `0` DRAM bytes copied!)
+  ;; Zero-Copy Instant HBM Drop (`'dual-shadow -> 'dram-only`, `0` DRAM bytes copied!)
   ;; or standard copy drop (`'hbm-only -> 'dram-only`) when HBM needs headroom.
   .drop-hbm-to-dram!:
   (lambda (seq-id expected-epoch)
@@ -255,7 +255,7 @@
                    (values 'copied-to-dram need)))))
             (else (values 'invalid-tier 0)))))))
 
-  ;; RT-116: Demote cold `'dram-only` sequence to Tier-3 NVMe while retaining `< 2%`
+  ;; Demote cold `'dram-only` sequence to Tier-3 NVMe while retaining `< 2%`
   ;; landmark index + exact per-slab FNV-64 Merkle digests in DRAM (`'nvme-indexed`).
   .demote-dram-to-nvme!:
   (lambda (seq-id slab-payloads-vec)
@@ -307,7 +307,7 @@
              (with-catch void (lambda () (.call arb .arbitrage-kv-to-experts! freed)))))
          (values st freed)))))
 
-  ;; RT-116: Selective `{sinks} U Top-K` NVMe -> Ping-Pong DRAM promotion with Merkle digest
+  ;; Selective `{sinks} U Top-K` NVMe -> Ping-Pong DRAM promotion with Merkle digest
   ;; verification and ATOMIC ROLLBACK on any mid-flight failure (`0` orphan DRAM slabs!).
   .promote-nvme-selective-to-dram!:
   (lambda (seq-id top-k fetch-slab-fn)
@@ -416,7 +416,7 @@
                (values 'promoted picked (* (length picked) sb))
                (values st-res '() 0))))))))
 
-  ;; RT-112 / RT-116: Two-stage DRAM pressure reclamation:
+  ;; Two-stage DRAM pressure reclamation:
   ;;   Stage 1: Shed clean `'dual-shadow` copies FIRST (`0` recompute loss!).
   ;;   Stage 2: If still short, demote idle `'dram-only` entries to `'nvme-indexed`
   ;;            (retaining `< 2%` landmarks).
@@ -511,8 +511,8 @@
         arbitrator: arb)))
 
 (def (dram-tier-cascade-coordinator? x) => :boolean
-  (if (and x
-           (with-catch (lambda (_e) #f)
-             (lambda () (and (hash-table? (.@ x entries))
-                             (integer? (.@ x bank-bytes))))))
+  (if (and (object? x)
+           (.has? x entries) (.has? x bank-bytes)
+           (hash-table? (.@ x entries))
+           (integer? (.@ x bank-bytes)))
     #t #f))

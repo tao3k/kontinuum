@@ -93,7 +93,7 @@
    bg-next              ;; s32vector[4096]
    bg-counts            ;; u32vector[4096]
    ;; Persistent reusable async P-Core Overlap Actor (`:std/sync/channel` + `:std/sync/completion`)
-   ov-mu                ;; lifecycle mutex guarded solely by `with-owned-mutex-wait`
+   ov-mu                ;; lifecycle mutex guarded solely by `with-completion-fifo-gate`
    ov-req-ch            ;; native lock-free FIFO `:std/sync/channel` (or #f when closed)
    ov-actor             ;; #f or live background Actor thread
    ov-req-seq           ;; monotonic request epoch
@@ -280,7 +280,7 @@
 
 ;; Zero-copy, zero-division loop-interchanged signed strided-block orthogonal sketch
 ;; (`h-f32[off..off+H) -> unit-norm R^d`). Uses unboxed flonum accumulators and exact
-;; per-bucket summation order `i = j, j+d, j+2d, ...` with zero modulo/quotient ops.
+;; per-bucket summation order `i = j, j+d, j+2d, . with zero modulo/quotient ops.
 (def (latent-sketch-hidden-slice-into! (h-f32 : :f32vector) (off : :fixnum) (H : :fixnum)
                                        (out-f64 : :f64vector) (d : :fixnum))
   (declare (not safe))
@@ -565,7 +565,7 @@
 
 ;; Lazy persistent reusable overlap Actor (spawned at most ONCE per open session;
 ;; monotonic once-closed latch forbids post-close resurrection).
-;; Caller MUST hold `(latent-propagator-state-ov-mu st)` via `with-owned-mutex-wait`.
+;; Caller MUST hold `(latent-propagator-state-ov-mu st)` via `with-completion-fifo-gate`.
 ;; Uses native `:std/sync/channel` FIFO queue + per-handle one-shot `:std/sync/completion`
 ;; so proposal exceptions or continuation escapes wake joiners cleanly instead of deadlocking,
 ;; pipelined launches never clobber arguments or alias results, and `close-overlap!` drains

@@ -205,7 +205,7 @@
       out)
     '()))
 
-;; RT-11a: Hibernating a residency lease reclaims memory dimensions `[2..n-1]`
+;; Hibernating a residency lease reclaims memory dimensions `[2..n-1]`
 ;; ONLY while retaining `[primaries (0), aux (1)]` role mutex ownership!
 (.defmethod (lease-reclaim-vector (_policy (prototype PlatformHeadroomPolicy.)) handle)
   (let* ((held (lease-handle-held-vec handle))

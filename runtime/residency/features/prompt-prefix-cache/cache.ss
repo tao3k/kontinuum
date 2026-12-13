@@ -77,7 +77,7 @@
     auto-evict?: #t
     on-evict!: %release-subblock-entry!))
 
-;; `Std.Telemetry` compiled 128B `still` sink in SRFI-230 atomic-box (`RT-175`, zero torn reset).
+;; `Std.Telemetry` compiled 128B `still` sink in SRFI-230 atomic-box (``, zero torn reset).
 (def (%make-sb-saved-sink)
   (make-still-telemetry-sink 2 '(saved-prefill-tokens)))
 (def %sb-saved-sink-box
@@ -180,7 +180,7 @@
         (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
           (let ((now (%prefix-now-ms)))
             (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
-              ;; RT-175: Suppress new HBM COW forks and actively sweep unpinned snapshots
+              ;; Suppress new HBM COW forks and actively sweep unpinned snapshots
               ;; under high pressure (`lvl >= 2`) or breaker OPEN!
               (begin
                 (atomic-fxbox-fetch-add! *sb-pressure-suppressions* 1 (memory-order relaxed))

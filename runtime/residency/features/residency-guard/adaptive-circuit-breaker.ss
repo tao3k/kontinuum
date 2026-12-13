@@ -596,7 +596,7 @@
               (else
                (values #t #f 'admitted bud)))))))))
 
-;; RT-119: Cancel a HALF_OPEN probe that was denied before executing on GPU
+;; Cancel a HALF_OPEN probe that was denied before executing on GPU
 ;; (e.g. track hibernated/switching) WITHOUT crediting `probe-ok-streak`!
 (def (circuit-breaker-abort-probe! (cb : residency-breaker)
                                    (wave-epoch-opt #f)) => :symbol
@@ -610,7 +610,7 @@
           c.state))
       :symbol))
 
-;; Exact-once epoch-fenced wave completion / exception unwind handler (`RT-118`):
+;; Exact-once epoch-fenced wave completion / exception unwind handler:
 ;;   - Ignores stale probes whose epoch no longer matches `active-probe-epoch`
 ;;     (never clobbers a newer live probe or re-trips a freshly reset breaker!)
 ;;   - Ignores stale normal waves from prior epochs or when breaker is already `'open`
@@ -626,13 +626,13 @@
                   (with-completion-fifo-gate (residency-breaker-mu cb)
                     (using (c cb :- residency-breaker)
                       (cond
-                        ;; RT-118a: Stale probe fence (wrong epoch or post-reset/trip)
+                        ;; Stale probe fence (wrong epoch or post-reset/trip)
                         ((and is-probe?
                               (or (fx= c.active-probe-epoch 0)
                                   (and (fixnum? wave-epoch-opt)
                                        (not (fx= (:- wave-epoch-opt :fixnum) c.active-probe-epoch)))))
                          (values c.state '()))
-                        ;; RT-118c: Stale pre-trip normal wave fence
+                        ;; Stale pre-trip normal wave fence
                         ((and (not is-probe?)
                               (or (eq? c.state 'open)
                                   (and (fixnum? wave-epoch-opt)

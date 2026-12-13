@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
-;;; Feature:   ExecutionResidencyGovernor (`REQ-DELC-57`, `RT-188..RT-194`)
+;;; Feature: ExecutionResidencyGovernor (`REQ-DELC-57`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP execution residency governor
 ;;; unifying decode, blind actuator, inference engine, Tier-2 DRAM bank,

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 16: Gerbil Ecosystem Neuro-Symbolic Amplification
+;;; Gerbil Ecosystem Neuro-Symbolic Amplification
 ;;; (`runtime/residency/features/idwr-mesh/ascent-mesh.ss`, `REQ-IDWR-13`, ADR-0073, ADR-0081):
 ;;;
 ;;;   Fuses Kontinuum's three Gerbil Scheme pillars into a single open-world

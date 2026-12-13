@@ -18,7 +18,7 @@
 (import :std/encoding/json
         :std/sync/atomic
         :std/sync/spinlock
-        (only-in :clan/poo/object .o .@ .cc .call .mix .slot? object?)
+        (only-in :clan/poo/object .o .@ .cc .call .mix .slot? .has? object?)
         (only-in :clan/poo/type define-type Type. Record Symbol String Bool List element?)
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types
@@ -380,7 +380,7 @@
                   (if (null? ls)
                     (lp-op (cdr rem) (fx+ op-cnt 1))
                     (let* ((lr  (car ls))
-                           (bid (with-catch (lambda (_) "unknown") (lambda () (.@ lr backend-id)))))
+                           (bid (if (and (object? lr) (.has? lr backend-id)) (.@ lr backend-id) "unknown")))
                       (if (%audit-op-on-lowering? op lr local-sram-b)
                         (lp-lr (cdr ls) (append acc-b (list bid)))
                         (hash ("admitted"          #f)

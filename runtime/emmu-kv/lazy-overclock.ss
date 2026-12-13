@@ -176,7 +176,7 @@
 (def (%used-headroom (ctx : lazy-overclock-ctx))
   (+ (lazy-overclock-ctx-hot-expert-bytes ctx) (%total-oc-bytes ctx)))
 
-;; RT-34a: Count pinned hot-pool slabs so overclock lane-0 shedding never drops
+;; Count pinned hot-pool slabs so overclock lane-0 shedding never drops
 ;; below pinned GPU-active slab bytes and never yanks an in-flight pinned slab.
 (def (%pinned-hot-pool-slots-locked (ctx : lazy-overclock-ctx)) => :fixnum
   (let* ((tot   (fx* (lazy-overclock-ctx-n-layers ctx) (lazy-overclock-ctx-n-experts ctx)))
@@ -195,7 +195,7 @@
                  cnt)))
           (lp (fx+ i 1) next-cnt))))))
 
-;; RT-12c + RT-34a: Synchronize Tier-1 hot-pool slabs with `oc-lane-bytes[0]`
+;; Synchronize Tier-1 hot-pool slabs with `oc-lane-bytes[0]`
 ;; whenever lane 0 is shed so `hot-pool-bytes <= oc-lane-bytes[0]` holds strictly,
 ;; while strictly preserving GPU-pinned (`pins > 0` / `+lazy-pinned-active+`) slabs.
 (def (%evict-excess-hot-pool-locked! (ctx : lazy-overclock-ctx))
@@ -294,7 +294,7 @@
           (make-atomic-fxbox 0)
           0)))))
 
-;; RT-34c: Exact-once atomic destroy fence; freezes all subsequent mutations fail-closed.
+;; Exact-once atomic destroy fence; freezes all subsequent mutations fail-closed.
 (def (lazy-overclock-destroy! ctx)
   (when (lazy-overclock-ctx? ctx)
     (let ((c (:- ctx lazy-overclock-ctx)))
@@ -563,7 +563,7 @@
                       (fxmax 0 (fx- (lazy-overclock-ctx-hot-slots ctx) 1)))
                     (set! (lazy-overclock-ctx-hot-expert-bytes ctx)
                       (max 0 (- (lazy-overclock-ctx-hot-expert-bytes ctx) eb)))
-                    ;; RT-34b: Release any Tier-1 hot-pool slab on BOTH cold unload and warm export!
+                    ;; Release any Tier-1 hot-pool slab on BOTH cold unload and warm export!
                     (when (vector-ref slabs idx)
                       (vector-set! slabs idx #f)
                       (set! (lazy-overclock-ctx-hot-pool-slots ctx)

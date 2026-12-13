@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 43-50 Modular Sibling: Delimited-Control Agentic HTTP/REST Routes &
+;;; 50 Modular Sibling: Delimited-Control Agentic HTTP/REST Routes &
 ;;; Unified Telemetry (`server/delimited-control/http-agent-routes.ss`).
 ;;;   Uses native Gerbil `:std/encoding/json` (`string->json`, `json->string`,
 ;;;   `json->u8vector`) for all RFC-8259 JSON parsing and serialization.
@@ -12,14 +12,15 @@
 ;;;     - Shared JSON/HTTP helpers (`http-str-contains?`, `http-parse-json`,
 ;;;       `http-json-int`, `http-json-string`, `http-send-json!`,
 ;;;       `http-send-sse-json!`, `http-model-slot-from-req`)
-;;;     - `GET  /v1/telemetry`       -> Lock-free unified delimited-control telemetry
-;;;     - `POST /v1/fork`            -> COW multi-shot counterfactual cross-model fork
-;;;     - `POST /v1/hibernate`       -> FNV-1a-sealed continuation cut + 0 MiB Worker exit
-;;;     - `POST /v1/resume`          -> Fail-closed FNV-1a verify + cold-boot new Worker PID
+;;;     - `GET /v1/telemetry` -> Lock-free unified delimited-control telemetry
+;;;     - `POST /v1/fork` -> COW multi-shot counterfactual cross-model fork
+;;;     - `POST /v1/hibernate` -> FNV-1a-sealed continuation cut + 0 MiB Worker exit
+;;;     - `POST /v1/resume` -> Fail-closed FNV-1a verify + cold-boot new Worker PID
 ;;;     - `POST /v1/agent/tool-loop` -> Zero-RAM-park (`active_big=0`) SSE tool-loop
-;;;     - `POST /v1/search`          -> 3-prompt COW pruned search + OS SIGKILL self-heal
+;;;     - `POST /v1/search` -> 3-prompt COW pruned search + OS SIGKILL self-heal
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
@@ -209,7 +210,7 @@
                      (ckptr    (.@ gw ckptr))
                      (pre-toks (max 2 (min 16 raw-pre)))
                      (rem-toks (max 2 (min 16 raw-rem)))
-                     (path     (string-append "/tmp/kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt")))
+                     (path     (runtime-scratch-path (string-append "kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt"))))
                 (let-values (((_is-g slot _mid) (http-model-slot-from-req req body "model" gw)))
                   (let* ((hib
                            (with-hibernating-continuation ckptr sess

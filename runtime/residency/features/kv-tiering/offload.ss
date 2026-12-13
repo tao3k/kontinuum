@@ -46,9 +46,9 @@
 
 (def *kv-offload-events*         (make-atomic-fxbox 0))
 (def *kv-dram-evictions*         (make-atomic-fxbox 0))
-;; RT-105: Lock-free floor-governed Host DRAM KV byte cap (`0` = unbound/default).
+;; Lock-free floor-governed Host DRAM KV byte cap (`0` = unbound/default).
 (def *kv-dram-floor-cap-bytes*   (make-atomic-box 0))
-;; RT-150: Lock-free host unified memory budget (MiB) published by MemoryGovernor (0 = arena-proportional).
+;; Lock-free host unified memory budget (MiB) published by MemoryGovernor (0 = arena-proportional).
 (def *kv-dram-host-budget-mb*    (make-atomic-fxbox 0))
 
 (def (kv-offload-set-dram-floor-cap-bytes! (cap-bytes : :integer))
@@ -94,7 +94,7 @@
 (def (configure-kv-dram-pool! (st : server-state))
   => :void
   (using (s st :- server-state)
-    ;; RT-104: Exact pure-Scheme `(max-free-blocks prewarm)` order — never pass `(1 cap)`!
+    ;; Exact pure-Scheme `(max-free-blocks prewarm)` order — never pass `(1 cap)`!
     (emmu-arena-dram-set-pool-config! s.arena
                                        (if (kv-dram-pool-enabled?)
                                          (kv-tiering-dram-cap s)
@@ -109,7 +109,7 @@
   (using (s st :- server-state)
     (let* ((slab-b    (fxmax 1 s.bytes-per-block))
            (env-cap   (env-int "KONTINUUM_KV_DRAM_MAX_BLOCKS" 0))
-           ;; RT-105 / RT-150: Hardware-proportional Shadow-DRAM cap via `WaveHorizonGovernor`
+           ;; Hardware-proportional Shadow-DRAM cap via `WaveHorizonGovernor`
            ;; (eradicates static 2048 MiB cliff while respecting explicit floor/env overrides).
            (floor-b   (kv-offload-dram-floor-cap-bytes))
            (host-mb   (kv-offload-host-budget-mb))
@@ -163,7 +163,7 @@
            (else (< (vector-ref a 3) (vector-ref b 3))))))
       xs)))
 
-;; RT-112: Two-stage DRAM cap reclamation:
+;; Two-stage DRAM cap reclamation:
 ;;   Stage 1: Shed dual-resident clean CoW DRAM shadows (`ps.seq && ps.offload`) FIRST
 ;;            at ZERO recompute loss (HBM copy stays 100% live!).
 ;;   Stage 2: Only if still over `cap`, evict oldest DRAM-only cold entries.
@@ -231,7 +231,7 @@
             (radix-release! s.radix ps.phash))
           (if (fx= (emmu-seq-offload-commit! off ps.seq) 1)
             (begin
-              ;; RT-112: Destroy any superseded prior shadow before publishing `off` (0 leaks!).
+              ;; Destroy any superseded prior shadow before publishing `off` (0 leaks!).
               (when (and ps.offload (not (eq? ps.offload off)))
                 (emmu-offload-seq-destroy! ps.offload))
               (set! ps.seq #f)
@@ -283,7 +283,7 @@
           (let ((nblks (emmu-seq-block-count ps.seq)))
             (if (fx<= nblks 0)
               0
-              ;; RT-112: Zero-Copy Instant Shadow Re-Drop when clean retained DRAM shadow
+              ;; Zero-Copy Instant Shadow Re-Drop when clean retained DRAM shadow
               ;; matches live HBM `ps.seq` block-for-block (`0` DRAM bytes copied!).
               (if (and ps.offload
                        (emmu-offload-seq-matches-hbm-seq? s.arena ps.offload ps.seq))
@@ -434,7 +434,7 @@
           (let ((sorted (if (kv-dram-cow-dedup-enabled?)
                           (sort-group-coherent-lru cands)
                           (sort-lru-candidates cands))))
-            ;; RT-150: Zero-Copy Shadow-First Reclamation Pass!
+            ;; Zero-Copy Shadow-First Reclamation Pass!
             ;; Before stalling on any synchronous HBM->DRAM memcpy, instantly redrop HBM blocks
             ;; for entries already carrying a matching clean retained Shadow-DRAM copy (0 bytes copied!).
             (when (and offload-on? (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))

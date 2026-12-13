@@ -62,7 +62,7 @@
   (reset-emmu-observability-quota-serving!)
   (reset-emmu-audit-policy-serving!)
   (reset-emmu-distributed-protocol-serving!)
-  ;; RT-56: Reset all 5 federated/quorum/handoff/topology/bloom child planes too!
+  ;; Reset all 5 federated/quorum/handoff/topology/bloom child planes too!
   (reset-emmu-distributed-handoff-serving!)
   (reset-emmu-cluster-quorum-serving!)
   (reset-emmu-federated-reconciler-serving!)
@@ -75,7 +75,7 @@
     (let ((fw (hash-get *emmu-session-firewall-table* tenant)))
       (and fw (CausalFirewallState-quarantined? fw)))))
 
-;; RT-56b: Bounded per-tenant state tables (`<= 4096` distinct tenants) blocking OOM DoS!
+;; Bounded per-tenant state tables (`<= 4096` distinct tenants) blocking OOM DoS!
 (def (%get-or-init-tenant-ema! tenant)
   (or (hash-get *emmu-session-ema-table* tenant)
       (and (< (hash-length *emmu-session-ema-table*) +max-emmu-session-tenants+)
@@ -91,7 +91,7 @@
              fw))))
 
 (def (%parse-opt-bool j key default-val)
-  ;; RT-56b: Strict JSON boolean parser — rejects truthy strings/ints like `"false"` or `0`!
+  ;; Strict JSON boolean parser — rejects truthy strings/ints like `"false"` or `0`!
   (if (not (hash-key? j key))
     default-val
     (let ((v (hash-get j key)))

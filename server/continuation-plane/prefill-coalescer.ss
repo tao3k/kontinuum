@@ -68,7 +68,7 @@
 (def *pf-adp-waves-clamped*  (make-atomic-fxbox 0))
 (def *pf-adp-chunk-last*     (make-atomic-fxbox 64))
 (def *pf-adp-tokens-sum*     (make-atomic-fxbox 0))
-;; RT-149: SRFI-230 atomic box replacing bare mutable flonum global.
+;; SRFI-230 atomic box replacing bare mutable flonum global.
 (def *pf-wave-submit-s*      (make-atomic-box 0.0))
 
 (def (record-dual-slot-logits-overlap!)
@@ -105,7 +105,7 @@
         (let* ((hr (memory-governor-hard-headroom-mb))
                (slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
                (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
-          ;; RT-149: Hardware-proportional SSM slot pin check + pressure/breaker gate
+          ;; Hardware-proportional SSM slot pin check + pressure/breaker gate
           ;; (replaces static 32 MiB cliff and blocks extra SSM pinning under pressure).
           (wave-horizon-ssm-pin-admissible? hr slot-mb rwg-lvl))))))
 
@@ -636,7 +636,7 @@
                     (let ((nt (c-kont-batch-result-token s.bctx-pf fin-row)))
                       (set! rr.spec-passes (fx+ rr.spec-passes 1))
                       (pin-ttl-fn s rr)
-                      ;; RT-149: Utilization & pressure-driven tight SSM pool cleanup
+                      ;; Utilization & pressure-driven tight SSM pool cleanup
                       ;; (replaces hardcoded `cap <= 7` magic constant).
                       (when (and (= rr.spine-hash 0)
                                  (not rr.verify-logits?)

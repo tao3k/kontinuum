@@ -540,10 +540,10 @@
 
 ;; Probes a list of `(peer-did . actor-name)` pairs (or plain `peer-did` strings)
 ;; using a two-phase root-first short-circuit strategy:
-;;   Phase 1: 48-byte root-only probes (`resolve-partial?: #f`). Immediately
+;;   Stage 1: 48-byte root-only probes (`resolve-partial?: #f`). Immediately
 ;;            short-circuits on the first live `'full-hit` (`match == n` is a
 ;;            provable global maximum per Lean 4 Thm 10!).
-;;   Phase 2: Only if no peer holds the full root and `resolve-partial?` is `#t`,
+;;   Stage 2: Only if no peer holds the full root and `resolve-partial?` is `#t`,
 ;;            narrows partial divergence across reachable peers and selects the
 ;;            `argmax` live non-retracted peer via CBMC-verified selector.
 ;; Returns `(values best-peer-did status start-block missing-blocks total-wire-b total-rtts)`.
@@ -562,7 +562,7 @@
              (pdid (if (pair? first-p) (:- (car first-p) :string) (:- first-p :string))))
         (values pdid 'skip-short-prompt 0 n 0 0)))
      (else
-      ;; Phase 1: 48-byte root-only probes with instant full-hit short-circuit.
+      ;; Stage 1: 48-byte root-only probes with instant full-hit short-circuit.
       (let lp1 ((ps peers) (live-ps '()) (cands1 '()) (tot-wb 0) (tot-rtt 0) (st-map '()))
         (if (null? ps)
           (if (or (not partial?) (fx<= n 1) (null? live-ps))
@@ -574,7 +574,7 @@
                        (wst  (let ((p (assoc wdid st-map))) (if p (cdr p) 'miss))))
                   (let-values (((start miss) (merkle-kv-plan-suffix n wml)))
                     (values wdid wst start miss tot-wb tot-rtt)))))
-            ;; Phase 2: partial narrowing strictly across reachable peers.
+            ;; Stage 2: partial narrowing strictly across reachable peers.
             (let lp2 ((rps (reverse live-ps)) (cands2 '()) (wb2 tot-wb) (rtt2 tot-rtt) (sm2 '()))
               (if (null? rps)
                 (let ((win (merkle-kv-select-best-peer (reverse cands2))))

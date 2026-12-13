@@ -380,7 +380,7 @@
   (void))
 
 ;; Internal: fire ONE coalesced batch wave for `batch-slots` (called OUTSIDE `c.mu`!).
-;; RT-28a/b: fail-closed on pre-fire/epoch exceptions (zero waiter deadlock) AND
+;; /b: fail-closed on pre-fire/epoch exceptions (zero waiter deadlock) AND
 ;; re-check `co.aborted?` right before `exec-batch-fn` (zero ghost GPU waves after abort).
 (def (%dispatch-coalesced-batch! (c : mcone-wave-coalescer) (batch-slots : :list)) => :void
   (using (co c :- mcone-wave-coalescer)

@@ -221,7 +221,7 @@
               (set! final-status 'aborted)
               (set! final-reason 'backbone_closed)
               (emit-done-once! 'backbone_closed 'abort-close))
-             ;; RT-54a: Fail closed on duplicate/OOB hole IDs or malformed lease vector
+             ;; Fail closed on duplicate/OOB hole IDs or malformed lease vector
              ((or (not ids-ok?) (not lvec-ok?))
               (set! final-status 'aborted)
               (set! final-reason 'invalid_hole_dag)

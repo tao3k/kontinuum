@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-;;; Feature:   ExecutionResidencyPlatforms (`REQ-DELC-57`, `RT-188`, `RT-190`, `RT-194`)
+;;; Feature: ExecutionResidencyPlatforms (`REQ-DELC-57`)
 ;;;
 ;;; Multi-platform `:clan/poo` execution hardware capability prototypes and
 ;;; lock-free COW `atomic-box` registries. Eliminates hardcoded bandwidth-era

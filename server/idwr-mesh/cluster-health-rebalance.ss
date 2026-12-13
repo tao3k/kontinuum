@@ -524,7 +524,7 @@
                                     (if (not (and (router-aref imp-res 'ok #f) (= (router-aref imp-res 'status 502) 200)))
                                       (set! failed (+ failed 1))
                                       (begin
-                                        ;; Phase 3 commit: evict from source ONLY after target SHA-256 import succeeded!
+                                        ;; Stage 3 commit: evict from source ONLY after target SHA-256 import succeeded!
                                         (router-backend-http-request src-b "POST" ev-ep exp-req adm-tok)
                                         (%hr-rewire-owner! r rid src-idx dst-idx)
                                         (set! moved (+ moved 1))

@@ -659,7 +659,7 @@
    (pf-active?
     (stage-decode-fn ready)
     active)
-   ;; RT-151: Under breaker OPEN / critical memory pressure, collapse all speculative
+   ;; Under breaker OPEN / critical memory pressure, collapse all speculative
    ;; batch amplification (multi-branch, self-spec, M2/M3) directly to minimal w_r = 0!
    ((let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
       (not (wave-horizon-spec-admissible? rwg-admit? rwg-lvl)))

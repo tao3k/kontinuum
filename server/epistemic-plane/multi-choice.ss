@@ -118,7 +118,7 @@
                       (finish-fn s sib rsn))
                     g.siblings)
                   #f))
-               ;; RT-156: Fail closed mid-prefill if ResidencyWaveGuard or MemoryGovernor denied GPU!
+               ;; Fail closed mid-prefill if ResidencyWaveGuard or MemoryGovernor denied GPU!
                ((let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
                   (not (dispatch-residency-fanout-admissible?
                          adm? plvl (memory-governor-admit-allowed?) g.n)))
@@ -558,7 +558,7 @@
   => :void
   (using (s st :- server-state)
     (try
-      ;; RT-156: Fail closed before building/enqueuing multi-choice fanout under breaker OPEN / critical!
+      ;; Fail closed before building/enqueuing multi-choice fanout under breaker OPEN / critical!
       (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
         (if (not (dispatch-residency-fanout-admissible?
                    adm? plvl (memory-governor-admit-allowed?) n-choices))

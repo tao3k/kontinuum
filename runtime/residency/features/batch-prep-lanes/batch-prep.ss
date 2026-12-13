@@ -173,7 +173,7 @@
               (bs-a #f)
               (bs-b #f)
               (bs-out #f))
-         ;; RT-177: Unwind-safe off-heap C bitset teardown (`0` leaks on abort).
+         ;; Unwind-safe off-heap C bitset teardown (`0` leaks on abort).
          (try
            (set! bs-a (emmu-bitset-create vocab-size))
            (set! bs-b (emmu-bitset-create vocab-size))

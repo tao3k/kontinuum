@@ -504,7 +504,7 @@
 (def (%frame-seg (s : :string)) => :string
   (string-append (number->string (string-length s)) ":" s ";"))
 
-;; RT-127: Injective length-prefixed multi-turn + tenant-scoped canonical key
+;; Injective length-prefixed multi-turn + tenant-scoped canonical key
 ;; extraction. Single `"user"` turn without tenant isolation preserves exact
 ;; `content` string for backwards compatibility; multi-turn chats, system/assistant
 ;; roles, or tenant-scoped requests fold EVERY `(role, content)` pair injectively

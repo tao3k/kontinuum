@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 6 & Phase 8 (Track 2): C4-Tile Single-Source Pure `compiler/abi/c/tree`
+;;; ADR-0073 (Track 2): C4-Tile Single-Source Pure `compiler/abi/c/tree`
 ;;; CST Apple Silicon Metal Layer-Fusion Kernels for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`):
 ;;;   Zero hand-written MSL strings — all 8 layer-fusion kernels are authored purely
 ;;;   via `compiler/abi/gpu-dsl` -> `compiler/abi/c/tree` CST, verified Audit0ULP-clean

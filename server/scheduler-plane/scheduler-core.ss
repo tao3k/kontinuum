@@ -200,7 +200,7 @@
                         (atomic-fxbox-set! s.active-reqs n-act (memory-order release))
                         (let ((handle-wave-deny!
                                (lambda (deny-reason)
-                                 ;; RT-139: Eliminate legacy busy-spin livelock on breaker/pressure
+                                 ;; Eliminate legacy busy-spin livelock on breaker/pressure
                                  ;; denial — proactively shed cold KV to Shadow-DRAM, preempt
                                  ;; low-priority active requests, latch drain-lock exit, then yield.
                                  (let* ((arb (default-wave-residency-arbiter))

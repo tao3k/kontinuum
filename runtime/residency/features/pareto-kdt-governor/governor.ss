@@ -357,7 +357,7 @@
               ['snapshot]
               proto:/kontinuum-pareto-kdt-governor timeout: 5.0))
 
-;; RT-163: Lock-free SRFI-230 atomic box eliminates bare-mutable `*live-kdt-governor*` race.
+;; Lock-free SRFI-230 atomic box eliminates bare-mutable `*live-kdt-governor*` race.
 (def *live-kdt-governor-box* (make-atomic-box #f))
 (def *pkdt-live-waves* (make-atomic-fxbox 0))
 (def *pkdt-wave-observer* (make-atomic-box #f))
@@ -376,7 +376,7 @@
       #f)))
 
 ;; architectural contract (`formal contract`): install live Governor-Actor on server startup.
-;; Fixed RT-6a: `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
+;; Fixed `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
   (let ((prev (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (when (pareto-kdt-table? prev)

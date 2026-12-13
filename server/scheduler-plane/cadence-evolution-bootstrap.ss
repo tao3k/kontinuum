@@ -5,7 +5,7 @@
 ;;; Production `kontinuum-serve` Live Open-Cadence Self-Evolution, Physical
 ;;; KV-DRAM Lane Actuator, Turn-Quiescent Tile-Crucible Calibration & Ensemble
 ;;; mTLS Federated Bootstrap (`server/scheduler-plane/cadence-evolution-bootstrap.ss`,
-;;; ADR-0074 Phase 30).
+;;; ADR-0074 ).
 ;;;
 ;;; Unifies on EVERY running `kontinuum-serve` instance (dense OR MoE):
 ;;;   1. Lock-free `wave-meter` receiving every decode wave from `scheduler-core.ss`
@@ -27,7 +27,7 @@
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        (only-in :clan/poo/object .o .@ .call .mix)
+        (only-in :clan/poo/object .o .@ .call .mix .has? object?)
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -246,7 +246,7 @@
            (reg-rules    (let lp ((ms mutators))
                            (cond
                             ((null? ms) '())
-                            ((pair? (with-catch (lambda (_) #f) (lambda () (.@ (car ms) rules))))
+                            ((and (object? (car ms)) (.has? (car ms) rules) (pair? (.@ (car ms) rules)))
                              (:- (.@ (car ms) rules) :list))
                             (else (lp (cdr ms))))))
            (regime-mem   (and regime-memory? (pair? reg-rules)

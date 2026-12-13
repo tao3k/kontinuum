@@ -463,7 +463,7 @@
            (fx= (emmu-disk-store-entry-count ds) 0)
            (concurrent-table-ref *disk-hydrate-ct* req-id #f))
        #f)
-      ;; RT-154: Fail closed before spawning async NVMe->HBM hydrate under floor pressure >= 2!
+      ;; Fail closed before spawning async NVMe->HBM hydrate under floor pressure >= 2!
       ((not (%disk-floor-allows-hbm-hydrate?))
        (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
        (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
@@ -585,7 +585,7 @@
       ((or (not ds) *disk-ssm-decoupled?*
            (fx= (emmu-disk-store-entry-count ds) 0))
        0)
-      ;; RT-117/RT-154: Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
+      ;; Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
       ((not (%disk-floor-allows-hbm-hydrate?))
        (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
        (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
@@ -622,7 +622,7 @@
     (cond
       ((or (not *disk-store*) (fx<= eff-n 0))
        (values #f 0 0.0))
-      ;; RT-154: Enforce floor-pressure gate on synchronous Tier-3 NVMe->HBM restore!
+      ;; Enforce floor-pressure gate on synchronous Tier-3 NVMe->HBM restore!
       ((not (%disk-floor-allows-hbm-hydrate?))
        (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
        (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
@@ -674,7 +674,7 @@
     (cond
       ((or (not *disk-store*) (fx<= lim 0))
        (values #f 0 0.0))
-      ;; RT-154: Enforce floor-pressure gate on AOT Tier-3 Cartridge HBM hydration!
+      ;; Enforce floor-pressure gate on AOT Tier-3 Cartridge HBM hydration!
       ((not (%disk-floor-allows-hbm-hydrate?))
        (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
        (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)

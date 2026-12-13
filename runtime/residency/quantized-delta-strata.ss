@@ -244,7 +244,7 @@
                     (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
                     (values #f 'invalid-domain-tag))
                    ((and old-d (not (= (.@ old-d domain-tag) dtag)))
-                    ;; Cross-tenant overwrite of an active delta-ID MUST fail closed (`RT-79`).
+                    ;; Cross-tenant overwrite of an active delta-ID MUST fail closed.
                     (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
                     (values #f 'cross-tenant-id-collision))
                    ((not comp-ok?)
@@ -263,7 +263,7 @@
                           (set-box! bank-b (+ (unbox bank-b) 1))
                           (values #t (unbox bank-b))))))))))
           .hot-load-batch!:
-            ;; All-or-nothing transactional batch load under a single lock (`RT-79`):
+            ;; All-or-nothing transactional batch load under a single lock:
             ;; ZERO partial deltas leak if ANY entry violates tenant, compression, or norm cap.
             (lambda ((deltas : :list) (req-comp? : :boolean := require-compressed?))
               (with-completion-fifo-gate mu

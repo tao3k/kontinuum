@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/mesh-residency-governor
-;;; Feature:   MeshResidencyGovernor (`REQ-DELC-56`, `RT-181..RT-187`)
+;;; Feature: MeshResidencyGovernor (`REQ-DELC-56`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor
 ;;; unifying six actor-mesh, speculative-memo, single-flight, off-heap session,
@@ -13,27 +13,27 @@
 ;;;    adaptive-full-mesh`
 ;;;
 ;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
-;;;   - RT-181: `branch-steal-mesh.ss` bare non-atomic `race-epoch` data race,
+;;;   - `branch-steal-mesh.ss` bare non-atomic `race-epoch` data race,
 ;;;             static 5000ms steal lease under pressure, and breaker-blind
 ;;;             thief pulls while keeping cancel/reclaim 100% breaker-immune.
-;;;   - RT-182: `triple-overlap-scheduler.ss` static `p-workers` inflation and
+;;;   - `triple-overlap-scheduler.ss` static `p-workers` inflation and
 ;;;             breaker-blind 3-engine GPU wave dispatch under pressure/OPEN
 ;;;             while keeping close/free 100% breaker-immune.
-;;;   - RT-183: `spec-memo-tree.ss` static `W<=63` draft graft amplification
+;;;   - `spec-memo-tree.ss` static `W<=63` draft graft amplification
 ;;;             under pressure/OPEN while keeping zero-GPU read-only responder
 ;;;             serving and 0-ULP verification 100% breaker-immune.
-;;;   - RT-184: `single-flight-forest.ss` breaker-blind new GPU leader election,
+;;;   - `single-flight-forest.ss` breaker-blind new GPU leader election,
 ;;;             unbounded remote `a.memo` hash growth, and static `max-memo`
 ;;;             cap while keeping lock-free memo hits & zone retraction 100%
 ;;;             breaker-immune.
-;;;   - RT-185: `offheap-session.ss` mid-loop off-heap slab leak on
+;;;   - `offheap-session.ss` mid-loop off-heap slab leak on
 ;;;             `shm-ring-copy-from-addr-seal!` failure, pressure-blind multi-lane
 ;;;             negotiation, and breaker-blind session/slab admission while
 ;;;             keeping flush/close/stop 100% breaker-immune.
-;;;   - RT-186: `lineage-pool.ss` pressure-blind `W=63/B=4` option expansion and
+;;;   - `lineage-pool.ss` pressure-blind `W=63/B=4` option expansion and
 ;;;             trajectory ledger growth under high pressure/OPEN while keeping
 ;;;             cleanup/clear/metrics 100% breaker-immune.
-;;;   - RT-187: Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
+;;;   - Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
 ;;;             MeshResidencyGovernor (`RAW_MUTEX_RESIDENCY=0`,
 ;;;             `RUNTIME_IMPORTS_SERVER=0`, ZERO new C/FFI).
 
@@ -135,7 +135,7 @@
                                           (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 3)))
 
-;; RT-181: Antitone branch-steal lease contraction (`lms -> lms/2 -> lms/4 -> min(lms, 250)`).
+;; Antitone branch-steal lease contraction (`lms -> lms/2 -> lms/4 -> min(lms, 250)`).
 (def (mesh-residency-branch-lease-ms (base-ms : :fixnum)
                                      (admit-gpu? : :boolean)
                                      (mem-admit? : :boolean)
@@ -149,20 +149,20 @@
       ((fx= cl 1) (fxmax 1 (fxquotient base-ms 2)))
       (else base-ms))))
 
-;; RT-181: Thief-side inbound branch-steal admission (fail-closed under breaker OPEN;
+;; Thief-side inbound branch-steal admission (fail-closed under breaker OPEN;
 ;; cancel/reclaim bypasses this predicate).
 (def (mesh-residency-branch-steal-admissible? (admit-gpu? : :boolean)
                                               (mem-admit? : :boolean)
                                               (lvl : :fixnum)) => :boolean
   (mesh-residency-dispatch-admissible? admit-gpu? mem-admit? lvl))
 
-;; RT-182: Triple-overlap 3-engine GPU wave admission (fail-closed under breaker OPEN).
+;; Triple-overlap 3-engine GPU wave admission (fail-closed under breaker OPEN).
 (def (mesh-residency-triple-overlap-admissible? (admit-gpu? : :boolean)
                                                 (mem-admit? : :boolean)
                                                 (lvl : :fixnum)) => :boolean
   (mesh-residency-dispatch-admissible? admit-gpu? mem-admit? lvl))
 
-;; RT-182: Antitone P-core worker contraction (`pw -> max(1, pw/2) -> 1`).
+;; Antitone P-core worker contraction (`pw -> max(1, pw/2) -> 1`).
 (def (mesh-residency-effective-p-workers (req-pw : :fixnum)
                                          (admit-gpu? : :boolean)
                                          (mem-admit? : :boolean)
@@ -174,7 +174,7 @@
       ((fx= cl 1) (fxmax 1 (fxquotient pw 2)))
       (else pw))))
 
-;; RT-183: Antitone speculative memo draft window contraction (`req-w -> 16 -> 4 -> 0`).
+;; Antitone speculative memo draft window contraction (`req-w -> 16 -> 4 -> 0`).
 (def (mesh-residency-effective-draft-w (req-w : :fixnum)
                                        (admit-gpu? : :boolean)
                                        (mem-admit? : :boolean)
@@ -188,14 +188,14 @@
       ((fx= cl 1) (fxmin w +mrg-draft-warn-cap+))
       (else w))))
 
-;; RT-184: Single-flight new GPU leader launch admission (fail-closed under breaker OPEN;
+;; Single-flight new GPU leader launch admission (fail-closed under breaker OPEN;
 ;; lock-free memo hits & zone retraction stay 100% breaker-immune).
 (def (mesh-residency-sf-leader-admissible? (admit-gpu? : :boolean)
                                            (mem-admit? : :boolean)
                                            (lvl : :fixnum)) => :boolean
   (mesh-residency-dispatch-admissible? admit-gpu? mem-admit? lvl))
 
-;; RT-184: Antitone single-flight memo table cap (`cap -> cap/2 -> cap/4 -> 0`).
+;; Antitone single-flight memo table cap (`cap -> cap/2 -> cap/4 -> 0`).
 (def (mesh-residency-effective-memo-cap (base-cap : :fixnum)
                                         (admit-gpu? : :boolean)
                                         (mem-admit? : :boolean)
@@ -208,14 +208,14 @@
       ((fx= cl 1) (fxmax 1 (fxquotient base-cap 2)))
       (else base-cap))))
 
-;; RT-185: Off-heap session negotiation & slab stream admission (fail-closed under OPEN;
+;; Off-heap session negotiation & slab stream admission (fail-closed under OPEN;
 ;; flush/close/stop/recycle stay 100% breaker-immune).
 (def (mesh-residency-offheap-admissible? (admit-gpu? : :boolean)
                                          (mem-admit? : :boolean)
                                          (lvl : :fixnum)) => :boolean
   (mesh-residency-dispatch-admissible? admit-gpu? mem-admit? lvl))
 
-;; RT-185: Antitone off-heap data lane count (`nl -> max(1, nl/2) -> 1`, 0 if OPEN).
+;; Antitone off-heap data lane count (`nl -> max(1, nl/2) -> 1`, 0 if OPEN).
 (def (mesh-residency-effective-offheap-lanes (want-lanes : :fixnum)
                                              (max-lanes : :fixnum)
                                              (admit-gpu? : :boolean)
@@ -229,14 +229,14 @@
       ((fx= cl 1) (fxmax 1 (fxquotient nl 2)))
       (else nl))))
 
-;; RT-186: Lineage pool new trajectory/chunk/slice/seam write admission:
+;; Lineage pool new trajectory/chunk/slice/seam write admission:
 ;; suppressed under `lvl >= 2` or breaker OPEN (cleanup/clear/metrics stay 100% open).
 (def (mesh-residency-lineage-publish-admissible? (admit-gpu? : :boolean)
                                                  (mem-admit? : :boolean)
                                                  (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 2)))
 
-;; RT-186: Antitone lineage speculative width contraction (handles sentinel `-1`/`-2` auto modes).
+;; Antitone lineage speculative width contraction (handles sentinel `-1`/`-2` auto modes).
 (def (mesh-residency-effective-lineage-spec-w (raw-w : :fixnum)
                                               (admit-gpu? : :boolean)
                                               (mem-admit? : :boolean)
@@ -250,7 +250,7 @@
       (else
        (mesh-residency-effective-draft-w raw-w admit-gpu? mem-admit? cl)))))
 
-;; RT-186: Antitone lineage speculative branches contraction (`b -> min(b, 2) -> 1`).
+;; Antitone lineage speculative branches contraction (`b -> min(b, 2) -> 1`).
 (def (mesh-residency-effective-lineage-spec-branches (raw-b : :fixnum)
                                                      (admit-gpu? : :boolean)
                                                      (mem-admit? : :boolean)
@@ -263,7 +263,7 @@
       (else b))))
 
 ;; ============================================================================
-;; `:clan/poo` + Tracked CLOS-MOP C4-Linearized Policy Hierarchy (`RT-187`)
+;; `:clan/poo` + Tracked CLOS-MOP C4-Linearized Policy Hierarchy
 ;; ============================================================================
 
 (.def (MeshResidencyBase. self [])

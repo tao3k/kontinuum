@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Source Scheme `gpu-dsl` CST Synthesizer for IDWR `OP_SET_INTERACT_DECIDE`
-;;; (`kernel/tile-pipeline/features/decode-ssm-ast/option-interact-ast.ss`, REQ-IDWR-1 / Phase 4):
+;;; (`kernel/tile-pipeline/features/decode-ssm-ast/option-interact-ast.ss`, REQ-IDWR-1 / Stage 4):
 ;;;   Synthesizes `kont_msl_idwr_option_interact_decide_0ulp`:
 ;;;     - Algebraic Linear Projection Fusion:
 ;;;         z_i = b + <h_i, w_head> + sum_j alpha_{i,j} * <v_j, w_head>

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 57 Modular Sibling: Proof-Ledger, SCC Scheduler & Autonomous Verified
+;;; Modular Sibling: Proof-Ledger, SCC Scheduler & Autonomous Verified
 ;;; Workflow HTTP/SSE Routes (`server/delimited-control/http-proof-routes.ss`,
 ;;; auto-discovered by `build.ss --server` via Yuanxu `.get`).
 ;;;   Uses native Gerbil `:std/encoding/json` exclusively and owns:
@@ -377,7 +377,7 @@
                       (http-send-json! conn "200 OK" (wf->json-hash res))))))))))))))
 
 (def (handle-http-session-diff-snapshots! gw conn body)
-  ;; Phase 58 (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
+  ;; (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
   ;; over two FNV-1a-sealed on-disk snapshots (or live `session:<id>`).
   (let ((req (http-parse-json-strict body)))
     (if (not req)
@@ -416,7 +416,7 @@
                       ("latest_proof_cert_b" (cdr (assq 'latest-proof-cert-b res))))))))))))
 
 (def (handle-http-session-reverify-cone! gw conn body with-admission!)
-  ;; Phase 59 (`REQ-IDWR-56`): Incremental Dirty-Cone Selective Re-Verification +
+  ;; (`REQ-IDWR-56`): Incremental Dirty-Cone Selective Re-Verification +
   ;; O(k log N) WitnessTree surgical leaf patching (sync JSON or streaming SSE).
   (let ((req (http-parse-json-strict body)))
     (if (not req)

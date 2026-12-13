@@ -389,7 +389,7 @@
 
 ;; Lookup or build a workspace `suffix-drafter` keyed by `(sys-h, file-h)` so
 ;; multi-turn coding edits reuse unchanged workspace files in O(1)!
-;; RT-57a: When BOTH `sys-h == 0` and `file-h == 0`, return an isolated ephemeral
+;; When BOTH `sys-h == 0` and `file-h == 0`, return an isolated ephemeral
 ;; drafter without sharing `key = 0` in `default-workspace-suffix-cache`!
 (def (workspace-suffix-drafter-for-turn! (sys-h : :fixnum)
                                          (file-h : :fixnum)

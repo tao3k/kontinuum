@@ -295,7 +295,7 @@
                       ((qemb-b qw-n qh _nq) (%encode-embed-wave qslot domain-b-prompt)))
                    (let* ((gwts (%make-uniform-wts gw-n (.@ gslot k-max)))
                           (uwts (%make-uniform-wts qw-n 4))
-                          ;; Phase 1: Cold target baseline on Gemma-4-26B anchored on Domain A.
+                          ;; Stage 1: Cold target baseline on Gemma-4-26B anchored on Domain A.
                           (_pub-a (emmu-cache-publish-turn! ec target-sid dom (.@ gslot id)
                                                             gemb-a gw-n gh domain-a-prompt))
                           (gent   (emmu-cache-get-session ec target-sid))
@@ -308,7 +308,7 @@
                           (a-ood0 (.@ eg-a0 n-dirty-flagged))
                           (b-ood0 (.@ eg-b0 n-dirty-flagged))
                           (esc-b0 (%escape->milli (.@ eg-b0 mean-escape)))
-                          ;; Phase 2: Source Qwen4-35B absorbs Domain B -> Shared U_24 (D_u=1024, 256 B seam).
+                          ;; Stage 2: Source Qwen4-35B absorbs Domain B -> Shared U_24 (D_u=1024, 256 B seam).
                           (qsid   (string-append target-sid "::qwen-src"))
                           (qpub   (emmu-cache-publish-turn! ec qsid dom (.@ qslot id)
                                                             qemb-b qw-n qh domain-b-prompt))
@@ -332,7 +332,7 @@
                               (g-cap  (%escape->capture-bps (.@ eg-ug mean-escape)))
                               (o-off  (- 10000 (%escape->capture-bps (.@ eg-uo mean-escape))))
                               (o-ppm  (inexact->exact (round (* 1000000.0 (.@ u24 ortho-max-err))))))
-                         ;; Phase 3: Warm-start Gemma-4-26B EMMU Cache V_24 strictly in RAM (0 disk reads!).
+                         ;; Stage 3: Warm-start Gemma-4-26B EMMU Cache V_24 strictly in RAM (0 disk reads!).
                          (let-values (((sb-ab hsp-ab gen-ab)
                                        (%warm-start-session-manifold! ec gent dom merged-ab gh hsp-q #t)))
                            (let* ((eg-b1  (endogenous-self-gate! sb-ab gemb-b gwts gw-n (.@ gslot k-max)
@@ -343,7 +343,7 @@
                                   (a-ood1 (.@ eg-a1 n-dirty-flagged))
                                   (esc-b1 (%escape->milli (.@ eg-b1 mean-escape)))
                                   (ee-unl (if (and (> b-ood0 0) (= b-ood1 0) (= a-ood1 0)) 1 0))
-                                  ;; Phase 4: Verifier-Reject DRed + 0-Syscall PackStore Rollback Isolation Drill!
+                                  ;; Stage 4: Verifier-Reject DRed + 0-Syscall PackStore Rollback Isolation Drill!
                                   (rb-res
                                     (if verify-rollback?
                                       (let* ((psid   (string-append target-sid "::rollback-probe"))

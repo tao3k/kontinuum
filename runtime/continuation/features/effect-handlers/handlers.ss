@@ -296,7 +296,7 @@
                  capture-kt
                  wake-fn
                  pin-epoch?)))
-    ;; RT-29a: Atomically swap `reg-link` and detach any prior registration so double-park never leaks pins!
+    ;; Atomically swap `reg-link` and detach any prior registration so double-park never leaks pins!
     (let ((prev-lnk (struct-atomic-swap! effect-continuation ek reg-link
                                          (cons reg (parked-cont-entry-id entry))
                                          acquire-release)))
@@ -320,7 +320,7 @@
 
 ;;; Re-attach a fresh 44-bit QSBR epoch pin (`WATCH-ONLY -> WARM-PINNED`) when
 ;;; a long-wait actor wakes up before dereferencing MoE slabs (`formal contract`).
-;;; RT-29b: Rejects dirty/settled continuations and non-monotonic backward epochs,
+;;; Rejects dirty/settled continuations and non-monotonic backward epochs,
 ;;; and updates `ek.header` 44-bit epoch atomically in lockstep with the registry pin.
 (def (reattach-effect-k-epoch-pin! (ek : effect-continuation)
                                    (new-epoch : :fixnum := -1))
@@ -497,7 +497,7 @@
                 (promote-fn)
                 (set! promoted? #t)
                 (struct-atomic-set! effect-continuation ek promote #f release))
-              ;; 3. Materialize independent clone preserving live QSBR pin state (RT-29b):
+              ;; 3. Materialize independent clone preserving live QSBR pin state:
               ;;    never resurrect a reclaimed epoch pin when cloning a WATCH-ONLY continuation!
               (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire)))
                 (let-values (((pin-dup? eff-ep)

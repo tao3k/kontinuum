@@ -79,9 +79,9 @@
   ((slot-words     : :vector) ;; vector[2] of SRFI-230 atomic-fxbox (packed state|slot|epoch)
    (slot-payload   : :vector) ;; vector[2] of disjoint wave payloads (slot 0 vs slot 1)
    gpu-slot                   ;; atomic-fxbox (last executed GPU slot: 0 or 1)
-   gpu-exec-owner             ;; RT-38a: atomic-fxbox (-1=free, 0/1=active GPU_EXEC owner)
+   gpu-exec-owner             ;; atomic-fxbox (-1=free, 0/1=active GPU_EXEC owner)
    epoch-clock                ;; atomic-fxbox (monotonic)
-   closed-b                   ;; RT-38b: atomic-fxbox (0=open, 1=closed)
+   closed-b                   ;; atomic-fxbox (0=open, 1=closed)
    lane-a-peer                ;; Peer | #f (Lane-A GPU execution actor)
    lane-b-peer)               ;; Peer | #f (Lane-B CPU prep/lookahead/retire actor)
   final: #t)
@@ -107,7 +107,7 @@
 (def (dual-slot-pipeline-close! (p : dual-slot-pipeline)) => :boolean
   (fx= (atomic-fxbox-swap! (dual-slot-pipeline-closed-b p) 1 (memory-order acquire-release)) 0))
 
-;; RT-38b: ABA-safe monotonic epoch bump + GPU ownership release on forced reset.
+;; ABA-safe monotonic epoch bump + GPU ownership release on forced reset.
 (def (pipe-force-reset-slot! (p : dual-slot-pipeline) (slot : :fixnum)) => :void
   (let* ((s (fxand slot 1))
          (box (vector-ref (dual-slot-pipeline-slot-words p) s))
@@ -189,7 +189,7 @@
                        (lambda ()
                          (let* ((s (fxand (:- slot :fixnum) 1))
                                 (done? #f))
-                           ;; RT-38a: Atomic single-GPU ownership CAS enforces Lean Theorem 3 under actor!
+                           ;; Atomic single-GPU ownership CAS enforces Lean Theorem 3 under actor!
                            (when (dual-slot-pipeline-closed? p)
                              (error "dual-slot pipeline closed" s))
                            (unless (%pipe-try-claim-gpu-owner! p s)
@@ -453,7 +453,7 @@
       (and (pipe-slot-transition! p s +SLOT-IDLE+ +SLOT-PREP+ #f)
            (pipe-slot-transition! p s +SLOT-PREP+ +SLOT-READY+ #t)))))
 
-;; RT-38a: Enforce atomic single-GPU mutual exclusion (Lean Theorem 3) for exclusive
+;; Enforce atomic single-GPU mutual exclusion (Lean Theorem 3) for exclusive
 ;; (`overlapped? = #f`) waves via `gpu-exec-owner` CAS `-1 -> s`, while allowing
 ;; explicitly pipelined dual-buffer overlap (`overlapped? = #t`) ONLY on the disjoint
 ;; peer slot (`gpu-owner != s`, never double-executing the same slot).

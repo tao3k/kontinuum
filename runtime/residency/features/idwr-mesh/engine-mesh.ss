@@ -2,25 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 15: Open-World Gerbil-POO Epistemic Engine Mesh
+;;; Open-World Gerbil-POO Epistemic Engine Mesh
 ;;; (`runtime/residency/features/idwr-mesh/engine-mesh.ss`, `REQ-IDWR-11..12`, ADR-0013, ADR-0081):
 ;;;
 ;;;   Composes an arbitrary N-engine heterogeneous mesh of POO `EpistemicEngine.`
 ;;;   prototypes collaborating over shared EMMU Scopes (NO fixed 2-engine topology,
 ;;;   NO model-name hardcoding, open-world extensible `role:` dispatch):
-;;;     - `EpistemicEngine.`        — base prototype for any participant (`role:`, `engine-id:`, `profile:`).
-;;;     - `ModelProposerEngine.`    — `role: 'proposer`; parameterized by ANY `ModelProfile.`
+;;;     - `EpistemicEngine.` — base prototype for any participant (`role:`, `engine-id:`, `profile:`).
+;;;     - `ModelProposerEngine.` — `role: 'proposer`; parameterized by ANY `ModelProfile.`
 ;;;       (`Qwen4MoeModelProfile.`, `Gemma4Moe26BModelProfile.`, `OpenJev4bDecisionProfile.`, ...).
 ;;;       Multiple heterogeneous proposers can co-exist in one mesh with per-candidate provenance.
-;;;     - `IdwrEvaluatorEngine.`    — `role: 'evaluator`; Zero-Decode S_K-equivariant `EMMU ForkStar`
+;;;     - `IdwrEvaluatorEngine.` — `role: 'evaluator`; Zero-Decode S_K-equivariant `EMMU ForkStar`
 ;;;       / `EMMU-HDS` scorer (1..N evaluators compose by calibrated probability aggregation).
 ;;;     - `MemTreeRetrieverEngine.` — `role: 'retriever`; tenant-isolated & DRed-safe O(log M)
 ;;;       `EMMU-MemTree` episodic context retrieval.
-;;;     - `OracleVerifierEngine.`   — `role: 'verifier`; pluggable execution/formal/symbolic oracle
+;;;     - `OracleVerifierEngine.` — `role: 'verifier`; pluggable execution/formal/symbolic oracle
 ;;;       (compiler, CBMC, Lean, SysML, test sandbox, or model critic; 0..N compose fail-closed).
 ;;;     - Custom roles (`'critic`, `'repairer`, `'planner`, ...) plug directly into `EpistemicEngineMesh.`.
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
 
@@ -305,7 +306,7 @@
   max-ssm-slots:       2
   max-backtracks:      3
   parallel-fanout?:       #f
-  park-cartridge-path: "/tmp/kont_engine_mesh_parent.emmu"
+  park-cartridge-path: (runtime-scratch-path "kont_engine_mesh_parent.emmu")
   engines-by-role:
     (lambda (target-role)
       (let loop ((es (.@ self engines)) (acc '()))
@@ -496,7 +497,7 @@
                        child-emmu-slot:     (cslot : :fixnum := 1)
                        max-ssm-slots:       (mssm : :fixnum := 2)
                        max-backtracks:      (mbt : :fixnum := 3)
-                       park-cartridge-path: (cpath : :string := "/tmp/kont_engine_mesh_parent.emmu"))
+                       park-cartridge-path: (cpath : :string := (runtime-scratch-path "kont_engine_mesh_parent.emmu")))
   (.o (:: @ EpistemicEngineMesh.)
       engines:             engs
       weaver-domain:       dom

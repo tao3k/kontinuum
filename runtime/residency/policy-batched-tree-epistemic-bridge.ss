@@ -13,7 +13,7 @@
 ;;;        - `execute-policy-sealed-batched-tree-8q-gqa!`: checks every request's exact
 ;;;          64-bit `(domain_tag, policy_seal)` BEFORE constructing C11 `u32` domains
 ;;;          (blocks `d` vs `d + k * 2^32` aliasing with `403`, `out_mutated: #f`),
-;;;          validates RT-1 sink/local anchor immunity (`422`), supports `commit?: #f`
+;;;          validates sink/local anchor immunity (`422`), supports `commit?: #f`
 ;;;          `0-ULP` readonly abort, and dispatches the real 8Q SMMLA kernel (`1W == 8W`).
 ;;;        - `execute-policy-sealed-batched-tree-gdn!`: same 64-bit collision-immune
 ;;;          guard over `B-req` requests + optional `ATTN-2` DFS-interval visibility check
@@ -93,7 +93,7 @@
                                      ("c11_exp_u32"         exp-u32)))))
              (else (lp (fx+ i 1)))))))))))
 
-;; RT-1 fail-closed check: every KV head's sink blocks `[0, n-sink)` and local tail
+;; fail-closed check: every KV head's sink blocks `[0, n-sink)` and local tail
 ;; blocks `[n-blocks - n-local, n-blocks)` MUST remain `Q8_HOT (0)`, and every tier
 ;; byte MUST be in `{0, 1}`. Returns `(values ok? bad-kh bad-blk bad-tier)`.
 (def (verify-kv-anchor-tier-immunity (btier : :u8vector)

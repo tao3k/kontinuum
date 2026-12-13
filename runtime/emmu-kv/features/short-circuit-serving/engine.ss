@@ -238,7 +238,7 @@
           val)))))
 
 ;; Drain the 3-Trigger Fault Elevator through the 120Hz Global FrameQuantumBank
-;; under `:std/sync/mutex-guard` (`with-owned-mutex-wait`, race-free drain/re-enqueue).
+;; under `std/ops/completion-gate` (`with-completion-fifo-gate`, race-free drain/re-enqueue).
 (def (epistemic-serving-plane-flush-elevator! (sp : epistemic-serving-plane)
                                               (runnable-symbolic : :fixnum)
                                               (now-us : :fixnum)

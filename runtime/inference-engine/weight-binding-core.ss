@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; POO-lowered AOT Model Weight Binding Table Compiler & Wire Packer
-;;; (`models/profile/binding-core.ss`):
+;;; (`runtime/inference-engine/weight-binding-core.ss`):
 ;;;   Strictly concrete v0.19 types (ZERO `Any` / `:t`) so this
 ;;;   module compiles cleanly into both AOT Actor-Fanout `kontinuum-serve` and
 ;;;   host Yuanxu Gerbil.
 ;;;
 ;;;   Exact Scheme mirror of `csrc/include/kont_weight_binding.h` and
-;;;   `csrc/core/weight_binding.c` (Lean 4 Theorems 1 & 6; Quint M5).
+;;;   `csrc/core/weight_binding.c` (verified by Lean 4 and Quint weight-binding invariants).
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ fnv64-mix-u8 fnv64-mix-le-bytes fnv64-mix-string)

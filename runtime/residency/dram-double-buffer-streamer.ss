@@ -5,7 +5,7 @@
 ;;; Bounded 2-Bank Ping-Pong Direct-NVMe -> DRAM Streamer, Ada-KV Sink-Floor
 ;;; Conservative Head Budget Allocator & FlashDecoding LSE Merge
 ;;; (`runtime/residency/dram-double-buffer-streamer.ss`, `REQ-DELC-38`,
-;;; `RT-106`, `RT-107`, `RT-108`).
+;;; ``).
 ;;;
 ;;; Strictly pure Gerbil Scheme (`:clan/poo`, `:std/sync/mutex-guard`, SRFI-230),
 ;;; ZERO C/FFI, ZERO raw mutexes, `RUNTIME_IMPORTS_SERVER=0`.
@@ -48,7 +48,7 @@
              (lp (fx+ i 1))))
          (values out (fl+ m (fllog (flmax 1e-30 z)))))))))
 
-;; --- Ada-KV Sink-Floor Conservative Head Budget Allocator (RT-107) ---
+;; --- Ada-KV Sink-Floor Conservative Head Budget Allocator ---
 
 (def AdaKvHeadBudgetPolicy.
   (.o (:: @ [])
@@ -118,7 +118,7 @@
                     (rlp (cdr xs)))))))))
       budgets)))
 
-;; --- Bounded 2-Bank Ping-Pong NVMe -> DRAM Streamer (RT-108) ---
+;; --- Bounded 2-Bank Ping-Pong NVMe -> DRAM Streamer ---
 
 (defstruct dram-pingpong-bank
   ((state     : :symbol)   ;; 'empty | 'staging | 'ready | 'error

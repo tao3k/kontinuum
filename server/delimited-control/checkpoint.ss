@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 35: Cross-Process FNV-1a-Sealed Portable Continuation Cut &
+;;; Cross-Process FNV-1a-Sealed Portable Continuation Cut &
 ;;; Zero-RAM Hibernation / Cold-Boot Replay (`Server.delimited-control`, `REQ-IDWR-32`).
 ;;;   - Enables "pause today at 0 MiB Worker RAM, resume tomorrow in a brand-new
 ;;;     Worker OS PID with exact cursor continuity and 0 lost tokens":

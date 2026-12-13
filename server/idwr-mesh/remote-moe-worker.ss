@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 27: True 2-OS-Process Distributed TCP `fast-rpc` Single-Active-Big-MoE
+;;; True 2-OS-Process Distributed TCP `fast-rpc` Single-Active-Big-MoE
 ;;; Worker & Zero-Leak Live Model Hot-Swap Mesh (`REQ-IDWR-24`, `< 260L`).
 ;;;   - Open-world `:clan/poo/object` prototypes (`SingleActiveBigMoeHost.`,
 ;;;     `RemoteMoeWorkerClient.` inheriting `EpistemicEngine.`) — ZERO hardcoded
@@ -272,7 +272,7 @@
       (cons (cons 'active-slot slot) r))))
 
 (def (moe-host-route-and-step! host task-kind pressure-arg seed)
-  ;; Phase 28–29 Closed-Loop OpenJev-4B + Real Darwin Kernel Pressure Governor:
+  ;; 29 Closed-Loop OpenJev-4B + Real Darwin Kernel Pressure Governor:
   ;;   - pressure-arg == 2 ('auto-kernel): reads live Darwin Mach/sysctl telemetry;
   ;;     uses `seed` as headroom threshold when >= 4096, else 6144 MiB.
   ;;   - pressure-arg == 1: forced high pressure; 0: low pressure.
@@ -328,7 +328,7 @@
         (openjev-conf  . ,oj-conf-m)))))
 
 (def (moe-host-e2e-turn! host token-id task-kind pressure-arg headroom-mb)
-  ;; Phase 30 Complete 5-Stage End-to-End Turn:
+  ;; Complete 5-Stage End-to-End Turn:
   ;;   1. OpenJev-4B inline GPU routing -> 2. Real Darwin kernel pressure governor ->
   ;;   3. Instant mmap/munmap hot-swap (if needed) -> 4. F_NOCACHE 256B Cold PLE row lookup
   ;;   (when profile has cold PLE shard) -> 5. Full-Depth 30L/40L zero-copy Metal 3 AMX!

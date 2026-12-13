@@ -10,11 +10,12 @@
 ;;; Island-2 of `server/delta-strata/microkernel-serving.ss`, and live loopback
 ;;; TCP/HTTP1.1 `unified-http-listener.ss`):
 ;;;   - `POST /v1/emmu/audit/append`
-;;;   - `GET  /v1/emmu/audit/verify`
+;;;   - `GET /v1/emmu/audit/verify`
 ;;;   - `POST /v1/emmu/policy/reload`
-;;;   - `GET  /v1/emmu/policy/telemetry`
+;;;   - `GET /v1/emmu/policy/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+(import (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
@@ -27,7 +28,7 @@
         current-emmu-audit-policy-controller)
 
 (def *acpr-serving-cell* (create-serving-singleton-cell 'acpr-serving-state 1))
-(def *acpr-default-dir* "/tmp/kontinuum-emmu-audit-default")
+(def *acpr-default-dir* (runtime-scratch-path "kontinuum-emmu-audit-default"))
 
 (def (%acpr-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))

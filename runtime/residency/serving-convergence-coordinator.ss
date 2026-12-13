@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
-;;; Feature:   ServingConvergenceCoordinator (`REQ-DELC-46`, `RT-135`, `RT-138`)
+;;; Feature: ServingConvergenceCoordinator (`REQ-DELC-46`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + CLOS-MOP unified serving-plane convergence
 ;;; coordinator bridging HTTP 5-Tier, Decision-Head/Causal-IR, and IDWR
@@ -16,7 +16,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/object .def .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
@@ -33,11 +33,11 @@
 (def +serving-convergence-max-seam-drift-bps+ 800)
 
 ;; C4-linearized 5-lane serving convergence policy:
-;;   1. zero-gpu-proof-or-l0          (0 GPU, 0 locks — immune to breaker/pressure)
-;;   2. fail-closed-pressure-deny     (breaker open or memory pressure denied)
-;;   3. idwr-gpu-exact-lcp            (live GPU KV+GDN zero-reset exact LCP hit)
-;;   4. shadow-dram-preserved-resume  (0-byte Shadow-DRAM anchor restore <= 800 bps seam)
-;;   5. breaker-fenced-gpu-wave       (concave breaker-admitted GPU wave)
+;;   1. zero-gpu-proof-or-l0 (0 GPU, 0 locks — immune to breaker/pressure)
+;;   2. fail-closed-pressure-deny (breaker open or memory pressure denied)
+;;   3. idwr-gpu-exact-lcp (live GPU KV+GDN zero-reset exact LCP hit)
+;;   4. shadow-dram-preserved-resume (0-byte Shadow-DRAM anchor restore <= 800 bps seam)
+;;   5. breaker-fenced-gpu-wave (concave breaker-admitted GPU wave)
 (.def (ServingConvergencePolicy. self)
   policy-name: 'unified-serving-convergence-c4
   max-seam-drift-bps: +serving-convergence-max-seam-drift-bps+
@@ -250,9 +250,10 @@
         (demote-copy-bytes      . ,(atomic-fxbox-ref (%serving-conv-state-zero-copy-bytes-b st) (memory-order acquire)))))))
 
 (def (serving-convergence-coordinator? obj) => :boolean
-  (and (with-catch (lambda (_e) #f)
-         (lambda () (eq? (.@ obj coordinator-tag) 'serving-convergence-coordinator)))
-       #t))
+  (if (and (object? obj)
+           (.has? obj coordinator-tag)
+           (eq? (.@ obj coordinator-tag) 'serving-convergence-coordinator))
+    #t #f))
 
 (def (make-serving-convergence-coordinator (policy ServingConvergencePolicy.))
   (let ((st (make-%serving-conv-state

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Open Multi-Cadence Orchestrator Runtime
-;;; (`runtime/residency/cadence-orchestrator.ss`, ADR-0074 Phase 26).
+;;; (`runtime/residency/cadence-orchestrator.ss`, ADR-0074 ).
 ;;;
 ;;; Pure domain orchestrator (ZERO `server/` imports, ZERO hardcoded cadence count):
 ;;;   Composes ANY `N >= 1` autonomous `:clan/poo/object` cadence stages

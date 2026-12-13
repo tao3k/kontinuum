@@ -433,7 +433,7 @@
       (values #f 422 (hash ("error" "adapter-seal-tampered") ("mutated" #f))))
      ((not (= (gdn-fnv64-f32vector +fnv64-offset+ (latent-capsule-rec-payload-f32 cap))
               (latent-capsule-rec-payload-fnv64 cap)))
-      ;; Re-verify inner payload seal before grafting to block post-unpack in-memory tampering (`RT-81`).
+      ;; Re-verify inner payload seal before grafting to block post-unpack in-memory tampering.
       (values #f 422 (hash ("error" "capsule-payload-seal-tampered") ("mutated" #f))))
      ((or (not (%valid-u64-domain? req-domain))
           (not (%non-empty-str? req-policy-seal)))

@@ -54,7 +54,7 @@
 (def PM-CLUSTER-RANK 24)
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
 
-;; RT-143: Wait-free SRFI-230 atomic helpers over the 20-slot telemetry vector
+;; Wait-free SRFI-230 atomic helpers over the 20-slot telemetry vector
 ;; (eliminates Actor-Fanout torn reads on concurrent `GET /v1/mesh/emmu/paged-bank`).
 (def (%pm-stat-ref st (i : :fixnum)) => :fixnum
   (atomic-fxbox-ref (vector-ref st i) (memory-order acquire)))
@@ -474,7 +474,7 @@
      ;; Fast Path A: Hot RAM Cluster Hit (`union-ood == 0`)!
      ((and ev0 (= pre-ood 0))
       (%touch-best-hot! hot0 in-gh turn)
-      ;; RT-143: If hardware pressure tightened `cap`, park coldest excess hot clusters!
+      ;; If hardware pressure tightened `cap`, park coldest excess hot clusters!
       (let clamp-lp ()
         (when (> (length (unbox (.@ sbk hot-box))) cap)
           (%evict-coldest-cluster! ec sbk dom)

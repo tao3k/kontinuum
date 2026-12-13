@@ -135,7 +135,7 @@
 (def +frpc-op-steal-branch+        13) ;; H15: 96B fixed cross-process WSDeque branch steal
 (def +frpc-op-flight-join+         14) ;; H17: 64B fixed cross-node single-flight join/publish
 (def +frpc-op-draft-graft+         15) ;; H19: 32..284B algebraic speculative draft graft
-(def +frpc-op-idwr-decide+         16) ;; IDWR Phase 2/3: 24B fixed Ensemble decision wave RPC
+(def +frpc-op-idwr-decide+         16) ;; IDWR Stage 2/3: 24B fixed Ensemble decision wave RPC
 
 (def +frpc-flag-req+               0)
 (def +frpc-flag-reply+             1)

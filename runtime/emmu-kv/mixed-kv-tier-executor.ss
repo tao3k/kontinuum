@@ -127,7 +127,7 @@
           (error "compile-emmu-mixed-kv-2d-plan/caps: cross-tenant Weaver violation"
                  b rd wave-domain)))
       (lp (fx+ b 1))))
-  ;; Fail-closed Red-Team RT-1/RT-2 tier validation across all (kv_head, block)
+  ;; Fail-closed Red-Team /tier validation across all (kv_head, block)
   (let ((hot-cnt 0)
         (warm-cnt 0))
     (let kh-lp ((kh 0 :- :fixnum))

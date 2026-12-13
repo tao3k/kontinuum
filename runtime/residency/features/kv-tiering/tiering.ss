@@ -97,7 +97,7 @@
           (set! ps.pf-cursor 0)
           (set! ps.pf-total 0)
           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
-          ;; RT-112: Retain clean CoW DRAM shadow when headroom permits (avoiding 2x ping-pong
+          ;; Retain clean CoW DRAM shadow when headroom permits (avoiding 2x ping-pong
           ;; write amplification); destroy immediately if shadow retention disabled or over cap.
           (when (and ps.offload
                      (not (and (kv-dram-shadow-retain-enabled?)
@@ -345,7 +345,7 @@
                  (restored (emmu-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
             (if restored
               (let ((dt (* (- (now-s) t0) 1000.0)))
-                ;; RT-112: Retain clean CoW DRAM shadow under floor cap when verified 1:1
+                ;; Retain clean CoW DRAM shadow under floor cap when verified 1:1
                 ;; against `restored`; otherwise destroy immediately for 0 leaked DRAM slabs!
                 (unless (and (kv-dram-shadow-retain-enabled?)
                              (fx<= (emmu-arena-dram-live-blocks s.arena) (kv-tiering-dram-cap s))

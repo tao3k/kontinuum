@@ -9,6 +9,7 @@
 (import :std/test
         :std/interface
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         (only-in :clan/poo/object .o)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/testing/types
@@ -254,7 +255,7 @@
              (svec  (make-vector cap #f))
              (_init (do ((s 0 (fx+ s 1))) ((fx>= s cap))
                       (vector-set! svec s (vector #f 0 0 0 -1 -1 '()))))
-             (pool  (vector #f cap svec (make-s64vector 8 0) (make-mutex 'syn-pool) cap '()))
+             (pool  (vector #f cap svec (make-s64vector 8 0) (make-completion-fifo-gate 'syn-pool) cap '()))
              (cache (make-decision-head-prefix-cache #f pool 5 '(10 20 30) 0 0 0 0 7 1 1 (uma-lease-create))))
         ;; Slot 5 allocated with refcount=1, epoch=7, soft-limit=8 -> clean hit!
         (vector-set! svec 5 (vector #t 1 7 3 -1 -1 '()))

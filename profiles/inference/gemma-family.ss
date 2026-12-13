@@ -9,7 +9,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call .has? .ref)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/models/profile/binding-core
+        (only-in :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
                  weight-binding-entry
                  +wflag-required+ +wflag-optional+ +wflag-tie-embed+
                  +wflag-force-f32+ +wflag-vector+ +wflag-alias+

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 37: Delimited-Continuation Streaming Token-Piece Emit (`+streaming-emit`,
+;;; Delimited-Continuation Streaming Token-Piece Emit (`+streaming-emit`,
 ;;; `server/delimited-control/streaming.ss`, `REQ-IDWR-34`).
 ;;;   - Encodes real natural-language prompts via native GGUF BPE vocabulary
 ;;;     (`GgufBpeTokenizer.`).

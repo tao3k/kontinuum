@@ -61,7 +61,7 @@
 (def +dh-max-chat-tokens+ (profile-max-chat-tokens 'generic))
 (def +dh-max-options+     (profile-max-options 'generic))
 
-;; RT-32b: Fail-closed finite `max_tokens` sanitizer preventing `+inf.0`/`+nan.0`
+;; Fail-closed finite `max_tokens` sanitizer preventing `+inf.0`/`+nan.0`
 ;; conversion crashes and unbounded mutex-hold DoS.
 (def (decision-head-sanitize-max-tokens raw (default-toks : :fixnum := 48)) => :fixnum
   (if (and (real? raw) (finite? raw) (> raw 0))
@@ -69,7 +69,7 @@
       (if (fixnum? n) (fxmax 1 (fxmin +dh-max-chat-tokens+ n)) +dh-max-chat-tokens+))
     default-toks))
 
-;; RT-32a & RT-136: Run `thunk` inside `memory-governor` admission +
+;; Run `thunk` inside `memory-governor` admission +
 ;; `ResidencyWaveGuard` concave circuit-breaker gating + optional RAII
 ;; `MemoryFloorGovernor` `'model` wave-borrow. Calls `(on-deny)` if memory budget
 ;; is saturated, the host circuit breaker is OPEN, or the bound track is hibernated.
@@ -270,7 +270,7 @@
                           (values #t buf len))
                         (values #f #f -1)))))))))))))
 
-;; RT-142: Pure lock-free, 0-GPU Tier-0 collapse rescue helper.
+;; Pure lock-free, 0-GPU Tier-0 collapse rescue helper.
 ;; Returns the certified OpenAI payload hash on L0 hit without acquiring `rt.mu`
 ;; or touching Metal/GPU, or `#f` on miss so callers can fail closed with HTTP 503
 ;; BEFORE committing HTTP 200 SSE headers under memory pressure / breaker OPEN.
@@ -338,8 +338,8 @@
           (if l0-hit?
             (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
                                          t-req0 l0-win l0-p l0-txt l0-lvec l0-cone l0-wep l0-pol)
-            ;; REQ-DELC-66: Phase 1 acquires `rt.mu` ONLY for L1 scoring & L0 seal,
-            ;; releasing `rt.mu` BEFORE Phase 2 off-lock sliced L2 escalation & SSE I/O.
+            ;; REQ-DELC-66: Stage 1 acquires `rt.mu` ONLY for L1 scoring & L0 seal,
+            ;; releasing `rt.mu` BEFORE Stage 2 off-lock sliced L2 escalation & SSE I/O.
             (let ((phase1
                    (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
                      (when (live-decision-head-runtime-closed? rt)
@@ -489,9 +489,9 @@
 
 ;; Closed-guarded, 120Hz VSync-paced autoregressive chat generation (`REQ-DELC-63`).
 ;; Strictly ZERO lock-held network I/O and ZERO lock-held `thread-yield!`:
-;;   - Phase 1 acquires `rt.mu` ONLY for state checks, zero-GPU CNL fast-path,
+;;   - Stage 1 acquires `rt.mu` ONLY for state checks, zero-GPU CNL fast-path,
 ;;     or initial prompt prefill (`begin-chat`), then releases `rt.mu`.
-;;   - Phase 2 (when streaming/decoding) runs `execute-decoupled-step-stream!`:
+;;   - Stage 2 (when streaming/decoding) runs `execute-decoupled-step-stream!`:
 ;;     each bounded slice (<= `+dh-vsync-chat-check-stride+` tokens) briefly
 ;;     acquires `rt.mu` + GPU admission to generate pieces into a lock-free
 ;;     `decoupled-sse-channel`, releases `rt.mu`, and drains TCP SSE chunks +

@@ -218,7 +218,7 @@
         (if (< tid (u 8)) ((set! (ref smask tid) (u 0))))
         (if (< tid (u 256)) ((set! (ref sdrop tid) (u 0))))
         (barrier)
-        ;; Phase 1: build exact 256-bit primary spine expert mask (rows `0 .. B_pri - 1`)
+        ;; Stage 1: build exact 256-bit primary spine expert mask (rows `0 .. B_pri - 1`)
         (if (== tid (u 0))
           ((set! (ref dropped_out (int 0)) (u 0))
            (decl uint p_tot (* B_pri K_top))
@@ -228,7 +228,7 @@
                ((decl uint w (shr e (u 5)))
                 (set! (ref smask w) (bit-or (ref smask w) (shl (u 1) (bit-and e (u 31))))))))))
         (barrier)
-        ;; Phase 2: mask off-spine experts strictly on dark rows `[B_pri .. B_tot - 1]`
+        ;; Stage 2: mask off-spine experts strictly on dark rows `[B_pri .. B_tot - 1]`
         (decl uint p0 (* B_pri K_top))
         (decl uint tot (* B_tot K_top))
         (decl uint hot_e (ref top_idx (int 0)))

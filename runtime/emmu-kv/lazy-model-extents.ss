@@ -167,7 +167,7 @@
              ((pair? ggufs) (path-expand (car ggufs) path))
              (else #f))))))))
 
-;; Discover all shard paths `[shard-1 ... shard-N]` for multi-shard 35B+ GGUFs (`RT-70`).
+;; Discover all shard paths `[shard-1 ... shard-N]` for multi-shard 35B+ GGUFs.
 (def (%discover-gguf-shard-paths primary-path)
   (let ((tagpos (str-find-sub primary-path "-00001-of-" 0)))
     (if (not (and tagpos (>= (string-length primary-path) (+ tagpos 20))))
@@ -239,7 +239,7 @@
                           raw)
                         (vector path fsize ver data-off)))))))))))))
 
-;; Parse single- or multi-shard GGUF v2/v3 headers & tensor directories (`RT-70`).
+;; Parse single- or multi-shard GGUF v2/v3 headers & tensor directories.
 ;; Returns `#f` if not a valid GGUF file/dir, else a hash table with:
 ;;   "path", "shards" (#(#(path fsize ver data-off) ...)), "shard_count",
 ;;   "file_size" (sum across all shards), "data_offset", "tensors" (name -> #(abs-off byte-len gtype dims shard-idx)).
@@ -470,7 +470,7 @@
          (eb      (max 4096 (hash-get rep "per_expert_bytes")))
          (floor-b (hash-get rep "emergent_floor_bytes"))
          (min-req (+ floor-b eb)))
-    ;; RT-12a: Fail closed whenever a positive hard memory ceiling `usable-bytes`
+    ;; Fail closed whenever a positive hard memory ceiling `usable-bytes`
     ;; cannot even cover `emergent_floor_bytes + per_expert_bytes` (zero silent inflation!).
     (if (and (> usable-bytes 0) (> min-req usable-bytes))
       #f
@@ -616,7 +616,7 @@
                                 2)
                               1))))) :fixnum)))))))))))
 
-;; RT-72: Strictly fail-closed on closed `ctx` AND NEVER evict pinned GPU-active
+;; Strictly fail-closed on closed `ctx` AND NEVER evict pinned GPU-active
 ;; (`+lazy-pinned-active+` or `pins > 0`) slabs during hot-pool reconciliation!
 (def (lazy-model-sync-hot-pool! ctx) => :fixnum
   (let ((bk (and (lazy-overclock-ctx? ctx)

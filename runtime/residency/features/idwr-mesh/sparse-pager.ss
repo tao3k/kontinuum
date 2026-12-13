@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 22: Single-Active-Big-MoE Zero-Cache-Pollution Sparse Loader
+;;; Single-Active-Big-MoE Zero-Cache-Pollution Sparse Loader
 ;;; (`runtime/residency/features/idwr-mesh/sparse-pager.ss`, `REQ-IDWR-19`, ADR-0081):
 ;;;
 ;;;   Enforces macOS desktop friendliness on 32 GB hosts: ONLY ONE big MoE generator
@@ -263,7 +263,7 @@
                                           (l1-cap : :fixnum)) => :boolean
   (fx= (c-kont-idwr-pingpong-admitted active-big pp-slots prod-slot cons-slot nocopy l1-used l1-cap) 1))
 
-;; Phase 23 -> REQ-IDWR-107: Delegates to Scheme-Foundation `scheme-pingpong-lfu.ss`
+;; > REQ-IDWR-107: Delegates to Scheme-Foundation `scheme-pingpong-lfu.ss`
 ;; (`idwr_expert_ring_lfu.c` 402L physically deleted!).
 (def (sparse-pager-pingpong-lfu-bench! pager-engine regime-sym
                                        n-layers: (nl 8)

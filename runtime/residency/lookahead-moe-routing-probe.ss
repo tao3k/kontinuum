@@ -468,7 +468,7 @@
 ;; `gossip-dir`: optional `cluster-capacity-directory` from `cluster-capacity-gossip.ss`.
 ;; Any remote peer missing from `cluster-capacity-fresh-peers`, having `safe-headroom-bytes <= 0`,
 ;; or having `vm-pressure-level > 0` is fail-closed placed in `stale_peer_skipped`!
-;; RT-85: Deduplicates `expert_id` across `candidates` (preventing duplicate warmup
+;; Deduplicates `expert_id` across `candidates` (preventing duplicate warmup
 ;; or remote-EP amplification) and tracks remaining cumulative headroom per remote peer
 ;; against `expert-bytes` so remote peers can NEVER be overcommitted past safe headroom.
 (def (partition-lookahead-candidates (candidates : :list)

@@ -4,7 +4,7 @@
 ;;;
 ;;; Orthogonal Hadamard Incoherence Rotation, 1.58-Bit Ternary Compression &
 ;;; TurboQuant-Style 2-Bit Lloyd-Max + 1-Bit QJL Unbiased Inner-Product Residual
-;;; (`runtime/residency/hadamard-subbit-codec.ss`, `REQ-DELC-34`, `RT-94`).
+;;; (`runtime/residency/hadamard-subbit-codec.ss`, `REQ-DELC-34`).
 ;;;
 ;;; Frontier Paradigm (TurboQuant ICLR '26 x PolarQuant NeurIPS '25 x BitNet 1.58b):
 ;;;   1. Breaks the 2-bit quantization wall caused by outlier channels: applies a
@@ -19,7 +19,7 @@
 ;;;        ZERO per-block zero-point!) + 1-bit randomized QJL sign residual (`sign(H' r)`)
 ;;;        for unbiased inner-product estimation at `3.0 bits/val` (5.33x smaller than
 ;;;        FP16, stacking with MiniCache 2x cross-layer folding to >10x KV compression!).
-;;;   3. Fail-Closed Red-Team Guards (`RT-94`):
+;;;   3. Fail-Closed Red-Team Guards:
 ;;;      - Rejects non-power-of-2 dimensions (`dim < 2` or `(dim & (dim - 1)) != 0`).
 ;;;      - Protects attention-sink & explicit anchor KV positions (`subbit-kv-anchor-protected?`).
 ;;;      - Seals every slab with `(magic, mode, dim, seed, checksum)` and rejects seed
@@ -67,7 +67,7 @@
 (def (power-of-two-dim? (d : :fixnum)) => :boolean
   (and (fx>= d 2) (fx= (fxand d (fx- d 1)) 0)))
 
-;; Attention-sink & anchor KV guard (`RT-94`): NEVER crush sink tokens (`pos < sink-count`)
+;; Attention-sink & anchor KV guard: NEVER crush sink tokens (`pos < sink-count`)
 ;; or explicitly anchored positions into aggressive sub-2-bit ternary!
 (def (subbit-kv-anchor-protected? (token-pos : :fixnum)
                                   (sink-count : :fixnum := 4)

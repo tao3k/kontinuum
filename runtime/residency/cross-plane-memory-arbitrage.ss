@@ -4,26 +4,26 @@
 ;;;
 ;;; Unified Cross-Plane Memory Arbitrage: MiniCache Cross-Layer KV Depth Folding,
 ;;; Split-Merkle Recompute-vs-Residency VoI & Two-Phase KV <-> MoE Expert Quota
-;;; Transfer (`runtime/residency/cross-plane-memory-arbitrage.ss`, `REQ-DELC-32`, `RT-89`).
+;;; Transfer (`runtime/residency/cross-plane-memory-arbitrage.ss`, `REQ-DELC-32`).
 ;;;
 ;;; Breaks the siloed static Weight-vs-KV memory partition inside a single-machine
 ;;; 5 GiB unified floor:
 ;;;   1. MiniCache Cross-Layer KV Depth Folding: evaluates adjacent middle-deep
 ;;;      KV layer pairs `(l, l+1)` using exact IEEE-754 finite cosine similarity
 ;;;      while STRICTLY protecting anchor layers (`l == 0`, `l == n-layers - 1`,
-;;;      or explicit anchor marks) and outlier/sink tokens (`RT-89`).
+;;;      or explicit anchor marks) and outlier/sink tokens.
 ;;;   2. Ascent Datalog Recompute-vs-Residency VoI Arbitrator: uses live
 ;;;      `:gerbil-ascent` stratified negation to identify non-anchor, unpinned,
 ;;;      Split-Merkle-sealed KV spans whose recompute cost per MiB is strictly
 ;;;      lower than the NVMe stall latency saved per MiB by keeping hot/Q2 MoE
 ;;;      experts resident (`expert_voi_per_mb > kv_recompute_per_mb + hyst`).
-;;;   3. Strict Two-Phase Quota Transfer (`RT-89`):
-;;;      - `KV -> Expert`: Phase 1 physically folds or evicts-for-recompute KV
-;;;        spans and shrinks `kv_quota_bytes` FIRST; ONLY after Phase 1 commits
-;;;        does Phase 2 credit `expert_quota_bytes` (`<= actual_freed`).
-;;;      - `Expert -> KV`: Phase 1 calls `.shrink-budget-for-arbitrage!` on the
+;;;   3. Strict Two-Phase Quota Transfer:
+;;;      - `KV -> Expert`: Stage 1 physically folds or evicts-for-recompute KV
+;;;        spans and shrinks `kv_quota_bytes` FIRST; ONLY after Stage 1 commits
+;;;        does Stage 2 credit `expert_quota_bytes` (`<= actual_freed`).
+;;;      - `Expert -> KV`: Stage 1 calls `.shrink-budget-for-arbitrage!` on the
 ;;;        `MixedPrecisionExpertPool` (in-place `q4 -> q2` demotion before
-;;;        C4-weak eviction) FIRST; ONLY after Phase 1 commits does Phase 2
+;;;        C4-weak eviction) FIRST; ONLY after Stage 1 commits does Stage 2
 ;;;        credit `kv_quota_bytes`.
 ;;;      Preserves `floor + kv_quota + expert_quota + free_reserve == floor_cap`
 ;;;      at EVERY intermediate and final transition (ZERO transient overshoot!).
@@ -46,7 +46,7 @@
         make-cross-plane-memory-arbitrator)
 
 ;;; =========================================================================
-;;; 1. MiniCache-Style Anchor-Safe Cross-Layer KV Depth Folding (`RT-89`)
+;;; 1. MiniCache-Style Anchor-Safe Cross-Layer KV Depth Folding
 ;;; =========================================================================
 
 (defstruct kv-layer-pair-fold-result
@@ -64,7 +64,7 @@
 
 ;; Evaluate & perform magnitude-preserving directional cross-layer KV folding
 ;; between adjacent layers `(layer-a, layer-b = layer-a + 1)`.
-;; RT-89: Strictly FORBIDS folding anchor layers (`layer-a <= 0`, `layer-b >= n-layers - 1`,
+;; Strictly FORBIDS folding anchor layers (`layer-a <= 0`, `layer-b >= n-layers - 1`,
 ;; or `anchor-layer? = #t`), non-adjacent layers, non-finite vectors, or pairs below
 ;; `tau-merge-bps`. Retains `outlier-keep-bps` fraction verbatim for outlier/sink tokens.
 (def (evaluate-cross-layer-kv-fold (layer-a : :fixnum)
@@ -87,7 +87,7 @@
           (fx>= layer-b n-layers))
       (rej "non-adjacent-or-oob-layers" 0))
      ((or anchor? (fx= layer-a 0) (fx= layer-b (fx- n-layers 1)))
-      ;; RT-89: First and last layers (and explicit anchors) hold attention sinks & output heads!
+      ;; First and last layers (and explicit anchors) hold attention sinks & output heads!
       (rej "anchor-layer-protected" 0))
      ((<= layer-pair-bytes 0)
       (rej "non-positive-pair-bytes" 0))
@@ -256,7 +256,7 @@
                 (lp (cdr xs) (+ acc (kv-span-descriptor-bytes sp)) (cons sp picked))))))))))
 
 ;;; =========================================================================
-;;; 3. Unified Cross-Plane Memory Arbitrator (`RT-89`: Two-Phase Conservation)
+;;; 3. Unified Cross-Plane Memory Arbitrator (Two-Phase Conservation)
 ;;; =========================================================================
 
 (def CrossPlaneMemoryArbitratorProto.
@@ -325,11 +325,11 @@
                     (hash-put! kv-spans-ht (kv-span-descriptor-span-id sp) sp)
                     (set-box! kv-used-b (+ (unbox kv-used-b) (kv-span-descriptor-bytes sp)))
                     'registered))))
-            ;; Phase 1 -> Phase 2 strictly ordered KV -> Expert arbitrage (`RT-89`):
+            ;; Stage 1 -> Stage 2 strictly ordered KV -> Expert arbitrage:
             ;;   Phase 1a: If `fold-pair` provided & admissible, fold adjacent middle-deep KV layers.
             ;;   Phase 1b: Run Ascent VoI selector to evict non-anchor, unpinned, Merkle-sealed KV spans.
             ;;   Phase 1c: Commit KV shrink (`kv_quota -= give`) BEFORE crediting Expert Pool!
-            ;;   Phase 2:  Credit `exp_quota += give` and grow `exp-pool` budget.
+            ;;   Stage 2: Credit `exp_quota += give` and grow `exp-pool` budget.
             .arbitrage-kv-to-experts!:
               (lambda (req-bytes expert-voi-us-per-mib
                        hysteresis-us-per-mib: (hyst-us 500)
@@ -380,7 +380,7 @@
                                         (set-box! kv-quota-b (- (unbox kv-quota-b) give))
                                         (set! freed (+ freed give))))))
                                 picked)))))
-                      ;; Phase 2: ONLY after physical release & KV shrink, credit Expert Pool!
+                      ;; Stage 2: ONLY after physical release & KV shrink, credit Expert Pool!
                       (if (<= freed 0)
                         (values 'no-eligible-kv 0)
                         (begin
@@ -390,10 +390,10 @@
                           (set-box! kv->exp-xfers (+ (unbox kv->exp-xfers) 1))
                           (record-peak!)
                           (values 'transferred freed)))))))
-            ;; Phase 1 -> Phase 2 strictly ordered Expert -> KV arbitrage (`RT-89`):
-            ;;   Phase 1: Physically demote (`q4 -> q2`) / evict C4-weak experts inside `exp-pool`
+            ;; Stage 1 -> Stage 2 strictly ordered Expert -> KV arbitrage:
+            ;;   Stage 1: Physically demote (`q4 -> q2`) / evict C4-weak experts inside `exp-pool`
             ;;            and shrink `exp_quota` FIRST!
-            ;;   Phase 2: Credit `kv_quota += actual_freed` ONLY after Phase 1 commits!
+            ;;   Stage 2: Credit `kv_quota += actual_freed` ONLY after Stage 1 commits!
             .arbitrage-experts-to-kv!:
               (lambda (req-bytes)
                 (with-completion-fifo-gate mu

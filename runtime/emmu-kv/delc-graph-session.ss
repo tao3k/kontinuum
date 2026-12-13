@@ -188,7 +188,7 @@
 
 (def *delc-sessions-mu*   (make-completion-fifo-gate 'delc-graph-sessions))
 (def *delc-sessions*      (make-hash-table-eq)) ;; rt -> (hash-table-eqv: domain-tag -> session)
-;; RT-25b: Optional MemoryFloorGovernor + slab-id pair for live wave-borrow fencing.
+;; Optional MemoryFloorGovernor + slab-id pair for live wave-borrow fencing.
 (def *delc-floor-gov-box* (make-atomic-box #f))
 
 (def (delc-session-attach-floor-governor! fg (slab-id : :symbol := 'delc-session)) => :boolean
@@ -451,7 +451,7 @@
   (using ((s sess :- delc-graph-session)
           (fr frame :- certified-temporal-frame)
           (led fr.ledger :- context-ledger-state))
-    ;; RT-25b: Acquire live MemoryFloorGovernor wave-borrow when attached (fail-closed!).
+    ;; Acquire live MemoryFloorGovernor wave-borrow when attached (fail-closed!).
     (let* ((fg-pair  (atomic-box-ref *delc-floor-gov-box* (memory-order acquire)))
            (fg       (and (pair? fg-pair) (car fg-pair)))
            (fg-slab  (and (pair? fg-pair) (cdr fg-pair)))
@@ -712,7 +712,7 @@
          (use-sem? (or (eq? (hash-get obj "semantic_router") #t) (pair? ep-delts) (pair? hy-delts)))
          (sess     (delc-session-for-runtime rt dom-tag)))
     (if (and use-sem? head model-sess)
-      ;; RT-25a: Serialize `open-ledger` frame build + graph compile inside ONE `s.mu` lock!
+      ;; Serialize `open-ledger` frame build + graph compile inside ONE `s.mu` lock!
       (let* ((rev     (reverse msgs))
              (last-tx (if (pair? rev) (context-ledger-msg-content (car rev)) "")))
         (using (s sess :- delc-graph-session)

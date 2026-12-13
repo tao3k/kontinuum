@@ -169,7 +169,7 @@
         (graph-kv-compile-request!
           s.graph-kv graph-obj ep-id prod-key healthy? retracted scope)))
 
-    ;; RT-141: Unified 0-GPU pressure rescue across L0 Exact, L1 Fast-Weight,
+    ;; Unified 0-GPU pressure rescue across L0 Exact, L1 Fast-Weight,
     ;; 0-GPU `decision_request` Tier-0 collapse, and 0-GPU `causal_context`
     ;; Tier-0 evidence bypass (zero GPU borrows, zero Metal lock wait).
     (def (try-serve-zero-gpu-pressure-rescue! (req : Request)

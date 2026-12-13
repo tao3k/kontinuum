@@ -8,7 +8,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call .has?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/models/profile/binding-core
+        (only-in :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
                  +hc-qsa-ple-weight-bindings+
                  +wbt-meta-rope-neox+
                  +wbt-meta-ssm-q-inv-sqrt+

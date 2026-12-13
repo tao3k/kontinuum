@@ -8,17 +8,17 @@
 ;;; (`server/speculative-plane/self-spec-coalesced.ss`).
 ;;;
 ;;; Eliminates the Stage XVI-3 per-request `R x 5.58 GB` weight-read bottleneck:
-;;;   1. Phase 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals across
+;;;   1. Stage 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals across
 ;;;      the supervised worker pool (`actor-call-async` + `Completion`).
-;;;   2. Phase 1.5: For any cold requests (`plen == 0`), coalesced O(1) COW
+;;;   2. Stage 1.5: For any cold requests (`plen == 0`), coalesced O(1) COW
 ;;;      `T=1` batched drafting (`B = M` via `perform-wave-exec!`), fail-closed
 ;;;      restoring `target_passes` and releasing all forks in `finally`.
-;;;   3. Phase 2: ONE single coalesced `T=3` GPU verification pass via
+;;;   3. Stage 2: ONE single coalesced `T=3` GPU verification pass via
 ;;;      `actor-exec-coalesced-spec-wave!` (`B = sum(1 + dlen_i)` through all 96
 ;;;      effective layers ONCE -> SRFI-226 Layer-Slice Continuation +
 ;;;      `KONT_SLICE_KEEP_GPU_X` + `8x32` AMX + exact Hybrid-SSM `spec_ssm_ring`
 ;;;      rewind + persistent-pool Pass-3 verification + O(1) COW commit).
-;;;   4. Phase 3: Commit verified tokens, publish prompt-to-gen seam + verified
+;;;   4. Stage 3: Commit verified tokens, publish prompt-to-gen seam + verified
 ;;;      slice into Lineage pool (including on final `'stop`/`'length` waves).
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
@@ -235,7 +235,7 @@
            (draft-vecs (make-vector k #f))
            (draft-lens (make-s32vector k 0))
            (n-props    0))
-      ;; Phase 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals (AMX tile-filling!).
+      ;; Stage 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals (AMX tile-filling!).
       (let fan ((i 0))
         (when (fx< i k)
           (let* ((r (:- (vector-ref reqs i) gen-req))
@@ -327,7 +327,7 @@
                   fast-ran)
                  ((fx= fast-ran -2) -2)
                  (else
-                  ;; Phase 1.5 + Phase 2 standard path (warm Lineage, mixed hot+cold, masked, or fallback).
+                  ;; Stage 1.5 + Stage 2 standard path (warm Lineage, mixed hot+cold, masked, or fallback).
                   (when (pair? cold-list)
                     (%coalesced-t1-batch-draft!
                       st reqs (list->vector (reverse cold-list))
@@ -367,7 +367,7 @@
               (values active #f))
             (begin
               (record-coalesced-self-spec-wave! total-rows)
-              ;; Phase 3: Commit verified tokens & publish prompt-gen seam + slice.
+              ;; Stage 3: Commit verified tokens & publish prompt-gen seam + slice.
               (let cm ((i 0 :- :fixnum) (act active :- :list))
                 (if (fx>= i k)
                   (values act #t)

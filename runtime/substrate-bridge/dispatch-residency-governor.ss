@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
-;;; Feature:   DispatchResidencyGovernor (`REQ-DELC-50`, `RT-153..RT-159`)
+;;; Feature: DispatchResidencyGovernor (`REQ-DELC-50`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency-adaptive
 ;;; dispatch, checkpoint-replay, Tier-3 NVMe hydration, multi-choice fanout,
@@ -18,7 +18,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .+ .call)
+        (only-in :clan/poo/object .def .o .@ .+ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
@@ -80,11 +80,11 @@
 (def DefaultDispatchPolicy. DispatchPolicy.)
 
 ;; C4-linearized 5-mode Dispatch-Residency Lattice:
-;;   1. zero-gpu-bypass      (Tier-0 symbolic/causal bypass, 0 GPU, breaker-immune)
-;;   2. fail-closed-deny     (GPU admission denied or critical pressure >= 3)
-;;   3. conservative-replay  (high pressure == 2: 0 spec, 0 disk hydrate, 0 pin, narrowed tape)
-;;   4. pressure-contracted  (warn pressure == 1: half spec/fanout/prefetch/batch ceilings)
-;;   5. adaptive-pareto      (healthy headroom: full hardware-paced dispatch)
+;;   1. zero-gpu-bypass (Tier-0 symbolic/causal bypass, 0 GPU, breaker-immune)
+;;   2. fail-closed-deny (GPU admission denied or critical pressure >= 3)
+;;   3. conservative-replay (high pressure == 2: 0 spec, 0 disk hydrate, 0 pin, narrowed tape)
+;;   4. pressure-contracted (warn pressure == 1: half spec/fanout/prefetch/batch ceilings)
+;;   5. adaptive-pareto (healthy headroom: full hardware-paced dispatch)
 (.def (DispatchResidencyBase. self)
   policy-family:      'dispatch-residency-adaptive
   min-shield-ttl-ms:  +drg-min-shield-ttl-ms+
@@ -119,14 +119,14 @@
       ((fx= pl 1) 'pressure-contracted)
       (else 'adaptive-pareto))))
 
-;; RT-153: Checkpoint prefix replay GPU admission (fail-closed under breaker OPEN / critical).
+;; Checkpoint prefix replay GPU admission (fail-closed under breaker OPEN / critical).
 (def (dispatch-residency-replay-admissible? (admitted? : :boolean)
                                             (pressure-level : :fixnum)
                                             (mem-gov-ok? : :boolean))
   => :boolean
   (if (and admitted? mem-gov-ok? (fx< pressure-level 3)) #t #f))
 
-;; RT-154: Tier-3 NVMe->HBM hydration admission & smooth pressure-adaptive prefetch limit.
+;; Tier-3 NVMe->HBM hydration admission & smooth pressure-adaptive prefetch limit.
 (def (dispatch-residency-disk-hydrate-admissible? (admitted? : :boolean)
                                                   (pressure-level : :fixnum))
   => :boolean
@@ -140,7 +140,7 @@
     ((fx= pressure-level 1) 1)
     (else 2)))
 
-;; RT-155: Mode-selector speculative window cap (monotone non-increasing in pressure, 0 at lvl >= 2).
+;; Mode-selector speculative window cap (monotone non-increasing in pressure, 0 at lvl >= 2).
 (def (dispatch-residency-adaptive-spec-cap (base-max-w : :fixnum)
                                            (admitted? : :boolean)
                                            (pressure-level : :fixnum))
@@ -151,7 +151,7 @@
      (fxmin base-max-w (fxmax 1 (fxquotient base-max-w 2))))
     (else base-max-w)))
 
-;; RT-156: Multi-choice fanout admission & pressure-adaptive width contraction.
+;; Multi-choice fanout admission & pressure-adaptive width contraction.
 (def (dispatch-residency-fanout-admissible? (admitted? : :boolean)
                                             (pressure-level : :fixnum)
                                             (mem-gov-ok? : :boolean)
@@ -170,7 +170,7 @@
      (fxmax 1 (fxmin req-n (fxquotient (fx+ req-n 1) 2))))
     (else req-n)))
 
-;; RT-157: Bounded context-shield TTL ceiling & automatic cartridge-pin demotion under pressure.
+;; Bounded context-shield TTL ceiling & automatic cartridge-pin demotion under pressure.
 (def (dispatch-residency-cartridge-pin-admissible? (admitted? : :boolean)
                                                    (pressure-level : :fixnum))
   => :boolean
@@ -202,7 +202,7 @@
          (clamped-hi (if (> raw-in cap) cap (:- raw-in :fixnum))))
     (fxmax +drg-min-shield-ttl-ms+ clamped-hi)))
 
-;; RT-158: Bounded compiled-tape cache eviction guard & smooth POO policy contraction.
+;; Bounded compiled-tape cache eviction guard & smooth POO policy contraction.
 (def (dispatch-residency-tape-cache-evict? (cur-entries : :fixnum)
                                            (max-entries : :fixnum))
   => :boolean
@@ -297,10 +297,9 @@
 
 (def (dispatch-residency-governor? x)
   => :boolean
-  (if (and x
-           (with-catch
-             (lambda (_e) #f)
-             (lambda () (eq? (.@ x governor-tag) 'dispatch-residency-governor))))
+  (if (and (object? x)
+           (.has? x governor-tag)
+           (eq? (.@ x governor-tag) 'dispatch-residency-governor))
     #t #f))
 
 (def (make-dispatch-residency-governor (policy-in DispatchResidencyPolicy.))

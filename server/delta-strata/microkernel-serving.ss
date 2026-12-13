@@ -287,7 +287,7 @@
                                                  live-emmu-executor: (live-exec #f)
                                                  sanitize-sse?: (san-sse? #t))
   (cond
-   ;; --- New Phase 79 `/v1/serving/*` exact routes ---
+   ;; --- New `/v1/serving/*` exact routes ---
    ((and (string=? method "GET") (string=? path "/v1/serving/telemetry"))
     (%bump! gw 'serving)
     (%srv-json #t 200 (unified-serving-gateway-telemetry gw)))

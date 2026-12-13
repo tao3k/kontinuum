@@ -8,7 +8,7 @@
 ;;; Formal Feature Name:        'content-packstore
 ;;; Formal Implementation Name: 'crc32c-cas-cartridge-and-dred-packstore
 ;;;
-;;; Built strictly on Gerbil/Gambit stdlib (`make-hash-table`, `make-mutex`,
+;;; Built strictly on Gerbil/Gambit stdlib (`make-hash-table`, `make-completion-fifo-gate`,
 ;;; `call-with-output-file`, `rename-file`, `##flonum->ieee754-32`) +
 ;;; `StratifiedQuantCodec.` — zero C FFI, zero per-restore syscalls, strict
 ;;; tenant-scoped exact blob deduplication, 2-bit DRed tombstone retraction,

@@ -539,7 +539,7 @@
                   (render-thought-graph-ast-document holes0 'g5 '(g1 g4)))
                  ((_ok-t _rt cap-tie-raw)
                   (export-certified-thought-lemma-capsule doc-tie spec2 min-logit-margin-milli: 18)))
-      ;; Phase 1: Cold Edge `Ascend-4B` Turn via `EpistemicDecodeOrchestrator.` (`epistemic-decode-run!`)
+      ;; Stage 1: Cold Edge `Ascend-4B` Turn via `EpistemicDecodeOrchestrator.` (`epistemic-decode-run!`)
       (let* ((rcpt-cold
                (run-unified-epistemic-decode-turn!
                  spec1 'g5 doc0 src-compact "ANS:152KiB"
@@ -552,7 +552,7 @@
                  mesh-node-opt: node-4b
                  emmu-opt: emmu
                  base-wave-bytes: 420000000))
-             ;; Phase 2: Commit second A/B generation, inject torn-write bit-rot on newest sidecar,
+             ;; Stage 2: Commit second A/B generation, inject torn-write bit-rot on newest sidecar,
              ;; and prove `hydrate-thought-capsule-packstore!` falls back cleanly to Gen 1!
              (cache-4b (thought-fwht-shared-capsule-pool-capsule-cache
                          (byzantine-capsule-mesh-node-fwht-pool node-4b)))
@@ -562,7 +562,7 @@
              (c-recov  (create-thought-capsule-cache 64 1))
              (hyd      (hydrate-thought-capsule-packstore!
                          packstore-dir c-recov (list spec1 spec2) emmu-opt: emmu))
-             ;; Phase 3: Cross-Silicon (`Ascend FP16 -> GPU BF16` `+14` milli-logit drift) Super-Byzantine
+             ;; Stage 3: Cross-Silicon (`Ascend FP16 -> GPU BF16` `+14` milli-logit drift) Super-Byzantine
              ;; CRDT Gossip + `32`-packet `9,999`-vote Sybil DDoS flood + Calm-Frame Coalesced Tie Re-Anchor!
              (cap-tie  (:- cap-tie-raw thought-certified-lemma-capsule))
              (env-tie  (pack-byzantine-capsule-gossip-envelope
@@ -628,7 +628,7 @@
                  fwht-pool-opt: (byzantine-capsule-mesh-node-fwht-pool node-26b)
                  emmu-opt: emmu
                  base-wave-bytes: 2200000000))
-             ;; Phase 5: Bi-Temporal Premise Update -> Coupled `44-bit` Mesh Epoch + `FWHT` Cone Revocation!
+             ;; Bi-Temporal Premise Update -> Coupled `44-bit` Mesh Epoch + `FWHT` Cone Revocation!
              (rev-pair (revoke-capsule-mesh-epoch-and-cone! node-26b #b0010))
              (new-ep   (:- (car rev-pair) :fixnum))
              (rev-cnt  (:- (cdr rev-pair) :fixnum))

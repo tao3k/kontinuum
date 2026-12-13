@@ -145,7 +145,7 @@
                  ((fx< idx best) idx)
                  (else best)))))))))
 
-;; RT-27a: Every forked branch MUST pass `admit-serving-wave?` and hold a conserved
+;; Every forked branch MUST pass `admit-serving-wave?` and hold a conserved
 ;; 4D `LeaseLedgerIface` lease via `unwind-protect`, returning `(values wvec waves dram)`.
 (def (%run-actor-fork-race! (sup : span-kernel-supervisor)
                             (fork-req : actor-fork-effect)

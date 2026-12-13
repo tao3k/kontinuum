@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/test
         :std/os/pid
         (only-in :std/encoding/json json->string)
-        :tao3k/kontinuum/models/profile/binding-core
+        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
         :tao3k/kontinuum/profiles/inference/gemma-family)
 
 (export scalar-softcap-dual-format-test)

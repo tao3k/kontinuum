@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 55 (`REQ-IDWR-52`): Formal Proof-Carrying Merkle DAG Ledger built on
+;;; (`REQ-IDWR-52`): Formal Proof-Carrying Merkle DAG Ledger built on
 ;;; Gerbil Scheme's `:std/algorithm/{graph,scc,witness}` (`CompactGraph` CSR,
 ;;; iterative Tarjan `SccPartition`, transitive `scc-merkle-digests`, persistent
 ;;; `WitnessTree`, and exact `compact-graph-dirty-cone` invalidation).
@@ -280,7 +280,7 @@
           (timeline-merkle-audit tmp "__diff_snap__"))))))
 
 (def (timeline-diff-snapshots store source-a source-b)
-  ;; Phase 58 (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
+  ;; (`REQ-IDWR-55`): Fail-closed cross-PID `WitnessTree` Merkle diff
   ;; over two FNV-1a-sealed on-disk session DAG snapshots (or live `session:<id>`).
   (let ((aud-a (%resolve-snapshot-audit store source-a))
         (aud-b (%resolve-snapshot-audit store source-b)))
@@ -403,7 +403,7 @@
                       (if (not ok?)
                         #f
                         (let ((after (timeline-merkle-audit store session-id)))
-                          ;; RT-55b: Fail closed if post-rollback Merkle audit or acyclicity fails!
+                          ;; Fail closed if post-rollback Merkle audit or acyclicity fails!
                           (if (not (and after
                                         (cdr (assq 'chain-valid after))
                                         (cdr (assq 'scc-acyclic after))))
@@ -518,7 +518,7 @@
               (cache-hit . #f) (proof-cert . ,cert) (oracle-bin . ,obin))))))))
 
 ;;; ============================================================================
-;;; Phase 56 (`REQ-IDWR-53`): Tamper-Evident Persistent Proof Ledger
+;;; (`REQ-IDWR-53`): Tamper-Evident Persistent Proof Ledger
 ;;; ============================================================================
 
 (def (%sexp-seal obj)
@@ -576,7 +576,7 @@
           (envelope-seal . ,eseal))))))
 
 (def (proof-cache-load-disk! cache path)
-  ;; Fail-closed proof ledger reloader (`RT-55a`): verifies whole-ledger envelope FNV-1a seal,
+  ;; Fail-closed proof ledger reloader: verifies whole-ledger envelope FNV-1a seal,
   ;; every per-record FNV-1a seal, AND proof-carrying obligation soundness
   ;; (`passed == #t` requires non-empty `proof-cert`, `nan == 0`, and `ple >= min-ple`).
   (with-catch
@@ -633,7 +633,7 @@
                       (envelope-seal  . ,stored-eseal))))))))))))
 
 ;;; ============================================================================
-;;; Phase 56 (`REQ-IDWR-53`): `:std/algorithm/scc` Cycle-Breaking Critical-Path
+;;; (`REQ-IDWR-53`): `:std/algorithm/scc` Cycle-Breaking Critical-Path
 ;;; Epistemic Subgraph Scheduler under Single-Active-Big-MoE (`active_big <= 1`)
 ;;; ============================================================================
 

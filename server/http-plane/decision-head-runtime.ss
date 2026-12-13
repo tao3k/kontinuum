@@ -144,7 +144,7 @@
   final: #t)
 
 ;; Side-table preserving exact 26-field `live-decision-head-runtime` struct ABI
-;; while binding per-runtime physical hibernation/rehydration state (`RT-68`).
+;; while binding per-runtime physical hibernation/rehydration state.
 (defstruct %dh-hib-state
   (hibernated-box gguf-path tok-path max-seq gdn-slots backend-profile)
   final: #t)
@@ -271,7 +271,7 @@
     (atomic-fxbox-fetch-add! (live-decision-head-runtime-vsync-slice-yields-box rt) 1 'acquire-release))
   (void))
 
-;; RT-32c: Lock-free atomic singleton runtime & optional `MemoryFloorGovernor` binding (zero unlocked boxes).
+;; Lock-free atomic singleton runtime & optional `MemoryFloorGovernor` binding (zero unlocked boxes).
 (def %default-dh-runtime-box (make-atomic-box #f))
 (def %dh-floor-gov-box       (make-atomic-box #f))
 
@@ -282,7 +282,7 @@
   (atomic-box-set! %default-dh-runtime-box rt 'release)
   (void))
 
-;; RT-32a & RT-65: Single-authority atomic binding shared by DecisionHead & Causal-IR GPU gates.
+;; Single-authority atomic binding shared by DecisionHead & Causal-IR GPU gates.
 (def (decision-head-runtime-attach-floor-governor! fg (model-id : :symbol := 'aux-decision)) => :void
   (let ((b (if (memory-floor-gov? fg) (cons fg model-id) #f)))
     (atomic-box-set! %dh-floor-gov-box b 'release)
@@ -343,7 +343,7 @@
                       (live-decision-head-runtime-cross-plane-retracts-box rt) 1 'acquire-release))))
               rt)))))))
 
-;; RT-68: Physical UMA hibernation releasing Metal GGUF session & GDN pool while
+;; Physical UMA hibernation releasing Metal GGUF session & GDN pool while
 ;; preserving L0 zero-GPU collapse slab, PackStore state, and telemetry.
 (def (live-decision-head-runtime-hibernate! rt) => :boolean
   (if (or (not (live-decision-head-runtime? rt))
@@ -377,7 +377,7 @@
              #t)))
         :boolean)))
 
-;; RT-68b: Physical Metal rehydration invoked ONLY under `MemoryFloorGovernor`
+;; Physical Metal rehydration invoked ONLY under `MemoryFloorGovernor`
 ;; nominal-pressure two-phase grant. Fails closed without mutating state on error.
 (def (live-decision-head-runtime-rehydrate! rt) => :boolean
   (if (or (not (live-decision-head-runtime? rt))
@@ -393,7 +393,7 @@
                     (gguf (and hs (%dh-hib-state-gguf-path hs))))
                (if (not (and (string? gguf) (file-exists? gguf)))
                  #f
-                 ;; RT-129b: Close newly opened Metal session if pool/backend mount throws!
+                 ;; Close newly opened Metal session if pool/backend mount throws!
                  (let ((opened-sess #f))
                    (with-catch
                      (lambda (_e)
@@ -446,7 +446,7 @@
                     (when pool (gdn-pool-drain-tickets! pool)))))
               (%run-isolated! (lambda () (model-session-close! sess)))
               (set! (live-decision-head-runtime-sess rt) #f))
-            ;; RT-129a: Unconditionally reclaim ALL subsystems even when hibernated (`sess == #f`)!
+            ;; Unconditionally reclaim ALL subsystems even when hibernated (`sess == #f`)!
             (%run-isolated!
               (lambda ()
                 (let ((dc (live-decision-head-runtime-collapse-slab rt)))
@@ -534,7 +534,7 @@
                 ("vsync_chat_slice_yields" (live-decision-head-runtime-vsync-slice-yields rt))
                 ("last_chat_slice_us" (live-decision-head-runtime-last-chat-slice-us rt))))))))
 
-;; RT-64 & RT-68: When `floor-gov` + `model-spec` are supplied, strictly admit through
+;; When `floor-gov` + `model-spec` are supplied, strictly admit through
 ;; `MemoryFloorGovernor` BEFORE opening the Metal GGUF session, roll back lease on open
 ;; failure, and bind real physical `hibernate!` / `rehydrate!` actuators on success.
 (def (install-live-decision-head-runtime! (model-dir : :string)
@@ -634,7 +634,7 @@
 
 ;; Caller must hold `rt.mu`. Bounded LRU per-session prefix cache maintaining
 ;; exact `length(order) == hash-length(table) <= max-sessions` bijection.
-;; RT-129c: Fails closed (`#f`) if runtime is closed or hibernated (`sess == #f`)!
+;; Fails closed (`#f`) if runtime is closed or hibernated (`sess == #f`)!
 (def (decision-head-runtime-acquire-session-cache-locked! (rt : live-decision-head-runtime)
                                                           (sid : :string)
                                                           (reset? : :boolean))

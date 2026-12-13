@@ -166,7 +166,7 @@
 
 ;; Dynamically `.mix` an expert mixin onto the C4 head (deduplicating any prior entry
 ;; for `id` so re-mixing promotes it cleanly to C4 head, NEVER altering floor anchors).
-;; RT-86: Validates non-negative `(layer, expert)` and `ctx` bounds fail-closed.
+;; Validates non-negative `(layer, expert)` and `ctx` bounds fail-closed.
 (def (expert-mixin-chain-mix! (ch : expert-mixin-chain)
                               (id : :symbol)
                               (layer : :fixnum)
@@ -242,7 +242,7 @@
       (%remove-mix-locked! ch id ctx))))
 
 ;; Pop & `remove-mix` the C4-head weakest unpinned dynamic leaf expert from the chain
-;; atomically under ONE lock acquisition (RT-86: eliminates scan-to-remove TOCTOU!),
+;; atomically under ONE lock acquisition (eliminates scan-to-remove TOCTOU!),
 ;; strictly skipping any GPU-pinned experts and NEVER touching floor anchors.
 (def (expert-mixin-chain-pop-weakest-unpinned! (ch : expert-mixin-chain) (ctx #f))
   (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))

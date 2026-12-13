@@ -460,7 +460,7 @@
    (slot-mask                : :fixnum)
    (slot-bytes               : :fixnum)
    (slots                    : :vector)
-   (slot-busy                : :vector)  ;; RT-30: per-slot atomic-fxbox 0=free, 1=borrowed
+   (slot-busy                : :vector)  ;; per-slot atomic-fxbox 0=free, 1=borrowed
    (cursor-box               : :t)
    (dispatches-box           : :t)
    (overflows-box            : :t)
@@ -488,7 +488,7 @@
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0))))
 
-;; RT-30: Lock-free per-slot exclusive borrow (`0 -> 1` CAS, `0 B/op`, `0 GC`).
+;; Lock-free per-slot exclusive borrow (`0 -> 1` CAS, `0 B/op`, `0 GC`).
 ;; Scans up to `slot-count` slots starting at the atomic ticket; returns
 ;; `(values idx buf)` on win or `(values -1 #f)` on full ring saturation so callers
 ;; fall back to a private buffer instead of EVER clobbering an in-flight peer slot!
@@ -513,7 +513,7 @@
               (values idx (vector-ref (still-wire-ring-slots ring) idx)))
             (lp (fx+ probe 1))))))))
 
-;; RT-30: Release an exclusively borrowed slot (`1 -> 0` CAS). Idempotent on bad/double release.
+;; Release an exclusively borrowed slot (`1 -> 0` CAS). Idempotent on bad/double release.
 (def (still-wire-ring-release-slot! (ring : still-wire-ring) (idx : :fixnum)) => :boolean
   (let ((cap (still-wire-ring-slot-count ring)))
     (if (or (fx< idx 0) (fx>= idx cap))

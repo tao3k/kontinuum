@@ -58,7 +58,7 @@
                 :fixnum)
             1)))
 
-;; Fail-closed peer deduplication by `node-id` (`RT-82`): merges duplicate gossip entries
+;; Fail-closed peer deduplication by `node-id`: merges duplicate gossip entries
 ;; conservatively via `max(vm-pressure)` and `min(safe-headroom)` so duplicate healthy
 ;; reports NEVER inflate cluster headroom and any critical report disqualifies the peer.
 (def (%dedup-peers-fail-closed (peers : :list)) => :list

@@ -13,7 +13,7 @@
 ;;;   - Wait-free bounded connection admission (`active-conns <= max-conns`) with
 ;;;     saturating floor-at-zero CAS decrement and `:std/sync/completion` drain signal.
 ;;;   - Exception-safe `mesh-gateway-with-gpu-lock` via `:std/sync/mutex-guard`
-;;;     (`with-owned-mutex-wait`) eliminating all mutex abandonment deadlocks.
+;;;     (`with-completion-fifo-gate`) eliminating all mutex abandonment deadlocks.
 ;;;   - Tear-free immutable telemetry snapshot publication via `atomic-box`
 ;;;     guaranteeing `total-requests == served-qwen + served-gemma`, monotonic peaks,
 ;;;     anti-monotonic headroom, and zero reloads.

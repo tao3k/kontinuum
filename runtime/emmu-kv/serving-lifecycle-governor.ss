@@ -72,7 +72,7 @@
    (rank      : :fixnum)
    (val-box   : :t)       ;; `:std/sync/atomic` atomic-box holding `#f` or valid value
    (epoch-box : :t)       ;; `:std/sync/atomic` atomic-fxbox monotonic publication epoch
-   (init-mu   : :t))      ;; native mutex used strictly under `with-owned-mutex-wait`
+   (init-mu   : :t))      ;; native mutex used strictly under `with-completion-fifo-gate`
   final: #t)
 
 (def (create-serving-singleton-cell (name : :symbol) (rank : :fixnum := 0))
@@ -188,7 +188,7 @@
 ;; 2. Traversal-Safe Directory Validation & Symlink-Safe Regular-File Unlink
 ;; ============================================================================
 
-;; Rejects non-strings, empty paths, embedded NUL bytes, and `..` path segments.
+;; Rejects non-strings, empty paths, embedded NUL bytes, and ` path segments.
 (def (serving-valid-dir-path? path) => :boolean
   (if (not (string? path))
     #f

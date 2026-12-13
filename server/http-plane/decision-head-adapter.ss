@@ -83,7 +83,7 @@
          (wave-arbiter-gpu-admissible? mg-ok? rwg-ok? (not rwg-ok?)))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
-;; RT-142: Validates `decision_request`, tries 0-GPU Tier-0 collapse first, and
+;; Validates `decision_request`, tries 0-GPU Tier-0 collapse first, and
 ;; checks GPU/breaker/hibernation admission BEFORE committing HTTP 200 SSE headers.
 (def (try-serve-decision-head-request! (resp : ResponseHandler)
                                        (is-chat? : :boolean)

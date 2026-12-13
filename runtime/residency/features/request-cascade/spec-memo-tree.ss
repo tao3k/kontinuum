@@ -48,7 +48,7 @@
   (atomic-fxbox-ref *smt-pressure-suppressions* (memory-order acquire)))
 
 ;; Graft up to `req-w` (`<= 63`) verified draft tokens, applying live residency
-;; antitone contraction (`RT-183`: `W -> 16 -> 4 -> 0`) plus the CBMC-verified
+;; antitone contraction (`W -> 16 -> 4 -> 0`) plus the CBMC-verified
 ;; `C1` MoE DRAM envelope clamp when `is-moe?` is `#t`.
 (def (spec-memo-graft-adaptive! (idx : spec-memo-index) model-digest (quant-mode : :fixnum)
                                 tail4-u32
@@ -136,7 +136,7 @@
         a.ehost msg
         (encode-fast-rpc-draft-graft "" md zm kt qm +smt-st-miss+ mw #f 0 seq +frpc-flag-reply+))
       ;; Zero-GPU read-only memo index serving using pre-allocated `a.scratch`:
-      ;; 100% breaker-immune (`zero-gpu-metadata-bypass`, `RT-183`).
+      ;; 100% breaker-immune (`zero-gpu-metadata-bypass`).
       (let-values (((got ov) (spec-memo-graft! idx md qm tail mw a.scratch)))
         (mesh-residency-governor-record-zero-gpu-bypass!)
         (ensemble-host-reply-fast-rpc!

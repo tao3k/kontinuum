@@ -9,7 +9,7 @@
 ;;; state controller for Cross-Node EMMU State Handoff:
 ;;;   - Lock-free tear-free protocol publication via `atomic-box` with monotonic
 ;;;     `proto-epoch`;
-;;;   - Synchronized `(sleeping . rec)` export lookup under `with-owned-mutex-wait`;
+;;;   - Synchronized `(sleeping . rec)` export lookup under `with-completion-fifo-gate`;
 ;;;   - Cross-tenant overwrite firewall (rejects import on tenant mismatch);
 ;;;   - Bounded amortized-O(1) FIFO resident response store eviction;
 ;;;   - Bounded inventory snapshot with truncation metadata;

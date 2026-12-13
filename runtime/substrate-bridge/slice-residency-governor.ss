@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
-;;; Feature:   SliceResidencyGovernor (`REQ-DELC-52`, `RT-160..RT-166`)
+;;; Feature: SliceResidencyGovernor (`REQ-DELC-52`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor
 ;;; unifying six serving planes under a single C4-linearized 5-mode hierarchy:
@@ -11,16 +11,16 @@
 ;;;    pressure-contracted > adaptive-pareto`
 ;;;
 ;;; Eradicates remaining bandwidth-era static cliffs and pressure-blind paths:
-;;;   - RT-160: Layer-slice continuation `(lambda () 0)` pressure blindness &
+;;;   - Layer-slice continuation `(lambda 0)` pressure blindness &
 ;;;             mid-slice lookahead/Metal execution under breaker OPEN.
-;;;   - RT-161: Static 192-slab KV slice cap, static 2000 ms victim horizon,
+;;;   - Static 192-slab KV slice cap, static 2000 ms victim horizon,
 ;;;             bare mutable `*kv-cfg-*`, and DRAM->HBM restore bypass under
 ;;;             breaker OPEN (while keeping HBM->DRAM offload reclaim ALWAYS open).
-;;;   - RT-162: Unguarded `actor-exec-spec-wave-core!` COW scratch forks, SSM ring
+;;;   - Unguarded `actor-exec-spec-wave-core!` COW scratch forks, SSM ring
 ;;;             allocations, and static `max-w` / `max-workers` under pressure.
-;;;   - RT-163: Pressure-blind Pareto KDT 32KB SRAM admissions & online sweeps.
-;;;   - RT-164: Pressure-blind 4D credit admission & background VSync stealing.
-;;;   - RT-165: Hardcoded `20000000` avoided-DRAM constant & pressure-blind
+;;;   - Pressure-blind Pareto KDT 32KB SRAM admissions & online sweeps.
+;;;   - Pressure-blind 4D credit admission & background VSync stealing.
+;;;   - Hardcoded `20000000` avoided-DRAM constant & pressure-blind
 ;;;             Lane-B distillation under breaker OPEN (while L0 zero-GPU relief
 ;;;             stays 100% immune).
 ;;;
@@ -28,7 +28,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call .has?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
@@ -206,7 +206,7 @@
      (else         base))))
 
 ;;; =========================================================================
-;;; 3. Pure Typed Hotpath Predicates & Projections (RT-160..RT-166)
+;;; 3. Pure Typed Hotpath Predicates & Projections (..)
 ;;; =========================================================================
 
 (def (classify-slice-residency-mode (admit-gpu? : :boolean)
@@ -217,7 +217,7 @@
         DefaultSliceResidencyPolicy. admit-gpu? pressure-level mem-admit? zero-gpu?)
       :symbol))
 
-;; RT-160: Layer-slice Metal execution & lookahead prefetch gates.
+;; Layer-slice Metal execution & lookahead prefetch gates.
 (def (slice-residency-segment-admissible? (admit-gpu? : :boolean)
                                           (pressure-level : :fixnum)
                                           (mem-admit? : :boolean)) => :boolean
@@ -228,7 +228,7 @@
                                                      (mem-admit? : :boolean)) => :boolean
   (and admit-gpu? mem-admit? (fx< pressure-level 2)))
 
-;; RT-161: KV slice DRAM->HBM restore vs HBM->DRAM offload reclaim + adaptive slab cap & victim horizon.
+;; KV slice DRAM->HBM restore vs HBM->DRAM offload reclaim + adaptive slab cap & victim horizon.
 (def (slice-residency-kv-restore-admissible? (admit-gpu? : :boolean)
                                              (pressure-level : :fixnum)
                                              (mem-admit? : :boolean)) => :boolean
@@ -268,7 +268,7 @@
       (fxmax base +srg-victim-horizon-warn-ms+))
      (else base))))
 
-;; RT-162: Speculative verification batch cap & fan-out worker fanout.
+;; Speculative verification batch cap & fan-out worker fanout.
 (def (slice-residency-spec-verify-cap (requested-w : :fixnum)
                                       (admit-gpu? : :boolean)
                                       (pressure-level : :fixnum)
@@ -287,7 +287,7 @@
      ((fx= pressure-level 1) (fxmax 1 (fxmin req 2)))
      (else req))))
 
-;; RT-163: Pareto KDT sweep admission & adaptive SRAM ceiling.
+;; Pareto KDT sweep admission & adaptive SRAM ceiling.
 (def (slice-residency-kdt-sweep-admissible? (admit-gpu? : :boolean)
                                             (pressure-level : :fixnum)
                                             (mem-admit? : :boolean)) => :boolean
@@ -301,7 +301,7 @@
         DefaultSliceResidencyPolicy. base-sram admit-gpu? pressure-level mem-admit?)
       :fixnum))
 
-;; RT-164: 4D credit admission & background VSync frame quantum admission.
+;; 4D credit admission & background VSync frame quantum admission.
 (def (slice-residency-credit-admissible? (admit-gpu? : :boolean)
                                          (pressure-level : :fixnum)
                                          (mem-admit? : :boolean)) => :boolean
@@ -313,7 +313,7 @@
                                            (fg-waiting : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< pressure-level 2) (fx<= fg-waiting 0)))
 
-;; RT-165: Zero-GPU L0 short-circuit relief (ALWAYS admissible!) vs Lane-B distillation & dynamic avoided DRAM.
+;; Zero-GPU L0 short-circuit relief (ALWAYS admissible!) vs Lane-B distillation & dynamic avoided DRAM.
 (def (slice-residency-l0-short-circuit-admissible? (_admit-gpu? : :boolean)
                                                    (_pressure-level : :fixnum)
                                                    (_mem-admit? : :boolean)) => :boolean
@@ -409,12 +409,11 @@
         (l0-relief-hits     . ,(atomic-fxbox-ref (.@ self l0-relief-hits-box) (memory-order acquire))))))
 
 (def (slice-residency-governor? obj) => :boolean
-  (if (not (object? obj))
-    #f
-    (if (with-catch (lambda (_e) #f)
-          (lambda () (eq? (.@ obj srg-tag) 'slice-residency-governor)))
-      #t
-      #f)))
+  (if (and (object? obj)
+           (.has? obj srg-tag)
+           (eq? (.@ obj srg-tag) 'slice-residency-governor))
+    #t
+    #f))
 
 (def (make-slice-residency-governor)
   (let ((gov (.o (:: @ SliceResidencyGovernorProto.)

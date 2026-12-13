@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: MESH Declarative Live Evolution Consumer & HTTP Routes
-;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116`..`REQ-IDWR-118`).
+;;; (`server/idwr-mesh/plas-policy-evolution.ss`, `REQ-IDWR-116`REQ-IDWR-118`).
 ;;;
 ;;; Architecture:
 ;;;   Thin MESH domain adapter consuming the unified top-level Evolution engine
 ;;;   (`runtime/evolution/declarative-engine.ss`, `lineage-registry.ss`,
 ;;;   `federated-lineage.ss`) with ZERO duplicated engine logic and ZERO new C FFI:
 ;;;     1. Domain 1 (Live 42.66 GiB Hardware Streaming Decode):
-;;;          - `EvolvableQwenStreamPolicy.`  (`:: @ [QwenStreamPolicy. Evolvable.]`)
+;;;          - `EvolvableQwenStreamPolicy.` (`:: @ [QwenStreamPolicy. Evolvable.]`)
 ;;;          - `EvolvableGemmaStreamPolicy.` (`:: @ [GemmaStreamPolicy. Evolvable.]`)
 ;;;          - Exposes ONLY `shortlist_window`, `causal_emb_alpha`, `residual_moe_alpha`;
 ;;;            SEALS `steps`, `batch_actors`, `draft_horizon`, `moe_layers`,
@@ -51,6 +51,7 @@
         plas-try-policy-http-route!)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :std/encoding/json
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
@@ -169,7 +170,7 @@
     PlasStreamPolicySpec
     (list (cons +qwen-model-id+  EvolvableQwenStreamPolicy.)
           (cons +gemma-model-id+ EvolvableGemmaStreamPolicy.))
-    manifest-path: "/tmp/plas_policy_lineage_manifest.json"))
+    manifest-path: (runtime-scratch-path "plas_policy_lineage_manifest.json")))
 
 (def (plas-lineage-registry) *plas-lineage-registry*)
 
@@ -207,7 +208,7 @@
          (eng-cfg   (if eng-ov
                       (evolve-engine-config StrictParetoEvolutionEngine. eng-ov)
                       (validate EvolutionEngineSpec StrictParetoEvolutionEngine.)))
-         (snap-path (or snap-arg (string-append "/tmp/plas_evolved_policy_" mtag ".json")))
+         (snap-path (or snap-arg (runtime-scratch-path (string-append "plas_evolved_policy_" mtag ".json"))))
          (oracle!
           (lambda (cand-pol)
             (let* ((m       (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root))
@@ -271,7 +272,7 @@
 ;; Domain 2 Driver: Runs the EXACT SAME top-level `run-evolution-engine!` on
 ;; `EvolvableWavefrontBudget.` (independent POO + `json-proto` prototype!).
 (def (plas-run-wavefront-budget-evolution!
-       snapshot-path: (snap-path "/tmp/plas_evolved_wavefront_budget.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "plas_evolved_wavefront_budget.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((lanes (.@ cand prefetch_lanes))

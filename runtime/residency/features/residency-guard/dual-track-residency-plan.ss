@@ -31,7 +31,7 @@
         make-host-probed-memory-floor-governor
         dual-track-co-residency-feasible?)
 
-;; RT-125: Concave hardware-adaptive single-machine floor policies (`5.95 GiB` on 32 GiB,
+;; Concave hardware-adaptive single-machine floor policies (`5.95 GiB` on 32 GiB,
 ;; `~12.8 GiB` on 64 GiB) eliminating linear 31% desktop headroom false rejections while
 ;; strictly enforcing OS safety reserve (`adaptive-os-reserve-mib`).
 (.def (AdaptiveFiveGigFloorPolicy. @ AdaptiveHardwareResidencyPolicy.)
@@ -69,7 +69,7 @@
                      0))
          (five-pol AdaptiveFiveGigFloorPolicy.)
          (co-pol   AdaptiveCoResidencyFloorPolicy.)
-         ;; RT-125: Compute each candidate policy's OWN concave OS reserve & host-cap!
+         ;; Compute each candidate policy's OWN concave OS reserve & host-cap!
          (os-rsv-5  (.call five-pol .compute-os-reserve-mib five-pol host-total-mib))
          (cap-5     (fxmax 0 (fx- host-total-mib os-rsv-5)))
          (os-rsv-co (.call co-pol .compute-os-reserve-mib co-pol host-total-mib))
@@ -149,7 +149,7 @@
               (values gov 'ok host-tot host-avail host-pres))))))))
 
 ;; Pure dry-run feasibility check for dual-track co-residency on the current single machine.
-;; RT-125: Strictly rejects negative spec fields (eliminating negative-slice cancellation)
+;; Strictly rejects negative spec fields (eliminating negative-slice cancellation)
 ;; and accounts for active `delc_kv_mib` floor allocations!
 (def (%spec-nonneg? (s : floor-model-spec)) => :boolean
   (using (sp s :- floor-model-spec)

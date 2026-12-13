@@ -141,7 +141,7 @@
       (full-rt-worker-release-prefix-locked! st #t)))
   (void))
 
-;; RT-135: ABBA-free physical prefix-cache eviction.
+;; ABBA-free physical prefix-cache eviction.
 ;; When `nonblocking?` is `#t` (used by circuit-breaker `on-trip` hooks running
 ;; inside `cb.mu`), performs pure lock-free atomic latch + 0-byte Shadow-DRAM
 ;; preservation WITHOUT ever acquiring `w.mu` (eliminating `cb.mu -> w.mu` cycle).
@@ -184,7 +184,7 @@
               (demote-copy-bytes      . ,(cdr (assq 'demote-copy-bytes ctel))))))
         :list)))
 
-;; RT-135: Atomic-box CAS breaker-hook registration. The hook invokes
+;; Atomic-box CAS breaker-hook registration. The hook invokes
 ;; `(full-rt-worker-evict-prefix-cache! w #t)` (pure lock-free latch), so
 ;; `cb.mu` never waits on `w.mu` and ABBA deadlock is impossible.
 (def (%frt-sync-breaker-hook-locked! (w : full-rt-worker-ctx)) => :void

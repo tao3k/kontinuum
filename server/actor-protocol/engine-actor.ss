@@ -509,7 +509,7 @@
                                                           (raw-slabs-received . 0) (raw-slab-bytes . 0)
                                                           (max-toks . ,max-toks) (descriptor . ,desc))
                                                         (%live-pd-telemetry s)))))
-                                       ;; RT-179: Fail-closed firewall on GPU-bound `'live-generate` /
+                                       ;; Fail-closed firewall on GPU-bound `'live-generate` /
                                        ;; `'portable-checkpoint` P/D dispatches when residency breaker is OPEN!
                                        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
                                          (if (not (fabric-residency-pd-dispatch-admissible? mode adm? madm? plvl))
@@ -619,7 +619,7 @@
               (enrich-continuation-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx))
               (lambda ()
                 (if (fx<= eff-w 1)
-                  ;; RT-179: Under `lvl >= 2` or breaker OPEN, serialize in-place with
+                  ;; Under `lvl >= 2` or breaker OPEN, serialize in-place with
                   ;; 0 nursery actor spawns to prevent concurrent branch-actor storms!
                   (begin
                     (when (fx> n 1)

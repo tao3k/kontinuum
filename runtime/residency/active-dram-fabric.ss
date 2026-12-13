@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Active Epistemic DRAM Fabric (`runtime/residency/active-dram-fabric.ss`,
-;;; `REQ-DELC-38`, `RT-105..RT-110`).
+;;; `REQ-DELC-38`).
 ;;;
 ;;; Shatters the passive "DRAM = dumb swap bucket" shackle (ShadowKV x MagicPIG x
 ;;; NEO x Ada-KV x InstInfer) natively on `:clan/poo`, `:std/sync/mutex-guard`,

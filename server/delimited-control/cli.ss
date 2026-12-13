@@ -10,26 +10,27 @@
 ;;; `server/delimited-control/build.ss` `(exe: "cli" bin: "kontinuum")`).
 ;;;   Runs in the 0-MB-GPU Coordinator OS process and exposes every Formalized
 ;;;   Systems Magic primitive + Git-like Cognitive DAG command at the user's fingertips:
-;;;     /gemma <prompt>          - 30L Gemma-4-26B epoch-amortized burst decode
-;;;     /qwen <prompt>           - 40L Qwen4-35B + 11.52 GB Cold PLE burst decode
-;;;     /fork <prompt>           - Multi-shot promoted cross-model fork (active_big <= 1)
-;;;     /park                    - One-shot zero-slab tool-park (munmap -> ~275 MiB RSS)
-;;;     /hibernate <path>        - FNV-1a-sealed cut + 0-MiB Worker OS exit
-;;;     /resume <path>           - Cold-boot replay into fresh Worker OS PID
+;;;     /gemma <prompt> - 30L Gemma-4-26B epoch-amortized burst decode
+;;;     /qwen <prompt> - 40L Qwen4-35B + 11.52 GB Cold PLE burst decode
+;;;     /fork <prompt> - Multi-shot promoted cross-model fork (active_big <= 1)
+;;;     /park - One-shot zero-slab tool-park (munmap -> ~275 MiB RSS)
+;;;     /hibernate <path> - FNV-1a-sealed cut + 0-MiB Worker OS exit
+;;;     /resume <path> - Cold-boot replay into fresh Worker OS PID
 ;;;     /turn <gemma|qwen> <txt> - Commit FNV-1a-sealed turn onto active DAG branch
 ;;;     /branch <br> <t> <m> <p> - Non-destructive named DAG fork from turn <t>
-;;;     /checkout <branch>       - O(1) FNV-1a-verified active branch switch
-;;;     /tree                    - Display multi-branch DAG topology & merge lineage
-;;;     /compare <brA> <brB>     - Cryptographic LCA comparison & epistemic winner
-;;;     /merge <src> <tgt> <m>   - Dual-parent specialist synthesis DAG merge
+;;;     /checkout <branch> - O(1) FNV-1a-verified active branch switch
+;;;     /tree - Display multi-branch DAG topology & merge lineage
+;;;     /compare <brA> <brB> - Cryptographic LCA comparison & epistemic winner
+;;;     /merge <src> <tgt> <m> - Dual-parent specialist synthesis DAG merge
 ;;;     /auto-merge <t> <pfx> <p>- COW multi-shot 2-branch fork -> compare -> auto-merge!
-;;;     /save <path>             - Atomic v2 multi-branch DAG FNV-1a snapshot
-;;;     /load <path>             - Fail-closed double-sealed DAG reload
-;;;     /status | /quit          - Live Darwin telemetry / clean Worker OS exit
+;;;     /save <path> - Atomic v2 multi-branch DAG FNV-1a snapshot
+;;;     /load <path> - Fail-closed double-sealed DAG reload
+;;;     /status | /quit - Live Darwin telemetry / clean Worker OS exit
 
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-default-model-id)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-since!)
@@ -195,7 +196,7 @@
          ((string=? cmd "/hibernate")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (ensure-worker!)
-          (let* ((path (if (string=? arg "") "/tmp/kont_idwr_cli.ckpt" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_idwr_cli.ckpt") arg))
                  (cut  (or (unbox last-cut) (list 2 1024 16 16 777)))
                  (hib  (with-hibernating-continuation ckptr (unbox sess-box)
                          (lambda ()
@@ -214,7 +215,7 @@
           #t)
          ((string=? cmd "/resume")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
-          (let* ((path (if (string=? arg "") "/tmp/kont_idwr_cli.ckpt" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_idwr_cli.ckpt") arg))
                  (p (unbox next-port))
                  (_ (set-box! next-port (+ p 1)))
                  (rep (resume-from-continuation-checkpoint! path p #t (unbox hib-pid))))
@@ -228,7 +229,7 @@
                        " e2e=" (%r2 (cdr (assq 'replay-e2e-tok-s rep))) " tok/s"
                        " rss=" (cdr (assq 'replay-end-rss-mb rep)) " MiB"))
           #t)
-         ;; Phase 48: Git-like Cognitive DAG Commands + Multi-Shot Auto-Compare & Winner Merge
+         ;; Git-like Cognitive DAG Commands + Multi-Shot Auto-Compare & Winner Merge
          ((string=? cmd "/turn")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
@@ -418,7 +419,7 @@
          ((string=? cmd "/save-proofs")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
-          (let* ((path (if (string=? arg "") "/tmp/kont_cli_proofs.ledger" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_proofs.ledger") arg))
                  (r    (proof-cache-save-disk! proof-cache path)))
             (displayln "  [cli /save-proofs] ok=" (not (not r))
                        " entries=" (if r (cdr (assq 'entries-saved r)) 0)
@@ -427,7 +428,7 @@
          ((string=? cmd "/load-proofs")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
-          (let* ((path (if (string=? arg "") "/tmp/kont_cli_proofs.ledger" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_proofs.ledger") arg))
                  (r    (proof-cache-load-disk! proof-cache path)))
             (displayln "  [cli /load-proofs] ok=" (not (not r))
                        " seal_verified=" (if r (cdr (assq 'seal-verified r)) #f)
@@ -505,7 +506,7 @@
          ((string=? cmd "/save")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
-          (let* ((path (if (string=? arg "") "/tmp/kont_cli_dag.tl" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_dag.tl") arg))
                  (r    (timeline-save-disk! dag-store dag-sid path)))
             (when r (set-box! dag-saved 1))
             (displayln "  [cli /save] ok=" (not (not r))
@@ -515,7 +516,7 @@
          ((string=? cmd "/load")
           (set-box! cmds-cnt (+ (unbox cmds-cnt) 1))
           (set-box! dag-cmds (+ (unbox dag-cmds) 1))
-          (let* ((path (if (string=? arg "") "/tmp/kont_cli_dag.tl" arg))
+          (let* ((path (if (string=? arg "") (runtime-scratch-path "kont_cli_dag.tl") arg))
                  (r    (timeline-load-disk! dag-store path)))
             (when (and r (= (unbox dag-saved) 1)) (set-box! dag-sl-ok 1))
             (displayln "  [cli /load] ok=" (not (not r))

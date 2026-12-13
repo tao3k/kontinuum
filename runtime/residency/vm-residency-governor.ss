@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/vm-residency-governor
-;;; Feature:   VmResidencyGovernor (`REQ-DELC-54`, `RT-167..RT-173`)
+;;; Feature: VmResidencyGovernor (`REQ-DELC-54`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor
 ;;; unifying six serving planes under a single C4-linearized 5-mode hierarchy:
@@ -11,20 +11,20 @@
 ;;;    replay-only-demotion > pressure-contracted-vm > adaptive-full-vm`
 ;;;
 ;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
-;;;   - RT-167: Continuation-VM prefill static 64-tok chunks, static 600s HBM
+;;;   - Continuation-VM prefill static 64-tok chunks, static 600s HBM
 ;;;             spine pins, and unguarded coalesced feedback GPU waves.
-;;;   - RT-168: Continuation-VM speculative draft width, sub-wave packing, and
+;;;   - Continuation-VM speculative draft width, sub-wave packing, and
 ;;;             counterfactual top-K fork explosion under pressure/breaker OPEN.
-;;;   - RT-169: External draft secondary-GPU model batch-exec & arena attach
+;;;   - External draft secondary-GPU model batch-exec & arena attach
 ;;;             ignoring host residency breaker/pressure.
-;;;   - RT-170: Spec-tree 32-node actor fanout/verify & prefix-admission
+;;;   - Spec-tree 32-node actor fanout/verify & prefix-admission
 ;;;             Tier-3 disk hydration / HBM re-pinning under pressure/OPEN.
-;;;   - RT-171: Unified checkpoint `'keep` HBM COW pinning under pressure/OPEN
+;;;   - Unified checkpoint `'keep` HBM COW pinning under pressure/OPEN
 ;;;             + concurrent non-atomic `release-unified-checkpoint!` double-free.
-;;;   - RT-172: Epistemic Execution Backbone hardcoded 20MB avoided-DRAM
+;;;   - Epistemic Execution Backbone hardcoded 20MB avoided-DRAM
 ;;;             constant & pressure-blind cold GPU/silicon escalations while
 ;;;             preserving 100% breaker-immune zero-GPU symbolic closures.
-;;;   - RT-173: Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
+;;;   - Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
 ;;;             VmResidencyGovernor with zero raw mutexes and zero server imports.
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw `mutex-lock!`, ZERO server/ imports,
@@ -133,7 +133,7 @@
     ((eq? mode 'pressure-contracted-vm)     3)
     (else                                   4)))
 
-;; RT-167 / RT-172: Fail-closed GPU wave admissibility conjunction.
+;; Fail-closed GPU wave admissibility conjunction.
 (def (vm-residency-gpu-wave-admissible? (admit-gpu? : :boolean)
                                         (mem-admit? : :boolean)
                                         (lvl : :fixnum)) => :boolean
@@ -144,7 +144,7 @@
         (vm-residency-gpu-wave-admissible? ag? ma? lvl))
       :boolean))
 
-;; RT-167: Antitone Continuation-VM prefill chunk cap (`64 -> 32 -> 16 -> 0`).
+;; Antitone Continuation-VM prefill chunk cap (`64 -> 32 -> 16 -> 0`).
 (def (vm-residency-prefill-chunk-cap (req-chunk : :fixnum)
                                      (admit-gpu? : :boolean)
                                      (mem-admit? : :boolean)
@@ -157,7 +157,7 @@
       ((fx= cl 1) (fxmin rc +vrg-prefill-chunk-warn+))
       (else (fxmin rc +vrg-prefill-chunk-normal+)))))
 
-;; RT-167: Antitone coalesced multi-sequence feedback batch cap.
+;; Antitone coalesced multi-sequence feedback batch cap.
 (def (vm-residency-coalesced-batch-cap (req-batch : :fixnum)
                                        (admit-gpu? : :boolean)
                                        (mem-admit? : :boolean)
@@ -170,7 +170,7 @@
       ((fx= cl 1) (fxmax 1 (fxquotient rb 2)))
       (else rb))))
 
-;; RT-167: Antitone HBM spine TTL (`600000 -> 180000 -> 30000 -> 0 ms`).
+;; Antitone HBM spine TTL (`600000 -> 180000 -> 30000 -> 0 ms`).
 (def (vm-residency-spine-ttl-ms (req-ttl : :fixnum)
                                 (admit-gpu? : :boolean)
                                 (mem-admit? : :boolean)
@@ -183,13 +183,13 @@
       ((fx= cl 1) (fxmin rt +vrg-spine-ttl-warn-ms+))
       (else (fxmin rt +vrg-spine-ttl-normal-ms+)))))
 
-;; RT-167: New HBM spine pins suppressed under `lvl >= 2` or breaker OPEN.
+;; New HBM spine pins suppressed under `lvl >= 2` or breaker OPEN.
 (def (vm-residency-spine-pin-admissible? (admit-gpu? : :boolean)
                                          (mem-admit? : :boolean)
                                          (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 2)))
 
-;; RT-168: Antitone Continuation-VM speculative sub-wave batch cap.
+;; Antitone Continuation-VM speculative sub-wave batch cap.
 (def (vm-residency-spec-subwave-cap (req-cap : :fixnum)
                                     (admit-gpu? : :boolean)
                                     (mem-admit? : :boolean)
@@ -202,7 +202,7 @@
       ((fx= cl 1) (fxmax 1 (fxquotient rc 2)))
       (else rc))))
 
-;; RT-168: Antitone speculative draft width (`req -> min(req,2) -> 0 -> 0`).
+;; Antitone speculative draft width (`req -> min(req,2) -> 0 -> 0`).
 (def (vm-residency-spec-draft-width (req-w : :fixnum)
                                     (admit-gpu? : :boolean)
                                     (mem-admit? : :boolean)
@@ -214,7 +214,7 @@
       ((fx= cl 1) (fxmin rw +vrg-spec-draft-warn-cap+))
       (else rw))))
 
-;; RT-168: Antitone counterfactual fork cardinality (`k -> min(k,2) -> 1 -> 1`).
+;; Antitone counterfactual fork cardinality (`k -> min(k,2) -> 1 -> 1`).
 (def (vm-residency-counterfactual-fork-cap (req-k : :fixnum)
                                            (admit-gpu? : :boolean)
                                            (mem-admit? : :boolean)
@@ -226,7 +226,7 @@
       ((fx= cl 1) (fxmin rk +vrg-fork-warn-cap+))
       (else rk))))
 
-;; RT-170: Antitone speculative tree node ceiling (`min(32,req) -> min(8,req) -> 1 -> 1`).
+;; Antitone speculative tree node ceiling (`min(32,req) -> min(8,req) -> 1 -> 1`).
 (def (vm-residency-spec-tree-node-cap (req-nodes : :fixnum)
                                       (admit-gpu? : :boolean)
                                       (mem-admit? : :boolean)
@@ -238,13 +238,13 @@
       ((fx= cl 1) (fxmin rn +vrg-spec-tree-warn-cap+))
       (else rn))))
 
-;; RT-170: Tier-3 NVMe->HBM hydration & re-pinning suppressed under `lvl >= 2` / OPEN.
+;; Tier-3 NVMe->HBM hydration & re-pinning suppressed under `lvl >= 2` / OPEN.
 (def (vm-residency-prefix-hydration-admissible? (admit-gpu? : :boolean)
                                                 (mem-admit? : :boolean)
                                                 (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx< (%clamp-lvl lvl) 2)))
 
-;; RT-171: Automatic `'keep -> 'replay` demotion under `lvl >= 2` / breaker OPEN.
+;; Automatic `'keep -> 'replay` demotion under `lvl >= 2` / breaker OPEN.
 (def (vm-residency-checkpoint-policy (req-policy : :symbol)
                                      (admit-gpu? : :boolean)
                                      (mem-admit? : :boolean)
@@ -254,7 +254,7 @@
     ((or (not admit-gpu?) (not mem-admit?) (fx>= (%clamp-lvl lvl) 2)) 'replay)
     (else 'keep)))
 
-;; RT-171: `'replay` restore (0 HBM fork) ALWAYS admissible; `'keep` COW fork gated.
+;; `'replay` restore (0 HBM fork) ALWAYS admissible; `'keep` COW fork gated.
 (def (vm-residency-checkpoint-restore-admissible? (cut-policy : :symbol)
                                                   (admit-gpu? : :boolean)
                                                   (mem-admit? : :boolean)
@@ -263,7 +263,7 @@
     #t
     (vm-residency-gpu-wave-admissible? admit-gpu? mem-admit? lvl)))
 
-;; RT-172: Footprint-proportional avoided-DRAM estimate for zero-GPU symbolic closures.
+;; Footprint-proportional avoided-DRAM estimate for zero-GPU symbolic closures.
 ;; Replaces hardcoded legacy `20000000` constant with active footprint + skipped-span scaling.
 (def (vm-residency-backbone-avoided-dram-bytes (raw-chars : :fixnum)
                                                (frontier-chars : :fixnum)

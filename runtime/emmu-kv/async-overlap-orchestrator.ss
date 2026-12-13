@@ -149,7 +149,7 @@
         'promote-q8
         'noop))
      (else
-      ;; Red-Team RT-1: sink & local blocks NEVER offload to Q4_WARM!
+      ;; Red-Team sink & local blocks NEVER offload to Q4_WARM!
       (if (or (fx< blk n-sink) (fx>= (fx+ blk n-local) n-blocks))
         'noop
         (if (fx<= attn-mass-bps pol.demote-bps)

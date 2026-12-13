@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 32: Zero-GPU Desktop Session Controller & Mid-Burst Preemption
+;;; Zero-GPU Desktop Session Controller & Mid-Burst Preemption
 ;;; Lossless Continuation Handoff (`REQ-IDWR-29`, `< 200L`).
 ;;;   - Open-world `:clan/poo/object` (`DesktopSessionController.` inherits
 ;;;     `EpistemicEngine.`), running inside the `0-MB-GPU` Coordinator OS process.

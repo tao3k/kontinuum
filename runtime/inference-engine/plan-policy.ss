@@ -19,7 +19,7 @@
                  +dag-default-flags+ +dag-scheme-owned+)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog dag-desc-compute-digest-fields)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle register-profile-bundle-kdt-installer!)
-        (only-in :tao3k/kontinuum/models/profile/binding-core
+        (only-in :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
                  +universal-default-weight-bindings+ pack-weight-binding-entries-u8
                  weight-binding-entries-digest-fnv64)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms

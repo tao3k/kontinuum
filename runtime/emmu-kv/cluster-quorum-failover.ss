@@ -358,7 +358,7 @@
 (def (cluster-quorum-closed? coord)
   (fx= (atomic-fxbox-ref (ClusterQuorumFailoverCoordinator-closed-b coord) (memory-order acquire)) 1))
 
-;; Exact-once quiescent shutdown fence (RT-41c): synchronizes with `mu` so no
+;; Exact-once quiescent shutdown fence: synchronizes with `mu` so no
 ;; in-flight lease/circuit/tx transition mutates state after close returns.
 (def (cluster-quorum-close! coord)
   (%with-cqf-lock coord
@@ -400,7 +400,7 @@
           (values #f 503 'fenced 'coordinator-closed #f 0)
           (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
                  (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0)))
-            ;; RT-41b: Strict cross-tenant lease isolation — a different tenant
+            ;; Strict cross-tenant lease isolation — a different tenant
             ;; can NEVER steal an existing session's lease record.
             (if (and existing (not (= (QuorumLeaseRecord-tenant-domain existing) td)))
               (begin
@@ -585,7 +585,7 @@
                            (string=? (HandoffTxRecord-session-id existing) session-id)
                            (string=? (HandoffTxRecord-source-node-id existing) source-node-id)
                            (string=? (HandoffTxRecord-target-node-id existing) target-node-id)))))
-            ;; RT-41b: Reject cross-tenant / cross-session / cross-node tx_id hijack fail-closed!
+            ;; Reject cross-tenant / cross-session / cross-node tx_id hijack fail-closed!
             (if (not identity-ok?)
               (begin
                 (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)

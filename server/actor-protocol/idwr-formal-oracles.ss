@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 19: Multi-Oracle Formal Verification Mesh (Real `cbmc --z3` + `sysml -strict`),
+;;; Multi-Oracle Formal Verification Mesh (Real `cbmc --z3` + `sysml -strict`),
 ;;; Closed-Loop Self-Learning `EMMU-MemTree` Consolidation & Live TCP `fast-rpc` Bridge
 ;;; (`server/actor-protocol/idwr-formal-oracles.ss`, `REQ-IDWR-16`, ADR-0081):
 ;;;
@@ -21,6 +21,7 @@
 ;;;      (`spawn-idwr-tcp-bridge!`, `idwr-tcp-send-frame`, `stop-idwr-tcp-bridge!`).
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-decode
@@ -85,7 +86,7 @@
 (def (make-cbmc-verifier-engine eid cand-harness-fn
                                 cbmc-path:   (cbin : :string := "/opt/homebrew/bin/cbmc")
                                 include-dir: (inc #f)
-                                tmp-prefix:  (tpre : :string := "/tmp/kont_p19_cbmc_cand"))
+                                tmp-prefix:  (tpre : :string := (runtime-scratch-path "kont_cbmc_cand")))
   (make-verifier-engine
     eid
     (lambda (_self _child ci _probs prov)
@@ -108,7 +109,7 @@
 (def (make-sysml-verifier-engine eid cand-sysml-fn
                                  sysml-path: (sbin : :string := "/opt/homebrew/bin/sysml")
                                  calc-expr:  (cexpr #f)
-                                 tmp-prefix: (tpre : :string := "/tmp/kont_p19_sysml_cand"))
+                                 tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_sysml_cand")))
   (make-verifier-engine
     eid
     (lambda (_self _child ci _probs prov)

@@ -55,7 +55,7 @@
   (let ((n (fxmax 0 tree-nodes)))
     (fx+ +spec-vsync-base-verify-us+ (fx* n +spec-vsync-per-node-us+))))
 
-;; Dual-constraint hardware-adaptive VSync tree-width clamp (`REQ-SPVL-3`, `RT-148`):
+;; Dual-constraint hardware-adaptive VSync tree-width clamp (`REQ-SPVL-3`):
 ;; Guarantees `1 <= eff-b <= 4`, `eff-b * eff-w <= eff-max-nodes <= 16`, and
 ;; `spec-estimate-verify-slice-us (eff-b * eff-w) <= eff-max-slice-us <= 1500`.
 ;; Collapses `eff-w` to `0` when `pressure-level >= 2` (breaker OPEN / critical).

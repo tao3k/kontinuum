@@ -111,7 +111,7 @@
                    (fxxor (u8vector-ref a (fx+ a-off i))
                           (u8vector-ref b (fx+ b-off i)))))))))
 
-;; ── 1. Sliding Burn-Lease Capability Ledger (RT-20 Atomic Mutex + Replay Filter) ──
+;; ── 1. Sliding Burn-Lease Capability Ledger (Atomic Mutex + Replay Filter) ──
 
 (def +delc-replay-cache-max+ 4096)
 
@@ -383,7 +383,7 @@
                 (let ((parents (%unpack-and-verify-parents-16b frame 204 tlen)))
                   (if (not parents)
                     (reject 'cyclic-tree-topology)
-                    ;; RT-20: Atomic lease-epoch + burn-claim + replay-MAC fence + burn debit!
+                    ;; Atomic lease-epoch + burn-claim + replay-MAC fence + burn debit!
                     (let ((lease-st (%lease-consume-unique-mac!
                                       lease expected req-domain f-ep f-burn now-epoch step-cost)))
                       (if (not (eq? lease-st 'ok))

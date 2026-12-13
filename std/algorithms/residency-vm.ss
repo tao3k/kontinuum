@@ -8,7 +8,7 @@
 ;;; Formal Feature Name:        'residency-vm
 ;;; Formal Implementation Name: 'demand-paged-qsbr-lfu-lru-residency-governor
 ;;;
-;;; Pure Scheme + Gerbil/Gambit stdlib (`make-mutex`, `file-info-size`,
+;;; Pure Scheme + Gerbil/Gambit stdlib (`make-completion-fifo-gate`, `file-info-size`,
 ;;; `call-with-input-file`, `input-port-byte-position`, `read-subu8vector`):
 ;;;   - Strict inward page-aligned reclamation bounds (`inward-lo`, `inward-hi`)
 ;;;   - Clock-Pro / LFU-LRU victim scoring (`last_use_tick + (hit_count << 4)`)

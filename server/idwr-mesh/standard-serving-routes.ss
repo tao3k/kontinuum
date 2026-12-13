@@ -8,7 +8,7 @@
 ;;; OpenAI Responses API (`/v1/responses`), vLLM/SGLang control plane (`/sleep`,
 ;;; `/wake_up`, `/is_sleeping`, `/reset_prefix_cache`, `/flush_cache`,
 ;;; `/get_model_info`, `/get_server_info`), and `/admin/tenants` HTTP dispatch.
-;;; Converged onto native `:std/sync/mutex-guard` (`with-owned-mutex-wait`),
+;;; Converged onto native `std/ops/completion-gate` (`with-completion-fifo-gate`),
 ;;; defense-in-depth admin authorization, and fail-closed request/ID validation.
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO C/FFI.
 

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 31: Epistemic Epoch-Amortized Multi-Token Autoregressive Burst Decoder
+;;; Epistemic Epoch-Amortized Multi-Token Autoregressive Burst Decoder
 ;;; (`runtime/residency/features/idwr-mesh/epoch-burst-decoder.ss`, `REQ-IDWR-28`).
 ;;;   - Amortizes the ~86 ms `OpenJev-4B` inline Metal GPU decision ONCE per
 ;;;     bounded epoch (`1 <= epoch_tokens <= 64`, `openjev_calls == 1`).

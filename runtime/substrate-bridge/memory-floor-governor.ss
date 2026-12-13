@@ -7,10 +7,10 @@
 ;;; `REQ-DELC-12`, `REQ-DELC-26`):
 ;;; Conserved 7D `Std.Lease` UMA quotas (`[primaries, aux, total-mib, weight-spine,
 ;;; layer-slice, delc-kv, scratch]`), anti-pinning-deadlock reserve, deterministic
-;;; 4-stage reclamation ladder, RAII wave-borrow pinning (`RT-15`), conserved
-;;; live-RAM headroom debit/credit (`RT-16`), nominal-only aux rehydration (`RT-17`),
-;;; native `:std/sync/mutex-guard` + SRFI-230 atomic closed latch (`RT-67b`),
-;;; and ABBA-free two-phase physical hibernate/rehydrate/evict actuators (`RT-67a`, `RT-68`).
+;;; 4-stage reclamation ladder, RAII wave-borrow pinning, conserved
+;;; live-RAM headroom debit/credit, nominal-only aux rehydration,
+;;; native `:std/sync/mutex-guard` + SRFI-230 atomic closed latch,
+;;; and ABBA-free two-phase physical hibernate/rehydrate/evict actuators.
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO unsafe `Any`.
 
 (import :std/sync/atomic
@@ -499,7 +499,7 @@
                       rel?)))))))
         :boolean)))
 
-;; ABBA-free two-phase nominal-only aux rehydration (`RT-17`, `RT-68b`).
+;; ABBA-free two-phase nominal-only aux rehydration.
 (def (floor-governor-rehydrate-aux! (gov : memory-floor-gov) (model-id : :symbol)) => :boolean
   (if (floor-governor-closed? gov)
     #f

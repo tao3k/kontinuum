@@ -190,7 +190,7 @@
                 os-page-size:                 v-ps
                 nan-inf:                      0))))
       (finally
-        ;; RT-91: ALWAYS drain/join every spawned prefetch actor BEFORE unmapping any OS span!
+        ;; ALWAYS drain/join every spawned prefetch actor BEFORE unmapping any OS span!
         (let jlp ((L 0))
           (when (< L total-layers)
             (let ((ent (vector-ref actors L)))
@@ -218,7 +218,7 @@
                  (>= (f32vector-length x-f32) (* wave-tokens (u64vector-ref hdr 1)))
                  (> topk-cand 0) (<= topk-cand row-count) (<= topk-cand 256))
       (error "bitplane-topk-refine!: BitplanePager closed or invalid args" row-start row-count topk-cand))
-    ;; Phase 1: Coarse screen ALL rows using Plane-0 ONLY (Plane-1 strictly unmapped!)
+    ;; Stage 1: Coarse screen ALL rows using Plane-0 ONLY (Plane-1 strictly unmapped!)
     (let* ((p0       (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count n-threads: n-threads))
            (y0       (.@ p0 y0-f32))
            (p0-ms    (.@ p0 wall-ms))
@@ -274,7 +274,7 @@
                     (set! uniq-cnt (fx+ uniq-cnt 1))))
                 (lj (fx+ j 1)))))
           (lb (fx+ b 1))))
-      ;; Phase 2: Stateless NEON sparse Plane-1 residual ONLY on candidate rows!
+      ;; Stage 2: Stateless NEON sparse Plane-1 residual ONLY on candidate rows!
       (unless (= 1 (idwr-neon-bitplane-op!
                      +neon-bp-plane1-cand+ "" kbp hdr x-f32 wave-tokens row-start row-count
                      topk-cand c-rows n-threads c-vals (make-u64vector 8 0)))

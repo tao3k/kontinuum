@@ -242,7 +242,7 @@
              (reqs  (list->vector elig))
              (n-layers (c-kont-model-n-layers s.model))
              (cuts     (active-layer-slice-cuts s.model s.engine))
-             ;; RT-147: Never prefetch cold layers while breaker is OPEN / memory critical!
+             ;; Never prefetch cold layers while breaker is OPEN / memory critical!
              (has-wave-coda? (and spec-ok?
                                   (fx>= n 2) (pair? cuts)
                                   (fx> (:- (car cuts) :fixnum) 0)
@@ -255,7 +255,7 @@
                              #f))
              (wave-rows 0))
         (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
-        ;; Phase 1: Fan out parallel Actor-Fanout `:std/actor` async Lineage proposals!
+        ;; Stage 1: Fan out parallel Actor-Fanout `:std/actor` async Lineage proposals!
         (when looped?
           (let* ((is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
                  (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl)))
@@ -274,7 +274,7 @@
                       (spec-actor-call-lineage-propose-async!
                         (:- (vector-ref peers (fxmodulo i psz)) Peer) r lin-w))))
                 (fan (fx+ i 1))))))
-        ;; Phase 2: Collect parallel actor completions & run cooperative SRFI-226 Spec-Slice
+        ;; Stage 2: Collect parallel actor completions & run cooperative SRFI-226 Spec-Slice
         ;; steps sharing ONE resident Coda window across all `R` concurrent requests!
         (try
           (let lp ((i 0 :- :fixnum) (act active :- :list))
@@ -303,7 +303,7 @@
                     (finish-fn st r st-sym)
                     (lp (fx+ i 1) (remove-req-eq r act)))))))
           (finally
-            ;; RT-147: Drain any unawaited async actor completions on unwind before evicting cold layers.
+            ;; Drain any unawaited async actor completions on unwind before evicting cold layers.
             (let drain ((j 0))
               (when (fx< j n)
                 (let ((c (vector-ref comps j)))

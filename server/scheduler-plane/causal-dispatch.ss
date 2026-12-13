@@ -74,7 +74,7 @@
            (scope-key (kv-scope-composite-scope-key scope))
            (host-samp? (sampling-params-needs-host-sampler? sampling))
            (live-pd-obj (json-get ep "producer_digest"))
-           ;; RT-146: Request-local clone of `causal-ctx` so caller hash table is never mutated in place.
+           ;; Request-local clone of `causal-ctx` so caller hash table is never mutated in place.
            (work-ctx (let ((ht (make-hash-table)))
                        (hash-for-each (lambda (k v) (hash-put! ht k v)) causal-ctx)
                        ht))
@@ -95,7 +95,7 @@
               (hash->producer-digest live-pd-obj)))
            (run-scoped-decode!
             (lambda ((p-str : :string) (m-toks : :fixnum))
-              ;; RT-146: Enforce unified MemoryGovernor + ResidencyWaveGuard breaker firewall
+              ;; Enforce unified MemoryGovernor + ResidencyWaveGuard breaker firewall
               ;; BEFORE allocating/enqueuing GPU work on Tier-0 bypass miss!
               (let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
                 (if (not (wave-arbiter-gpu-admissible?
@@ -143,10 +143,10 @@
                  (evidence-store-execute-or-bypass!
                    ev-store s.facts work-ctx prompt-str max-toks run-scoped-decode!)
                  (finally
-                   ;; RT-146: Always reclaim C-heap DFA on unwind or bypass if not handed off.
+                   ;; Always reclaim C-heap DFA on unwind or bypass if not handed off.
                    (unless dfa-handed-off?
                      (destroy-owned-dfa! cdfa dfa-owned?))))))
-      ;; RT-146: Pre-SSE fail-closed HTTP 503 firewall when Tier-0 missed & GPU was denied!
+      ;; Pre-SSE fail-closed HTTP 503 firewall when Tier-0 missed & GPU was denied!
       (if gpu-denied?
         (write-openai-error! resp Service-Unavailable
           "GPU residency guard denied causal fallback under memory pressure; zero-GPU Tier-0 bypass missed"

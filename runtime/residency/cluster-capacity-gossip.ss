@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Residency Domain Module: Decentralized Cluster Capacity Heartbeat
-;;; Gossip Directory (`runtime/residency/cluster-capacity-gossip.ss`, ADR-0074 Phase 22).
+;;; Gossip Directory (`runtime/residency/cluster-capacity-gossip.ss`, ADR-0074 ).
 ;;;
 ;;; Pure domain module (ZERO `server/` imports, ZERO socket coupling):
 ;;;   - Lock-free `ConcurrentTable` storing an immutable COW alist of cluster peers'

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 50 Modular Sibling: Session DAG HTTP/REST & Streaming SSE Routes
+;;; Modular Sibling: Session DAG HTTP/REST & Streaming SSE Routes
 ;;; (`server/delimited-control/http-session-routes.ss`, auto-discovered by
 ;;; `build.ss --server` via `server/delimited-control/build.ss` Yuanxu `.get`).
 ;;;   Split cleanly from `http-agent-routes.ss` (`766L -> ~390L`) using native

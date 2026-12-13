@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Cross-Host Bit-31 Zero-Serde Raw-Slab Federated Expert Transport
-;;; (`runtime/residency/features/expert-mesh/raw-slab-lane.ss`, ADR-0074 Phase 23).
+;;; (`runtime/residency/features/expert-mesh/raw-slab-lane.ss`, ADR-0074 ).
 ;;;
 ;;; Complements same-host `shm-slab-lane.ss` (`MAP_SHARED`, > 20-100 GB/s) with
 ;;; multi-host Thunderbolt 5 / 10GbE encrypted mTLS Bit-31 raw binary streaming

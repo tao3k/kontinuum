@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Residency Domain Module: Open Physical Lane Actuator Protocol
-;;; (`runtime/residency/lane-actuators.ss`, ADR-0074 Phase 29).
+;;; (`runtime/residency/lane-actuators.ss`, ADR-0074 ).
 ;;;
 ;;; Pure domain module (ZERO `server/` imports):
 ;;;   - Defines open `:clan/poo/object` `LaneActuatorProto.` so ANY C11 physical
@@ -122,7 +122,7 @@
                          (new-cap (compute-safe-kv-dram-cap-blocks
                                     eff-b bytes-per-block min-blocks max-blocks live-b))
                          (prev    (atomic-fxbox-ref last-cap-b (memory-order acquire))))
-                    ;; RT-104: Pass `(max-free-blocks prewarm)` in exact pure-Scheme order (NOT legacy `(1 cap)`).
+                    ;; Pass `(max-free-blocks prewarm)` in exact pure-Scheme order (NOT legacy `(1 cap)`).
                     (emmu-arena-dram-set-pool-config! arena (:- new-cap :fixnum) 0)
                     (atomic-fxbox-set! last-cap-b (:- new-cap :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
@@ -340,7 +340,7 @@
                         ("actuate_count"     (atomic-fxbox-ref updates-b (memory-order acquire))))))
           LaneActuatorProto.)))
 
-;; Pure non-truncating EMMU Expert-VM residency budget calculation (Phase 52,
+;; Pure non-truncating EMMU Expert-VM residency budget calculation (,
 ;; `ContextualMarkovFederatedBounds.lean` Theorem 12):
 ;;   - Zero hardcoded GiB floors; bounds come exclusively from caller-emergent physical budgets.
 ;;   - Never truncates `pinned-backbone-bytes` (`result >= max(min-budget, pinned-backbone)`).
@@ -363,7 +363,7 @@
     (if (< up safe-hi) up safe-hi)))
 
 ;; Physical EMMU Expert-VM Residency Budget Actuator (6th open `LaneActuatorProto.`,
-;; default lane `'emmu-vm`, Phase 52):
+;; default lane `'emmu-vm`, ):
 ;;   - Dynamically scales the live EMMU Expert-VM slab residency budget from `'emmu-vm`
 ;;     overclock headroom without ever truncating pinned backbone weights.
 ;;   - Under critical host pressure (`>= 2`), collapses immediately to `max(min-budget, pinned)`

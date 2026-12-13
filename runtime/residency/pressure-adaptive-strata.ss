@@ -102,7 +102,7 @@
         (values #t raw-dst 'demote)
         (values #f cur-sid 'cooldown-block)))
      ((>= cl-pr 2)
-      ;; RT-84: NEVER admit unpinned upward promotion under critical host pressure!
+      ;; NEVER admit unpinned upward promotion under critical host pressure!
       (values #f cur-sid 'critical-pressure-promote-block))
      (else
       (if (< elapsed-runs cd)

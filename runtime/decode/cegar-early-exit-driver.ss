@@ -117,11 +117,11 @@
 
 ;; Execute ONE certified online CEGAR wave over `WaveActuator.` using native SRFI-226
 ;; one-shot delimited continuations (`EarlyExitContinuationScheduler.`):
-;;   Phase 1 (`Path B`): Submit prefix `[0 .. exit-op)` ONCE (`0L` recomputation!)
+;;   Stage 1 (`Path B`): Submit prefix `[0 .. exit-op)` ONCE (`0L` recomputation!)
 ;;                       and capture live GPU residual handle at `exit-op`.
-;;   Phase 2 (CEGAR):    Consult `dirty-mask-fn` `(B exit-layer total-layers) -> u64 dirty-mask`
+;;   Stage 2 (CEGAR): Consult `dirty-mask-fn` `(B exit-layer total-layers) -> u64 dirty-mask`
 ;;                       via `plan-cegar-surgical-refinement`.
-;;   Phase 3 (`Path C`):
+;;   Stage 3 (`Path C`):
 ;;     - If `dirty-count == 0` (ALL slots Lipschitz-certified clean!): skip tail layers
 ;;       `[exit-op .. norm-op)` completely, execute ONLY `[norm-op .. nops)` (`0` tail MoE DRAM)!
 ;;     - Otherwise (`dirty-count > 0`, fail-closed!): resume the epoch-fenced one-shot
@@ -149,7 +149,7 @@
            (wait  (lambda (tk) (.call actuator .wait-ticket! tk ep)))
            (rel   (lambda () (.call actuator .release-tickets!)))
            (t0    (%now-ms)))
-      ;; Phase 1: Run prefix [0 .. exit-op) and capture one-shot SRFI-226 continuation!
+      ;; Stage 1: Run prefix [0 .. exit-op) and capture one-shot SRFI-226 continuation!
       (let* ((run-res
                (call-with-values
                  (lambda ()
@@ -176,7 +176,7 @@
             (make-cegar-wave-telemetry
               B total-layers total-layers B 0 0 #f pref-ms 0.0 tot
               (/ (* (exact->inexact B) 1000.0) tot) #t))
-          ;; Phase 2: Pure-Scheme CEGAR surgical plan over the captured residual boundary!
+          ;; Stage 2: Pure-Scheme CEGAR surgical plan over the captured residual boundary!
           (let* ((dmask (if dirty-mask-fn (dirty-mask-fn B target-layer total-layers) (- (arithmetic-shift 1 B) 1)))
                  (plan  (plan-cegar-surgical-refinement B dmask target-layer total-layers))
                  (dc    (cegar-surgical-plan-dirty-count plan))

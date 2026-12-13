@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Cold-KV Sub-2-Bit / TurboQuant QJL Compactor & Cross-Plane Arbitrage Bridge
-;;; (`runtime/residency/cold-kv-subbit-compactor.ss`, `REQ-DELC-36`, `RT-97`, `RT-100`, `RT-102`).
+;;; (`runtime/residency/cold-kv-subbit-compactor.ss`, `REQ-DELC-36`).
 ;;;
 ;;; Connects `HadamardSubbitCodec` (1.58-bit ternary / 3.0-bit TurboQuant QJL)
 ;;; and `CrossPlaneMemoryArbitrator` (MiniCache depth folding + Split-Merkle VoI
 ;;; + strict two-phase KV<->Expert quota transfers) directly into the live
 ;;; serving memory-governor compaction loop for BOTH dense and MoE models:
-;;;   1. Attention-Sink Protection (`RT-97`, `RT-100`): NEVER compresses any token
+;;;   1. Attention-Sink Protection: NEVER compresses any token
 ;;;      position `pos < sink-count` or explicit anchor slab (`subbit-kv-anchor-protected?`).
 ;;;   2. Pressure-Adaptive Sub-Bit Mode:
 ;;;      - Nominal/Soft (`pressure <= 1`): `pack-turboquant-qjl-slab` (3.0 bits/val,
@@ -17,10 +17,10 @@
 ;;;      - Hard/Critical (`pressure >= 2`): `pack-hadamard-ternary-slab` (1.58-bit
 ;;;        ternary, 9.85x vs FP16).
 ;;;      Commits ONLY when `compressed_bytes < orig_fp16_bytes` (strict byte savings).
-;;;   3. Fail-Closed Verified Rehydration (`RT-100`): verifies `(epoch, seed)` match
+;;;   3. Fail-Closed Verified Rehydration: verifies `(epoch, seed)` match
 ;;;      AND `verify-hadamard-subbit-slab` header/checksum before computing
 ;;;      `turboquant-qjl-inner-product` or unpacking ternary weights.
-;;;   4. Two-Phase Arbitrage Coupling (`RT-101`, `RT-102`): registers freed bytes
+;;;   4. Two-Phase Arbitrage Coupling: registers freed bytes
 ;;;      and drives `CrossPlaneMemoryArbitrator` with flat depth-1 lock discipline
 ;;;      (NEVER holds compactor mutex while calling `arb`!).
 ;;;
@@ -117,7 +117,7 @@
                     (set-box! comp-bytes-total-b 0)))
                 (atomic-box-set! arb-box #f (memory-order release))
                 (void))
-            ;; Compress one cold KV slab under attention-sink & power-of-two guards (`RT-97`, `RT-100`).
+            ;; Compress one cold KV slab under attention-sink & power-of-two guards.
             .compress-cold-slab!:
               (lambda (slab-id vec-f32 token-pos epoch seed pressure-level
                        sink-count: (sc #f)
@@ -134,7 +134,7 @@
                          (not (fixnum? pressure-level)))
                      (.o compressed?: #f reason: 'bad-args mode: 'none
                          orig-bytes: 0 comp-bytes: 0 freed-bytes: 0 ratio-bps: 10000))
-                    ;; RT-97 / RT-100: NEVER crush attention sinks (`pos < sink-count`) or explicit anchors!
+                    ;; NEVER crush attention sinks (`pos < sink-count`) or explicit anchors!
                     ((subbit-kv-anchor-protected? token-pos eff-sinks anchor?)
                      (atomic-fxbox-fetch-add! sinks-protected-b 1 (memory-order relaxed))
                      (.o compressed?: #f reason: 'attention-sink-protected mode: 'fp16-anchor
@@ -200,7 +200,7 @@
                                        comp-bytes:  comp-b
                                        freed-bytes: freed
                                        ratio-bps:   (subbit-compression-ratio-bps dim comp-b)))))))))))))
-            ;; Fail-closed rehydration / inner-product evaluation (`RT-100`).
+            ;; Fail-closed rehydration / inner-product evaluation.
             ;; Rejects stale epochs, mismatched seeds, corrupt headers, or dimension mismatch!
             .rehydrate-inner-product:
               (lambda (slab-id q-f32 expected-epoch expected-seed)
@@ -259,7 +259,7 @@
                                     (cold-kv-compressed-entry-comp-bytes prev))))
                         #t)
                       #f))))
-            ;; Live cross-plane pressure arbitrage (`RT-101`, `RT-102`):
+            ;; Live cross-plane pressure arbitrage:
             ;; Invokes `CrossPlaneMemoryArbitrator` strictly OUTSIDE `mu` (flat depth-1 lock!).
             .run-pressure-arbitrage!:
               (lambda (req-bytes expert-voi-us-per-mib

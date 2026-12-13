@@ -292,7 +292,7 @@
                    (ex-fl   (u64vector-ref slab (fx+ base +efg-t-rewind-floor+)))
                    (eff-fl  (fxmax g-fl (if (= ex-dom domain-tag) (fxmax ex-fl lease-epoch) lease-epoch)))
                    (eff-ep  (fxmax eff-fl lease-epoch)))
-              ;; RT-22a: Monotonic revocation & no same-epoch burn-spent reset!
+              ;; Monotonic revocation & no same-epoch burn-spent reset!
               (if (or (and (= ex-dom domain-tag) (or ex-rev? (fx<= lease-epoch ex-ep)))
                       (fx> eff-ep expiry-epoch))
                 #f
@@ -436,7 +436,7 @@
 ;; 4. Zero-Trust 284B Graft Capsule Admission & Replay Firewall
 ;; ============================================================================
 
-;; Caller holds `efg-store-mu`. RT-22b: canonicalize 0->1 & fence epoch on ring wrap.
+;; Caller holds `efg-store-mu`. canonicalize 0->1 & fence epoch on ring wrap.
 (def (%efg-replay-seen-locked? (st : efg-store) (dig : :integer)) => :boolean
   (let ((ring (efg-store-replay-slab st)) (cd (if (= dig 0) 1 dig)))
     (let lp ((i 0))

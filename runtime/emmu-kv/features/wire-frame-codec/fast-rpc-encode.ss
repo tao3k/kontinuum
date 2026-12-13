@@ -299,7 +299,7 @@
           (lp (fx+ i 1) (fx+ p 4))))
       (cons 'framed buf))))
 
-;; IDWR Phase 2/3 Ensemble RPC (Bit-30 opcode 16, exact 24 B O(1) payload).
+;; IDWR Stage 2/3 Ensemble RPC (Bit-30 opcode 16, exact 24 B O(1) payload).
 (def (encode-fast-rpc-idwr-decide (actor-name : :string) state-digest witness-u64
                                   (num-options : :fixnum) (chosen-slot : :fixnum)
                                   (conf-milli : :fixnum) (profile-slot : :fixnum)

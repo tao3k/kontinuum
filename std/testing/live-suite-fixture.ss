@@ -74,16 +74,14 @@
   (%atomic-write-proc! path (lambda (p) (pretty-print form p))))
 
 ;; Guarantee strictly advancing mtime when updating watched `interface.ss` / JSON overlays
-;; even on filesystems with coarse 1-second timestamp granularity.
+;; even on filesystems with coarse 1-second timestamp granularity, using Gambit's
+;; native `file-last-access-and-modification-times-set!` (zero polling sleep).
 (def (%atomic-write-advancing-mtime! path writer)
   (let ((prev (%file-mtime-sec path)))
     (%atomic-write-proc! path writer)
     (when (and (>= prev 0.0) (<= (%file-mtime-sec path) prev))
-      (let lp ((tries 0))
-        (when (and (fx< tries 22) (<= (%file-mtime-sec path) prev))
-          (thread-sleep! 0.05)
-          (%atomic-write-proc! path writer)
-          (lp (fx+ tries 1)))))
+      (let ((target (seconds->time (+ (max prev (time->seconds (current-time))) 1.0))))
+        (file-last-access-and-modification-times-set! path target target)))
     path))
 
 ;; -------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Generation-Fenced, Borrow-Safe, Digest-Verified MoE Expert Hot-Reload
-;;; (`runtime/emmu-kv/lazy-expert-hot-reload.ss`, `REQ-DELC-27`, `RT-73`).
+;;; (`runtime/emmu-kv/lazy-expert-hot-reload.ss`, `REQ-DELC-27`).
 ;;;
 ;;; Guarantees:
 ;;;   1. Fail-closed on closed `lazy-overclock-ctx`, out-of-bounds `(layer, expert)`,

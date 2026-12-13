@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/wave-horizon-governor
-;;; Feature:   WaveHorizonGovernor (`REQ-DELC-49`, `RT-146..RT-152`)
+;;; Feature: WaveHorizonGovernor (`REQ-DELC-49`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy speculative, prefill,
 ;;; Shadow-DRAM reclamation, and causal-fallback horizon governor.
@@ -17,7 +17,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/object .def .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
@@ -55,11 +55,11 @@
 (def +wh-ssm-mib-per-row+       320)
 
 ;; C4-linearized 5-mode Wave-Horizon Execution Lattice:
-;;   1. zero-gpu-causal-bypass    (Tier-0 causal evidence / symbolic bypass, 0 GPU, breaker-immune)
-;;   2. shadow-zero-copy-reclaim  (pressure reclaim via clean retained Shadow-DRAM redrop, 0 copied bytes)
-;;   3. fail-closed-deny          (GPU-requiring causal/spec request denied under breaker OPEN / critical)
+;;   1. zero-gpu-causal-bypass (Tier-0 causal evidence / symbolic bypass, 0 GPU, breaker-immune)
+;;   2. shadow-zero-copy-reclaim (pressure reclaim via clean retained Shadow-DRAM redrop, 0 copied bytes)
+;;   3. fail-closed-deny (GPU-requiring causal/spec request denied under breaker OPEN / critical)
 ;;   4. conservative-no-spec-wave (pressure degraded: w_r = 0, contracted prefill, 0 speculative amplification)
-;;   5. full-adaptive-spec-wave   (healthy headroom: AMX-lattice hardware-paced speculative/prefill wave)
+;;   5. full-adaptive-spec-wave (healthy headroom: AMX-lattice hardware-paced speculative/prefill wave)
 (.def (WaveHorizonBase. self)
   policy-family: 'wave-horizon-adaptive
   default-vsync-cap-us: +wh-default-vsync-cap-us+
@@ -202,7 +202,7 @@
       (min base-bytes floor-cap-bytes)
       base-bytes)))
 
-;; Zero-Copy Shadow-First HBM reclamation tier selector (`RT-150`):
+;; Zero-Copy Shadow-First HBM reclamation tier selector:
 ;; Always prioritizes 0-byte clean Shadow-DRAM redrop over synchronous HBM->DRAM memcpy.
 (def (wave-horizon-select-reclaim-tier (has-clean-shadow? : :boolean)
                                        (offload-enabled? : :boolean))
@@ -212,7 +212,7 @@
     (offload-enabled?  'hbm-to-dram-offload)
     (else              'hard-evict)))
 
-;; Proportional decoupled-SSM auto-subblock pin admissibility (`RT-149`):
+;; Proportional decoupled-SSM auto-subblock pin admissibility:
 ;; replaces static `32 MiB` cliff and denies extra speculative pinning under pressure.
 (def (wave-horizon-ssm-pin-admissible? headroom-mb
                                        (slot-mb : :fixnum)
@@ -325,10 +325,9 @@
 
 (def (wave-horizon-governor? x)
   => :boolean
-  (if (and x
-           (with-catch
-             (lambda (_e) #f)
-             (lambda () (eq? (.@ x governor-tag) 'wave-horizon-governor))))
+  (if (and (object? x)
+           (.has? x governor-tag)
+           (eq? (.@ x governor-tag) 'wave-horizon-governor))
     #t
     #f))
 

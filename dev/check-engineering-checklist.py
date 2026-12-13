@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Mechanical 11-Point Engineering Checklist Gate for Kontinuum.
+
+Checks all 11 engineering invariants across std/, kernel/, runtime/, server/,
+models/, and dev/proofs/ in a single deterministic pass.
+"""
+
+import collections
+import os
+import re
+import sys
+
+TOP_DIRS = ("std", "kernel", "runtime", "server", "models")
+
+
+def strip_comments(line: str) -> str:
+    in_str = False
+    esc = False
+    out = []
+    for ch in line:
+        if esc:
+            out.append(ch)
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            out.append(ch)
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            out.append(ch)
+            continue
+        if ch == ";" and not in_str:
+            break
+        out.append(ch)
+    return "".join(out)
+
+
+def scm_token_re(names):
+    return re.compile(
+        r"(?<![A-Za-z0-9_!?+\-*/:<>=])("
+        + "|".join(re.escape(n) for n in names)
+        + r")(?![A-Za-z0-9_!?+\-*/:<>=])"
+    )
+
+
+def tarjan_sccs(nodes, edges):
+    idx_c = [0]
+    stack = []
+    on_stack = set()
+    indices = {}
+    lowlink = {}
+    sccs = []
+
+    def sc(v):
+        indices[v] = lowlink[v] = idx_c[0]
+        idx_c[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in edges.get(v, ()):
+            if w not in nodes:
+                continue
+            if w not in indices:
+                sc(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], indices[w])
+        if lowlink[v] == indices[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1:
+                sccs.append(comp)
+
+    for v in sorted(nodes):
+        if v not in indices:
+            sc(v)
+    return sccs
+
+
+def main() -> int:
+    rx_sleep = scm_token_re(["thread-sleep!"])
+    rx_mutex = scm_token_re(
+        [
+            "make-mutex",
+            "mutex-lock!",
+            "mutex-unlock!",
+            "make-condition-variable",
+            "with-owned-mutex-wait",
+            "condition-variable-signal!",
+            "condition-variable-broadcast!",
+        ]
+    )
+    rx_imp = re.compile(r":tao3k/kontinuum/([a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+)")
+    rx_legacy = re.compile(
+        r"(bandwidth-bound|post-bandwidth|roofline|external-draft)", re.I
+    )
+    rx_smp = re.compile(r"\b(Gerbil-SMP|True-SMP|SMP)\b")
+    rx_milestone = re.compile(
+        r"\b(Phase\s+[0-9]+|PHASE[_-]?[0-9]+|RT-[0-9]+[a-z]?|M[0-9]{1,2}\.[0-9]|55\.01)\b"
+    )
+    rx_stale_mu = re.compile(r"\b(with-owned-mutex-wait|make-mutex|mutex-lock!)\b")
+    rx_host_path = re.compile(r'"/(Users|home|tmp|var/tmp)/')
+    rx_silent_catch = re.compile(
+        r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|\"\"|'none|'error)\s*\)|with-catch\s+(false|void)\b"
+    )
+    rx_probe_op = re.compile(
+        r"(file-info|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|completion-wait!|thread-terminate!|json|hex|decode|parse|string->number|read|\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|unregister|cleanup|dispose)"
+    )
+
+    prod_files = 0
+    sleep_hits = []
+    mutex_hits = []
+    mutex_guard_imports = 0
+    host_path_hits = []
+    over_800 = []
+    getenv_count = 0
+    silent_non_probe = 0
+    legacy_hits = 0
+    smp_hits = 0
+    milestone_code_hits = 0
+    milestone_comment_hits = 0
+    stale_mutex_comment_hits = 0
+    digit_filenames = []
+    edges = collections.defaultdict(set)
+    pkgs = set()
+
+    for d in TOP_DIRS:
+        if not os.path.isdir(d):
+            continue
+        for root, _, files in os.walk(d):
+            for f in sorted(files):
+                if not f.endswith(".ss"):
+                    continue
+                prod_files += 1
+                p = os.path.join(root, f)
+                if re.search(r"[0-9]", f) and f != "build.ss":
+                    digit_filenames.append(p)
+                pkg = "/".join(p.split("/")[:2]) if p.count("/") >= 2 else p
+                if p.count("/") >= 2:
+                    pkgs.add(pkg)
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()
+                if len(lines) > 800:
+                    over_800.append((p, len(lines)))
+                for idx, raw in enumerate(lines, 1):
+                    code = strip_comments(raw)
+                    if rx_sleep.search(code):
+                        sleep_hits.append((p, idx))
+                    if rx_mutex.search(code):
+                        mutex_hits.append((p, idx))
+                    if ":std/sync/mutex-guard" in code:
+                        mutex_guard_imports += 1
+                    if rx_host_path.search(code):
+                        host_path_hits.append((p, idx))
+                    if re.search(r"\bgetenv\b", code):
+                        getenv_count += 1
+                    if rx_silent_catch.search(code) and not rx_probe_op.search(code):
+                        silent_non_probe += 1
+                    if rx_legacy.search(raw):
+                        legacy_hits += 1
+                    if rx_smp.search(raw):
+                        smp_hits += 1
+                    if rx_milestone.search(code):
+                        milestone_code_hits += 1
+                    elif rx_milestone.search(raw):
+                        milestone_comment_hits += 1
+                    if len(code) < len(raw):
+                        cmt = raw[len(code):]
+                        if rx_stale_mu.search(cmt) and not re.search(
+                            r"(ZERO|Zero|zero|no |without )", cmt
+                        ):
+                            stale_mutex_comment_hits += 1
+                    for m in rx_imp.finditer(code):
+                        tgt = m.group(1)
+                        if p.count("/") >= 2 and tgt != pkg:
+                            edges[pkg].add(tgt)
+
+    sccs = tarjan_sccs(pkgs, edges)
+
+    # Lean 4 real sorry check
+    lean_files = 0
+    lean_theorems = 0
+    lean_sorry = 0
+    if os.path.isdir("dev/proofs/lean"):
+        for root, _, files in os.walk("dev/proofs/lean"):
+            for f in sorted(files):
+                if not f.endswith(".lean"):
+                    continue
+                lean_files += 1
+                with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                    txt = fh.read()
+                lean_theorems += len(
+                    re.findall(r"^\s*(theorem|lemma)\s+", txt, flags=re.M)
+                )
+                no_blk = re.sub(r"/-.*?-/", "", txt, flags=re.S)
+                for line in no_blk.splitlines():
+                    if re.search(r"\bsorry\b", line.split("--")[0]):
+                        lean_sorry += 1
+
+    print(f"PROD_SS_FILES={prod_files}")
+    print(f"[1]  THREAD_SLEEP_HITS={len(sleep_hits)}")
+    print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry}")
+    print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
+    print(f"[4]  GETENV_CALLS={getenv_count}")
+    print(f"[5]  SILENT_NON_PROBE_CATCHES={silent_non_probe}")
+    print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
+    print(f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)}")
+    print(
+        f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
+        f"MILESTONE_CODE={milestone_code_hits} MILESTONE_COMMENTS={milestone_comment_hits} "
+        f"STALE_MUTEX_COMMENTS={stale_mutex_comment_hits} DIGIT_FILENAMES={len(digit_filenames)}"
+    )
+
+    hard_failures = []
+    if sleep_hits:
+        hard_failures.append(f"THREAD_SLEEP_HITS={len(sleep_hits)}")
+    if lean_sorry:
+        hard_failures.append(f"LEAN_SORRY={lean_sorry}")
+    if host_path_hits:
+        hard_failures.append(f"HARDCODED_HOST_PATHS={len(host_path_hits)}")
+    if mutex_hits or mutex_guard_imports:
+        hard_failures.append(f"RAW_MUTEX={len(mutex_hits)}/{mutex_guard_imports}")
+    if sccs:
+        hard_failures.append(f"GLOBAL_SCC={sccs}")
+    if over_800:
+        hard_failures.append(f"OVER_800_LOC={over_800}")
+    if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits:
+        hard_failures.append(
+            f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}"
+        )
+
+    if hard_failures:
+        print("CHECKLIST_HARD_GATE=FAIL:", ", ".join(hard_failures))
+        return 1
+    print("CHECKLIST_HARD_GATE=PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

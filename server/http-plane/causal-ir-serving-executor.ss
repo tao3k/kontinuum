@@ -8,7 +8,7 @@
 ;;; Guarded prefix-anchored device micro-operators (Semantic Lifter, Quotient-
 ;;; Projected Residual Scorer, Counterfactual Abduction Ping-Pong, Hybrid
 ;;; Proof-First Renderer) and live OpenAI HTTP/SSE entrypoint converged
-;;; directly onto native Gerbil `:std/sync/mutex-guard` (`with-owned-mutex-wait`)
+;;; directly onto native Gerbil `std/ops/completion-gate` (`with-completion-fifo-gate`)
 ;;; with fail-closed payload bounds validation and unwind-safe SSE streams.
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!` calls.
 

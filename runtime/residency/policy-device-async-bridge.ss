@@ -199,7 +199,7 @@
 ;; Policy-sealed full multi-layer `ADR-0107` CPU-EMMU || Metal-GPU UMA Ping-Pong execution.
 ;; Guards BOTH micro-batches (`mb0` on slot 0, `mb1` on slot 1) against `u32` domain aliasing
 ;; and LoRA policy drift, validates the `REQ-EMMU-58..59` super-wave schedule across all
-;; `2 * n_layers` wave epochs, optionally audits Phase 68 sub-layer pre-KV / post-KV FFN
+;; `2 * n_layers` wave epochs, optionally audits sub-layer pre-KV / post-KV FFN
 ;; sharing between `mb0` and `mb1`, and supports `commit?: #f` `0-ULP` readonly SSE abort.
 (def (execute-policy-sealed-hybrid-uma-pingpong!
        (plan : emmu-hybrid-graph-plan)
@@ -325,7 +325,7 @@
                                        ("out_mutated"         #t))))))))))))))
 
 ;;; ============================================================================
-;;; Per-Slot 64-Bit Async Metal UMA Lease Table (`Phase 70`, closing u32 gap)
+;;; Per-Slot 64-Bit Async Metal UMA Lease Table (``, closing u32 gap)
 ;;; ============================================================================
 ;;; Tracks exact arbitrary-precision `(domain_tag, policy_seal, B, M, K, act_kind)`
 ;;; per async Metal slot (`0` and `1`) under a mutex-guarded linear FSM
@@ -591,7 +591,7 @@
            (else (lp (cdr xs)))))))))
 
 ;;; ============================================================================
-;;; Heterogeneous Same-Tenant Dual-LoRA Post-KV UMA Ping-Pong (`Phase 70..71`)
+;;; Heterogeneous Same-Tenant Dual-LoRA Post-KV UMA Ping-Pong (`..71`)
 ;;; ============================================================================
 ;;; Co-batches two micro-batches (`mb0` on slot 0, `mb1` on slot 1) owned by the SAME
 ;;; tenant `expected-domain` with INDEPENDENT LoRA policy seals (`mb0-expected-seal`,

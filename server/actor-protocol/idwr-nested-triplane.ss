@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 21: 32 GB Metal Residency Planner, Nested Depth-2+ Savepoint Spec-Code
+;;; 32 GB Metal Residency Planner, Nested Depth-2+ Savepoint Spec-Code
 ;;; Co-Evolution & Cross-OS-Process Distributed TCP `fast-rpc` Mesh
 ;;; (`server/actor-protocol/idwr-nested-triplane.ss`, `REQ-IDWR-18`, ADR-0081):
 ;;;

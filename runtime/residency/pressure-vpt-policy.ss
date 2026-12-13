@@ -6,7 +6,7 @@
 ;;; (`runtime/residency/pressure-vpt-policy.ss`, REQ-EMMU-32..36).
 ;;;
 ;;; Extracted from `composable-residency-mesh.ss` to keep both modules strictly
-;;; below 800 lines while restoring Phase 56/57 asymmetric promotion hysteresis,
+;;; below 800 lines while restoring asymmetric promotion hysteresis,
 ;;; bounded per-expert cooldown, and Rule #9 bidirectional waterfill recovery.
 
 (import (only-in :clan/poo/object .o .@ .call))
@@ -18,7 +18,7 @@
 
 (def +stratum-native-zero-copy+ 0)
 
-;; Phase 54, `ContextualMarkovFederatedBounds.lean` Theorem 17 / Milestone #100):
+;; , `ContextualMarkovFederatedBounds.lean` Theorem 17 / #100):
 ;;   - Under normal pressure (`0`) & healthy headroom (`>= 50%`), returns exact `base-bps`.
 ;;   - Under WARN pressure (`1`) or tight headroom (`< 50%`), monotonically tightens threshold
 ;;     so borderline warm experts gracefully migrate on-chip to compact strata (e.g. Q2 1.80x)
@@ -70,7 +70,7 @@
      ((= (.@ (car xs) stratum-id) sid) idx)
      (else (lp (cdr xs) (+ idx 1))))))
 
-;; Pure Plane-2 Asymmetric Hysteresis & Cooldown VPT Migration Policy (Phase 56,
+;; Pure Plane-2 Asymmetric Hysteresis & Cooldown VPT Migration Policy (,
 ;; `AdaptiveStrataVptAndWeightedWaterfill.lean` Theorems 4–6 / #106–#108):
 ;;   - Returns `(values admit? dst-sid reason)` where `reason` is one of:
 ;;     `'noop`, `'pinned-restore`, `'demote`, `'promote`, `'cooldown-block`,

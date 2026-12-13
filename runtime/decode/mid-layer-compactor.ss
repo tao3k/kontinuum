@@ -184,7 +184,7 @@
          (pos0    (.call act .pos))
          (pruner  (and use-lm-pruner? (mid-layer-compactor-lm-pruner comp)))
          (t0      (%now-ms)))
-    ;; Phase 1: Prefix [0 .. exit-op) at full width W
+    ;; Stage 1: Prefix [0 .. exit-op) at full width W
     (.call act .begin-wave! toks W 0 orig-plan-u8 1)
     (let ((tk1 (.call act .submit-op-range! 0 exit-op W pos0 0 0 1)))
       (.call act .wait-ticket! tk1 1))
@@ -202,7 +202,7 @@
            (m        (u32vector-length surv))
            (contig?  (survival-set-contiguous-prefix? surv))
            (can-prn? (and pruner (<= m 64))))
-      ;; Phase 2: Physical activation compaction (`mg_cegar_gather_dirty_b`) + tail KV plan remap
+      ;; Stage 2: Physical activation compaction (`mg_cegar_gather_dirty_b`) + tail KV plan remap
       (unless contig?
         (let* ((ibuf (mid-layer-compactor-surv-idx-buf comp))
                (tbuf (mid-layer-compactor-gather-tmp-buf comp))
@@ -225,7 +225,7 @@
                            (mid-layer-compactor-tail-tree comp) toks orig-parents W surv pos0)))
           (gpu-prog-write-u8! prog (gpu-program-plan-buf prog) 0 tail-plan +emmu-kv-plan-bytes+)))
       (let ((t2 (%now-ms)))
-        ;; Phase 3: Tail [exit-op .. nops) at compacted width `B = m`!
+        ;; Stage 3: Tail [exit-op .. nops) at compacted width `B = m`!
         (let ((tk2 (.call act .submit-op-range! exit-op nops m pos0 (if can-prn? 0 1) 0 1)))
           (.call act .wait-ticket! tk2 1))
         (let ((t3 (%now-ms)))

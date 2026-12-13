@@ -385,7 +385,7 @@
   => :boolean
   (%set-pin-state-locked! reg id #t new-epoch))
 
-;; RT-29b: Query current `(values pinned? pinned-epoch)` for an entry under its shard mutex.
+;; Query current `(values pinned? pinned-epoch)` for an entry under its shard mutex.
 (def (registry-entry-pin-info (reg : continuation-registry) (id : :fixnum))
   (using (rg reg :- continuation-registry)
     (let* ((si  (%shard-idx id))
@@ -591,7 +591,7 @@
             (hash-put! adj u (cons v (or (hash-get adj u) '())))
             (hash-put! rev v (cons u (or (hash-get rev v) '())))))
         deriv-edges)
-      ;; Phase 1 (Over-delete reachability from `retracted-roots`) to size `|A|`.
+      ;; Stage 1 (Over-delete reachability from `retracted-roots`) to size `|A|`.
       (let ((over-del (make-hash-table))
             (aff-edges 0))
         (let seed-lp ((rs retracted-roots :- :list) (wl '() :- :list))

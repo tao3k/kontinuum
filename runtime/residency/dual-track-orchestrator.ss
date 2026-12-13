@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
-;;; Feature:   DualTrackHeadroomOrchestrator (`REQ-DELC-45`, `RT-130`, `RT-131`)
+;;; Feature: DualTrackHeadroomOrchestrator (`REQ-DELC-45`)
 ;;;
 ;;; Pure Plane-2 `:clan/poo` + CLOS-MOP single-authority dual-track residency
 ;;; orchestrator uniting:
@@ -19,7 +19,7 @@
 ;;;   3. Monotonic single-authority arbitrator generation alignment (`arb-gen`)
 ;;;      verifying ALL 5 dependent DRAM/KV/Shadow fabrics (`compactor`,
 ;;;      `dram-fabric`, `comp-fabric`, `tier-cascade`, `shadow-coord`) are
-;;;      atomically rebound before closing any prior arbitrator (`RT-130`).
+;;;      atomically rebound before closing any prior arbitrator.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`,
 ;;; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
@@ -111,7 +111,7 @@
                 ((fx= (hash-ref tbl (car fs) -1) cur-g) (lp (cdr fs)))
                 (else #f)))))))
 
-  ;; RT-130: Atomically align ALL 5 dependent DRAM/KV/Shadow fabrics to strictly
+  ;; Atomically align ALL 5 dependent DRAM/KV/Shadow fabrics to strictly
   ;; monotonic `next-gen > cur-gen` BEFORE caller closes the previous arbitrator!
   .record-atomic-arbitrator-rebind!:
     (lambda ((next-gen : :fixnum) (fabrics-opt #f))
@@ -130,7 +130,7 @@
                 (atomic-fxbox-fetch-add! (.@ self rebind-epochs-b) 1 (memory-order relaxed))
                 (values #t 'rebound)))))))
 
-  ;; C4-linearized 4-tier dispatch classification (`RT-131`).
+  ;; C4-linearized 4-tier dispatch classification.
   .plan-dispatch:
     (lambda ((target-track : :symbol)
              (co-resident-ok? : :boolean)
@@ -165,7 +165,7 @@
                (atomic-fxbox-fetch-add! (.@ self deny-count-b) 1 (memory-order relaxed))))
             (make-dual-track-dispatch-plan tier rsn target-track dem? bo? gen)))))
 
-  ;; RT-131: Zero-copy Shadow-DRAM preserved track-switch handoff (`0` bytes copied!).
+  ;; Zero-copy Shadow-DRAM preserved track-switch handoff (`0` bytes copied!).
   ;; Demotes `outgoing-session-id` in `MetalShadowAnchorCoordinator` strictly BEFORE
   ;; invoking `track-switcher-activate!` (both off-lock, ABBA-free!).
   .execute-shadow-preserved-switch!:

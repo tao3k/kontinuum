@@ -142,7 +142,7 @@
          (fl>= b 0.0)
          (fl<= (fl* b (%vec-norm-sq k)) 2.000000001))))
 
-;; RT-21: Fail-closed operator structural, finiteness, and Householder contraction validator.
+;; Fail-closed operator structural, finiteness, and Householder contraction validator.
 (def (delc-affine-operator-valid? op) => :boolean
   (and (delc-affine-operator? op)
        (let ((dk  (delc-affine-operator-dk op))
@@ -228,7 +228,7 @@
     out))
 
 ;; Associative semigroup composition: `(M1, dS1) o (M2, dS2) = (M1 * M2, dS1 * M2 + dS2)`.
-;; RT-21: Fail-closed on invalid/non-finite/non-contractive operators or dimension mismatch!
+;; Fail-closed on invalid/non-finite/non-contractive operators or dimension mismatch!
 (def (delc-affine-compose (op1 : delc-affine-operator) (op2 : delc-affine-operator))
   (if (or (not (delc-affine-operator-valid? op1))
           (not (delc-affine-operator-valid? op2)))
@@ -282,7 +282,7 @@
                 (if (not nxt) #f (lp (cdr xs) nxt))))))))))
 
 ;; Apply right-affine operator: `S_out = S_in * M_C + \Delta S_C`.
-;; RT-21: Fail-closed on invalid operator, mismatched state length, or non-finite state!
+;; Fail-closed on invalid operator, mismatched state length, or non-finite state!
 (def (delc-affine-apply (state-f64 : :f64vector) (op : delc-affine-operator))
   (if (not (delc-affine-operator-valid? op))
     #f
@@ -343,11 +343,11 @@
           (lp (fx+ i 1) (if (fl> d mx) d mx)))))))
 
 ;; ============================================================================
-;; AST Def-Use Micro-Bridge Planner (`< 8%` Budget Gate, `REQ-DELC-2`, `RT-21`)
+;; AST Def-Use Micro-Bridge Planner (`< 8%` Budget Gate, `REQ-DELC-2`)
 ;; ============================================================================
 ;; `blocks`: list of `(block-id . token-len)` pairs.
 ;; `def-use-edges`: list of `(src-block dst-block sym-name anchor-tokens)`.
-;; RT-21: Deduplicates strictly on the full `(src dst sym)` edge triple (NEVER
+;; Deduplicates strictly on the full `(src dst sym)` edge triple (NEVER
 ;; under-counting shared symbols across distinct consumer blocks!) and fails
 ;; closed if any edge references an unknown block or negative block length.
 (def (delc-plan-ast-defuse-bridge (blocks : :list) (def-use-edges : :list))

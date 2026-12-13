@@ -543,7 +543,7 @@
 ;; Deterministic Tri-Domain QSBR reclamation across unpinned hot/warm slots,
 ;; honoring explicit epochs, table-bound fences, bound `lazy-overclock-ctx`,
 ;; and parked continuation/fiber epochs.
-;; RT-33: Fail-closed when `moe-strata-closed?` and attribute skip counters accurately.
+;; Fail-closed when `moe-strata-closed?` and attribute skip counters accurately.
 (def (moe-strata-reclaim-unpinned! (t : moe-strata-table)
                                    (reg #f)
                                    (cpu-safe-ep : :fixnum := -1)

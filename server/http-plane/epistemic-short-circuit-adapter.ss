@@ -225,7 +225,7 @@
                           (world-epoch . ,wep)
                           (slab-generation . ,gen)
                           (pipeline-stage . ,ostage))))
-             ;; RT-165: Zero-GPU L0 relief is ALWAYS admissible & credited to ResidencyWaveGuard.
+             ;; Zero-GPU L0 relief is ALWAYS admissible & credited to ResidencyWaveGuard.
              (residency-wave-guard-record-zero-gpu-save!)
              (.call (default-slice-residency-governor) record-l0-relief-hit!)
              (values #t 'l0-short-circuit
@@ -406,7 +406,7 @@
 
 ;; Thread-safe registry for non-blocking Lane-B online symbolic fast-weight observers
 ;; fed by verified deterministic HTTP completions with captured triple-epoch fencing.
-;; RT-165: Lock-free SRFI-230 atomic-box publication eliminates unlocked box data race.
+;; Lock-free SRFI-230 atomic-box publication eliminates unlocked box data race.
 (def %epistemic-lane-b-observers-mu (make-completion-fifo-gate 'epistemic-lane-b-observers))
 (def %epistemic-lane-b-observers    (make-atomic-box '()))
 
@@ -434,7 +434,7 @@
                                           (start-pep : :fixnum)
                                           (start-rep : :fixnum)
                                           obj) => :void
-  ;; RT-165: Suppress non-essential Lane-B symbolic fast-weight allocation under
+  ;; Suppress non-essential Lane-B symbolic fast-weight allocation under
   ;; hard/critical residency pressure or breaker OPEN (L0 short-circuit stays 100% open).
   (let-values (((adm? plvl madm?) (slice-residency-live-state)))
     (if (not (slice-residency-distill-admissible? adm? plvl madm?))

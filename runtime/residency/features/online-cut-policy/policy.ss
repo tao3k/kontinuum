@@ -28,7 +28,7 @@
         online-solver-health-plan
         online-solver-metrics)
 
-;; Lock-free SRFI-230 atomic snapshot box for last solved plan (RT-45: zero mutexes).
+;; Lock-free SRFI-230 atomic snapshot box for last solved plan (zero mutexes).
 (def %last-exec-plan-box (make-atomic-box #f))
 (def %solver-solves (make-atomic-fxbox 0))
 (def %solver-keep-cnt (make-atomic-fxbox 0))
@@ -135,7 +135,7 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let-values (((admitted? plvl vsync-us) (residency-wave-guard-live-horizon-state)))
-      ;; RT-153: Fail closed before allocating replay KV slabs or submitting GPU
+      ;; Fail closed before allocating replay KV slabs or submitting GPU
       ;; recompute waves when ResidencyWaveGuard or MemoryGovernor denies GPU!
       (if (not (dispatch-residency-replay-admissible?
                  admitted? plvl (memory-governor-admit-allowed?)))
@@ -149,7 +149,7 @@
                (tpb (fxmax 1 s.tokens-per-block))
                (need-blks (fx+ (fxquotient (fx+ r.plen kept-len (fx- tpb 1)) tpb) 2)))
           (let* ((total-len (fx+ r.plen kept-len)))
-            ;; RT-45: Fail closed before allocating replay sequence if prefix exceeds `max-seq-len`.
+            ;; Fail closed before allocating replay sequence if prefix exceeds `max-seq-len`.
             (if (fx> total-len s.max-seq-len)
               (begin
                 (set! r.seq #f)

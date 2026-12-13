@@ -490,7 +490,7 @@
                   (list last-ran (reverse ev-comps)))
                 (let ((seg (car segs)))
                   (using (s seg :- layer-slice-segment)
-                    ;; RT-160: Fail closed at every segment boundary if ResidencyWaveGuard
+                    ;; Fail closed at every segment boundary if ResidencyWaveGuard
                     ;; breaker tripped OPEN or MemoryGovernor denied GPU admission!
                     (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
                       (unless (slice-residency-segment-admissible? srg-adm? srg-lvl srg-madm?)

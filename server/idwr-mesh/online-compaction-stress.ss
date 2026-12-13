@@ -78,14 +78,14 @@
          (qwen-a-prm "Darwin unified memory control barrier functions prevent swap thrashing monotonically.")
          (qwen-b-prm "Endogenous spectral self-gate projects activations onto orthogonal subspace manifolds.")
          (peak-act   0))
-    ;; Phase 1: Seed Tenant A (1001) & Tenant B (2002) bounded K_max=2 paged banks + Tenant A Qwen session
+    ;; Stage 1: Seed Tenant A (1001) & Tenant B (2002) bounded K_max=2 paged banks + Tenant A Qwen session
     (let-values (((ok-a pa-a) (%populate-gemma-session! port "oc-tenant-a-gemma" 1001 dom-a))
                  ((ok-b pa-b) (%populate-gemma-session! port "oc-tenant-b-gemma" 2002 dom-b)))
       (set! peak-act (max pa-a pa-b))
       (let-values (((st-qa _rqa) (multitenant-http-post-json!
                                    port "/v1/chat/completions"
                                    (%chat-payload "qwen4-35b-a3b" "oc-tenant-a-qwen" 1001 qwen-a-prm #f 2))))
-        ;; Phase 2: 4 Concurrent HTTP/1.1 Worker Threads!
+        ;; Stage 2: 4 Concurrent HTTP/1.1 Worker Threads!
         ;;   W1 (Tenant A, 1001): Online DRed retraction & atomic PackStore compaction on oc-tenant-a-gemma
         ;;   W2 (Tenant B, 2002): Concurrent SSE revisit of Domain 2 on oc-tenant-b-gemma
         ;;   W3 (Tenant B, 2002): Concurrent SSE Qwen4-35B serving (dual-model 42.66 GiB concurrency!)

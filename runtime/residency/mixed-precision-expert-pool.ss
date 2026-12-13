@@ -4,7 +4,7 @@
 ;;;
 ;;; Unified Mixed-Precision MoE Expert Residency Pool & Phase-Decoupled
 ;;; Co-Activation Lookahead Engine (`runtime/residency/mixed-precision-expert-pool.ss`,
-;;; `REQ-DELC-32`, `RT-87..RT-88`).
+;;; `REQ-DELC-32`).
 ;;;
 ;;; Synthesizes four frontier low-memory MoE mechanisms natively on `:clan/poo`,
 ;;; C4 precedence (`expert-mixin.ss`), `Q2_0_EMMU` (`lowbit-emmu-slab-codec.ss`),
@@ -14,18 +14,18 @@
 ;;;      residency so warm-tail experts demote in-place (`18 B -> 10 B / 32`,
 ;;;      1.80x capacity!) with ZERO NVMe stall, while low-importance misses
 ;;;      load compact `Q2_0_EMMU` directly.
-;;;   2. EoRA Low-Rank Residual Admissibility (`RT-87`): strictly enforces
+;;;   2. EoRA Low-Rank Residual Admissibility: strictly enforces
 ;;;      `q2_bytes + eora_bytes < q4_bytes` so compressed+recovered experts
 ;;;      NEVER cause memory bloat inversion, and NEVER demotes or evicts
 ;;;      C4-floor (`rank == 0`) or GPU-pinned (`pins > 0`) experts.
-;;;   3. DuoServe-MoE / LLM-in-a-Flash Phase Disparity (`RT-88`):
+;;;   3. DuoServe-MoE / LLM-in-a-Flash Phase Disparity:
 ;;;      - `'prefill`: coalesces cold expert reads into contiguous
 ;;;        `(shard-idx, offset)` extent runs and enforces a bounded sliding
 ;;;        layer window (`<= max-prefill-layers`) with immediate post-layer
 ;;;        release so dense prefill bursts never breach the 5 GiB floor.
 ;;;      - `'decode`: online cross-layer co-activation affinity `(L, e) -> (L+1, e')`
 ;;;        drives budget-capped lookahead prefetch inside remaining free headroom.
-;;;   4. Closed-Loop Anti-Thrash Hysteresis (`RT-88`): integer-bps EMA of
+;;;   4. Closed-Loop Anti-Thrash Hysteresis: integer-bps EMA of
 ;;;      speculative prefetch precision dynamically contracts lookahead horizon
 ;;;      (`delta: 3 -> 2 -> 1 -> 0`) whenever hit precision drops `< 4000 bps`
 ;;;      or `host-pressure >= 1`.
@@ -66,7 +66,7 @@
    ((eq? tier +expert-tier-q2-warm+) (max 0 q2-bytes))
    (else 0)))
 
-;; RT-87: Strict EoRA low-rank recovery admissibility gate.
+;; Strict EoRA low-rank recovery admissibility gate.
 ;; Guarantees `0 < q2_bytes < q2_bytes + eora_bytes < q4_bytes` (strict memory saving).
 (def (eora-compressed-admissible? (q4-bytes : :integer)
                                   (q2-bytes : :integer)
@@ -508,7 +508,7 @@
                         #f
                         (begin (%slot-pins-set! s (- (%slot-pins s) 1)) #t)))))
               ;; Explicit in-place demotion (`q4-hot -> q2-warm` or `q2-eora`), strictly
-              ;; rejecting floor (`rank == 0`) or GPU-pinned (`pins > 0`) experts (`RT-87`)!
+              ;; rejecting floor (`rank == 0`) or GPU-pinned (`pins > 0`) experts!
               .demote-in-place!:
                 (lambda (layer expert target-tier)
                   (with-completion-fifo-gate mu
@@ -546,7 +546,7 @@
                                       ht))))
                         (hash-put! m dst-expert (+ (or (hash-get m dst-expert) 0) 1)))))
                   (void))
-              ;; Speculative decode lookahead prefetch (`RT-88`):
+              ;; Speculative decode lookahead prefetch:
               ;; Strictly gated by `horizon > 0`, `pressure == 0`, `phase == 'decode`,
               ;; and `free-bytes >= need` (NEVER evicts any resident expert for speculation!).
               .speculative-prefetch!:
@@ -593,7 +593,7 @@
                     (let ((freed (release-layer-locked! layer)))
                       (hash-remove! prefill-layers layer)
                       freed)))
-              ;; Two-phase budget shrink for cross-plane arbitrage (`RT-89`):
+              ;; Two-phase budget shrink for cross-plane arbitrage:
               ;; FIRST physically demotes/evicts experts to free `shrink-bytes`,
               ;; THEN reduces `budget-b` by exact `actual-freed` and returns `actual-freed`.
               .shrink-budget-for-arbitrage!:

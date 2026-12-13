@@ -73,7 +73,7 @@
            (eff-workers (slice-residency-worker-fanout max-workers srg-adm? srg-lvl srg-madm?)))
       (cond
        ((fx= num-reqs 0) 0)
-       ;; RT-162: Fail closed BEFORE Pass-1 DFA, Pass-2 COW scratch forks, or SSM ring alloc!
+       ;; Fail closed BEFORE Pass-1 DFA, Pass-2 COW scratch forks, or SSM ring alloc!
        ((fx< eff-max-w 0)
         (fx-counter-add! %spec-verify-pressure-denials 1)
         (.call (default-slice-residency-governor) record-spec-verify-deny!)
@@ -238,7 +238,7 @@
                                        0))
                               0))))
                       (when exec-ok?
-                        ;; RT-162: Re-verify live residency state right before Metal submit
+                        ;; Re-verify live residency state right before Metal submit
                         ;; so mid-Pass-1 breaker trips produce 0 post-trip GPU submissions.
                         (let-values (((adm2? lvl2 madm2?) (slice-residency-live-state)))
                           (if (fx< (slice-residency-spec-verify-cap 0 adm2? lvl2 madm2?) 0)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 57-58 (`REQ-IDWR-54..55`): Crash-Resilient Proof-Gated Autonomous
+;;; 58 (`REQ-IDWR-54..55`): Crash-Resilient Proof-Gated Autonomous
 ;;; Epistemic Workflow Engine (`server/delimited-control/workflow-engine.ss`).
 ;;;   Composes 4 nested `:std/control` + `:std/algorithm/{graph,scc,witness}` layers:
 ;;;     1. Outer `with-resilient-continuation-supervisor`: captures a native one-shot

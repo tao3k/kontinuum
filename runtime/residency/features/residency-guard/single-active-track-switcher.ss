@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Active / On-Demand Hibernate Track-Switch Coordinator
-;;; (`runtime/residency-guard/single-active-track-switcher.ss`, `REQ-DELC-27`, `RT-75`).
+;;; (`runtime/residency-guard/single-active-track-switcher.ss`, `REQ-DELC-27`).
 ;;;
 ;;; Guarantees on a single low-memory unified-memory machine (e.g. 32 GiB Apple
 ;;; Silicon hosting a 35B MoE + 4B DecisionHead under a 5 GiB / 31% desktop floor):
@@ -123,7 +123,7 @@
     (with-completion-fifo-gate (track-switch-coordinator-mu sw)
       (cond
         ((track-switcher-closed? sw) #f)
-        ;; RT-126c: Refuse mutating track registrations mid-switch (`switching-b == 1`)!
+        ;; Refuse mutating track registrations mid-switch (`switching-b == 1`)!
         ((track-switcher-switching? sw) #f)
         ((and initially-active?
               (track-switch-coordinator-active-track sw)
@@ -180,7 +180,7 @@
       (%run-cb-bool (single-active-track-entry-rehydrate-fn ent)))))
 
 ;; Hibernate whichever track is currently active (bringing `active_gpu_tracks -> 0`).
-;; RT-126a: Dekker 2-phase barrier — fence `active-track -> #f` FIRST so no new GPU
+;; Dekker 2-phase barrier — fence `active-track -> #f` FIRST so no new GPU
 ;; wave can acquire a borrow, THEN re-check `floor-governor-model-borrows == 0` BEFORE
 ;; physical hibernation (restoring `active-track` if borrows > 0 or hibernate fails).
 ;; Returns `(values ok? reason)`.
@@ -199,7 +199,7 @@
                         (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                           (let* ((aid (track-switch-coordinator-active-track sw))
                                  (ent (and aid (hash-get (track-switch-coordinator-tracks sw) aid))))
-                            ;; Phase 1 Dekker Fence: block all new waves on `aid` before borrow check!
+                            ;; Stage 1 Dekker Fence: block all new waves on `aid` before borrow check!
                             (when (and aid (single-active-track-entry? ent))
                               (set! (track-switch-coordinator-active-track sw) #f))
                             (values aid ent)))))
@@ -239,11 +239,11 @@
 
 ;; Atomically switch single-active GPU residency to `target-id`:
 ;;   1. O(1) fast-path if already active (`'already-active`).
-;;   2. RT-126a Dekker 2-phase barrier: fence `active-track -> #f`, verify `borrows == 0`,
+;;   2. Dekker 2-phase barrier: fence `active-track -> #f`, verify `borrows == 0`,
 ;;      physically hibernate outgoing track OUTSIDE locks (`active -> 0`).
 ;;   3. Refresh live host OS headroom; fail closed (`active == 0`) on non-nominal/critical.
 ;;   4. Physical rehydrate incoming `target-id` OUTSIDE locks (`active -> target-id`);
-;;      RT-126b: if `close!` raced during rehydration, immediately roll back via physical
+;;      if `close!` raced during rehydration, immediately roll back via physical
 ;;      `%hibernate-entry!` so ZERO zombie GPU tracks ever leak in UMA!
 ;; Returns `(values ok? reason)`.
 (def (track-switcher-activate! (sw : track-switch-coordinator) (target-id : :symbol))
@@ -263,7 +263,7 @@
                                  (tbl (track-switch-coordinator-tracks sw))
                                  (cen (and aid (hash-get tbl aid)))
                                  (ten (hash-get tbl target-id)))
-                            ;; Phase 1 Dekker Fence when switching away from a live outgoing track!
+                            ;; Stage 1 Dekker Fence when switching away from a live outgoing track!
                             (when (and (single-active-track-entry? ten) aid (not (eq? aid target-id)))
                               (set! (track-switch-coordinator-active-track sw) #f))
                             (values aid cen ten)))))
@@ -323,7 +323,7 @@
                            (let* ((reh? (%rehydrate-entry! gov tgt-ent))
                                   (rss2 (%rss-mib-safe))
                                   (closed-after? (track-switcher-closed? sw)))
-                             ;; RT-126b: Close raced during physical rehydration -> immediately
+                             ;; Close raced during physical rehydration -> immediately
                              ;; hibernate `tgt-ent` off-lock so ZERO zombie GPU models leak!
                              (when (and reh? closed-after?)
                                (%hibernate-entry! gov tgt-ent))

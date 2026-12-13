@@ -13,7 +13,7 @@
 ;;;   2. PosBool JTMS Witness Polynomial (`(A1 ∧ A2) ∨ (B1 ∧ B2)`):
 ;;;      - Evaluates disjunctive conjunctive witness clauses on premise invalidation.
 ;;;      - Preserves derived conclusions at `0-recompute` whenever an independent
-;;;        support clause stays alive (fixes diamond-graph over-invalidation RT-6!).
+;;;        support clause stays alive (fixes diamond-graph over-invalidation !).
 ;;;   3. Epsilon-Drift Bounded Demand Repair (`drift_bp > epsilon_bp`):
 ;;;      - Triggers targeted frontier repair strictly on nodes exceeding `epsilon_bp`.
 ;;;   4. Inline IDWR `(Q_halt, Q_route, Q_risk)` Wavefront Governor:
@@ -69,7 +69,7 @@
 
 (defstruct delc-jtms-store
   (branch-states       ;; hash: branch-key -> PERMANENT fixnum in {0,1,2,3}
-   ephemeral-states    ;; RT-19: hash: branch-key -> EPHEMERAL turn-lease fixnum in {0,1,2,3}
+   ephemeral-states    ;; hash: branch-key -> EPHEMERAL turn-lease fixnum in {0,1,2,3}
    ephemeral-keys      ;; list of branch-keys bound to current turn lease
    witness-clauses     ;; hash: node-id -> list of (list of premise-id)
    dead-premises       ;; hash: premise-id -> #t
@@ -109,7 +109,7 @@
     (make-hash-table) (make-hash-table) (make-hash-table)
     0 0 0 0))
 
-;; RT-19: Effective state is exact join of permanent layer and ephemeral turn overlay!
+;; Effective state is exact join of permanent layer and ephemeral turn overlay!
 (def (delc-jtms-branch-state (st : delc-jtms-store) key) => :fixnum
   (let ((perm (or (hash-get (delc-jtms-store-branch-states st) key) +delc-sup-unknown+))
         (eph  (or (hash-get (delc-jtms-store-ephemeral-states st) key) +delc-sup-unknown+)))
@@ -159,7 +159,7 @@
 (def (delc-jtms-has-conflict? (st : delc-jtms-store)) => :boolean
   (fx> (delc-jtms-conflict-count st) 0))
 
-;; RT-19: Clears ONLY the ephemeral overlay; permanent `noneOf`/`just` bits are 100% immutable!
+;; Clears ONLY the ephemeral overlay; permanent `noneOf`/`just` bits are 100% immutable!
 (def (delc-jtms-clear-ephemeral-branches! (st : delc-jtms-store))
   (using (s st :- delc-jtms-store)
     (for-each (lambda (k) (hash-remove! s.ephemeral-states k)) s.ephemeral-keys)
@@ -167,7 +167,7 @@
     (set! s.ephemeral-keys '())
     (void)))
 
-;; RT-19b: Reject cyclic self-witnesses & NEVER resurrect a dead/refuted node unless
+;; Reject cyclic self-witnesses & NEVER resurrect a dead/refuted node unless
 ;; the registered support clause is genuinely alive AND node-id itself is not refuted!
 (def (delc-jtms-register-witness! (st : delc-jtms-store) node-id (clause-premises : :list))
   (using (s st :- delc-jtms-store)
@@ -197,7 +197,7 @@
           (else (lp (cdr xs))))))
 
 ;; PosBool Witness Polynomial evaluation: `(c1_1 ∧ c1_2 ...) ∨ (c2_1 ∧ c2_2 ...)`.
-;; RT-19b: A node directly refuted (`noneOf` or `conflict`) is NEVER supported, even with alive clauses!
+;; A node directly refuted (`noneOf` or `conflict`) is NEVER supported, even with alive clauses!
 (def (delc-jtms-node-supported? (st : delc-jtms-store) node-id) => :boolean
   (using (s st :- delc-jtms-store)
     (let ((bs (delc-jtms-branch-state st node-id)))

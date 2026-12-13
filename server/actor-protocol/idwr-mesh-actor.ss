@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.ActorProtocol
-;;; Feature:   ActorZeroAllocProtocol
+;;; Feature: ActorZeroAllocProtocol
 ;;;
 ;;; Native `:std/actor` Selective-Mailbox Coalescing Mesh Actor & Real C11
 ;;; Compiler Execution Oracle (`REQ-IDWR-15`, `REQ-NAZAP-5`, ADR-0081):
@@ -27,6 +27,7 @@
 ;;;        candidate C11 patches and parses stderr into structured conflict tags.
 
 (import :gerbil/runtime/thread
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .call)
         :std/actor
         :std/actor/state
@@ -102,9 +103,9 @@
           (lp (cdr xs) (fx+ off n)))))))
 
 ;; Reusable zero-mutex native `:std/actor` selective-mailbox coalescing runner.
-;;   batch-fn:  (lambda (batch) ...) where each item is `#(args envelope)`
+;;   batch-fn: (lambda (batch) ...) where each item is `#(args envelope)`
 ;;   single-fn: (lambda (op args envelope) -> keep-running?)
-;;   on-stop!:  (lambda () ...) cleanup hook invoked once on exit
+;;   on-stop!: (lambda ...) cleanup hook invoked once on exit
 (def (spawn-native-selective-coalescing-actor!
        (aname : :string)
        (batch-fn : :procedure)
@@ -456,7 +457,7 @@
 
 (def (make-clang-syntax-verifier-engine eid cand-source-fn
                                         clang-path: (cbin : :string := "/usr/bin/clang")
-                                        tmp-prefix: (tpre : :string := "/tmp/kont_clang_cand"))
+                                        tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_clang_cand")))
   (make-verifier-engine
     eid
     (lambda (_self _child ci _probs prov)

@@ -26,6 +26,7 @@
         :std/sync/atomic
         :std/sync/mutex-guard
         :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
@@ -64,7 +65,7 @@
     (do ((s 0 (+ s 1))) ((>= s cap))
       ;; empty bank-handles `'()` so `gpu-prog-blit-pairs!` is never called with real GPU handles
       (vector-set! svec s (vector #f 0 0 0 -1 -1 '())))
-    (vector #f cap svec ctrs (make-mutex 'rt134-mock-pool) cap '())))
+    (vector #f cap svec ctrs (make-completion-fifo-gate 'rt134-mock-pool) cap '())))
 
 (def serving-convergence-closure-test
   (test-suite "Unified Serving-Plane Convergence, IDWR Shadow-DRAM, Egress Mailbox & GDN Closure (REQ-DELC-46)"
@@ -165,7 +166,7 @@
         (check (.call cc .shadow-anchor-present?) => #t)
         ;; Hold `w.mu` on current thread while another thread invokes nonblocking breaker hook (`cb.mu` context):
         ;; MUST NOT deadlock AND must increment evict latch + record 0-byte shadow demotion!
-        (with-owned-mutex-wait (full-rt-worker-ctx-mu w)
+        (with-completion-fifo-gate (full-rt-worker-ctx-mu w)
           (let ((t (spawn (lambda () (full-rt-worker-evict-prefix-cache! w #t)))))
             (check (thread-join! t) => #t)))
         (let ((st (full-rt-worker-prefix-stats w)))

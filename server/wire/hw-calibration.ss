@@ -480,7 +480,7 @@
                (min-chunk (if long-victim? 4 32))
                (eff-c-max (adaptive-prefill-chunk-cap))
                (raw-hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin *hw-pf-gpu-batch* arena-cap))))
-               ;; RT-149: Contract prefill chunk horizon smoothly under pressure or tight VSync!
+               ;; Contract prefill chunk horizon smoothly under pressure or tight VSync!
                (hard-cap (wave-horizon-prefill-chunk-cap raw-hard-cap min-chunk rwg-lvl rwg-vcap))
                (_ (when (fx< hard-cap raw-hard-cap)
                     (.call (default-wave-horizon-governor) record-prefill-pressure-clamp!)))

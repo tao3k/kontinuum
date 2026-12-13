@@ -168,7 +168,7 @@
           (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
       ;; Throttle online POO tuner patch derivation to 200 ms cadence during steady
       ;; `normal/soft` (`plvl < 2`) decode with unchanged active count; immediate on `hard >= 2`.
-      ;; RT-140: SRFI-230 atomic read/update eliminates Actor-Fanout data race on globals.
+      ;; SRFI-230 atomic read/update eliminates Actor-Fanout data race on globals.
       (let* ((plvl (memory-governor-pressure-code))
              (n-act (length active))
              (prev-n  (atomic-fxbox-ref %last-tuner-active-n-b (memory-order acquire)))
@@ -395,9 +395,9 @@
 
 ;;; Zero-alloc steady-state plain-decode GPU wave executor (overlaps ingress drain
 ;;; and Lane-B Tier-3 NVMe prefix hydrate prefetch inside the active GPU shadow window).
-;;; RT-144: Enforces `scheduler-decode-step-bounds-valid?` on every active request
+;;; Enforces `scheduler-decode-step-bounds-valid?` on every active request
 ;;; before pushing into C11/Metal `s.bctx` (zero OOB pos/token corruption).
-;;; RT-140: Honors `scheduler-vsync-admit-wave!` `admitted?` return value; when
+;;; Honors `scheduler-vsync-admit-wave!` `admitted?` return value; when
 ;;; 120Hz VSync frame quantum is exhausted, yields cooperatively without GPU overrun.
 ;;; Returns `(values next-active dc-ms)`.
 (def (scheduler-exec-plain-decode-wave! (st : server-state) ds-pipe

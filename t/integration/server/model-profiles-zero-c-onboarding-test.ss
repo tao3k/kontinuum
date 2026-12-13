@@ -9,7 +9,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/test
         (only-in :clan/poo/object .get .@ .call .o)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/models/profile/binding-core
+        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/objects
         :tao3k/kontinuum/profiles/inference/runtime-core

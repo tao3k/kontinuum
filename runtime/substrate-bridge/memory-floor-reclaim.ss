@@ -214,7 +214,7 @@
     (when (fx> freed 0) (%inc-box! (memory-floor-gov-reclaim-oc-box gov) freed))
     (values freed (reverse evs))))
 
-;; Stage 3: Only credits MiB actually evicted when a physical `evict-slices-fn` actuator is bound (RT-67a).
+;; Stage 3: Only credits MiB actually evicted when a physical `evict-slices-fn` actuator is bound.
 (def (%reclaim-stage3-layer-slices-locked! (gov : memory-floor-gov) (need : :fixnum))
   (let ((lg (memory-floor-gov-ledger gov)) (mdls (memory-floor-gov-models-tbl gov))
         (freed 0) (evs '()))

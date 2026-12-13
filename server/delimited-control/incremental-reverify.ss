@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 59 (`REQ-IDWR-56`): Incremental Proof-Carrying Dirty-Cone Selective
+;;; (`REQ-IDWR-56`): Incremental Proof-Carrying Dirty-Cone Selective
 ;;; Re-Verification & O(k log N) Structural-Sharing WitnessTree Leaf Patching
 ;;; (`server/delimited-control/incremental-reverify.ss`).
 ;;;   Fuses Gerbil's `:std/algorithm/{graph,scc,witness}` with Kontinuum's

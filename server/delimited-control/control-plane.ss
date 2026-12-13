@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 33: Delimited-Continuation Algebraic Inference Control Plane
+;;; Delimited-Continuation Algebraic Inference Control Plane
 ;;; (`server/actor-protocol/idwr-delimited-control.ss`, `REQ-IDWR-30`).
 ;;;   Fuses Kontinuum's native `:std/control` multi-prompt delimited continuations
 ;;;   (atomic one-shot composable capture + on-demand COW multi-shot promotion +

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
-;;; Feature:   WaveResidencyArbiter
+;;; Feature: WaveResidencyArbiter
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP wave residency, pressure-rescue,
 ;;; and hardware-adaptive shedding arbiter. Replaces static VSync cliffs,
@@ -16,7 +16,7 @@
 ;;; ZERO hardcoded natural-language keyword lists.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .call)
+        (only-in :clan/poo/object .def .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
 
@@ -43,11 +43,11 @@
 (def +wave-arbiter-default-vsync-cap-us+  8000)
 
 ;; C4-linearized 5-mode Wave Residency Policy Hierarchy:
-;;   1. zero-gpu-rescue               (L0/L1/Causal-IR/Decision-L0, 0 device waves, breaker-immune)
-;;   2. shadow-dram-shed-and-preempt  (breaker/pressure deny with active device work: shed + preempt, no hot-spin)
-;;   3. fail-closed-503               (device-requiring ingress under saturation with zero-device rescue miss)
-;;   4. vsync-defer-and-yield         (120Hz VSync frame quantum exhausted: defer & yield outside lock)
-;;   5. hardware-adaptive-paced-wave  (concave hardware-paced device wave)
+;;   1. zero-gpu-rescue (L0/L1/Causal-IR/Decision-L0, 0 device waves, breaker-immune)
+;;   2. shadow-dram-shed-and-preempt (breaker/pressure deny with active device work: shed + preempt, no hot-spin)
+;;   3. fail-closed-503 (device-requiring ingress under saturation with zero-device rescue miss)
+;;   4. vsync-defer-and-yield (120Hz VSync frame quantum exhausted: defer & yield outside lock)
+;;   5. hardware-adaptive-paced-wave (concave hardware-paced device wave)
 (.def (WaveArbiterBase. self)
   policy-family: 'epistemic-wave-residency
   min-vsync-pressure-us: +wave-arbiter-min-vsync-pressure-us+
@@ -236,9 +236,10 @@
       (cons 'last-vsync-cap-us   (atomic-fxbox-ref (.@ self last-vsync-cap-us-b) (memory-order acquire))))))
 
 (def (wave-residency-arbiter? x) => :boolean
-  (and (with-catch (lambda (_) #f)
-         (lambda () (eq? (.@ x tag) 'wave-residency-arbiter)))
-       #t))
+  (if (and (object? x)
+           (.has? x tag)
+           (eq? (.@ x tag) 'wave-residency-arbiter))
+    #t #f))
 
 (def (make-wave-residency-arbiter (policy-in WaveArbiterPolicy.))
   (.def (inst self [WaveResidencyArbiterProto.])

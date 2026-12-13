@@ -365,7 +365,7 @@
                           '(("Content-Type" . "text/event-stream")
                             ("Cache-Control" . "no-cache"))))
 
-;; RT-30: RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
+;; RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
 ;; Falls back to private `fallback-fn` when the ring is saturated or overflows,
 ;; guaranteeing zero mid-flight wraparound clobber across concurrent sockets.
 (def (%write-sse-borrowed! (writer : BufferedWriter) (encode-into-fn : :procedure) (fallback-fn : :procedure))

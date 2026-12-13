@@ -5,7 +5,7 @@
 ;;; Feature Namespace: EMMU Escape Velocity Orchestrator × Causal Firewall
 ;;; Quarantine & Recovery Circuit-Breaker × 5D Bit-Plane Progressive Precision
 ;;; Upgrade (`server/idwr-mesh/mesh-emmu-escape.ss`, `REQ-IDWR-75`,
-;;; 212-Mutant Milestone, Pure Native EMMU Cache `emmu_cache_native_only == 1`!).
+;;; 212-Mutant , Pure Native EMMU Cache `emmu_cache_native_only == 1`!).
 
 (export UnifiedMeshEmmuEscape.
         open-mesh-emmu-escape!
@@ -17,7 +17,8 @@
         emmu-escape-try-http-route!
         mesh-emmu-escape-contract-admitted?)
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
@@ -33,7 +34,7 @@
 (def E75-S32-N-SINK 2)
 (def E75-S32-N-LOCAL 4)
 (def E75-BP-TENSOR "blk.0.ffn_gate_up_exps.weight")
-(def E75-BP-KBP    "/tmp/idwr_req75_gemma_bp.kbp")
+(def E75-BP-KBP    (runtime-scratch-path "idwr_gemma_bitplane.kbp"))
 (def E75-BP-ROWS   256)
 (def E75-BP-WAVE   16)
 

@@ -361,7 +361,7 @@
                    (margin (%clamp01 (fl- top1 t2)))
                    (margin-milli (%fl->u32-round (fl* margin 1000.0)))
                    (conf-milli   (%fl->u32-round (fl* (%clamp01 (f32vector-ref in-p 20)) 1000.0)))
-                   ;; RT-5 hardening: require `best-idx == chosen` and `best-idx != 0`!
+                   ;; hardening: require `best-idx == chosen` and `best-idx != 0`!
                    (opt0-esc? (or (fx= chosen 0) (fx= best-idx 0)))
                    (exit? (and (not opt0-esc?)
                                (fx= chosen best-idx)

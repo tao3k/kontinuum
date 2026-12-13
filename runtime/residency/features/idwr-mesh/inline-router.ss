@@ -53,7 +53,7 @@
         idwr-fused-gather-decide!
         idwr-cascade-decide!
         idwr-decide-triple-overlap!
-        ;; Phase 11-13 EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+        ;; 13 EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
         idwr-emmu-rt-open
         idwr-emmu-rt-close!
         idwr-emmu-scope-open
@@ -351,7 +351,7 @@
       (error "kont_metal_openjev_head_eval failed" num-options nwaves))
     (values op om (f64vector-ref hw 0))))
 
-;; REQ-IDWR-9: Closed-loop IDWR x Phase 38/39 5-Lane Actuator Tri-Axis Governor.
+;; REQ-IDWR-9: Closed-loop IDWR x 5-Lane Actuator Tri-Axis Governor.
 ;; Couples IDWR telemetry (Q_risk, C_mmap_fault, host_pressure, B=K option-tree nodes)
 ;; directly with `'spec-tree`, `'lookahead-ring`, and 5th-lane `'amx-pretrans` prefill chunk.
 (def (idwr-govern-5lane! host-pressure:         (hp : :fixnum := 0)
@@ -397,7 +397,7 @@
     (values op om)))
 
 ;; ============================================================================
-;; Phase 11-13: EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
+;; 13: EMMU Scope-Native OpenJev-4B Multi-Fork & Adaptive Compaction
 ;; ============================================================================
 
 (def (%unpack-emmu-wave-stats (st9 : :f64vector)) => :list

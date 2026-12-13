@@ -151,7 +151,7 @@
            ((not (GracefulHandoffTicket? ticket))
             (%gdc-json #f 400 (hash ("error" "missing-or-invalid-handoff-ticket"))))
            (else
-            ;; RT-40a: Verify ticket structural & SHA-256 seal BEFORE touching
+            ;; Verify ticket structural & SHA-256 seal BEFORE touching
             ;; live serving singletons or acquiring OS flock; stage takeover into
             ;; isolated candidate store/coord and commit ONLY after acceptance!
             (let-values (((seal-ok? seal-st seal-code)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0073 Phase 3B + Phase 5 + Phase 6 (Track 2): Single-Source Pure `compiler/abi/c/tree` CST
+;;; ADR-0073 Stage 3B + (Track 2): Single-Source Pure `compiler/abi/c/tree` CST
 ;;; Apple Silicon Metal Kernel Family for `Qwen/Qwen4-35B-A3B` (`qwen4_moe`):
 ;;;   Zero hand-written MSL strings — all 16 kernels (9 core + 7 layer-fusion from
 ;;;   `qwen4-moe-layer-ast.ss`) are authored purely via `compiler/abi/gpu-dsl` ->
@@ -160,7 +160,7 @@
                (tg-array float sg 8)
                (tg-array float inv_rms 4)
                (tg-array float z_buf 512)
-               ;; Phase 1: Per-stream inv_rms[0..3]
+               ;; Stage 1: Per-stream inv_rms[0..3]
                (for (decl uint c 0) (< c 4) (++ c)
                  (const-decl ulong c_off (* (call ulong c) H_ul))
                  (decl float ss (f 0.0))
@@ -177,7 +177,7 @@
                         (ref sg 4) (ref sg 5) (ref sg 6) (ref sg 7)))
                    (set! (ref inv_rms c) (/ (f 1.0) (sqrtf (+ (* tot inv_h) (field p eps))))))
                  (tg-barrier))
-               ;; Phase 2: z_buf[r] = silu(0.25f * dot(w_down[r], h_hat))
+               ;; Stage 2: z_buf[r] = silu(0.25f * dot(w_down[r], h_hat))
                (for (decl uint r sgi) (< r (field p lowrank)) (+= r 8)
                  (const-decl ulong wd_base (* (call ulong r) CH_ul))
                  (decl float acc (f 0.0))
@@ -193,7 +193,7 @@
                  (when (== lane 0)
                    (set! (ref z_buf r) (call qwen4_silu (* (f 0.25) acc)))))
                (tg-barrier)
-               ;; Phase 3: out_x[i] = 0.25f * sum_c sigmoid(dot(w_up[c*H+i], z_buf)) * h_hat[c,i]
+               ;; Stage 3: out_x[i] = 0.25f * sum_c sigmoid(dot(w_up[c*H+i], z_buf)) * h_hat[c,i]
                (const-decl ulong x_base (* (call ulong b) H_ul))
                (const-decl ulong lr_ul (call ulong (field p lowrank)))
                (for (decl uint i tid) (< i H) (+= i 256)
@@ -209,7 +209,7 @@
                      (+= u (* (ref w_up (+ wu_base (call ulong r))) (ref z_buf r))))
                    (+= sum_x (* (call qwen4_sigmoid u) hh)))
                  (set! (ref out_x_H (+ x_base (call ulong i))) (* (f 0.25) sum_x)))
-               ;; Phase 4: alpha[c] = 2.0f * sigmoid(0.25f * dot(w_inject[c], h_hat))
+               ;; Stage 4: alpha[c] = 2.0f * sigmoid(0.25f * dot(w_inject[c], h_hat))
                (when (and (!= (field p has_inject) 0) (< sgi 4))
                  (const-decl ulong wi_base (* (call ulong sgi) CH_ul))
                  (decl float acc (f 0.0))

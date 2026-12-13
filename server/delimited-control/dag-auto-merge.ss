@@ -19,6 +19,7 @@
 ;;;        (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-default-model-id)
@@ -130,9 +131,10 @@
             (oracle-bin     . "/opt/homebrew/bin/sysml")
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
-                 (path  (string-append "/tmp/kont_sysml_oracle_"
-                                       (number->string (##os-getpid)) "_"
-                                       (number->string seq) ".sysml"))
+                 (path  (runtime-scratch-path
+                          (string-append "kont_sysml_oracle_"
+                                         (number->string (##os-getpid)) "_"
+                                         (number->string seq) ".sysml")))
                  (sysml-src
                    (string-append
                      "package CandidateOracle {\n"
@@ -196,9 +198,10 @@
             (oracle-bin     . "/opt/homebrew/bin/cbmc")
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
-                 (path  (string-append "/tmp/kont_cbmc_oracle_"
-                                       (number->string (##os-getpid)) "_"
-                                       (number->string seq) ".c"))
+                 (path  (runtime-scratch-path
+                          (string-append "kont_cbmc_oracle_"
+                                         (number->string (##os-getpid)) "_"
+                                         (number->string seq) ".c")))
                  (c-src
                    (string-append
                      "#include <assert.h>\n"
@@ -239,7 +242,7 @@
                 (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
 (def (make-formal-dual-oracle-verifier min-ple-required)
-  ;; Phase 53 (`REQ-IDWR-50`): Conjunctive Dual Formal Engine Oracle.
+  ;; (`REQ-IDWR-50`): Conjunctive Dual Formal Engine Oracle.
   ;; Executes BOTH real `/opt/homebrew/bin/sysml -strict` AND real
   ;; `/opt/homebrew/bin/cbmc --z3` while big MoE is zero-RAM-parked (`active_big = 0`).
   ;; A candidate branch is admitted iff BOTH formal engines prove it sound!
@@ -374,7 +377,7 @@
 (def (timeline-pruned-multishot-auto-merge! store plane eng session-id source-branch
                                             target-turn branch-prefix prompt probe-toks
                                             full-toks on-event! (judge #f))
-  ;; Phase 49-50 (`REQ-IDWR-46..47`): 3-layer nested native `:std/control` prompts:
+  ;; 50 (`REQ-IDWR-46..47`): 3-layer nested native `:std/control` prompts:
   ;;   Outer `with-resilient-continuation-supervisor` (OS `SIGKILL` crash self-heal)
   ;;   -> Middle `with-pruned-epistemic-tree` (COW multi-shot 3-way exploration)
   ;;   -> Inner Live `EpistemicBranchJudge.` evaluates probe telemetry against

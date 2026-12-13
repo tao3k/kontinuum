@@ -209,7 +209,7 @@
                                   (fx> raw-ttl 0) r.seq)))
           (when (or has-session? has-spine?)
             (if (not pin-ok?)
-              ;; RT-174: Under high pressure (`lvl >= 2`) or breaker OPEN, actively release
+              ;; Under high pressure (`lvl >= 2`) or breaker OPEN, actively release
               ;; stale session pins and suppress new HBM COW forks / spine pins!
               (begin
                 (when (and has-session? r.session-id)
@@ -290,13 +290,13 @@
                    kv-scope-key: (kv-scope-composite-scope-key r.gov)
                    committed-output-pos: 0
                    external-receipt-count: (fact-store-write-count s.facts))))))
-        ;; RT-42a: Fail closed if unified checkpoint capture failed; never set
+        ;; Fail closed if unified checkpoint capture failed; never set
         ;; `ckpt-saved? = #t` without a verifiable `unified-checkpoint` object!
         (set! r.ckpt captured)
         (if captured
           (begin
             (set! r.ckpt-saved? #t)
-            ;; RT-174: Record actual effective cut-policy after pressure demotion (`'keep -> 'replay`).
+            ;; Record actual effective cut-policy after pressure demotion (`'keep -> 'replay`).
             (set! r.ckpt-cut-policy (unified-checkpoint-cut-policy captured))
             (set! r.ckpt-step r.decode-step)
             (set! r.ckpt-pos pos)
@@ -398,7 +398,7 @@
              (resumed
               (with-certified-effects
                 ((serve-rollback (ckpt k)
-                   ;; RT-42a/b: Strictly require a saved unified checkpoint verified
+                   ;; /b: Strictly require a saved unified checkpoint verified
                    ;; through `restore-unified-checkpoint!` with live `fact-store-epoch`;
                    ;; NEVER fall back to unverified `replay-checkpoint-prefix!` when `ckpt` is `#f`.
                    (if (and r.ckpt-saved? ckpt)
@@ -418,7 +418,7 @@
                          (let ((rseq (checkpoint-restore-view-seq rv)))
                            (if rseq
                              (k rseq)
-                             ;; RT-174: Fail-closed before GPU replay when residency breaker is OPEN.
+                             ;; Fail-closed before GPU replay when residency breaker is OPEN.
                              (if (not (fabric-residency-live-gpu-dispatch-admissible?))
                                (begin
                                  (atomic-fxbox-fetch-add! *rb-replay-pressure-denials* 1 (memory-order relaxed))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 17: Gerbil Actor-Fanout Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
+;;; Gerbil Actor-Fanout Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
 ;;; Continuations, `fast-rpc` `OP_IDWR_DECIDE` Wire Codec Bridge & Cross-Session
 ;;; Persistent `EMMU-MemTree` Journal (`runtime/residency/features/idwr-mesh/actor-amb.ss`, `REQ-IDWR-14`):
 ;;;
@@ -23,6 +23,7 @@
 (import (only-in :clan/poo/object .o .@ .call .has?)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-decode
@@ -50,7 +51,7 @@
                            child-emmu-slot:     (cslot : :fixnum := 1)
                            max-ssm-slots:       (mssm : :fixnum := 2)
                            max-backtracks:      (mbt : :fixnum := 3)
-                           park-cartridge-path: (cpath : :string := "/tmp/kont_fanout_mesh_parent.emmu"))
+                           park-cartridge-path: (cpath : :string := (runtime-scratch-path "kont_fanout_mesh_parent.emmu")))
   (let ((n-w (max 1 (length engs))))
     (unless (idwr-fanout-amb-admitted? n-w 1 1 mssm mssm 1)
       (error "REQ-IDWR-14 violated in make-fanout-engine-mesh" n-w mssm))
@@ -148,7 +149,7 @@
                         commit-scope?:  (commit? : :boolean := #t)
                         use-gpu-rank?:  (gpu-rank? : :boolean := #t)
                         pruner:         (pruner #f)
-                        cart-path:      (cpath : :string := "/tmp/kont_p17_amb_parent.emmu"))
+                        cart-path:      (cpath : :string := (runtime-scratch-path "kont_amb_parent.emmu")))
   (let* ((dom      (vector-ref ctx 2))
          (max-ssm  (vector-ref ctx 3))
          (cur-dep  (fx+ (vector-ref ctx 4) 1))

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
-;;; Feature:   FabricResidencyGovernor (`REQ-DELC-55`, `RT-174..RT-180`)
+;;; Feature: FabricResidencyGovernor (`REQ-DELC-55`)
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor
 ;;; unifying six serving fabric planes under a C4-linearized 5-mode hierarchy:
@@ -12,25 +12,25 @@
 ;;;    adaptive-full-fabric`
 ;;;
 ;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
-;;;   - RT-174: Rollback engine pressure-blind radix-TTL HBM session/spine pins,
+;;;   - Rollback engine pressure-blind radix-TTL HBM session/spine pins,
 ;;;             stale `r.ckpt-cut-policy` recording after `'keep -> 'replay`
 ;;;             demotion, and unguarded rollback prefix replay under breaker OPEN.
-;;;   - RT-175: Subblock prompt prefix cache static `120000 ms` TTL, unguarded
+;;;   - Subblock prompt prefix cache static `120000 ms` TTL, unguarded
 ;;;             `emmu-seq-fork` pinning under breaker OPEN / high pressure, and
 ;;;             bare mutable `%sb-saved-sink` data race.
-;;;   - RT-176: MoE strata cache hardcoded decode `pressure = 0` masking live
+;;;   - MoE strata cache hardcoded decode `pressure = 0` masking live
 ;;;             breaker state + blind speculative/async lookahead prefetch under
 ;;;             high pressure / breaker OPEN while keeping shed/evict open.
-;;;   - RT-177: Compute-plane `worker-executor.ss` & `batch-prep.ss` pressure-blind
+;;;   - Compute-plane `worker-executor.ss` & `batch-prep.ss` pressure-blind
 ;;;             8x fan-out fanout storms, unguarded IO prefetch submissions, and
 ;;;             non-unwind-safe off-heap C `emmu-bitset-create` allocation leaks.
-;;;   - RT-178: Structural cone oracle static `cap = 64` bank growth and
+;;;   - Structural cone oracle static `cap = 64` bank growth and
 ;;;             pressure-blind tokenization under breaker OPEN while keeping
 ;;;             zero-GPU cached cone hits 100% breaker-immune.
-;;;   - RT-179: Engine actor unbounded `actor-fanout-branches!` nursery storms
+;;;   - Engine actor unbounded `actor-fanout-branches!` nursery storms
 ;;;             and unguarded `live-generate` / `portable-checkpoint` GPU dispatch
 ;;;             under breaker OPEN while keeping `'descriptor-hash` breaker-immune.
-;;;   - RT-180: Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
+;;;   - Single-authority `:clan/poo` + tracked CLOS-MOP + SRFI-230
 ;;;             FabricResidencyGovernor (`RAW_MUTEX_RESIDENCY=0`,
 ;;;             `RUNTIME_IMPORTS_SERVER=0`, ZERO new C/FFI).
 
@@ -137,7 +137,7 @@
     ((eq? mode 'adaptive-full-fabric)      1)
     (else 0)))
 
-;; Fail-closed GPU/allocation dispatch gate (`RT-174`, `RT-179`).
+;; Fail-closed GPU/allocation dispatch gate.
 (def (fabric-residency-gpu-dispatch-admissible? (admit-gpu? : :boolean)
                                                 (mem-admit? : :boolean)
                                                 (lvl : :fixnum)) => :boolean
@@ -147,7 +147,7 @@
   (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
     (fabric-residency-gpu-dispatch-admissible? adm? madm? plvl)))
 
-;; RT-174: Antitone radix/session TTL contraction (`ttl -> ttl/3 -> 0` on `lvl >= 2` or OPEN).
+;; Antitone radix/session TTL contraction (`ttl -> ttl/3 -> 0` on `lvl >= 2` or OPEN).
 (def (fabric-residency-effective-ttl-ms (req-ttl-ms : :fixnum)
                                         (admit-gpu? : :boolean)
                                         (mem-admit? : :boolean)
@@ -158,13 +158,13 @@
       ((fx= cl 1) (fxmax 1000 (fxquotient req-ttl-ms 3)))
       (else req-ttl-ms))))
 
-;; RT-174: HBM pin admission (radix session fork + global spine pin).
+;; HBM pin admission (radix session fork + global spine pin).
 (def (fabric-residency-pin-admissible? (admit-gpu? : :boolean)
                                        (mem-admit? : :boolean)
                                        (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx<= (%clamp-lvl lvl) 1)))
 
-;; RT-175: Antitone subblock prompt-prefix cache capacity & TTL.
+;; Antitone subblock prompt-prefix cache capacity & TTL.
 (def (fabric-residency-subblock-cap (base-cap : :fixnum)
                                     (admit-gpu? : :boolean)
                                     (mem-admit? : :boolean)
@@ -190,7 +190,7 @@
                                                   (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx<= (%clamp-lvl lvl) 1)))
 
-;; RT-176: Live MoE effective pressure (never masks breaker OPEN behind decode=0!)
+;; Live MoE effective pressure (never masks breaker OPEN behind decode=0!)
 ;; + antitone lookahead width + prefetch suppression while reclaim/shed stays open.
 (def (fabric-residency-moe-effective-pressure (phase : :symbol)
                                               (admit-gpu? : :boolean)
@@ -215,7 +215,7 @@
                                                 (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx<= (%clamp-lvl lvl) 1)))
 
-;; RT-177: Compute-plane antitone fan-out worker fanout (`req -> req/2 -> 1` inline serial
+;; Compute-plane antitone fan-out worker fanout (`req -> req/2 -> 1` inline serial
 ;; on `lvl >= 2` or breaker OPEN — eliminates 8x concurrent scratch allocation bursts)
 ;; + IO prefetch tag suppression (while keeping reclaim/evict/offload tags ALWAYS open!).
 (def (fabric-residency-effective-workers (req-w : :fixnum)
@@ -241,7 +241,7 @@
     ;; Non-prefetch tags (offload, evict, shed, persist, cleanup) stay ALWAYS open!
     #t))
 
-;; RT-178: Structural cone bank antitone capacity (`cap -> cap/2 -> cap/4 -> min-cap`)
+;; Structural cone bank antitone capacity (`cap -> cap/2 -> cap/4 -> min-cap`)
 ;; & miss-insert gate (read-only cached hits stay 100% breaker-immune!).
 (def (fabric-residency-effective-cone-cap (base-cap : :fixnum)
                                           (admit-gpu? : :boolean)
@@ -261,7 +261,7 @@
                                                (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx<= (%clamp-lvl lvl) 2)))
 
-;; RT-179: Engine-actor antitone nursery branch fanout (`<= 16 -> <= 4 -> 1` serial
+;; Engine-actor antitone nursery branch fanout (`<= 16 -> <= 4 -> 1` serial
 ;; on `lvl >= 2` or breaker OPEN) + P/D descriptor dispatch gate keeping
 ;; `'descriptor-hash` 100% breaker-immune!
 (def (fabric-residency-effective-actor-fanout (n-items : :fixnum)
@@ -285,7 +285,7 @@
     (fabric-residency-gpu-dispatch-admissible? admit-gpu? mem-admit? lvl)))
 
 ;;; ============================================================================
-;;; Tracked CLOS-MOP & `:clan/poo` C4-Linearized Policy Hierarchy (`RT-180`)
+;;; Tracked CLOS-MOP & `:clan/poo` C4-Linearized Policy Hierarchy
 ;;; ============================================================================
 
 (.def (FabricResidencyBase. self [])

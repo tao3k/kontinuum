@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 34: Delimited-Continuation Amplification — Live SIGKILL Worker Crash
+;;; Delimited-Continuation Amplification — Live SIGKILL Worker Crash
 ;;; Self-Healing & Entropy-Gated Epistemic Tree Pruning (`REQ-IDWR-31`).
 ;;;   First explicit feature module under `Server.delimited-control` (`init.ss`):
 ;;;     1. `with-resilient-continuation-supervisor` / `idwr-eff-resilient-decode!`:

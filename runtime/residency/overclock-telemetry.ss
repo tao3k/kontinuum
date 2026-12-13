@@ -4,7 +4,7 @@
 ;;;
 ;;; Standalone Residency Domain Module: ADR-0074 Overclock & Self-Evolution
 ;;; Observability Telemetry + Adaptive 3-Tier Transport Selector
-;;; (`runtime/residency/overclock-telemetry.ss`, Phase 24).
+;;; (`runtime/residency/overclock-telemetry.ss`, ).
 ;;;
 ;;; Pure domain module (ZERO `server/` imports):
 ;;;   - Exposes CBMC-verified 3-tier federated expert transport selection

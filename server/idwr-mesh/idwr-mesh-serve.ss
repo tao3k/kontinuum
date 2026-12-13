@@ -20,6 +20,7 @@
         main)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
@@ -36,10 +37,10 @@
 
 (def DEFAULT-PORT 19480)
 (def DEFAULT-QWEN-GGUF  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
-(def DEFAULT-QWEN-KIDX  "/tmp/idwr_p24_qwen35b_s1.kidx")
+(def DEFAULT-QWEN-KIDX  (runtime-scratch-path "idwr_qwen_mesh.kidx"))
 (def DEFAULT-GEMMA-GGUF ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf")
-(def DEFAULT-GEMMA-KIDX "/tmp/idwr_p24_gemma26b.kidx")
-(def DEFAULT-PACK-PATH  "/tmp/idwr_mesh_serve_emmu.kpack")
+(def DEFAULT-GEMMA-KIDX (runtime-scratch-path "idwr_gemma_mesh.kidx"))
+(def DEFAULT-PACK-PATH  (runtime-scratch-path "idwr_mesh_serve_emmu.kpack"))
 
 (.def (IdwrMeshServer. self)
   engine-id:    'idwr-mesh-serve

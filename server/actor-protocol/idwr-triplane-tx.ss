@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 20: Tri-Plane Transactional Epistemic Synthesis
+;;; Tri-Plane Transactional Epistemic Synthesis
 ;;; (`server/actor-protocol/idwr-triplane-tx.ss`, `REQ-IDWR-17`, ADR-0081):
 ;;;
 ;;;   1. Multi-File Atomic Workspace Transaction (`make-tx-workspace`, `tx-workspace-write!`,
@@ -89,7 +89,7 @@
 
 ;; Fail-closed relative path predicate (`ADR-0173`, `REQ-JPROTO-84`):
 ;; rejects non-strings, empty paths, leading `/`, NUL bytes, backslashes, `:`
-;; drive prefixes, empty segments (`//`), `.` and `..` traversal segments.
+;; drive prefixes, empty segments (`//`), `.` and ` traversal segments.
 (def (tx-workspace-safe-rel-path? rel) => :boolean
   (if (and (string? rel)
            (let ((n (string-length rel)))

@@ -339,7 +339,7 @@
                      (verdict (gdm-validate-staged gdm k cur-ep)))
                 (if (not (eq? verdict #t))
                   (gdm-record-reject! gdm verdict)
-                  ;; Phase 2: All `k` ops admissible -> snapshot undo, seqlock odd,
+                  ;; Stage 2: All `k` ops admissible -> snapshot undo, seqlock odd,
                   ;; mutate all `k` nodes, advance epoch +1, seqlock even.
                   (let* ((nvals   (graph-diff-morphism-node-vals gdm))
                          (nmeta   (graph-diff-morphism-node-meta gdm))

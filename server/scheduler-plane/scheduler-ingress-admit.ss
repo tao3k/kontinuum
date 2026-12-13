@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/scheduler-ingress-admit
-;;; Feature:   Native `:std/sync/mutex-guard` queue ingress, unwind-safe idle
+;;; Feature: Native `:std/sync/mutex-guard` queue ingress, unwind-safe idle
 ;;;            and micro-coalescing wait, unwind-guaranteed `:std/sync/completion`
 ;;;            release-waiter posting, outside-lock exclusive and Continuation-VM
 ;;;            quantum draining, O(N) credit-conserved pending admission with
@@ -132,7 +132,7 @@
           (qlp (fx+ qi 1))))))
   (void))
 
-;; O(N) admission pass over `s.pending-reqs` executed inside `with-owned-mutex-wait`.
+;; O(N) admission pass over `s.pending-reqs` executed inside `with-completion-fifo-gate`.
 (def (%admit-pending-batch-locked! (s : server-state)
                                    (active : :list)
                                    (ssm-decoupled? : :boolean))
@@ -254,7 +254,7 @@
               (cur-active active)
               (need-outside-drain? #f))
           (scheduler-fastpath-record-mutex! #f)
-          ;; Phase 1: Drain ingress and check whether idle sleep is needed (outside `s.q-mutex`!).
+          ;; Stage 1: Drain ingress and check whether idle sleep is needed (outside `s.q-mutex`!).
           (let ((need-idle-wait? #f))
             (with-completion-fifo-gate s.q-mutex
               (drain-server-ingress! s)
@@ -277,7 +277,7 @@
                 (lambda () (%ingress-idle-ready? s)))
               (set! cur-t0 (now-s))
               (set! cur-ms (inexact->exact (floor (* cur-t0 1000.0))))))
-          ;; Phase 2: Bounded outside-lock micro-coalescing (<= 8 ms, zero condvar, zero thread-sleep!)
+          ;; Stage 2: Bounded outside-lock micro-coalescing (<= 8 ms, zero condvar, zero thread-sleep!)
           (let ((do-coalesce? #f))
             (with-completion-fifo-gate s.q-mutex
               (drain-server-ingress! s)
@@ -310,7 +310,7 @@
                                  (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
                         (server-ingress-wait! s rem (lambda () (%ingress-coalesce-ready? s)))
                         (clp))))))))
-          ;; Phase 3: Queue critical section: unwind-safe waiter sweep & O(N) pending admission.
+          ;; Stage 3: Queue critical section: unwind-safe waiter sweep & O(N) pending admission.
           (with-completion-fifo-gate s.q-mutex
             (drain-server-ingress! s)
             (let* ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))

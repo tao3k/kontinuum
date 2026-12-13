@@ -517,7 +517,7 @@
                                                                 acc)))))))))))))))))))))))))))))))
 
 ;; All-or-nothing transactional hot-load of a whole multi-layer PEFT package into `reg`
-;; via single-lock `.hot-load-batch!` (`RT-79`): ZERO partial leak on any rejection.
+;; via single-lock `.hot-load-batch!`: ZERO partial leak on any rejection.
 (def (hot-load-peft-adapter-package! reg (dir : :string) (bid : :symbol) (domain-tag : :integer)
                                      role-default: (role-def 'task-skill)
                                      per-layer-norm-cap-bps: (layer-cap #f)

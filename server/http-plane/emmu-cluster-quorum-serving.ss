@@ -314,7 +314,7 @@
           (let-values (((acok? accode acj)
                         (%peer-http-post dst-host dst-port "/v1/protocols/handoff/accept" accept-body)))
             (if (not (and acok? (= accode 200)))
-              ;; RT-41a: Compensating 2PC abort on target & coordinator when
+              ;; Compensating 2PC abort on target & coordinator when
               ;; target-accept fails after tx-prepare (zero orphan prepared tx!).
               (let-values (((abok? abcode _abj)
                             (%peer-http-post dst-host dst-port "/v1/protocols/quorum/tx/step" abort-payload)))

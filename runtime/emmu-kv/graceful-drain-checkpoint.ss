@@ -123,7 +123,7 @@
 (def (graceful-drain-seal-ticket (t : GracefulHandoffTicket))
   (hex-encode (%gdc-ticket-hash-u8 t)))
 
-;; Pure pre-lock structural + cryptographic SHA-256 seal verification (RT-40a):
+;; Pure pre-lock structural + cryptographic SHA-256 seal verification:
 ;; Must pass BEFORE standby takeover touches live serving state or OS flock.
 (def (graceful-drain-verify-ticket-seal-pure (t : GracefulHandoffTicket))
   (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
@@ -693,7 +693,7 @@
 ;; Standby Daemon Handoff Acceptance:
 ;;   Requires target-coord holds the OS flock with target_fence_epoch > ticket.source_fence_epoch.
 ;;   Rehydrates Dual-Slot A/B directory across all tenants and verifies the signed ticket,
-;;   recomputed sessions Merkle root, and quarantine count via Plane-1 FIPS 180-4 SHA-256 (RT-40b).
+;;   recomputed sessions Merkle root, and quarantine count via Plane-1 FIPS 180-4 SHA-256.
 (def (accept-graceful-handoff!
        (target-coord : GracefulDrainCoordinator)
        (target-store : DurableCheckpointStore)

@@ -346,7 +346,7 @@
             (if (fx>= ssm-sb 1048576)
               (fxmin raw-cap (active-ssm-ring-max-rows ssm-sb))
               raw-cap))
-           ;; RT-168: Live residency sub-wave firewall & antitone batch contraction.
+           ;; Live residency sub-wave firewall & antitone batch contraction.
            (batch-cap
             (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
                   (vm-residency-spec-subwave-cap base-cap ag? ma? lvl))
@@ -450,7 +450,7 @@
                                 (tids : :s32vector) (tlps : :f64vector) (tcnt : :fixnum)
                                 (base-off : :fixnum := 0))
   => :list
-  ;; RT-168: Clamp counterfactual top-K fork width under live residency pressure.
+  ;; Clamp counterfactual top-K fork width under live residency pressure.
   (let ((eff-k (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
                      (vm-residency-counterfactual-fork-cap target-k ag? ma? lvl))
                    :fixnum)))
@@ -490,7 +490,7 @@
   (using (sp spec :- program-spec)
     (let* ((rlen (vector-length rows-vec))
            (max-toks (program-budget-max-tokens sp.budget))
-           ;; RT-168: Contract speculative width under pressure; fail closed on OPEN before alloc.
+           ;; Contract speculative width under pressure; fail closed on OPEN before alloc.
            (live-ok? (vm-residency-live-gpu-wave-admissible?))
            (gov-w (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
                         (vm-residency-spec-draft-width sp.speculative-w ag? ma? lvl))

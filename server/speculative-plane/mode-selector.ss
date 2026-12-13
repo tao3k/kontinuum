@@ -243,7 +243,7 @@
       (let* ((t0 (now-s))
              (r-cnt (length ready-reqs))
              (eff-max-w (dispatch-residency-adaptive-spec-cap pol.max-w rwg-admitted? rwg-plvl)))
-        ;; RT-155: Under breaker OPEN or pressure >= 2, collapse immediately to zero-spec
+        ;; Under breaker OPEN or pressure >= 2, collapse immediately to zero-spec
         ;; ('m0/'m1, w_r = 0, pre-staged? = #f) without burning CPU on speculative draft staging!
         (if (fx<= eff-max-w 0)
           (let* ((w-vec (make-vector r-cnt 0))

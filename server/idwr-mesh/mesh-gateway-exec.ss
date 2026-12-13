@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.IdwrMesh
-;;; Feature:   MeshGatewayExec
+;;; Feature: MeshGatewayExec
 ;;;
 ;;; Profile-driven multi-model serving gateway lifecycle (`open-mesh-gateway-from-profiles!`,
 ;;; backwards-compatible `open-mesh-gateway!`, `close-mesh-gateway!`,
@@ -21,6 +21,7 @@
         mesh-gateway-execute-inference!)
 
 (import (only-in :clan/poo/object .o .@ .has?)
+        (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
@@ -81,7 +82,7 @@
 (def (open-mesh-gateway-from-profiles!
        model-specs
        port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
-       pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
+       pack-path: (p-pack (runtime-scratch-path "idwr_emmu_cache.kpack"))
        fresh-pack?: (p-fresh-pack? #t)
        lock-pack?: (p-lock-pack? #t)
        max-active-conns: (p-max-conns +mesh-gateway-default-max-conns+))
@@ -209,7 +210,7 @@
        rt
        path-bindings: (path-bindings '())
        port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
-       pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
+       pack-path: (p-pack (runtime-scratch-path "idwr_emmu_cache.kpack"))
        fresh-pack?: (p-fresh-pack? #t)
        lock-pack?: (p-lock-pack? #t)
        max-active-conns: (p-max-conns +mesh-gateway-default-max-conns+))
@@ -229,7 +230,7 @@
 ;; Backwards-compatible dual-model convenience wrapper delegating to `open-mesh-gateway-from-profiles!`.
 (def (open-mesh-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx
                          port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
-                         pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
+                         pack-path: (p-pack (runtime-scratch-path "idwr_emmu_cache.kpack"))
                          fresh-pack?: (p-fresh-pack? #t)
                          lock-pack?: (p-lock-pack? #t)
                          max-active-conns: (p-max-conns +mesh-gateway-default-max-conns+))

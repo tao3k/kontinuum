@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 24: Gerbil-POO Semantic-Trajectory Markov Expert Prefetcher &
+;;; Gerbil-POO Semantic-Trajectory Markov Expert Prefetcher &
 ;;; Zero-Copy Metal 3 AMX Sparse MoE Actuator Mesh (`REQ-IDWR-21`, `< 240L`).
 ;;;   - Open-world `:clan/poo/object` prototypes (`MarkovExpertTrajectoryPredictor.`,
 ;;;     `ZeroCopyMetalMoeActuator.` inheriting `EpistemicEngine.`) — ZERO hardcoded

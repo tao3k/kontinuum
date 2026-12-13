@@ -318,7 +318,7 @@
               (residency-wave-guard-compute-budget comb-p lav os-rsv eff-ts bh bg bv)))))
     (%rwg-intersect-with-breaker raw-b cb bh-arg bg-arg bv-arg)))
 
-;; Pure read-only single-authority horizon snapshot (`REQ-DELC-49`, `RT-146..RT-152`):
+;; Pure read-only single-authority horizon snapshot (`REQ-DELC-49`):
 ;; returns `(values admitted? pressure-level vsync-cap-us)` with ZERO state mutation.
 ;; `pressure-level`: 0 = nominal, 1 = warn/degraded, 3 = critical/breaker-OPEN/hibernated.
 (def (residency-wave-guard-live-horizon-state)
@@ -421,7 +421,7 @@
               (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid))
             (if (not still-act?)
               (begin
-                ;; RT-119: Never credit a hibernated/unexecuted wave as a clean GPU probe!
+                ;; Never credit a hibernated/unexecuted wave as a clean GPU probe!
                 (when (and is-probe? (residency-circuit-breaker? cb))
                   (circuit-breaker-abort-probe! (:- cb residency-breaker) cb-ep))
                 (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 3 1)
@@ -650,7 +650,7 @@
           ("breaker_open_denials"        (cdr (assq 'breaker-open-denials m)))
           ("breaker_half_open_probes"    (cdr (assq 'breaker-half-open-probes m))))))
 
-;; RT-166: Publish live single-authority horizon state into `SliceResidencyGovernor`
+;; Publish live single-authority horizon state into `SliceResidencyGovernor`
 ;; at module init so lower-layer planes (`kv-slice-worker`, `spec-verify`, `pareto-kdt`,
 ;; `scheduler-credit`, `layer-slice-continuation`) react to live breaker trips with zero cycles.
 (slice-residency-register-horizon-probe!

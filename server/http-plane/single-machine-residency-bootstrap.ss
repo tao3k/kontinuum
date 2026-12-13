@@ -4,7 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
 ;;; Feature:   Single-Machine Low-Memory Floor & Dual-Track Co-Residency Bootstrap
-;;;            (`REQ-DELC-26`, `RT-64`, `RT-69`):
+;;;            (`REQ-DELC-26`):
 ;;;   - Probes real host physical RAM & available headroom via `host-os-probe`.
 ;;;   - Creates the single-authority `MemoryFloorGovernor`, admits the primary
 ;;;     generative track (`'primary-gen`), binds `memory-governor`, `delc-session`,
@@ -92,7 +92,7 @@
              (verdict  (floor-governor-admit-model! fg pri-spec))
              (ok?      (floor-admission-verdict-admitted? verdict))
              (sw       (make-single-active-track-switcher fg))
-             ;; RT-97 / RT-102: Bootstrap floor-conserved `CrossPlaneMemoryArbitrator` +
+             ;; Bootstrap floor-conserved `CrossPlaneMemoryArbitrator` +
              ;; `ColdKvSubbitCompactor` for BOTH dense AND MoE models immediately!
              (usable-b (* (max 64 eff-fl) 1048576))
              (base-b   (quotient usable-b 3))
@@ -152,7 +152,7 @@
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
 ;; the unified low-memory killer stack (`MixedPrecisionExpertPool`,
 ;; `CrossPlaneMemoryArbitrator`, `HybridComputeOffloadRouter`) to a live MoE model
-;; backed by multi-shard GGUF extents and bounded strictly by `MemoryFloorGovernor`'s floor (`RT-71`, `RT-96`).
+;; backed by multi-shard GGUF extents and bounded strictly by `MemoryFloorGovernor`'s floor.
 (def (attach-primary-moe-lazy-residency! (binding : single-machine-residency-binding)
                                          model
                                          (rolling-window-layers : :fixnum := 0))
@@ -170,14 +170,14 @@
                  (lh      (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))
             (when (c4-lazy-handle? lh)
               (c4-lazy-handle-bootstrap-floor! lh)
-              ;; RT-130: Destroy any prior lazy-handle cleanly before installing replacement!
+              ;; Destroy any prior lazy-handle cleanly before installing replacement!
               (let ((old-lh (single-machine-residency-binding-lazy-handle binding)))
                 (when (and (c4-lazy-handle? old-lh) (not (eq? old-lh lh)))
                   (with-catch void (lambda () (c4-lazy-handle-destroy! old-lh)))))
               (set! (single-machine-residency-binding-lazy-handle binding) lh)
               ;; Wire floor-conserved MixedPrecisionExpertPool + CrossPlaneMemoryArbitrator +
               ;; HybridComputeOffloadRouter AND atomically rebind ALL 5 dependent DRAM/KV/Shadow
-              ;; fabrics onto the SAME live `arb` BEFORE closing `old-arb` (`RT-130`)!
+              ;; fabrics onto the SAME live `arb` BEFORE closing `old-arb`!
               (let* ((rep   (with-catch (lambda (_e) #f)
                               (lambda () (c4-model-physical-floor-report model 0 1))))
                      (q4b   (max 65536 (if (and (hash-table? rep) (> (or (hash-get rep "per_expert_bytes") 0) 0))
@@ -210,7 +210,7 @@
                      (old-cmp (single-machine-residency-binding-kv-compactor binding))
                      (old-arb (single-machine-residency-binding-arbitrator binding))
                      (old-mp  (single-machine-residency-binding-mp-pool binding)))
-                ;; Phase 1: Atomically publish ALL 6 live objects + advance `arb-gen` BEFORE closing old!
+                ;; Stage 1: Atomically publish ALL 6 live objects + advance `arb-gen` BEFORE closing old!
                 (set! (single-machine-residency-binding-mp-pool binding) mp)
                 (set! (single-machine-residency-binding-arbitrator binding) arb)
                 (set! (single-machine-residency-binding-kv-compactor binding) cmp1)
@@ -229,7 +229,7 @@
                 (let ((dto (memory-governor-dual-track-orchestrator)))
                   (when (dual-track-headroom-orchestrator? dto)
                     (.call dto .record-atomic-arbitrator-rebind! (fx+ (.call dto .arb-gen) 1))))
-                ;; Phase 2: Close superseded handles cleanly AFTER rebind is globally visible!
+                ;; Stage 2: Close superseded handles cleanly AFTER rebind is globally visible!
                 (when old-sc  (with-catch void (lambda () (.call old-sc .close!))))
                 (when old-tc  (with-catch void (lambda () (.call old-tc .close!))))
                 (when old-cf  (with-catch void (lambda () (.call old-cf .close!))))
@@ -270,7 +270,7 @@
                             floor-gov: fg model-spec: aspec)))
              (if (live-decision-head-runtime? rt)
                (begin
-                 ;; RT-130: Register admitted aux track into `track-switcher` so single-active
+                 ;; Register admitted aux track into `track-switcher` so single-active
                  ;; hibernation & shadow-preserved track switching see the live aux track!
                  (let ((sw (single-machine-residency-binding-track-switcher binding)))
                    (when (track-switch-coordinator? sw)

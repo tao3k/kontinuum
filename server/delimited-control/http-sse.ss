@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 38-43: OpenAI-Compatible HTTP/1.1 + SSE & Delimited-Control Gateway
+;;; 43: OpenAI-Compatible HTTP/1.1 + SSE & Delimited-Control Gateway
 ;;; (`server/delimited-control/http-sse.ss`, `+http-sse`, `REQ-IDWR-35..40`).
 ;;;   Runs in the 0-MB-GPU Coordinator OS process with concurrent TCP accept,
 ;;;   mutex-serialized single-active-big-MoE admission (`max_in_flight_big == 1`),

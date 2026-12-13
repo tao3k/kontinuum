@@ -177,7 +177,7 @@
          '()))))
 
 ;; Build a complete `LayerSliceExtentTable.` from a single- or multi-shard GGUF
-;; path/dir and `n-layers` (`RT-70`: sums distinct cold-tail pages across ALL shards).
+;; path/dir and `n-layers` (sums distinct cold-tail pages across ALL shards).
 (def (build-layer-slice-extents fpath (nl : :fixnum) (page-size +default-page-size+))
   (let ((idx (gguf-index-model-extents fpath)))
     (if (or (not idx) (fx<= nl 0))

@@ -117,7 +117,7 @@
                         (let ((t (json-get cart-obj "ttl_ms")))
                           (and (integer? t) (exact? t) (> t 0) t))))
          (scope-key (kv-scope-composite-scope-key scope)))
-    ;; RT-157: Pressure-adaptive bounded shield TTL & automatic cartridge-pin demotion!
+    ;; Pressure-adaptive bounded shield TTL & automatic cartridge-pin demotion!
     (let-values (((rwg-adm? rwg-plvl _rwg-vs) (residency-wave-guard-live-horizon-state)))
       (let* ((eff-pin? (and cart-pin?
                             (dispatch-residency-cartridge-pin-admissible? rwg-adm? rwg-plvl)))

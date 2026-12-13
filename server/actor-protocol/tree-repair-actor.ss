@@ -276,7 +276,7 @@
            (branches '()))
       (unwind-protect
         (begin
-          ;; Phase 1: Single shared-prefix prefill (`prompt-prefills = 1`, `reprefilled = 0`).
+          ;; Stage 1: Single shared-prefix prefill (`prompt-prefills = 1`, `reprefilled = 0`).
           (set! work-seq (emmu-seq-create s.arena max-blocks))
           (unless (and work-seq (fx> plen 0) (tree-prefill-once! s work-seq pvec plen))
             (error "Batched tree SRFI-226 prefill failed" req-id plen))
@@ -376,7 +376,7 @@
                                       (checkpoint-restore-view-dfa-state rv) 0 -1 '() ""
                                       0 0 '() '() 0.0)
                                     acc))))))
-              ;; Phase 3: Batched GPU Wave Loop with per-branch isolated SRFI-226 prompts
+              ;; Stage 3: Batched GPU Wave Loop with per-branch isolated SRFI-226 prompts
               ;; and SRFI-230 atomic CAS winner-take-all pruning.
               (let ((winner-box (make-atomic-fxbox -1))
                     (losers-pruned 0)
@@ -485,7 +485,7 @@
                                   (eval-lp (cdr bs) (fx+ slot 1)))))))
                       (wave-lp (fx+ iter 1)))))))
 
-                ;; Phase 4: Collect summaries, release root checkpoint, verify 0 leaked COW slabs.
+                ;; Stage 4: Collect summaries, release root checkpoint, verify 0 leaked COW slabs.
                 (let* ((br-summaries
                         (map (lambda ((b :- tree-branch))
                                (let* ((ftxt (string-append prefix-txt b.suf-txt))

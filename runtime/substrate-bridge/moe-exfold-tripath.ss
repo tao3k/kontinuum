@@ -61,7 +61,7 @@
 ;; maps `(layer . src-expert)` -> list of candidate `(target-expert scale-bps loss-bps)`
 ;; sorted by ascending `loss-bps` so lowest-loss hot resident target is chosen first.
 ;; Hot-path `.lookup-candidates` performs ZERO mutex locks via atomic acquire snapshot.
-;; RT-83: rejects negative loss/layer/expert, non-positive scale, and self-fold (`src == dst`)
+;; rejects negative loss/layer/expert, non-positive scale, and self-fold (`src == dst`)
 ;; fail-closed instead of silently clamping negative corrupt loss to 0!
 (def ExFoldTableProto.
   (.o (:: @ [])
@@ -158,7 +158,7 @@
 
 ;; Route a full batch of MoE prefill assignments into 3 strictly disjoint paths.
 ;; Each route entry is `(list layer tok-idx src-exp weight-bps)`.
-;; RT-83: `hot-expert-ids` accepts `(layer . eid)` pairs for multi-layer batches OR
+;; `hot-expert-ids` accepts `(layer . eid)` pairs for multi-layer batches OR
 ;; plain fixnums `eid` scoped strictly to the first route's layer (zero cross-layer
 ;; aliasing!); `fanin-ht` is ALWAYS keyed per `(layer . dst)`.
 ;; Splits Path 3 (`cold-offload`) by cold-expert multiplicity:

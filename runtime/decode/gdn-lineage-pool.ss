@@ -100,7 +100,7 @@
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
 ;; 16-slot hardware ticket ring (`KONT_DEV_MAX_TICKETS`) never overflows.
-;; RT-134: Detaches `pool[6]` BEFORE waiting so an exception on ticket `k` never
+;; Detaches `pool[6]` BEFORE waiting so an exception on ticket `k` never
 ;; leaves already-waited tickets stranded for duplicate waits.
 (def (%gdn-drain-tickets-locked! pool)
   (let ((prog (vector-ref pool 0))
@@ -207,7 +207,7 @@
   (%with-pool-lock (vector-ref pool 4)
     (lambda () (%gdn-draining-pinned-locked pool))))
 
-;; RT-134: Snapshot slot metadata under `mu` for tear-free Actor-Fanout inspection.
+;; Snapshot slot metadata under `mu` for tear-free Actor-Fanout inspection.
 (def (gdn-pool-slot-info pool slot-id)
   (let ((cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))
@@ -227,7 +227,7 @@
                   (cons 'layer-bufs (length (vector-ref sl 6))))))))))
 
 ;; Caller holds `mu`. Performs sync or async snapshot into `slot-id`.
-;; RT-134: Enforces `slot-id < soft-slot-limit` so explicit snapshots can never
+;; Enforces `slot-id < soft-slot-limit` so explicit snapshots can never
 ;; re-allocate a slot inside the shrinking draining zone `[soft-limit, cap)`.
 (def (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok async?)
   (let* ((prog (vector-ref pool 0))
@@ -275,7 +275,7 @@
         (lambda () (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok #f))))))
 
 ;; Atomically find a free slot (`refcount == 0`) strictly within `[0, soft-slot-limit)`
-;; UNDER `mu` (RT-3 TOCTOU hardening!), snapshot into it, and return `slot-id` (or `-1`).
+;; UNDER `mu` (TOCTOU hardening!), snapshot into it, and return `slot-id` (or `-1`).
 (def (gdn-pool-alloc-and-snapshot! pool parent-id epoch next-in-tok)
   (let ((svec (vector-ref pool 2))
         (mu   (vector-ref pool 4)))
@@ -322,7 +322,7 @@
               (let ((nr (- rc 1)))
                 (vector-set! sl 1 nr)
                 (when (<= nr 0)
-                  ;; RT-3 & RT-134 hardening: unwind-safe ticket drain + guaranteed
+                  ;; & hardening: unwind-safe ticket drain + guaranteed
                   ;; slot deallocation so a failed blit wait never leaves a zombie slot.
                   (unwind-protect
                     (when (pair? (vector-ref pool 6))
@@ -335,7 +335,7 @@
 ;; Restore Metal GDN recurrent buffers + GQA attention position from `slot-id`.
 ;; M15 Fail-Closed: refuses if `!allocated || refcount <= 0` (`-2`), if
 ;; `slot.pos < unified-floor` (`-3`), OR if `expected-epoch` is provided and
-;; mismatches `slot.epoch` (`-4`, RT-3 ABA guard!).
+;; mismatches `slot.epoch` (`-4` ABA guard!).
 ;; Returns `(values rc restored-pos restored-epoch restored-next-in-tok)`.
 (def (gdn-pool-restore-slot! pool slot-id (unified-floor 0) (expected-epoch #f))
   (let ((prog (vector-ref pool 0))
@@ -430,7 +430,7 @@
                   (s64vector-set! ctrs 9 (+ (s64vector-ref ctrs 9) 1)))
                 (values brc rpos rep rtok))))))))))
 
-;; RT-134: Tear-free locked snapshot of pool telemetry counters & draining count.
+;; Tear-free locked snapshot of pool telemetry counters & draining count.
 (def (gdn-pool-stats pool)
   (%with-pool-lock (vector-ref pool 4)
     (lambda ()

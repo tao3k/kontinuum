@@ -204,7 +204,7 @@
                         ok?)))
                 (if (not vs-admitted?)
                   (begin
-                    ;; RT-140: Honor 120Hz VSync frame quantum exhaustion cleanly
+                    ;; Honor 120Hz VSync frame quantum exhaustion cleanly
                     ;; outside any lock instead of overrunning the frame budget.
                     (.call (default-wave-residency-arbiter) record-vsync-deferral!)
                     (thread-yield!)

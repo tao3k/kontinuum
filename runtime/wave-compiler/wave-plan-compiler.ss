@@ -336,7 +336,7 @@
         (when (fx< pos total)
           (s32vector-set! slot->pos (s32vector-ref sidx pos) pos)
           (lp (fx+ pos 1))))
-      ;; Phase 1: Parallel Chase-Lev LPT bucket execution across stateless C microkernel
+      ;; Stage 1: Parallel Chase-Lev LPT bucket execution across stateless C microkernel
       (dynamic-wave-execute-fanout!
         n-act slab-pool
         (lambda (_wid _slab bi)
@@ -351,7 +351,7 @@
               (error "execute-moe-wave-plan-fanout!: C MoE bucket microkernel failed"
                      eid tlo thi mode))))
         workers 1)
-      ;; Phase 2: Canonical per-token reduction in deterministic slot order 0 .. topK-1
+      ;; Stage 2: Canonical per-token reduction in deterministic slot order 0 .. topK-1
       (let lp-b ((b 0 :- :fixnum))
         (when (fx< b B)
           (let ((y-base (fx* b M)))

@@ -93,8 +93,8 @@
 (defstruct %server-credit-state
   ((ledger           : credit-ledger)
    (frame-bank       : frame-quantum-bank)
-   (admit-mu         : AtomicBox) ;; RT-37a: serializes deduplicated lease table insert/delete
-   (vsync-mu         : AtomicBox) ;; RT-37b: serializes frame-quantum-bank mutations & reads
+   (admit-mu         : AtomicBox) ;; serializes deduplicated lease table insert/delete
+   (vsync-mu         : AtomicBox) ;; serializes frame-quantum-bank mutations & reads
    (req-leases-ct    : :object)   ;; ConcurrentTable[req-id -> credit-lease]
    (parked-leases-ct : :object)   ;; ConcurrentTable[cont-id -> credit-lease]
    (stat-slab        : :object))  ;; Compiled 128B `still` `lease-stat-slot` (`Std.Lease`)
@@ -154,7 +154,7 @@
            (dev-mb (fxmax 1 (inexact->exact (quotient (+ (* pages bpb) 1048575) 1048576)))))
       (make-stock-4d 1 dev-mb 1 pages))))
 
-;; Atomically debit 4D `Stock` for `req` (strictly idempotent under Actor contention: RT-37a).
+;; Atomically debit 4D `Stock` for `req` (strictly idempotent under Actor contention: ).
 ;; Under overload, offloads minimal lower-priority `WARM-PINNED` parked continuations
 ;; to `COLD-HIBERNATED` (detaching QSBR epoch pins outside `sl.mu`, keeping watches live).
 ;; Returns `(values admitted? hibernated-ticket-ids)`.
@@ -211,7 +211,7 @@
 
 ;; Bind a parked `WARM-PINNED` continuation (in `continuation-registry`) to a hibernatable
 ;; 4D `Stock` lease so scheduler admission can offload it to `COLD-HIBERNATED` under pressure.
-;; RT-37a: Deduplicated under `c.admit-mu` so concurrent registration for the same `cont-id`
+;; Deduplicated under `c.admit-mu` so concurrent registration for the same `cont-id`
 ;; never overwrites and leaks an active 4D `credit-lease`.
 (def (server-credit-register-parked! (st : server-state) (req-id : :string) need
                                      priority: (priority : :fixnum := 1)
@@ -460,7 +460,7 @@
 ;; ============================================================================
 ;; next-generation 120Hz Global FrameQuantumBank (`+epistemic-governor`)
 ;; Attached to `%server-credit-state` sidecar (preserves `make-server-state` ABI).
-;; RT-37b: Serialized under `c.vsync-mu` (`with-owned-mutex-wait`).
+;; Serialized under `c.vsync-mu` (`with-completion-fifo-gate`).
 ;; ============================================================================
 
 (def (server-vsync-frame-bank (st : server-state)) => frame-quantum-bank

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/delimited-control/session-timeline-persistence
-;;; Feature:   Wait-free `:std/sync/atomic` temp-file nonce sequencing, atomic
+;;; Feature: Wait-free `:std/sync/atomic` temp-file nonce sequencing, atomic
 ;;;            `.tmp -> rename-file` record persistence with fail-safe cleanup,
 ;;;            whole-DAG FNV-1a envelope sealing, and fail-closed v1/v2 disk
 ;;;            save/load on lock-free `ConcurrentTable` and exact-once
@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/delimited-control/session-timeline-dag)
 
 (export
@@ -33,21 +33,20 @@
   (atomic-fxbox-ref %timeline-tmp-nonce-box 'acquire))
 
 (def (%store-closed? store)
-  (let ((cb (with-catch (lambda (_e) #f) (lambda () (.@ store closed-box)))))
+  (let ((cb (and (object? store) (.has? store closed-box) (.@ store closed-box))))
     (and cb (fx= (atomic-fxbox-ref cb 'acquire) 1))))
 
 (def (%store-bump-atomic! store slot-name)
-  (let ((b (with-catch (lambda (_e) #f)
-             (lambda ()
-               (case slot-name
-                 ((commits)      (.@ store commits-box))
-                 ((head-rev)     (.@ store head-rev-box))
-                 ((seal-rejects) (.@ store seal-rejects-box))
-                 ((disk-saves)   (.@ store disk-saves-box))
-                 ((disk-loads)   (.@ store disk-loads-box))
-                 (else #f))))))
-    (when b
-      (atomic-fxbox-fetch-add! b 1 'relaxed))))
+  (when (object? store)
+    (let ((b (case slot-name
+               ((commits)      (and (.has? store commits-box)      (.@ store commits-box)))
+               ((head-rev)     (and (.has? store head-rev-box)     (.@ store head-rev-box)))
+               ((seal-rejects) (and (.has? store seal-rejects-box) (.@ store seal-rejects-box)))
+               ((disk-saves)   (and (.has? store disk-saves-box)   (.@ store disk-saves-box)))
+               ((disk-loads)   (and (.has? store disk-loads-box)   (.@ store disk-loads-box)))
+               (else #f))))
+      (when b
+        (atomic-fxbox-fetch-add! b 1 'relaxed)))))
 
 (def (timeline-write-atomic-record! path rec)
   (let* ((seq (timeline-next-atomic-tmp-nonce!))
@@ -66,7 +65,7 @@
             (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
 (def (%store-record-key! store sid)
-  (let ((kb (with-catch (lambda (_e) #f) (lambda () (.@ store keys-box)))))
+  (let ((kb (and (object? store) (.has? store keys-box) (.@ store keys-box))))
     (when kb
       (let cas ()
         (let ((cur (:- (atomic-box-ref kb (memory-order acquire)) :list)))

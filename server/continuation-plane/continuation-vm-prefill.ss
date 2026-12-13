@@ -75,7 +75,7 @@
      ((fx>= pos end-pos) #t)
      ((and (not direct?) (server-shutting-down?)) #f)
      (else
-      ;; RT-167: Per-chunk live residency firewall & antitone chunk contraction.
+      ;; Per-chunk live residency firewall & antitone chunk contraction.
       (let ((chunk
              (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
                    (vm-residency-prefill-chunk-cap

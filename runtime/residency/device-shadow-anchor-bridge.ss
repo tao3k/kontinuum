@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Metal Shadow-DRAM Anchor & Compositional Multi-Turn Resume Bridge
-;;; (`runtime/residency/device-shadow-anchor-bridge.ss`, `REQ-DELC-43`, `RT-122..RT-124`).
+;;; (`runtime/residency/device-shadow-anchor-bridge.ss`, `REQ-DELC-43`).
 ;;;
 ;;; Bridges `DramCompositionalFrameFabric` (Pre-RoPE Split-Merkle `H_spine` +
 ;;; sealed GDN Left-Affine `(A_D, B_D)` cartridges) and `DramTierCascadeCoordinator`
@@ -11,18 +11,18 @@
 ;;; directly into the live Apple Silicon Metal multi-turn serving & Concave
 ;;; Residency Circuit Breaker plane:
 ;;;
-;;;   1. Zero-Copy Shadow-DRAM Handoff on Concave Breaker Trip / Hibernation (`RT-122`):
+;;;   1. Zero-Copy Shadow-DRAM Handoff on Concave Breaker Trip / Hibernation:
 ;;;      Instead of destructively losing the GPU KV+GDN prefix anchor on `OPEN`,
 ;;;      demotes `'dual-shadow -> 'dram-only` (`0` bytes copied!) so post-recovery
 ;;;      turns resume warm from DRAM without cold full re-prefill.
-;;;   2. C4-Linearized 4-Tier Compositional Turn Resume (`RT-123`):
+;;;   2. C4-Linearized 4-Tier Compositional Turn Resume:
 ;;;        Tier 1: `'gpu-exact-prefix` (GPU slot live + exact prefix extension)
 ;;;        Tier 2: `'dram-shadow-exact` (GPU evicted, DRAM shadow exact prefix match)
 ;;;        Tier 3: `'dram-compositional-prerope-gdn` (reordered `PAR` sibling blocks
 ;;;                or edited leaves with intact `H_spine`, `< 800 bps` seam gate)
 ;;;        Tier 4: `'cold-full-prefill` (fail-closed on seam >= 800 bps / seal miss)
 ;;;      Plus monotonic multi-turn anchor advance when `saved > 0` extends the prefix.
-;;;   3. Strict Cryptographic Tenant Isolation (`RT-124`):
+;;;   3. Strict Cryptographic Tenant Isolation:
 ;;;      Every anchor is sealed by `(tenant-id, domain-tag, policy-seal)`. Any
 ;;;      mismatch fails closed (`'tenant-isolation-denied`, `0` cross-tenant reuse).
 ;;;
@@ -31,7 +31,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
@@ -266,7 +266,7 @@
                    (atomic-fxbox-fetch-add! (.@ self anchor-advances-b) 1 (memory-order relaxed)))
                  tier))))))))
 
-  ;; RT-122: Called on Concave Circuit Breaker `OPEN` trip or track hibernation.
+  ;; Called on Concave Circuit Breaker `OPEN` trip or track hibernation.
   ;; Drops GPU HBM ownership cleanly (`gpu-slot-id := -1`) while preserving the
   ;; Shadow-DRAM anchor (`'dual-shadow -> 'dram-only`, `0` bytes copied!).
   .demote-on-breaker-trip!:
@@ -299,7 +299,7 @@
               (atomic-fxbox-fetch-add! (.@ self shadow-zero-copy-demotions-b) 1 (memory-order relaxed)))
             (values st copied))))))
 
-  ;; RT-122 / RT-123 / RT-124: Compute C4-linearized 4-tier turn resume plan.
+  ;; Compute C4-linearized 4-tier turn resume plan.
   ;; Strictly verifies `(tenant-id, domain-tag, policy-seal)` before ANY reuse!
   .plan-turn-resume:
   (lambda (session-id tenant-id domain-tag policy-seal next-tokens
@@ -312,7 +312,7 @@
           ((not (metal-shadow-anchor-entry? ent))
            (atomic-fxbox-fetch-add! (.@ self cold-fallbacks-b) 1 (memory-order relaxed))
            (make-metal-turn-resume-plan 'cold-full-prefill 'no-anchor 0 -1 0 0 '() '() #f '()))
-          ;; RT-124: Cryptographic & tenant isolation gate — fail closed on ANY mismatch!
+          ;; Cryptographic & tenant isolation gate — fail closed on ANY mismatch!
           ((or (not (string? tenant-id))
                (not (string=? tenant-id (metal-shadow-anchor-entry-tenant-id ent)))
                (not (string? domain-tag))
@@ -338,12 +338,12 @@
                 (atomic-fxbox-fetch-add! (.@ self gpu-exact-hits-b) 1 (memory-order relaxed))
                 (make-metal-turn-resume-plan
                   'gpu-exact-prefix 'ok plen gpu-id gpu-ep 0 '() '() #f pref))
-               ;; Tier 2: Shadow-DRAM warm exact prefix resume after breaker trip/eviction (`RT-122`)
+               ;; Tier 2: Shadow-DRAM warm exact prefix resume after breaker trip/eviction
                ((and sh-ok? exact?)
                 (atomic-fxbox-fetch-add! (.@ self shadow-exact-hits-b) 1 (memory-order relaxed))
                 (make-metal-turn-resume-plan
                   'dram-shadow-exact 'ok plen -1 gpu-ep 0 '() '() #f pref))
-               ;; Tier 3: Position-independent Pre-RoPE + GDN compositional reuse (`RT-123`)
+               ;; Tier 3: Position-independent Pre-RoPE + GDN compositional reuse
                ((and (list? next-block-specs) (pair? next-block-specs))
                 (let* ((descs (map (lambda (bs)
                                      (let ((b (:- bs metal-anchor-block-spec)))
@@ -500,8 +500,8 @@
       anchor-advances-b: (make-atomic-fxbox 0))))
 
 (def (metal-shadow-anchor-coordinator? x) => :boolean
-  (if (with-catch (lambda (_e) #f)
-        (lambda ()
-          (and (.@ x comp-fabric) (.@ x tier-cascade) (.@ x entries) #t)))
+  (if (and (object? x)
+           (.has? x comp-fabric) (.has? x tier-cascade) (.has? x entries)
+           (.@ x comp-fabric) (.@ x tier-cascade) (.@ x entries))
     #t
     #f))

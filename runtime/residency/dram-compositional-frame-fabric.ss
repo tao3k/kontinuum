@@ -7,27 +7,27 @@
 ;;;   Sealed Gated DeltaNet Left-Affine `(A_D, B_D)` DRAM Cartridges, and
 ;;;   Speculative Draft<->Target Zero-Copy Epoch-Pinned DRAM Sharing with
 ;;;   Copy-on-Divergence Private Tails
-;;; (`runtime/residency/dram-compositional-frame-fabric.ss`, `REQ-DELC-40`, `RT-113..RT-115`).
+;;; (`runtime/residency/dram-compositional-frame-fabric.ss`, `REQ-DELC-40`).
 ;;;
 ;;; Design laws:
 ;;;   - Pure Gerbil Scheme (`:clan/poo` + CLOS-MOP + `:std/sync/mutex-guard` + SRFI-230).
 ;;;   - ZERO new C/FFI, ZERO raw `mutex-lock!`/`mutex-unlock!` (`RAW_MUTEX_RESIDENCY=0`),
 ;;;     ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
-;;;   - RT-113: Split-Merkle `H_spine`-keyed Pre-RoPE KV frames verified by FNV-64
+;;;   - Split-Merkle `H_spine`-keyed Pre-RoPE KV frames verified by FNV-64
 ;;;     `(domain-tag, policy-seal, content-seal)`, composed with exact relative
 ;;;     RoPE rotation `R(virtual-start)` over segmented equidistant `PAR` sibling
 ;;;     layouts and strict `< 800 bps` (`< 8%`) AST Def-Use seam-repair gate.
-;;;   - RT-114: Ordered non-commutative associative GDN `(A_D, B_D)` monoid
+;;;   - Ordered non-commutative associative GDN `(A_D, B_D)` monoid
 ;;;     composition in DRAM with integrity seal & spectral stability (`rho <= 1.0`)
 ;;;     verification and optional Q8 (`4x`) DRAM compression.
-;;;   - RT-115: Speculative Draft<->Target zero-copy epoch-pinned share leases
+;;;   - Speculative Draft<->Target zero-copy epoch-pinned share leases
 ;;;     (`verify-readers > 0` blocks reclamation; Copy-on-Divergence private tails
 ;;;     never mutate shared base frames; `.reject-spec-branch!` reclaims 100% of
 ;;;     private tail bytes with `0` leak).
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .o .@ .call)
+        (only-in :clan/poo/object .def .o .@ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
@@ -47,7 +47,7 @@
         make-dram-compositional-frame-fabric
         dram-compositional-fabric?)
 
-(def +dram-compositional-max-seam-bps+ 800) ;; strictly < 8.00% (`REQ-DELC-2`, `RT-113`)
+(def +dram-compositional-max-seam-bps+ 800) ;; strictly < 8.00% (`REQ-DELC-2`)
 
 (def (%finite-fl? (x : :flonum)) => :boolean
   (and (not (flnan? x)) (not (flinfinite? x))))
@@ -106,7 +106,7 @@
       (f64vector-set! out (fx- d 1) (f64vector-ref k-pre (fx- d 1))))
     out))
 
-;; Pure integer AST Def-Use seam-repair gate (`RT-113`):
+;; Pure integer AST Def-Use seam-repair gate:
 ;; admissible iff `total > 0`, `0 <= seam <= total`, and `10000 * seam < max-seam-bps * total`.
 (def (compositional-seam-admissible? (seam-tokens : :fixnum)
                                      (total-tokens : :fixnum)
@@ -188,7 +188,7 @@
          (nh (gdn-cartridge-n-heads c))
          (dk (gdn-cartridge-dk c))
          (mat-sz (fx* dk dk)))
-    ;; Frobenius/row-1-norm conservative bound check + finiteness (`RT-114`):
+    ;; Frobenius/row-1-norm conservative bound check + finiteness:
     ;; verify every entry is finite and every row l2 norm <= 1.0 + 1e-4 (contraction).
     (let hlp ((h 0))
       (if (fx>= h nh)
@@ -300,7 +300,7 @@
                               (+ (- (unbox (.@ self prerope-bytes-box)) old-b) byte-size))
                     (values 'ok gen)))))))))))
 
-  ;; RT-113: Position-independent Pre-RoPE frame composition with segmented equidistant
+  ;; Position-independent Pre-RoPE frame composition with segmented equidistant
   ;; virtual RoPE for `PAR` siblings + strict `< 800 bps` AST Def-Use seam-repair gate!
   .compose-prerope-sequence:
   (lambda (descriptors query-domain-tag query-policy-seal seam-defuse-tokens)
@@ -421,7 +421,7 @@
                       (cons fr frames)
                       (fx+ tot-toks (dram-prerope-frame-token-len fr))))))))))))
 
-  ;; RT-114: Admit sealed GDN left-affine transition operator `(A_D, B_D)` in DRAM
+  ;; Admit sealed GDN left-affine transition operator `(A_D, B_D)` in DRAM
   ;; (optional Q8 compression for ~4x DRAM footprint reduction).
   .register-gdn-cartridge!:
   (lambda (cartridge (compress-q8? #t))
@@ -472,7 +472,7 @@
                                (+ (- (unbox (.@ self gdn-bytes-box)) old-b) bs))
                      (values 'ok gen)))))))))))
 
-  ;; RT-114: Ordered associative composition of DRAM-resident GDN cartridges `(M_1 |> M_2 |> ... |> M_k)`.
+  ;; Ordered associative composition of DRAM-resident GDN cartridges `(M_1 |> M_2 |> ... |> M_k)`.
   ;; Strictly preserves non-commutative document order and verifies domain/policy/content seals!
   .compose-gdn-chain:
   (lambda (cartridge-ids query-domain-tag query-policy-seal)
@@ -531,7 +531,7 @@
                  (values 'ok res))
                (values 'compose-failed #f))))))))
 
-  ;; RT-115: Acquire zero-copy epoch-pinned read lease for Draft or Target verifier.
+  ;; Acquire zero-copy epoch-pinned read lease for Draft or Target verifier.
   .acquire-spec-share-lease!:
   (lambda (frame-id (role 'target))
     (cond
@@ -560,7 +560,7 @@
       (with-completion-fifo-gate (.@ self mu)
         (%fab-release-lease-locked! self lease))))
 
-  ;; RT-115: Fork a zero-copy speculative branch pinned to an immutable shared DRAM frame.
+  ;; Fork a zero-copy speculative branch pinned to an immutable shared DRAM frame.
   .fork-spec-branch!:
   (lambda (branch-id base-frame-id (initial-tail-bytes 0))
     (cond
@@ -595,7 +595,7 @@
                 (hash-put! (.@ self spec-branch-tbl) branch-id br)
                 (values 'ok br)))))))))
 
-  ;; RT-115: Append Copy-on-Divergence private tail bytes strictly without mutating base frame.
+  ;; Append Copy-on-Divergence private tail bytes strictly without mutating base frame.
   .append-spec-tail!:
   (lambda (branch-id delta-bytes delta-tokens)
     (cond
@@ -623,7 +623,7 @@
                         (+ (unbox (.@ self spec-tail-bytes-box)) delta-bytes))
               'ok)))))))
 
-  ;; RT-115: Reject speculative branch — reclaims 100% of private tail bytes (`0` leak!)
+  ;; Reject speculative branch — reclaims 100% of private tail bytes (`0` leak!)
   ;; and releases its base-frame read lease leaving the shared DRAM base frame untouched!
   .reject-spec-branch!:
   (lambda (branch-id)
@@ -645,7 +645,7 @@
                           (fx+ (unbox (.@ self spec-rejects-box)) 1))
                 (values 'rejected (+ tb base-freed)))))))))
 
-  ;; RT-115: Accept speculative branch after target verification; verifies base epoch gen.
+  ;; Accept speculative branch after target verification; verifies base epoch gen.
   .accept-spec-branch!:
   (lambda (branch-id)
     (if (not (string? branch-id))
@@ -674,7 +674,7 @@
                   (values 'accepted toks))
                 (values 'stale-epoch 0))))))))
 
-  ;; RT-115: Reader-safe frame retirement — defers physical DRAM reclaim while `verify-readers > 0`.
+  ;; Reader-safe frame retirement — defers physical DRAM reclaim while `verify-readers > 0`.
   .retire-prerope-frame!:
   (lambda (frame-id)
     (if (not (string? frame-id))
@@ -731,7 +731,7 @@
                            (%fab-free-frame-locked! self fr))))
                      drop-pr))
                  acc))))
-        ;; Flat depth-1 off-lock arbitrator notification (`RT-110` / `RT-117`).
+        ;; Flat depth-1 off-lock arbitrator notification.
         (let ((arb (.@ self arbitrator)))
           (when (and arb (> freed 0))
             (with-catch void (lambda () (.call arb .arbitrage-kv-to-experts! freed)))))
@@ -777,8 +777,8 @@
       deferred-reclaims-box: (box 0) arbitrator: arb))
 
 (def (dram-compositional-fabric? x) => :boolean
-  (if (and x
-           (with-catch (lambda (_e) #f)
-             (lambda () (and (hash-table? (.@ x prerope-tbl))
-                             (hash-table? (.@ x gdn-tbl))))))
+  (if (and (object? x)
+           (.has? x prerope-tbl) (.has? x gdn-tbl)
+           (hash-table? (.@ x prerope-tbl))
+           (hash-table? (.@ x gdn-tbl)))
     #t #f))

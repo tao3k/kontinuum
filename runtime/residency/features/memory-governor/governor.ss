@@ -86,7 +86,7 @@
         MemoryGovernorTelemetryCollector.
         MemoryGovernorEngine.)
 
-;; RT-18 & RT-97: Lock-free atomic slots binding serving-plane governor to
+;; Lock-free atomic slots binding serving-plane governor to
 ;; `MemoryFloorGovernor`, `CrossPlaneMemoryArbitrator`, and `ColdKvSubbitCompactor`.
 (def %gov-floor-gov    (make-atomic-box #f))
 (def %gov-arbitrator   (make-atomic-box #f))
@@ -146,7 +146,7 @@
 (def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum)) => :void
   (gov-policy-record-reclaimable-cold-bytes! bytes))
 
-;; RT-18: Single-authority serving-plane bridge to `MemoryFloorGovernor`.
+;; Single-authority serving-plane bridge to `MemoryFloorGovernor`.
 (def (memory-governor-attach-floor-governor! fg) => :boolean
   (cond
     ((not fg)
@@ -157,9 +157,9 @@
      #t)
     ((memory-floor-governor? fg)
      (atomic-box-set! %gov-floor-gov fg (memory-order release))
-     ;; RT-117: Gate Tier-3 NVMe->HBM async prefetch on live governor pressure!
+     ;; Gate Tier-3 NVMe->HBM async prefetch on live governor pressure!
      (kv-disk-set-floor-pressure-fn! memory-governor-pressure-code)
-     ;; RT-105: Bound `kv-tiering-dram-cap` immediately to 1/3 of effective single-machine floor.
+     ;; Bound `kv-tiering-dram-cap` immediately to 1/3 of effective single-machine floor.
      (let ((cap-b (max (* 16 1048576)
                        (quotient (* (max 64 (memory-floor-gov-effective-floor-mib fg)) 1048576) 3))))
        (kv-offload-set-dram-floor-cap-bytes! cap-b))
@@ -169,7 +169,7 @@
 (def (memory-governor-floor-governor)
   (atomic-box-ref %gov-floor-gov (memory-order acquire)))
 
-;; RT-97 / RT-100 / RT-102 / RT-105: Single-authority live bindings for `CrossPlaneMemoryArbitrator`,
+;; Single-authority live bindings for `CrossPlaneMemoryArbitrator`,
 ;; `ColdKvSubbitCompactor`, and `ActiveDramFabric` (active for BOTH dense and MoE models!).
 (def (memory-governor-attach-arbitrator! arb) => :boolean
   (atomic-box-set! %gov-arbitrator arb (memory-order release))
@@ -236,14 +236,14 @@
 (def (memory-governor-shadow-anchor-coord)
   (atomic-box-ref %gov-shadow-anchor (memory-order acquire)))
 
-;; RT-131: Single-authority `DualTrackHeadroomOrchestrator` attachment.
+;; Single-authority `DualTrackHeadroomOrchestrator` attachment.
 (def (memory-governor-attach-dual-track-orchestrator! orch) => :boolean
   (atomic-box-set! %gov-dual-track-orch (and orch orch) (memory-order release)) #t)
 
 (def (memory-governor-dual-track-orchestrator)
   (atomic-box-ref %gov-dual-track-orch (memory-order acquire)))
 
-;; Live cold-KV sub-bit compaction (`RT-97`, `RT-100`): enforces attention-sink
+;; Live cold-KV sub-bit compaction: enforces attention-sink
 ;; protection (`token-pos < sink-count`) and selects 3.0-bit TurboQuant QJL (soft)
 ;; or 1.58-bit Hadamard ternary (hard/critical), never compressing sinks.
 (def (memory-governor-compact-cold-kv! slab-id (vec-f32 : :f32vector)
@@ -266,7 +266,7 @@
               (memory-governor-record-reclaimable-cold-bytes! freed))))
         res))))
 
-;; Fail-closed verified rehydration (`RT-100`): rejects epoch/seed/header mismatch.
+;; Fail-closed verified rehydration: rejects epoch/seed/header mismatch.
 (def (memory-governor-rehydrate-cold-kv slab-id (q-f32 : :f32vector)
                                         (expected-epoch : :integer)
                                         (expected-seed : :fixnum))
@@ -275,7 +275,7 @@
       #f
       (.call cmp .rehydrate-inner-product slab-id q-f32 expected-epoch expected-seed))))
 
-;; Live pressure-triggered cross-plane arbitrage (`RT-101`, `RT-102`): executes
+;; Live pressure-triggered cross-plane arbitrage: executes
 ;; two-phase KV -> Expert arbitrage via `CrossPlaneMemoryArbitrator` strictly
 ;; outside any governor lock (zero transient floor overshoot).
 (def (memory-governor-run-low-memory-arbitrage! (req-bytes : :integer)
@@ -577,7 +577,7 @@
               (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine #f hard-only?)))
                 (let ((lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))
                       (fg  (atomic-box-ref %gov-floor-gov (memory-order acquire))))
-                  ;; RT-18 & RT-66a: Combine REAL host OS available RAM (including all other
+                  ;; Combine REAL host OS available RAM (including all other
                   ;; single-machine apps) with process unified footprint so desktop apps are
                   ;; NEVER blind-sided by `total_ram - this_process_mb` hallucination.
                   (when (and fg (memory-floor-governor? fg))

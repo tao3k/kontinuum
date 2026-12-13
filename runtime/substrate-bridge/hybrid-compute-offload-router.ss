@@ -4,7 +4,7 @@
 ;;;
 ;;; Heterogeneous CPU-NEON/AMX Compute-in-RAM vs. GPU Page-In Arbitrator
 ;;; & Progressive `.kbp` Bit-Plane Plane-0 -> Plane-1 Budget Ledger
-;;; (`runtime/residency/hybrid-compute-offload-router.ss`, `REQ-DELC-34`, `RT-93`, `RT-95`).
+;;; (`runtime/residency/hybrid-compute-offload-router.ss`, `REQ-DELC-34`).
 ;;;
 ;;; Frontier Paradigm (KTransformers x HybriMoE x PowerInfer-2 x 5D `.kbp` Bit-Planes):
 ;;;   1. Breaks the "every cold expert must copy to GPU & evict a warm expert" shackle:
@@ -13,12 +13,12 @@
 ;;;      whenever `cpu_compute_us <= amortized_pagein_us + gpu_compute_us` (or host
 ;;;      pressure / pinned saturation prevents hot-pool eviction), strictly guarded by
 ;;;      a bounded CPU compute lane cap (`0 <= cpu_inflight <= cpu_lane_cap`) so large
-;;;      prefill batches NEVER starve on CPU and host schedulers NEVER oversubscribe (`RT-93`).
+;;;      prefill batches NEVER starve on CPU and host schedulers NEVER oversubscribe.
 ;;;   2. Bridges progressive 5D `.kbp` Bit-Planes (`Plane-0` 10B/32 -> incremental
 ;;;      `+Plane-1` 8B/32, zero Plane-0 recompute!) directly into the memory floor ledger:
 ;;;      strictly charges `+p1_bytes` against `floor_budget` BEFORE admitting Plane-1,
 ;;;      blocks upgrades on cold/unloaded Plane-0 slots, and makes repeated Plane-1
-;;;      upgrades 100% idempotent (`0` double-charge, `0` double-residual corruption) (`RT-95`).
+;;;      upgrades 100% idempotent (`0` double-charge, `0` double-residual corruption).
 ;;;
 ;;; Pure Gerbil Scheme on `:clan/poo`, `:std/sync/mutex-guard`, SRFI-230 atomic;
 ;;; ZERO raw mutexes, ZERO new C/FFI, `RUNTIME_IMPORTS_SERVER=0`.
@@ -212,7 +212,7 @@
   (and (fx>= layer 0) (fx< layer (.@ router n-layers))
        (fx>= eid 0)   (fx< eid (.@ router n-experts))))
 
-;;; ── Bounded CPU-NEON/AMX Compute Lane Acquisition (`RT-93`) ─────────────
+;;; ── Bounded CPU-NEON/AMX Compute Lane Acquisition ─────────────
 
 (def (hybrid-router-acquire-cpu-lane! router)
   (with-completion-fifo-gate (.@ router mu)
@@ -235,7 +235,7 @@
       (atomic-fxbox-set! bx nxt (memory-order release))
       nxt)))
 
-;;; ── Progressive `.kbp` Bit-Plane Budget Ledger (`RT-95`) ────────────────
+;;; ── Progressive `.kbp` Bit-Plane Budget Ledger ────────────────
 
 (def (hybrid-router-bitplane-state router (layer : :fixnum) (eid : :fixnum))
   (if (not (%valid-slot? router layer eid))
@@ -320,7 +320,7 @@
             p1b)
           0)))))
 
-;; Stage-A2 live pressure shedding (`RT-99`, `RT-102`): demotes `plane0+1` slots
+;; Stage-A2 live pressure shedding: demotes `plane0+1` slots
 ;; in-place back to `plane0` (`10B/32`, keeping Plane-0 resident!) until at least
 ;; `target-bytes` are reclaimed. Strictly conserves `resident_bytes <= floor_budget`.
 (def (hybrid-router-shed-plane1-bytes! router (target-bytes : :integer))
@@ -368,7 +368,7 @@
            p0b)
           (else 0))))))
 
-;;; ── Unified Heterogeneous Cold-Expert Routing Decision (`RT-93`) ────────
+;;; ── Unified Heterogeneous Cold-Expert Routing Decision ────────
 
 ;; Decide execution route for expert `(layer, eid)` routed `n-tokens`:
 ;;   - `resident-tier`: `'q4-hot | 'q2-eora | 'q2-warm | 'plane0+1 | 'plane0 | 'cold-nvme`
@@ -428,7 +428,7 @@
                     (exfold?
                      (atomic-fxbox-fetch-add! (.@ router exfold-routed-box) 1 (memory-order relaxed))
                      (values 'exfold-zero #t 'exfold-donor-resident))
-                    ;; 4. Large prefill batch (`nt > max-cpu-batch`) -> NEVER starve on CPU (`RT-93`)!
+                    ;; 4. Large prefill batch (`nt > max-cpu-batch`) -> NEVER starve on CPU!
                     ((fx> nt mcb)
                      (atomic-fxbox-fetch-add! (.@ router prefill-gpu-guards-box) 1 (memory-order relaxed))
                      (atomic-fxbox-fetch-add! (.@ router gpu-promoted-box) 1 (memory-order relaxed))

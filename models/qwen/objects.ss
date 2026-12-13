@@ -10,7 +10,7 @@
         "../spec/types.ss"
         "../spec/objects.ss"
         "../hybrid-ssm/objects.ss"
-        "../profile/binding-core.ss"
+        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
         "../profile/objects.ss"
         "./module.ss")
 

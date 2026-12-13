@@ -182,7 +182,7 @@
                        (if (cdr (assoc 'err r2)) 1 0)
                        (if (cdr (assoc 'err r3)) 1 0)
                        (if (cdr (assoc 'err r4)) 1 0)))
-         ;; Phase 2: 3 Adversarial Cross-Tenant Hijack Probes (SSE chat, sync chat, PackStore recall)
+         ;; Stage 2: 3 Adversarial Cross-Tenant Hijack Probes (SSE chat, sync chat, PackStore recall)
          (p1-st (let-values (((st _r) (multitenant-http-post-json!
                                         port "/v1/chat/completions"
                                         (%chat-payload "gemma-4-26b-a4b" "mt-tenant-a-gemma" 2002 (car dom-a) #t 2))))

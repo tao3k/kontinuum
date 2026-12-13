@@ -381,7 +381,7 @@
           ClusterResidencyMeshBridgeProto.)))
 
 ;;; =========================================================================
-;;; Encrypted mTLS Federated Strategy Gossip Transport (ADR-0074 Phase 27)
+;;; Encrypted mTLS Federated Strategy Gossip Transport (ADR-0074 )
 ;;; =========================================================================
 
 (def %fed-json-read-opts
