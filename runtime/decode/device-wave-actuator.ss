@@ -360,9 +360,10 @@
         ;; (`Lean 4 PersistentMegakernelVmSafety.lean` + Quint `[NEG 23..26]`):
         ;; composes cleanly with Super32 annihilation and restores prior rewriter on disable.
         .enable-persistent-megakernel!:
-          (lambda ((k-res +persistent-vm-default-k-res+))
+          (lambda ((k-res +persistent-vm-default-k-res+) q4gpu-arena: (q4gpu-arena #f))
             (let ((b (or (unbox pvm-bank)
-                         (let ((nb (persistent-megakernel-bank-create! prog k-res: k-res)))
+                         (let ((nb (persistent-megakernel-bank-create!
+                                     prog k-res: k-res q4gpu-arena: q4gpu-arena)))
                            (set-box! pvm-bank nb)
                            nb))))
               (if (not (persistent-megakernel-bank? b))
@@ -407,9 +408,11 @@
                    probe-buf: (probe-buf -1) probe-len: (probe-len 0)
                    candidate-k-list: (candidate-k-list '(2 3 4))
                    budget-ms: (budget-ms +prewarm-autolock-default-budget-ms+)
-                   warmup: (warmup 1) iters: (iters 5))
+                   warmup: (warmup 1) iters: (iters 5)
+                   q4gpu-arena: (q4gpu-arena #f))
             (let ((b (or (unbox pvm-bank)
-                         (let ((nb (persistent-megakernel-bank-create! prog)))
+                         (let ((nb (persistent-megakernel-bank-create!
+                                     prog q4gpu-arena: q4gpu-arena)))
                            (set-box! pvm-bank nb)
                            nb))))
               (if (not (persistent-megakernel-bank? b))
@@ -417,27 +420,32 @@
                 (let* ((was-inst? (unbox pvm-inst?))
                        (prev-rw   (if was-inst?
                                     (unbox pvm-prev)
-                                    (graph-tape-encoder-op-rewriter tenc)))
-                       (res       (persistent-megakernel-live-autotune!
-                                    prog tenc (:- b persistent-megakernel-bank)
-                                    op-start: op-start op-end: op-end
-                                    probe-buf: probe-buf probe-len: probe-len
-                                    candidate-k-list: candidate-k-list
-                                    budget-ms: budget-ms warmup: warmup iters: iters
-                                    lock-winner?: #t)))
-                  (if (cdr (assq 'locked? res))
-                    (begin
-                      (unless was-inst?
-                        (set-box! pvm-prev prev-rw)
-                        (set-box! pvm-inst? #t))
-                      (set-box! pvm-on? #t))
-                    (begin
-                      (set-box! pvm-on? #f)
-                      (when was-inst?
-                        (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
-                        (set-box! pvm-prev #f)
-                        (set-box! pvm-inst? #f))))
-                  res))))
+                                    (graph-tape-encoder-op-rewriter tenc))))
+                  ;; Restore underlying baseline rewriter (e.g. `q4gpu-arena`) before probing
+                  ;; so repeated `.autotune-persistent-megakernel!` calls compare against the
+                  ;; true non-PVM baseline rather than stripping it.
+                  (when was-inst?
+                    (persistent-megakernel-bank-restore-rewriter! tenc prev-rw))
+                  (let ((res (persistent-megakernel-live-autotune!
+                               prog tenc (:- b persistent-megakernel-bank)
+                               op-start: op-start op-end: op-end
+                               probe-buf: probe-buf probe-len: probe-len
+                               candidate-k-list: candidate-k-list
+                               budget-ms: budget-ms warmup: warmup iters: iters
+                               lock-winner?: #t)))
+                    (if (cdr (assq 'locked? res))
+                      (begin
+                        (unless was-inst?
+                          (set-box! pvm-prev prev-rw)
+                          (set-box! pvm-inst? #t))
+                        (set-box! pvm-on? #t))
+                      (begin
+                        (set-box! pvm-on? #f)
+                        (when was-inst?
+                          (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
+                          (set-box! pvm-prev #f)
+                          (set-box! pvm-inst? #f))))
+                    res)))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)

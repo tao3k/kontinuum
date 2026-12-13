@@ -218,6 +218,18 @@
             (gpu-prog-release-tickets! prog)
             (lp (fx+ k 1) (cons dt samples))))))))
 
+(def (%dedup-effective-k-list (ks : :list) (tg-thr : :fixnum)) => :list
+  (let lp ((xs ks) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (let ((ek (persistent-megakernel-effective-k-res (:- (car xs) :fixnum) tg-thr)))
+        (if (memv ek acc)
+          (lp (cdr xs) acc)
+          (lp (cdr xs) (cons ek acc)))))))
+
+(def (%rewriter-is-pvm? rw) => :boolean
+  (and (pair? rw) (pair? (car rw)) (eq? (caar rw) 'persistent-megakernel-bank)))
+
 ;; Live-silicon prewarm E-Graph Top-3 PSO auto-tuner on real cold-resident weights.
 ;; Guarantees:
 ;;   - Zero weight reload/eviction.
@@ -241,8 +253,13 @@
   (let* ((t-start-us (flmax 0.0 (%now-us)))
          (nops       (gpu-prog-op-count prog))
          (eff-end    (if (fx< op-end 0) nops (fxmin op-end nops)))
+         (q4gpu?     (persistent-megakernel-bank-q4gpu-enabled? bank))
+         (tg-thr     (if q4gpu? 256 128))
+         (eff-k-in   (if q4gpu?
+                       (%dedup-effective-k-list candidate-k-list tg-thr)
+                       candidate-k-list))
          (eg-plan    (persistent-megakernel-egraph-plan
-                       candidate-k-list +prewarm-autolock-max-candidates+))
+                       eff-k-in +prewarm-autolock-max-candidates+))
          (cands      (cdr (assq 'candidate-k-list eg-plan)))
          (detected   (if (and (fx>= probe-buf 0) (fx> probe-len 0))
                        (cons probe-buf probe-len)
@@ -272,6 +289,7 @@
              (old-save  (gpu-program-wave-save-recur-in? prog))
              (old-ro    (gpu-program-wave-gdn-readonly? prog))
              (old-rw    (graph-tape-encoder-op-rewriter tenc))
+             (base-rw   (if (%rewriter-is-pvm? old-rw) #f old-rw))
              (old-k     (persistent-megakernel-bank-k-res bank))
              (winner-k  #f)
              (winner-us 1e18)
@@ -288,9 +306,8 @@
             (gpu-prog-set-pos! prog 0)
             (set! (gpu-program-wave-save-recur-in? prog) #f)
             (set! (gpu-program-wave-gdn-readonly? prog) 0)
-            ;; 1. Baseline `B = 1` execution (no Persistent Megakernel VM rewriter)
-            (graph-tape-clear-op-rewriter! tenc)
-            (graph-tape-invalidate-tapes! tenc)
+            ;; 1. Baseline `B = 1` execution (retaining any non-PVM baseline such as `q4gpu-arena`)
+            (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
             (let-values (((base-out b-us b-nd)
                           (%run-timed-range! prog tenc op-start eff-end
                                              pbuf probe-in plen warmup iters)))
@@ -302,6 +319,7 @@
                            (fx< tested +prewarm-autolock-max-candidates+)
                            (fl< (fl/ (fl- (%now-us) t-start-us) 1000.0) budget-ms))
                   (let ((k (:- (car ks) :fixnum)))
+                    (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
                     (persistent-megakernel-bank-set-k-res! bank k)
                     (persistent-megakernel-bank-reset-stats! bank)
                     (persistent-megakernel-bank-install-rewriter! tenc bank)
@@ -337,6 +355,7 @@
                (wall-ms (fl/ (flmax 1.0 (fl- (%now-us) t-start-us)) 1000.0))
                (sp-win  (if (and winner-k (fl> winner-us 0.0)) (fl/ base-us winner-us) 1.0)))
           (when locked?
+            (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
             (persistent-megakernel-bank-set-k-res! bank (:- winner-k :fixnum))
             (persistent-megakernel-bank-reset-stats! bank)
             (persistent-megakernel-bank-install-rewriter! tenc bank))

@@ -30,7 +30,9 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
+                 emit-persistent-megakernel-q4gpu-kernels))
 
 (export
   +persistent-vm-ctrl-slot-words+
@@ -552,4 +554,5 @@
     (emit-msl-sexpr
       (append '(msl-unit (include <metal_stdlib>) (using metal))
               (%emit-pvm-act-helpers)
-              (list k-ffn-block k-qkv-block k-ffn-chain2)))))
+              (list k-ffn-block k-qkv-block k-ffn-chain2)
+              (emit-persistent-megakernel-q4gpu-kernels L)))))
