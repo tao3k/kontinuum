@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme Certified Online CEGAR Early-Exit + Zero-Recompute (`0L`)
-;;; SRFI-226 Tail-Continuation & Cross-Model Draft Driver
+;;; SRFI-226 Tail-Continuation Driver
 ;;; (`runtime/decode/cegar-early-exit-driver.ss`, ADR-0166).
 ;;;
 ;;; Formal Grounding:
@@ -50,8 +50,7 @@
   cegar-canonical-flush-before-r1-or-wave!
   cegar-live-reset!
   cegar-live-exec-step!
-  cegar-live-stats
-  make-cross-model-draft-hooks)
+  cegar-live-stats)
 
 (defstruct cegar-wave-telemetry
   ((batch-size          : :fixnum)
@@ -205,84 +204,6 @@
                   (make-cegar-wave-telemetry
                     B target-layer total-layers dc cc 0 #f pref-ms tail-ms tot
                     (/ (* (exact->inexact B) 1000.0) tot) #t))))))))))
-
-;; Wrap ANY same-tokenizer small model `draft-actuator` (e.g., OpenJEV-4B Q4_0 drafting
-;; for Qwen4-35B-A3B!) as standard `(values draft-fn advance-fn reset-fn)` hooks for
-;; `make-actuator-decode-backend` -> 100% strict 0-ULP target verification!
-(def (make-cross-model-draft-hooks draft-actuator (eos-ids '()) (max-rollout 4))
-  (let* ((nops  (.call draft-actuator .op-count))
-         (mseq  (.call draft-actuator .max-seq))
-         (has-r (.call draft-actuator .has-recurrent?))
-         (tok1  (make-s32vector 1 0))
-         (out1  (make-s32vector 1 -1))
-         (meta4 (make-u32vector 4 0))
-         (base-pos-box (box 0))
-         (epoch-box    (box 1))
-         (step-one!
-           (lambda (tk)
-             (let* ((ep (unbox epoch-box))
-                    (p0 (.call draft-actuator .pos)))
-               (set-box! epoch-box (+ ep 1))
-               (s32vector-set! tok1 0 tk)
-               (let* ((r0 (.call draft-actuator .begin-wave! tok1 1 0 #f ep))
-                      (t  (if (= r0 0) (.call draft-actuator .submit-op-range! 0 nops 1 p0 1 0 ep) #f))
-                      (r1 (if t (.call draft-actuator .wait-ticket! t ep) -1))
-                      (r2 (if (= r1 0) (.call draft-actuator .end-wave! 1 1 1 out1 meta4) -1)))
-                 (if (and (= r2 0) (= (u32vector-ref meta4 0) 0))
-                   (s32vector-ref out1 0)
-                   -1))))))
-    (values
-      ;; 0. draft-fn: (cur-tok max-n) -> list of draft token IDs (snapshots/restores draft state!)
-      (lambda (cur-tok max-n)
-        (let* ((bp   (unbox base-pos-box))
-               (room (max 0 (- mseq bp 2)))
-               (cap  (min max-n (min (max 1 max-rollout) room))))
-          (if (<= cap 0)
-            '()
-            (begin
-              (.call draft-actuator .set-pos! bp)
-              (when has-r (.call draft-actuator .recur-snapshot!))
-              (let lp ((i 0) (tk cur-tok) (acc '()))
-                (if (>= i cap)
-                  (begin
-                    (.call draft-actuator .set-pos! bp)
-                    (when has-r (.call draft-actuator .recur-restore!))
-                    (reverse acc))
-                  (let ((nxt (step-one! tk)))
-                    (if (< nxt 0)
-                      (begin
-                        (.call draft-actuator .set-pos! bp)
-                        (when has-r (.call draft-actuator .recur-restore!))
-                        (reverse acc))
-                      (if (and (pair? eos-ids) (memv nxt eos-ids))
-                        (begin
-                          (.call draft-actuator .set-pos! bp)
-                          (when has-r (.call draft-actuator .recur-restore!))
-                          (reverse (cons nxt acc)))
-                        (lp (+ i 1) nxt (cons nxt acc)))))))))))
-      ;; 1. advance-fn: (n-acc _lslot [accepted-toks]) -> advance draft KV/GDN by accepted tokens!
-      (lambda (n-acc _lslot . rest)
-        (when (and (> n-acc 0) (pair? rest) (pair? (car rest)))
-          (let ((bp (unbox base-pos-box)))
-            (.call draft-actuator .set-pos! bp)
-            (let* ((acc-list (car rest))
-                   (k (length acc-list))
-                   (bv (make-s32vector k 0))
-                   (ov (make-s32vector k -1))
-                   (ep (unbox epoch-box)))
-              (set-box! epoch-box (+ ep 1))
-              (let fill ((xs acc-list) (i 0))
-                (when (pair? xs) (s32vector-set! bv i (car xs)) (fill (cdr xs) (+ i 1))))
-              (let* ((r0 (.call draft-actuator .begin-wave! bv k 0 #f ep))
-                     (t  (if (= r0 0) (.call draft-actuator .submit-op-range! 0 nops k bp 0 0 ep) #f))
-                     (r1 (if t (.call draft-actuator .wait-ticket! t ep) -1))
-                     (r2 (if (= r1 0) (.call draft-actuator .end-wave! k 0 1 ov meta4) -1)))
-                (when (= r2 0)
-                  (set-box! base-pos-box (+ bp k))))))))
-      ;; 2. reset-fn: (prompt-pos) -> align draft base position after prompt prefill
-      (lambda (prompt-pos)
-        (set-box! base-pos-box prompt-pos)
-        (.call draft-actuator .set-pos! prompt-pos)))))
 
 ;; Extract strictly increasing dirty slot indices `dirty_idx[0..m-1]` from `dirty-mask`
 ;; (ADR-0167 Surgical Mixed-Dirty CEGAR, Lean Thm `surgical_cegar_exact_all_slots`).

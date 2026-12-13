@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Types: `server/http-plane/features/route-dispatch/types.ss`
+;;; Feature Types: `server/wire/features/route-dispatch/types.ss`
 ;;;
 ;;; Single canonical fail-closed HTTP `/v1/chat/completions` & `/v1/completions`
 ;;; ingress firewall and lock-free `:clan/poo` backend dispatcher (`REQ-DELC-62`).

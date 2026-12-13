@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Byte-Accurate HTTP/1.1 Loopback Framing & Admission Guard
-;;; (`server/delta-strata/http-framing.ss`, ADR-0099 Phase 64).
+;;; (`server/wire/http-framing.ss`, ADR-0099 Phase 64).
 ;;;
 ;;; Extracted from `server/delta-strata/rest.ss` for clean Plane-3 modularity:
 ;;;   - Pure binary `read-u8` / `read-subu8vector` / `write-subu8vector` framing

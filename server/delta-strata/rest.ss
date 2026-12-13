@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delta-strata/http-framing)
+        :tao3k/kontinuum/server/wire/http-framing)
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -615,7 +615,7 @@
 ;; Launch ephemeral `127.0.0.1:0` HTTP/1.1 loopback control-plane server.
 ;; Delegates byte framing, UTF-8 decoding, `408` slowloris deadline, `413` cap,
 ;; `400` truncation check, and `503` active-connection semaphore to
-;; `server/delta-strata/http-framing.ss`.
+;; `server/wire/http-framing.ss`.
 ;; Optional `extra-router`: `(lambda (method path body) -> (values code ctype body) | #f)`.
 (def (start-delta-strata-loopback-server! cp (port : :fixnum := 0)
                                           max-body-bytes: (max-body +max-rest-body-bytes+)

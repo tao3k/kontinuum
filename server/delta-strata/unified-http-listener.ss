@@ -5,7 +5,7 @@
 ;;; Plane-3 Hardened Live Loopback TCP/HTTP1.1 + SSE Unified Serving Listener
 ;;; (`ADR-0127`, `REQ-BANK-4,5`).
 ;;;
-;;; Reuses `server/delta-strata/http-framing.ss` byte-accurate HTTP/1.1 framing
+;;; Reuses `server/wire/http-framing.ss` byte-accurate HTTP/1.1 framing
 ;;; (`408`/`413`/`400`/`503`) and routes validated requests into
 ;;; `dispatch-unified-microkernel-serving-route` plus resident head-bank endpoints:
 ;;;   - `GET  /v1/serving/head-bank/telemetry`
@@ -24,7 +24,7 @@
                  proto-protocol-bridge-primary-route?)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/delta-strata/http-framing
+        :tao3k/kontinuum/server/wire/http-framing
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
         :tao3k/kontinuum/server/delta-strata/microkernel-serving)

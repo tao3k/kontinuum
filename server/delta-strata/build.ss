@@ -18,7 +18,6 @@
         "epistemic-microkernel"
         "async-wave-frame"
         "async-microkernel-wave"
-        "http-framing"
         "rest"
         "microkernel-serving"
         "unified-http-listener")))

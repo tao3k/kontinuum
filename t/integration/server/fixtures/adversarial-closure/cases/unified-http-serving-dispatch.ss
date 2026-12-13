@@ -16,8 +16,8 @@
 ;;;      `'wave-horizon-adaptive-c4`).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
-        :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
+        :tao3k/kontinuum/server/wire/features/route-dispatch/types
+        :tao3k/kontinuum/server/wire/features/route-dispatch/objects
         :tao3k/kontinuum/server/http-plane/interface
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor

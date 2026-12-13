@@ -15,4 +15,4 @@
             exports: (.o name: impl.module-name
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots))
-  features: '())
+  features: '(route-dispatch))

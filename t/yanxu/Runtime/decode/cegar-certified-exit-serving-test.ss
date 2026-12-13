@@ -3,13 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ADR-0166 Multi-Platform Unit & Adversarial Test Suite
-;;; (`t/yanxu/Runtime/decode/coal-amx-cegar-serving-test.ss`):
+;;; (`t/yanxu/Runtime/decode/cegar-certified-exit-serving-test.ss`):
 ;;;   1. 5-Backend Portable Tile Lowering (`grouped-verify-attn-tiles`, `ptq-tglut-tiles`, `mg_pair_concat_b`)
-;;;   2. 4-Regime Roofline Single-Pass Weight-Read Dispatch (`B = 1..64`) + `B=1` `0-ULP` Parity
+;;;   2. 4-Regime Single-Pass Weight-Read Dispatch (`B = 1..64`) + `B=1` `0-ULP` Parity
 ;;;   3. `Qwen35Profile.` (`OpenJEV-4B`) Model Registration & POO Contract
 ;;;   4. `ConcurrentBatchServer.` `K <= 64` EMMU-KV Sibling Mask Isolation & Fail-Closed Gates
 ;;;   5. `CegarEarlyExitController.` 3-Arch `find-layer-exit-op`, Lipschitz Bound & `0L` SRFI-226 Resume
-;;;   6. `make-cross-model-draft-hooks` Pure-Scheme Snapshot/Restore & KV Sync Protocol
 
 (import :std/test
         (only-in :clan/poo/object .@ .o .+ .call)
@@ -36,7 +35,7 @@
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver)
 
-(export coal-amx-cegar-serving-test)
+(export cegar-certified-exit-serving-test)
 
 ;; Deterministic Pure-Scheme Mock `WaveActuator.` (zero Metal/C FFI!) recording submitted op ranges.
 (def (make-mock-wave-actuator op-kinds (has-rec? #f) (pbits 0) (next-tok-fn #f))
@@ -83,7 +82,7 @@
                             (set-box! pos-box (+ (unbox pos-box) bn)))
                           0))))
 
-(def coal-amx-cegar-serving-test
+(def cegar-certified-exit-serving-test
   (test-suite "ADR-0166 Coalesced AMX, PTQ1 TG-LUT, OpenJEV-4B, Concurrent Serving & CEGAR"
 
     (test-case "1. 5-backend portable tile lowering for grouped-verify-attn (3), ptq-tglut (8) & pair_concat"
@@ -225,19 +224,6 @@
           (check eo => 5) (check tl => 3) (check ho => 7))
         (let-values (((eo tl ho) (find-layer-exit-op q4-act 1)))
           (check eo => 5) (check tl => 2) (check ho => 9))))
-
-    (test-case "6. make-cross-model-draft-hooks pure-Scheme rollout, snapshot/restore & KV sync"
-      (let* ((dact (make-mock-wave-actuator (vector 1 21 21 2 20) #t 0 (lambda (t _s) (+ t 10)))))
-        (let-values (((dfn afn rfn) (make-cross-model-draft-hooks dact '(999) 3)))
-          (rfn 42)
-          (check (.call dact .pos) => 42)
-          (let ((draft (dfn 100 3)))
-            (check draft => '(110 120 130))
-            ;; Draft rollout MUST restore draft actuator pos back to base pos 42!
-            (check (.call dact .pos) => 42))
-          ;; Accepting 2 tokens advances draft KV/GDN pos by exactly 2 (42 -> 44)
-          (afn 2 1 '(110 120))
-          (check (.call dact .pos) => 44))))
 
     (test-case "7. ADR-0167 5-backend compact-amx (29) + cegar-surgical (3) lowering & PSO cross-check"
       (let* ((backends (all-tile-lowerings))

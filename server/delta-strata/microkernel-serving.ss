@@ -35,8 +35,8 @@
                  %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
-        :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
+        :tao3k/kontinuum/server/wire/features/route-dispatch/types
+        :tao3k/kontinuum/server/wire/features/route-dispatch/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave

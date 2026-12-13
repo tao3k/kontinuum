@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Objects: `server/http-plane/features/route-dispatch/objects.ss`
+;;; Feature Objects: `server/wire/features/route-dispatch/objects.ss`
 ;;;
 ;;; Pure-Scheme multi-platform `:clan/poo` + tracked CLOS-MOP implementation of
 ;;; `UnifiedHttpServingDispatch` (`REQ-DELC-62`):

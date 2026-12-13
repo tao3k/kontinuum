@@ -10,8 +10,12 @@
       '("route-contract"
         "epistemic-wire-codec"
         "http-json"
+        "http-framing"
         "metrics-hooks"
         "agent-context-shield"
+        "features/route-dispatch/types"
+        "features/route-dispatch/objects"
+        "features/route-dispatch/interface"
         "types"
         "objects"
         "interface")))

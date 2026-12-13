@@ -16,6 +16,5 @@
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots))
   features: '(causal-operator
-              route-dispatch
               decision-stream
               escalation-stream))

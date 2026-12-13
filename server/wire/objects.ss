@@ -6,4 +6,4 @@
 
 (def module-name 'wire)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("route-contract" "epistemic-wire-codec" "http-json" "metrics-hooks" "agent-context-shield"))
+(def library-roots '("route-contract" "epistemic-wire-codec" "http-json" "http-framing" "metrics-hooks" "agent-context-shield"))

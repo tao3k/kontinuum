@@ -30,10 +30,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      `("features/route-dispatch/types"
-        "features/route-dispatch/objects"
-        "features/route-dispatch/interface"
-        "serve-boot-config"
+      `("serve-boot-config"
         "epistemic-short-circuit-adapter"
         "http-five-tier-router"
         "tile-crucible-openapi"

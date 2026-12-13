@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage
         :tao3k/kontinuum/server/scheduler-plane/crucible-federated-gossip
-        :tao3k/kontinuum/server/delta-strata/http-framing
+        :tao3k/kontinuum/server/wire/http-framing
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/route-contract
         "tile-crucible-openapi.ss")

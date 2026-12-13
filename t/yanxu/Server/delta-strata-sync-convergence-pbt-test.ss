@@ -27,7 +27,7 @@
         :tao3k/kontinuum/server/delta-strata/incremental-witness
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall
-        :tao3k/kontinuum/server/delta-strata/http-framing)
+        :tao3k/kontinuum/server/wire/http-framing)
 
 (def (%make-mock-head-bank (max-slots : :fixnum))
   (let ((next-h (make-atomic-fxbox 100))
