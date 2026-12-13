@@ -29,6 +29,10 @@
   +q4gpu-tile-q-bytes+
   +q4gpu-tile-s-bytes+
   +q4gpu-tile-total-bytes+
+  +q4gpu-sa-stride+
+  +q4gpu-sb-stride+
+  emit-q4-gpu-unpack-ktrans-u2
+  emit-q4-gpu-unpack-ktrans-reg4
   Q4GpuTilePackOp.
   Q4GpuTileLinearOp.
   Q4GpuTileGluOp.
@@ -50,7 +54,7 @@
 
 ;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` into 4 consecutive
 ;; `k`-rows of `sB[64][36]` (`half4` coalesced stores, `0-ULP` exact `(n - 8) * d`).
-(def (%emit-unpack-ktrans-u2 L vx-sym vy-sym hd-sym dst-expr)
+(def (emit-q4-gpu-unpack-ktrans-u2 L vx-sym vy-sym hd-sym dst-expr)
   (let ((pair (lambda (v sh)
                 (let ((shifted (if (= sh 0) v `(shr ,v (u ,sh)))))
                   `(- ,(.call L .u32-as-f16x2
@@ -69,7 +73,7 @@
 
 ;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` directly into 4 FP32
 ;; `float4` weight registers (`w0..w3`), ZERO `sB` SRAM and ZERO barriers!
-(def (%emit-unpack-ktrans-reg4 L vx-sym vy-sym hd-sym pfx)
+(def (emit-q4-gpu-unpack-ktrans-reg4 L vx-sym vy-sym hd-sym pfx)
   (let ((pair (lambda (v sh)
                 (let ((shifted (if (= sh 0) v `(shr ,v (u ,sh)))))
                   `(- ,(.call L .u32-as-f16x2
@@ -205,7 +209,7 @@
                 ((st-local half4 (+ sA (+ (* (+ a_r (u 8)) (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0))))))
             (decl uint vx (field v_cur x))
             (decl uint vy (field v_cur y))
-            (splice (%emit-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
+            (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
             (barrier)
             (decl uint kp1 (+ kp (u 1)))
             (if (< kp1 nk64)
@@ -290,7 +294,7 @@
                 ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))
               (decl uint vx (field v_cur x))
               (decl uint vy (field v_cur y))
-              (splice (%emit-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
+              (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
               (barrier)
               (decl uint kp1 (+ kp (u 1)))
               (if (< kp1 nk64)
@@ -361,7 +365,7 @@
                 (decl uint2 vg (ref (cast-ro uint2 tgc) tid))
                 (decl half4 hdg (ref (cast-ro half4 (+ tgc (ul 1024))) hs4_idx))
                 (decl uint vx (field vg x)) (decl uint vy (field vg y))
-                (splice (%emit-unpack-ktrans-u2 L 'vx 'vy 'hdg 'sb_dst)))
+                (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hdg 'sb_dst)))
               (barrier)
               (decl (gptr-ro uchar) tuc (+ tpu off))
               (decl uint2 vu (ref (cast-ro uint2 tuc) tid))
@@ -374,7 +378,7 @@
               (barrier)
               (scope
                 (decl uint vx (field vu x)) (decl uint vy (field vu y))
-                (splice (%emit-unpack-ktrans-u2 L 'vx 'vy 'hdu 'sb_dst)))
+                (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hdu 'sb_dst)))
               (barrier)
               (pragma-unroll)
               (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
@@ -452,7 +456,7 @@
                 ((st-local half4 (+ sA (+ (* (+ a_r (u 8)) (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0))))))
             (decl uint vx (field v_cur x))
             (decl uint vy (field v_cur y))
-            (splice (%emit-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
+            (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
             (barrier)
             (decl uint kp1 (+ kp (u 1)))
             (if (< kp1 nk64)
@@ -527,7 +531,7 @@
               ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
                (set! v_cur  (ref (cast-ro uint2 tnx) tid))
                (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
-            (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
+            (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
             (decl uint k0 (shl kp (int 6)))
             (for-unroll (m ms)
               (if (< (u ,m) bm)
@@ -585,7 +589,7 @@
               (decl uint2 vc (ref (cast-ro uint2 tc) tid))
               (decl half4 hd (ref (cast-ro half4 (+ tc (ul 1024))) hs4_idx))
               (decl uint vx (field vc x)) (decl uint vy (field vc y))
-              (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "wg"))
+              (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "wg"))
               (for-unroll (m ms)
                 (if (< (u ,m) bm)
                   ((+= ,(%sym "ag" m) (+ (+ (* wg0 (field ,(%sym "xv" m) x)) (* wg1 (field ,(%sym "xv" m) y)))
@@ -595,7 +599,7 @@
               (decl uint2 vc (ref (cast-ro uint2 tc) tid))
               (decl half4 hd (ref (cast-ro half4 (+ tc (ul 1024))) hs4_idx))
               (decl uint vx (field vc x)) (decl uint vy (field vc y))
-              (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "wu"))
+              (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "wu"))
               (for-unroll (m ms)
                 (if (< (u ,m) bm)
                   ((+= ,(%sym "au" m) (+ (+ (* wu0 (field ,(%sym "xv" m) x)) (* wu1 (field ,(%sym "xv" m) y)))
@@ -653,7 +657,7 @@
               ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
                (set! v_cur  (ref (cast-ro uint2 tnx) tid))
                (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
-            (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
+            (splice (emit-q4-gpu-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
             (decl uint k0 (shl kp (int 6)))
             (for-unroll (m ms)
               (if (< (u ,m) bm)

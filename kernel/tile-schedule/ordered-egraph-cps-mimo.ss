@@ -70,7 +70,6 @@
       (Exactly 'unguarded-fma-contraction)))
 
 (.def (KernelHardwareEnvelope. self [])
-  metal-gpu-cores:           19
   max-metal-regs-per-thread: 56
   max-stage-sram-bytes:      32768
   simdgroup-mma-rows:        8

@@ -7,14 +7,17 @@
 ;;; `0-ULP` E-Graph Evolution (`t/integration/server/cps-egraph-silicon-closure-test.ss`).
 
 (import :std/test
+        :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         :tao3k/kontinuum/kernel/tile-crucible/cps-egraph-silicon-crucible)
 
 (export cps-egraph-silicon-closure-test)
 
 (def cps-egraph-silicon-closure-test
   (test-suite "Live Metal 3 CPS Persistent FFN Megakernel & Ordered E-Graph Evolution"
-    (test-case "CPS SRAM-resident multi-layer Q4_0 FFN megakernel 0-ULP & speedup (B=38, H=256, F=512, L=8)"
-      (let* ((r (run-cps-megakernel-live-metal-eval 38 256 512 8 19 2 8 3 20)))
+    (test-case "CPS SRAM-resident multi-layer Q4_0 FFN megakernel 0-ULP & speedup (B=2*cores, H=256, F=512, L=8)"
+      (let* ((cores (crucible-active-gpu-cores))
+             (B     (fx* cores 2))
+             (r     (run-cps-megakernel-live-metal-eval B 256 512 8 cores 2 8 3 20)))
         (displayln "CPS_MEGAKERNEL ok=" (hash-ref r 'ok? #f)
                    " zero_ulp=" (hash-ref r 'zero-ulp? #f)
                    " max_diff=" (hash-ref r 'max-diff -1.0)
@@ -30,9 +33,11 @@
         (check (hash-ref r 'max-diff 1.0) => 0.0)
         (check (> (hash-ref r 'speedup 0.0) 1.0) => #t)))
 
-    (test-case "Chunked SRAM-tiled large-hidden CPS FFN megakernel 0-ULP (H=2048, F=2048, L=2, B=38)"
-      (let* ((r (run-chunked-cps-megakernel-live-metal-eval
-                  B: 38 H: 2048 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 3)))
+    (test-case "Chunked SRAM-tiled large-hidden CPS FFN megakernel 0-ULP + 5x repeatability (H=2048, F=2048, L=2)"
+      (let* ((cores (crucible-active-gpu-cores))
+             (B     (fx* cores 2))
+             (r     (run-chunked-cps-megakernel-live-metal-eval
+                      B: B H: 2048 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 3)))
         (displayln "CHUNKED_CPS_SCALE ok=" (hash-ref r 'ok? #f)
                    " zero_ulp=" (hash-ref r 'zero-ulp? #f)
                    " max_diff=" (hash-ref r 'max-diff -1.0)
@@ -44,11 +49,21 @@
                    " speedup=" (hash-ref r 'speedup -1.0) "x")
         (check (hash-ref r 'ok? #f) => #t)
         (check (hash-ref r 'zero-ulp? #f) => #t)
-        (check (hash-ref r 'max-diff 1.0) => 0.0)))
+        (check (hash-ref r 'max-diff 1.0) => 0.0)
+        ;; 5x deterministic repeatability verification on live Metal 3
+        (let lp ((k 0))
+          (when (fx< k 5)
+            (let ((rk (run-cps-megakernel-live-metal-eval B 256 512 4 cores 2 8 1 4)))
+              (check (hash-ref rk 'ok? #f) => #t)
+              (check (hash-ref rk 'zero-ulp? #f) => #t)
+              (check (hash-ref rk 'max-diff 1.0) => 0.0)
+              (lp (fx+ k 1)))))))
 
     (test-case "In-process ordered-spine 0-ULP E-Graph hot-compile & auto-lock on live Metal"
-      (let* ((r (evolve-cps-megakernel-on-device! 38 256 512 8 19))
-             (w (hash-ref r 'winner #f)))
+      (let* ((cores (crucible-active-gpu-cores))
+             (B     (fx* cores 2))
+             (r     (evolve-cps-megakernel-on-device! B 256 512 8 cores))
+             (w     (hash-ref r 'winner #f)))
         (displayln "EGRAPH_EVOLVE ok=" (hash-ref r 'ok? #f)
                    " merges=" (hash-ref r 'egraph-merges 0)
                    " admitted=" (hash-ref r 'egraph-admitted '())

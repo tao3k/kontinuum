@@ -153,7 +153,7 @@
   (if (memq s '(hot-gpu warm-uma cold-bitplane packstore)) #t #f))
 
 ;; ---------------------------------------------------------------------------
-;; 3. Four-Dimensional Rate-Distortion-Risk Anti-Reward-Hacking Gate
+;; 3. Multi-Objective Rate-Distortion-Risk Anti-Reward-Hacking Gate
 ;; ---------------------------------------------------------------------------
 
 (def (validate-distortion-risk-envelope env (lims DefaultDistortionRiskLimits.))

@@ -18,31 +18,55 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
+        :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/reasoning/temporal-causality/objects)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/think-stream
+                 ascent-think-stage-forced-drafts!))
 
 (export ensure-live-spec-memo-index!
         reset-live-spec-memo-index!
         ensure-cascade-slab-pool!
         spec-memo-hits-count
+        spec-trace-jit-hits-count
+        spec-trace-jit-gossip-admitted-count
         spec-chained-waves-count
         spec-chained-tokens-count
         spec-fanout-cascade-waves-count
         spec-cascade-record-committed!
+        spec-cascade-admit-trace-gossip!
+        spec-cascade-export-trace-gossip
         spec-cascade-propose-drafts-with-slab!
         spec-cascade-propose-drafts!
         spec-cascade-propose-wave-fanout!)
 
 (def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
+(def *live-trace-jit-gate* (make-completion-fifo-gate 'kont-live-trace-jit))
+(def *live-trace-jit-table* (make-hash-table))
 (def *cascade-slab-pool-box* (make-atomic-box #f))
 (def *spec-memo-hits* (make-atomic-fxbox 0))
+(def *spec-trace-jit-hits* (make-atomic-fxbox 0))
+(def *spec-trace-jit-gossip-admitted* (make-atomic-fxbox 0))
 (def *spec-chained-waves* (make-atomic-fxbox 0))
 (def *spec-chained-tokens* (make-atomic-fxbox 0))
 (def *spec-fanout-cascade-waves* (make-atomic-fxbox 0))
+
+(def (%ensure-live-trace-jit-locked! (model-digest : :integer)) => epistemic-trace-jit
+  (let ((cur (hash-get *live-trace-jit-table* model-digest)))
+    (if (epistemic-trace-jit? cur)
+      (:- cur epistemic-trace-jit)
+      (let ((fresh (create-epistemic-trace-jit
+                     model-fingerprint: model-digest
+                     anchor-window: 6
+                     promote-hits: 2
+                     max-entries: 512)))
+        (hash-put! *live-trace-jit-table* model-digest fresh)
+        fresh))))
 
 (def (%open-live-smt-index!)
   (open-spec-memo-index! cap-traces: 1024 max-trace-len: 512))
@@ -54,6 +78,12 @@
 
 (def (spec-memo-hits-count) => :fixnum
   (atomic-fxbox-ref *spec-memo-hits* (memory-order acquire)))
+
+(def (spec-trace-jit-hits-count) => :fixnum
+  (atomic-fxbox-ref *spec-trace-jit-hits* (memory-order acquire)))
+
+(def (spec-trace-jit-gossip-admitted-count) => :fixnum
+  (atomic-fxbox-ref *spec-trace-jit-gossip-admitted* (memory-order acquire)))
 
 (def (spec-chained-waves-count) => :fixnum
   (atomic-fxbox-ref *spec-chained-waves* (memory-order acquire)))
@@ -80,7 +110,87 @@
 
 (def (reset-live-spec-memo-index!) => :void
   (spec-lease-slot-clear! *live-smt-slot*)
+  (with-completion-fifo-gate *live-trace-jit-gate*
+    (hash-clear! *live-trace-jit-table*))
   (void))
+
+;; Extract trailing `count` non-negative tokens from `hist[start .. start+count-1]`.
+(def (%extract-nonneg-u32-slice (hist : :s32vector) (start : :fixnum) (count : :fixnum))
+  (let ((out (make-u32vector count 0)))
+    (let lp ((i 0 :- :fixnum))
+      (if (fx>= i count)
+        out
+        (let ((tk (s32vector-ref hist (fx+ start i))))
+          (if (fx< tk 0)
+            #f
+            (begin
+              (u32vector-set! out i tk)
+              (lp (fx+ i 1)))))))))
+
+(def (%live-trace-jit-record! (model-digest : :integer)
+                              (hist : :s32vector)
+                              (hlen : :fixnum)) => :void
+  (when (fx>= hlen 10)
+    (let* ((aw       6)
+           (span-len (fxmin 48 (fx- hlen aw)))
+           (span-off (fx- hlen span-len))
+           (anc-off  (fx- span-off aw))
+           (anc-u32  (%extract-nonneg-u32-slice hist anc-off aw))
+           (span-u32 (and anc-u32 (%extract-nonneg-u32-slice hist span-off span-len))))
+      (when (and anc-u32 span-u32)
+        (with-completion-fifo-gate *live-trace-jit-gate*
+          (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+            (trace-jit-record-verified-span! jit anc-u32 span-u32))))))
+  (void))
+
+(def (%live-trace-jit-propose! (model-digest : :integer)
+                               (hist : :s32vector)
+                               (hlen : :fixnum)
+                               (max-w : :fixnum)
+                               (out-drafts : :s32vector)) => :fixnum
+  (if (or (fx< hlen 6) (fx<= max-w 0))
+    0
+    (let ((anc-u32 (%extract-nonneg-u32-slice hist (fx- hlen 6) 6)))
+      (if (not anc-u32)
+        0
+        (let ((draft
+               (with-completion-fifo-gate *live-trace-jit-gate*
+                 (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+                   (and (epistemic-trace-jit? jit)
+                        (trace-jit-propose-macro-draft
+                          (:- jit epistemic-trace-jit) anc-u32 max-len: max-w))))))
+          (if (not (u32vector? draft))
+            0
+            (let* ((dv (:- draft :u32vector))
+                   (n  (fxmin max-w (u32vector-length dv))))
+              (let cp ((i 0 :- :fixnum))
+                (when (fx< i n)
+                  (s32vector-set! out-drafts i (u32vector-ref dv i))
+                  (cp (fx+ i 1))))
+              (when (fx> n 0)
+                (atomic-fxbox-fetch-add! *spec-trace-jit-hits* 1 (memory-order relaxed)))
+              n)))))))
+
+;; Fail-closed Byzantine gossip admission (`<= 256 B`, FNV-63 seal, model-fp isolation, k >= min-k).
+(def (spec-cascade-admit-trace-gossip! (model-digest : :integer) (frame-u8 : :u8vector))
+  (with-completion-fifo-gate *live-trace-jit-gate*
+    (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
+      (let-values (((ok? reason) (trace-jit-admit-gossip-frame! jit frame-u8)))
+        (when ok?
+          (atomic-fxbox-fetch-add! *spec-trace-jit-gossip-admitted* 1 (memory-order relaxed)))
+        (values ok? reason)))))
+
+;; Export a promoted local relocatable macro-draft cartridge as a `< 256 B` gossip wire frame.
+(def (spec-cascade-export-trace-gossip (model-digest : :integer) (anchor-tokens : :u32vector))
+  (with-completion-fifo-gate *live-trace-jit-gate*
+    (let ((jit (hash-get *live-trace-jit-table* model-digest)))
+      (if (not (epistemic-trace-jit? jit))
+        #f
+        (let* ((j  (:- jit epistemic-trace-jit))
+               (ah (trace-jit-anchor-hash anchor-tokens (epistemic-trace-jit-anchor-window j)))
+               (c  (hash-get (epistemic-trace-jit-active j) ah)))
+          (and (trace-cartridge? c)
+               (trace-jit-encode-gossip-frame model-digest (:- c trace-cartridge))))))))
 
 ;; Fill `slab.tail4` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
 (def (%fill-virtual-tail4! (tail4 : :u32vector)
@@ -111,26 +221,29 @@
                                      (hlen : :fixnum)) => :boolean
   (if (fx< hlen 5)
     #f
-    (:-
-      (spec-lease-slot-ensure-borrow!
-        *live-smt-slot*
-        %open-live-smt-index!
-        %close-live-smt-index!
-        (lambda (idx)
-          (let* ((take (fxmin hlen 20))
-                 (trace-u32 (make-u32vector take 0))
-                 (off (fx- hlen take)))
-            (let lp ((i 0 :- :fixnum)) => :boolean
-              (if (fx>= i take)
-                (spec-memo-record! (:- idx spec-memo-index) model-digest quant-mode 1 1 trace-u32 take)
-                (let ((tk (s32vector-ref hist (fx+ off i))))
-                  (if (fx< tk 0)
-                    #f
-                    (begin
-                      (u32vector-set! trace-u32 i tk)
-                      (lp (fx+ i 1)))))))))
-        (lambda () #f))
-      :boolean)))
+    (let ((smt-ok?
+           (:-
+             (spec-lease-slot-ensure-borrow!
+               *live-smt-slot*
+               %open-live-smt-index!
+               %close-live-smt-index!
+               (lambda (idx)
+                 (let* ((take (fxmin hlen 20))
+                        (trace-u32 (make-u32vector take 0))
+                        (off (fx- hlen take)))
+                   (let lp ((i 0 :- :fixnum)) => :boolean
+                     (if (fx>= i take)
+                       (spec-memo-record! (:- idx spec-memo-index) model-digest quant-mode 1 1 trace-u32 take)
+                       (let ((tk (s32vector-ref hist (fx+ off i))))
+                         (if (fx< tk 0)
+                           #f
+                           (begin
+                             (u32vector-set! trace-u32 i tk)
+                             (lp (fx+ i 1)))))))))
+               (lambda () #f))
+             :boolean)))
+      (%live-trace-jit-record! model-digest hist hlen)
+      smt-ok?)))
 
 ;; Thread-safe per-worker continuation chainer using disjoint `cascade-worker-slab`.
 (def (%chain-continuation-after-forced! (slab : cascade-worker-slab)
@@ -269,7 +382,10 @@
                                0)))
                         (if (fx> memo-nw 0)
                           memo-nw
-                          (spec-propose-ngram! hist hlen max-w 2 out-drafts))))))))))))))
+                          (let ((jit-nw (%live-trace-jit-propose! model-digest hist hlen max-w out-drafts)))
+                            (if (fx> jit-nw 0)
+                              jit-nw
+                              (spec-propose-ngram! hist hlen max-w 2 out-drafts))))))))))))))))
 
 ;; Backward-compatible single-request entry point (uses worker slab 0).
 (def (spec-cascade-propose-drafts! req-id model tok (V : :fixnum)

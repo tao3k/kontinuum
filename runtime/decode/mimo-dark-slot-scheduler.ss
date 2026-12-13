@@ -11,7 +11,7 @@
 ;;; and `mg_coherent_ticket_handoff_b`):
 ;;;   1. `certify-ordered-spine-cps-stages`: runs `egraph-saturate-ordered-zero-ulp!`
 ;;;      + `compile-egraph-to-cps-megakernel` to prove zero-spill Metal occupancy
-;;;      (`<= 56 regs`, `<= 32 KiB` SRAM, `<= 19 * K_res` TGs, `<= 1500 us` VSync).
+;;;      (`<= 56 regs`, `<= 32 KiB` SRAM, `<= compute-units * K_res` TGs, `<= 1500 us` VSync).
 ;;;   2. `mimo-scheduler-admit-wave!`: gates `B_pri + B_dark <= 8` dark-slot
 ;;;      multiplexing across `dense-projection`, `attention-or-gdn` (`0 B` alien KV),
 ;;;      and `routed-moe` (`0 B` off-spine expert DRAM) via `schedule-phase-split-mimo-wave`.
@@ -24,6 +24,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
+                 active-accelerator-profile)
         (only-in :tao3k/kontinuum/kernel/tile-schedule/ordered-egraph-cps-mimo
                  KernelHardwareEnvelope.
                  make-ordered-tile-egraph
@@ -63,9 +65,9 @@
 ;; saturate via `egraph-saturate-ordered-zero-ulp!` (`0-ULP` non-associative spine),
 ;; and certify Metal/CUDA CPS persistent super-stage partition!
 (def (certify-ordered-spine-cps-stages
-       gpu-cores:            (gpu-cores : :fixnum := 19)
+       gpu-cores:            (gpu-cores : :fixnum := (:- (.@ (active-accelerator-profile) compute-units) :fixnum))
        k-resident:           (k-resident : :fixnum := 2)
-       launched-tgs:         (launched-tgs : :fixnum := 38)
+       launched-tgs:         (launched-tgs : :fixnum := (fx* gpu-cores k-resident))
        supports-setmaxnreg?: (supports-setmaxnreg? : :boolean := #f)
        coherent-fence?:      (coherent-fence? : :boolean := #t)
        step-epoch:           (step-epoch : :fixnum := 1)
@@ -109,7 +111,7 @@
   id: tao3k/kontinuum#mimo-dark-slot-scheduler)
 
 (def (mimo-scheduler-create prog (arena : q4gpu-weight-arena)
-                            gpu-cores:      (gpu-cores : :fixnum := 19)
+                            gpu-cores:      (gpu-cores : :fixnum := (:- (.@ (active-accelerator-profile) compute-units) :fixnum))
                             deps-per-stage: (deps-per-stage : :fixnum := 64))
   => mimo-dark-slot-scheduler
   (let* ((cert (certify-ordered-spine-cps-stages

@@ -18,8 +18,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u8-put-u16-le! fnv64-f32vector f32-bit-equal?)
-        (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
+                 fnv64-f32vector f32-bit-equal?)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cps-persistent-ffn-ast
                  emit-cps-ffn-megakernel-msl
                  emit-chunked-cps-ffn-megakernel-msl)
@@ -36,95 +35,14 @@
                  mtl-cap-compile-pso!
                  mtl-cap-buf-alloc!
                  mtl-cap-buf-xfer!
-                 mtl-cap-cb-dispatch-batch!))
+                 mtl-cap-cb-dispatch-batch!)
+        "./silicon-crucible-helpers.ss")
 
 (export
   run-cps-megakernel-live-metal-eval
   run-chunked-cps-megakernel-live-metal-eval
   evolve-cps-megakernel-on-device!
   CpsEgraphSiliconCrucible.)
-
-;; ── Deterministic Seed Helpers & 32-Word Blind Dispatch Tape Packer ──────────
-
-(def (%f32->u32-bits x)
-  (bitwise-and (##flonum->ieee754-32 (exact->inexact x)) #xFFFFFFFF))
-
-(def (%now-us)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000000.0))))
-
-(def (%xorshift32! state-b)
-  (let* ((x  (unbox state-b))
-         (x1 (bitwise-and (bitwise-xor x (arithmetic-shift x 13)) #xFFFFFFFF))
-         (x2 (bitwise-and (bitwise-xor x1 (arithmetic-shift x1 -17)) #xFFFFFFFF))
-         (x3 (bitwise-and (bitwise-xor x2 (arithmetic-shift x2 5)) #xFFFFFFFF)))
-    (set-box! state-b (if (= x3 0) #x9E3779B9 x3))
-    x3))
-
-(def (%seed-f32-vec n scale rng-b)
-  (let ((v (make-f32vector n 0.0)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (let* ((r (%xorshift32! rng-b))
-               (u (- (/ (exact->inexact (bitwise-and r #xFFFF)) 32768.0) 1.0)))
-          (f32vector-set! v i (* u scale))
-          (lp (fx+ i 1)))))
-    v))
-
-(def (%seed-q4-0-weights-u8 n-rows cols scale rng-b)
-  (let* ((nblk (fxarithmetic-shift-right cols 5))
-         (tot  (* n-rows nblk))
-         (u8   (make-u8vector (* tot 18) 0)))
-    (let lp ((b 0))
-      (when (fx< b tot)
-        (let* ((off (* b 18))
-               (r   (%xorshift32! rng-b))
-               (d   (* scale (+ 0.25 (* 0.75 (/ (exact->inexact (bitwise-and r #xFF)) 255.0))))))
-          (u8-put-u16-le! u8 off (f32->f16-rn d))
-          (let jlp ((j 0))
-            (when (fx< j 16)
-              (u8vector-set! u8 (fx+ off (fx+ 2 j)) (bitwise-and (%xorshift32! rng-b) #xFF))
-              (jlp (fx+ j 1))))
-          (lp (fx+ b 1)))))
-    u8))
-
-(def (%f32-max-abs-diff a b n)
-  (let lp ((i 0) (mx 0.0))
-    (if (fx>= i n)
-      mx
-      (let ((d (abs (- (f32vector-ref a i) (f32vector-ref b i)))))
-        (lp (fx+ i 1) (if (> d mx) d mx))))))
-
-(def (%f32-all-finite-nonzero? v n)
-  (let lp ((i 0) (nz #f))
-    (if (fx>= i n)
-      nz
-      (let ((x (f32vector-ref v i)))
-        (if (or (nan? x) (infinite? x))
-          #f
-          (lp (fx+ i 1) (or nz (not (= x 0.0)))))))))
-
-(def (%pack-cap-op! ops op-idx pso gx gy gz bx by bz bufs imms)
-  (let ((base (fx* op-idx 32))
-        (nb   (length bufs))
-        (ni   (length imms)))
-    (u32vector-set! ops (fx+ base 0) pso)
-    (u32vector-set! ops (fx+ base 1) nb)
-    (u32vector-set! ops (fx+ base 2) ni)
-    (u32vector-set! ops (fx+ base 3) gx)
-    (u32vector-set! ops (fx+ base 4) gy)
-    (u32vector-set! ops (fx+ base 5) gz)
-    (u32vector-set! ops (fx+ base 6) bx)
-    (u32vector-set! ops (fx+ base 7) by)
-    (u32vector-set! ops (fx+ base 8) bz)
-    (u32vector-set! ops (fx+ base 9) 0)
-    (let blp ((i 0) (bs bufs))
-      (when (pair? bs)
-        (u32vector-set! ops (fx+ base (fx+ 10 i)) (car bs))
-        (blp (fx+ i 1) (cdr bs))))
-    (let ilp ((i 0) (is imms))
-      (when (pair? is)
-        (u32vector-set! ops (fx+ base (fx+ 22 i)) (car is))
-        (ilp (fx+ i 1) (cdr is))))))
 
 (def (%canonical-ffn-tile-ir)
   '(epilogue-swiglu
@@ -141,11 +59,11 @@
 ;; ── 1. Full SRAM-Resident CPS Persistent `Q4_0` FFN Megakernel ──────────────
 
 (def (run-cps-megakernel-live-metal-eval
-       (B : :fixnum := 38)
+       (B : :fixnum := (fx* (crucible-active-gpu-cores) 2))
        (H : :fixnum := 256)
        (F : :fixnum := 512)
        (L : :fixnum := 8)
-       (gpu-cores : :fixnum := 19)
+       (gpu-cores : :fixnum := (crucible-active-gpu-cores))
        (k-resident : :fixnum := 2)
        (n-warps : :fixnum := 8)
        (warmup-iters : :fixnum := 3)
@@ -168,22 +86,22 @@
       ((not (metal-eval-is-healthy))
        (hash (ok? #f) (reason 'metal-device-unavailable)))
       (else
-       (let* ((t-c0    (%now-us))
+       (let* ((t-c0    (crucible-now-us))
               (msl-src (emit-cps-ffn-megakernel-msl nw h-cap: H f-cap: F sram-budget: sram-budget))
               (p-rms   (mtl-cap-compile-pso! msl-src "kont_ref_rmsnorm_stage"))
               (p-gu    (mtl-cap-compile-pso! msl-src "kont_ref_gate_up_swiglu_stage"))
               (p-down  (mtl-cap-compile-pso! msl-src "kont_ref_down_residual_stage"))
               (p-cps   (mtl-cap-compile-pso! msl-src "kont_cps_ffn_megakernel"))
-              (compile-us (max 1 (- (%now-us) t-c0))))
+              (compile-us (max 1 (- (crucible-now-us) t-c0))))
          (if (or (< p-rms 0) (< p-gu 0) (< p-down 0) (< p-cps 0))
            (hash (ok? #f) (reason 'pso-compile-failed)
                  (psos (list p-rms p-gu p-down p-cps)))
            (let* ((rng     (box #x13572468))
-                  (x-in    (%seed-f32-vec (* B H) 0.5 rng))
+                  (x-in    (crucible-seed-f32-vec (* B H) 0.5 rng))
                   (w-norm  (make-f32vector (* L H) 1.0))
-                  (w-gate  (%seed-q4-0-weights-u8 (* L F) H 0.04 rng))
-                  (w-up    (%seed-q4-0-weights-u8 (* L F) H 0.04 rng))
-                  (w-down  (%seed-q4-0-weights-u8 (* L H) F 0.04 rng))
+                  (w-gate  (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))
+                  (w-up    (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))
+                  (w-down  (crucible-seed-q4-0-weights-u8 (* L H) F 0.04 rng))
                   (z-bh    (make-f32vector (* B H) 0.0))
                   (z-bf    (make-f32vector (* B F) 0.0))
                   (ctrl-n  (+ (* L 8) 4))
@@ -198,7 +116,7 @@
                   (b-wd    (mtl-cap-buf-alloc! (u8vector-length w-down)))
                   (b-ctrl  (mtl-cap-buf-alloc! (* ctrl-n 4)))
                   (bufs    (list b-xa b-xb b-xn b-hf b-wn b-wg b-wu b-wd b-ctrl))
-                  (eps-u32 (%f32->u32-bits 1e-5))
+                  (eps-u32 (crucible-f32->u32-bits 1e-5))
                   (ref-nops (* L 3))
                   (ref-ops  (make-u32vector (* ref-nops 32) 0))
                   (gy-f     (quotient (+ F 3) 4))
@@ -214,11 +132,11 @@
              (let lp ((l 0))
                (when (fx< l L)
                  (let ((imms (list B H F L eps-u32 active-tgs l)))
-                   (%pack-cap-op! ref-ops (+ (* l 3) 0) p-rms  B 1    1 128 1 1 bufs imms)
-                   (%pack-cap-op! ref-ops (+ (* l 3) 1) p-gu   (* B gy-f) 1 1 128 1 1 bufs imms)
-                   (%pack-cap-op! ref-ops (+ (* l 3) 2) p-down (* B gy-h) 1 1 128 1 1 bufs imms)
+                   (crucible-pack-cap-op! ref-ops (+ (* l 3) 0) p-rms  B 1    1 128 1 1 bufs imms)
+                   (crucible-pack-cap-op! ref-ops (+ (* l 3) 1) p-gu   (* B gy-f) 1 1 128 1 1 bufs imms)
+                   (crucible-pack-cap-op! ref-ops (+ (* l 3) 2) p-down (* B gy-h) 1 1 128 1 1 bufs imms)
                    (lp (fx+ l 1)))))
-             (%pack-cap-op! cps-ops 0 p-cps active-tgs 1 1 tg-threads 1 1
+             (crucible-pack-cap-op! cps-ops 0 p-cps active-tgs 1 1 tg-threads 1 1
                             bufs (list B H F L eps-u32 active-tgs 0))
              ;; 1. Exact `0-ULP` parity run
              (mtl-cap-buf-xfer! b-xa   0 x-in   (* B H 4) 1)
@@ -249,8 +167,8 @@
                     (ref-h   (fnv64-f32vector ref-out (* B H)))
                     (cps-h   (fnv64-f32vector cps-out (* B H)))
                     (bit-eq? (f32-bit-equal? ref-out cps-out (* B H)))
-                    (finite? (%f32-all-finite-nonzero? cps-out (* B H)))
-                    (max-d   (%f32-max-abs-diff ref-out cps-out (* B H))))
+                    (finite? (crucible-f32-all-finite-nonzero? cps-out (* B H)))
+                    (max-d   (crucible-f32-max-abs-diff ref-out cps-out (* B H))))
                (hash (ok?            (and bit-eq? finite? (= ref-h cps-h)))
                      (zero-ulp?      bit-eq?)
                      (finite?        finite?)
@@ -286,15 +204,15 @@
       (if (or (< p-rms 0) (< p-gu 0) (< p-down 0) (< p-cps 0))
         (hash (ok? #f) (reason 'pso-compile-failed))
         (let* ((rng     (box #x778899AA))
-               (x0      (%seed-f32-vec (* B H) 0.25 rng))
-               (wn      (%seed-f32-vec (* L H) 1.0 rng))
-               (wg      (%seed-q4-0-weights-u8 (* L F) H 0.04 rng))
-               (wu      (%seed-q4-0-weights-u8 (* L F) H 0.04 rng))
-               (wd      (%seed-q4-0-weights-u8 (* L H) F 0.04 rng))
+               (x0      (crucible-seed-f32-vec (* B H) 0.25 rng))
+               (wn      (crucible-seed-f32-vec (* L H) 1.0 rng))
+               (wg      (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))
+               (wu      (crucible-seed-q4-0-weights-u8 (* L F) H 0.04 rng))
+               (wd      (crucible-seed-q4-0-weights-u8 (* L H) F 0.04 rng))
                (z-bh    (make-f32vector (* B H) 0.0))
                (z-bf    (make-f32vector (* B F) 0.0))
                (z-ctrl  (make-u32vector 16 0))
-               (eps-u32 (%f32->u32-bits 1.0e-5))
+               (eps-u32 (crucible-f32->u32-bits 1.0e-5))
                (b-xa-r  (mtl-cap-buf-alloc! (* B H 4)))
                (b-xb-r  (mtl-cap-buf-alloc! (* B H 4)))
                (b-xn    (mtl-cap-buf-alloc! (* B H 4)))
@@ -331,11 +249,11 @@
           (let lp ((l 0))
             (when (fx< l L)
               (let ((imms (list B H F L eps-u32 B l)))
-                (%pack-cap-op! ops-ref (+ (* 3 l) 0) p-rms  B      1 1 128 1 1 bufs-r imms)
-                (%pack-cap-op! ops-ref (+ (* 3 l) 1) p-gu   fg-tot 1 1 128 1 1 bufs-r imms)
-                (%pack-cap-op! ops-ref (+ (* 3 l) 2) p-down dg-tot 1 1 128 1 1 bufs-r imms))
+                (crucible-pack-cap-op! ops-ref (+ (* 3 l) 0) p-rms  B      1 1 128 1 1 bufs-r imms)
+                (crucible-pack-cap-op! ops-ref (+ (* 3 l) 1) p-gu   fg-tot 1 1 128 1 1 bufs-r imms)
+                (crucible-pack-cap-op! ops-ref (+ (* 3 l) 2) p-down dg-tot 1 1 128 1 1 bufs-r imms))
               (lp (fx+ l 1))))
-          (%pack-cap-op! ops-cps 0 p-cps B 1 1 (* n-warps 32) 1 1 bufs-c (list B H F L eps-u32 B 0))
+          (crucible-pack-cap-op! ops-cps 0 p-cps B 1 1 (* n-warps 32) 1 1 bufs-c (list B H F L eps-u32 B 0))
           ;; Single-shot 0-ULP bit parity check
           (mtl-cap-cb-dispatch-batch! ops-ref n-ref 1)
           (mtl-cap-cb-dispatch-batch! ops-cps 1 1)
@@ -349,8 +267,8 @@
                  (ref-us  (/ (exact->inexact ref-ns) (* 1000.0 (exact->inexact iters))))
                  (cps-us  (/ (exact->inexact cps-ns) (* 1000.0 (exact->inexact iters))))
                  (bit-eq? (f32-bit-equal? out-r out-c (* B H)))
-                 (max-d   (%f32-max-abs-diff out-r out-c (* B H)))
-                 (fn-ok?  (%f32-all-finite-nonzero? out-c (* B H))))
+                 (max-d   (crucible-f32-max-abs-diff out-r out-c (* B H)))
+                 (fn-ok?  (crucible-f32-all-finite-nonzero? out-c (* B H))))
             (hash (ok? (and bit-eq? fn-ok?))
                   (zero-ulp? bit-eq?)
                   (max-diff max-d)
@@ -365,12 +283,12 @@
 ;; ── 3. In-Process Ordered-Spine `0-ULP` E-Graph Live Device Crucible ────────
 
 (def (evolve-cps-megakernel-on-device!
-       (B : :fixnum := 38)
+       (B : :fixnum := (fx* (crucible-active-gpu-cores) 2))
        (H : :fixnum := 256)
        (F : :fixnum := 512)
        (L : :fixnum := 8)
-       (gpu-cores : :fixnum := 19))
-  (let* ((t0         (%now-us))
+       (gpu-cores : :fixnum := (crucible-active-gpu-cores)))
+  (let* ((t0         (crucible-now-us))
          (eg         (make-ordered-tile-egraph))
          (root-id    (egraph-add-expr! eg (%canonical-ffn-tile-ir)))
          (proposals  '(soa-coalesced-load
@@ -403,7 +321,7 @@
                                  (if (< (hash-ref cur 'cps-us 1e18)
                                         (hash-ref best 'cps-us 1e18))
                                    cur best)))))))
-         (wall-ms    (/ (exact->inexact (max 1 (- (%now-us) t0))) 1000.0)))
+         (wall-ms    (/ (exact->inexact (max 1 (- (crucible-now-us) t0))) 1000.0)))
     (hash (ok?                 (and winner
                                      (> sat-merges 0)
                                      (= (length admitted) 2)

@@ -24,5 +24,6 @@
         "hardware-calibration"
         "catalog-persistence"
         "egraph-cps-mimo-crucible"
+        "silicon-crucible-helpers"
         "cps-egraph-silicon-crucible"
         "mimo-annihilation-silicon-crucible")))

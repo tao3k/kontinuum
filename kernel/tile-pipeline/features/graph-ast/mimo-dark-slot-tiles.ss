@@ -27,10 +27,11 @@
 
 (import (only-in :clan/poo/object .def .@ .cc .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes)
-
-(def +q4gpu-sa-stride+ 68)
-(def +q4gpu-sb-stride+ 36)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        (only-in "./gpu-native-quant-tiles.ss"
+                 +q4gpu-sa-stride+
+                 +q4gpu-sb-stride+
+                 emit-q4-gpu-unpack-ktrans-u2))
 
 (export
   MimoMaskedQ4TileLinearOp.
@@ -39,26 +40,6 @@
   CoherentTicketSuperStageSyncOp.
   +mimo-dark-slot-op-catalog+
   emit-mimo-dark-slot-tiles-ast)
-
-;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` into 4 consecutive
-;; `k`-rows of `sB[64][36]` (`half4` coalesced stores, `0-ULP` bit-exact parity
-;; with `Q4GpuTilePackOp.` / `Q4GpuTileLinearOp.`).
-(def (%emit-mimo-unpack-u2 L pfx vx-sym vy-sym hd-sym sb-sym)
-  (let ((pair (lambda (v sh)
-                (let ((shifted (if (= sh 0) v `(shr ,v (u ,sh)))))
-                  `(- ,(.call L .u32-as-f16x2
-                         `(bit-or (bit-and ,shifted (u 983055))
-                                  (u 1677747200)))
-                      h1032)))))
-    (tile-ir-stmts L
-      (st-local half4 ,sb-sym
-        (* (call half4 ,(pair vx-sym 0) ,(pair vx-sym 4)) ,hd-sym))
-      (st-local half4 (+ ,sb-sym (u ,+q4gpu-sb-stride+))
-        (* (call half4 ,(pair vx-sym 8) ,(pair vx-sym 12)) ,hd-sym))
-      (st-local half4 (+ ,sb-sym (u ,(fx* 2 +q4gpu-sb-stride+)))
-        (* (call half4 ,(pair vy-sym 0) ,(pair vy-sym 4)) ,hd-sym))
-      (st-local half4 (+ ,sb-sym (u ,(fx* 3 +q4gpu-sb-stride+)))
-        (* (call half4 ,(pair vy-sym 8) ,(pair vy-sym 12)) ,hd-sym)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Phase-A Masked MIMO `8x8` Dark-Slot Q4_0_GPU Linear (`mg_mimo_qmm_q4gpu_m8`)
@@ -107,7 +88,7 @@
                (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong a_r) (call ulong K))) (+ k0 a_c))))))
             ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))
           (decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
-          (splice (%emit-mimo-unpack-u2 L "l" 'vx 'vy 'hd_cur 'sb_dst))
+          (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vx 'vy 'hd_cur 'sb_dst))
           (barrier)
           (decl uint kp1 (+ kp (u 1)))
           (if (< kp1 nk64)
@@ -178,7 +159,7 @@
           (decl uint2 v_g (ref (cast-ro uint2 tgp) tid))
           (decl half4 hd_g (ref (cast-ro half4 (+ tgp (ul 1024))) hs4_idx))
           (decl uint vgx (field v_g x)) (decl uint vgy (field v_g y))
-          (splice (%emit-mimo-unpack-u2 L "g" 'vgx 'vgy 'hd_g 'sb_dst))
+          (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vgx 'vgy 'hd_g 'sb_dst))
           (barrier)
           (pragma-unroll)
           (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
@@ -190,7 +171,7 @@
           (decl uint2 v_u (ref (cast-ro uint2 tup) tid))
           (decl half4 hd_u (ref (cast-ro half4 (+ tup (ul 1024))) hs4_idx))
           (decl uint vux (field v_u x)) (decl uint vuy (field v_u y))
-          (splice (%emit-mimo-unpack-u2 L "u" 'vux 'vuy 'hd_u 'sb_dst))
+          (splice (emit-q4-gpu-unpack-ktrans-u2 L 'vux 'vuy 'hd_u 'sb_dst))
           (barrier)
           (pragma-unroll)
           (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
