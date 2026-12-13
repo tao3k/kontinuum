@@ -25,6 +25,7 @@
   +eagle-keg3-magic+
   +eagle-keg3-header-bytes+
   +eagle-flag-direct-2h-qkv+
+  +eagle-flag-lowrank-bottleneck+
   +eagle-dt-q4-0+
   +eagle-dt-q8-0+
   +eagle-dt-q6-k+
@@ -62,6 +63,7 @@
 (def +eagle-keg3-magic+          #x3347454B) ;; "KEG3" little-endian
 (def +eagle-keg3-header-bytes+           48) ;; canonical 1-Layer GQA Attention + SwiGLU + FR-Spec header
 (def +eagle-flag-direct-2h-qkv+           1) ;; bit 0: official EAGLE-3 direct-2H QKV (`norm_emb`/`norm_hid` folded)
+(def +eagle-flag-lowrank-bottleneck+      2) ;; bit 1: low-rank residual bottleneck (`R = n_q * hd`, `~2.5-6.2M` params)
 
 ;; Wire dtype constants matching `device-program.ss` / GGUF
 (def +eagle-dt-q4-0+  2)
@@ -92,25 +94,43 @@
   (let* ((q-dim    (fx* n-q hd))
          (kv-dim   (fx* n-kv hd))
          (qkv-dim  (fx+ q-dim (fx* 2 kv-dim)))
-         (dir-2h?  (not (fx= (fxand flags +eagle-flag-direct-2h-qkv+) 0))))
+         (dir-2h?  (not (fx= (fxand flags +eagle-flag-direct-2h-qkv+) 0)))
+         (lowrank? (not (fx= (fxand flags +eagle-flag-lowrank-bottleneck+) 0))))
     (if (or (fx<= H 0) (fx<= I-d 0) (fx<= n-q 0) (fx<= n-kv 0) (fx<= hd 0)
             (fx> hd 128) (not (fx= (fxmodulo n-q n-kv) 0))
             (not (fx= (fxmodulo H 32) 0)) (not (fx= (fxmodulo I-d 32) 0))
             (not (fx= (fxmodulo q-dim 32) 0)) (not (fx= (fxmodulo kv-dim 32) 0))
             (and (not (fx= qtype +eagle-dt-q4-0+)) (not (fx= qtype +eagle-dt-q8-0+))))
       0
-      (+ (* H       (eagle-qrow-bytes (* 3 H) qtype))
-         (if dir-2h?
-           (* qkv-dim (eagle-qrow-bytes (* 2 H) qtype))
-           (+ (* H       (eagle-qrow-bytes (* 2 H) qtype))
-              (* H       4)
-              (* qkv-dim (eagle-qrow-bytes H qtype))))
-         (* H       (eagle-qrow-bytes q-dim qtype))
-         (* H       4)
-         (* I-d     (eagle-qrow-bytes H qtype))
-         (* I-d     (eagle-qrow-bytes H qtype))
-         (* H       (eagle-qrow-bytes I-d qtype))
-         (* H       4)))))
+      (if lowrank?
+        ;; Low-Rank Residual Bottleneck layout (`R = q-dim`):
+        ;; `g_fc[4H]` + `W_in[R,2H]` + `wn_z0[R]` + `W_qkv[qkv,R]` + `W_o[R,R]` +
+        ;; `wn_ffn[R]` + `W_gate/up[I_d,R]` + `W_down[R,I_d]` + `wn_up[R]` +
+        ;; `W_out[H,R]` + `wn_out[H]`.
+        (+ (* 4 H     4)
+           (* q-dim   (eagle-qrow-bytes (* 2 H) qtype))
+           (* q-dim   4)
+           (* qkv-dim (eagle-qrow-bytes q-dim qtype))
+           (* q-dim   (eagle-qrow-bytes q-dim qtype))
+           (* q-dim   4)
+           (* I-d     (eagle-qrow-bytes q-dim qtype))
+           (* I-d     (eagle-qrow-bytes q-dim qtype))
+           (* q-dim   (eagle-qrow-bytes I-d qtype))
+           (* q-dim   4)
+           (* H       (eagle-qrow-bytes q-dim qtype))
+           (* H       4))
+        (+ (* H       (eagle-qrow-bytes (* 3 H) qtype))
+           (if dir-2h?
+             (* qkv-dim (eagle-qrow-bytes (* 2 H) qtype))
+             (+ (* H       (eagle-qrow-bytes (* 2 H) qtype))
+                (* H       4)
+                (* qkv-dim (eagle-qrow-bytes H qtype))))
+           (* H       (eagle-qrow-bytes q-dim qtype))
+           (* H       4)
+           (* I-d     (eagle-qrow-bytes H qtype))
+           (* I-d     (eagle-qrow-bytes H qtype))
+           (* H       (eagle-qrow-bytes I-d qtype))
+           (* H       4))))))
 
 ;; Exact Draft KV Cache byte size (`K + V` FP32 across `max_seq + 16` slots).
 (def (eagle-draft-kv-bytes (n-kv : :fixnum) (hd : :fixnum)
@@ -380,15 +400,15 @@
   compiled-plan: (compile-eagle-rollout-plan (.@ self edges))
   step-count:    (fx+ 1 (vector-length (.@ self compiled-plan))))
 
-;; High-entropy Tier-2 compact probe: root + top-1 continuation (2 total steps, `< 0.5 ms`).
+;; High-entropy Tier-2 compact probe: root + depth-2 spine (3 total steps, `< 0.9 ms`).
 (.def (EagleNarrowProbeTopology. self [EagleRolloutTopologyBase.])
   topology-id: 'narrow-probe
-  edges:       '((0 . 0)))
+  edges:       '((0 . 0) (1 . 0)))
 
-;; Medium-entropy cold-prose bushy tree: root top-2 forks + depth-3 spine (4 total steps, `< 1.0 ms`).
+;; Medium-entropy cold-prose bushy tree: root top-2 forks + depth-4 spine (5 total steps, `< 1.4 ms`).
 (.def (EagleBushyProseTopology. self [EagleRolloutTopologyBase.])
   topology-id: 'bushy-prose
-  edges:       '((0 . 0) (0 . 1) (1 . 0)))
+  edges:       '((0 . 0) (0 . 1) (1 . 0) (3 . 0)))
 
 ;; Medium-low entropy balanced spine + sibling fork (5 total steps, `< 1.2 ms`).
 (.def (EagleBalancedBranchTopology. self [EagleRolloutTopologyBase.])

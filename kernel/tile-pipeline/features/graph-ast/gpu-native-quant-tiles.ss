@@ -514,14 +514,19 @@
           (decl uint hs4_idx (bit-or (shl (shr tid (int 6)) (int 3)) nc4))
           (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn) (call ulong nk64)) (ul 1152))))
           (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+          (decl uint2 v_cur  (ref (cast-ro uint2 tptr) tid))
+          (decl half4 hd_cur (ref (cast-ro half4 (+ tptr (ul 1024))) hs4_idx))
           (for-unroll (m ms)
             (decl float4 ,(%sym "a" m) (call float4 (f 0.0)))
             (decl (gptr-ro float) ,(%sym "xp" m) (+ (+ X (* (call ulong (+ b0 (call min (u ,m) (- bm (u 1))))) (call ulong K))) (shl kg (int 2)))))
           (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
-            (decl (gptr-ro uchar) tc (+ tptr (* (call ulong kp) (ul 1152))))
-            (decl uint2 vc (ref (cast-ro uint2 tc) tid))
-            (decl half4 hd (ref (cast-ro half4 (+ tc (ul 1024))) hs4_idx))
-            (decl uint vx (field vc x)) (decl uint vy (field vc y))
+            (decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
+            (decl half4 hd hd_cur)
+            (decl uint kp1 (+ kp (u 1)))
+            (if (< kp1 nk64)
+              ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
+               (set! v_cur  (ref (cast-ro uint2 tnx) tid))
+               (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
             (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
             (decl uint k0 (shl kp (int 6)))
             (for-unroll (m ms)
@@ -635,14 +640,19 @@
           (decl uint hs4_idx (bit-or (shl (shr tid (int 6)) (int 3)) nc4))
           (decl (gptr-ro uchar) tptr (+ W_gpu (* (* (call ulong tn) (call ulong nk64)) (ul 1152))))
           (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+          (decl uint2 v_cur  (ref (cast-ro uint2 tptr) tid))
+          (decl half4 hd_cur (ref (cast-ro half4 (+ tptr (ul 1024))) hs4_idx))
           (for-unroll (m ms)
             (decl float4 ,(%sym "a" m) (call float4 (f 0.0)))
             (decl (gptr-ro float) ,(%sym "xp" m) (+ (+ X (* (call ulong (+ b0 (call min (u ,m) (- bm (u 1))))) (call ulong K))) (shl kg (int 2)))))
           (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
-            (decl (gptr-ro uchar) tc (+ tptr (* (call ulong kp) (ul 1152))))
-            (decl uint2 vc (ref (cast-ro uint2 tc) tid))
-            (decl half4 hd (ref (cast-ro half4 (+ tc (ul 1024))) hs4_idx))
-            (decl uint vx (field vc x)) (decl uint vy (field vc y))
+            (decl uint vx (field v_cur x)) (decl uint vy (field v_cur y))
+            (decl half4 hd hd_cur)
+            (decl uint kp1 (+ kp (u 1)))
+            (if (< kp1 nk64)
+              ((decl (gptr-ro uchar) tnx (+ tptr (* (call ulong kp1) (ul 1152))))
+               (set! v_cur  (ref (cast-ro uint2 tnx) tid))
+               (set! hd_cur (ref (cast-ro half4 (+ tnx (ul 1024))) hs4_idx))))
             (splice (%emit-unpack-ktrans-reg4 L 'vx 'vy 'hd "w"))
             (decl uint k0 (shl kp (int 6)))
             (for-unroll (m ms)
@@ -683,7 +693,7 @@
   impl-name: 'f32-dual-linear-concat-fused
   op-kind: 'linear dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_qmm"
   accum-prec: 'fp32-zero-ulp
-  bm: 4 bn: 4 bk: 128 bank-pad: 0 warps: 4 min-batch: 2 max-batch: 16
+  bm: 4 bn: 4 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 16
   sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
   pso-name: "mg_qmm_f32_dual_concat_b"
   .emit-ast:
@@ -730,12 +740,17 @@
 (def +q4-gpu-native-op-catalog+
   (list
     Q4GpuTilePackOp.
+    (.cc Q4GpuRegLinearOp.  bm: 1  bn: 32 warps: 4 min-batch: 1 max-batch: 1)
+    (.cc Q4GpuRegLinearOp.  bm: 2  bn: 32 warps: 4 min-batch: 2 max-batch: 2)
     (.cc Q4GpuRegLinearOp.  bm: 4  bn: 32 warps: 4 min-batch: 3 max-batch: 4)
     (.cc Q4GpuTileLinearOp. bm: 8  bn: 32 warps: 4 min-batch: 5 max-batch: 8)
     (.cc Q4GpuTileLinearOp. bm: 16 bn: 32 warps: 4 min-batch: 9 max-batch: 16)
+    (.cc Q4GpuRegGluOp.     bm: 1  bn: 32 warps: 4 min-batch: 1 max-batch: 1)
+    (.cc Q4GpuRegGluOp.     bm: 2  bn: 32 warps: 4 min-batch: 2 max-batch: 2)
     (.cc Q4GpuRegGluOp.     bm: 4  bn: 32 warps: 4 min-batch: 3 max-batch: 4)
     (.cc Q4GpuTileGluOp.    bm: 8  bn: 32 warps: 4 min-batch: 5 max-batch: 8)
     (.cc Q4GpuTileGluOp.    bm: 16 bn: 32 warps: 8 min-batch: 9 max-batch: 16)
+    (.cc Q4GpuRegLmHeadOp.  bm: 1  bn: 32 warps: 4 min-batch: 1 max-batch: 1)
     (.cc Q4GpuRegLmHeadOp.  bm: 4  bn: 32 warps: 4 min-batch: 2 max-batch: 4)
     (.cc Q4GpuTileLmHeadOp. bm: 8  bn: 32 warps: 4 min-batch: 5 max-batch: 8)
     (.cc Q4GpuTileLmHeadOp. bm: 16 bn: 32 warps: 4 min-batch: 9 max-batch: 16)

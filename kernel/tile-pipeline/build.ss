@@ -99,6 +99,8 @@
         "features/graph-ast/eagle-distill-tiles"
         "features/graph-ast/eagle-draft-tiles"
         "features/graph-ast/gpu-native-quant-tiles"
+        "features/graph-ast/ordered-spine-fused-quant-tiles"
+        "features/graph-ast/mimo-dark-slot-tiles"
         "features/graph-ast/grouped-verify-attn-tiles"
         "features/graph-ast/paired-k-verify-tiles"
         "features/graph-ast/zero-shift-hoisted-tiles"

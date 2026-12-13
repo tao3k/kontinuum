@@ -20,6 +20,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles
@@ -51,6 +53,8 @@
           (emit-exact-lmhead-pruning-tiles-ast)
           (emit-zero-shift-hoisted-tiles-ast)
           (emit-gpu-native-quant-tiles-ast)
+          (emit-ordered-spine-fused-quant-tiles-ast)
+          (emit-mimo-dark-slot-tiles-ast)
           (emit-eagle-draft-tiles-ast)
           (emit-eagle-distill-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)

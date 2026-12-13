@@ -22,6 +22,7 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         "device-program.ss"
         "device-program-waves.ss"
+        "graph-dispatch-spec.ss"
         "graph-dispatch-encoder.ss"
         "device-wave-actuator.ss"
         "exact-lmhead-pruner.ss"
@@ -29,11 +30,14 @@
         "gpu-native-weight-arena.ss"
         "geometric-wave-horizon.ss"
         "eagle-tree-draft-engine.ss"
+        "canonical-quotient-verifier.ss"
         "cross-turn-cartridge.ss"
         "features/structural-grammar/types.ss"
         "features/structural-grammar/registry.ss"
         "features/structural-grammar/engine.ss"
         "features/structural-grammar/grammar-frontends.ss"
+        "features/structural-grammar/thought-graph-wy-fold.ss"
+        "features/structural-grammar/thought-graph-decode-hook.ss"
         "features/jacobi-lookahead/device-driver.ss"
         "features/jacobi-lookahead/suffix-tree-drafter.ss"
         "features/jacobi-lookahead/tree-grammar-driver.ss")
@@ -47,6 +51,9 @@
   epistemic-chat-attach-json-template!
   epistemic-chat-attach-antlr4!
   epistemic-chat-clear-grammar!
+  epistemic-chat-set-verify-mode!
+  epistemic-chat-attach-thought-transducer!
+  epistemic-chat-clear-thought-transducer!
   epistemic-chat-begin-turn-tokens!
   epistemic-chat-begin-turn!
   epistemic-chat-append-user-turn!
@@ -80,6 +87,11 @@
    (bpe-codec       : :t)
    (q4gpu-arena     : :t)
    (eagle-engine    : :t)
+   (quotient-sess   : :t)
+   (thought-tr      : :t)       ;; optional RFC-0004 `epistemic-decode-transducer`
+   (thought-bypass  : :fixnum)  ;; warm capsule zero-wave `<think>` bypasses
+   (thought-cuts    : :fixnum)  ;; live `ASCENT` `"</think>\n\n"` short-circuits
+   (thought-reclaim : :fixnum)  ;; reclaimed KV scratch tokens via Ternary `WY-Fold`
    (cur-tok         : :fixnum)
    (turn-seq        : :fixnum)
    (last-plan       : :t)
@@ -143,14 +155,17 @@
                                  moe-active-k:    (moe-active-k : :fixnum := 5)
                                  enable-q4gpu?:   (enable-q4gpu? 'auto)
                                  keg3-path:       (keg3-path #f)
-                                 sub-ms-slot:     (sub-ms-slot #f))
+                                 sub-ms-slot:     (sub-ms-slot #f)
+                                 verify-mode:     (verify-mode : :symbol := 'strict-bit-zero-ulp)
+                                 quotient-policy: (quotient-policy : :symbol := 'prose-lexical)
+                                 quotient-opt:    (quotient-opt #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
          (tenc   (make-metal-tape-encoder g))
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'pareto-f32 3 16)))
+         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'pareto-f32 2 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -158,8 +173,20 @@
          (_wprn  (when prn (exact-lmhead-pruner-warmup-psos! prn)))
          (_wgpu  (%warmup-decode-gpu-residency! sess g tenc prn))
          (moe-sp (and enable-moe-sp? prn (moe-sparse-driver-create g tenc prn moe-active-k)))
+         (qsess  (cond
+                   ((canonical-quotient-session? quotient-opt) quotient-opt)
+                   ((eq? verify-mode 'canonical-quotient-zero-ulp)
+                    (let* ((taps (discover-eagle-hidden-taps g))
+                           (V    (if (eagle-hidden-taps-supported? taps)
+                                   (eagle-hidden-taps-vocab-size taps)
+                                   (model-session-vocab-size sess))))
+                      (make-bpe-quotient-session
+                        V (lambda (tid) (model-session-decode-tokens->string sess (list tid)))
+                        policy: quotient-policy)))
+                   (else #f)))
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
-                                             pruner-opt: prn sub-ms-slot: sub-ms-slot))
+                                             pruner-opt: prn sub-ms-slot: sub-ms-slot
+                                             quotient-opt: qsess))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
          (eagle  (and keg3-path
                       (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws))))
@@ -175,7 +202,7 @@
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar eagle 0 0 #f
+      sess cart jdrv ws greg codec q4ar eagle qsess #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -195,10 +222,45 @@
     (set! d.total-dec-toks 0))
   (void))
 
+;; Attach/clear an opt-in RFC-0004 `epistemic-decode-transducer` (`Thought-Graph-AST`
+;; + Ternary `WY-Fold` + 60-bit Conformal `ASCENT` `<think>` spin-wave eliminator).
+(def (epistemic-chat-attach-thought-transducer! (drv : epistemic-chat-driver) tr) => :void
+  (set! (epistemic-chat-driver-thought-tr drv) tr)
+  (void))
+
+(def (epistemic-chat-clear-thought-transducer! (drv : epistemic-chat-driver)) => :void
+  (set! (epistemic-chat-driver-thought-tr drv) #f)
+  (set-prefill-post-softcap-mu2! 0.0)
+  (void))
+
 (def (epistemic-chat-clear-grammar! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (pb-session-attach-grammar! d.wave-sess #f #f #f))
   (void))
+
+;; Opt-in RFC-0005 Dim I-B Dual-Syscall mode switcher (`'strict-bit-zero-ulp` default
+;; vs `'canonical-quotient-zero-ulp`). Strictly isolated from default `0-ULP`!
+(def (epistemic-chat-set-verify-mode! (drv : epistemic-chat-driver)
+                                      (mode : :symbol := 'strict-bit-zero-ulp)
+                                      policy:       (policy : :symbol := 'prose-lexical)
+                                      quotient-opt: (quotient-opt #f)) => :symbol
+  (using (d drv :- epistemic-chat-driver)
+    (let ((qs (cond
+                ((eq? mode 'strict-bit-zero-ulp) #f)
+                ((canonical-quotient-session? quotient-opt) quotient-opt)
+                ((eq? mode 'canonical-quotient-zero-ulp)
+                 (let* ((g    (model-session-graph d.sess))
+                        (taps (discover-eagle-hidden-taps g))
+                        (V    (if (eagle-hidden-taps-supported? taps)
+                                (eagle-hidden-taps-vocab-size taps)
+                                256000)))
+                   (make-bpe-quotient-session
+                     V (lambda (tid) (model-session-decode-tokens->string d.sess (list tid)))
+                     policy: policy)))
+                (else (error "epistemic-chat-set-verify-mode!: unknown verify-mode" mode)))))
+      (set! d.quotient-sess qs)
+      (jacobi-metal-set-quotient! d.jdrv qs)
+      mode)))
 
 (def (%attach-compiled-grammar! (d : epistemic-chat-driver) (gname : :symbol) (hard-r1? : :boolean)) => :boolean
   (let ((snap (pin-turn-grammar-snapshot gname (fx+ d.turn-seq 1) d.grammar-reg)))
@@ -410,8 +472,39 @@
                          (epistemic-wave-session-grammar-raw-opt d.wave-sess)))
            (acc     d.out-acc-buf)
            (ctmp    d.commit-tmp)
-           (t0      (%now-ms)))
-      (let lp ((emitted '()) (n-em 0) (nan-c 0))
+           (tr      (and (epistemic-decode-transducer? d.thought-tr)
+                         (:- d.thought-tr epistemic-decode-transducer)))
+           (t0      (%now-ms))
+           (init-em '())
+           (init-n  0))
+      ;; Opt-in RFC-0004 Turn-Start Warm Capsule L0 Intercept (`0` `<think>` waves on hit!)
+      (when tr
+        (let* ((dir  (epistemic-decode-transducer-begin-turn! tr))
+               (act  (epistemic-decode-step-directive-action dir))
+               (inj  (epistemic-decode-step-directive-inject-text dir)))
+          (set! d.thought-reclaim (epistemic-decode-step-directive-reclaimed-kv-tokens dir))
+          (set-prefill-post-softcap-mu2!
+            (thought-ternary-cut-state-emuu-logmass-mu2 (epistemic-decode-transducer-ternary-cut tr)))
+          (when (and (eq? act 'warm-capsule-bypass-think) (fx> (string-length inj) 0))
+            (set! d.thought-bypass (fx+ d.thought-bypass 1))
+            (let* ((itoks (model-session-encode-text d.sess inj))
+                   (in-n  (length itoks)))
+              (when (fx> in-n 0)
+                ;; Sync `cur-tok + inject-text[0..in-n-2]` onto GPU in 1 wave -> `cur-tok = last`!
+                (let* ((sync-v (make-s32vector in-n 0)))
+                  (s32vector-set! sync-v 0 d.cur-tok)
+                  (let flp ((xs itoks) (j 1))
+                    (when (and (pair? xs) (fx< j in-n))
+                      (s32vector-set! sync-v j (:- (car xs) :fixnum))
+                      (flp (cdr xs) (fx+ j 1))))
+                  (let ((prog (model-session-graph d.sess))
+                        (tenc (jacobi-metal-driver-tenc d.jdrv)))
+                    (gpu-prog-sync-forced-span! prog tenc sync-v in-n 0)
+                    (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n)))
+                (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum))
+                (set! init-em (reverse itoks))
+                (set! init-n in-n))))))
+      (let lp ((emitted init-em) (n-em init-n) (nan-c 0) (tr-closed? (and tr (epistemic-decode-transducer-closed? tr))))
         (if (or (fx>= n-em max-tokens)
                 (and graw (fx> n-em 0) (lr-structural-oracle-accepted? graw)))
           (let* ((ids   (reverse emitted))
@@ -441,10 +534,38 @@
                       (s32vector-set! ctmp (fx+ i 1) (s32vector-ref acc i)))
                     (cross-turn-record-committed-span! d.cartridge ctmp 0 n-acc))
                   (set! d.cur-tok (s32vector-ref acc (fx- n-acc 1)))
-                  ;; Scan `acc[0..n-acc-1]` for EOS
-                  (let scan ((i 0) (em emitted) (cnt n-em))
+                  ;; Scan `acc[0..n-acc-1]` for EOS, and optionally drive RFC-0004 `Thought-Graph-AST`
+                  ;; O(1) clause-boundary transducer (`force-close-think-r1-hard` -> inject `</think>\n\n`!).
+                  (let scan ((i 0) (em emitted) (cnt n-em) (chunk-ids '()))
                     (if (fx>= i n-acc)
-                      (lp em cnt nan-c)
+                      (if (and tr (not tr-closed?) (pair? chunk-ids))
+                        (let* ((cstr (model-session-decode-tokens->string d.sess (reverse chunk-ids)))
+                               (dir  (epistemic-decode-transducer-step! tr cstr))
+                               (act  (epistemic-decode-step-directive-action dir))
+                               (inj  (epistemic-decode-step-directive-inject-text dir)))
+                          (set! d.thought-reclaim (epistemic-decode-step-directive-reclaimed-kv-tokens dir))
+                          (set-prefill-post-softcap-mu2!
+                            (thought-ternary-cut-state-emuu-logmass-mu2 (epistemic-decode-transducer-ternary-cut tr)))
+                          (if (and (eq? act 'force-close-think-r1-hard) (fx> (string-length inj) 0))
+                            (let* ((itoks (model-session-encode-text d.sess inj))
+                                   (in-n  (length itoks)))
+                              (set! d.thought-cuts (fx+ d.thought-cuts 1))
+                              (if (fx<= in-n 0)
+                                (lp em cnt nan-c #t)
+                                (let ((sync-v (make-s32vector in-n 0))
+                                      (prog   (model-session-graph d.sess))
+                                      (tenc   (jacobi-metal-driver-tenc d.jdrv)))
+                                  (s32vector-set! sync-v 0 d.cur-tok)
+                                  (let flp ((xs itoks) (j 1))
+                                    (when (and (pair? xs) (fx< j in-n))
+                                      (s32vector-set! sync-v j (:- (car xs) :fixnum))
+                                      (flp (cdr xs) (fx+ j 1))))
+                                  (gpu-prog-sync-forced-span! prog tenc sync-v in-n 0)
+                                  (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n)
+                                  (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum))
+                                  (lp (append (reverse itoks) em) (fx+ cnt in-n) nan-c #t))))
+                            (lp em cnt nan-c (epistemic-decode-transducer-closed? tr))))
+                        (lp em cnt nan-c tr-closed?))
                       (let ((tk (s32vector-ref acc i)))
                         (if (memv tk eos-ids)
                           (let* ((ids (reverse em))
@@ -455,7 +576,7 @@
                             (set! d.total-dec-toks (fx+ d.total-dec-toks cnt))
                             (cross-turn-capture-checkpoint! d.cartridge d.cur-tok)
                             (values txt ids ms nan-c))
-                          (scan (fx+ i 1) (cons tk em) (fx+ cnt 1)))))))))))))))
+                          (scan (fx+ i 1) (cons tk em) (fx+ cnt 1) (cons tk chunk-ids)))))))))))))))
 
 (def (epistemic-chat-stats (drv : epistemic-chat-driver)) => :list
   (using (d drv :- epistemic-chat-driver)
@@ -474,6 +595,13 @@
           (bpat-gb               . ,(cdr (assq 'bpat-gb es)))
           (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
           (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
+          (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)
+                                         (quotient-session-stats (:- d.quotient-sess canonical-quotient-session))))
+          (thought-graph         . ((attached?          . ,(and (epistemic-decode-transducer? d.thought-tr) #t))
+                                    (warm-bypasses      . ,d.thought-bypass)
+                                    (short-circuits     . ,d.thought-cuts)
+                                    (reclaimed-kv-toks  . ,d.thought-reclaim)
+                                    (post-softcap-mu2   . ,(prefill-post-softcap-mu2))))
           (cartridge             . ,cs)
           (wave                  . ,ws)))))
 

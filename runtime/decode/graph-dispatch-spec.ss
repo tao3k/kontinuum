@@ -12,6 +12,7 @@
 ;;; dimensions, ZERO FFI, ZERO vendor syntax.
 
 (import (only-in :clan/poo/object .@ .call object-revision)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u8v-le)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/profiles/platforms/objects
                  active-machine-profile
@@ -48,6 +49,8 @@
   graph-dispatch-spec-cache-stats
   prefill-audit-exact?
   set-prefill-audit-exact!
+  prefill-post-softcap-mu2
+  set-prefill-post-softcap-mu2!
   epistemic-attn-dispatch-plan)
 
 (def (plan-name p) (car p))
@@ -199,6 +202,20 @@
             (lp (fx+ g 1) m)
             (lp2 (fx+ j 1) (bitwise-ior m (arithmetic-shift 1 (fx+ (fx* g gqa) j))))))))))
 
+;; RFC-0004/0005 Post-Softcap Log-Mass Shift `mu_C^(2) >= 0` from Ternary `WY-Fold`
+(def %prefill-post-softcap-mu2 0.0)
+(def (prefill-post-softcap-mu2) %prefill-post-softcap-mu2)
+(def (set-prefill-post-softcap-mu2! v)
+  (set! %prefill-post-softcap-mu2 (flmax 0.0 (exact->inexact v)))
+  %prefill-post-softcap-mu2)
+
+(def (%f32->u32-bits (x : :flonum)) => :fixnum
+  (let ((u (f32->u8v-le x)))
+    (fxior (u8vector-ref u 0)
+           (fxarithmetic-shift-left (u8vector-ref u 1) 8)
+           (fxarithmetic-shift-left (u8vector-ref u 2) 16)
+           (fxarithmetic-shift-left (u8vector-ref u 3) 24))))
+
 (def (epistemic-attn-dispatch-plan (n-q : :fixnum) (n-kv : :fixnum) (hd : :fixnum)
                                    (swa-w : :fixnum) (max-blks : :fixnum) (B : :fixnum))
   (and (fx>= B 33)
@@ -222,8 +239,11 @@
                   (pmask (head-role-split-plan-retrieval-head-mask plan))
                   (rlo   (bitwise-and pmask #xFFFFFFFF))
                   (rhi   (bitwise-and (arithmetic-shift pmask -32) #xFFFFFFFF))
-                  (flgs  (if ae? 11 7))            ;; bit0=super32, bit1=epi_score, bit2=head_role_split, bit3=strict_0ulp_annihilate
-                  (theta (if ae? #x41900000 #x41600000))) ;; 18.0f + log(32*M_rem) + |O|>=0.5 (strict 0-ULP) vs 14.0f (epistemic)
+                  (flgs  (if ae? 11 7))            ;; bit0=super32, bit1=epi_score, bit2=head_role_split, bit3=rfc0005-strict-0ulp
+                  (mu2   %prefill-post-softcap-mu2)
+                  (theta (if (fl> mu2 0.0)
+                           (%f32->u32-bits (fl+ (if ae? 18.0218267 14.0) mu2))
+                           (if ae? #x41902CB0 #x41600000)))) ;; 18.02182f (2^-26 + floor + ln(32*M_rem)) + optional mu_C^(2)
              (list pso br
                    (head-role-split-plan-sink-blocks plan)
                    (head-role-split-plan-local-blocks plan)

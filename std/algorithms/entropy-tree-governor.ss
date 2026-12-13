@@ -315,12 +315,12 @@
     (if has-moe? (flmax 0.0 moe-lambda) 0.0)
     (flmax 0.0 margin-eps)
     (%clamp-fl max-obs-f 0.01 0.50)
-    0.85
-    (if has-moe? 20.0 17.0)
-    (if has-moe? 1.28 1.20)
-    (if has-moe? 1.95 1.80)
-    (if has-moe? 2.45 2.02)
-    (if has-moe? 3.60 3.30)
+    1.0
+    (if has-moe? 20.0 16.7)
+    (if has-moe? 1.28 1.42)
+    (if has-moe? 1.95 2.00)
+    (if has-moe? 2.45 2.16)
+    (if has-moe? 3.60 3.29)
     0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
@@ -377,7 +377,12 @@
                            ((fx<= (car ws) cap) (lp (cdr ws) (cons (car ws) acc)))
                            (else (lp (cdr ws) acc)))))
                (best-b 1)
-               (best-g (fl+ 1.0 g.margin-eps))
+               (obs0   (flmax 0.0 (:- (obs-ratio-fn 2) :flonum)))
+               ;; Marginal baseline: if observer rollout already ran (`obs0 > 0`),
+               ;; throwing away a valid tree still pays `1 + obs0` on `B = 1`!
+               (best-g (if (fl> obs0 0.001)
+                         (fl/ (fl+ 1.0 (fl* 0.5 g.margin-eps)) (fl+ 1.0 obs0))
+                         (fl+ 1.0 g.margin-eps)))
                (best-el 1.0)
                (best-c 1.0)
                (best-ok? #t))
@@ -388,8 +393,8 @@
                      (obs (flmax 0.0 (:- (obs-ratio-fn B) :flonum)))
                      (obs-frac (fl/ obs (flmax 1.0 tau)))
                      (ok? (or (fl<= obs 0.0001)
-                              (and (fl<= obs-frac (fl* g.max-obs-frac (fl/ (fl- el 1.0) (flmax 1.0 el))))
-                                   (fl> (fl/ el (fl+ tau obs)) 1.0))))
+                              (and (fl<= obs-frac g.max-obs-frac)
+                                   (fl> (fl/ el (fl+ tau obs)) (fl/ 1.0 (fl+ 1.0 obs))))))
                      (c   (fl+ tau obs))
                      (gn  (fl/ el (flmax 0.001 c))))
                 (when (not ok?)
@@ -462,12 +467,13 @@
               ((fx<= B 4) (set! g.tau-b4 (fl+ (fl* 0.80 g.tau-b4) (fl* 0.20 r))))
               ((fx<= B 8) (set! g.tau-b8 (fl+ (fl* 0.80 g.tau-b8) (fl* 0.20 r))))
               (else       (set! g.tau-b16 (fl+ (fl* 0.80 g.tau-b16) (fl* 0.20 r))))))))
-      ;; Online acceptance calibration `kappa`
+      ;; Online acceptance calibration `kappa` (clamped `[0.65, 1.15]` to prevent
+      ;; transient single-token entropy spikes from triggering a permanent throttle spiral)
       (when (and (fx> B 1) (fl> predicted-el 1.05))
-        (let ((ratio (%clamp-fl (fl/ (exact->inexact na) predicted-el) 0.20 1.25)))
+        (let ((ratio (%clamp-fl (fl/ (exact->inexact na) predicted-el) 0.50 1.25)))
           (set! g.kappa-ewma (%clamp-fl (fl+ (fl* 0.85 g.kappa-ewma)
                                              (fl* 0.15 (fl* g.kappa-ewma ratio)))
-                                        0.20 1.0))))))
+                                        0.65 1.15))))))
   (void))
 
 ;; ---------------------------------------------------------------------------

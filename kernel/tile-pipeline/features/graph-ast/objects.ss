@@ -42,6 +42,7 @@
          'hc-ssm-gdn-ser
          'hc-ssm-gdn-wy
          'hc-ssm-pre
+         'mimo-dark-slot-tiles
          'moe-amx-and-lmhead
          'moe-buckets-and-small
          'moe-gdn-decode-tiles
@@ -49,6 +50,7 @@
          'moe-router-mass-tiles
          'narrow-quant-decode-tiles
          'oopp-pyramid-conv-tiles
+         'ordered-spine-fused-quant-tiles
          'paired-k-amx-tiles
          'paired-k-verify-tiles
          'ptq-tglut-tiles

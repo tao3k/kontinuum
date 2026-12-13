@@ -27,6 +27,7 @@
         "../../device-program-waves.ss"
         "../../graph-dispatch-encoder.ss"
         "../../exact-lmhead-pruner.ss"
+        "../../canonical-quotient-verifier.ss"
         "types.ss"
         "engine.ss")
 
@@ -39,6 +40,7 @@
   jacobi-device-observe-external-tokens!
   jacobi-device-draft-v!
   jacobi-device-exec-wave!
+  jacobi-device-set-quotient!
   jacobi-device-driver-stats
   JacobiDeviceDriver.
   ;; Compatibility aliases
@@ -48,6 +50,7 @@
   jacobi-metal-observe-external-tokens!
   jacobi-metal-draft-v!
   jacobi-metal-exec-wave!
+  jacobi-metal-set-quotient!
   jacobi-metal-driver-stats
   JacobiMetalDriver.)
 
@@ -107,7 +110,8 @@
    (tokens-committed : :fixnum)
    (j-slots-total    : :fixnum)
    (confined-drops   : :fixnum)
-   (last-wave-ncmp?  : :boolean))
+   (last-wave-ncmp?  : :boolean)
+   (quotient-opt     : :t))
   transparent: #t
   final: #t)
 
@@ -116,7 +120,8 @@
                                  init-budget:  (init-budget : :fixnum := 1)
                                  pruner-opt:   (pruner-opt #f)
                                  sub-ms-slot:  (sub-ms-slot #f)
-                                 baseline-us:  (baseline-us : :flonum := 18000.0))
+                                 baseline-us:  (baseline-us : :flonum := 18000.0)
+                                 quotient-opt: (quotient-opt #f))
   => jacobi-metal-driver
   (let* ((has-moe? (and prog (%prog-has-moe? prog)))
          (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
@@ -134,7 +139,11 @@
       cbuf (make-u32vector 1 0) (make-u32vector 4 0)
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 #f)))
+      baseline-us 0 0 0 0 #f quotient-opt)))
+
+(def (jacobi-metal-set-quotient! (drv : jacobi-metal-driver) quotient-opt) => :void
+  (set! (jacobi-metal-driver-quotient-opt drv) quotient-opt)
+  (void))
 
 (def (jacobi-metal-driver-reset! (drv : jacobi-metal-driver)
                                  (init-budget : :fixnum := 3)) => :void
@@ -348,6 +357,11 @@
       (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
         (s32vector-set! t-s32 i (s32vector-ref v-toks i))
         (s32vector-set! p-s32 i (s32vector-ref v-pars i)))
+      ;; Opt-in RFC-0005 Dim I-B: project non-root draft tokens into `V_N = {v : N(v)=v}` before GPU staging!
+      (when (and (canonical-quotient-session? d.quotient-opt)
+                 (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
+                 (fx= fpl 0))
+        (quotient-project-draft-tree! (:- d.quotient-opt canonical-quotient-session) t-s32 p-s32 v-clamped))
       ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
       ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
       ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
@@ -417,8 +431,17 @@
                     (values 0 1 0 0))
                   ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
                   ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
-                  (let* ((cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl))
+                  ;; Default (`quotient-opt = #f`): strict bit-exact `0-ULP`; opt-in
+                  ;; `canonical-quotient-zero-ulp`: idempotent `N(y_d) == y_d == N(y_t)`.
+                  (let* ((q-fn  (and (canonical-quotient-session? d.quotient-opt)
+                                     (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
+                                     (let ((qs (:- d.quotient-opt canonical-quotient-session)))
+                                       (lambda (dt tt) (quotient-admit-token-match! qs dt tt)))))
+                         (cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl q-fn))
                          (n-acc (emmu-kv-commit-result-n-acc cres))
+                         (_qob  (when (canonical-quotient-session? d.quotient-opt)
+                                  (quotient-session-observe-tokens!
+                                    (:- d.quotient-opt canonical-quotient-session) out-accepted n-acc)))
                          (ncmp? (emmu-kv-commit-result-needs-compact? cres))
                          (new-p (emmu-kv-commit-result-new-spine-len cres))
                          (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
@@ -495,7 +518,9 @@
         (roi-shrinks      . ,(jacobi-roi-snapshot-roi-shrink-count roi))
         (roi-canaries     . ,(jacobi-roi-snapshot-roi-canary-count roi))
         (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
-        (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))))))
+        (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))
+        (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
+                                  (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
 
 (.def (JacobiDeviceDriver. self [AlgorithmEngineBase.])
   feature-name:        'decode-disjoint-parallel-jacobi-lookahead-device
@@ -505,6 +530,7 @@
   seed-tokens!:        jacobi-metal-seed-tokens!
   draft-v!:            jacobi-metal-draft-v!
   exec-wave!:          jacobi-metal-exec-wave!
+  set-quotient!:       jacobi-metal-set-quotient!
   stats:               jacobi-metal-driver-stats)
 
 (def create-jacobi-device-driver            create-jacobi-metal-driver)
@@ -513,5 +539,6 @@
 (def jacobi-device-observe-external-tokens! jacobi-metal-observe-external-tokens!)
 (def jacobi-device-draft-v!                 jacobi-metal-draft-v!)
 (def jacobi-device-exec-wave!               jacobi-metal-exec-wave!)
+(def jacobi-device-set-quotient!            jacobi-metal-set-quotient!)
 (def jacobi-device-driver-stats             jacobi-metal-driver-stats)
 (def JacobiMetalDriver.                     JacobiDeviceDriver.)

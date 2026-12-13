@@ -206,7 +206,8 @@
                                   pred-s32
                                   out-accepted-s32
                                   (commit-limit-opt #f)
-                                  (forced-prefix-len : :fixnum := 0))
+                                  (forced-prefix-len : :fixnum := 0)
+                                  (quotient-match-fn #f))
   => emmu-kv-commit-result
   (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
          (c-lim    (if (and (fixnum? commit-limit-opt) (fx> commit-limit-opt 0))
@@ -235,15 +236,31 @@
         (when (fx< cur n-acc)
           (error "emmu-kv-commit-greedy-path!: monotonicity violation acc[i] < i" cur n-acc))
         (u32vector-set! acc n-acc cur)
-        (s32vector-set! out-accepted-s32 n-acc pred-tok)
-        ;; Find earliest committable child (`< c-lim`) of `cur` whose token equals `pred-tok`
-        (let ((match-child
-                (let scan ((j (fx+ cur 1)))
-                  (cond ((fx>= j c-lim) -1)
-                        ((and (fx= (s32vector-ref eff-pars j) cur)
-                              (fx= (s32vector-ref eff-toks j) pred-tok))
-                         j)
-                        (else (scan (fx+ j 1)))))))
+        ;; Find earliest committable child (`< c-lim`) of `cur`:
+        ;;   1. Always prefer strict bit-exact match `eff-toks[j] == pred-tok`.
+        ;;   2. Under opt-in RFC-0005 Dim I-B (`quotient-match-fn`), fall back to an
+        ;;      idempotent canonical quotient match and emit `eff-toks[j]` so GPU KV/GDN
+        ;;      slot and transcript token stay 100% identical (zero schizophrenia!).
+        (let* ((strict-child
+                 (let scan ((j (fx+ cur 1)))
+                   (cond ((fx>= j c-lim) -1)
+                         ((and (fx= (s32vector-ref eff-pars j) cur)
+                               (fx= (s32vector-ref eff-toks j) pred-tok))
+                          j)
+                         (else (scan (fx+ j 1))))))
+               (match-child
+                 (if (or (fx>= strict-child 0) (not quotient-match-fn))
+                   strict-child
+                   (let qscan ((j (fx+ cur 1)))
+                     (cond ((fx>= j c-lim) -1)
+                           ((and (fx= (s32vector-ref eff-pars j) cur)
+                                 (quotient-match-fn (s32vector-ref eff-toks j) pred-tok))
+                            j)
+                           (else (qscan (fx+ j 1)))))))
+               (emit-tok (if (and (fx>= match-child 0) (fx< strict-child 0))
+                           (s32vector-ref eff-toks match-child)
+                           pred-tok)))
+          (s32vector-set! out-accepted-s32 n-acc emit-tok)
           (if (and (fx>= match-child 0) (fx< next-acc c-lim))
             (lp match-child next-acc nc?)
             (let ((new-spine (fx+ pos0 next-acc))

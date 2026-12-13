@@ -11,13 +11,21 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/eagle-self-distiller
+        :tao3k/kontinuum/runtime/decode/eagle-bottleneck-distiller
         :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
 
@@ -92,7 +100,7 @@
       (for-each
         (lambda (L)
           (let ((ast (emit-gpu-native-quant-tiles-ast L)))
-            (check (= (length ast) 11) => #t)))
+            (check (= (length ast) 16) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       ;; Portable base lowering MUST emit zero vendor GPU tokens!
@@ -361,4 +369,72 @@
         (check (cdr (assq 'quotient-waves st)) => 1)
         (check (cdr (assq 'quotient-rejected st)) => 1)
         (check (cdr (assq 'quotient-extra-toks st)) => 4)
-        (check (> (cdr (assq 'bpat-reduction-x st)) 5.0) => #t)))))
+        (check (> (cdr (assq 'bpat-reduction-x st)) 5.0) => #t)))
+
+    (test-case "14. P0 Ordered-Spine 11-Kernel Catalog & Gap 1A Super32 + mu_C^(2) (RFC-0005 Dim I-A/IV-B)"
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-ordered-spine-fused-quant-tiles-ast L)) 11) => #t)
+          (check (= (length (emit-epistemic-super-attn-tiles-ast L)) 6) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-ordered-spine-fused-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (check (%sexp-contains-sym? (emit-epistemic-super-attn-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      ;; Gap 1A Audit-Exact sets bit3 (flags=11) + quarter-ULP theta + post-softcap mu_C^(2) shift!
+      (dynamic-wind
+        (lambda () (set-prefill-audit-exact! #t) (set-prefill-post-softcap-mu2! 0.0))
+        (lambda ()
+          (let* ((p0 (epistemic-attn-dispatch-plan 16 4 128 0 64 128))
+                 (_  (set-prefill-post-softcap-mu2! 1.5))
+                 (p1 (epistemic-attn-dispatch-plan 16 4 128 0 64 128)))
+            (check (= (list-ref p0 6) 11) => #t)
+            (check (= (list-ref p0 7) #x41902CB0) => #t)
+            (check (> (list-ref p1 7) (list-ref p0 7)) => #t)))
+        (lambda () (set-prefill-audit-exact! #f) (set-prefill-post-softcap-mu2! 0.0))))
+
+    (test-case "15. P1 Low-Rank Bottleneck KEG3 (< 10 MiB) & Live Idempotent Canonical Quotient Verifier (Theorem 19)"
+      ;; Low-Rank R=256 (`n_q=2, n_kv=1, hd=128, I_d=512`) is >14x smaller & well below caps!
+      (let* ((lr-q4 (eagle-keg3-payload-bytes 2560 512 +eagle-dt-q4-0+ 2 1 128 +eagle-flag-lowrank-bottleneck+))
+             (lr-q8 (eagle-keg3-payload-bytes 2560 512 +eagle-dt-q8-0+ 2 1 128 +eagle-flag-lowrank-bottleneck+))
+             (lr-kv (eagle-draft-kv-bytes 1 128))
+             (lr-ws (eagle-bottleneck-workspace-bytes 2560 512 2 1 128 64 4096)))
+        (check (< lr-q4 2000000) => #t)
+        (check (< lr-q8 3000000) => #t)
+        (check (eagle-budget-admissible? lr-q8 (+ lr-kv 2621440)) => #t)
+        (check (< lr-ws (* 200 1048576)) => #t))
+      ;; Live BPE Canonical Quotient Verifier: 100% idempotent, fail-closed on non-idempotent raw draft,
+      ;; exact KV/transcript identity inside `emmu-kv-commit-greedy-path!`!
+      (let* ((pieces '#(" " "  " " however" " but" " therefore" " thus" " alpha" " beta"))
+             (qs     (make-bpe-quotient-session 8 (lambda (t) (vector-ref pieces t)) policy: 'prose-lexical)))
+        (check (quotient-verify-table-idempotent? qs) => #t)
+        ;; "  " (1) collapses to " " (0); " however" (2) and " but" (3) share canonical rep 2!
+        (check (= (quotient-normalize-token qs 1) 0) => #t)
+        (check (= (quotient-normalize-token qs 3) 2) => #t)
+        ;; Non-idempotent raw draft `3` (`N(3) = 2 != 3`) MUST be rejected fail-closed!
+        (check (quotient-admit-token-match! qs 3 2) => #f)
+        ;; Canonical draft `2` (`N(2) = 2 == N(3)`) is admitted & committed identically to KV & transcript!
+        (let* ((st   (make-emmu-kv-tree 64))
+               (toks (s32vector 6 2 4))
+               (pars (s32vector -1 0 1))
+               (pred (s32vector 3 5 7)) ;; target predicts synonym 3 (`~ 2`) & 5 (`~ 4`) then 7!
+               (out  (make-s32vector 8 0)))
+          (check (emmu-kv-stage-tree! st 0 toks pars 3) => #t)
+          (let ((res (emmu-kv-commit-greedy-path! st pred out 3 0
+                       (lambda (dt tt) (quotient-admit-token-match! qs dt tt)))))
+            ;; Accepted all 3 tokens (vs 1 strict!), emitting EXACT GPU-slot canonical tokens `(2 4 7)`!
+            (check (= (emmu-kv-commit-result-n-acc res) 3) => #t)
+            (check (= (s32vector-ref out 0) 2) => #t)
+            (check (= (s32vector-ref out 1) 4) => #t)
+            (check (= (s32vector-ref out 2) 7) => #t)))))
+
+    (test-case "16. P3 Phase-Split Masked MIMO 8x8 & Coherent Ticketed Super-Stages (Theorem 20)"
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-mimo-dark-slot-tiles-ast L)) 4) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-mimo-dark-slot-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (let ((cert (certify-ordered-spine-cps-stages gpu-cores: 19 k-resident: 2 launched-tgs: 38)))
+        (check (.@ cert admitted?) => #t)
+        (check (= (.@ cert extracted-cost) 286) => #t)
+        (check (= (.@ cert super-stage-count) 5) => #t)))))

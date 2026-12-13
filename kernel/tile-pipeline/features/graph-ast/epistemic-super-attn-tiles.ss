@@ -295,7 +295,8 @@
           (decl uint blk
             (?: (< ai n_a1) (+ blk_start ai)
                 (?: (< ai n_anchor) (+ loc_start (- ai n_a1)) (+ sink_end (- ai n_anchor)))))
-          ;; ATTN-1 Directed-Affine Floor & Cumulative Mass 0-ULP Short-Circuit (`TG-uniform`)
+          ;; RFC-0005 Law 1A (`01.05`): Outward-Rounded Directed-Affine + `ln(32*M_rem)`
+          ;; Block-Accumulation Shift + Sign-Cancellation Floor (`|O| >= 0.5` under `strict_0ulp`).
           (if (and use_s32 (and (>= ai n_anchor) (and (> n_anchor (u 0)) (and (< blk (field p max_blocks)) (> tile_m_min (neg (f 1e+20)))))))
             ((decl ulong mm_base (* (* (+ (* (call ulong blk) (call ulong (field p n_kv))) (call ulong hkv)) (ul 2)) (ul ,D)))
              (decl float ub_t (f 0.0))
@@ -314,12 +315,13 @@
              (decl float ub_tot (+ (+ (+ (ref sKV_f (u 0)) (ref sKV_f (u 1))) (+ (ref sKV_f (u 2)) (ref sKV_f (u 3))))
                                    (+ (+ (ref sKV_f (u 4)) (ref sKV_f (u 5))) (+ (ref sKV_f (u 6)) (ref sKV_f (u 7))))))
              ,(.call L .local-sync)
-             ;; Outward interval rounding (1 +/- 2^-20) + cumulative 32 * M_rem mass guard
+             ;; Outward interval rounding (1 +/- 2^-20) + cumulative 32 * M_rem mass guard + quarter-ULP floor
              (decl float ub_safe (?: (>= ub_tot (f 0.0)) (* ub_tot (f 1.0000009536743164)) (* ub_tot (f 0.9999990463256836))))
              (decl uint rem_blks (- n_tot ai))
              (decl float log_rem (?: strict_0ulp (call log (call float (* (u 32) rem_blks))) (f 0.0)))
+             (decl float eff_theta (?: strict_0ulp (call max (field p theta_ulp) (f 18.0218267)) (field p theta_ulp)))
              (decl bool floor_ok (or (not strict_0ulp) (>= tile_o_min_abs (f 0.5))))
-             (if (and floor_ok (< (+ (+ ub_safe (field p theta_ulp)) log_rem) tile_m_min)) ((continue)))))
+             (if (and floor_ok (< (+ (+ ub_safe eff_theta) log_rem) tile_m_min)) ((continue)))))
           (decl uint blk_t0 (shl blk (u 5)))
           (decl uint t_r0 (+ blk_t0 mr0))
           (decl uint t_r1 (+ t_r0 (u 16)))

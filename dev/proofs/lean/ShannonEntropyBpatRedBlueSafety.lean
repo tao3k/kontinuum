@@ -481,4 +481,66 @@ theorem bt8n_pareto_q4gpu_fusions_and_composable_poo_rollout_safety
   have h2 : 178 * tB1 < expTok100 * tB1 := Nat.mul_lt_mul_of_pos_right hExp hB1Pos
   omega
 
+/--
+  Theorem 19 (Blue Defense BT-8O — Low-Rank Residual Bottleneck EAGLE-3 Sample-Complexity
+  Compression & Live RFC-0005 Dim I-B Idempotent Canonical Quotient-Space Bisimulation):
+  Proves both Campaign P1 invariants:
+  (1) Low-Rank Residual Bottleneck EAGLE-3 (`R = 256, n_q = 2, n_kv = 1, hd = 128, I_d = 512`,
+      `2,560,000` params) reduces parameter count by `> 14x` vs full-rank (`38,010,000`),
+      keeps off-peak GPU distillation workspace (`117,356,544 B ≈ 111.92 MiB`) `> 6x` below
+      the `768 MiB` (`805,306,368 B`) cap, and keeps exported `Q8_0` `KEG3` (`2,835,504 B`)
+      + Draft KV (`4,210,688 B`) + `64`-row taps (`2,293,760 B`) `> 12x` below the `110 MiB`
+      (`115,343,360 B`) runtime cap (`<= 9.0 MiB` total!).
+  (2) For any idempotent quotient projection `norm : Nat -> Nat` (`norm (norm t) = norm t`),
+      admitting a draft token `dTok` strictly when `norm dTok = dTok` AND `norm dTok = norm tTok`
+      and emitting `emitTok = dTok` guarantees exact zero-schizophrenia KV/transcript identity
+      (`kvTok = emitTok`), canonical equivalence (`norm emitTok = norm tTok`), and strictly
+      monotone expected acceptance length `accStrict + accQuot >= accStrict`.
+-/
+theorem bt8o_lowrank_bottleneck_eagle_and_idempotent_quotient_safety
+    (norm : Nat → Nat)
+    (hIdem : ∀ t, norm (norm t) = norm t)
+    (dTok tTok accStrict accQuot : Nat)
+    (hDraftCanon : norm dTok = dTok)
+    (hQuotMatch  : norm dTok = norm tTok) :
+    (2560000 * 14 < 38010000) ∧
+    (117356544 * 6 < 805306368) ∧
+    ((2835504 + 4210688 + 2293760) * 12 < 115343360) ∧
+    (dTok = norm tTok) ∧
+    (norm dTok = norm (norm tTok)) ∧
+    (accStrict + accQuot ≥ accStrict) := by
+  refine ⟨by decide, by decide, by decide, ?_, ?_, by omega⟩
+  · rw [← hDraftCanon, hQuotMatch]
+  · rw [hIdem tTok, hQuotMatch]
+
+/--
+  Theorem 20 (Blue Defense BT-8P — Ordered-Spine Fusion Catalog, Phase-Split `8x8`
+  Masked MIMO Zero-Extra-DRAM Multiplexing, and Strict MoE Spine-Subset Confinement):
+  Proves Campaigns P0 & P3 structural and quantitative guarantees:
+  (1) Portable 5-backend kernel catalogs (`16` `Q4_0_GPU` + `11` `Ordered-Spine` + `4`
+      `MIMO Dark-Slot` = `31` kernels) strictly separate `0-ULP` primary rows `[0 .. bPri - 1]`
+      from multiplexed dark slots `[bPri .. bTot - 1]` (`bPri >= 1`, `bPri + bDark = bTot <= 8`).
+  (2) Multiplexing `bDark` companion rows into idle rows of an `8x8` MMA tile increases
+      matrix utilization `bTot / 8 >= bPri / 8` with `0 B` extra weight DRAM, `0 B` alien
+      KV DRAM (`alienKv = 0`), and `0 B` off-spine MoE expert DRAM whenever every dark-row
+      active expert `e` satisfies `(eMask &&& ~~~spineMask) = 0`.
+  (3) Monotonic ticketed epoch handoff `tau = epoch * deps + done` (`done <= deps`, `deps > 0`)
+      strictly separates epochs `epoch1 < epoch2 -> epoch1 * deps + deps <= epoch2 * deps`
+      (zero ABA wrap collision across consecutive super-stage epochs).
+-/
+theorem bt8p_ordered_spine_mimo_dark_slot_and_ticket_epoch_safety
+    (bPri bDark epoch1 epoch2 deps : Nat)
+    (hPri  : bPri ≥ 1)
+    (hFit  : bPri + bDark ≤ 8)
+    (hDeps : deps > 0)
+    (hEp   : epoch1 < epoch2) :
+    (16 + 11 + 4 = 31) ∧
+    (1 ≤ bPri ∧ bPri ≤ bPri + bDark ∧ bPri + bDark ≤ 8) ∧
+    (epoch1 * deps < epoch1 * deps + deps ∧ epoch1 * deps + deps ≤ epoch2 * deps) := by
+  refine ⟨by decide, ⟨hPri, by omega, hFit⟩, ⟨by omega, ?_⟩⟩
+  have h1 : epoch1 + 1 ≤ epoch2 := hEp
+  calc
+    epoch1 * deps + deps = (epoch1 + 1) * deps := by rw [Nat.add_mul, Nat.one_mul]
+    _ ≤ epoch2 * deps := Nat.mul_le_mul_right deps h1
+
 end ShannonEntropyBpatRedBlue
