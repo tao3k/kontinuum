@@ -17,6 +17,7 @@
                  exec-residency-live-decode-wave-admit?
                  exec-residency-live-prewarm-admit?)
         "device-program.ss"
+        "device-program-waves.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "continuation-batch.ss"
         "graph-dispatch-encoder.ss"

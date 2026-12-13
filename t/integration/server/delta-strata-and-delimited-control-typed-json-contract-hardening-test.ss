@@ -33,6 +33,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
         :tao3k/kontinuum/server/delta-strata/rest
+        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/server/delta-strata/timeline-binding)
 
 (export delta-strata-and-delimited-control-typed-json-contract-hardening-test)

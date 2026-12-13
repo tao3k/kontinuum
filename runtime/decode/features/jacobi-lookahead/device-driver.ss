@@ -24,6 +24,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "../../device-program.ss"
+        "../../device-program-waves.ss"
         "../../graph-dispatch-encoder.ss"
         "../../exact-lmhead-pruner.ss"
         "types.ss"

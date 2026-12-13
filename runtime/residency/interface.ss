@@ -63,4 +63,5 @@
               crucible-cadence
               ascent-policy-cone
               subspace-wavefront
-              policy-proof-audit))
+              policy-proof-audit
+              policy-timeline))

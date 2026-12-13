@@ -24,6 +24,7 @@
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
+        "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"

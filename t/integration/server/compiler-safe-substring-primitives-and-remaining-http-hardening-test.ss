@@ -28,7 +28,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
         :tao3k/kontinuum/server/delta-strata/proof-audit
         :tao3k/kontinuum/server/delta-strata/incremental-witness

@@ -21,7 +21,8 @@
 
 (import :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
-        :tao3k/kontinuum/runtime/decode/device-program)
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves)
 
 (export
   make-gdn-lineage-pool

@@ -22,6 +22,7 @@
                  CompactActivationPipePolicy.
                  plan-convergence-skip-compact-act)
         "device-program.ss"
+        "device-program-waves.ss"
         "graph-dispatch-spec.ss"
         "graph-dispatch-encoder.ss")
 

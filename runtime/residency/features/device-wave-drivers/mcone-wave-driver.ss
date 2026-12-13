@@ -19,6 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon

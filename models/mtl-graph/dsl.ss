@@ -27,6 +27,7 @@
                  active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/gguf-mmap-store
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner

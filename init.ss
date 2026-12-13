@@ -247,7 +247,8 @@
       +crucible-cadence
       +ascent-policy-cone
       +subspace-wavefront
-      +policy-proof-audit)
+      +policy-proof-audit
+      +policy-timeline)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

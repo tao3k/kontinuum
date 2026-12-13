@@ -26,6 +26,7 @@
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
+        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/wire/http-framing)
 
@@ -34,7 +35,6 @@
         +default-rest-read-timeout-sec+
         +default-rest-max-conns+
         loopback-server-stats
-        parse-adapted-model-spec
         DeltaStrataControlPlaneProto.
         make-delta-strata-control-plane
         dispatch-delta-strata-route
@@ -54,47 +54,6 @@
     (lambda ()
       (let ((obj (read-json (open-input-string body) %rest-json-opts)))
         (and (hash-table? obj) obj)))))
-
-(def (%split-char (s : :string) (ch : :char)) => :list
-  (let ((n (string-length s)))
-    (let lp ((i 0) (start 0) (acc '()))
-      (cond
-       ((fx>= i n) (reverse (cons (substring s start n) acc)))
-       ((char=? (string-ref s i) ch)
-        (lp (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc)))
-       (else (lp (fx+ i 1) start acc))))))
-
-(def (%non-empty-token? (s : :string)) => :boolean
-  (and (> (string-length s) 0)
-       (let lp ((i 0) (n (string-length s)))
-         (cond ((fx>= i n) #t)
-               ((char-whitespace? (string-ref s i)) #f)
-               (else (lp (fx+ i 1) n))))))
-
-;; Parse OpenAI `model` field (`"base"`, `"base:a1"`, or `"base:a1+a2+..."`).
-;; Returns `(values #t base-string adapter-symbol-list)` or `(values #f 'invalid-model-spec '())`.
-(def (parse-adapted-model-spec (spec : :string))
-  (if (not (string? spec))
-    (values #f 'invalid-model-spec '())
-    (let ((colon-parts (%split-char spec #\:)))
-      (cond
-       ((= (length colon-parts) 1)
-        (let ((base (car colon-parts)))
-          (if (%non-empty-token? base)
-            (values #t base '())
-            (values #f 'invalid-model-spec '()))))
-       ((= (length colon-parts) 2)
-        (let* ((base (car colon-parts))
-               (rhs  (cadr colon-parts))
-               (toks (%split-char rhs #\+)))
-          (if (and (%non-empty-token? base)
-                   (pair? toks)
-                   (let lp ((xs toks))
-                     (or (null? xs) (and (%non-empty-token? (car xs)) (lp (cdr xs))))))
-            (values #t base (map string->symbol toks))
-            (values #f 'invalid-model-spec '()))))
-       (else
-        (values #f 'invalid-model-spec '()))))))
 
 (def (%domain-active-norm reg (dtag : :integer)) => :integer
   (let-values (((ok? ds) (.call reg .resolve-for-tenant dtag '())))

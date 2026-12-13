@@ -653,6 +653,10 @@ package 'Kontinuum' {
         doc /* The proof-carrying Merkle DAG auditor, `WitnessTree` diff, sub-layer KV dirty-range analyzer, and Ascent-verified transitive swap dirty-cone engine converge into `Runtime.residency` `(residency +policy-proof-audit)` (`PolicyProofAuditIface`, requiring `emmu-kv/dag-sealing` and `ascent-policy-cone`) with zero `server/` imports while `server/delta-strata/proof-audit.ss` retains only the thin HTTP route adapter (`dispatch-policy-proof-audit-route`) with zero forwarding shims; `runtime/emmu-kv/resumable-silicon-bank.ss` and `runtime/continuation/features/effect-handlers/handlers.ss` remain strictly under 800 lines. */
     }
 
+    requirement <'REQ-DEVICE-PROGRAM-WAVE-SPLIT-AND-POLICY-TIMELINE-CONVERGENCE'> 'singleAuthorityDeviceProgramWaveSplitAndPolicyTimelineContract' : 'KontinuumInvariant' {
+        doc /* Pure-Scheme GPU wave staging, KV tree compaction, and recurrent snapshot/replay split cleanly out of `runtime/decode/device-program.ss` into `runtime/decode/device-program-waves.ss` so both modules remain strictly under 800 lines with zero forwarding shims; and the atomic FNV-64 policy-bound session timeline and adapted model-spec parser converge into `Runtime.residency` `(residency +policy-timeline)` (`PolicyTimelineIface`, requiring `emmu-kv/dag-sealing`) with zero `server/` imports while `server/delta-strata/timeline-binding.ss` retains only the thin HTTP route adapter (`dispatch-policy-timeline-route`). */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

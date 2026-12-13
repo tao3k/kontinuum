@@ -32,6 +32,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
+        "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         "exact-lmhead-pruner.ss")
 

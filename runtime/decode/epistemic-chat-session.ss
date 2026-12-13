@@ -21,6 +21,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/models/mtl-graph/dsl
         "device-program.ss"
+        "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         "device-wave-actuator.ss"
         "exact-lmhead-pruner.ss"

@@ -52,7 +52,7 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
-        :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
         :tao3k/kontinuum/runtime/continuation/features/dag-effects/effects)
 
 (export policy-merkle-and-conjunctive-oracle-e2e-test)

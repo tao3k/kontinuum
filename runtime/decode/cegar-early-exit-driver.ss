@@ -21,6 +21,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         "device-program.ss"
+        "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "continuation-batch.ss"

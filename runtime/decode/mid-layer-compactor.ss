@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "device-program.ss"
+        "device-program-waves.ss"
         "cegar-early-exit-driver.ss"
         "exact-lmhead-pruner.ss")
 
