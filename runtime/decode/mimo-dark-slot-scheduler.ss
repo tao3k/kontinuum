@@ -25,7 +25,7 @@
                  u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/kernel/tile-schedule/ordered-egraph-cps-mimo
-                 FourDimHardwareLimits.
+                 KernelHardwareEnvelope.
                  make-ordered-tile-egraph
                  egraph-add-expr!
                  egraph-saturate-ordered-zero-ulp!
@@ -249,7 +249,7 @@
   feature-name:        'rfc-0005-phase-split-masked-mimo-and-coherent-super-stages
   implementation-name: 'zero-extra-dram-8x8-dark-slot-and-ticketed-epoch-scheduler
   zero-ulp-exact?:     #t
-  limits:              FourDimHardwareLimits.
+  limits:              KernelHardwareEnvelope.
   certify-stages:      certify-ordered-spine-cps-stages
   create:              mimo-scheduler-create
   admit-wave!:         mimo-scheduler-admit-wave!

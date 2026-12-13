@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Production Four-Dimensional Zero-ULP Kernel Schedule & Superoptimizer
+;;; Production Zero-ULP Kernel Schedule, Hardware Envelope & Superoptimizer
 ;;; (`kernel/tile-schedule/ordered-egraph-cps-mimo.ss`).
 ;;;
 ;;; Namespace: `:tao3k/kontinuum/kernel/tile-schedule/ordered-egraph-cps-mimo`
@@ -34,7 +34,7 @@
   QuotientSyscallModeSymbol
   MimoOperatorPhaseSymbol
   EGraphRewriteRuleSymbol
-  FourDimHardwareLimits.
+  KernelHardwareEnvelope.
   f32-round
   witness-ieee-f32-non-associativity
   compute-directed-affine-vs-isotropic-upper
@@ -69,7 +69,7 @@
       (Exactly 'fp-reassociate-reduction)
       (Exactly 'unguarded-fma-contraction)))
 
-(.def (FourDimHardwareLimits. self [])
+(.def (KernelHardwareEnvelope. self [])
   metal-gpu-cores:           19
   max-metal-regs-per-thread: 56
   max-stage-sram-bytes:      32768
@@ -105,7 +105,7 @@
 
 (def (compute-directed-affine-vs-isotropic-upper q-vec k-min-vec k-max-vec)
   (let ((dim (f32vector-length q-vec))
-        (eps (.@ FourDimHardwareLimits. affine-outward-eps)))
+        (eps (.@ KernelHardwareEnvelope. affine-outward-eps)))
     (let lp ((d 0) (aff-acc 0.0) (q-norm-sq 0.0) (k-norm-sq 0.0))
       (if (= d dim)
         (let* ((aff-safe (if (>= aff-acc 0.0)
@@ -135,9 +135,9 @@
          (s-max  (.@ bounds directed-affine-upper))
          (gap    (- s-max m-running))
          (egap   (if (< gap -80.0) 0.0 (exp gap)))
-         (blk-n  (.@ FourDimHardwareLimits. super-block-tokens))
-         (o-flr  (.@ FourDimHardwareLimits. o-running-floor))
-         (q-ulp  (.@ FourDimHardwareLimits. quarter-ulp-scale))
+         (blk-n  (.@ KernelHardwareEnvelope. super-block-tokens))
+         (o-flr  (.@ KernelHardwareEnvelope. o-running-floor))
+         (q-ulp  (.@ KernelHardwareEnvelope. quarter-ulp-scale))
          (cum-up (* blk-n (max 1 rem-blocks) egap v-abs-max))
          (dim    (f32vector-length o-running-vec)))
     (if naive-fixed-threshold?
@@ -348,10 +348,10 @@
   (let ((nodes-tbl (.@ eg eclass-nodes))
         (max-regs  (if (> max-regs-override 0)
                      max-regs-override
-                     (.@ FourDimHardwareLimits. max-metal-regs-per-thread)))
+                     (.@ KernelHardwareEnvelope. max-metal-regs-per-thread)))
         (max-sram  (if (> max-sram-override 0)
                      max-sram-override
-                     (.@ FourDimHardwareLimits. max-stage-sram-bytes)))
+                     (.@ KernelHardwareEnvelope. max-stage-sram-bytes)))
         (merges    0))
     (for-each
      (lambda (kv)
@@ -525,11 +525,11 @@
       step-epoch deps-per-stage estimated-slice-us
       (max-sram-override : :fixnum := -1))
   (let ((max-resident (* gpu-cores k-resident))
-        (max-regs     (.@ FourDimHardwareLimits. max-metal-regs-per-thread))
+        (max-regs     (.@ KernelHardwareEnvelope. max-metal-regs-per-thread))
         (max-sram     (if (> max-sram-override 0)
                         max-sram-override
-                        (.@ FourDimHardwareLimits. max-stage-sram-bytes)))
-        (max-slice    (.@ FourDimHardwareLimits. max-vsync-slice-us)))
+                        (.@ KernelHardwareEnvelope. max-stage-sram-bytes)))
+        (max-slice    (.@ KernelHardwareEnvelope. max-vsync-slice-us)))
     (cond
      ((or (<= launched-threadgroups 0) (> launched-threadgroups max-resident))
       (.o admitted?: #f
@@ -605,7 +605,7 @@
       row-expert-mask primary-spine-expert-mask)
   (let ((total-rows (+ primary-rows same-parent-tree-wy-rows dirty-kv-scrub-blocks
                        alien-session-dense-rows alien-session-kv-rows))
-        (mma-rows   (.@ FourDimHardwareLimits. simdgroup-mma-rows))
+        (mma-rows   (.@ KernelHardwareEnvelope. simdgroup-mma-rows))
         (off-spine  (bitwise-and row-expert-mask (bitwise-not primary-spine-expert-mask))))
     (cond
      ((or (< primary-rows 1) (> total-rows mma-rows) (> dirty-kv-scrub-blocks 1))
@@ -637,8 +637,8 @@
 
 (def (admit-epistemic-trace-cartridge
       payload-bytes raw-prompt-tokens-leaked k-anonymity-support local-target-zero-ulp-verified?)
-  (let ((max-bytes (.@ FourDimHardwareLimits. max-trace-cartridge-bytes))
-        (min-k     (.@ FourDimHardwareLimits. min-k-anonymity)))
+  (let ((max-bytes (.@ KernelHardwareEnvelope. max-trace-cartridge-bytes))
+        (min-k     (.@ KernelHardwareEnvelope. min-k-anonymity)))
     (cond
      ((or (<= payload-bytes 0) (> payload-bytes max-bytes))
       (.o admitted?: #f reason: 'trace-cartridge-size-exceeded))

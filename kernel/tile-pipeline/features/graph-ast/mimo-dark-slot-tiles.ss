@@ -25,7 +25,7 @@
 ;;;
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw locks.
 
-(import (only-in :clan/poo/object .def .@ .cc)
+(import (only-in :clan/poo/object .def .@ .cc .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes)
 
@@ -40,30 +40,25 @@
   +mimo-dark-slot-op-catalog+
   emit-mimo-dark-slot-tiles-ast)
 
+;; Unpack K-major pre-swizzled `uint2 (vx, vy)` + `half4 hd` into 4 consecutive
+;; `k`-rows of `sB[64][36]` (`half4` coalesced stores, `0-ULP` bit-exact parity
+;; with `Q4GpuTilePackOp.` / `Q4GpuTileLinearOp.`).
 (def (%emit-mimo-unpack-u2 L pfx vx-sym vy-sym hd-sym sb-sym)
-  (let* ((mk  (lambda (s) (string->symbol (string-append pfx s))))
-         (q0  (mk "q0")) (q1 (mk "q1")) (q2 (mk "q2")) (q3 (mk "q3"))
-         (q4  (mk "q4")) (q5 (mk "q5")) (q6 (mk "q6")) (q7 (mk "q7"))
-         (d01 (mk "d01")) (d23 (mk "d23")))
+  (let ((pair (lambda (v sh)
+                (let ((shifted (if (= sh 0) v `(shr ,v (u ,sh)))))
+                  `(- ,(.call L .u32-as-f16x2
+                         `(bit-or (bit-and ,shifted (u 983055))
+                                  (u 1677747200)))
+                      h1032)))))
     (tile-ir-stmts L
-      (decl uint ,q0 (bit-or (u #x64006400) (bit-and ,vx-sym (u #x000F000F))))
-      (decl uint ,q1 (bit-or (u #x64006400) (bit-and (shr ,vx-sym (int 4)) (u #x000F000F))))
-      (decl uint ,q2 (bit-or (u #x64006400) (bit-and (shr ,vx-sym (int 8)) (u #x000F000F))))
-      (decl uint ,q3 (bit-or (u #x64006400) (bit-and (shr ,vx-sym (int 12)) (u #x000F000F))))
-      (decl uint ,q4 (bit-or (u #x64006400) (bit-and ,vy-sym (u #x000F000F))))
-      (decl uint ,q5 (bit-or (u #x64006400) (bit-and (shr ,vy-sym (int 4)) (u #x000F000F))))
-      (decl uint ,q6 (bit-or (u #x64006400) (bit-and (shr ,vy-sym (int 8)) (u #x000F000F))))
-      (decl uint ,q7 (bit-or (u #x64006400) (bit-and (shr ,vy-sym (int 12)) (u #x000F000F))))
-      (decl half2 ,d01 (call half2 (field ,hd-sym x) (field ,hd-sym y)))
-      (decl half2 ,d23 (call half2 (field ,hd-sym z) (field ,hd-sym w)))
-      (st-local half2 ,sb-sym (* (- (u32-as-f16x2 ,q0) h1032) ,d01))
-      (st-local half2 (+ ,sb-sym (u 2)) (* (- (u32-as-f16x2 ,q4) h1032) ,d23))
-      (st-local half2 (+ ,sb-sym (u ,+q4gpu-sb-stride+)) (* (- (u32-as-f16x2 ,q1) h1032) ,d01))
-      (st-local half2 (+ ,sb-sym (u ,(+ +q4gpu-sb-stride+ 2))) (* (- (u32-as-f16x2 ,q5) h1032) ,d23))
-      (st-local half2 (+ ,sb-sym (u ,(* 2 +q4gpu-sb-stride+))) (* (- (u32-as-f16x2 ,q2) h1032) ,d01))
-      (st-local half2 (+ ,sb-sym (u ,(+ (* 2 +q4gpu-sb-stride+) 2))) (* (- (u32-as-f16x2 ,q6) h1032) ,d23))
-      (st-local half2 (+ ,sb-sym (u ,(* 3 +q4gpu-sb-stride+))) (* (- (u32-as-f16x2 ,q3) h1032) ,d01))
-      (st-local half2 (+ ,sb-sym (u ,(+ (* 3 +q4gpu-sb-stride+) 2))) (* (- (u32-as-f16x2 ,q7) h1032) ,d23)))))
+      (st-local half4 ,sb-sym
+        (* (call half4 ,(pair vx-sym 0) ,(pair vx-sym 4)) ,hd-sym))
+      (st-local half4 (+ ,sb-sym (u ,+q4gpu-sb-stride+))
+        (* (call half4 ,(pair vx-sym 8) ,(pair vx-sym 12)) ,hd-sym))
+      (st-local half4 (+ ,sb-sym (u ,(fx* 2 +q4gpu-sb-stride+)))
+        (* (call half4 ,(pair vy-sym 0) ,(pair vy-sym 4)) ,hd-sym))
+      (st-local half4 (+ ,sb-sym (u ,(fx* 3 +q4gpu-sb-stride+)))
+        (* (call half4 ,(pair vy-sym 8) ,(pair vy-sym 12)) ,hd-sym)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Phase-A Masked MIMO `8x8` Dark-Slot Q4_0_GPU Linear (`mg_mimo_qmm_q4gpu_m8`)

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Red-Blue Formal Falsification & Executable Prototype Test Suite for RFC-0005 (01.05):
-;;; Four-Dimensional High-Dimensional Inference Leap (`egraph-cps-mimo-crucible-test.ss`).
+;;; Ordered-Spine Zero-ULP Crucible & Red-Blue Verification (`egraph-cps-mimo-crucible-test.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
@@ -15,7 +15,7 @@
   (* (quotient tok 2) 2))
 
 (def egraph-cps-mimo-crucible-test
-  (test-suite "RFC-0005 Four-Dimensional High-Dimensional Inference Crucible & Red-Blue Closures"
+  (test-suite "Ordered-Spine Zero-ULP Crucible & Red-Blue Closures"
 
     (test-case "Dim I-A: Super-Block Directed Affine Interval Strictly Tighter Than Isotropic CS & 0-ULP Skip"
       (let* ((q-vec    (f32vector 2.0 -2.0 2.0 -2.0))
@@ -200,13 +200,13 @@
       (check (.@ (admit-epistemic-trace-cartridge 184 0 3  #t) reason) => 'trace-cartridge-k-anonymity-insufficient)
       (check (.@ (admit-epistemic-trace-cartridge 184 0 16 #f) reason) => 'trace-cartridge-unverified-splice-rejected))))
 
-(export run-four-dim-crucible-red-blue-verification!)
+(export run-egraph-cps-mimo-red-blue-verification!)
 
 (def (assert-eq! label actual expected)
   (unless (equal? actual expected)
     (error "RFC-0005 prototype assertion failed" label actual expected)))
 
-(def (run-four-dim-crucible-red-blue-verification!)
+(def (run-egraph-cps-mimo-red-blue-verification!)
   (let* ((q-vec    (f32vector 2.0 -2.0 2.0 -2.0))
          (k-min    (f32vector 1.0  4.0 1.0  4.0))
          (k-max    (f32vector 3.0  7.0 3.0  7.0))
@@ -314,7 +314,7 @@
           (assert-eq! 'mimo-moe-blocked (.@ bad-moe reason) 'mimo-off-spine-moe-expert-rejected)
           (assert-eq! 'cart-admitted (.@ cart-ok admitted?) #t)
           (assert-eq! 'cart-unverified-blocked (.@ cart-bad reason) 'trace-cartridge-unverified-splice-rejected)
-          (list 'FOUR_DIM_SCHEME_PROTOTYPE_VERIFIED
+          (list 'EGRAPH_CPS_MIMO_CRUCIBLE_VERIFIED
                 (cons 'affine-vs-isotropic (list (.@ bounds directed-affine-upper) (.@ bounds isotropic-cs-upper)))
                 (cons 'quotient-wave-gain (list (.@ strict-r accepted-count) '-> (.@ quot-n1 accepted-count)))
                 (cons 'egraph-merges-and-cost (list merges (.@ pre-best cost) '-> (.@ pst-best cost)))

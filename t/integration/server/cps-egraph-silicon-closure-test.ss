@@ -1,0 +1,64 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Live Apple Silicon Metal 3 Closure Test for CPS Persistent Multi-Layer FFN
+;;; Megakernel (SRAM-Resident + Chunked Large-Hidden) & In-Process Ordered-Spine
+;;; `0-ULP` E-Graph Evolution (`t/integration/server/cps-egraph-silicon-closure-test.ss`).
+
+(import :std/test
+        :tao3k/kontinuum/kernel/tile-crucible/cps-egraph-silicon-crucible)
+
+(export cps-egraph-silicon-closure-test)
+
+(def cps-egraph-silicon-closure-test
+  (test-suite "Live Metal 3 CPS Persistent FFN Megakernel & Ordered E-Graph Evolution"
+    (test-case "CPS SRAM-resident multi-layer Q4_0 FFN megakernel 0-ULP & speedup (B=38, H=256, F=512, L=8)"
+      (let* ((r (run-cps-megakernel-live-metal-eval 38 256 512 8 19 2 8 3 20)))
+        (displayln "CPS_MEGAKERNEL ok=" (hash-ref r 'ok? #f)
+                   " zero_ulp=" (hash-ref r 'zero-ulp? #f)
+                   " max_diff=" (hash-ref r 'max-diff -1.0)
+                   " dispatches=" (hash-ref r 'dispatches-ref -1) "->" (hash-ref r 'dispatches-cps -1)
+                   " ref_us=" (hash-ref r 'ref-us -1.0)
+                   " cps_us=" (hash-ref r 'cps-us -1.0)
+                   " speedup=" (hash-ref r 'speedup -1.0) "x"
+                   " active_tgs=" (hash-ref r 'active-tgs -1)
+                   " n_warps=" (hash-ref r 'n-warps -1)
+                   " compile_us=" (hash-ref r 'compile-us -1))
+        (check (hash-ref r 'ok? #f) => #t)
+        (check (hash-ref r 'zero-ulp? #f) => #t)
+        (check (hash-ref r 'max-diff 1.0) => 0.0)
+        (check (> (hash-ref r 'speedup 0.0) 1.0) => #t)))
+
+    (test-case "Chunked SRAM-tiled large-hidden CPS FFN megakernel 0-ULP (H=2048, F=2048, L=2, B=38)"
+      (let* ((r (run-chunked-cps-megakernel-live-metal-eval
+                  B: 38 H: 2048 F: 2048 L: 2 chunk-f: 1024 n-warps: 8 iters: 3)))
+        (displayln "CHUNKED_CPS_SCALE ok=" (hash-ref r 'ok? #f)
+                   " zero_ulp=" (hash-ref r 'zero-ulp? #f)
+                   " max_diff=" (hash-ref r 'max-diff -1.0)
+                   " dispatches=" (hash-ref r 'dispatches-ref -1) "->" (hash-ref r 'dispatches-cps -1)
+                   " H=" (hash-ref r 'H 0) " F=" (hash-ref r 'F 0) " L=" (hash-ref r 'L 0)
+                   " sram_bytes=" (hash-ref r 'sram-bytes 0)
+                   " ref_us=" (hash-ref r 'ref-us -1.0)
+                   " cps_us=" (hash-ref r 'cps-us -1.0)
+                   " speedup=" (hash-ref r 'speedup -1.0) "x")
+        (check (hash-ref r 'ok? #f) => #t)
+        (check (hash-ref r 'zero-ulp? #f) => #t)
+        (check (hash-ref r 'max-diff 1.0) => 0.0)))
+
+    (test-case "In-process ordered-spine 0-ULP E-Graph hot-compile & auto-lock on live Metal"
+      (let* ((r (evolve-cps-megakernel-on-device! 38 256 512 8 19))
+             (w (hash-ref r 'winner #f)))
+        (displayln "EGRAPH_EVOLVE ok=" (hash-ref r 'ok? #f)
+                   " merges=" (hash-ref r 'egraph-merges 0)
+                   " admitted=" (hash-ref r 'egraph-admitted '())
+                   " rejected=" (hash-ref r 'egraph-rejected '())
+                   " tested=" (hash-ref r 'candidates-tested 0)
+                   " certified_0ulp=" (hash-ref r 'candidates-0ulp 0)
+                   " wall_ms=" (hash-ref r 'evolve-wall-ms -1.0)
+                   " winner_nw=" (and w (hash-ref w 'n-warps -1))
+                   " winner_cps_us=" (and w (hash-ref w 'cps-us -1.0))
+                   " winner_speedup=" (and w (hash-ref w 'speedup -1.0)) "x")
+        (check (hash-ref r 'ok? #f) => #t)
+        (check (hash-ref r 'candidates-0ulp 0) => 3)
+        (check (and w (hash-ref w 'zero-ulp? #f)) => #t)))))

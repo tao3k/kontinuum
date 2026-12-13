@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Tier-4 Crucible Facade for the Four-Dimensional Zero-ULP Inference Laws:
+;;; Tier-4 Crucible Facade for Ordered-Spine Zero-ULP Inference Laws:
 ;;;   - Dim I-B (Idempotent Canonical Quotient Verification) owned by
 ;;;     `:tao3k/kontinuum/std/algorithms/entropy-tree-governor`
 ;;;   - Dim I-A / II / III / IV (Directed-Affine Annihilation, Ordered-Spine
@@ -21,7 +21,7 @@
   QuotientSyscallModeSymbol
   MimoOperatorPhaseSymbol
   EGraphRewriteRuleSymbol
-  FourDimHardwareLimits.
+  KernelHardwareEnvelope.
   EGraphCpsMimoCrucible.
   f32-round
   witness-ieee-f32-non-associativity
@@ -43,7 +43,7 @@
   admit-epistemic-trace-cartridge)
 
 (.def (EGraphCpsMimoCrucible. self [])
-  limits:             FourDimHardwareLimits.
+  limits:             KernelHardwareEnvelope.
   annihilation-eval:  evaluate-super-affine-ieee-annihilation
   quotient-verify:    verify-idempotent-quotient-wave
   make-egraph:        make-ordered-tile-egraph
