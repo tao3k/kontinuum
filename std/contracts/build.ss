@@ -1,0 +1,19 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Std.Contracts`.
+(import (only-in :clan/poo/object .def .o))
+
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("types"
+        "protocols"
+        "capability-mop"
+        "compiler-exec-capability"
+        "gpu-tape-capability"
+        "quiescent-catalog-capability"
+        "substrate-capability"
+        "evolution-hw-capability"
+        "semantic-scorer-capability")))

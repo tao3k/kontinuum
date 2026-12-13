@@ -13,7 +13,7 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects)
+        :tao3k/kontinuum/std/ops/event-latch-ops)
 
 (export EventDrivenWireGuardPolicy.
         (struct-out evolution-wire-guard)

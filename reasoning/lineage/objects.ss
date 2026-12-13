@@ -3,18 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Yuanxu `objects` role for `Reasoning.lineage` (Lineage Abstraction Layer).
-(import "ascent-lineage-oracle.ss"
-        "lineage-registry.ss"
-        "federated-lineage.ss"
-        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
-        "long-horizon-resumable-coordinator.ss"
-        "causal-lineage-bridge.ss"
-        "nonlinear-coupling-governor.ss")
+;;; Sub-module compilation order is declared in `reasoning/lineage/build.ss`;
+;;; this module exposes only the core bindings required by `LineageScopeType`.
+(import (only-in "long-horizon-coordinator.ss"
+                 make-long-horizon-coordinator
+                 lh-coord-epoch
+                 lh-coord-step!
+                 lh-coord-seal-milestone!
+                 lh-coord-summary)
+        (only-in "long-horizon-resumable-coordinator.ss"
+                 make-lh-resumable-runtime))
 
-(export (import: "ascent-lineage-oracle.ss")
-        (import: "lineage-registry.ss")
-        (import: "federated-lineage.ss")
-        (import: :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator)
-        (import: "long-horizon-resumable-coordinator.ss")
-        (import: "causal-lineage-bridge.ss")
-        (import: "nonlinear-coupling-governor.ss"))
+(export make-long-horizon-coordinator
+        lh-coord-epoch
+        lh-coord-step!
+        lh-coord-seal-milestone!
+        lh-coord-summary
+        make-lh-resumable-runtime)

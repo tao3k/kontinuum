@@ -25,11 +25,11 @@
 ;;; Pure Gerbil Scheme, ZERO C/FFI, ZERO `Any`, idiomatic POO + CLOS-MOP.
 
 (import :std/format
-        :std/sync/atomic
         (only-in :clan/poo/object .@ .cc .def .mix .o)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly)
         (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/std/contracts/semantic-scorer-capability
         (only-in "proto-slot-slab.ss"
                  create-proto-slot-slab
                  proto-slab-intern-symbol!
@@ -197,19 +197,16 @@
   router-id: 'zero-keyword-decision-head-semantic-router
   min-mutate-margin-bp: +SEMANTIC-MIN-MUTATE-MARGIN-BP+)
 
-;; Lock-free DI hook registered on load by `reasoning/decision-head/decision-head.ss`
-;; (breaks `runtime/emmu-kv -> reasoning/temporal-causality -> reasoning/decision-head -> runtime/emmu-kv` cycle).
-(def *semantic-decision-head-scorer-box* (make-atomic-box #f))
-
+;; Authentic `:clan/poo/mop` capability registration docked by
+;; `reasoning/decision-head/decision-head.ss` via wait-free `CapabilityRegistry.`
+;; (`std/contracts/semantic-scorer-capability.ss`; fail-closed when unregistered).
 (def (register-semantic-decision-head-scorer! (fn : :procedure))
-  (atomic-box-set! *semantic-decision-head-scorer-box* fn (memory-order release))
+  (register-semantic-scorer-capability!
+    (make-semantic-scorer-capability 'decision-head-semantic-scorer fn))
   (void))
 
 (def (%call-semantic-decision-head-scorer! head sess state-s quest-s opts prefix-cache max-toks temp)
-  (let ((fn (atomic-box-ref *semantic-decision-head-scorer-box* (memory-order acquire))))
-    (unless (procedure? fn)
-      (error "semantic-decision-head-scorer not registered: load reasoning/decision-head/decision-head"))
-    (fn head sess state-s quest-s opts prefix-cache max-toks temp)))
+  (semantic-scorer-cap-score-session! head sess state-s quest-s opts prefix-cache max-toks temp))
 
 (.defgeneric semantic-route-speech-act-live! (engine head sess active-summary utterance endorsed?))
 (.defgeneric semantic-judge-entailment-live! (engine head sess reply-text target-hyp contrast-hyp min-prob-bp min-margin-bp))

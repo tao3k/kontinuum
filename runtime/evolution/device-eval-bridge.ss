@@ -171,7 +171,8 @@
               ("isolated_subprocess" #f))))))
 
 (def (make-metal-evolution-hw-actuator)
-  (make-evolution-hw-actuator
+  (make-evolution-hw-actuator-capability
+    'apple-metal-evolution-hw
     (lambda () (fx= (c-kont-metal-available) 1))
     run-isolated-metal-eval
     c-kont-metal-promote-certified-pso
@@ -180,8 +181,9 @@
       (c-kont-metal-eval-reset-worker))
     c-kont-metal-pso-generation))
 
-;; Dock the live Metal hardware actuator onto `Reasoning.evolution` on module load.
-(current-evolution-hw-actuator (make-metal-evolution-hw-actuator))
+;; Dock the live Metal hardware actuator onto wait-free `CapabilityRegistry.`
+;; (`'evolution.hw-actuator`) so every actor thread observes it atomically.
+(register-evolution-hw-actuator! (make-metal-evolution-hw-actuator))
 
 (def (make-runtime-evolution-engine (total-cells : :fixnum := 16)
                                     (peer-b-reserve : :fixnum := 4))

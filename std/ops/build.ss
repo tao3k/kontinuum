@@ -1,0 +1,22 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Std.Ops`.
+(import (only-in :clan/poo/object .def .o))
+
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("fusion-syntax"
+        "transform-algebra"
+        "clock"
+        "completion-gate"
+        "atomic-cell-ops"
+        "control-ops"
+        "event-latch-ops"
+        "runtime-paths"
+        "hash-ops"
+        "tensor-ops"
+        "byte-codec-ops"
+        "binary-cursor-ops")))

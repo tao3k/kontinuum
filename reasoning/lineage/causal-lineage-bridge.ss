@@ -26,7 +26,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
+        "long-horizon-coordinator.ss"
         "long-horizon-resumable-coordinator.ss"
         "ascent-lineage-oracle.ss"
         :tao3k/kontinuum/reasoning/evidence/store

@@ -17,14 +17,24 @@
 ;;;   - `dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean`
 
 (import :tao3k/kontinuum/std/ops/completion-gate
-        (only-in :clan/poo/object .ref)
+        :tao3k/kontinuum/std/contracts/evolution-hw-capability
+        (only-in :clan/poo/object .@ .call .ref)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
                  agentic-ai-lab-evidence-calibrate)
         "./atomic.ss"
         :tao3k/kontinuum/reasoning/evidence/store)
 
-(export (struct-out evolution-hw-actuator)
+(export ;; Authentic `:clan/poo/mop` Hardware Actuator Capability Protocol
+        (import: :tao3k/kontinuum/std/contracts/evolution-hw-capability)
+        ;; Compatible actuator constructors & accessors backed by `EvolutionHwActuatorCap.`
+        make-evolution-hw-actuator
+        evolution-hw-actuator?
+        evolution-hw-actuator-metal-available-fn
+        evolution-hw-actuator-eval-candidate-fn
+        evolution-hw-actuator-promote-pso-fn
+        evolution-hw-actuator-rollback-reset-fn
+        evolution-hw-actuator-pso-generation-fn
         (struct-out evolution-epoch-handle)
         (struct-out evolution-engine)
         default-noop-evolution-hw-actuator
@@ -56,33 +66,42 @@
     (number->string (producer-digest-numeric-mode pd)) ":"
     (number->string (producer-digest-kv-layout pd))))
 
-;; Injectable hardware actuator interface implemented by `Runtime.evolution`.
-(defstruct evolution-hw-actuator
-  (metal-available-fn
-   eval-candidate-fn
-   promote-pso-fn
-   rollback-reset-fn
-   pso-generation-fn)
-  final: #t)
+;; Authentic `:clan/poo/mop` hardware actuator wrappers backed by
+;; `EvolutionHwActuatorCap.` (`std/contracts/evolution-hw-capability.ss`).
+(def (make-evolution-hw-actuator metal-available-fn
+                                 eval-candidate-fn
+                                 promote-pso-fn
+                                 rollback-reset-fn
+                                 pso-generation-fn
+                                 (provider-id : :symbol := 'custom-evolution-hw))
+  (make-evolution-hw-actuator-capability
+    provider-id
+    metal-available-fn
+    eval-candidate-fn
+    promote-pso-fn
+    rollback-reset-fn
+    pso-generation-fn))
+
+(def (evolution-hw-actuator? x) => :boolean
+  (evolution-hw-actuator-capability? x))
+
+(def (evolution-hw-actuator-metal-available-fn hw) (.@ hw metal-available?))
+(def (evolution-hw-actuator-eval-candidate-fn hw)  (.@ hw eval-candidate))
+(def (evolution-hw-actuator-promote-pso-fn hw)     (.@ hw promote-pso!))
+(def (evolution-hw-actuator-rollback-reset-fn hw)  (.@ hw rollback-reset!))
+(def (evolution-hw-actuator-pso-generation-fn hw)  (.@ hw pso-generation))
 
 (def (default-noop-evolution-hw-actuator)
-  (make-evolution-hw-actuator
-    (lambda () #f)
-    (lambda (_op _src _fn _dim _bs _ts)
-      (hash ("status" "no-hw-actuator")
-            ("exact_0ulp" #f)
-            ("weight_intact" #t)
-            ("worker_healthy" #t)
-            ("compile_us" 0)
-            ("baseline_us" 0)
-            ("candidate_us" 0)
-            ("isolated_subprocess" #f)))
-    (lambda (_op _src _fn _dim _bs) 0)
-    (lambda () (void))
-    (lambda () 0)))
+  DefaultNoopEvolutionHwActuator.)
 
 (def current-evolution-hw-actuator
-  (make-parameter (default-noop-evolution-hw-actuator)))
+  (make-parameter #f
+    (lambda (v)
+      (when v
+        (unless (evolution-hw-actuator-capability? v)
+          (error "current-evolution-hw-actuator: expected EvolutionHwActuatorCap." v))
+        (.call v .validate!))
+      v)))
 
 (def (%run-evolution-calibration obj
                                  (sha : :string)
@@ -156,7 +175,7 @@
    (current-handle  : evolution-epoch-handle)
    (eval-active-sha : :t)
    (publish-mutex   : :t)
-   (hw-actuator     : evolution-hw-actuator))
+   (hw-actuator     : :t))
   final: #t)
 
 ;;; Exact mirror of `Kontinuum.LiveEvolutionChoice.admissibleActions`.
@@ -186,8 +205,12 @@
 
 (def (make-live-evolution-engine (total-cells : :fixnum := 16)
                                  (peer-b-reserve : :fixnum := 4)
-                                 (hw-actuator (current-evolution-hw-actuator)))
+                                 (hw-actuator (or (current-evolution-hw-actuator)
+                                                  (resolve-evolution-hw-actuator))))
   => evolution-engine
+  (unless (evolution-hw-actuator-capability? hw-actuator)
+    (error "make-live-evolution-engine: expected EvolutionHwActuatorCap." hw-actuator))
+  (.call hw-actuator .validate!)
   (let* ((init-prod (make-producer-digest 1 0 1 16))
          (init-h    (make-evolution-epoch-handle
                       1 "epoch-0-genesis" 1 init-prod 'managed-logic #t 1)))
@@ -214,7 +237,7 @@
             ("certified" (evolution-epoch-handle-certified? h))
             ("workspace_cells" (evolution-epoch-handle-workspace-cells h))
             ("worker_healthy" (fx= (fx-counter-ref s.health-flag) 1))
-            ("metal_pso_generation" ((evolution-hw-actuator-pso-generation-fn hw)))
+            ("metal_pso_generation" (evolution-hw-pso-generation hw))
             ("producer_digest" (producer-digest->hash p))))))
 
 (def (evolution-engine-reset-worker! (eng : evolution-engine))
@@ -222,10 +245,10 @@
     (let ((hw s.hw-actuator))
       (with-completion-fifo-gate s.publish-mutex
         (set! s.eval-active-sha #f)
-        ((evolution-hw-actuator-rollback-reset-fn hw))
+        (evolution-hw-rollback-reset! hw)
         (fx-counter-cas! s.health-flag 0 1))
       (hash ("worker_healthy" (fx= (fx-counter-ref s.health-flag) 1))
-            ("metal_pso_generation" ((evolution-hw-actuator-pso-generation-fn hw)))
+            ("metal_pso_generation" (evolution-hw-pso-generation hw))
             ("status" "reset-ok")))))
 
 (def (evolution-engine-admit! (eng : evolution-engine) obj)
@@ -252,10 +275,10 @@
            (eval-bs     (%as-fx (%hget obj "eval_batch") 8))
            (timeout-s   (%as-fx (%hget obj "eval_timeout_s") 5))
            (has-msl?    (and (string? msl-src) (string? msl-fn)
-                             ((evolution-hw-actuator-metal-available-fn hw))))
+                             (evolution-hw-metal-available? hw)))
            (pre-mq      (if (and (eq? domain 'native-prod) cert? has-msl?
                                  (fx= (fx-counter-ref s.health-flag) 1))
-                          ((evolution-hw-actuator-eval-candidate-fn hw)
+                          (evolution-hw-eval-candidate hw
                            eval-op msl-src msl-fn eval-dim eval-bs timeout-s)
                           #f))
            (pre-unhealthy? (and (hash-table? pre-mq) (not (eq? (%hget pre-mq "worker_healthy") #t)))))
@@ -304,7 +327,7 @@
                              (let ((gpu-ok?
                                     (if (and (eq? domain 'native-prod) has-msl?)
                                       (and pre-hw-ok?
-                                           (let ((prc ((evolution-hw-actuator-promote-pso-fn hw)
+                                           (let ((prc (evolution-hw-promote-pso! hw
                                                        eval-op msl-src msl-fn eval-dim eval-bs)))
                                              (if (fx= prc 1)
                                                (begin (set! pso-promoted? #t) #t)
@@ -335,13 +358,13 @@
                          ("peer_budget_ok" budget-ok?)
                          ("worker_healthy" (fx= (fx-counter-ref s.health-flag) 1))
                          ("metal_pso_promoted" pso-promoted?)
-                         ("metal_pso_generation" ((evolution-hw-actuator-pso-generation-fn hw)))
+                         ("metal_pso_generation" (evolution-hw-pso-generation hw))
                          ("evidence_calibration" cal-receipt)
                          ("status" (symbol->string status-sym)))))
           (when pre-mq
             (hash-put! res "metal_qualification" pre-mq))
           (when (and (eq? chosen 'isolated-eval) has-msl?)
-            (let* ((mq    ((evolution-hw-actuator-eval-candidate-fn hw)
+            (let* ((mq    (evolution-hw-eval-candidate hw
                            eval-op msl-src msl-fn eval-dim eval-bs timeout-s))
                    (m-ok? (eq? (%hget mq "worker_healthy") #t)))
               (unless m-ok?
