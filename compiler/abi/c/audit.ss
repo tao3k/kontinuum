@@ -776,7 +776,7 @@
                       'alu-unpack-bound)
                      ((fx> sram-b (fxquotient max-sram-bytes 3))
                       'sram-occupancy-bound)
-                     (else 'dram-bandwidth-bound))))
+                     (else 'memory-fabric-bound))))
         (make-c-tree-resource-report
           (null? blockers)
           (using (bs (reverse blockers) :- :list) bs)

@@ -11,12 +11,11 @@
 ;;; Single-authority governance coordinator unifying all synchronized compiler
 ;;; planes (`compiler/stratum-graph-kv/`, `compiler/live-evolution/`,
 ;;; `compiler/ascent-scheduler/`, and `compiler/extension-registry/`) directly
-;;; on native Gerbil Actor and `:std/sync` (`atomic`, `mutex-guard`) with zero
+;;; on native Gerbil Actor, `:std/sync/atomic`, and `completion-gate` with zero
 ;;; raw unguarded locks, zero C/FFI imports, zero `Any` types, and zero upward
 ;;; `server/` dependencies.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol Bool List Object Exactly element?)

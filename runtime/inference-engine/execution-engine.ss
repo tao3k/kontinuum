@@ -357,7 +357,7 @@
                         (make-atomic-fxbox 0)))
                (eng   (.o (:: @ proto) engine-state: st)))
           ;; Eagerly materialize immutable POO slot cache on the constructing
-          ;; thread before publishing `eng` across SMP threads so concurrent
+          ;; thread before publishing `eng` across concurrent worker threads so
           ;; `.ref` calls never race on lazy POO slot initialization.
           (force-object eng)
           (engine-state-index-register! *engine-state-index* eng st)

@@ -154,7 +154,12 @@
             (vep  (%victim-race-epoch v)))
         (let-values (((rc w) (branch-lease-accept-result! tbl slot cg ce vep rval rdig)))
           (when (and (fx= rc +bs-st-ok+) (procedure? v.on-result))
-            (with-catch void (lambda () (v.on-result slot cg rval rdig))))
+            (with-catch
+              (lambda (e)
+                (display (string-append "[branch-steal-mesh] on-result callback fault: "
+                                        (error-message e) "\n")
+                         (current-error-port)))
+              (lambda () (v.on-result slot cg rval rdig))))
           (ensemble-host-reply-fast-rpc!
             v.ehost msg
             (encode-fast-rpc-steal-branch "" slot ce 0 w cg 0 0 0

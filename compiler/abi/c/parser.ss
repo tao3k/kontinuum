@@ -75,7 +75,7 @@
 (def +c-syntax-contract+
   (language-metadata-ref (language-parser-entry-ref c-language 'metadata) 'contract))
 
-;;; ISO C11 §5.1.1.2 Translation Phase 2: splice `\<newline>` line continuations
+;;; ISO C11 §5.1.1.2 Translation Stage 2: splice `\<newline>` line continuations
 ;;; so headers containing multi-line `#define` masks parse cleanly as single directives.
 (def (c-splice-line-continuations (src : :string)) => :string
   (let ((n (string-length src))

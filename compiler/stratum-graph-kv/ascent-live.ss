@@ -15,7 +15,8 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/compiler/stratum-graph-kv/core)
 
@@ -117,13 +118,13 @@
 
 ;; Lazily compile the 5-rule semi-naive Datalog program ONCE per process via
 ;; acquire/release atomic-box publication, and open per-call isolated sessions
-;; under owned-mutex protection so concurrent actors never race on lazy POO
-;; slots of the shared program descriptor while Datalog evaluation runs off-lock.
-(def %live-c4-datalog-mu (make-mutex 'c4-ascent-live-prog))
+;; under completion-fifo-gate protection so concurrent actors never race on lazy
+;; POO slots of the shared program descriptor while Datalog evaluation runs off-gate.
+(def %live-c4-datalog-gate (make-completion-fifo-gate 'c4-ascent-live-prog))
 (def %live-c4-datalog-prog-box (make-atomic-box #f))
 
 (def (%open-cached-live-c4-datalog-session)
-  (with-owned-mutex-wait %live-c4-datalog-mu
+  (with-completion-fifo-gate %live-c4-datalog-gate
     (let ((prog (or (atomic-box-ref %live-c4-datalog-prog-box (memory-order acquire))
                     (let ((p (%make-live-c4-datalog-program)))
                       (atomic-box-set! %live-c4-datalog-prog-box p (memory-order release))
@@ -134,7 +135,7 @@
 ;; snapshot hits, monotonic reset-epoch fencing against stale post-reset inserts,
 ;; and single-entry FIFO eviction eliminating full-table wipe cliffs.
 (def +live-c4-memo-cap+ 64)
-(def %live-c4-memo-mu (make-mutex 'c4-ascent-live-memo))
+(def %live-c4-memo-gate (make-completion-fifo-gate 'c4-ascent-live-memo))
 (def %live-c4-memo-snap-box (make-atomic-box (make-hash-table)))
 (def %live-c4-memo-order '())
 (def %live-c4-memo-epoch (make-atomic-fxbox 0))
@@ -159,7 +160,7 @@
 
 (def (c4-ascent-memo-reset!)
   => :void
-  (with-owned-mutex-wait %live-c4-memo-mu
+  (with-completion-fifo-gate %live-c4-memo-gate
     (atomic-fxbox-fetch-add! %live-c4-memo-epoch 1 (memory-order acquire-release))
     (set! %live-c4-memo-order '())
     (atomic-box-set! %live-c4-memo-snap-box (make-hash-table) (memory-order release)))
@@ -338,7 +339,7 @@
              (deads  (decode-sorted 'dead_override num->id))
              (peers  (decode-sorted 'shared_spine_peer num->peer))
              (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
-        (with-owned-mutex-wait %live-c4-memo-mu
+        (with-completion-fifo-gate %live-c4-memo-gate
           (when (fx= obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
             (let ((cur-snap (atomic-box-ref %live-c4-memo-snap-box (memory-order relaxed))))
               (let-values (((next-tbl next-order)

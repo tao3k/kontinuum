@@ -159,7 +159,12 @@
                   (atomic-fxbox-fetch-add! burst-b 1 (memory-order relaxed))
                   (let drain ((msg first-msg) (n 0))
                     (unless (eq? msg +native-event-burst-stop-sentinel+)
-                      (with-catch void (lambda () (on-msg! msg)))
+                      (with-catch
+                        (lambda (e)
+                          (display (string-append "[native-event-burst-actor] on-msg! fault: "
+                                                  (error-message e) "\n")
+                                   (current-error-port)))
+                        (lambda () (on-msg! msg)))
                       (atomic-fxbox-fetch-add! proc-b 1 (memory-order relaxed))
                       (if (fx< n blim)
                         (let ((nxt (mailbox-take-nonblocking!)))

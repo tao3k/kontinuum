@@ -164,7 +164,11 @@
       (unless hit?
         (when (ensure-staging-cache-dir! cache-dir)
           (let ((tmp (%ks-next-tmp-path msl-path)))
-            (with-catch (lambda (_e) (void))
+            (with-catch
+              (lambda (e)
+                (display (string-append "[kernel-staging] write-cas-msl-artifact! fault ("
+                                        msl-path "): " (error-message e) "\n")
+                         (current-error-port)))
               (lambda ()
                 (try
                   (begin
@@ -179,7 +183,11 @@
     (when (ensure-staging-cache-dir! cache-dir)
       (let* ((rcpt-path (string-append cache-dir "/" sk.cache-key ".receipt"))
              (tmp       (%ks-next-tmp-path rcpt-path)))
-        (with-catch (lambda (_e) (void))
+        (with-catch
+          (lambda (e)
+            (display (string-append "[kernel-staging] write-cas-receipt! fault ("
+                                    rcpt-path "): " (error-message e) "\n")
+                     (current-error-port)))
           (lambda ()
             (try
               (begin

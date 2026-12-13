@@ -164,7 +164,13 @@
                           (list 'kont-actor-worker tid)
                           (lambda ()
                             (when (procedure? start-hook)
-                              (with-catch void start-hook))
+                              (with-catch
+                                (lambda (e)
+                                  (display (string-append "[actor-worker-pool] start-hook fault (tid="
+                                                          (number->string tid) "): "
+                                                          (error-message e) "\n")
+                                           (current-error-port)))
+                                start-hook))
                             (let loop ()
                               (let ((pkt (channel-get rch)))
                                 (when (vector? pkt)

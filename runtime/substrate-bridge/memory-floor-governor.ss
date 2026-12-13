@@ -575,7 +575,12 @@
                                (%inc-box! (memory-floor-gov-actuator-fail-box gov))
                                'rollback-phys)))))))))
            (when (and (eq? res 'rollback-phys) (procedure? hfn))
-             (with-catch (lambda (_e) (void)) hfn))
+             (with-catch
+               (lambda (e)
+                 (display (string-append "[memory-floor-governor] rollback hibernate fault: "
+                                         (error-message e) "\n")
+                          (current-error-port)))
+               hfn))
            (eq? res 'ok)))
         (else #f)))))
 

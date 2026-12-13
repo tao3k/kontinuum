@@ -12,7 +12,8 @@
 ;;; execution with full C_token attribution and zero-leak KV verification.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :gerbil-ascent/program/api
@@ -64,7 +65,7 @@
       1 128 +dev-amx+ #t 1 99 #f)))
 
 ;;; Declarative Gerbil-Ascent admissibility program cached once via
-;;; acquire/release atomic-box publication and owned-mutex slow-path init.
+;;; acquire/release atomic-box publication and completion-fifo-gate slow-path init.
 ;;; Enforces:
 ;;;   1. Batch size within [min_batch, max_batch]
 ;;;   2. Device capability exact match
@@ -105,11 +106,11 @@
 
    (limits 256 1024 4096)))
 
-(def %ext-admit-prog-mu (make-mutex 'ext-admissibility-prog))
+(def %ext-admit-prog-gate (make-completion-fifo-gate 'ext-admissibility-prog))
 (def %ext-admit-prog-box (make-atomic-box #f))
 
 (def (%open-cached-admissibility-session)
-  (with-owned-mutex-wait %ext-admit-prog-mu
+  (with-completion-fifo-gate %ext-admit-prog-gate
     (let ((prog (or (atomic-box-ref %ext-admit-prog-box (memory-order acquire))
                     (let ((p (%make-admissibility-program-template)))
                       (atomic-box-set! %ext-admit-prog-box p (memory-order release))

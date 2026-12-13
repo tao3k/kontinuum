@@ -12,7 +12,8 @@
 ;;;   6. Cross-session global content-addressed Spine sharing (`shared_spine_pair`)
 ;;; Strictly ZERO `Any` / `:t` types.
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
         "types.ss")
 (export c4-ascent-analyze-graph)
@@ -127,11 +128,11 @@
 
    (limits 2048 16384 65536)))
 
-(def %c4-rel-prog-mu (make-mutex 'c4-rel-datalog-prog))
+(def %c4-rel-prog-gate (make-completion-fifo-gate 'c4-rel-datalog-prog))
 (def %c4-rel-prog-box (make-atomic-box #f))
 
 (def (%open-cached-c4-relational-session)
-  (with-owned-mutex-wait %c4-rel-prog-mu
+  (with-completion-fifo-gate %c4-rel-prog-gate
     (let ((prog (or (atomic-box-ref %c4-rel-prog-box (memory-order acquire))
                     (let ((p (make-c4-relational-program)))
                       (atomic-box-set! %c4-rel-prog-box p (memory-order release))

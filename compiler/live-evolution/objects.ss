@@ -15,7 +15,8 @@
 ;;;      fault latch, bridged to SRFI-226 one-shot Gerbil Actor turns.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
@@ -322,7 +323,7 @@
    (free-cells       : :fixnum)
    current-handle-box               ; atomic-box holding frozen epoch-handle (release before advance)
    eval-active-sha-box              ; atomic-box holding #f or sha256 string in isolated eval worker
-   (publish-mutex    : :mutex))
+   (publish-gate     : :object))
   final: #t
   id: tao3k/kontinuum#epoch-store)
 
@@ -342,7 +343,7 @@
       free
       (make-atomic-box init-handle)
       (make-atomic-box #f)
-      (make-mutex 'kontinuum-epoch-store))))
+      (make-completion-fifo-gate 'kontinuum-epoch-store))))
 
 (def (epoch-store-current (store : %epoch-store))
   => epoch-handle
@@ -363,7 +364,7 @@
 
 (def (epoch-store-recreate-worker! (store : %epoch-store))
   (using (s store :- %epoch-store)
-    (with-owned-mutex-wait s.publish-mutex
+    (with-completion-fifo-gate s.publish-gate
       (atomic-box-set! s.eval-active-sha-box #f (memory-order release))
       (fx-counter-cas! s.health-flag 0 1)
       #t)))
@@ -379,7 +380,7 @@
 
 ;;; Engine-side admission gate for external CandidateEnvelopes.
 ;;; Enforces Peer-B budget, Trust Domain, ProducerDigest KV legality, ASCENT Dusa
-;;; closed-set intersection, escape-safe owned-mutex serialization, and
+;;; closed-set intersection, escape-safe completion-fifo-gate serialization, and
 ;;; release-before-advance atomic EpochHandle publication.
 (def (admit-candidate-envelope! (store : %epoch-store)
                                 (env : candidate-envelope)
@@ -390,7 +391,7 @@
   => qualification-receipt
   (using ((s store :- %epoch-store)
           (e env   :- candidate-envelope))
-    (with-owned-mutex-wait s.publish-mutex
+    (with-completion-fifo-gate s.publish-gate
       (let* ((healthy?   (fx= (fx-counter-ref s.health-flag) 1))
              (cur-ep     (fx-counter-ref s.epoch-counter))
              (cur-h      (:- (atomic-box-ref s.current-handle-box (memory-order acquire)) epoch-handle))

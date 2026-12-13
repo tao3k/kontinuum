@@ -297,7 +297,12 @@
       (when (native-actor-dispatch-pool? dpool)
         (native-actor-dispatch-pool-close! (:- dpool native-actor-dispatch-pool))))
     ;; Step 2: Flush and shut down all Lane-B background distiller shards.
-    (with-catch void (lambda () (live-convergence-flush-lane-b! sup 5.0)))
+    (with-catch
+      (lambda (e)
+        (display (string-append "[serving-convergence] shutdown lane-b flush fault: "
+                                (error-message e) "\n")
+                 (current-error-port)))
+      (lambda () (live-convergence-flush-lane-b! sup 5.0)))
     (let* ((lpeers (live-convergence-supervisor-lane-b-peers sup))
            (nl     (vector-length lpeers)))
       (let lp ((i 0))

@@ -11,7 +11,8 @@
 ;;;   - Prefix-affine multi-node Decode routing & overload spillover migration
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api)
 
 (export +status-ready+
@@ -197,11 +198,11 @@
 
    (limits 1024 8192 32768)))
 
-(def %ascent-sched-prog-mu (make-mutex 'ascent-sched-prog))
+(def %ascent-sched-prog-gate (make-completion-fifo-gate 'ascent-sched-prog))
 (def %ascent-sched-prog-box (make-atomic-box #f))
 
 (def (%open-cached-scheduler-session)
-  (with-owned-mutex-wait %ascent-sched-prog-mu
+  (with-completion-fifo-gate %ascent-sched-prog-gate
     (let ((prog (or (atomic-box-ref %ascent-sched-prog-box (memory-order acquire))
                     (let ((p (make-scheduler-program)))
                       (atomic-box-set! %ascent-sched-prog-box p (memory-order release))
@@ -239,7 +240,7 @@
   ((session      : :object)
    (last-result  : :object)
    (snapshot-box : :object)
-   (update-mutex : :mutex))
+   (update-gate  : :object))
   id: tao3k/kontinuum#ascent-scheduler
   transparent: #t
   final: #t)
@@ -250,11 +251,11 @@
          (res  (relational-program-session-run sess))
          (snap (%materialize-scheduler-snapshot res)))
     (make-ascent-scheduler
-      sess res (make-atomic-box snap) (make-mutex 'ascent-scheduler-update))))
+      sess res (make-atomic-box snap) (make-completion-fifo-gate 'ascent-scheduler-update))))
 
 (def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
   (using (s sched :- ascent-scheduler)
-    (with-owned-mutex-wait s.update-mutex
+    (with-completion-fifo-gate s.update-gate
       (relational-program-transaction! s.session replacements)
       (let* ((res  (relational-program-session-run s.session))
              (snap (%materialize-scheduler-snapshot res)))

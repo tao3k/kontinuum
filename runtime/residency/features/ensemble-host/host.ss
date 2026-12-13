@@ -167,7 +167,13 @@
             (native-actor-dispatch-pool-submit-reply!
               (:- dp native-actor-dispatch-pool)
               #f
-              (lambda () (with-catch void (lambda () (hook c.peer-did)))))))))))
+              (lambda ()
+                (with-catch
+                  (lambda (e)
+                    (display (string-append "[ensemble-host] disconnect-hook fault ("
+                                            c.peer-did "): " (error-message e) "\n")
+                             (current-error-port)))
+                  (lambda () (hook c.peer-did)))))))))))
 
 (def (%enqueue-tx-item! (h : ensemble-actor-host) (c : peer-channel) item (fbytes : :fixnum)) => :void
   (enqueue-tx-item! h.tx-counters c item fbytes))
@@ -438,7 +444,12 @@
   (using (h self :- ensemble-actor-host)
     (for-each
       (lambda (ch)
-        (with-catch void (lambda () (write-envelope-to-channel! h (:- ch peer-channel) env))))
+        (with-catch
+          (lambda (e)
+            (display (string-append "[ensemble-host] broadcast channel write fault: "
+                                    (error-message e) "\n")
+                     (current-error-port)))
+          (lambda () (write-envelope-to-channel! h (:- ch peer-channel) env))))
       (:- (struct-atomic-ref ensemble-actor-host h peer-list acquire) :list))))
 
 (implement ActorHost ensemble-actor-host

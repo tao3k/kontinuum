@@ -589,7 +589,12 @@
                                  (not emitted-tools?)
                                  (string? text)
                                  (fx> (string-length text) 0))
-                        (with-catch void (lambda () (on-complete-fn reason text)))))))))))))))))
+                        (with-catch
+                          (lambda (e)
+                            (display (string-append "[dfa-tools] on-complete callback fault: "
+                                                    (error-message e) "\n")
+                                     (current-error-port)))
+                          (lambda () (on-complete-fn reason text)))))))))))))))))
 
 (def (serve-sync-req! (st : server-state)
                       (resp : ResponseHandler)
@@ -632,5 +637,10 @@
                        (not tcalls)
                        (string? text)
                        (fx> (string-length text) 0))
-              (with-catch void (lambda () (on-complete-fn reason text))))))
+              (with-catch
+                (lambda (e)
+                  (display (string-append "[dfa-tools] on-complete callback fault: "
+                                          (error-message e) "\n")
+                           (current-error-port)))
+                (lambda () (on-complete-fn reason text))))))
          (else (wait-done)))))))

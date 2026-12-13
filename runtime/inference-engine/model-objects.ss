@@ -266,22 +266,14 @@
 (def (%make-model-instance proto init-alist)
   (let ((st (make-hash-table-eq)))
     (for-each (lambda (kv) (hash-put! st (car kv) (cdr kv))) init-alist)
-    ;; Eagerly materialize POO slot table before publishing across SMP threads.
-    (let ((m (.o (:: @ proto)
-               state-box: st)))
-      (force-object m)
-      m)))
+    ;; Eagerly materialize POO slot table before publishing across concurrent worker threads.
+    (let ((m (.o (:: @ proto) state-box: st))) (force-object m) m)))
 
 ;; ── Hooks & Path Registry ────────────────────────────────────────────────────
-
 (def *model-load-hooks*    '())
 (def *model-destroy-hooks* '())
-
-(def (register-model-load-hook! fn)
-  (set! *model-load-hooks* (cons fn *model-load-hooks*)))
-
-(def (register-model-destroy-hook! fn)
-  (set! *model-destroy-hooks* (cons fn *model-destroy-hooks*)))
+(def (register-model-load-hook! fn) (set! *model-load-hooks* (cons fn *model-load-hooks*)))
+(def (register-model-destroy-hook! fn) (set! *model-destroy-hooks* (cons fn *model-destroy-hooks*)))
 
 (def (run-model-load-hooks! m path)
   (model-set-prop! m 'loaded-path path)

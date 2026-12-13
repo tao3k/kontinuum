@@ -129,7 +129,12 @@
     (let ((hook (concurrent-table-ref %pd-slab-stage-hooks stage-id #f)))
       (and (procedure? hook)
            (begin
-             (with-catch void (lambda () (hook payload)))
+             (with-catch
+               (lambda (e)
+                 (display (string-append "[pd-slab-stage] release hook fault ("
+                                         stage-id "): " (error-message e) "\n")
+                          (current-error-port)))
+               (lambda () (hook payload)))
              (%tel-add! shm-released 1 relaxed)
              #t))))))
 
