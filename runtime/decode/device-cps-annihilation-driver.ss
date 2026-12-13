@@ -25,13 +25,15 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cps-persistent-ffn-ast
                  emit-chunked-cps-ffn-megakernel-msl)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-annihilation-ast
-                 emit-gqa-super-affine-annihilation-msl)
+                 emit-gqa-super-affine-annihilation-msl
+                 emit-gqa-super32-f16-gguf-msl)
         "device-program.ss"
         (only-in "mimo-wave-coalescer.ss" mimo-coalesce-plan-admissible?))
 
 (export
   +cps-ffn-lib-slot+
   +gqa-super32-lib-slot+
+  +gqa-super32-f16-lib-slot+
   +default-super32-cutoff-f32+
   +default-super32-value-margin-f32+
   super32-cumulative-cutoff
@@ -42,6 +44,8 @@
   device-cps-ffn-exec!
   device-cps-ffn-stats
   device-gqa-super32-admit?
+  device-gqa-super32-f16-admit?
+  device-gqa-super32-f16-pso
   device-gqa-super32-incremental-admit?
   (struct-out device-gqa-super32-driver)
   device-gqa-super32-create!
@@ -55,6 +59,7 @@
 
 (def +cps-ffn-lib-slot+              5)
 (def +gqa-super32-lib-slot+          6)
+(def +gqa-super32-f16-lib-slot+      4)
 (def +default-super32-cutoff-f32+    18.0)
 (def +default-super32-value-margin-f32+ 6.0)
 
@@ -300,6 +305,41 @@
        (fx= indexed-head-dim new-head-dim)
        (fx= indexed-kv-cap new-kv-cap)))
 
+;; Native FP16 (`half`) token-major GGUF Super32 dispatch-gate admission
+;; matching Lean 4 Theorem 44 (`fp16GgufSuper32Admit`).
+(def (device-gqa-super32-f16-admit?
+       (batch : :fixnum)
+       (is-tree : :fixnum)
+       (head-dim : :fixnum)
+       (h-q : :fixnum)
+       (h-kv : :fixnum)
+       (seq-len : :fixnum)
+       (kv-cap : :fixnum)
+       (swa-window : :fixnum)
+       (kv-write-epoch : :fixnum)
+       (bounds-epoch : :fixnum)
+       (kv-compaction-epoch : :fixnum)
+       (bounds-compaction-epoch : :fixnum)
+       (indexed-n-kv : :fixnum)
+       sink-blocks: (sink-blks : :fixnum := 2)
+       local-blocks: (local-blks : :fixnum := 2)) => :boolean
+  (let ((eff-win (if (fx> swa-window 0) swa-window kv-cap))
+        (n-blks  (fxquotient (fx+ seq-len 31) 32)))
+    (and (fx= batch 1)
+         (fx= is-tree 0)
+         (fx> head-dim 0)
+         (fx<= head-dim 512)
+         (fx= (fxmodulo head-dim 32) 0)
+         (fx> h-kv 0)
+         (fx> h-q 0)
+         (fx= (fxmodulo h-q h-kv) 0)
+         (fx> seq-len 0)
+         (fx<= seq-len eff-win)
+         (fx= kv-write-epoch bounds-epoch)
+         (fx= kv-compaction-epoch bounds-compaction-epoch)
+         (fx= indexed-n-kv seq-len)
+         (fx> n-blks (fx+ sink-blks local-blks)))))
+
 (defstruct device-gqa-super32-driver
   (prog
    (p-env-build     : :fixnum)
@@ -308,6 +348,11 @@
    (p-env-strided   : :fixnum)
    (p-ref-strided   : :fixnum)
    (p-ann-strided   : :fixnum)
+   (p-f16-env       : :fixnum)
+   (p-f16-d128      : :fixnum)
+   (p-f16-d256      : :fixnum)
+   (p-f16-d512      : :fixnum)
+   (p-f16-generic   : :fixnum)
    (stats-buf-id    : :fixnum)
    (stats-u32       : :u32vector)
    (zero-u32        : :u32vector)
@@ -328,24 +373,47 @@
   final: #t
   id: tao3k/kontinuum#device-gqa-super32-driver)
 
+;; Select the native FP16 GGUF Super32 PSO + threadgroup width matching
+;; `mg_gqa_attn_d128/256/512_b` (256t) or `mg_gqa_attn_b` (128t).
+(def (device-gqa-super32-f16-pso (drv : device-gqa-super32-driver) (head-dim : :fixnum))
+  (using (d drv :- device-gqa-super32-driver)
+    (case head-dim
+      ((128) (values d.p-f16-d128 256))
+      ((256) (values d.p-f16-d256 256))
+      ((512) (values d.p-f16-d512 256))
+      (else  (values d.p-f16-generic 128)))))
+
 (def (device-gqa-super32-create! prog) => device-gqa-super32-driver
-  (let* ((msl (emit-gqa-super-affine-annihilation-msl))
-         (rc  (gpu-prog-load-library! prog +gqa-super32-lib-slot+ msl 0)))
-    (when (< rc 0)
-      (error "device-gqa-super32-create!: failed to compile GQA Super32 library" rc))
-    (let ((p-env  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_envelope_build" -1 0 0 0 0))
-          (p-ref  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_ref_full_attn" -1 0 0 0 0))
-          (p-ann  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_annihilation_attn" -1 0 0 0 0))
-          (p-envs (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_envelope_strided_range" -1 0 0 0 0))
-          (p-refs (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_ref_full_attn_strided" -1 0 0 0 0))
-          (p-anns (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_annihilation_attn_strided" -1 0 0 0 0))
-          (st-b   (gpu-prog-alloc-raw-buf! prog 16 0)))
+  (let* ((msl     (emit-gqa-super-affine-annihilation-msl))
+         (rc      (gpu-prog-load-library! prog +gqa-super32-lib-slot+ msl 0))
+         (msl-f16 (emit-gqa-super32-f16-gguf-msl))
+         ;; Compile FP16 GGUF Super32 library with `fast-math = 1` to match
+         ;; slot 1 (`mg_gqa_attn_d128/256/512_b` / `mg_gqa_attn_b`) bit-for-bit.
+         (rc-f16  (gpu-prog-load-library! prog +gqa-super32-f16-lib-slot+ msl-f16 1)))
+    (when (or (< rc 0) (< rc-f16 0))
+      (error "device-gqa-super32-create!: failed to compile GQA Super32 libraries" rc rc-f16))
+    (let ((p-env   (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_envelope_build" -1 0 0 0 0))
+          (p-ref   (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_ref_full_attn" -1 0 0 0 0))
+          (p-ann   (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_annihilation_attn" -1 0 0 0 0))
+          (p-envs  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_envelope_strided_range" -1 0 0 0 0))
+          (p-refs  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_ref_full_attn_strided" -1 0 0 0 0))
+          (p-anns  (gpu-prog-resolve-pso! prog +gqa-super32-lib-slot+ "kont_gqa_super_annihilation_attn_strided" -1 0 0 0 0))
+          (p-fenv  (gpu-prog-resolve-pso! prog +gqa-super32-f16-lib-slot+ "kont_gqa_super32_f16_env_range" -1 0 0 0 0))
+          (p-f128  (gpu-prog-resolve-pso! prog +gqa-super32-f16-lib-slot+ "kont_gqa_super32_f16_d128" -1 0 0 0 0))
+          (p-f256  (gpu-prog-resolve-pso! prog +gqa-super32-f16-lib-slot+ "kont_gqa_super32_f16_d256" -1 0 0 0 0))
+          (p-f512  (gpu-prog-resolve-pso! prog +gqa-super32-f16-lib-slot+ "kont_gqa_super32_f16_d512" -1 0 0 0 0))
+          (p-fgen  (gpu-prog-resolve-pso! prog +gqa-super32-f16-lib-slot+ "kont_gqa_super32_f16_generic" -1 0 0 0 0))
+          (st-b    (gpu-prog-alloc-raw-buf! prog 16 0)))
       (when (or (< p-env 0) (< p-ref 0) (< p-ann 0)
-                (< p-envs 0) (< p-refs 0) (< p-anns 0) (< st-b 0))
+                (< p-envs 0) (< p-refs 0) (< p-anns 0)
+                (< p-fenv 0) (< p-f128 0) (< p-f256 0) (< p-f512 0) (< p-fgen 0)
+                (< st-b 0))
         (error "device-gqa-super32-create!: failed to resolve GQA Super32 PSOs"
-               p-env p-ref p-ann p-envs p-refs p-anns st-b))
+               p-env p-ref p-ann p-envs p-refs p-anns
+               p-fenv p-f128 p-f256 p-f512 p-fgen st-b))
       (make-device-gqa-super32-driver
-        prog p-env p-ref p-ann p-envs p-refs p-anns st-b
+        prog p-env p-ref p-ann p-envs p-refs p-anns
+        p-fenv p-f128 p-f256 p-f512 p-fgen st-b
         (make-u32vector 4 0) (make-u32vector 4 0)
         0 0 0 0 0 0
         0 0 0 0 0 0 0))))

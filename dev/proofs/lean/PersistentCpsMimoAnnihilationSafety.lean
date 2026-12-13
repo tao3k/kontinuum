@@ -1365,4 +1365,200 @@ theorem coherent_ticket_atomic_max_add_zero_lost_increments
   · rw [hIdem]
   · rw [hIdem]; omega
 
+-- ============================================================================
+-- Section 19: Native FP16 (`half`) Token-Major GGUF KV Super32 Annihilation
+--             Matching `mg_gqa_attn_d128/256/512_b` & `mg_gqa_attn_b`
+-- ============================================================================
+
+/-- Token-major FP16 KV offset matching `batch-embed-attn.ss` (`[slot, h_kv, D]`):
+    `((slot * n_kv) + h_kv) * D + d`. -/
+def kvTokenMajorOffset (slot hKv d nKv headDim : Nat) : Nat :=
+  (slot * nKv + hKv) * headDim + d
+
+/-- Directed-affine upper bound for a single coordinate under exact FP16-to-FP32
+    promotion (`kMin ≤ kVal ≤ kMax`). -/
+def fp16DirectedCoordUpper (q kMin kMax : Int) : Int :=
+  if 0 ≤ q then q * kMax else q * kMin
+
+/-- Vectorized sum of directed-affine coordinate upper bounds over a head dimension. -/
+def fp16DirectedDotUpper : List (Int × Int × Int) → Int
+  | [] => 0
+  | (q, kMin, kMax) :: rest =>
+      fp16DirectedCoordUpper q kMin kMax + fp16DirectedDotUpper rest
+
+/-- Exact token dot-product over the same coordinate list. -/
+def fp16ExactDot : List (Int × Int) → Int
+  | [] => 0
+  | (q, kVal) :: rest => q * kVal + fp16ExactDot rest
+
+/-- Coordinate-wise envelope validity: every token's lossless-promoted FP16 key
+    component lies within its block's exact `[kMin, kMax]` FP16 bounding box. -/
+def fp16EnvelopeValid : List (Int × Int) → List (Int × Int × Int) → Prop
+  | [], [] => True
+  | (q1, kVal) :: r1, (q2, kMin, kMax) :: r2 =>
+      q1 = q2 ∧ kMin ≤ kVal ∧ kVal ≤ kMax ∧ fp16EnvelopeValid r1 r2
+  | _, _ => False
+
+/-- Theorem 47: Token-major FP16 GGUF KV non-aliasing & directed-affine
+    envelope soundness + uniform cross-simdgroup `m_floor_tg` domination.
+    (a) `kvTokenMajorOffset` is strictly injective over `[0, kvCap) × [0, nKv) × [0, D)`.
+    (b) For any token whose lossless FP16-to-FP32 keys lie in `[kMin, kMax]`,
+        `fp16ExactDot ≤ fp16DirectedDotUpper`.
+    (c) If `mFloorTg ≤ mTot` (since `mFloorTg = max_s m_sg[s] ≤ final m_tot`) and
+        `ubScore ≤ mFloorTg - cutoff`, then every token in the block with
+        `tokenScore ≤ ubScore` satisfies `tokenScore ≤ mTot - cutoff` (so its
+        telescoped global softmax weight is bounded by `exp(-cutoff)`). -/
+theorem fp16_half_kv_super32_layout_and_envelope_soundness
+    (slot1 slot2 h1 h2 d1 d2 nKv headDim : Nat)
+    (hh1 : h1 < nKv) (hh2 : h2 < nKv)
+    (hd1 : d1 < headDim) (hd2 : d2 < headDim)
+    (tokCoords : List (Int × Int))
+    (envCoords : List (Int × Int × Int))
+    (hEnv : fp16EnvelopeValid tokCoords envCoords)
+    (tokenScore ubScore mFloorTg mTot cutoff : Int)
+    (hTokUb : tokenScore ≤ ubScore)
+    (hFloor : mFloorTg ≤ mTot)
+    (hCut : ubScore ≤ mFloorTg - cutoff) :
+    (kvTokenMajorOffset slot1 h1 d1 nKv headDim =
+     kvTokenMajorOffset slot2 h2 d2 nKv headDim →
+       slot1 = slot2 ∧ h1 = h2 ∧ d1 = d2) ∧
+    fp16ExactDot tokCoords ≤ fp16DirectedDotUpper envCoords ∧
+    tokenScore ≤ mTot - cutoff := by
+  have hDot : ∀ (tc : List (Int × Int)) (ec : List (Int × Int × Int)),
+      fp16EnvelopeValid tc ec → fp16ExactDot tc ≤ fp16DirectedDotUpper ec := by
+    intro tc
+    induction tc with
+    | nil =>
+        intro ec h
+        cases ec with
+        | nil => simp [fp16ExactDot, fp16DirectedDotUpper]
+        | cons _ _ => cases h
+    | cons p r1 ih =>
+        intro ec h
+        cases ec with
+        | nil => cases h
+        | cons e r2 =>
+            rcases p with ⟨q1, kVal⟩
+            rcases e with ⟨q2, kMin, kMax⟩
+            rcases h with ⟨hq, hLo, hHi, hRest⟩
+            subst hq
+            have hTail := ih r2 hRest
+            have hCoord : q1 * kVal ≤ fp16DirectedCoordUpper q1 kMin kMax := by
+              unfold fp16DirectedCoordUpper
+              by_cases hNonNeg : 0 ≤ q1
+              · simp only [hNonNeg, ↓reduceIte]
+                exact Int.mul_le_mul_of_nonneg_left hHi hNonNeg
+              · simp only [hNonNeg, ↓reduceIte]
+                have hNeg : q1 ≤ 0 := by omega
+                have hNegDiff : 0 ≤ -q1 := by omega
+                have hMul : (-q1) * kMin ≤ (-q1) * kVal :=
+                  Int.mul_le_mul_of_nonneg_left hLo hNegDiff
+                rw [Int.neg_mul, Int.neg_mul] at hMul
+                omega
+            unfold fp16ExactDot fp16DirectedDotUpper
+            omega
+  refine ⟨?_, hDot tokCoords envCoords hEnv, by omega⟩
+  intro hEq
+  unfold kvTokenMajorOffset at hEq
+  have hModD : d1 = d2 := by
+    have h1m := congrArg (· % headDim) hEq
+    rw [Nat.mul_add_mod', Nat.mul_add_mod', Nat.mod_eq_of_lt hd1, Nat.mod_eq_of_lt hd2] at h1m
+    exact h1m
+  subst hModD
+  have hDivD : slot1 * nKv + h1 = slot2 * nKv + h2 := by
+    have hDPos : 0 < headDim := Nat.zero_lt_of_lt hd1
+    have hEq2 : (slot1 * nKv + h1) * headDim = (slot2 * nKv + h2) * headDim := by omega
+    exact Nat.eq_of_mul_eq_mul_right hDPos hEq2
+  have hModH : h1 = h2 := by
+    have h2m := congrArg (· % nKv) hDivD
+    rw [Nat.mul_add_mod', Nat.mul_add_mod', Nat.mod_eq_of_lt hh1, Nat.mod_eq_of_lt hh2] at h2m
+    exact h2m
+  subst hModH
+  have hKvPos : 0 < nKv := Nat.zero_lt_of_lt hh1
+  have hSlot : slot1 = slot2 := by
+    have hEq3 : slot1 * nKv = slot2 * nKv := by omega
+    exact Nat.eq_of_mul_eq_mul_right hKvPos hEq3
+  exact ⟨hSlot, rfl, rfl⟩
+
+/-- Native FP16 GGUF Super32 dispatch-gate configuration matching
+    `+mg-op-gqa-attn+` in `graph-dispatch-encoder.ss`. -/
+structure Fp16GgufSuper32Gate where
+  batch            : Nat
+  isTree           : Nat
+  headDim          : Nat
+  nQ               : Nat
+  nKv              : Nat
+  seqLen           : Nat
+  kvCap            : Nat
+  swaWindow        : Nat
+  gatedQ           : Bool
+  layoutIsF16TokMj : Bool
+  kvWriteEpoch     : Nat
+  boundsEpoch      : Nat
+  kvCompactEpoch   : Nat
+  boundsCompactEp  : Nat
+  indexedNKv       : Nat
+  sinkBlocks       : Nat
+  localBlocks      : Nat
+  deriving Repr, DecidableEq
+
+/-- Effective linear-non-wrapping window for an FP16 GGUF attention layer. -/
+def fp16EffectiveWindow (g : Fp16GgufSuper32Gate) : Nat :=
+  if g.swaWindow > 0 then g.swaWindow else g.kvCap
+
+/-- Strict FP16 GGUF Super32 dispatch admission predicate. -/
+def fp16GgufSuper32Admit (g : Fp16GgufSuper32Gate) : Bool :=
+  g.batch == 1 &&
+  g.isTree == 0 &&
+  g.layoutIsF16TokMj &&
+  g.headDim > 0 && g.headDim % 32 == 0 && g.headDim ≤ 512 &&
+  g.nKv > 0 && g.nQ > 0 && g.nQ % g.nKv == 0 &&
+  g.seqLen > 0 &&
+  g.seqLen ≤ fp16EffectiveWindow g &&
+  g.kvWriteEpoch == g.boundsEpoch &&
+  g.kvCompactEpoch == g.boundsCompactEp &&
+  g.indexedNKv == g.seqLen &&
+  ((g.seqLen + 31) / 32) > (g.sinkBlocks + g.localBlocks)
+
+/-- Theorem 48: Native FP16 GGUF Super32 dispatch-gate fail-closed safety.
+    (a) Any speculative/tree/continuous-batch wave (`batch ≠ 1 ∨ isTree ≠ 0`)
+        strictly fails closed (`fp16GgufSuper32Admit = false`).
+    (b) Any layout mismatch (`layoutIsF16TokMj = false`), SWA/ring wrap
+        (`seqLen > fp16EffectiveWindow g`), or stale write/compaction epoch /
+        index length strictly fails closed.
+    (c) Admission is invariant to `gatedQ` (both gated-Q and standard GQA are
+        equally admissible when all physical invariants hold). -/
+theorem fp16_gguf_super32_dispatch_gate_and_fail_closed_safety
+    (g : Fp16GgufSuper32Gate) :
+    ((g.batch ≠ 1 ∨ g.isTree ≠ 0) → fp16GgufSuper32Admit g = false) ∧
+    ((g.layoutIsF16TokMj = false ∨
+      g.seqLen > fp16EffectiveWindow g ∨
+      g.kvWriteEpoch ≠ g.boundsEpoch ∨
+      g.kvCompactEpoch ≠ g.boundsCompactEp ∨
+      g.indexedNKv ≠ g.seqLen) → fp16GgufSuper32Admit g = false) ∧
+    fp16GgufSuper32Admit { g with gatedQ := !g.gatedQ } = fp16GgufSuper32Admit g := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hBT
+    unfold fp16GgufSuper32Admit
+    rcases hBT with hB | hT
+    · have hb : (g.batch == 1) = false := beq_false_of_ne hB
+      simp [hb]
+    · have ht : (g.isTree == 0) = false := beq_false_of_ne hT
+      simp [ht]
+  · intro hBad
+    unfold fp16GgufSuper32Admit
+    rcases hBad with hL | hW | hWE | hCE | hN
+    · simp [hL]
+    · have hw : decide (g.seqLen ≤ fp16EffectiveWindow g) = false :=
+        decide_eq_false (Nat.not_le_of_gt hW)
+      simp [hw]
+    · have hwe : (g.kvWriteEpoch == g.boundsEpoch) = false := beq_false_of_ne hWE
+      simp [hwe]
+    · have hce : (g.kvCompactEpoch == g.boundsCompactEp) = false := beq_false_of_ne hCE
+      simp [hce]
+    · have hn : (g.indexedNKv == g.seqLen) = false := beq_false_of_ne hN
+      simp [hn]
+  · unfold fp16GgufSuper32Admit fp16EffectiveWindow
+    rfl
+
 end Kontinuum.PersistentCpsMimoAnnihilation

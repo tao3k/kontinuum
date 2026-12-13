@@ -28,6 +28,7 @@
 
 (export
   +super32-max-head-dim+
+  +super32-f16-max-head-dim+
   super32-layer-linear-unwrapped?
   super32-layer-incremental-admit?
   super32-layer-rewrite-admit?
@@ -46,7 +47,8 @@
   with-super32-graph-rewriter
   super32-layer-bank-stats)
 
-(def +super32-max-head-dim+ 256)
+(def +super32-max-head-dim+     256)
+(def +super32-f16-max-head-dim+ 512)
 
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
@@ -94,6 +96,8 @@
    (kv-cap        : :fixnum)
    (swa-window    : :fixnum)
    (scale-u32     : :integer)
+   (gated-q       : :fixnum)
+   (kv-dtype      : :symbol)
    (bounds-epoch            : :fixnum)
    (bounds-compaction-epoch : :fixnum)
    (indexed-n-kv            : :fixnum)
@@ -110,6 +114,14 @@
   final: #t
   id: tao3k/kontinuum#super32-layer-slot)
 
+(def (%slot-head-dim-ok? (s : super32-layer-slot)) => :boolean
+  (if (eq? s.kv-dtype 'f16)
+    (and (fx> s.head-dim 0)
+         (fx<= s.head-dim +super32-f16-max-head-dim+)
+         (fx= (fxmodulo s.head-dim 32) 0))
+    (and (fx> s.head-dim 0)
+         (fx<= s.head-dim +super32-max-head-dim+))))
+
 ;; Matches Lean 4 `super32LayerIncrementalAdmitted` (Theorem 35).
 (def (super32-layer-incremental-admit?
        (slot : super32-layer-slot)
@@ -117,7 +129,7 @@
        (new-seq-len : :fixnum)) => :boolean
   (using (s slot :- super32-layer-slot)
     (and (super32-layer-linear-unwrapped? new-seq-len s.kv-cap s.swa-window)
-         (fx<= s.head-dim +super32-max-head-dim+)
+         (%slot-head-dim-ok? s)
          (device-gqa-super32-incremental-admit?
            s.bounds-compaction-epoch cur-compaction-epoch s.bounds-epoch
            s.indexed-n-kv new-seq-len
@@ -125,24 +137,31 @@
            s.head-dim s.head-dim
            s.kv-cap s.kv-cap))))
 
-;; Matches Lean 4 `super32LayerRewriteAdmitted` (Theorems 35 & 36).
+;; Matches Lean 4 `super32LayerRewriteAdmitted` (Theorems 35, 36 & 44).
 (def (super32-layer-rewrite-admit?
        (slot : super32-layer-slot)
        (cur-write-epoch : :fixnum)
        (cur-compaction-epoch : :fixnum)
        (seq-len : :fixnum)
-       (batch : :fixnum)) => :boolean
+       (batch : :fixnum)
+       is-tree: (is-tree : :fixnum := 0)) => :boolean
   (using (s slot :- super32-layer-slot)
-    (let ((n-blocks (fxquotient (fx+ seq-len 31) 32)))
-      (and (fx= batch 1)
-           (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window)
-           (fx>= s.head-dim 1)
-           (fx<= s.head-dim +super32-max-head-dim+)
-           (fx= s.indexed-n-kv seq-len)
-           (device-gqa-super32-admit?
-             cur-write-epoch s.bounds-epoch s.h-q s.h-kv s.head-dim n-blocks
-             kv-compaction-epoch: cur-compaction-epoch
-             bounds-compaction-epoch: s.bounds-compaction-epoch)))))
+    (if (eq? s.kv-dtype 'f16)
+      (device-gqa-super32-f16-admit?
+        batch is-tree s.head-dim s.h-q s.h-kv seq-len s.kv-cap s.swa-window
+        cur-write-epoch s.bounds-epoch
+        cur-compaction-epoch s.bounds-compaction-epoch
+        s.indexed-n-kv)
+      (let ((n-blocks (fxquotient (fx+ seq-len 31) 32)))
+        (and (fx= batch 1)
+             (fx= is-tree 0)
+             (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window)
+             (%slot-head-dim-ok? s)
+             (fx= s.indexed-n-kv seq-len)
+             (device-gqa-super32-admit?
+               cur-write-epoch s.bounds-epoch s.h-q s.h-kv s.head-dim n-blocks
+               kv-compaction-epoch: cur-compaction-epoch
+               bounds-compaction-epoch: s.bounds-compaction-epoch))))))
 
 ;; ============================================================================
 ;; 2. Multi-Layer Super32 Bank Struct, Model-Blind Discovery & Teardown
@@ -192,8 +211,11 @@
          (kv-cap   (:- (vector-ref spec 8) :fixnum))
          (swa-win  (:- (vector-ref spec 9) :fixnum))
          (sc-u32   (vector-ref spec 10))
+         (gated-q  (if (fx> (vector-length spec) 11) (:- (vector-ref spec 11) :fixnum) 0))
+         (dtype    (if (fx> (vector-length spec) 12) (:- (vector-ref spec 12) :symbol) 'f32))
          (cap-blks (fxquotient (fx+ kv-cap 31) 32))
-         (env-bytes (fx* h-kv cap-blks head-dim 4)))
+         (elem-b   (if (eq? dtype 'f16) 2 4))
+         (env-bytes (fx* h-kv cap-blks head-dim elem-b)))
     (when (or (fx<= h-q 0) (fx<= h-kv 0) (fx<= head-dim 0) (fx<= kv-cap 0))
       (error "super32-layer-bank: invalid layer dimensions" lidx h-q h-kv head-dim kv-cap))
     (let ((kmin-bid (gpu-prog-alloc-raw-buf! prog env-bytes 0))
@@ -205,7 +227,7 @@
                lidx env-bytes kmin-bid kmax-bid))
       (make-super32-layer-slot
         lidx op-idx q-bid k-bid v-bid o-bid kmin-bid kmax-bid
-        h-q h-kv head-dim kv-cap swa-win sc-u32
+        h-q h-kv head-dim kv-cap swa-win sc-u32 gated-q dtype
         0 0 0 0 0 0 0 0 0 0 0 0))))
 
 ;; Create a multi-layer Super32 bank from explicit layer descriptor vectors:
@@ -232,16 +254,20 @@
           (lp (cdr xs) (fx+ i 1)))))))
 
 ;; Model-blind scan of any compiled `gpu-program` to build a per-layer Super32 bank
-;; across all `+mg-op-gqa-attn+` ops with `head-dim <= 128` and valid KV capacities.
+;; across all `+mg-op-gqa-attn+` ops. When `kv-dtype: 'auto`, inspects each layer's
+;; actual allocated `kv_k` buffer byte size to distinguish real GGUF token-major FP16
+;; (`half`, up to `head-dim = 512`) from head-major FP32 (`head-dim <= 128`).
 (def (super32-layer-bank-discover!
        prog
        (drv : device-gqa-super32-driver)
+       kv-dtype: (kv-dtype : :symbol := 'auto)
        cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
        cumulative-cutoff?: (cum-cut? : :boolean := #t)
        value-margin: (val-margin : :flonum := +default-super32-value-margin-f32+)
        sink-blocks: (sink-blks : :fixnum := 2)
        local-blocks: (local-blks : :fixnum := 2)) => super32-layer-bank
   (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
+         (bb   (gpu-program-buf-bytes prog))
          (meta (make-u32vector +gpu-op-meta-u32s+ 0))
          (specs
            (let lp ((i 0) (acc '()))
@@ -250,22 +276,35 @@
                (begin
                  (gpu-prog-read-op prog i meta)
                  (if (fx= (u32vector-ref meta 0) +mg-op-gqa-attn+)
-                   (let* ((q-b   (u32vector-ref meta 1))
-                          (k-b   (u32vector-ref meta 2))
-                          (v-b   (u32vector-ref meta 3))
-                          (o-b   (u32vector-ref meta 4))
-                          (h-q   (u32vector-ref meta 25))
-                          (h-kv  (u32vector-ref meta 26))
-                          (d     (u32vector-ref meta 27))
-                          (kcap  (u32vector-ref meta 28))
-                          (swa   (u32vector-ref meta 30))
-                          (sc32  (u32vector-ref meta 33)))
-                     (if (and (fx> h-q 0) (fx> h-kv 0)
-                              (fx> d 0) (fx<= d +super32-max-head-dim+)
+                   (let* ((q-b    (u32vector-ref meta 1))
+                          (k-b    (u32vector-ref meta 2))
+                          (v-b    (u32vector-ref meta 3))
+                          (o-b    (u32vector-ref meta 4))
+                          (h-q    (u32vector-ref meta 25))
+                          (h-kv   (u32vector-ref meta 26))
+                          (d      (u32vector-ref meta 27))
+                          (kcap   (u32vector-ref meta 28))
+                          (gatedq (u32vector-ref meta 29))
+                          (swa    (u32vector-ref meta 30))
+                          (sc32   (u32vector-ref meta 33))
+                          (kbytes (if (and (vector? bb) (fx>= k-b 0) (fx< k-b (vector-length bb)))
+                                    (:- (vector-ref bb k-b) :fixnum)
+                                    0))
+                          (elems  (fx* kcap h-kv d))
+                          (dtype  (cond
+                                    ((eq? kv-dtype 'f16) 'f16)
+                                    ((eq? kv-dtype 'f32) 'f32)
+                                    ((and (fx> elems 0) (fx= kbytes (fx* elems 2))) 'f16)
+                                    (else 'f32)))
+                          (d-ok?  (if (eq? dtype 'f16)
+                                    (and (fx> d 0) (fx<= d +super32-f16-max-head-dim+)
+                                         (fx= (fxmodulo d 32) 0))
+                                    (and (fx> d 0) (fx<= d +super32-max-head-dim+)))))
+                     (if (and (fx> h-q 0) (fx> h-kv 0) d-ok?
                               (fx> kcap 0)
                               (fx= (fxmodulo h-q h-kv) 0))
                        (lp (fx+ i 1)
-                           (cons (vector i q-b k-b v-b o-b h-q h-kv d kcap swa sc32) acc))
+                           (cons (vector i q-b k-b v-b o-b h-q h-kv d kcap swa sc32 gatedq dtype) acc))
                        (lp (fx+ i 1) acc)))
                    (lp (fx+ i 1) acc)))))))
     (super32-layer-bank-create!
@@ -321,11 +360,55 @@
       (13 ,(%u32-le cutoff-u32))
       (14 ,meta))))
 
+(def (%layer-f16-env-bufs (s : super32-layer-slot))
+  `((0 ,(%h-dev s.k-bid))
+    (1 ,(%h-dev s.kmin-bid))
+    (2 ,(%h-dev s.kmax-bid))))
+
+(def (%layer-f16-env-imms (s : super32-layer-slot) (seq-len : :fixnum) (n-blocks : :fixnum)
+                          (start-blk : :fixnum) (sink-blks : :fixnum) (local-blks : :fixnum))
+  (let* ((cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
+         (pack     (fxior (fxarithmetic-shift-left (fxand sink-blks #xFFFF) 16)
+                          (fxand local-blks #xFFFF))))
+    `((3 ,(u32s->u8v-le (list (bitwise-and s.h-q #xFFFFFFFF)
+                             (bitwise-and s.h-kv #xFFFFFFFF)
+                             (bitwise-and seq-len #xFFFFFFFF)
+                             (bitwise-and s.head-dim #xFFFFFFFF))))
+      (4 ,(u32s->u8v-le (list (bitwise-and n-blocks #xFFFFFFFF)
+                             (bitwise-and cap-blks #xFFFFFFFF)
+                             (bitwise-and start-blk #xFFFFFFFF)
+                             (bitwise-and pack #xFFFFFFFF)))))))
+
+(def (%layer-f16-attn-bufs (s : super32-layer-slot) (stats-bid : :fixnum))
+  `((0 ,(%h-dev s.q-bid))
+    (1 ,(%h-dev s.k-bid))
+    (2 ,(%h-dev s.v-bid))
+    (3 ,(%h-dev s.o-bid))
+    (4 ,(%h-dev s.kmin-bid))
+    (5 ,(%h-dev s.kmax-bid))
+    (6 ,(%h-dev stats-bid))))
+
+(def (%layer-f16-attn-imms (s : super32-layer-slot) (seq-len : :fixnum) (n-blocks : :fixnum)
+                           (cutoff-u32 : :integer) (sink-blks : :fixnum) (local-blks : :fixnum))
+  (let* ((cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
+         (pack     (fxior (fxarithmetic-shift-left (fxand sink-blks #xFFFF) 16)
+                          (fxand local-blks #xFFFF))))
+    `((7 ,(u32s->u8v-le (list (bitwise-and s.h-q #xFFFFFFFF)
+                             (bitwise-and s.h-kv #xFFFFFFFF)
+                             (bitwise-and seq-len #xFFFFFFFF)
+                             (bitwise-and s.head-dim #xFFFFFFFF))))
+      (8 ,(u32s->u8v-le (list (bitwise-and n-blocks #xFFFFFFFF)
+                             (bitwise-and cap-blks #xFFFFFFFF)
+                             (bitwise-and s.gated-q #xFFFFFFFF)
+                             (bitwise-and pack #xFFFFFFFF))))
+      (9 ,(u32s->u8v-le (list (bitwise-and s.scale-u32 #xFFFFFFFF)
+                             (bitwise-and cutoff-u32 #xFFFFFFFF)))))))
+
 ;; Synchronize a single layer's Super32 envelopes at `seq-len`.
 ;; Returns `(values action ok?)` where `action` is:
 ;;   `'swa-wrapped` (fail-closed, zero GPU rebuild, zero stale skip),
 ;;   `'fresh`       (already exact for current epochs & `seq-len`),
-;;   `'incremental` (O(1) tail-block update `[floor(indexed/32) .. ceil(seq-len/32))`), or
+;;   `'incremental` (O(1) tail-block update `[floor(max(0, indexed-1)/32) .. ceil(seq-len/32))`), or
 ;;   `'full`        (full `[0 .. ceil(seq-len/32))` rebuild).
 (def (super32-layer-bank-sync-layer!
        (bank : super32-layer-bank)
@@ -338,40 +421,41 @@
            (cur-cep (gpu-prog-kv-compaction-epoch b.prog)))
       (using ((s slot :- super32-layer-slot)
               (d drv  :- device-gqa-super32-driver))
-        (cond
-          ((not (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window))
-           (set! s.swa-wrap-skips (fx+ s.swa-wrap-skips 1))
-           (values 'swa-wrapped #t))
-          ((and (fx= s.bounds-epoch cur-ep)
-                (fx= s.bounds-compaction-epoch cur-cep)
-                (fx= s.indexed-n-kv seq-len))
-           (values 'fresh #t))
-          ((super32-layer-incremental-admit? s cur-cep seq-len)
-           (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
-                  (start-blk (fxarithmetic-shift-right (fxmax 0 (fx- s.indexed-n-kv 1)) 5))
-                  (dirty-cnt (fx- n-blocks start-blk))
-                  (tape      (make-u8vector +dev-disp-bytes+ 0))
-                  (bufs      (%layer-bufs s d.stats-buf-id))
-                  (imms      (%layer-pack-imms s seq-len n-blocks
-                                               (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))
-                                               start-blk b.sink-blocks b.local-blocks)))
-             (%pack-tg! tape 0 d.p-env-strided dirty-cnt s.h-kv 128 bufs imms)
-             (let ((ok? (%submit-and-wait! b.prog tape 1)))
+        (let ((dispatch-env!
+                (lambda (n-blocks start-blk cnt)
+                  (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
+                    (if (eq? s.kv-dtype 'f16)
+                      (%pack-tg! tape 0 d.p-f16-env cnt s.h-kv 128
+                                 (%layer-f16-env-bufs s)
+                                 (%layer-f16-env-imms s seq-len n-blocks start-blk b.sink-blocks b.local-blocks))
+                      (%pack-tg! tape 0 d.p-env-strided cnt s.h-kv 128
+                                 (%layer-bufs s d.stats-buf-id)
+                                 (%layer-pack-imms s seq-len n-blocks
+                                                   (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))
+                                                   start-blk b.sink-blocks b.local-blocks)))
+                    (%submit-and-wait! b.prog tape 1)))))
+          (cond
+            ((not (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window))
+             (set! s.swa-wrap-skips (fx+ s.swa-wrap-skips 1))
+             (values 'swa-wrapped #t))
+            ((and (fx= s.bounds-epoch cur-ep)
+                  (fx= s.bounds-compaction-epoch cur-cep)
+                  (fx= s.indexed-n-kv seq-len))
+             (values 'fresh #t))
+            ((super32-layer-incremental-admit? s cur-cep seq-len)
+             (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
+                    (start-blk (fxarithmetic-shift-right (fxmax 0 (fx- s.indexed-n-kv 1)) 5))
+                    (dirty-cnt (fx- n-blocks start-blk))
+                    (ok?       (dispatch-env! n-blocks start-blk dirty-cnt)))
                (when ok?
                  (set! s.bounds-epoch cur-ep)
                  (set! s.indexed-n-kv seq-len)
                  (set! s.incremental-rebuilds (fx+ s.incremental-rebuilds 1))
                  (set! s.blocks-rebuilt (fx+ s.blocks-rebuilt (fx* dirty-cnt s.h-kv))))
-               (values 'incremental ok?))))
-          (else
-           (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
-                  (tape     (make-u8vector +dev-disp-bytes+ 0))
-                  (bufs     (%layer-bufs s d.stats-buf-id))
-                  (imms     (%layer-pack-imms s seq-len n-blocks
-                                              (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))
-                                              0 b.sink-blocks b.local-blocks)))
-             (%pack-tg! tape 0 d.p-env-strided n-blocks s.h-kv 128 bufs imms)
-             (let ((ok? (%submit-and-wait! b.prog tape 1)))
+               (values 'incremental ok?)))
+            (else
+             (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
+                    (ok?      (dispatch-env! n-blocks 0 n-blocks)))
                (when ok?
                  (set! s.bounds-epoch cur-ep)
                  (set! s.bounds-compaction-epoch cur-cep)
@@ -440,14 +524,19 @@
                (n-blocks (fxquotient (fx+ eff-len 31) 32))
                (use-ann? (and (not force-ref?)
                               (super32-layer-rewrite-admit? s cur-ep cur-cep seq-len 1)))
-               (pso      (if use-ann? d.p-ann-strided d.p-ref-strided))
-               (tape     (make-u8vector +dev-disp-bytes+ 0))
-               (bufs     (%layer-bufs s d.stats-buf-id))
-               (imms     (%layer-pack-imms s eff-len n-blocks
-                                           (f32->u32-bits (super32-layer-bank-effective-cutoff b eff-len))
-                                           0 b.sink-blocks b.local-blocks)))
+               (cut-u32  (f32->u32-bits (super32-layer-bank-effective-cutoff b eff-len)))
+               (tape     (make-u8vector +dev-disp-bytes+ 0)))
           (gpu-prog-write-u32! b.prog d.stats-buf-id 0 d.zero-u32 4)
-          (%pack-tg! tape 0 pso s.h-q 1 128 bufs imms)
+          (if (eq? s.kv-dtype 'f16)
+            (let-values (((pso tg-sz) (device-gqa-super32-f16-pso d s.head-dim)))
+              (let ((eff-cut (if use-ann? cut-u32 (f32->u32-bits 1.0e30))))
+                (%pack-tg! tape 0 pso s.h-q 1 tg-sz
+                           (%layer-f16-attn-bufs s d.stats-buf-id)
+                           (%layer-f16-attn-imms s eff-len n-blocks eff-cut b.sink-blocks b.local-blocks))))
+            (let ((pso  (if use-ann? d.p-ann-strided d.p-ref-strided))
+                  (bufs (%layer-bufs s d.stats-buf-id))
+                  (imms (%layer-pack-imms s eff-len n-blocks cut-u32 0 b.sink-blocks b.local-blocks)))
+              (%pack-tg! tape 0 pso s.h-q 1 128 bufs imms)))
           (let ((ok? (%submit-and-wait! b.prog tape 1)))
             (if (not ok?)
               (values (if use-ann? 'super32-annihilation 'full-reference-fallback) 0 0 #f)
@@ -491,25 +580,41 @@
                      (if (not (super32-layer-slot? slot))
                        (if prev-fn (prev-fn i op B emit-tg! rem) 0)
                        (using (s slot :- super32-layer-slot)
-                         (let ((cur-ep  (gpu-prog-kv-write-epoch b.prog))
-                               (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
-                               (seq-len b.active-seq-len))
-                           (if (super32-layer-rewrite-admit? s cur-ep cur-cep seq-len B)
+                         (let* ((cur-ep  (gpu-prog-kv-write-epoch b.prog))
+                                (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+                                (seq-len b.active-seq-len)
+                                (pl      (gpu-program-tmp-plan-u8 b.prog))
+                                (is-tree (if (and (u8vector? pl) (fx>= (u8vector-length pl) 4))
+                                           (fxior (u8vector-ref pl 0)
+                                                  (fxarithmetic-shift-left (u8vector-ref pl 1) 8)
+                                                  (fxarithmetic-shift-left (u8vector-ref pl 2) 16)
+                                                  (fxarithmetic-shift-left (u8vector-ref pl 3) 24))
+                                           0)))
+                           (if (super32-layer-rewrite-admit? s cur-ep cur-cep seq-len B is-tree: is-tree)
                              (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
                                     (cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
+                                    (cut-u32  (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len)))
                                     (pack     (fxior (fxarithmetic-shift-left (fxand b.sink-blocks #xFFFF) 16)
                                                      (fxand b.local-blocks #xFFFF))))
-                               (emit-tg!
-                                 d.p-ann-strided s.h-q 1 1 128 1 1
-                                 (%layer-bufs s d.stats-buf-id)
-                                 `((7  ,s.h-q)
-                                   (8  ,s.h-kv)
-                                   (9  ,seq-len)
-                                   (10 ,s.head-dim)
-                                   (11 ,n-blocks)
-                                   (12 ,s.scale-u32)
-                                   (13 ,(f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len)))
-                                   (14 ,s.kv-cap ,cap-blks 0 ,pack)))
+                               (if (eq? s.kv-dtype 'f16)
+                                 (let-values (((pso tg-sz) (device-gqa-super32-f16-pso d s.head-dim)))
+                                   (emit-tg!
+                                     pso s.h-q 1 1 tg-sz 1 1
+                                     (%layer-f16-attn-bufs s d.stats-buf-id)
+                                     `((7 ,s.h-q ,s.h-kv ,seq-len ,s.head-dim)
+                                       (8 ,n-blocks ,cap-blks ,s.gated-q ,pack)
+                                       (9 ,s.scale-u32 ,cut-u32))))
+                                 (emit-tg!
+                                   d.p-ann-strided s.h-q 1 1 128 1 1
+                                   (%layer-bufs s d.stats-buf-id)
+                                   `((7  ,s.h-q)
+                                     (8  ,s.h-kv)
+                                     (9  ,seq-len)
+                                     (10 ,s.head-dim)
+                                     (11 ,n-blocks)
+                                     (12 ,s.scale-u32)
+                                     (13 ,cut-u32)
+                                     (14 ,s.kv-cap ,cap-blks 0 ,pack))))
                                (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                                1)
                              (begin
@@ -546,6 +651,9 @@
             (lp (fx+ i 1)
                 (cons `((layer-idx            . ,s.layer-idx)
                         (op-idx               . ,s.op-idx)
+                        (kv-dtype             . ,s.kv-dtype)
+                        (head-dim             . ,s.head-dim)
+                        (gated-q              . ,s.gated-q)
                         (kv-cap               . ,s.kv-cap)
                         (swa-window           . ,s.swa-window)
                         (indexed-n-kv         . ,s.indexed-n-kv)
