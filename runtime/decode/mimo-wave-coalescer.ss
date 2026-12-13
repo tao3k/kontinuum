@@ -378,8 +378,9 @@
                          (fxmin N (fxmin max-k fit-k))))))
       (when (or (fx<= K 0) (fx> K max-k) (fx> K N))
         (error "mimo-coalescer-run-continuous-queue!: physical lane count K out of bounds" K max-k N))
-      (let* ((gdn-bank (and has-rec? (%mimo-gdn-bank-alloc prog K)))
-             (banked?  (and gdn-bank #t)))
+      (let* ((single-rec-lane? (and has-rec? (fx= K 1) (fx= N 1)))
+             (gdn-bank (and has-rec? (not single-rec-lane?) (%mimo-gdn-bank-alloc prog K)))
+             (banked?  (or single-rec-lane? (and gdn-bank #t))))
         (unless (mimo-coalesce-plan-admissible? has-rec? K P max-need min-cap gdn-banked?: banked?)
           (%mimo-gdn-bank-free! prog gdn-bank)
           (error "mimo-coalescer-run-continuous-queue!: plan violates MIMO KV/recurrence bounds"

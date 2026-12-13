@@ -33,7 +33,9 @@
         "thought-graph-frame-batch-driver.ss"
         "thought-graph-byzantine-capsule-mesh.ss"
         "thought-graph-e2e-decode-harness.ss"
-        "thought-graph-cxl-rdma-ring.ss")
+        "thought-graph-cxl-rdma-ring.ss"
+        "thought-graph-mcone-live-engine.ss"
+        "thought-graph-schema-mcone-compiler.ss")
 
 (export DecodeStructuralGrammarExports
         EnableDecodeStructuralGrammar)
@@ -181,7 +183,19 @@
       (cxl-rdma-inject-corruption! := cxl-rdma-inject-raw-corruption!)
       (cxl-rdma-poll-admit-capsule! := cxl-rdma-poll-admit-capsule!)
       (cxl-rdma-close-quiescent! := cxl-rdma-close-ring-quiescent!)
-      (benchmark-cxl-rdma-capsule-rings := benchmark-cxl-rdma-capsule-ring-regimes)))
+      (benchmark-cxl-rdma-capsule-rings := benchmark-cxl-rdma-capsule-ring-regimes)
+      ;; Zero-Prompt POO/CLOS-MOP Algebraic Schema & Reactive `slot-observation` `M-Cone` Compiler
+      (mcone-live-engine := MconeLiveSubgoalEngine.)
+      (schema-field-type-base := SchemaFieldType.)
+      (schema-field-type-registry := SchemaFieldTypeRegistry.)
+      (structural-cone-compiler := StructuralConeCompiler.)
+      (json-schema-mcone-compiler := JsonSchemaMconeCompiler.)
+      (poo-reactive-schema-compiler := PooReactiveSchemaCompiler.)
+      (natural-stream-fork-compiler := NaturalStreamForkCompiler.)
+      (cone-compile-spec := cone-compile-spec)
+      (cone-assemble-output := cone-assemble-output)
+      (cone-execute-request! := cone-execute-request!)
+      (observe-poo-schema-slot-deps := observe-poo-schema-slot-deps)))
 
 (def (EnableDecodeStructuralGrammar (inherited :~ object?))
   (.o (:: self inherited)

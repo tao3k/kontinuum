@@ -338,6 +338,7 @@
         "features/request-cascade/cascade"
         "features/triple-overlap-scheduler/scheduler"
         "epistemic-chat-session"
+        "epistemic-chat-mcone-bridge"
         "microkernel-cogov-async-policy"
         "active-dram-fabric"
         "cold-kv-subbit-compactor"

@@ -41,6 +41,7 @@
   jacobi-device-draft-v!
   jacobi-device-exec-wave!
   jacobi-device-read-moe-row-stats!
+  moe-causal-cone-zero-drop-mask
   jacobi-device-set-quotient!
   jacobi-device-driver-stats
   JacobiDeviceDriver.
@@ -111,6 +112,8 @@
    (tokens-committed : :fixnum)
    (j-slots-total    : :fixnum)
    (confined-drops   : :fixnum)
+   (causal-exact-rows : :fixnum)
+   (causal-blocked-rows : :fixnum)
    (last-wave-ncmp?  : :boolean)
    (quotient-opt     : :t))
   transparent: #t
@@ -140,7 +143,21 @@
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 #f quotient-opt)))
+      baseline-us 0 0 0 0 0 0 #f quotient-opt)))
+
+;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
+;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
+;; `drops` (`u32vector`), returns a boolean vector of length `n` where `exact[b] = #t` iff
+;; EVERY ancestor `a` in row `b`'s causal cone (including `b` itself) has `drops[a] == 0`.
+;; Guarantees BOTH `KV_confined(b) == KV_full(b)` AND `logits_confined(b) == logits_full(b)`!
+(def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
+  (let* ((eff  (fxmax 0 (fxmin n (fxmin (s32vector-length parents) (u32vector-length drops)))))
+         (mask (make-vector eff #f)))
+    (do ((b 0 (fx+ b 1))) ((fx>= b eff) mask)
+      (let* ((d0 (fx= (u32vector-ref drops b) 0))
+             (p  (s32vector-ref parents b))
+             (ok (and d0 (or (fx< p 0) (and (fx< p b) (vector-ref mask p))))))
+        (vector-set! mask b ok)))))
 
 (def (jacobi-device-read-moe-row-stats! (drv : jacobi-metal-driver) (B : :fixnum))
   (using (d drv :- jacobi-metal-driver)
@@ -170,6 +187,8 @@
     (set! d.tokens-committed 0)
     (set! d.j-slots-total 0)
     (set! d.confined-drops 0)
+    (set! d.causal-exact-rows 0)
+    (set! d.causal-blocked-rows 0)
     (set! d.last-wave-ncmp? #f))
   (void))
 
@@ -467,8 +486,13 @@
                     (gpu-prog-set-pos! prog new-p)
                     (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))
                            (w-drops (if (and use-conf? (fx> eff-jn 0))
-                                      (begin
-                                        (gpu-prog-read-u32! prog d.confine-buf-id 0 d.drops-u32 1)
+                                      (let-values (((r-dr _r-rh) (jacobi-device-read-moe-row-stats! d eff-n)))
+                                        (let ((cmask (moe-causal-cone-zero-drop-mask
+                                                       (emmu-kv-tree-state-eff-parents st) r-dr eff-n)))
+                                          (do ((b 0 (fx+ b 1))) ((fx>= b eff-n))
+                                            (if (vector-ref cmask b)
+                                              (set! d.causal-exact-rows (fx+ d.causal-exact-rows 1))
+                                              (set! d.causal-blocked-rows (fx+ d.causal-blocked-rows 1)))))
                                         (u32vector-ref d.drops-u32 0))
                                       0))
                            (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
@@ -523,9 +547,11 @@
         (has-rec?         . ,d.has-rec?)
         (waves-run        . ,d.waves-run)
         (tokens-committed . ,d.tokens-committed)
-        (j-slots-total    . ,d.j-slots-total)
-        (confined-drops   . ,d.confined-drops)
-        (extra-moe-experts . 0)
+        (j-slots-total       . ,d.j-slots-total)
+        (confined-drops      . ,d.confined-drops)
+        (causal-exact-rows   . ,d.causal-exact-rows)
+        (causal-blocked-rows . ,d.causal-blocked-rows)
+        (extra-moe-experts   . 0)
         (base-b1-us       . ,d.base-b1-us)
         (lookahead-budget . ,(jacobi-roi-snapshot-lookahead-budget roi))
         (roi-shrinks      . ,(jacobi-roi-snapshot-roi-shrink-count roi))
