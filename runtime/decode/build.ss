@@ -159,6 +159,7 @@
         "moe-certified-sparse-driver"
         "objects"
         "oopp-wave-planner"
+        "persistent-megakernel-matcher"
         "persistent-megakernel-rewriter"
         "prewarm-egraph-autolock"
         "speculative-draft-engine"

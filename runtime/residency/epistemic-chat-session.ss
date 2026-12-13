@@ -255,11 +255,17 @@
                                         (persistent-megakernel-live-autotune!
                                           g tenc (:- pvm-b persistent-megakernel-bank)
                                           lock-winner?: #f))))
+                           (wtg     (cdr (assq 'winner-tg-threads raw-res)))
                            (wk      (cdr (assq 'winner-k-res raw-res))))
                       (if (fixnum? wk)
                         (begin
-                          (persistent-megakernel-bank-set-k-res! (:- pvm-b persistent-megakernel-bank) wk)
-                          (persistent-megakernel-bank-reset-stats! (:- pvm-b persistent-megakernel-bank))
+                          (when (fixnum? wtg)
+                            (persistent-megakernel-bank-set-q4gpu-tg-threads!
+                              (:- pvm-b persistent-megakernel-bank) wtg))
+                          (persistent-megakernel-bank-set-k-res!
+                            (:- pvm-b persistent-megakernel-bank) wk)
+                          (persistent-megakernel-bank-reset-stats!
+                            (:- pvm-b persistent-megakernel-bank))
                           (c4-rewriter-stack-set-pvm! c4stk tenc pvm-b)
                           (map (lambda (kv)
                                  (cond ((eq? (car kv) 'locked?) '(locked? . #t))

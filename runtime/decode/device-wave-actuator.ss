@@ -440,7 +440,8 @@
         .autotune-persistent-megakernel!:
           (lambda (op-start: (op-start 0) op-end: (op-end -1)
                    probe-buf: (probe-buf -1) probe-len: (probe-len 0)
-                   candidate-k-list: (candidate-k-list '(2 3 4))
+                   candidate-k-list: (candidate-k-list #f)
+                   candidate-configs: (candidate-configs #f)
                    budget-ms: (budget-ms +prewarm-autolock-default-budget-ms+)
                    warmup: (warmup 1) iters: (iters 5)
                    q4gpu-arena: (q4gpu-arena #f))
@@ -468,11 +469,16 @@
                                       op-start: op-start op-end: op-end
                                       probe-buf: probe-buf probe-len: probe-len
                                       candidate-k-list: candidate-k-list
+                                      candidate-configs: candidate-configs
                                       budget-ms: budget-ms warmup: warmup iters: iters
                                       lock-winner?: #f))))
+                       (wtg     (cdr (assq 'winner-tg-threads raw-res)))
                        (wk      (cdr (assq 'winner-k-res raw-res))))
                   (if (fixnum? wk)
                     (begin
+                      (when (fixnum? wtg)
+                        (persistent-megakernel-bank-set-q4gpu-tg-threads!
+                          (:- b persistent-megakernel-bank) wtg))
                       (persistent-megakernel-bank-set-k-res! (:- b persistent-megakernel-bank) wk)
                       (persistent-megakernel-bank-reset-stats! (:- b persistent-megakernel-bank))
                       (c4-rewriter-stack-set-pvm! rw-stack tenc b)

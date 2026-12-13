@@ -32,7 +32,9 @@
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
-                 emit-persistent-megakernel-q4gpu-kernels))
+                 emit-persistent-megakernel-q4gpu-kernels)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-dual-occupancy-ast
+                 emit-persistent-megakernel-dual-occupancy-kernels))
 
 (export
   +persistent-vm-ctrl-slot-words+
@@ -555,4 +557,5 @@
       (append '(msl-unit (include <metal_stdlib>) (using metal))
               (%emit-pvm-act-helpers)
               (list k-ffn-block k-qkv-block k-ffn-chain2)
-              (emit-persistent-megakernel-q4gpu-kernels L)))))
+              (emit-persistent-megakernel-q4gpu-kernels L)
+              (emit-persistent-megakernel-dual-occupancy-kernels L)))))

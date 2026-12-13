@@ -30,6 +30,7 @@
 (export
   +persistent-vm-q4gpu-tile-rows+
   +persistent-vm-q4gpu-tg-threads+
+  +persistent-vm-q4gpu-sram-h-cap+
   +persistent-vm-q4gpu-sram-bytes+
   emit-persistent-megakernel-q4gpu-kernels)
 
@@ -43,16 +44,18 @@
 (def +pvm-ctrl-words+                 16)
 
 ;; Native 256t `mg_rmsnorm_b` (literal `0-ULP` single-loop match):
-;; computes directly into per-TG on-chip SRAM `tg_xn[H]` when `H <= 2048` (ZERO
+;; computes directly into per-TG on-chip SRAM `tg_xn[H]` when `H <= 2816` (ZERO
 ;; `x_norm` DRAM traffic, ZERO cross-TG spin), or leader-elected coherent `x_norm`
-;; when `H > 2048`.
-(def (%emit-q4gpu-rmsnorm-sram-or-sync L x-sym w-sym y-sym h-expr eps-expr has-w-expr leader-slot done-slot)
+;; when `H > 2816`. When `write-xnorm?` is `#t`, `tgid == 0` also writes `x_norm`
+;; once for downstream consumers (e.g., GDN `alpha`/`beta` after `Cat2`).
+(def (%emit-q4gpu-rmsnorm-sram-or-sync L x-sym w-sym y-sym h-expr eps-expr has-w-expr leader-slot done-slot
+                                       (write-xnorm? #f))
   (let ((fence (.call L .device-fence))
         (elect (.call L .atomic-add-u32 `(+ ctrl (u ,leader-slot)) '(u 1)))
         (store (.call L .atomic-store-u32 `(+ ctrl (u ,done-slot)) '(u 1)))
         (poll  `(call atomic_fetch_or_explicit (+ ctrl (u ,done-slot)) (u 0) memory_order_relaxed))
         (core-body
-          (lambda (dst-ptr-ty dst-sym)
+          (lambda (dst-ptr-ty dst-sym also-global?)
             `((decl uint n4 (shr ,h-expr (int 2)))
               (decl (|coherent(device)| device const float4 *) x4
                 (cast (|coherent(device)| device const float4 *) ,x-sym))
@@ -73,12 +76,21 @@
               (decl float inv (ref tg_sh (int 0)))
               (decl (device const float4 *) w4 (cast (device const float4 *) ,w-sym))
               (decl ,dst-ptr-ty y4 (cast ,dst-ptr-ty ,dst-sym))
-              (for (decl uint i tid) (< i n4) (+= i (u 256))
-                (set! (ref y4 i) (* (* (ref x4 i) inv)
-                                    (?: (!= ,has-w-expr (u 0)) (ref w4 i) (call float4 (f 1.0))))))))))
+              ,@(if also-global?
+                  `((decl (|coherent(device)| device float4 *) gy4
+                      (cast (|coherent(device)| device float4 *) ,y-sym))
+                    (for (decl uint i tid) (< i n4) (+= i (u 256))
+                      (decl float4 o (* (* (ref x4 i) inv)
+                                        (?: (!= ,has-w-expr (u 0)) (ref w4 i) (call float4 (f 1.0)))))
+                      (set! (ref y4 i) o)
+                      (if (== tgid (u 0))
+                        ((set! (ref gy4 i) o)))))
+                  `((for (decl uint i tid) (< i n4) (+= i (u 256))
+                      (set! (ref y4 i) (* (* (ref x4 i) inv)
+                                          (?: (!= ,has-w-expr (u 0)) (ref w4 i) (call float4 (f 1.0))))))))))))
     `(scope
        (if (<= ,h-expr (u ,+persistent-vm-q4gpu-sram-h-cap+))
-         (,@(core-body '(threadgroup float4 *) 'tg_xn)
+         (,@(core-body '(threadgroup float4 *) 'tg_xn write-xnorm?)
           (tg-barrier)
           (if (== tid (u 0))
             ((expr-stmt ,(.call L .atomic-add-u32 `(+ ctrl (u ,done-slot)) '(u 1))))))
@@ -87,7 +99,7 @@
             ((set! (ref tg_tile (u 0)) ,elect)))
           (tg-barrier)
           (if (== (ref tg_tile (u 0)) (u 0))
-            (,@(core-body '(|coherent(device)| device float4 *) y-sym)
+            (,@(core-body '(|coherent(device)| device float4 *) y-sym #f)
              (dev-barrier)
              (if (== tid (u 0))
                (,fence
@@ -270,8 +282,8 @@
                    (expr-stmt ,(.call L .atomic-add-u32 `(+ ctrl (u ,done-slot-opt)) 'local_done)))))))
            '()))))
 
-;; Unified Q/K/V `256t` Dual-K `Q4_0_GPU` tile branch.
-(def (%emit-q4gpu-qkv-branch L w-sym out-sym n-expr add-expr lt-expr)
+;; Unified Q/K/V or Cat2 `256t` Dual-K `Q4_0_GPU` tile branch.
+(def (%emit-q4gpu-qkv-branch L w-sym out-sym n-expr add-expr lt-expr (out-base-expr '(u 0)))
   `((decl uint n0 (shl ,lt-expr (int 5)))
     (decl (device const uchar *) tptr (+ ,w-sym (* (* (call ulong ,lt-expr) (call ulong nk64)) (ul 1152))))
     (decl float4 a0 (call float4 (f 0.0)))
@@ -287,7 +299,7 @@
          (+= s (+ (ref sRed (+ (shl j (int 5)) tid))
                   (ref sRed (+ (u 512) (+ (shl j (int 5)) tid))))))
        (if (< (+ n0 tid) ,n-expr)
-         ((decl uint idx (+ n0 tid))
+         ((decl uint idx (+ ,out-base-expr (+ n0 tid)))
           (set! (ref ,out-sym idx) (?: (!= ,add-expr (u 0)) (+ (ref ,out-sym idx) s) s))))))))
 
 ;; Emit the 3 `256t` `Q4_0_GPU` Persistent Megakernel VM kernels (appended into slot 7).
@@ -313,7 +325,7 @@
                (uint tid  thread_index_in_threadgroup)
                (uint sg   simdgroup_index_in_threadgroup)
                (uint lane thread_index_in_simdgroup))
-              (tg-array float tg_sh 32)
+              (tg-array float tg_sh 16)
               (tg-array uint tg_tile 1)
               (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
@@ -351,7 +363,7 @@
                (uint tid  thread_index_in_threadgroup)
                (uint sg   simdgroup_index_in_threadgroup)
                (uint lane thread_index_in_simdgroup))
-              (tg-array float tg_sh 32)
+              (tg-array float tg_sh 16)
               (tg-array uint tg_tile 1)
               (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
@@ -416,7 +428,7 @@
                (uint tid  thread_index_in_threadgroup)
                (uint sg   simdgroup_index_in_threadgroup)
                (uint lane thread_index_in_simdgroup))
-              (tg-array float tg_sh 32)
+              (tg-array float tg_sh 16)
               (tg-array uint tg_tile 1)
               (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
@@ -449,5 +461,56 @@
               ,(%emit-q4gpu-wait-stage-done L 9 '(shr (+ F1 (u 31)) (int 5)))
               (if (<= H (u ,+persistent-vm-q4gpu-sram-h-cap+)) (,(%emit-q4gpu-wait-stage-done L 7 'active_tgs)))
               ,(%emit-q4gpu-ws-down-residual-stage L 'W_down1 'h_mid 'x_in 'H 'F1 'scale1 'is_res4_1 10 #f)
+              ,(%emit-q4gpu-terminal-self-reset L 'active_tgs)))
+         (k-cat2-block
+           `(kernel kont_persistent_cat2_vm_q4gpu_block
+              (,(.call L .buf-arg coh-f32 'x_in    0)
+               ,(.call L .buf-arg coh-f32 'x_norm  1)
+               ,(.call L .buf-arg ro-f32  'w_norm  2)
+               ,(.call L .buf-arg ro-u8   'W_a     3)
+               ,(.call L .buf-arg ro-u8   'W_b     4)
+               ,(.call L .buf-arg rw-f32  'out_cat 5)
+               ,(.call L .buf-arg at-u32  'ctrl    6)
+               ,(.call L .const-arg 'uint4 'dims0 7)
+               ,(.call L .const-arg 'uint4 'dims1 8)
+               (uint tgid threadgroup_position_in_grid)
+               (uint tid  thread_index_in_threadgroup)
+               (uint sg   simdgroup_index_in_threadgroup)
+               (uint lane thread_index_in_simdgroup))
+              (tg-array float tg_sh 32)
+              (tg-array uint tg_tile 1)
+              (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
+              (tg-array float sRed 1024)
+              (decl uint H          (field dims0 x))
+              (decl uint N0         (field dims0 y))
+              (decl uint N1         (field dims0 z))
+              (decl uint flags      (field dims0 w))
+              (decl float eps       (call-t as_type (float) (field dims1 x)))
+              (decl uint active_tgs (field dims1 y))
+              (decl uint has_wn     (bit-and flags (u 1)))
+              (if (>= tgid active_tgs) ((return)))
+              ,(%emit-q4gpu-rmsnorm-sram-or-sync L 'x_in 'w_norm 'x_norm 'H 'eps 'has_wn 0 1 #t)
+              (decl uint t0 (shr (+ N0 (u 31)) (int 5)))
+              (decl uint t1 (shr (+ N1 (u 31)) (int 5)))
+              (decl uint total_tiles (+ t0 t1))
+              (decl uint nk64 (shr H (int 6)))
+              (decl uint is_k1 (shr tid (int 7)))
+              (decl uint ltid  (bit-and tid (u 127)))
+              (decl uint nc4   (bit-and ltid (u 7)))
+              (decl uint kg    (shr ltid (int 3)))
+              (decl uint hs4_idx (bit-or (shl (shr ltid (int 6)) (int 3)) nc4))
+              (decl half2 h1032 (call half2 (call half (f 1032.0))))
+              (decl uint r_off (+ (shl is_k1 (int 9)) (+ (shl kg (int 5)) (shl nc4 (int 2)))))
+              (while (== (u 1) (u 1))
+                (tg-barrier)
+                (if (== tid (u 0))
+                  ((set! (ref tg_tile (u 0)) ,(.call L .atomic-add-u32 '(+ ctrl (u 2)) '(u 1)))))
+                (tg-barrier)
+                (decl uint tile (ref tg_tile (u 0)))
+                (if (>= tile total_tiles) ((break)))
+                (if (< tile t0)
+                  ,(%emit-q4gpu-qkv-branch L 'W_a 'out_cat 'N0 '(u 0) 'tile '(u 0))
+                  ((decl uint lt (- tile t0))
+                   ,@(%emit-q4gpu-qkv-branch L 'W_b 'out_cat 'N1 '(u 0) 'lt 'N0))))
               ,(%emit-q4gpu-terminal-self-reset L 'active_tgs))))
-    (list k-ffn-block k-qkv-block k-ffn-chain2)))
+    (list k-ffn-block k-qkv-block k-ffn-chain2 k-cat2-block)))
