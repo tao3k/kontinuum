@@ -12,6 +12,7 @@
         "canonical-quotient-verifier"
         "causal-spec"
         "cegar-early-exit-driver"
+        "composable-rewriter-stack"
         "concurrent-batch-server"
         "continuation-batch"
         "device-cps-annihilation-driver"
