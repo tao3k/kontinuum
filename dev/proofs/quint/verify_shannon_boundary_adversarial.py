@@ -925,8 +925,8 @@ def audit_repository_contracts() -> Dict[str, object]:
         "server/http-plane/tile-crucible-serving.ss",
         "server/http-plane/build.ss",
         "server/http-plane/serve-boot-config.ss",
-        "server/scheduler-plane/crucible-cadence-stage.ss",
-        "server/scheduler-plane/crucible-federated-gossip.ss",
+        "runtime/residency/features/crucible-cadence/stage.ss",
+        "runtime/residency/features/crucible-cadence/gossip.ss",
         "server/scheduler-plane/cadence-evolution-bootstrap.ss",
         "server/scheduler-plane/build.ss",
         "scenarios/weaver-marlin-open-tuning/types.ss",
@@ -1652,7 +1652,7 @@ def verify_four_layer_tile_catalog_config_and_cadence() -> Dict[str, object]:
     pc_tc = (REPO_ROOT / "profiles/config/tile-catalog.ss").read_text(encoding="utf-8")
     dcc_txt = (REPO_ROOT / "runtime/config/dynamic-config-coupled.ss").read_text(encoding="utf-8")
     sbc_txt = (REPO_ROOT / "server/http-plane/serve-boot-config.ss").read_text(encoding="utf-8")
-    ccs_txt = (REPO_ROOT / "server/scheduler-plane/crucible-cadence-stage.ss").read_text(encoding="utf-8")
+    ccs_txt = (REPO_ROOT / "runtime/residency/features/crucible-cadence/stage.ss").read_text(encoding="utf-8")
     bench_just = (REPO_ROOT / "dev/just/bench.just").read_text(encoding="utf-8")
     proofs_just = (REPO_ROOT / "dev/just/proofs.just").read_text(encoding="utf-8")
 
@@ -2000,7 +2000,7 @@ def verify_tile_catalog_governance_and_federated_gossip() -> Dict[str, object]:
     cb_txt = (REPO_ROOT / "runtime/config/cli-bridge.ss").read_text(encoding="utf-8")
     dcio_txt = (REPO_ROOT / "runtime/config/dynamic-config-io.ss").read_text(encoding="utf-8")
     tcs_txt = (REPO_ROOT / "server/http-plane/tile-crucible-serving.ss").read_text(encoding="utf-8")
-    cfg_txt = (REPO_ROOT / "server/scheduler-plane/crucible-federated-gossip.ss").read_text(encoding="utf-8")
+    cfg_txt = (REPO_ROOT / "runtime/residency/features/crucible-cadence/gossip.ss").read_text(encoding="utf-8")
     ceb_txt = (REPO_ROOT / "server/scheduler-plane/cadence-evolution-bootstrap.ss").read_text(encoding="utf-8")
 
     assert "*active-tile-catalog-snapshot-ab*" in cb_txt

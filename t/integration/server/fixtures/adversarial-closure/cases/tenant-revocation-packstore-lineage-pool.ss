@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/coordinator
-        :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx
+        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine

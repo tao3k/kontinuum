@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/kernel/tile-crucible/objects
         :tao3k/kontinuum/server/http-plane/serve-boot-config
-        :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage)
+        :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage)
 
 (export tile-catalog-config-and-cadence-persistence-test)
 

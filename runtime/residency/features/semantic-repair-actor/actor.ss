@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live SRFI-226 Delimited Continuation + C11 Byte-DFA + Zero-KV-Copy COW
-;;; Branch Semantic Repair Actor (`server/actor-protocol/semantic-repair-actor.ss`).
+;;; Branch Semantic Repair Actor (`runtime/residency/features/semantic-repair-actor/actor.ss`).
 ;;;
 ;;; Formal grounding:
 ;;;   - SysML v2: `KontinuumContinuationByteDfaCowRepair::ContinuationRepairBoundary`
@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/std/ops/clock
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
@@ -53,7 +53,7 @@
 
 (def %continuation-repair-tag (make-continuation-prompt-tag 'kont-continuation-repair))
 
-;; Wait-free per-`server-state` lock-free exclusive & wave-quantum queues (`REQ-ANIP-1`, Wave D2).
+;; Wait-free per-`server-state` lock-free exclusive & wave-quantum queues (`REQ-ANIP-1`).
 ;; Eliminates 3 global `%excl-mu` locks per scheduler tick and O(N) `append` on wave-quantum push.
 (defstruct %sched-aux-queues
   (excl-q
@@ -280,7 +280,7 @@
           (set! work-seq (emmu-seq-create s.arena max-blocks))
           (unless (and work-seq (fx> plen 0) (prefill-prompt-once! s work-seq pvec plen))
             (error "SRFI-226 repair prefill failed" req-id plen))
-          ;; Phase 1: Decode verified prefix under Byte-DFA up to checkpoint boundary.
+          ;; Step A: Decode verified prefix under Byte-DFA up to checkpoint boundary.
           (let* ((start-dfa (byte-dfa-start-state dfa))
                  (p-lim (fxmax 1 (fxmin prefix-max-steps (fxmax 1 (fx- max-toks 2)))))
                  (pref-res
@@ -343,7 +343,7 @@
             (emmu-seq-release-all! work-seq)
             (set! work-seq #f)
             (let ((ckpt-slabs (unified-checkpoint-prefix-block-count ckpt)))
-              ;; Stage 2: SRFI-226 Delimited Continuation Speculative Decode & Repair Loop.
+              ;; Step B: SRFI-226 Delimited Continuation Speculative Decode & Repair Loop.
               (let repair-lp ((repairs 0 :- :fixnum)
                               (aborts 0 :- :fixnum)
                               (fact-rev 0 :- :fixnum)

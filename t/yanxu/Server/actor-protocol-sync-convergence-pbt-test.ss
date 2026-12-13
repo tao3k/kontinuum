@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/idwr-mesh/objects
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb)

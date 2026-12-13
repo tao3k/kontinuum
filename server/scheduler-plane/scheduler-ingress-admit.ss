@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export scheduler-complete-release-waiters!
         scheduler-admit-single-req-with-credit!

@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/kernel/tile-crucible/objects
-        :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage
+        :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/scenarios/federated-tile-catalog-gossip/objects)

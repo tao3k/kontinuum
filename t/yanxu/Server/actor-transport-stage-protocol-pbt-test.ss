@@ -33,7 +33,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
-        :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx)
 
 (defstruct natsp-sink-stream
   ((writes-box : :t)

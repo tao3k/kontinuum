@@ -239,7 +239,11 @@
       +layer-stream-coherency
       +spec-egress-broker
       +quant-dispatch
-      +kernel-staging)
+      +kernel-staging
+      +batch-prep-lanes
+      +ensemble-peer-tx
+      +semantic-repair-actor
+      +crucible-cadence)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

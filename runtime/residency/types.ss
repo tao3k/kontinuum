@@ -42,6 +42,10 @@
         layer-stream-coherency: [Object optional: #t]
         spec-egress-broker: [Object optional: #t]
         quant-dispatch: [Object optional: #t]
-        kernel-staging: [Object optional: #t])
+        kernel-staging: [Object optional: #t]
+        batch-prep-lanes: [Object optional: #t]
+        ensemble-peer-tx: [Object optional: #t]
+        semantic-repair-actor: [Object optional: #t]
+        crucible-cadence: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

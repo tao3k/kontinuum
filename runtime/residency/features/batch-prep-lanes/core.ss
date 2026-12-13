@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True Gambit-Multicore Core Parallel Map, Draft/Bitset Staging & Host Batch Sampling
-;;; (`server/compute-plane/batch-prep-core.ss`, split from `server/compute-plane/batch-prep.ss`).
+;;; (`runtime/residency/features/batch-prep-lanes/core.ss`, split from `server/compute-plane/batch-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/nursery

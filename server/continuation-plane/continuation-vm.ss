@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export (struct-out vm-branch)
         vm-fork-k!

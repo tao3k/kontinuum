@@ -49,7 +49,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export compute-idle-coalesce-target
         compute-idle-coalesce-wait-s

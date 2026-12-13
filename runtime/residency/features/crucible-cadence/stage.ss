@@ -4,10 +4,10 @@
 ;;;
 ;;; Autonomous Roofline-Drift Cadence Stage, Declarative `tile-catalog`
 ;;; Config-Domain Sync & Auto-Persistence Bridge
-;;; (`server/scheduler-plane/crucible-cadence-stage.ss`).
+;;; (`runtime/residency/features/crucible-cadence/stage.ss`).
 ;;;
-;;; Links `CadenceOrchestratorProto.` + `self-evolution` (`ADR-0074`) and
-;;; `Runtime.config` (`tile-catalog` domain, `ADR-0191`) directly to
+;;; Links `CadenceOrchestratorProto.` + `self-evolution` and
+;;; `Runtime.config` (`tile-catalog` domain) directly to
 ;;; `Kernel.tile-crucible` and `Runtime.evolution` (`quiescent-catalog-coordinator`):
 ;;;   1. `sync-quiescent-crucible-from-config-runtime!`: synchronizes a resolved
 ;;;      `Runtime.config` `'tile-catalog` domain (or four-layer boot plan override)

@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/compiler/ascent-scheduler/admission)
 
 (export compute-idle-coalesce-target

@@ -152,7 +152,7 @@ def run_ci_contract_gate() -> Dict[str, Any]:
     viol = check_contract_gate(doc, raw_txt)
     assert viol is None, f"Baseline OpenAPI contract failed CI gate: {viol}"
 
-    cfg_txt = (REPO_ROOT / "server/scheduler-plane/crucible-federated-gossip.ss").read_text(encoding="utf-8")
+    cfg_txt = (REPO_ROOT / "runtime/residency/features/crucible-cadence/gossip.ss").read_text(encoding="utf-8")
     assert "'(metal cuda rocm ascend vulkan)" in cfg_txt
     assert "audit-federated-op-5-backends" in cfg_txt
     assert "partition-ensemble-peers-by-silicon-cohort" in cfg_txt

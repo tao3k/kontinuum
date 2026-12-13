@@ -6,9 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("batch-prep-core"
-        "batch-prep-lanes"
-        "batch-prep"
+      '("batch-prep"
         "spec-verify"
         "device-span-wave-actuator"
         "device-graph-span-bridge")))

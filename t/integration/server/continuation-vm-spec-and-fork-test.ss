@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/continuation-plane/continuation-vm)
 

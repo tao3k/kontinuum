@@ -12,6 +12,5 @@
     "scheduler-core"
     "causal-dispatch"
     "runtime-profile"
-    "crucible-cadence-stage"
     "cadence-evolution-bootstrap"
     "substrate-wave-actuator"))

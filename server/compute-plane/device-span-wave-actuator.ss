@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/telemetry
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export
   ;; 1. Platform-Agnostic Device Span Session Protocol (`:std/interface`)

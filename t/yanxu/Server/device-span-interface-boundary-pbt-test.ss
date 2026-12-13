@@ -99,16 +99,18 @@
           http-library-roots)
         (check (and (member "causal-ir-serving-executor" http-library-roots) #t) => #t)
         (check (and (member "device-span-wave-actuator" comp-library-roots) #t) => #t)
-        (check (and (member "device-mcone-wave-driver" comp-library-roots) #t) => #t)
         (check (and (member "device-graph-span-bridge" comp-library-roots) #t) => #t)
-        (check (and (member "device-stratum-actuator" comp-library-roots) #t) => #t)
+        ;; `device-mcone-wave-driver` and `device-stratum-actuator` converged into `(residency +device-wave-drivers)`
+        (check (not (member "device-mcone-wave-driver" comp-library-roots)) => #t)
+        (check (not (member "device-stratum-actuator" comp-library-roots)) => #t)
         ;; Verify scheduler-plane zero-legacy epistemic spine manifests
-        ;; (`epistemic-slot-slab` converged into `(decode +epistemic-slot-slab)` with zero server shim)
+        ;; (`epistemic-slot-slab` converged into `(decode +epistemic-slot-slab)`,
+        ;;  `epistemic-bridge-*` and `epistemic-pipeline` converged into `(residency +epistemic-serving-bridge)`)
         (check (not (member "epistemic-slot-slab" sched-library-roots)) => #t)
-        (check (and (member "epistemic-bridge-state" sched-library-roots) #t) => #t)
-        (check (and (member "epistemic-bridge-telemetry" sched-library-roots) #t) => #t)
-        (check (and (member "epistemic-bridge" sched-library-roots) #t) => #t)
-        (check (and (member "epistemic-pipeline" sched-library-roots) #t) => #t)))
+        (check (not (member "epistemic-bridge-state" sched-library-roots)) => #t)
+        (check (not (member "epistemic-bridge-telemetry" sched-library-roots)) => #t)
+        (check (not (member "epistemic-bridge" sched-library-roots)) => #t)
+        (check (not (member "epistemic-pipeline" sched-library-roots)) => #t)))
 
     (test-case "Arbitrary vendor-neutral backend plugs into DeviceSpanSessionIface"
       (let* ((waves-b (box 0))

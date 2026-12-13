@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler)
 
 (export capture-portable-checkpoint-actor!

@@ -18,6 +18,4 @@
         "online-profile-tuner"
         "runtime-profile"
         "hw-calibration"
-        "crucible-cadence-stage"
-        "crucible-federated-gossip"
         "cadence-evolution-bootstrap")))

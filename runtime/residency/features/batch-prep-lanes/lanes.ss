@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Persistent-Pool Gambit-Multicore Batch Tensor-Span Hashing, C4 DAG Linearization &
-;;; Multi-Shard PLAS Scheduling (`server/compute-plane/batch-prep-lanes.ss`, extracted from `server/compute-plane/batch-prep.ss`).
+;;; Multi-Shard PLAS Scheduling (`runtime/residency/features/batch-prep-lanes/lanes.ss`, extracted from `server/compute-plane/batch-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler

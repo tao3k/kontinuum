@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
 
 (export vm-run-quantum!
         vm-with-scoped-loop-passes

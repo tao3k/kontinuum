@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects
-        :tao3k/kontinuum/server/scheduler-plane/crucible-cadence-stage
-        :tao3k/kontinuum/server/scheduler-plane/crucible-federated-gossip
+        :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage
+        :tao3k/kontinuum/runtime/residency/features/crucible-cadence/gossip
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving)
 
 (export tile-catalog-admin-and-federated-gossip-test)

@@ -4,7 +4,7 @@
 ;;;
 ;;; Homogeneous-Silicon `tile-catalog` FNV-1a-Sealed Federated Capsule Gossip &
 ;;; Local 5-Backend Shadow-Verification Engine for `serve-ensemble`
-;;; (`server/scheduler-plane/crucible-federated-gossip.ss`).
+;;; (`runtime/residency/features/crucible-cadence/gossip.ss`).
 ;;;
 ;;; Enforces Constitutional Law `R2-2` (Zero Cross-Silicon Catalog Pollution):
 ;;;   - Gate 1: Authenticated peer DID allowlist & self-loopback guard.
@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        "./crucible-cadence-stage.ss")
+        "./stage.ss")
 
 (export
   +federated-tile-catalog-backends+

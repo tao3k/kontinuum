@@ -2,13 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
 ;;; Feature:   ActorTransportStageProtocol
 ;;;
 ;;; Per-Peer Native `:std/actor` Lock-Free TX Coalescing Writer Actor
-;;; (`server/actor-protocol/ensemble-peer-tx.ss`).
+;;; (`runtime/residency/features/ensemble-peer-tx/tx.ss`).
 ;;;
-;;; Eliminates raw `make-mutex`, `make-condition-variable`, and boxed `atomic-fxbox`
+;;; Eliminates raw blocking locks, condition variables, and boxed `atomic-fxbox`
 ;;; heap indirections on `peer-channel`:
 ;;;   - 128-byte cache-line-isolated inline MOP atomic slots (`struct-atomic-*`).
 ;;;   - Native `actor-thread` (`spawn-actor` + `actor-local-state`) TX coalescing writer
