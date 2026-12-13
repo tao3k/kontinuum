@@ -59,7 +59,7 @@
         calm-quorum-run!
         calm-quorum-stats)
 
-;; Sentinel used by legacy unversioned `cancel-tree-race!` (`epoch <= 0`).
+;; Sentinel used by unversioned `cancel-tree-race!` (`epoch <= 0`).
 ;; Fits comfortably in 60-bit signed Gambit fixnum (`< 2^59`).
 (def +RACE-CANCEL-ANY-EPOCH+ #xFFFFFFFFFFFFF)
 (def +race-fence-shards+ 16)
@@ -151,8 +151,10 @@
     (let ((b (%rc-ref f.ct race-id)))
       (and b (race-box-cancelled-at-epoch? b active-epoch)))))
 
-;; Advance `max-cancelled-epoch` monotonically via lock-free CAS max.
-;; `cancel-epoch <= 0` means legacy unversioned cancel (`+RACE-CANCEL-ANY-EPOCH+`).
+;; Advance `max-cancelled-epoch` monotonically under the per-shard gate so
+;; concurrent `race-cancel-with-epoch!` and `race-clear-fence!` serialize
+;; cleanly without orphaned fence boxes or duplicate-epoch double-counting.
+;; `cancel-epoch <= 0` means unversioned cancel (`+RACE-CANCEL-ANY-EPOCH+`).
 ;; Immediately sends zero-hop `(kont-race-cancel race-id eff-ep)` via `thread-send-fast!`
 ;; to any parked waiter actors whose `active-epoch <= eff-ep` (newer epochs untouched).
 (def (race-cancel-with-epoch! (rf : race-cancel-fence)
@@ -161,41 +163,45 @@
   => :boolean
   (using (f rf :- race-cancel-fence)
     (let* ((eff-ep (if (fx> cancel-epoch 0) cancel-epoch +RACE-CANCEL-ANY-EPOCH+))
-           (b      (race-acquire-fence-box! rf race-id))
-           (before (fx-counter-ref b)))
-      (if (fx<= eff-ep before)
-        (begin
-          (%rcf-inc-stale! f)
-          #f)
-        (let* ((sh  (%race-fence-shard race-id))
-               (mu  (vector-ref f.wake-mus sh))
-               (tbl (vector-ref f.wake-tbls sh)))
-          (fx-counter-max! b eff-ep)
-          (%rcf-inc-cancels! f)
-          (let ((to-wake
-                 (with-completion-fifo-gate mu
-                   (let ((ws (hash-get tbl race-id))
-                         (hit '()))
-                     (when (pair? ws)
-                       (let ((keep '()))
-                         (for-each
-                           (lambda (pr)
-                             (if (fx<= (:- (car pr) :fixnum) eff-ep)
-                               (set! hit (cons (cdr pr) hit))
-                               (set! keep (cons pr keep))))
-                           ws)
-                         (if (null? keep)
-                           (hash-remove! tbl race-id)
-                           (hash-put! tbl race-id keep))))
-                     hit))))
+           (sh     (%race-fence-shard race-id))
+           (mu     (vector-ref f.wake-mus sh))
+           (tbl    (vector-ref f.wake-tbls sh)))
+      (let-values (((advanced? to-wake)
+                    (with-completion-fifo-gate mu
+                      (let* ((b      (race-acquire-fence-box! rf race-id))
+                             (before (fx-counter-ref b)))
+                        (if (fx<= eff-ep before)
+                          (values #f '())
+                          (begin
+                            (fx-counter-max! b eff-ep)
+                            (let ((ws  (hash-get tbl race-id))
+                                  (hit '()))
+                              (when (pair? ws)
+                                (let ((keep '()))
+                                  (for-each
+                                    (lambda (pr)
+                                      (if (fx<= (:- (car pr) :fixnum) eff-ep)
+                                        (set! hit (cons (cdr pr) hit))
+                                        (set! keep (cons pr keep))))
+                                    ws)
+                                  (if (null? keep)
+                                    (hash-remove! tbl race-id)
+                                    (hash-put! tbl race-id keep))))
+                              (values #t hit))))))))
+        (if (not advanced?)
+          (begin
+            (%rcf-inc-stale! f)
+            #f)
+          (begin
+            (%rcf-inc-cancels! f)
             (for-each
               (lambda (th)
                 (with-catch void
                   (lambda ()
                     (thread-send-fast! (:- th :thread) (list 'kont-race-cancel race-id eff-ep))
                     (%rcf-inc-wakes! f))))
-              to-wake))
-          #t)))))
+              to-wake)
+            #t))))))
 
 ;; Register a parked/sleeping loser Actor thread to receive zero-hop `thread-send-fast!`
 ;; wakeup on cancel. If already cancelled at `active-epoch`, notifies immediately.
@@ -205,13 +211,13 @@
                                  (th : :thread))
   => :boolean
   (using (f rf :- race-cancel-fence)
-    (let* ((b   (race-acquire-fence-box! rf race-id))
-           (sh  (%race-fence-shard race-id))
+    (let* ((sh  (%race-fence-shard race-id))
            (mu  (vector-ref f.wake-mus sh))
            (tbl (vector-ref f.wake-tbls sh))
            (cancelled-ep
             (with-completion-fifo-gate mu
-              (let ((mc (fx-counter-ref b)))
+              (let* ((b  (race-acquire-fence-box! rf race-id))
+                     (mc (fx-counter-ref b)))
                 (if (and (fx> mc 0) (fx<= active-epoch mc))
                   mc
                   (begin
@@ -285,7 +291,8 @@
    (_q1 : :fixnum) (_q2 : :fixnum) (_q3 : :fixnum) (_q4 : :fixnum)
    (_q5 : :fixnum) (_q6 : :fixnum) (_q7 : :fixnum) (_q8 : :fixnum)
    (done-slot          :- :fixnum)   ;; total settled shards
-   (settled-mask-slot  :- :fixnum))  ;; exact-once bitmask for shard-idx in [0, 58)
+   (settled-mask-slot  :- :fixnum)   ;; exact-once bitmask for shard-idx in [0, 58)
+   (settled-overflow   : :t))        ;; `#f` if total-shards <= 58, else vector of AtomicFxBox words
   final: #t
   id: tao3k/kontinuum#stream-race-arbiter)
 
@@ -310,7 +317,13 @@
   => stream-race-arbiter
   (let* ((n  (fxmax 0 total-shards))
          (wc (make-completion 'kont-stream-race-win))
-         (dc (make-completion 'kont-stream-race-drain)))
+         (dc (make-completion 'kont-stream-race-drain))
+         (ov (if (fx> n 58)
+               (let* ((nwords (fxquotient (fx+ (fx- n 58) 57) 58))
+                      (v      (make-vector nwords #f)))
+                 (do ((i 0 (fx+ i 1))) ((fx= i nwords) v)
+                   (vector-set! v i (make-atomic-fxbox 0))))
+               #f)))
     (when (fx= n 0)
       (completion-try-post! wc 'no-winner)
       (completion-try-post! dc #t))
@@ -319,14 +332,15 @@
       0 0 0 0 0 0 0 0
       -1 -1 #f 0
       0 0 0 0 0 0 0 0
-      0 0)))
+      0 0 ov)))
 
 (def (stream-race-winner-idx (arb : stream-race-arbiter)) => :fixnum
   (using (a arb :- stream-race-arbiter)
     (:- (struct-atomic-ref stream-race-arbiter a winner-slot acquire) :fixnum)))
 
 ;; Two-phase lock-free linearizable winner publication:
-;; Rejects invalid negative `shard-idx` and stale `proposal-epoch < race-epoch`.
+;; Rejects out-of-range `shard-idx` (`< 0` or `>= total-shards`) and stale
+;; `proposal-epoch < race-epoch`.
 ;; Claims exclusive inline CAS on `claim-slot`, release-stores `payload-slot`,
 ;; release-stores `winner-slot`, and posts `win-comp` with zero mutexes.
 (def (stream-race-propose! (arb : stream-race-arbiter)
@@ -336,7 +350,7 @@
   => :boolean
   (using (a arb :- stream-race-arbiter)
     (cond
-     ((fx< shard-idx 0)
+     ((or (fx< shard-idx 0) (fx>= shard-idx a.total-shards))
       (%sra-inc-stale! a)
       #f)
      ((fx< proposal-epoch a.race-epoch)
@@ -360,13 +374,18 @@
         (completion-try-post! a.drain-comp #t))
       d)))
 
-;; Exact-once per-shard settlement guard via lock-free bitmask CAS (`0 <= shard-idx < 58`).
-;; Ensures adversarial duplicate `DirectReplyPeer` replies can never double-count `done-slot`.
+;; Exact-once per-shard settlement guard via lock-free bitmask CAS for ALL arbitrary
+;; shard counts (`0 <= shard-idx < total-shards`). Out-of-range indices are rejected
+;; without touching `done-slot`; indices `< 58` use the inline `settled-mask-slot`,
+;; while indices `>= 58` use lock-free `AtomicFxBox` words in `settled-overflow`.
 (def (stream-race-record-shard-done-once! (arb : stream-race-arbiter)
                                           (shard-idx : :fixnum))
   => :boolean
   (using (a arb :- stream-race-arbiter)
-    (if (and (fx>= shard-idx 0) (fx< shard-idx 58))
+    (cond
+     ((or (fx< shard-idx 0) (fx>= shard-idx a.total-shards))
+      #f)
+     ((fx< shard-idx 58)
       (let ((bit (fxarithmetic-shift-left 1 shard-idx)))
         (let lp ()
           (let ((cur (:- (struct-atomic-ref stream-race-arbiter a settled-mask-slot acquire) :fixnum)))
@@ -378,10 +397,21 @@
                   (begin
                     (stream-race-record-done! a)
                     #t)
-                  (lp)))))))
-      (begin
-        (stream-race-record-done! a)
-        #t))))
+                  (lp))))))))
+     (else
+      (let* ((rel  (fx- shard-idx 58))
+             (widx (fxquotient rel 58))
+             (bit  (fxarithmetic-shift-left 1 (fxremainder rel 58)))
+             (box  (:- (vector-ref (:- a.settled-overflow :vector) widx) AtomicFxBox)))
+        (let lp ()
+          (let ((cur (atomic-fxbox-ref box (memory-order acquire))))
+            (if (not (fx= (fxand cur bit) 0))
+              #f
+              (if (fx= (atomic-fxbox-compare-and-swap! box cur (fxior cur bit) (memory-order acquire-release)) cur)
+                (begin
+                  (stream-race-record-done! a)
+                  #t)
+                (lp))))))))))
 
 ;; Zero-mutex wait until first winner publish lands, all shards finish with no winner,
 ;; or optional `timeout-s` expires. Always checks `winner-slot` first so a winner
@@ -509,14 +539,16 @@
                   #f))
         (values #f #f)))))
 
-;; Submit one issuer's positive result. Duplicate replays from the same `issuer-id`
-;; are ignored & counted (`dup-replays`).
+;; Submit one issuer's positive result. Duplicate replays and excess issuers
+;; beyond `total-n` are ignored & counted (`dup-replays`), preserving closed frontiers.
 (def (calm-quorum-submit! (col : calm-quorum-collector) issuer-id val) => :boolean
   (using (q col :- calm-quorum-collector)
     (let-values (((accepted? post-ready? fire-cancel)
                   (with-completion-fifo-gate q.mu
                     (cond
-                     ((or (hash-key? q.ok-tbl issuer-id) (hash-key? q.err-tbl issuer-id))
+                     ((or (hash-key? q.ok-tbl issuer-id)
+                          (hash-key? q.err-tbl issuer-id)
+                          (fx>= (fx+ (hash-length q.ok-tbl) (hash-length q.err-tbl)) q.total-n))
                       (set! q.dup-replays (fx+ q.dup-replays 1))
                       (values #f #f #f))
                      (else
@@ -535,8 +567,12 @@
   (using (q col :- calm-quorum-collector)
     (let-values (((accepted? post-ready? fire-cancel)
                   (with-completion-fifo-gate q.mu
-                    (if (or (hash-key? q.ok-tbl issuer-id) (hash-key? q.err-tbl issuer-id))
-                      (values #f #f #f)
+                    (if (or (hash-key? q.ok-tbl issuer-id)
+                            (hash-key? q.err-tbl issuer-id)
+                            (fx>= (fx+ (hash-length q.ok-tbl) (hash-length q.err-tbl)) q.total-n))
+                      (begin
+                        (set! q.dup-replays (fx+ q.dup-replays 1))
+                        (values #f #f #f))
                       (begin
                         (hash-put! q.err-tbl issuer-id err)
                         (let-values (((rdy? cfn) (%calm-check-ready-locked! q)))

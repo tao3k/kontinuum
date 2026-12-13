@@ -410,7 +410,12 @@ def stepBroker (s : BrokerState) (act : BrokerAction) : BrokerState :=
     | _ => s
   | .consumerWakeAndClear =>
     match s.wakeSlot with
-    | .sleeping _ => { s with wakeSlot := .idle }
+    | .sleeping g =>
+      -- Unwind CAS `SLEEPING(g) -> IDLE` MUST post `g` so any concurrent
+      -- piggybacking consumer observing `prev = SLEEPING(g)` wakes cleanly!
+      { s with
+        wakeSlot    := .idle
+        wokenGen    := g }
     | _           => s
   | .consumerDrain k =>
     let take := Nat.min k s.queued
@@ -488,9 +493,9 @@ theorem stepBrokerPreservesInvariant
   | consumerWakeAndClear =>
     cases hSlot : s.wakeSlot with
     | sleeping g =>
-      rw [hSlot] at hWakeBound
+      rw [hSlot] at hSleep hWakeBound
       simp only [stepBroker, hSlot, BrokerInvariant]
-      refine ⟨hCons, hWoken, trivial, by simp at hWakeBound ⊢; omega⟩
+      refine ⟨hCons, hSleep, trivial, by simp at hWakeBound ⊢; omega⟩
     | idle =>
       rw [hSlot] at hWakeBound
       simp only [stepBroker, hSlot, BrokerInvariant]
@@ -523,6 +528,13 @@ theorem explicitWakeNeverDropsIntoIdle
     simp [stepBroker, hIdle]
   · intro g hSlp
     simp [stepBroker, hSlp]
+
+theorem uninstalledSleepAlwaysWakesPiggybackers
+    (s : BrokerState) (g : Nat)
+    (hSlp : s.wakeSlot = .sleeping g) :
+    let sNext := stepBroker s .consumerWakeAndClear
+    sNext.wakeSlot = .idle ∧ sNext.wokenGen = g := by
+  simp [stepBroker, hSlp]
 
 /-! ## Section E: Unbounded DirectReplyPeer Exact-Once Settlement & Race Linearizability -/
 
@@ -561,6 +573,7 @@ def RaceArbiterInvariant (s : RaceArbiterState) : Prop :=
   s.doneCount = s.settledShards.length ∧
   s.doneCount ≤ s.totalShards ∧
   s.winCount ≤ 1 ∧
+  (∀ w, s.winnerIdx = some w → w < s.totalShards) ∧
   (s.winnerIdx.isSome →
     s.claimIdx = s.winnerIdx ∧
     s.payloadPublished = true ∧
@@ -577,7 +590,7 @@ inductive RaceArbiterAction where
 def stepRaceArbiter (s : RaceArbiterState) (act : RaceArbiterAction) : RaceArbiterState :=
   match act with
   | .propose shardIdx epoch =>
-    if epoch < s.raceEpoch then
+    if shardIdx ≥ s.totalShards ∨ epoch < s.raceEpoch then
       { s with staleRejects := s.staleRejects + 1 }
     else
       match s.claimIdx with
@@ -593,7 +606,7 @@ def stepRaceArbiter (s : RaceArbiterState) (act : RaceArbiterAction) : RaceArbit
   | .directReplySettle shardIdx =>
     if _hBound : shardIdx < s.totalShards then
       if shardIdx ∈ s.settledShards then
-        -- Duplicate DirectReplyPeer reply: exact-once bitmask rejects double count
+        -- Duplicate DirectReplyPeer reply: exact-once guard rejects double count
         s
       else
         let nextSettled := shardIdx :: s.settledShards
@@ -643,31 +656,36 @@ theorem stepRaceArbiterPreservesInvariant
     (s : RaceArbiterState) (act : RaceArbiterAction)
     (hInv : RaceArbiterInvariant s) :
     RaceArbiterInvariant (stepRaceArbiter s act) := by
-  rcases hInv with ⟨hNd, hLt, hLen, hLe, hWinLe, hWinSound, hNone⟩
+  rcases hInv with ⟨hNd, hLt, hLen, hLe, hWinLe, hWinBound, hWinSound, hNone⟩
   cases act with
   | propose shardIdx epoch =>
-    by_cases hStale : epoch < s.raceEpoch
-    · simp only [stepRaceArbiter, hStale, ↓reduceIte, RaceArbiterInvariant]
-      exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinSound, hNone⟩
-    · cases hClaim : s.claimIdx with
+    by_cases hBad : shardIdx ≥ s.totalShards ∨ epoch < s.raceEpoch
+    · simp only [stepRaceArbiter, hBad, ↓reduceIte, RaceArbiterInvariant]
+      exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinBound, hWinSound, hNone⟩
+    · have hInBound : shardIdx < s.totalShards := by omega
+      have hEpochOk : epoch ≥ s.raceEpoch := by omega
+      cases hClaim : s.claimIdx with
       | none =>
         have hWZero : s.winCount = 0 := (hNone hClaim).1
-        simp only [stepRaceArbiter, hStale, ↓reduceIte, hClaim, RaceArbiterInvariant]
-        refine ⟨hNd, hLt, hLen, hLe, by omega, ?_, ?_⟩
+        simp only [stepRaceArbiter, hBad, ↓reduceIte, hClaim, RaceArbiterInvariant]
+        refine ⟨hNd, hLt, hLen, hLe, by omega, ?_, ?_, ?_⟩
+        · intro w hW
+          cases hW
+          exact hInBound
         · intro _
-          exact ⟨trivial, trivial, trivial, by omega, ⟨epoch, rfl, by omega⟩⟩
+          exact ⟨trivial, trivial, trivial, by omega, ⟨epoch, rfl, hEpochOk⟩⟩
         · intro hContr
           cases hContr
       | some c =>
-        simp only [stepRaceArbiter, hStale, ↓reduceIte, hClaim, RaceArbiterInvariant]
-        exact ⟨hNd, hLt, hLen, hLe, hWinLe,
+        simp only [stepRaceArbiter, hBad, ↓reduceIte, hClaim, RaceArbiterInvariant]
+        exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinBound,
                by simp [hClaim] at hWinSound ⊢; exact hWinSound,
                by simp [hClaim] at hNone ⊢⟩
   | directReplySettle shardIdx =>
     by_cases hBound : shardIdx < s.totalShards
     · by_cases hDup : shardIdx ∈ s.settledShards
       · simp only [stepRaceArbiter, hBound, ↓reduceDIte, hDup, ↓reduceIte, RaceArbiterInvariant]
-        exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinSound, hNone⟩
+        exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinBound, hWinSound, hNone⟩
       · have hNdNext : (shardIdx :: s.settledShards).Nodup := List.nodup_cons.mpr ⟨hDup, hNd⟩
         have hLtNext : ∀ x ∈ shardIdx :: s.settledShards, x < s.totalShards := by
           intro x hMem
@@ -678,12 +696,12 @@ theorem stepRaceArbiterPreservesInvariant
           nodup_length_le_bound (shardIdx :: s.settledShards) s.totalShards hNdNext hLtNext
         simp only [stepRaceArbiter, hBound, ↓reduceDIte, hDup, ↓reduceIte, RaceArbiterInvariant]
         refine ⟨hNdNext, hLtNext, by simp [hLen], by simp only [List.length_cons] at hLenBound; omega,
-                hWinLe, ?_, hNone⟩
+                hWinLe, hWinBound, ?_, hNone⟩
         intro hSome
         rcases hWinSound hSome with ⟨hC, hP, hWp, hWc, hEp⟩
         exact ⟨hC, hP, by simp [hWp], hWc, hEp⟩
     · simp only [stepRaceArbiter, hBound, ↓reduceDIte, RaceArbiterInvariant]
-      exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinSound, hNone⟩
+      exact ⟨hNd, hLt, hLen, hLe, hWinLe, hWinBound, hWinSound, hNone⟩
 
 theorem raceArbiterTracePreservesInvariant
     (s : RaceArbiterState) (trace : List RaceArbiterAction)
@@ -693,6 +711,40 @@ theorem raceArbiterTracePreservesInvariant
   | nil => exact hInv
   | cons act rest ih =>
     exact ih (stepRaceArbiter s act) (stepRaceArbiterPreservesInvariant s act hInv)
+
+private theorem stepRaceArbiter_totalShards (s : RaceArbiterState) (act : RaceArbiterAction) :
+    (stepRaceArbiter s act).totalShards = s.totalShards := by
+  cases act with
+  | propose shardIdx epoch =>
+    by_cases hBad : shardIdx ≥ s.totalShards ∨ epoch < s.raceEpoch
+    · simp [stepRaceArbiter, hBad]
+    · cases hC : s.claimIdx <;> simp [stepRaceArbiter, hBad, hC]
+  | directReplySettle shardIdx =>
+    by_cases hB : shardIdx < s.totalShards
+    · by_cases hD : shardIdx ∈ s.settledShards <;> simp [stepRaceArbiter, hB, hD]
+    · simp [stepRaceArbiter, hB]
+
+private theorem foldl_stepRaceArbiter_totalShards
+    (trace : List RaceArbiterAction) (s : RaceArbiterState) :
+    (trace.foldl stepRaceArbiter s).totalShards = s.totalShards := by
+  induction trace generalizing s with
+  | nil => rfl
+  | cons act rest ih =>
+    rw [List.foldl_cons, ih, stepRaceArbiter_totalShards]
+
+theorem zeroShardArbiterNeverElectsWinner
+    (raceEpoch : Nat) (trace : List RaceArbiterAction) :
+    (trace.foldl stepRaceArbiter (RaceArbiterState.init 0 raceEpoch)).winnerIdx = none := by
+  have hInv := raceArbiterTracePreservesInvariant
+    (RaceArbiterState.init 0 raceEpoch) trace (raceArbiterInitValid 0 raceEpoch)
+  have hTotal : (trace.foldl stepRaceArbiter (RaceArbiterState.init 0 raceEpoch)).totalShards = 0 :=
+    foldl_stepRaceArbiter_totalShards trace (RaceArbiterState.init 0 raceEpoch)
+  rcases hInv with ⟨_, _, _, _, _, hWinBound, _, _⟩
+  cases hW : (trace.foldl stepRaceArbiter (RaceArbiterState.init 0 raceEpoch)).winnerIdx with
+  | none => rfl
+  | some w =>
+    have hLt := hWinBound w hW
+    omega
 
 /-! ## Section F: Unbounded CALM Monotone vs. Non-Monotone Quorum Barrier Soundness -/
 
@@ -729,11 +781,12 @@ def CalmQuorumInvariant (s : CalmQuorumState) : Prop :=
   s.okIssuers.Nodup ∧
   s.errIssuers.Nodup ∧
   (∀ id, id ∈ s.okIssuers → id ∉ s.errIssuers) ∧
+  s.okIssuers.length + s.errIssuers.length ≤ s.totalN ∧
   (s.monotone = false → s.readyPosted = true →
-    s.okIssuers.length + s.errIssuers.length ≥ s.totalN) ∧
+    s.okIssuers.length + s.errIssuers.length = s.totalN) ∧
   (s.monotone = true → s.readyPosted = true →
     s.okIssuers.length ≥ s.requiredK ∨
-    s.okIssuers.length + s.errIssuers.length ≥ s.totalN ∨
+    s.okIssuers.length + s.errIssuers.length = s.totalN ∨
     s.okIssuers.length + (s.totalN - (s.okIssuers.length + s.errIssuers.length)) < s.requiredK)
 
 inductive CalmAction where
@@ -744,7 +797,8 @@ inductive CalmAction where
 def stepCalmQuorum (s : CalmQuorumState) (act : CalmAction) : CalmQuorumState :=
   match act with
   | .submitOk issuer =>
-    if issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers then
+    if issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+       s.okIssuers.length + s.errIssuers.length ≥ s.totalN then
       { s with dupReplays := s.dupReplays + 1 }
     else
       let nextOk := issuer :: s.okIssuers
@@ -753,8 +807,9 @@ def stepCalmQuorum (s : CalmQuorumState) (act : CalmAction) : CalmQuorumState :=
         okIssuers   := nextOk
         readyPosted := s.readyPosted || rNow }
   | .recordErr issuer =>
-    if issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers then
-      s
+    if issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+       s.okIssuers.length + s.errIssuers.length ≥ s.totalN then
+      { s with dupReplays := s.dupReplays + 1 }
     else
       let nextErr := issuer :: s.errIssuers
       let rNow := calmReadyPredicate s.monotone s.requiredK s.okIssuers.length nextErr.length s.totalN
@@ -766,11 +821,14 @@ theorem calmInitValid (requiredK totalN : Nat) (monotone : Bool) :
     CalmQuorumInvariant (CalmQuorumState.init requiredK totalN monotone) := by
   cases monotone with
   | false =>
-    simp [CalmQuorumInvariant, CalmQuorumState.init]
+    simp only [CalmQuorumInvariant, CalmQuorumState.init, List.nodup_nil, List.not_mem_nil,
+               false_implies, implies_true, List.length_nil, Nat.add_zero, Nat.zero_le,
+               true_and, Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq]
+    exact ⟨fun _ h => h.symm, trivial⟩
   | true =>
     simp only [CalmQuorumInvariant, CalmQuorumState.init, List.nodup_nil, List.not_mem_nil,
                false_implies, implies_true, List.length_nil, Nat.add_zero, Nat.sub_zero,
-               true_and, Bool.true_eq_false, ↓reduceIte, decide_eq_true_eq]
+               Nat.zero_le, true_and, Bool.true_eq_false, ↓reduceIte, decide_eq_true_eq]
     intro _ hR
     rcases hR with hK | hN | hLt
     · left; omega
@@ -781,16 +839,18 @@ theorem stepCalmPreservesInvariant
     (s : CalmQuorumState) (act : CalmAction)
     (hInv : CalmQuorumInvariant s) :
     CalmQuorumInvariant (stepCalmQuorum s act) := by
-  rcases hInv with ⟨hNdOk, hNdErr, hDisj, hNonMono, hMono⟩
+  rcases hInv with ⟨hNdOk, hNdErr, hDisj, hBound, hNonMono, hMono⟩
   cases act with
   | submitOk issuer =>
-    by_cases hSeen : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers
-    · simp only [stepCalmQuorum, hSeen, ↓reduceIte, CalmQuorumInvariant]
-      exact ⟨hNdOk, hNdErr, hDisj, hNonMono, hMono⟩
-    · have hNotOk : issuer ∉ s.okIssuers := fun h => hSeen (Or.inl h)
-      have hNotErr : issuer ∉ s.errIssuers := fun h => hSeen (Or.inr h)
-      simp only [stepCalmQuorum, hSeen, ↓reduceIte, CalmQuorumInvariant]
-      refine ⟨List.nodup_cons.mpr ⟨hNotOk, hNdOk⟩, hNdErr, ?_, ?_, ?_⟩
+    by_cases hRej : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+                    s.okIssuers.length + s.errIssuers.length ≥ s.totalN
+    · simp only [stepCalmQuorum, hRej, ↓reduceIte, CalmQuorumInvariant]
+      exact ⟨hNdOk, hNdErr, hDisj, hBound, hNonMono, hMono⟩
+    · have hNotOk : issuer ∉ s.okIssuers := fun h => hRej (Or.inl h)
+      have hNotErr : issuer ∉ s.errIssuers := fun h => hRej (Or.inr (Or.inl h))
+      have hRoom : s.okIssuers.length + s.errIssuers.length < s.totalN := by omega
+      simp only [stepCalmQuorum, hRej, ↓reduceIte, CalmQuorumInvariant]
+      refine ⟨List.nodup_cons.mpr ⟨hNotOk, hNdOk⟩, hNdErr, ?_, by simp only [List.length_cons]; omega, ?_, ?_⟩
       · intro id hMem
         rcases List.mem_cons.mp hMem with rfl | hOld
         · exact hNotErr
@@ -799,28 +859,32 @@ theorem stepCalmPreservesInvariant
         simp only [Bool.or_eq_true] at hRd
         rcases hRd with hPrev | hNow
         · have hP := hNonMono hNm hPrev
-          simp only [List.length_cons]; omega
-        · simp only [calmReadyPredicate, hNm, Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hNow
-          exact hNow
+          omega
+        · simp only [calmReadyPredicate, hNm, Bool.false_eq_true, ↓reduceIte,
+                     decide_eq_true_eq, List.length_cons] at hNow ⊢
+          omega
       · intro hM hRd
         simp only [Bool.or_eq_true] at hRd
         rcases hRd with hPrev | hNow
         · rcases hMono hM hPrev with hK | hS | hImp
           · left; simp only [List.length_cons]; omega
-          · right; left; simp only [List.length_cons]; omega
-          · by_cases hClosed : s.okIssuers.length + s.errIssuers.length ≥ s.totalN
-            · right; left; simp only [List.length_cons]; omega
-            · right; right; simp only [List.length_cons]; omega
-        · simp only [calmReadyPredicate, hM, ↓reduceIte, decide_eq_true_eq] at hNow
-          exact hNow
+          · omega
+          · right; right; simp only [List.length_cons]; omega
+        · simp only [calmReadyPredicate, hM, ↓reduceIte, decide_eq_true_eq, List.length_cons] at hNow ⊢
+          rcases hNow with hK | hS | hImp
+          · left; exact hK
+          · right; left; omega
+          · right; right; exact hImp
   | recordErr issuer =>
-    by_cases hSeen : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers
-    · simp only [stepCalmQuorum, hSeen, ↓reduceIte, CalmQuorumInvariant]
-      exact ⟨hNdOk, hNdErr, hDisj, hNonMono, hMono⟩
-    · have hNotOk : issuer ∉ s.okIssuers := fun h => hSeen (Or.inl h)
-      have hNotErr : issuer ∉ s.errIssuers := fun h => hSeen (Or.inr h)
-      simp only [stepCalmQuorum, hSeen, ↓reduceIte, CalmQuorumInvariant]
-      refine ⟨hNdOk, List.nodup_cons.mpr ⟨hNotErr, hNdErr⟩, ?_, ?_, ?_⟩
+    by_cases hRej : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+                    s.okIssuers.length + s.errIssuers.length ≥ s.totalN
+    · simp only [stepCalmQuorum, hRej, ↓reduceIte, CalmQuorumInvariant]
+      exact ⟨hNdOk, hNdErr, hDisj, hBound, hNonMono, hMono⟩
+    · have hNotOk : issuer ∉ s.okIssuers := fun h => hRej (Or.inl h)
+      have hNotErr : issuer ∉ s.errIssuers := fun h => hRej (Or.inr (Or.inl h))
+      have hRoom : s.okIssuers.length + s.errIssuers.length < s.totalN := by omega
+      simp only [stepCalmQuorum, hRej, ↓reduceIte, CalmQuorumInvariant]
+      refine ⟨hNdOk, List.nodup_cons.mpr ⟨hNotErr, hNdErr⟩, ?_, by simp only [List.length_cons]; omega, ?_, ?_⟩
       · intro id hMem hInErr
         rcases List.mem_cons.mp hInErr with rfl | hOld
         · exact hNotOk hMem
@@ -829,18 +893,22 @@ theorem stepCalmPreservesInvariant
         simp only [Bool.or_eq_true] at hRd
         rcases hRd with hPrev | hNow
         · have hP := hNonMono hNm hPrev
-          simp only [List.length_cons]; omega
-        · simp only [calmReadyPredicate, hNm, Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hNow
-          exact hNow
+          omega
+        · simp only [calmReadyPredicate, hNm, Bool.false_eq_true, ↓reduceIte,
+                     decide_eq_true_eq, List.length_cons] at hNow ⊢
+          omega
       · intro hM hRd
         simp only [Bool.or_eq_true] at hRd
         rcases hRd with hPrev | hNow
         · rcases hMono hM hPrev with hK | hS | hImp
           · left; exact hK
-          · right; left; simp only [List.length_cons]; omega
+          · omega
           · right; right; simp only [List.length_cons]; omega
-        · simp only [calmReadyPredicate, hM, ↓reduceIte, decide_eq_true_eq] at hNow
-          exact hNow
+        · simp only [calmReadyPredicate, hM, ↓reduceIte, decide_eq_true_eq, List.length_cons] at hNow ⊢
+          rcases hNow with hK | hS | hImp
+          · left; exact hK
+          · right; left; omega
+          · right; right; exact hImp
 
 theorem calmTracePreservesInvariant
     (s : CalmQuorumState) (trace : List CalmAction)
@@ -850,5 +918,154 @@ theorem calmTracePreservesInvariant
   | nil => exact hInv
   | cons act rest ih =>
     exact ih (stepCalmQuorum s act) (stepCalmPreservesInvariant s act hInv)
+
+theorem calmClosedFrontierImmutable
+    (s : CalmQuorumState) (act : CalmAction)
+    (hClosed : s.okIssuers.length + s.errIssuers.length ≥ s.totalN) :
+    (stepCalmQuorum s act).okIssuers = s.okIssuers ∧
+    (stepCalmQuorum s act).errIssuers = s.errIssuers := by
+  cases act with
+  | submitOk issuer =>
+    have hRej : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+                s.okIssuers.length + s.errIssuers.length ≥ s.totalN := Or.inr (Or.inr hClosed)
+    simp [stepCalmQuorum, hRej]
+  | recordErr issuer =>
+    have hRej : issuer ∈ s.okIssuers ∨ issuer ∈ s.errIssuers ∨
+                s.okIssuers.length + s.errIssuers.length ≥ s.totalN := Or.inr (Or.inr hClosed)
+    simp [stepCalmQuorum, hRej]
+
+/-! ## Section G: Unbounded Per-Shard Serialized `RaceCancelFence` Coherency -/
+
+structure RaceCancelFenceState where
+  liveBoxGen    : Option Nat     -- Active table entry generation (none = cleared)
+  activeEpoch   : Nat            -- Monotonic max cancelled epoch in active entry
+  nextBoxGen    : Nat
+  cancelsCount  : Nat
+  staleIgnored  : Nat
+  lastClearedEp : Nat
+  deriving Repr
+
+def RaceCancelFenceState.init : RaceCancelFenceState :=
+  { liveBoxGen    := none
+  , activeEpoch   := 0
+  , nextBoxGen    := 1
+  , cancelsCount  := 0
+  , staleIgnored  := 0
+  , lastClearedEp := 0 }
+
+def RaceCancelFenceInvariant (s : RaceCancelFenceState) : Prop :=
+  (s.liveBoxGen = none → s.activeEpoch = 0) ∧
+  (∀ g, s.liveBoxGen = some g → g < s.nextBoxGen) ∧
+  (s.activeEpoch > 0 → s.liveBoxGen.isSome)
+
+inductive RaceCancelFenceAction where
+  | cancelWithEpoch (effEpoch : Nat)
+  | clearFence (clearedEpoch : Nat)
+  deriving Repr
+
+def stepRaceCancelFence (s : RaceCancelFenceState) (act : RaceCancelFenceAction) : RaceCancelFenceState :=
+  match act with
+  | .cancelWithEpoch effEpoch =>
+    if effEpoch = 0 then
+      { s with staleIgnored := s.staleIgnored + 1 }
+    else
+      match s.liveBoxGen with
+      | none =>
+        { s with
+          liveBoxGen   := some s.nextBoxGen
+          activeEpoch  := effEpoch
+          nextBoxGen   := s.nextBoxGen + 1
+          cancelsCount := s.cancelsCount + 1 }
+      | some g =>
+        if effEpoch ≤ s.activeEpoch then
+          { s with staleIgnored := s.staleIgnored + 1 }
+        else
+          { s with
+            liveBoxGen   := some g
+            activeEpoch  := effEpoch
+            cancelsCount := s.cancelsCount + 1 }
+  | .clearFence clearedEpoch =>
+    match s.liveBoxGen with
+    | none => s
+    | some _ =>
+      if s.activeEpoch ≤ clearedEpoch then
+        { s with
+          liveBoxGen    := none
+          activeEpoch   := 0
+          lastClearedEp := Nat.max s.lastClearedEp clearedEpoch }
+      else s
+
+theorem raceCancelFenceInitValid : RaceCancelFenceInvariant RaceCancelFenceState.init := by
+  simp [RaceCancelFenceInvariant, RaceCancelFenceState.init]
+
+theorem stepRaceCancelFencePreservesInvariant
+    (s : RaceCancelFenceState) (act : RaceCancelFenceAction)
+    (hInv : RaceCancelFenceInvariant s) :
+    RaceCancelFenceInvariant (stepRaceCancelFence s act) := by
+  rcases hInv with ⟨hNoneZero, hGenLt, hPosLive⟩
+  cases act with
+  | cancelWithEpoch effEpoch =>
+    by_cases hZero : effEpoch = 0
+    · simp only [stepRaceCancelFence, hZero, ↓reduceIte, RaceCancelFenceInvariant]
+      exact ⟨hNoneZero, hGenLt, hPosLive⟩
+    · cases hLive : s.liveBoxGen with
+      | none =>
+        simp only [stepRaceCancelFence, hZero, ↓reduceIte, hLive, RaceCancelFenceInvariant]
+        refine ⟨?_, ?_, ?_⟩
+        · intro hC; cases hC
+        · intro g hEq; cases hEq; omega
+        · intro _; trivial
+      | some g =>
+        by_cases hStale : effEpoch ≤ s.activeEpoch
+        · simp only [stepRaceCancelFence, hZero, ↓reduceIte, hLive, hStale, ↓reduceIte, RaceCancelFenceInvariant]
+          rw [hLive] at hNoneZero hGenLt hPosLive
+          exact ⟨hNoneZero, hGenLt, hPosLive⟩
+        · simp only [stepRaceCancelFence, hZero, ↓reduceIte, hLive, hStale, ↓reduceIte, RaceCancelFenceInvariant]
+          refine ⟨?_, ?_, ?_⟩
+          · intro hC; cases hC
+          · intro g' hEq; cases hEq; exact hGenLt g hLive
+          · intro _; trivial
+  | clearFence clearedEpoch =>
+    cases hLive : s.liveBoxGen with
+    | none =>
+      simp only [stepRaceCancelFence, hLive, RaceCancelFenceInvariant]
+      refine ⟨?_, ?_, ?_⟩
+      · intro _; exact hNoneZero hLive
+      · intro g hC; cases hC
+      · intro hP; have hZ := hNoneZero hLive; omega
+    | some g =>
+      by_cases hCanClear : s.activeEpoch ≤ clearedEpoch
+      · simp only [stepRaceCancelFence, hLive, hCanClear, ↓reduceIte, RaceCancelFenceInvariant]
+        refine ⟨?_, ?_, ?_⟩
+        · intro _; trivial
+        · intro g' hC; cases hC
+        · intro hP; omega
+      · simp only [stepRaceCancelFence, hLive, hCanClear, ↓reduceIte, RaceCancelFenceInvariant]
+        rw [hLive] at hNoneZero hGenLt hPosLive
+        exact ⟨hNoneZero, hGenLt, hPosLive⟩
+
+theorem raceCancelFenceTracePreservesInvariant
+    (s : RaceCancelFenceState) (trace : List RaceCancelFenceAction)
+    (hInv : RaceCancelFenceInvariant s) :
+    RaceCancelFenceInvariant (trace.foldl stepRaceCancelFence s) := by
+  induction trace generalizing s with
+  | nil => exact hInv
+  | cons act rest ih =>
+    exact ih (stepRaceCancelFence s act) (stepRaceCancelFencePreservesInvariant s act hInv)
+
+theorem duplicateEpochCancelIsSingleWinner
+    (s : RaceCancelFenceState) (ep : Nat)
+    (hPos : ep > 0) :
+    let s1 := stepRaceCancelFence s (.cancelWithEpoch ep)
+    let s2 := stepRaceCancelFence s1 (.cancelWithEpoch ep)
+    s2.cancelsCount = s1.cancelsCount ∧ s2.activeEpoch = s1.activeEpoch := by
+  have hNe : ep ≠ 0 := by omega
+  cases hLive : s.liveBoxGen with
+  | none =>
+    simp [stepRaceCancelFence, hNe, hLive]
+  | some g =>
+    by_cases hStale : ep ≤ s.activeEpoch
+    · simp [stepRaceCancelFence, hNe, hLive, hStale]
+    · simp [stepRaceCancelFence, hNe, hLive, hStale]
 
 end Kontinuum.ActorRaceQuorumStreamProtocol

@@ -394,8 +394,12 @@
                         (fl+ (%ms-now-s) (:- (exact->inexact timeout-s) :flonum))
                         %mstream-timeout-sentinel)
                       (completion-wait! comp))))
-                (struct-atomic-cas! micro-stream-broker b wake-comp-slot comp #f sequentially-consistent)))
+                (when (eq? (struct-atomic-cas! micro-stream-broker b wake-comp-slot comp #f sequentially-consistent) comp)
+                  ;; Post `comp` upon uninstall so any concurrent piggybacking waiter
+                  ;; that observed `prev = comp` wakes cleanly instead of deadlocking.
+                  (completion-try-post! comp #t))))
              ((Completion? prev)
+              (struct-atomic-ref micro-stream-broker b seq-fence-slot sequentially-consistent)
               (when (two-queue-empty? b.merger)
                 (if timeout-s
                   (%completion-wait-deadline!

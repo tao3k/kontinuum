@@ -29,6 +29,7 @@
         :std/actor
         :std/actor/state
         :std/sync/atomic
+        :std/sync/completion
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -280,7 +281,83 @@
 
     (test-case "empty-race-arbiter-preposted-zero-hang"
       (let ((arb (new-stream-race-arbiter "empty" 1 0 #f)))
+        ;; Out-of-bounds proposal on 0-shard arbiter must be rejected!
+        (check (stream-race-propose! arb 0 1 'oob) => #f)
+        (check (stream-race-record-shard-done-once! arb 0) => #f)
         (let-values (((st widx _pl _ep) (stream-race-await-winner! arb 0.1)))
           (check st => 'no-winner)
           (check widx => -1)
-          (check (stream-race-await-drained! arb 0.1) => 0))))))
+          (check (stream-race-await-drained! arb 0.1) => 0))))
+
+    (test-case "race-arbiter-oob-rejected-and-over-58-shards-exact-once"
+      (let ((arb (new-stream-race-arbiter "wide-128" 5 128 #f)))
+        (check (stream-race-propose! arb -1 5 'neg) => #f)
+        (check (stream-race-propose! arb 128 5 'oob) => #f)
+        (check (stream-race-propose! arb 127 5 'valid-127) => #t)
+        (check (stream-race-winner-idx arb) => 127)
+        (check (stream-race-record-shard-done-once! arb -1) => #f)
+        (check (stream-race-record-shard-done-once! arb 128) => #f)
+        ;; Verify exact-once across both inline (<58) and overflow (>=58) bitmask words
+        (for-each
+          (lambda (idx)
+            (check (stream-race-record-shard-done-once! arb idx) => #t)
+            (check (stream-race-record-shard-done-once! arb idx) => #f))
+          '(0 57 58 59 115 116 127))
+        (check (%al/narqs (stream-race-stats arb) 'settled_shards) => 7)
+        (check (%al/narqs (stream-race-stats arb) 'stale_proposal_rejects) => 2)))
+
+    (test-case "calm-quorum-closed-frontier-rejects-excess-issuers-and-counts-err-dups"
+      (let ((col (new-calm-quorum-collector 2 3 #f #f)))
+        (check (calm-quorum-record-error! col 'w0 'e0) => #t)
+        (check (calm-quorum-record-error! col 'w0 'e0-dup) => #f)
+        (check (calm-quorum-record-error! col 'w1 'e1) => #t)
+        (check (calm-quorum-submit! col 'w2 'ok2) => #t)
+        ;; Frontier is now closed (3/3 settled, only 1 ok < k=2 -> impossible).
+        ;; Rogue 4th issuer MUST NOT overflow settled or flip impossible -> met!
+        (check (calm-quorum-submit! col 'rogue-w3 'ok3) => #f)
+        (check (calm-quorum-record-error! col 'rogue-w4 'e4) => #f)
+        (let-values (((st res cl?) (calm-quorum-await! col 0.1)))
+          (check st => 'quorum-impossible)
+          (check cl? => #t)
+          (check (length res) => 1)
+          (check (%al/narqs (calm-quorum-stats col) 'duplicate_replays_rejected) => 3))))
+
+    (test-case "micro-stream-piggybacking-consumer-wakes-on-primary-unwind-zero-deadlock"
+      (let* ((brk (new-micro-stream-broker))
+             (c1 (spawn-actor
+                   (lambda ()
+                     (micro-stream-wait-or-drain! brk 4 0.04))
+                   '() 'narqs-c1 #f)))
+        ;; Wait deterministically until C1 has installed its SLEEPING Completion
+        (let spin ((n 0))
+          (when (and (not (Completion? (micro-stream-broker-wake-comp-slot brk)))
+                     (fx< n 500000))
+            (thread-yield!)
+            (spin (fx+ n 1))))
+        ;; C2 piggybacks on C1's SLEEPING Completion with NO timeout (#f) and NO
+        ;; external `micro-stream-wake!`: when C1's 40ms timed wait expires and
+        ;; unwinds SLEEPING -> IDLE, C1 MUST post its Completion so C2 wakes cleanly!
+        (let ((c2 (spawn-actor
+                    (lambda ()
+                      (let-values (((rows _ep) (micro-stream-wait-or-drain! brk 4 #f)))
+                        (length rows)))
+                    '() 'narqs-c2 #f)))
+          (thread-join! c1 1.0 'c1-timeout)
+          (let ((r2 (thread-join! c2 1.0 'c2-deadlock)))
+            (check r2 => 0)))))
+
+    (test-case "race-cancel-fence-duplicate-epoch-single-winner-and-clear-coherency"
+      (let ((rf (new-race-cancel-fence 32)))
+        (check (race-cancel-with-epoch! rf "r-coh" 5) => #t)
+        (check (race-cancel-with-epoch! rf "r-coh" 5) => #f)
+        (check (race-cancelled-at-epoch? rf "r-coh" 5) => #t)
+        (check (race-cancelled-at-epoch? rf "r-coh" 6) => #f)
+        ;; Clearing older epoch 4 must keep epoch 5 active
+        (check (race-clear-fence! rf "r-coh" 4) => #f)
+        (check (race-cancelled-at-epoch? rf "r-coh" 5) => #t)
+        ;; Clearing epoch 5 cleans fence cleanly
+        (check (race-clear-fence! rf "r-coh" 5) => #t)
+        (check (race-cancelled-at-epoch? rf "r-coh" 5) => #f)
+        (let ((st (race-fence-stats rf)))
+          (check (%al/narqs st 'cancels_total) => 1)
+          (check (%al/narqs st 'stale_cancels_ignored) => 1))))))
