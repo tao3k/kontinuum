@@ -37,6 +37,10 @@
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/dflash-block-drafter
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
+        :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
@@ -44,6 +48,7 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-wy-fold
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-decode-hook
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
@@ -66,6 +71,7 @@
   epistemic-chat-begin-turn!
   epistemic-chat-append-user-turn!
   epistemic-chat-generate-turn!
+  epistemic-chat-execute-mcone-turn!
   epistemic-chat-stats
   make-native-mtp-sub-ms-draft-slot
   EpistemicChatSession.)
@@ -98,6 +104,7 @@
    (c4-stack        : c4-rewriter-stack)
    (pvm-bank        : :t)
    (pvm-autolock    : :t)
+   (super32-bank    : :t)
    (eagle-engine    : :t)
    (dflash-engine   : :t)
    (quotient-sess   : :t)
@@ -216,6 +223,7 @@
                                  enable-q4gpu?:   (enable-q4gpu? 'auto)
                                  enable-pvm?:     (enable-pvm? #f)
                                  pvm-k-res:       (pvm-k-res : :fixnum := +persistent-vm-default-k-res+)
+                                 enable-super32?: (enable-super32? : :boolean := #f)
                                  keg3-path:       (keg3-path #f)
                                  dflash-path:     (dflash-path #f)
                                  dflash-block:    (dflash-block : :fixnum := +dflash-default-block-size+)
@@ -250,10 +258,8 @@
                            (wk      (cdr (assq 'winner-k-res raw-res))))
                       (if (fixnum? wk)
                         (begin
-                          (persistent-megakernel-bank-set-k-res!
-                            (:- pvm-b persistent-megakernel-bank) wk)
-                          (persistent-megakernel-bank-reset-stats!
-                            (:- pvm-b persistent-megakernel-bank))
+                          (persistent-megakernel-bank-set-k-res! (:- pvm-b persistent-megakernel-bank) wk)
+                          (persistent-megakernel-bank-reset-stats! (:- pvm-b persistent-megakernel-bank))
                           (c4-rewriter-stack-set-pvm! c4stk tenc pvm-b)
                           (map (lambda (kv)
                                  (cond ((eq? (car kv) 'locked?) '(locked? . #t))
@@ -265,6 +271,11 @@
                     (c4-rewriter-stack-set-pvm! c4stk tenc pvm-b)
                     #f)
                    (else #f)))
+         (s32bk  (and enable-super32?
+                      (let* ((sdrv (device-gqa-super32-create! g))
+                             (bank (super32-layer-bank-discover! g sdrv)))
+                        (c4-rewriter-stack-set-super32! c4stk tenc bank)
+                        bank)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -313,7 +324,7 @@
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al eagle dflash qsess #f 0 0 0 0 0 #f
+      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash qsess #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -634,6 +645,12 @@
             (values txt ids ms nan-c))
           (let* ((rem (fx- max-tokens n-em))
                  (cur d.cur-tok))
+            (when (super32-layer-bank? d.super32-bank)
+              (let ((pos (gpu-prog-pos (model-session-graph d.sess))))
+                (when (fx>= pos 256)
+                  (super32-layer-bank-prepare-wave!
+                    (:- d.super32-bank super32-layer-bank)
+                    pos 1 tenc: (jacobi-metal-driver-tenc d.jdrv)))))
             (let-values (((n-acc nanf reg) (pb-session-step! d.wave-sess cur acc rem)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (let* ((ids (reverse emitted))
@@ -695,6 +712,36 @@
                             (values txt ids ms nan-c))
                           (scan (fx+ i 1) (cons tk em) (fx+ cnt 1) (cons tk chunk-ids)))))))))))))))
 
+;; Execute a SINGLE (`K = 1`) user request whose `Thought-Graph-AST` decomposes into `W >= 1`
+;; pairwise-disjoint causal cones concurrently on live GPU silicon (`RFC-0004` + `RFC-0005` + Thm 38).
+(def (epistemic-chat-execute-mcone-turn!
+       (drv : epistemic-chat-driver) shared-prompt (subgoal-stems : :list)
+       max-gen-per-hole: (max-gen-per-hole : :fixnum := 48)
+       max-lanes:        (max-lanes : :fixnum := 0)
+       spec-opt:         (spec-opt #f)) => thought-mcone-live-report
+  (using (d drv :- epistemic-chat-driver)
+    (let* ((prog    (model-session-graph d.sess))
+           (tenc    (jacobi-metal-driver-tenc d.jdrv))
+           (vocab-n (model-session-vocab-size d.sess))
+           (eos-ids (filter (lambda (id)
+                              (not (and (fx>= id 0) (fx< id vocab-n)
+                                        (string=? (model-session-decode-tokens->string d.sess (list id)) "\""))))
+                            (model-session-eos-ids d.sess)))
+           (prefix  (if (string? shared-prompt) (model-session-encode-text d.sess shared-prompt) shared-prompt))
+           (stems   (map (lambda (pr)
+                           (cons (:- (car pr) :symbol)
+                                 (if (string? (cdr pr)) (model-session-encode-text d.sess (cdr pr)) (cdr pr))))
+                         subgoal-stems))
+           (b1-b    (entropy-tree-governor-b1-bytes (epistemic-wave-session-entropy-gov d.wave-sess)))
+           (rep     (execute-live-mcone-single-request!
+                      prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
+                      spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
+                      max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b)))
+      (set! d.turn-seq (fx+ d.turn-seq 1))
+      (set! d.total-dec-ms (fl+ d.total-dec-ms (thought-mcone-live-report-decode-ms rep)))
+      (set! d.total-dec-toks (fx+ d.total-dec-toks (thought-mcone-live-report-total-tokens rep)))
+      rep)))
+
 (def (epistemic-chat-stats (drv : epistemic-chat-driver)) => :list
   (using (d drv :- epistemic-chat-driver)
       (let* ((cs    (cross-turn-cartridge-stats d.cartridge))
@@ -713,9 +760,10 @@
           (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
           (c4-stack              . ,(c4-rewriter-stack-active-layers d.c4-stack))
           (pvm                   . ,(and (persistent-megakernel-bank? d.pvm-bank)
-                                         (persistent-megakernel-bank-stats
-                                           (:- d.pvm-bank persistent-megakernel-bank))))
+                                         (persistent-megakernel-bank-stats (:- d.pvm-bank persistent-megakernel-bank))))
           (pvm-autolock          . ,d.pvm-autolock)
+          (super32               . ,(and (super32-layer-bank? d.super32-bank)
+                                         (super32-layer-bank-stats (:- d.super32-bank super32-layer-bank))))
           (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
           (dflash                . ,(and d.dflash-engine (dflash-engine-stats d.dflash-engine)))
           (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)
@@ -735,4 +783,5 @@
   open:                open-epistemic-chat-driver
   begin-turn!:         epistemic-chat-begin-turn!
   generate-turn!:      epistemic-chat-generate-turn!
+  execute-mcone-turn!: epistemic-chat-execute-mcone-turn!
   stats:               epistemic-chat-stats)

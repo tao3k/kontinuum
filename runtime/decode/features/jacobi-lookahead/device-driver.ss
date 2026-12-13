@@ -40,6 +40,7 @@
   jacobi-device-observe-external-tokens!
   jacobi-device-draft-v!
   jacobi-device-exec-wave!
+  jacobi-device-read-moe-row-stats!
   jacobi-device-set-quotient!
   jacobi-device-driver-stats
   JacobiDeviceDriver.
@@ -126,7 +127,7 @@
   (let* ((has-moe? (and prog (%prog-has-moe? prog)))
          (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
          (has-ple? (and prog (gpu-prog-has-ple? prog) #t))
-         (cbuf     (if (and prog has-moe?) (gpu-prog-alloc-raw-buf! prog 16 0) -1))
+         (cbuf     (if (and prog has-moe?) (gpu-prog-alloc-raw-buf! prog 516 0) -1))
          (planner  (create-jacobi-lookahead-planner
                      init-budget max-j
                      +jacobi-default-max-neg-roi-streak+
@@ -136,10 +137,22 @@
          (kv-tree  (make-emmu-kv-tree (if prog (gpu-prog-max-seq prog) 2048))))
     (make-jacobi-metal-driver
       prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
-      cbuf (make-u32vector 1 0) (make-u32vector 4 0)
+      cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
       (make-s32vector 8 -1) 0 -1
       baseline-us 0 0 0 0 #f quotient-opt)))
+
+(def (jacobi-device-read-moe-row-stats! (drv : jacobi-metal-driver) (B : :fixnum))
+  (using (d drv :- jacobi-metal-driver)
+    (let ((n (fxmax 0 (fxmin 64 B))))
+      (if (or (not d.has-moe?) (fx< d.confine-buf-id 0) (fx<= n 0))
+        (values (make-u32vector n 0) (make-f32vector n 0.0))
+        (let ((dr (make-u32vector n 0))
+              (rh (make-f32vector n 0.0)))
+          (gpu-prog-read-u32! d.prog d.confine-buf-id 0 d.drops-u32 129)
+          (do ((b 0 (fx+ b 1))) ((fx>= b n) (values dr rh))
+            (u32vector-set! dr b (u32vector-ref d.drops-u32 (fx+ 1 b)))
+            (f32vector-set! rh b (fl/ (exact->inexact (u32vector-ref d.drops-u32 (fx+ 65 b))) 1000000.0))))))))
 
 (def (jacobi-metal-set-quotient! (drv : jacobi-metal-driver) quotient-opt) => :void
   (set! (jacobi-metal-driver-quotient-opt drv) quotient-opt)

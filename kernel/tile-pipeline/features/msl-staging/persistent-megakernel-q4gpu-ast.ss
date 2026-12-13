@@ -16,8 +16,8 @@
 ;;; Safety invariants (proven in `tao3k/lean-poo` `Q4GpuPersistentMegakernelSafety.lean`):
 ;;;   - Hardware-parametric co-residency cap: `eff_k_res * 256 <= max_res_thr_per_core`
 ;;;     (`eff_k_res <= 2` at `512 thr/core`, preventing Apple GPU Watchdog deadlocks).
-;;;   - On-chip SRAM budget: `tg_sh[32] + tg_tile[1] + tg_xn[2048] + sRed[1024] = 12,420 B`
-;;;     (`<= 32 KiB`, 2 co-resident `256t` TGs fit cleanly per GPU core).
+;;;   - On-chip SRAM budget: `tg_sh[32] + tg_tile[1] + tg_xn[2816] + sRed[1024] = 15,492 B`
+;;;     (`<= 16 KiB`, 2 co-resident `256t` TGs fit cleanly per 32 KiB GPU core).
 ;;;   - Single-Source-of-Truth `emit-q4-gpu-unpack-ktrans-reg4` (zero duplicated unpack math).
 ;;;
 ;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI).
@@ -35,8 +35,11 @@
 
 (def +persistent-vm-q4gpu-tile-rows+  32)
 (def +persistent-vm-q4gpu-tg-threads+ 256)
-;; `tg_sh[32]` (128 B) + `tg_tile[1]` (4 B) + `tg_xn[2048]` (8192 B) + `sRed[1024]` (4096 B)
-(def +persistent-vm-q4gpu-sram-bytes+ 12420)
+;; `tg_sh[32]` (128 B) + `tg_tile[1]` (4 B) + `tg_xn[2816]` (11264 B) + `sRed[1024]` (4096 B) = 15,492 B
+;; Fits 2 co-resident `256t` TGs per 32 KiB GPU core (`2 * 15492 = 30984 <= 32768`) while keeping
+;; `x_norm` 100% on-chip SRAM for BOTH `H = 2560` (`OpenJEV-4B`) and `H = 2816` (`Gemma-4-26B`).
+(def +persistent-vm-q4gpu-sram-h-cap+ 2816)
+(def +persistent-vm-q4gpu-sram-bytes+ 15492)
 (def +pvm-ctrl-words+                 16)
 
 ;; Native 256t `mg_rmsnorm_b` (literal `0-ULP` single-loop match):
@@ -74,7 +77,7 @@
                 (set! (ref y4 i) (* (* (ref x4 i) inv)
                                     (?: (!= ,has-w-expr (u 0)) (ref w4 i) (call float4 (f 1.0))))))))))
     `(scope
-       (if (<= ,h-expr (u 2048))
+       (if (<= ,h-expr (u ,+persistent-vm-q4gpu-sram-h-cap+))
          (,@(core-body '(threadgroup float4 *) 'tg_xn)
           (tg-barrier)
           (if (== tid (u 0))
@@ -188,7 +191,7 @@
          (decl uint2 v_cur  (ref (cast (device const uint2 *) tptr) ltid))
          (decl half4 hd_cur (ref (cast (device const half4 *) (+ tptr (ul 1024))) hs4_idx))
          (decl float4 a0 (call float4 (f 0.0)))
-         (if (<= ,h-expr (u 2048))
+         (if (<= ,h-expr (u ,+persistent-vm-q4gpu-sram-h-cap+))
            (,(%emit-q4gpu-glu-kloop L 'tg_xn #t))
            (,(%emit-q4gpu-glu-kloop L xnorm-sym #f)))
          (set! (deref-cast (threadgroup float4 *) (+ sRed r_off)) a0)
@@ -214,7 +217,7 @@
                                          cur-slot done-slot-opt)
   (let ((claim (.call L .atomic-add-u32 `(+ ctrl (u ,cur-slot)) '(u 1))))
     `(scope
-       (if (<= ,f-expr (u 2048))
+       (if (<= ,f-expr (u ,+persistent-vm-q4gpu-sram-h-cap+))
          ((decl uint f4 (shr ,f-expr (int 2)))
           (decl (|coherent(device)| device const float4 *) h4
             (cast (|coherent(device)| device const float4 *) ,hmid-sym))
@@ -242,7 +245,7 @@
          (decl uint n0 (shl tile (int 5)))
          (decl (device const uchar *) tptr (+ ,wd-sym (* (* (call ulong tile) (call ulong nk64)) (ul 1152))))
          (decl float4 a0 (call float4 (f 0.0)))
-         (if (<= ,f-expr (u 2048))
+         (if (<= ,f-expr (u ,+persistent-vm-q4gpu-sram-h-cap+))
            (,(%emit-q4gpu-dualk-kloop L 'tg_xn #t))
            (,(%emit-q4gpu-dualk-kloop L hmid-sym #f)))
          (set! (deref-cast (threadgroup float4 *) (+ sRed r_off)) a0)
@@ -272,7 +275,7 @@
   `((decl uint n0 (shl ,lt-expr (int 5)))
     (decl (device const uchar *) tptr (+ ,w-sym (* (* (call ulong ,lt-expr) (call ulong nk64)) (ul 1152))))
     (decl float4 a0 (call float4 (f 0.0)))
-    (if (<= H (u 2048))
+    (if (<= H (u ,+persistent-vm-q4gpu-sram-h-cap+))
       (,(%emit-q4gpu-dualk-kloop L 'tg_xn #t))
       (,(%emit-q4gpu-dualk-kloop L 'x_norm #f)))
     (set! (deref-cast (threadgroup float4 *) (+ sRed r_off)) a0)
@@ -312,7 +315,7 @@
                (uint lane thread_index_in_simdgroup))
               (tg-array float tg_sh 32)
               (tg-array uint tg_tile 1)
-              (tg-array float tg_xn 2048)
+              (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
               (decl uint H          (field dims0 x))
               (decl uint F          (field dims0 y))
@@ -327,7 +330,7 @@
               ,(%emit-q4gpu-rmsnorm-sram-or-sync L 'x_in 'w_norm 'x_norm 'H 'eps 'has_wn 0 1)
               ,(%emit-q4gpu-ws-glu-stage L 'W_gate 'W_up 'x_norm 'h_mid 'H 'F 'act_kind 2 3)
               ,(%emit-q4gpu-wait-stage-done L 3 '(shr (+ F (u 31)) (int 5)))
-              (if (<= H (u 2048)) (,(%emit-q4gpu-wait-stage-done L 1 'active_tgs)))
+              (if (<= H (u ,+persistent-vm-q4gpu-sram-h-cap+)) (,(%emit-q4gpu-wait-stage-done L 1 'active_tgs)))
               ,(%emit-q4gpu-ws-down-residual-stage L 'W_down 'h_mid 'x_in 'H 'F 'res_scale 'is_res4 4 #f)
               ,(%emit-q4gpu-terminal-self-reset L 'active_tgs)))
          (k-qkv-block
@@ -350,7 +353,7 @@
                (uint lane thread_index_in_simdgroup))
               (tg-array float tg_sh 32)
               (tg-array uint tg_tile 1)
-              (tg-array float tg_xn 2048)
+              (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
               (decl uint H          (field dims0 x))
               (decl uint Nq         (field dims0 y))
@@ -415,7 +418,7 @@
                (uint lane thread_index_in_simdgroup))
               (tg-array float tg_sh 32)
               (tg-array uint tg_tile 1)
-              (tg-array float tg_xn 2048)
+              (tg-array float tg_xn ,+persistent-vm-q4gpu-sram-h-cap+)
               (tg-array float sRed 1024)
               (decl uint H          (field dims0 x))
               (decl uint F0         (field dims0 y))
@@ -437,14 +440,14 @@
               ,(%emit-q4gpu-rmsnorm-sram-or-sync L 'x_in 'w_norm0 'x_norm 'H 'eps0 'has_wn0 0 1)
               ,(%emit-q4gpu-ws-glu-stage L 'W_gate0 'W_up0 'x_norm 'h_mid 'H 'F0 'act0 2 3)
               ,(%emit-q4gpu-wait-stage-done L 3 '(shr (+ F0 (u 31)) (int 5)))
-              (if (<= H (u 2048)) (,(%emit-q4gpu-wait-stage-done L 1 'active_tgs)))
+              (if (<= H (u ,+persistent-vm-q4gpu-sram-h-cap+)) (,(%emit-q4gpu-wait-stage-done L 1 'active_tgs)))
               ,(%emit-q4gpu-ws-down-residual-stage L 'W_down0 'h_mid 'x_in 'H 'F0 'scale0 'is_res4_0 4 5)
               ,(%emit-q4gpu-wait-stage-done L 5 '(shr (+ H (u 31)) (int 5)))
               ;; Block 1 (`ctrl[6..10]`): Cross-layer on-chip handoff (zero GPU exit!)
               ,(%emit-q4gpu-rmsnorm-sram-or-sync L 'x_in 'w_norm1 'x_norm 'H 'eps1 'has_wn1 6 7)
               ,(%emit-q4gpu-ws-glu-stage L 'W_gate1 'W_up1 'x_norm 'h_mid 'H 'F1 'act1 8 9)
               ,(%emit-q4gpu-wait-stage-done L 9 '(shr (+ F1 (u 31)) (int 5)))
-              (if (<= H (u 2048)) (,(%emit-q4gpu-wait-stage-done L 7 'active_tgs)))
+              (if (<= H (u ,+persistent-vm-q4gpu-sram-h-cap+)) (,(%emit-q4gpu-wait-stage-done L 7 'active_tgs)))
               ,(%emit-q4gpu-ws-down-residual-stage L 'W_down1 'h_mid 'x_in 'H 'F1 'scale1 'is_res4_1 10 #f)
               ,(%emit-q4gpu-terminal-self-reset L 'active_tgs))))
     (list k-ffn-block k-qkv-block k-ffn-chain2)))

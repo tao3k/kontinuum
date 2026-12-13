@@ -189,5 +189,6 @@
         "features/bitplane-fastweight/store"
         "features/mcone-stratum/scheduler"
         "features/structural-grammar/thought-graph-e2e-decode-harness"
+        "features/structural-grammar/thought-graph-mcone-live-engine"
         "features/elastic-wavefront-moe/moe"
         "features/spine-migration/migration")))

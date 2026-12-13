@@ -231,11 +231,13 @@ theorem effective_k_res_enforces_co_residency_cap
         and `48 ≤ 56` regs is strictly admitted (`true`) for any `cores > 0`. -/
 theorem q4gpu_256t_watchdog_red_neg_and_blue_admit
     (cores : Nat) (hCores : cores > 0) :
-    q4gpuPvmLaunchSafe cores 3 256 512 48 56 12420 32768 (cores * 3) = false ∧
+    q4gpuPvmLaunchSafe cores 3 256 512 48 56 15492 32768 (cores * 3) = false ∧
     effectiveKRes 3 256 512 = 2 ∧
     effectiveKRes 4 128 512 = 4 ∧
-    q4gpuPvmLaunchSafe cores (effectiveKRes 3 256 512) 256 512 48 56 12420 32768 (cores * 2) = true := by
-  refine ⟨?_, by decide, by decide, ?_⟩
+    (32 + 1 + 2816 + 1024) * 4 = 15492 ∧
+    2 * 15492 ≤ 32768 ∧
+    q4gpuPvmLaunchSafe cores (effectiveKRes 3 256 512) 256 512 48 56 15492 32768 (cores * 2) = true := by
+  refine ⟨?_, by decide, by decide, by decide, by decide, ?_⟩
   · unfold q4gpuPvmLaunchSafe; simp
   · unfold q4gpuPvmLaunchSafe effectiveKRes maxCoResidentK
     have hGe : 1 ≤ cores * 2 := by omega

@@ -88,6 +88,7 @@
    ;; K-Major `Q4_0_GPU` Reg (`m1`, `dk-m1`, `m2`, `m4`) + Dual-N `BN=64` Shared-`sA` MMA (`m8`, `m16`) + `256t` Parallel GLU
    (p-rlin-m1         : :fixnum) (p-rlin-dk-m1      : :fixnum) (p-rlin-m2         : :fixnum) (p-rlin-m4         : :fixnum)
    (p-lin-m8          : :fixnum) (p-lin-m16         : :fixnum)
+   (p-dual-m8         : :fixnum) (p-dual-m16        : :fixnum)
    (p-sk-m8           : :fixnum) (p-sk-m16          : :fixnum) (p-sk-red          : :fixnum)
    (sk-buf            : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
@@ -281,6 +282,7 @@
             prog wmap (length jobs) tot-bytes (- (%now-ms) t0)
             (%pso1 prog "mg_qmm_q4reg_m1")    (%pso1 prog "mg_qmm_q4reg_dk_m1") (%pso1 prog "mg_qmm_q4reg_m2")    (%pso1 prog "mg_qmm_q4reg_m4")
             (%pso1 prog "mg_qmm_q4gpu_m8")    (%pso1 prog "mg_qmm_q4gpu_m16")
+            (%pso1 prog "mg_qmm_q4gpu_dual_m8") (%pso1 prog "mg_qmm_q4gpu_dual_m16")
             (%pso1 prog "mg_qmm_q4gpu_sk_m8") (%pso1 prog "mg_qmm_q4gpu_sk_m16") (%pso1 prog "mg_splitk_reduce_f32")
             sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
@@ -371,15 +373,28 @@
                       (%emit-q4-lin! a emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
                                      (vector-ref fp 4) (vector-ref fp 5) B 1 0 mode))
                  2)
-                ;; Fused Pattern 2: `LINEAR(Q4_0) + LINEAR(Q4_0) + PAIR_CONCAT` -> strided direct write
+                ;; Fused Pattern 2: `LINEAR(Q4_0) + LINEAR(Q4_0) + PAIR_CONCAT` ->
+                ;; Single-Dispatch `Q4GpuTileDualProjOp.` for `B in [3..64]` (Lean Theorem 36),
+                ;; else strided direct write for `B in {1, 2}` (`0-ULP` exact!).
                 ((and fp (fx>= rem 3) (eq? (vector-ref fp 0) 'q4-concat))
                  (let* ((b0 (vector-ref fp 1)) (b1 (vector-ref fp 2))
                         (xb (vector-ref fp 3)) (yb (vector-ref fp 4))
                         (N0 (vector-ref fp 5)) (N1 (vector-ref fp 6)) (K (vector-ref fp 7))
-                        (tot (fx+ N0 N1)))
-                   (if (and (%emit-q4-lin! a emit-tg! b0 xb yb N0 K B 0 tot mode)
-                            (%emit-q4-lin! a emit-tg! b1 xb yb N1 K B (fxarithmetic-shift-left N0 1) tot mode))
-                     3 (chain i op B emit-tg! rem))))
+                        (tot (fx+ N0 N1))
+                        (dpso (cond ((or (fx< B 3) (eq? mode 'reg128-m1)) -1)
+                                    ((fx<= B 8)  a.p-dual-m8)
+                                    ((fx<= B 64) a.p-dual-m16)
+                                    (else -1))))
+                   (if (fx>= dpso 0)
+                     (let ((gx (fx+ (%cdiv N0 64) (%cdiv N1 64)))
+                           (gy (if (fx<= B 16) 1 (%cdiv B 16))))
+                       (emit-tg! dpso gx gy 1 256 1 1
+                                 `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-dev xb)) (3 ,(%h-dev yb)))
+                                 `((4 ,N0) (5 ,N1) (6 ,K) (7 ,B)))
+                       3)
+                     (if (and (%emit-q4-lin! a emit-tg! b0 xb yb N0 K B 0 tot mode)
+                              (%emit-q4-lin! a emit-tg! b1 xb yb N1 K B (fxarithmetic-shift-left N0 1) tot mode))
+                       3 (chain i op B emit-tg! rem)))))
                 ;; Fused Pattern 3: `LINEAR(F32,<=64) + LINEAR(F32,<=64) + PAIR_CONCAT`
                 ((and fp (fx>= rem 3) (eq? (vector-ref fp 0) 'f32-concat) (fx>= a.p-f32-dual 0))
                  (let* ((w0 (vector-ref fp 1)) (w1 (vector-ref fp 2))

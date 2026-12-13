@@ -659,10 +659,10 @@
         (check (and (member "mg_gdn_recurrence_b" seen) #t) => #t)
         (check (and (member "mg_gdn_rmsnorm_gate_b" seen) #t) => #t)))
 
-    (test-case "26. Lean Theorems 32 & 35: 5-Backend Deterministic Split-K & 256t Dual-K Reg m1"
+    (test-case "26. Lean Theorems 32, 35 & 36: 5-Backend Deterministic Split-K, 256t Dual-K Reg m1 & Dual-Proj"
       (for-each
         (lambda (L)
-          (check (= (length (emit-split-k-quant-tiles-ast L)) 5) => #t))
+          (check (= (length (emit-split-k-quant-tiles-ast L)) 7) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-contains-sym? (emit-split-k-quant-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
@@ -673,9 +673,13 @@
         (check (and (memq 'mg_splitk_reduce_f32 knames) #t) => #t)
         (check (and (memq 'mg_qmm_q4reg_dk_m1 knames) #t) => #t)
         (check (and (memq 'mg_lmhead_q4reg_dk_m1 knames) #t) => #t)
+        (check (and (memq 'mg_qmm_q4gpu_dual_m8 knames) #t) => #t)
+        (check (and (memq 'mg_qmm_q4gpu_dual_m16 knames) #t) => #t)
         (check (= (.@ Q4GpuSplitKLinearOp. bn) 64) => #t)
         (check (= (.@ Q4GpuSplitKLinearOp. warps) 8) => #t)
-        (check (= (.@ Q4GpuRegDualKLinearOp. warps) 8) => #t)))
+        (check (= (.@ Q4GpuRegDualKLinearOp. warps) 8) => #t)
+        (check (= (.@ Q4GpuTileDualProjOp. bn) 64) => #t)
+        (check (= (.@ Q4GpuTileDualProjOp. warps) 8) => #t)))
 
     (test-case "27. Lean Theorems 33-34: 5-Backend DFlash Coalesced FR-Spec, QK-Norm & Entropy Gate"
       (for-each

@@ -4,7 +4,9 @@
 // Ping-Pong 1-Barrier `Q4_0_GPU` MMA, 2D Batch-Tiling (`B <= 64`), Certified
 // MoE Sparse ROI, `K = 1` Dual-N `BN=64` + Narrow Register-Resident GDN,
 // Deterministic Split-K (`B in {3..16}`), `256t` Dual-K `Reg m1`, and
-// Single-Dispatch Dual-Matrix `Q4_0_GPU` Projection (GDN `qkv+z` / GQA `K+V`).
+// Single-Dispatch Dual-Matrix `Q4_0_GPU` Projection (GDN `qkv+z` / GQA `K+V`),
+// Per-Row Phase-C MoE Spine-Subset Confinement (`drops_u32[0], [1+b], [65+b]`),
+// and `K = 1` Single-Request Intra-Request `M-Cone` Parallel Subgoal Execution.
 //
 // Unbounded universal proofs live in:
 //   `dev/proofs/lean/ShannonEntropyBpat/MimoBankedGdnAndQ4GpuSafety.lean` &
@@ -28,6 +30,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
   var splitKViolations: int
   var dualKRegM1Violations: int
   var dualProjViolations: int
+  var phaseCSpineViolations: int
+  var k1MconeViolations: int
 
   action keepK1Violations = all {
     dualK128PartitionViolations' = dualK128PartitionViolations,
@@ -36,6 +40,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     splitKViolations' = splitKViolations,
     dualKRegM1Violations' = dualKRegM1Violations,
     dualProjViolations' = dualProjViolations,
+    phaseCSpineViolations' = phaseCSpineViolations,
+    k1MconeViolations' = k1MconeViolations,
   }
 
   action keepPpState = all {
@@ -65,6 +71,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     splitKViolations' = 0,
     dualKRegM1Violations' = 0,
     dualProjViolations' = 0,
+    phaseCSpineViolations' = 0,
+    k1MconeViolations' = 0,
   }
 
   // ---- Action 1: Ping-Pong 1-Barrier Q4_0_GPU MMA + MoE Shared-Dense Pareto Dispatch ----
@@ -146,6 +154,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
       splitKViolations' = splitKViolations,
       dualKRegM1Violations' = dualKRegM1Violations,
       dualProjViolations' = dualProjViolations,
+      phaseCSpineViolations' = phaseCSpineViolations,
+      k1MconeViolations' = k1MconeViolations,
     }
   }
 
@@ -161,6 +171,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     splitKViolations' = splitKViolations,
     dualKRegM1Violations' = dualKRegM1Violations,
     dualProjViolations' = dualProjViolations,
+    phaseCSpineViolations' = phaseCSpineViolations,
+    k1MconeViolations' = k1MconeViolations,
   }
 
   // ---- Action 3: Deterministic Split-K Q4_0_GPU Linear (S in {2, 4}, B in [5..16], N <= 4096) ----
@@ -182,6 +194,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
       splitKViolations' = if (bad) splitKViolations + 1 else splitKViolations,
       dualKRegM1Violations' = dualKRegM1Violations,
       dualProjViolations' = dualProjViolations,
+      phaseCSpineViolations' = phaseCSpineViolations,
+      k1MconeViolations' = k1MconeViolations,
     }
   }
 
@@ -205,6 +219,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
       splitKViolations' = splitKViolations,
       dualKRegM1Violations' = if (bad) dualKRegM1Violations + 1 else dualKRegM1Violations,
       dualProjViolations' = dualProjViolations,
+      phaseCSpineViolations' = phaseCSpineViolations,
+      k1MconeViolations' = k1MconeViolations,
     }
   }
 
@@ -227,6 +243,61 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
       splitKViolations' = splitKViolations,
       dualKRegM1Violations' = dualKRegM1Violations,
       dualProjViolations' = if (bad) dualProjViolations + 1 else dualProjViolations,
+      phaseCSpineViolations' = phaseCSpineViolations,
+      k1MconeViolations' = k1MconeViolations,
+    }
+  }
+
+  // ---- Action 6: Phase-C Per-Row MoE Spine-Subset Confinement (Theorem 37) ----
+  // Verifies: (a) drops_u32 buffer >= 129 u32s ([0], [1+b], [65+b] disjoint for b < 64),
+  // (b) root spine rows b < vc suffer ZERO dropped experts, (c) zero extra MoE weight DRAM.
+  action stepPhaseCMoePerRowConfinement(
+      B: int, vc: int, rowB: int, bufU32Len: int, rootDrop: bool, extraMoeBytes: int): bool = all {
+    B >= 1, B <= 64, vc >= 1, vc <= B, rowB >= 0, rowB < B,
+    val idxDrop = 1 + rowB
+    val idxMass = 65 + rowB
+    val bufOob = (idxDrop >= bufU32Len) or (idxMass >= bufU32Len) or (idxDrop == idxMass)
+    val rootViol = (rowB < vc) and rootDrop
+    val dramViol = (extraMoeBytes > 0)
+    val bad = bufOob or rootViol or dramViol
+    all {
+      lastChosenB' = B,
+      ppSramBytes' = ppSramBytes,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      keepPpState,
+      dualK128PartitionViolations' = dualK128PartitionViolations,
+      narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+      moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
+      splitKViolations' = splitKViolations,
+      dualKRegM1Violations' = dualKRegM1Violations,
+      dualProjViolations' = dualProjViolations,
+      phaseCSpineViolations' = if (bad) phaseCSpineViolations + 1 else phaseCSpineViolations,
+      k1MconeViolations' = k1MconeViolations,
+    }
+  }
+
+  // ---- Action 7: K=1 Intra-Request M-Cone Parallel Subgoal Execution (Theorem 38) ----
+  // Verifies: (a) W >= 2 disjoint cones (coneOverlap == false), (b) 0 B extra weight DRAM,
+  // (c) Banked-GDN cap W <= 8 on recurrent models / W <= 16 on pure attention, (d) B=1 parity.
+  action stepK1IntraRequestMconeWave(
+      W: int, hasRecurrent: bool, coneOverlap: bool, extraWeightBytes: int, soloParityOk: bool): bool = all {
+    W >= 1, W <= 16,
+    val laneCap = if (hasRecurrent) 8 else 16
+    val capOob = (W > laneCap)
+    val bad = coneOverlap or capOob or (extraWeightBytes > 0) or (not(soloParityOk))
+    all {
+      lastChosenB' = W,
+      ppSramBytes' = ppSramBytes,
+      ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+      keepPpState,
+      dualK128PartitionViolations' = dualK128PartitionViolations,
+      narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+      moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
+      splitKViolations' = splitKViolations,
+      dualKRegM1Violations' = dualKRegM1Violations,
+      dualProjViolations' = dualProjViolations,
+      phaseCSpineViolations' = phaseCSpineViolations,
+      k1MconeViolations' = if (bad) k1MconeViolations + 1 else k1MconeViolations,
     }
   }
 
@@ -252,6 +323,12 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     stepDualKRegM1AndB34SplitK(dkn, false, dkb, dks, 2560, 1048576),
     nondet dpg = oneOf(Set(0, 15, 16, 31))
     stepK1DualQ4GpuSingleDispatch(1024, 1024, dpg, true),
+    nondet pcb = oneOf(Set(4, 8, 16))
+    nondet pcr = oneOf(Set(0, 1, 3))
+    stepPhaseCMoePerRowConfinement(pcb, 1, pcr, 129, false, 0),
+    nondet mcw = oneOf(Set(2, 4, 8))
+    nondet mcrec = oneOf(Set(false, true))
+    stepK1IntraRequestMconeWave(mcw, mcrec, false, 0, true),
   }
 
   val invQ4PingPongParetoSafe = (ppSramBytes <= 32768) and (ppSlotRaceViolations == 0) and (ppBarrierPerIterMax <= 1) and (ppLmScratchOverflowViolations == 0) and (ppCrossoverRegSpillViolations == 0)
@@ -261,6 +338,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
   val invDeterministicSplitKSafe = (splitKViolations == 0)
   val invDualKRegM1AndB34SplitKSafe = (dualKRegM1Violations == 0)
   val invK1DualQ4GpuSingleDispatchSafe = (dualProjViolations == 0)
+  val invPhaseCMoePerRowConfinementSafe = (phaseCSpineViolations == 0)
+  val invK1IntraRequestMconeSafe = (k1MconeViolations == 0)
 
   val invAllSafety = all {
     invQ4PingPongParetoSafe,
@@ -270,6 +349,8 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     invDeterministicSplitKSafe,
     invDualKRegM1AndB34SplitKSafe,
     invK1DualQ4GpuSingleDispatchSafe,
+    invPhaseCMoePerRowConfinementSafe,
+    invK1IntraRequestMconeSafe,
   }
 
   // ---- Red-Team / Blue-Team Tests (18/18 incl. 12 [NEG-CAUGHT]) ----
@@ -376,4 +457,36 @@ module q4gpu_mma_splitk_and_dual_proj_spec {
     init
       .then(stepK1DualQ4GpuSingleDispatch(8192, 4096, 128, false))
       .then(all { assert(not(invK1DualQ4GpuSingleDispatchSafe)), assert(not(invAllSafety)), init })
+
+  run testPhaseCMoePerRowConfinementAdmitted =
+    init
+      .then(stepPhaseCMoePerRowConfinement(8, 1, 0, 129, false, 0))
+      .then(stepPhaseCMoePerRowConfinement(16, 1, 15, 129, false, 0))
+      .then(all { assert(invAllSafety), assert(invPhaseCMoePerRowConfinementSafe), init })
+
+  run testNegMutantPhaseCMoeDropsRootSpineCaught =
+    init
+      .then(stepPhaseCMoePerRowConfinement(8, 1, 0, 129, true, 0))
+      .then(all { assert(not(invPhaseCMoePerRowConfinementSafe)), assert(not(invAllSafety)), init })
+
+  run testNegMutantPhaseCMoeLegacy16BBufferOobCaught =
+    init
+      .then(stepPhaseCMoePerRowConfinement(8, 1, 7, 4, false, 0))
+      .then(all { assert(not(invPhaseCMoePerRowConfinementSafe)), assert(not(invAllSafety)), init })
+
+  run testK1IntraRequestMconeWaveAdmitted =
+    init
+      .then(stepK1IntraRequestMconeWave(8, true, false, 0, true))
+      .then(stepK1IntraRequestMconeWave(16, false, false, 0, true))
+      .then(all { assert(invAllSafety), assert(invK1IntraRequestMconeSafe), init })
+
+  run testNegMutantK1MconeConeOverlapCaught =
+    init
+      .then(stepK1IntraRequestMconeWave(4, true, true, 0, true))
+      .then(all { assert(not(invK1IntraRequestMconeSafe)), assert(not(invAllSafety)), init })
+
+  run testNegMutantK1MconeBankedGdnCapOverflowCaught =
+    init
+      .then(stepK1IntraRequestMconeWave(16, true, false, 0, true))
+      .then(all { assert(not(invK1IntraRequestMconeSafe)), assert(not(invAllSafety)), init })
 }
