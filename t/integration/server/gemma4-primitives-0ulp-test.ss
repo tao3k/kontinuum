@@ -16,7 +16,7 @@
         :std/test
         :std/os/pid
         (only-in :std/encoding/json json->string)
-        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
+        :tao3k/kontinuum/profiles/inference/weight-binding-core
         :tao3k/kontinuum/profiles/inference/gemma-family)
 
 (export gemma4-primitives-0ulp-test)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Top-Level Model Registry (`models/profile/registry.ss`).
+;;; Unified Top-Level Model Registry (`models/mtl-graph/registry.ss`).
 ;;; Loads family-level JSON+POO Top-Level Model Modules (`models/qwen`,
 ;;; `models/gemma`) and exposes runtime JSON profile extension via
 ;;; `register-model-json-file!` and `json-proto`.

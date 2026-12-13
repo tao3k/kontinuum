@@ -16,7 +16,7 @@
         :std/sync/threads
         :std/net/http/server
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects

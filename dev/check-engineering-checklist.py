@@ -105,6 +105,8 @@ def main() -> int:
         ]
     )
     rx_imp = re.compile(r":tao3k/kontinuum/([a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+)")
+    rx_rel_imp = re.compile(r'"(\.\./[^"]+\.ss)"')
+    top_dir_set = set(TOP_DIRS)
     rx_legacy = re.compile(
         r"(bandwidth-bound|post-bandwidth|roofline|external-draft)", re.I
     )
@@ -138,17 +140,20 @@ def main() -> int:
     rx_probe_op = re.compile(
         r"(file-info|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
         r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|"
-        r"json|hex|decode|parse|string->number|utf8->string|read-line|read-all|read-u8|read-file-|open-input|open-output|open-process|"
+        r"\bjson\b|read-json|string->json|json-object|->json|json->|"
+        r"\bhex\b|hex->|->hex|"
+        r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|open-input|open-output|open-process|"
         r"call-with-input-file|read\s+srv|import-module|"
         r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
-        r"Closer-close|Network-close|CapabilityContext-close|Stream-close|device-close|flock|"
-        r"channel-close|close-channel|close-data-channel!|close-offheap-data-client!|DualSiliconBank-close-pair-fn|"
+        r"Closer-close|Network-close|CapabilityContext-close|Stream-close|Writer-close|Connection-close|device-close|\bflock\b|"
+        r"channel-close|close-channel|close-data-channel!|close-offheap-data-client!|close-offheap-data-server!|close-fn|DualSiliconBank-close-pair-fn|"
+        r"disconnect-peer!|disconnect-fn|remote-moe-stats|%write-frame\+payload!|"
         r"gdn-pool-release-slot!|star-root-pool-release-all!|hybrid-router-release-cpu-lane!|model-session-reset!|"
         r"drop-continuation-resources!|drain-cold-evict-completions!|destroy-fn|quiescent-coord-close-|"
         r"send-reply!|write-sse-done!|write-subu8vector|data: \[DONE\]|finish-req!|ensemble-host-cancel-reply-waiter!|"
         r"channel-try-put|channel-put\s+.*'shutdown|'stop|'shutdown|'retire|"
-        r"unregister|cleanup|dispose|stop-.*-actor!|unlink|stat|chmod|rename-file|directory-files|"
-        r"socket|connect|accept|tcp-|udp-|http-|curl|tls-|ssl-|"
+        r"unregister|cleanup|dispose|stop-.*-actor!|\bunlink\b|\bstat\b|\blstat\b|\bchmod\b|rename-file|directory-files|"
+        r"socket|\bconnect\b|\baccept\b|tcp-|udp-|http-|\bcurl\b|tls-|ssl-|"
         r"-cap-mask\b|metal-eval-is-healthy\b|host-os-telemetry-u64!|BufferedWriter-write-string-utf8)"
     )
     rx_domain_digit_stem = re.compile(
@@ -234,6 +239,13 @@ def main() -> int:
                         tgt = m.group(1)
                         if p.count("/") >= 2 and tgt != pkg:
                             edges[pkg].add(tgt)
+                    for m in rx_rel_imp.finditer(code):
+                        norm = os.path.normpath(os.path.join(root, m.group(1)))
+                        parts = norm.split(os.sep)
+                        if len(parts) >= 2 and parts[0] in top_dir_set:
+                            tgt = f"{parts[0]}/{parts[1]}"
+                            if p.count("/") >= 2 and tgt != pkg:
+                                edges[pkg].add(tgt)
 
     sccs = tarjan_sccs(pkgs, edges)
 

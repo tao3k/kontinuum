@@ -15,7 +15,7 @@
 ;;;           against Flat Unexcised Accumulation Baseline!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution

@@ -20,7 +20,7 @@
         "../../../reasoning/temporal-causality/causal-ir-kernel.ss"
         "../../../reasoning/temporal-causality/causal-dag-planner.ss"
         "../../../reasoning/temporal-causality/causal-cert-verifier.ss"
-        "../../../reasoning/temporal-causality/proto-ascent-dsl.ss"
+        "../../../reasoning/evidence/proto-ascent-dsl.ss"
         "../../../reasoning/lineage/causal-lineage-bridge.ss"
         "../../../benchmarks/temporal-causality/complexity-ladder.ss")
 

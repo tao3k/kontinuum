@@ -9,7 +9,7 @@
         :clan/poo/object
         :tao3k/kontinuum/init
         :tao3k/kontinuum/models/spec/types
-        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
+        :tao3k/kontinuum/profiles/inference/weight-binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode)
 (export models-qwen-test)
 

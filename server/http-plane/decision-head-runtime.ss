@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session

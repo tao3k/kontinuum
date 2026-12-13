@@ -14,6 +14,7 @@
 (export
   ;; 3. Subgroup MMA Warp-Grid Algebra
   (struct-out mma-warp-grid)
+  mma-warp-grid-admissible?
   mma-warp-grid-cell
   mma-warp-grid-owner
   emit-mma-grid-decls
@@ -51,6 +52,36 @@
   transparent: #t
   final: #t)
 
+;; Single Source of Truth admissibility predicate for Lean-4 subgroup MMA warp-grid
+;; partition (`mma_warp_grid_{complete_and_unique_owner,disjoint}`).
+(def (mma-warp-grid-admissible? (bm : :fixnum) (bn : :fixnum) (bk : :fixnum)
+                                (warps : :fixnum) (streams : :fixnum := 1)
+                                (mma-m : :fixnum := 8) (mma-n : :fixnum := 8)
+                                (mma-k : :fixnum := 8)
+                                warps-m-override: (wm-ovr #f)) => :boolean
+  (if (and (fx> bm 0) (fx> bn 0) (fx> bk 0) (fx> warps 0)
+           (fx> mma-m 0) (fx> mma-n 0) (fx> mma-k 0)
+           (fx= (fxmodulo bk mma-k) 0))
+    (let* ((cells-m (fxquotient bm mma-m))
+           (cells-n (fxquotient bn mma-n))
+           (split?  (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
+           (eff-w   (if split? (fxquotient warps 2) warps))
+           (warps-m (if wm-ovr
+                      wm-ovr
+                      (fxmin cells-m
+                             (if (and (fx>= cells-m 4) (fx>= cells-n 2) (fx>= eff-w 8))
+                               (fxquotient eff-w 2)
+                               eff-w))))
+           (warps-n (if (fx> warps-m 0) (fxquotient eff-w warps-m) 0))
+           (tiles-m (if (fx> warps-m 0) (fxquotient cells-m warps-m) 0))
+           (tiles-n (if (fx> warps-n 0) (fxquotient cells-n warps-n) 0)))
+      (and (fx> cells-m 0) (fx> cells-n 0)
+           (fx> warps-m 0) (fx> warps-n 0)
+           (fx= (fx* warps-m warps-n) eff-w)
+           (fx= (fx* warps-m (fx* tiles-m mma-m)) bm)
+           (fx= (fx* warps-n (fx* tiles-n mma-n)) bn)))
+    #f))
+
 (defmethod {:init! mma-warp-grid}
   (lambda (self (bm : :fixnum) (bn : :fixnum) (bk : :fixnum)
                 (warps : :fixnum) (accum-prec : :symbol)
@@ -60,6 +91,10 @@
                 (mma-k : :fixnum := 8)
                 warps-m-override: (wm-ovr #f)
                 acc-prefixes: (acc-pfx #f))
+    (unless (mma-warp-grid-admissible? bm bn bk warps streams mma-m mma-n mma-k
+                                       warps-m-override: wm-ovr)
+      (error "make-mma-warp-grid: invalid subgroup MMA tile partition"
+             bm bn bk warps streams wm-ovr))
     (let* ((cells-m  (fxquotient bm mma-m))
            (cells-n  (fxquotient bn mma-n))
            (split?   (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
@@ -70,9 +105,9 @@
                               (if (and (fx>= cells-m 4) (fx>= cells-n 2) (fx>= eff-w 8))
                                 (fxquotient eff-w 2)
                                 eff-w))))
-           (warps-n  (if (fx> warps-m 0) (fxquotient eff-w warps-m) 0))
-           (tiles-m  (if (fx> warps-m 0) (fxquotient cells-m warps-m) 0))
-           (tiles-n  (if (fx> warps-n 0) (fxquotient cells-n warps-n) 0))
+           (warps-n  (fxquotient eff-w warps-m))
+           (tiles-m  (fxquotient cells-m warps-m))
+           (tiles-n  (fxquotient cells-n warps-n))
            (f16?     (eq? accum-prec 'fp16-high-throughput))
            (mk-accs  (lambda (pfx)
                        (if (fx= tiles-m 1)
@@ -81,13 +116,6 @@
                            (map (lambda (mi)
                                   (map (lambda (ni) (%sym pfx mi "_" ni)) (%iota-step tiles-n 1)))
                                 (%iota-step tiles-m 1)))))))
-      (unless (and (fx> cells-m 0) (fx> cells-n 0)
-                   (fx> warps-m 0) (fx> warps-n 0)
-                   (fx= (fx* warps-m warps-n) eff-w)
-                   (fx= (fx* warps-m (fx* tiles-m mma-m)) bm)
-                   (fx= (fx* warps-n (fx* tiles-n mma-n)) bn))
-        (error "make-mma-warp-grid: invalid subgroup MMA tile partition"
-               bm bn bk warps streams wm-ovr))
       (let* ((g-pfx  (cond (acc-pfx (car acc-pfx)) ((or (fx= streams 1) split?) "c") (else "g")))
              (u-pfx  (if acc-pfx (cadr acc-pfx) "u"))
              (g-accs (mk-accs g-pfx))

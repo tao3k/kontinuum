@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/runtime/emmu-kv/objects
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
-        :tao3k/kontinuum/reasoning/temporal-causality/semantic-speech-act-router
+        :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/std/testing/live-suite-contract
         :tao3k/kontinuum/std/testing/live-suite-fixture

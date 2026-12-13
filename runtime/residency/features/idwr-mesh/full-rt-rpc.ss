@@ -18,7 +18,7 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
@@ -362,11 +362,13 @@
                         (flush-wave!)
                         (unless (unbox broken?)
                           (when (> eos-len 0)
-                            (with-catch void (lambda ()
-                              (%write-frame+payload! conn
-                                (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                  (list 0 (unbox step-box) eos-len rss-end))
-                                out-u8 eos-len))))
+                            (with-catch
+                              (lambda (_e) (set-box! broken? #t) (void))
+                              (lambda ()
+                                (%write-frame+payload! conn
+                                  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
+                                    (list 0 (unbox step-box) eos-len rss-end))
+                                  out-u8 eos-len))))
                           (with-catch void (lambda ()
                             (write-subu8vector
                               (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+

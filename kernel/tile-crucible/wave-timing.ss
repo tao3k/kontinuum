@@ -338,7 +338,12 @@
 (def (%stage-op-with-real-data! act op (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                 (rot : :fixnum) x-in-bid-opt (seed-base : :integer)
                                 s-in-bid-opt: (s-in-opt #f))
-  (let* ((msl (with-catch (lambda (_) #f) (lambda () (stage-tile-op-metal-msl op))))
+  (let* ((msl (with-catch
+                (lambda (e)
+                  (display "[wave-timing] stage-tile-op-metal-msl failed: " (current-error-port))
+                  (display-exception e (current-error-port))
+                  #f)
+                (lambda () (stage-tile-op-metal-msl op))))
          (pid (if (string? msl) ((.@ act compile-pso!) msl (.@ op pso-name)) -1)))
     (if (fx< pid 0)
       (values #f 0 0 -1 -1 0 -1 -1 0)

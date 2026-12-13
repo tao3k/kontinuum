@@ -394,7 +394,11 @@
     (def (try-admit! cand)
       (when (and (object? cand) (element? TileOpContract cand)
                  (fx<= (.@ cand sram-bytes) max-sram)
-                 (fx<= (.@ cand live-mmas) max-mma))
+                 (fx<= (.@ cand live-mmas) max-mma)
+                 (or (not (.@ cand uses-matrix-engine?))
+                     (mma-warp-grid-admissible?
+                       (.@ cand bm) (.@ cand bn) (.@ cand bk)
+                       (.@ cand warps) (.@ cand staged-weights))))
         (let ((ck (.@ cand content-key)))
           (unless (hash-key? seen ck)
             (hash-put! seen ck #t)

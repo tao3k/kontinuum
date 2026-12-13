@@ -20,7 +20,7 @@
         "decision-head-core.ss"
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
-        (only-in :tao3k/kontinuum/reasoning/temporal-causality/semantic-speech-act-router
+        (only-in :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
                  register-semantic-decision-head-scorer!))
 
 (export

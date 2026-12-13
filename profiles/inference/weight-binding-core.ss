@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; POO-lowered AOT Model Weight Binding Table Compiler & Wire Packer
-;;; (`runtime/inference-engine/weight-binding-core.ss`):
+;;; (`profiles/inference/weight-binding-core.ss`):
 ;;;   Strictly concrete v0.19 types (ZERO `Any` / `:t`) so this
 ;;;   module compiles cleanly into both AOT Actor-Fanout `kontinuum-serve` and
 ;;;   host Yuanxu Gerbil.

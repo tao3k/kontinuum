@@ -15,7 +15,7 @@
         (only-in :clan/poo/types/object-contract diagnose)
         "../spec/objects.ss"
         "../../compiler/graph-ir/plan-bytecode.ss"
-        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
+        :tao3k/kontinuum/profiles/inference/weight-binding-core
         "decision-head-profile.ss"
         "types.ss")
 

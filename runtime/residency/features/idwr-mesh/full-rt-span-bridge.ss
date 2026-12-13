@@ -16,7 +16,7 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool

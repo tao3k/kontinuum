@@ -4,7 +4,7 @@
 ;;;
 ;;; Zero-Keyword Neural-Symbolic Semantic Speech-Act Router, Open-Row
 ;;; Proto-Slot-Slab Epistemic Ledger & Calibrated DecisionHead Semantic Judge
-;;; (`reasoning/temporal-causality/semantic-speech-act-router.ss`,
+;;; (`reasoning/evidence/semantic-speech-act-router.ss`,
 ;;;  `REQ-DELC-8`, `REQ-DLTS-6`):
 ;;;
 ;;;   Eliminates hardcoded natural-language keyword tables and fixed business
@@ -30,12 +30,12 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/reasoning/evidence/proto-slot-slab
+        (only-in "proto-slot-slab.ss"
                  create-proto-slot-slab
                  proto-slab-intern-symbol!
                  proto-slab-upsert-entity!
                  proto-slab-set-slot!)
-        "context-ledger.ss")
+        :tao3k/kontinuum/reasoning/temporal-causality/context-ledger)
 
 (export
   +SEMANTIC-MIN-MUTATE-MARGIN-BP+

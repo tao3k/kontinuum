@@ -26,7 +26,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/interface
         (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/pareto-tile-engine/interface rte.)
         (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/csr-dag-analyzer/interface dag.)
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/profiles/platforms/platform-profile

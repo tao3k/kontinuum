@@ -387,7 +387,11 @@
          ((DirectReplyPeer? target-th)
           (using (dp target-th :- DirectReplyPeer)
             (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
-            (with-catch void
+            (with-catch
+              (lambda (e)
+                (display "[ensemble-peer-tx] disconnect callback failed: " (current-error-port))
+                (display-exception e (current-error-port))
+                (void))
               (lambda ()
                 (dp.callback dp.target dp.seqno (list '__kont_peer_disconnected dead-did))))))
          ((and target-th req-seqno)

@@ -629,7 +629,12 @@
                    (eq? status 'ok)
                    (eq? reason 'stop)
                    (fx> (string-length full-text) 0))
-          (with-catch void (lambda () (rq.on-distill-fn reason full-text))))
+          (with-catch
+            (lambda (e)
+              (display "[span-serving] on-distill-fn failed: " (current-error-port))
+              (display-exception e (current-error-port))
+              (void))
+            (lambda () (rq.on-distill-fn reason full-text))))
         (make-span-turn-receipt
           rq.req-id reg-name status reason
           tot-toks r0-toks r1-toks r2-acc r3-toks

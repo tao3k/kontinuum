@@ -36,7 +36,7 @@
         "../temporal-causality/causal-dag-planner.ss"
         "../temporal-causality/causal-abduction-loop.ss"
         "../temporal-causality/causal-cert-verifier.ss"
-        "../temporal-causality/proto-ascent-dsl.ss")
+        "../evidence/proto-ascent-dsl.ss")
 
 (export
   +LINEAGE-SPECULATIVE-DECAY-BP+

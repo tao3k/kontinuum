@@ -35,7 +35,7 @@
         (only-in :clan/poo/object .def .get .@ .has? .call)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
+        :tao3k/kontinuum/profiles/inference/weight-binding-core
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/profiles/inference/runtime-core

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/models/profile/registry
+        :tao3k/kontinuum/models/mtl-graph/registry
         (only-in "../../../dev/check-actuator-boundary.ss"
                  assert-pure-scheme-control-plane-boundary!))
 

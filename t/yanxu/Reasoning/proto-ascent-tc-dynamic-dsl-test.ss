@@ -19,7 +19,7 @@
         (only-in :clan/poo/object .o .@)
         (only-in :clan/poo/type element?)
         "../../../reasoning/evidence/proto-slot-slab.ss"
-        "../../../reasoning/temporal-causality/proto-ascent-dsl.ss"
+        "../../../reasoning/evidence/proto-ascent-dsl.ss"
         "../../../reasoning/lineage/causal-lineage-bridge.ss")
 
 (export proto-ascent-tc-dynamic-dsl-test)

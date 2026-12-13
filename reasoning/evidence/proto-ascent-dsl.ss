@@ -4,7 +4,7 @@
 ;;;
 ;;; Ceiling XL: Dual-Surface Homoiconic `Proto-Ascent-TC` Dynamic Prototype DSL,
 ;;; 4-Gate Static Meta-Compiler & Probationary Rule Quarantine / 0-Byte GC
-;;; (`reasoning/temporal-causality/proto-ascent-dsl.ss`):
+;;; (`reasoning/evidence/proto-ascent-dsl.ss`):
 ;;;   - Pure Gerbil Scheme, ZERO C/FFI, ZERO `Any`.
 ;;;   - Formal anchors: `ProtoAscentTCDynamicPrototypeSafety.lean` (16/16 theorems),
 ;;;     `proto_ascent_tc_dynamic_prototype_spec.qnt` (12 invariants), `REQ-PATC-4..6`.
@@ -26,7 +26,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        "../evidence/proto-slot-slab.ss")
+        "proto-slot-slab.ss")
 
 (export
   +PATC-MAX-WEIGHT-DELTA-BP+

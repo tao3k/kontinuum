@@ -10,7 +10,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call .has?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
+        (only-in :tao3k/kontinuum/profiles/inference/weight-binding-core
                  +global-weight-bindings+
                  +common-layer-weight-bindings+
                  +mla-weight-bindings+

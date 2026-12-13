@@ -22,7 +22,7 @@
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
         "../evidence/proto-slot-slab.ss"
-        "../temporal-causality/proto-ascent-dsl.ss"
+        "../evidence/proto-ascent-dsl.ss"
         "causal-lineage-bridge.ss")
 
 (export

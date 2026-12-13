@@ -70,7 +70,7 @@
                  context-ledger-prepare-frame
                  context-ledger-msg-role
                  context-ledger-msg-content)
-        (only-in :tao3k/kontinuum/reasoning/temporal-causality/semantic-speech-act-router
+        (only-in :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
                  semantic-open-ledger-create
                  semantic-build-certified-frame-live!
                  semantic-route-decision-margin-bp

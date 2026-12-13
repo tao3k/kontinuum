@@ -12,7 +12,7 @@
         :clan/poo/types/object-contract
         "../spec/types.ss"
         "../../compiler/graph-ir/plan-bytecode.ss"
-        :tao3k/kontinuum/runtime/inference-engine/weight-binding-core)
+        :tao3k/kontinuum/profiles/inference/weight-binding-core)
 
 (export FfnKindSymbol
         PlanBackendSymbol
