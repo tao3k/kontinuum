@@ -24,7 +24,7 @@
 ;;;          creative multi-wave breakthrough plans with bounded termination.
 
 (import :std/format
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
@@ -96,7 +96,7 @@
 
 (def (causal-world-clone (w : causal-world))
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (let ((nw (create-causal-world (causal-world-safety-floor w))))
         (using (dst nw :- causal-world)
           (set! dst.epoch cw.epoch)

@@ -51,6 +51,7 @@
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-dual-lane-128)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -195,7 +196,7 @@
 ;; Domain 4 Driver: Evolve `EvolvableFederationPolicy.` via `run-evolution-engine!`
 ;; ============================================================================
 (def (federated-run-policy-evolution!
-       snapshot-path: (snap-path "/tmp/runtime_evolved_federation_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "runtime_evolved_federation_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((fan  (.@ cand gossip_fanout))

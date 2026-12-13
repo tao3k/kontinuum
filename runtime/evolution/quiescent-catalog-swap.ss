@@ -161,7 +161,7 @@
                      (dig : :string)
                      (promoted-cnt : :fixnum)
                      mach)
-  ;; Eagerly materialize POO slot tables before publishing across SMP threads.
+  ;; Eagerly materialize POO slot tables before publishing across concurrent worker threads.
   (when (object? mach) (force-object mach))
   (let ((snap (.o epoch-id:          ep-id
                   fence-gen:         f-gen

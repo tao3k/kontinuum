@@ -14,7 +14,7 @@
 ;;;     `safe_evict` is strictly disjoint from `must_pin ∪ causal_active`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :gerbil-ascent/program/api
         (only-in :tao3k/kontinuum/runtime/decode/causal-spec register-causal-expert-analyzer!))
 
@@ -93,12 +93,12 @@
 
    (limits 2048 16384 65536)))
 
-(def %causal-ascent-mu (make-mutex 'kont-causal-expert-ascent))
+(def %causal-ascent-mu (make-completion-fifo-gate 'kont-causal-expert-ascent))
 (def %causal-ascent-prog-box (make-atomic-box #f))
 
 (def (%get-causal-expert-program)
   (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %causal-ascent-mu
+      (with-completion-fifo-gate %causal-ascent-mu
         (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
             (let ((p (%make-causal-expert-trigger-program)))
               (atomic-box-set! %causal-ascent-prog-box p (memory-order release))

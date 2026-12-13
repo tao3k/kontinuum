@@ -30,7 +30,7 @@
 ;;;        quarantined-peer identity-spoofing smuggling before JSON/digest/oracle work.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :clan/poo/object .ref .slot?)
         :gerbil-ascent/program/api)
 
@@ -211,16 +211,16 @@
     (limits 4096 32768 131072)))
 
 ;; ============================================================================
-;; Mutex-Guarded Lazy Program Compilation Caches
+;; Completion-Gate-Guarded Lazy Program Compilation Caches
 ;; ============================================================================
-(def %lin-dag-mu (make-mutex 'kont-ascent-lineage-dag))
+(def %lin-dag-mu (make-completion-fifo-gate 'kont-ascent-lineage-dag))
 (def %lin-dag-prog-box (make-atomic-box #f))
-(def %ens-gov-mu (make-mutex 'kont-ascent-ensemble-gov))
+(def %ens-gov-mu (make-completion-fifo-gate 'kont-ascent-ensemble-gov))
 (def %ens-gov-prog-box (make-atomic-box #f))
 
 (def (%get-lineage-dag-program)
   (or (atomic-box-ref %lin-dag-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %lin-dag-mu
+      (with-completion-fifo-gate %lin-dag-mu
         (or (atomic-box-ref %lin-dag-prog-box (memory-order acquire))
             (let ((p (%make-lineage-dag-program)))
               (atomic-box-set! %lin-dag-prog-box p (memory-order release))
@@ -228,7 +228,7 @@
 
 (def (%get-ensemble-governance-program)
   (or (atomic-box-ref %ens-gov-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %ens-gov-mu
+      (with-completion-fifo-gate %ens-gov-mu
         (or (atomic-box-ref %ens-gov-prog-box (memory-order acquire))
             (let ((p (%make-ensemble-governance-program)))
               (atomic-box-set! %ens-gov-prog-box p (memory-order release))

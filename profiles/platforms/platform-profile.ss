@@ -171,10 +171,7 @@
    (else name-or-proto)))
 
 (def (active-accelerator-profile)
-  (let ((env-p (getenv "KONT_ACCEL_PROFILE" #f)))
-    (if (and env-p (> (string-length env-p) 0))
-      (resolve-accelerator-profile env-p)
-      UnifiedAmxProfile.)))
+  UnifiedAmxProfile.)
 
 ;; -------------------------------------------------------------------------
 ;; 2. Dual-Topology Memory Admission & Vendor-Neutral Fast-Cache Guard

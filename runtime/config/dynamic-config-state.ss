@@ -101,7 +101,7 @@
   (dc-runtime? x))
 
 (def (%force-if-poo obj)
-  ;; Eagerly materialize lazy POO slot table before publishing across SMP threads.
+  ;; Eagerly materialize lazy POO slot table before publishing across concurrent worker threads.
   (when (object? obj) (force-object obj))
   obj)
 

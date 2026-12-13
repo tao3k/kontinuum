@@ -81,13 +81,13 @@
       (list 'early-exit-layer        ProtoInteger 20)
       (list 'emmu-adaptive-custody?  ProtoBool    #t))))
 
-;; Unified POO deployment topology & calibration policy (Phase 1 default: single-host).
+;; Unified POO deployment topology & calibration policy (default: single-host).
 ;; Note: `rpc-opcode` is absent from `decision-router-single-host.json` (no slot defined).
 (def DecisionRouterSingleHostJson
   (json-proto DecisionRouterTransportContract "./specs/decision-router-single-host.json"))
 (def DecisionRouterTransportPolicy. DecisionRouterSingleHostJson)
 
-;; Phase 2 deferred multi-node Ensemble override (swaps ONLY transport mode + rpc-opcode).
+;; Deferred multi-node Ensemble override (swaps ONLY transport mode + rpc-opcode).
 (def DecisionRouterEnsembleJson
   (json-proto DecisionRouterTransportContract "./specs/decision-router-ensemble.json"))
 (.def (EnsembleDecisionRouterPolicy. @ [DecisionRouterEnsembleJson DecisionRouterTransportPolicy.]))

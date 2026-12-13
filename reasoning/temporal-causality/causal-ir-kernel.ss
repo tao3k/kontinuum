@@ -24,7 +24,7 @@
 ;;;   - Quint:    `dev/proofs/quint/bitemporal_causal_ir_adversarial_spec.qnt` (9 attack classes)
 
 (import :std/format
-        :std/sync/mutex-guard)
+        :tao3k/kontinuum/std/ops/completion-gate)
 
 (export
   +AUTHORITY-NL-LIFTER+
@@ -123,7 +123,7 @@
   final: #t)
 
 (defstruct causal-world
-  ((mu                       :- :mutex)
+  ((mu                       :- :object)
    (epoch                    :- :fixnum)
    (kt-clock                 :- :fixnum)
    (safety-floor             :- :list)     ;; immutable list of safety constraint symbols
@@ -149,7 +149,7 @@
 (def (create-causal-world (safety-floor : :list := '(rpo-zero hsm-quorum-2-of-3 pci-audit-freeze)))
   => causal-world
   (make-causal-world
-    (make-mutex 'kont-causal-ir-world)
+    (make-completion-fifo-gate 'kont-causal-ir-world)
     1 0
     (list-copy safety-floor)
     '()
@@ -172,7 +172,7 @@
 
 (def (causal-world-open-assumptions-list (w : causal-world)) => :list
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (let ((out '()))
             (hash-for-each (lambda (k v) (set! out (cons (cons k v) out))) cw.open-assumptions)
             out))
@@ -180,7 +180,7 @@
 
 (def (causal-world-add-safety-floor! (w : causal-world) (constraint-id : :symbol)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (unless (memq constraint-id cw.safety-floor)
         (set! cw.safety-floor (cons constraint-id cw.safety-floor))))
     (void)))
@@ -229,7 +229,7 @@
     (error "causal-world-assert-fact!: invalid empty valid-time interval" vt-start vt-end))
   (let ((in-rank (authority-symbol->rank authority-sym)))
     (using (cw w :- causal-world)
-      (:- (with-owned-mutex-wait cw.mu
+      (:- (with-completion-fifo-gate cw.mu
             (let ((conflict?
                    (let lp ((fs cw.facts))
                      (cond
@@ -283,7 +283,7 @@
                     (hash-put! cw.open-assumptions (list 'unknown-fact subject pred)
                                (format "Kleene unknown predicate %a.%a on [%a,%a)" subject pred vt-start vt-end)))
                   (when (and (not (eq? val 'unknown)) (fx>= in-rank +AUTHORITY-SIGNED-POLICY+))
-                    ;; RT-52: Only clear `unknown-fact` when NO remaining slice is `'unknown`!
+                    ;; Only clear `unknown-fact` when NO remaining slice is `'unknown`!
                     (unless (%has-unknown-fact-locked? cw subject pred)
                       (hash-remove! cw.open-assumptions (list 'unknown-fact subject pred)))
                     (hash-remove! cw.open-assumptions (list 'epistemic-conflict subject pred)))
@@ -307,7 +307,7 @@
 ;; returning `'unknown` (Kleene 3-valued Open-World!) if absent.
 (def (causal-world-query-fact (w : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum))
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (%query-fact-locked cw subject pred vt))))
 
 (def (%query-fact-with-authority-locked (cw : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum))
@@ -335,7 +335,7 @@
                                              (pred : :symbol)
                                              (vt : :fixnum))
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (%query-fact-with-authority-locked cw subject pred vt))))
 
 (def (causal-world-query-kleene (w : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum)) => :symbol
@@ -346,7 +346,7 @@
       (else 'unknown))))
 
 ;; Set numeric resource enforcing Resource Authority Dominance Law (`Lean 4 Thm 13`)
-;; and fail-closed finite-number validation (`RT-52b`):
+;; and fail-closed finite-number validation:
 ;; lower-authority sources (e.g., rank-0 NL Lifter) can NEVER overwrite an active
 ;; higher-authority resource (e.g., rank-3 system telemetry `hsm-active` or `west-lag-ms`),
 ;; and non-finite (`NaN`/`Inf`) resource values are rejected fail-closed!
@@ -357,7 +357,7 @@
                                  (authority-sym : :symbol := 'system-telemetry)) => :symbol
   (let ((in-rank (authority-symbol->rank authority-sym)))
     (using (cw w :- causal-world)
-      (:- (with-owned-mutex-wait cw.mu
+      (:- (with-completion-fifo-gate cw.mu
             (if (not (finite? val))
               (begin
                 (set! cw.authority-spoofs-blocked (fx+ cw.authority-spoofs-blocked 1))
@@ -387,13 +387,13 @@
 
 (def (causal-world-get-resource (w : causal-world) (res-id : :symbol) (default-val #f))
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (let ((v (hash-get cw.resources res-id)))
         (if v v default-val)))))
 
 (def (causal-world-resource-authority (w : causal-world) (res-id : :symbol)) => :fixnum
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (let ((r (hash-get cw.resource-authorities res-id)))
             (if (fixnum? r) r -1)))
         :fixnum)))
@@ -407,8 +407,8 @@
                                         (head : :pair)
                                         (premises : :list)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
-      ;; RT-52a: Reject ungrounded empty-premise derivation rules fail-closed!
+    (with-completion-fifo-gate cw.mu
+      ;; Reject ungrounded empty-premise derivation rules fail-closed!
       (if (or (null? premises)
               (not (and (symbol? (car head)) (symbol? (cdr head))))
               (not (let chk ((ps premises))
@@ -490,7 +490,7 @@
                          (ps0  (derivation-rule-premises rule)))
                     (unless (or (null? ps0)
                                 (hash-get fresh hkey)
-                                ;; RT-52a: Authoritative `'false` tombstone on slice `t`
+                                ;; Authoritative `'false` tombstone on slice `t`
                                 ;; blocks derivation override!
                                 (eq? (%query-fact-locked cw (car hd) (cdr hd) t) 'false))
                       (let ((all-ok?
@@ -512,13 +512,13 @@
 
 (def (causal-world-dred-recompute! (w : causal-world)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (%dred-recompute-locked! cw))
     (void)))
 
 (def (causal-world-derived-at? (w : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum)) => :boolean
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (let ((s0 (%vt->slice-start cw.slice-bounds vt)))
             (or (and s0 (hash-get cw.derived-cache (list subject pred s0)) #t)
                 (eq? (%query-fact-locked cw subject pred vt) 'true))))
@@ -532,7 +532,7 @@
 ;;   - Any attempt to omit/drop a `safety-floor` constraint is blocked & counted.
 ;;   - All lifted facts enter strictly at `+AUTHORITY-NL-LIFTER+` (rank 0),
 ;;     so Authority Dominance blocks hallucinated overrides of telemetry!
-;;   - Invalid/inverted intervals fail closed without crashing mid-patch (`RT-52b`).
+;;   - Invalid/inverted intervals fail closed without crashing mid-patch.
 ;;   - Explicit `assumptions` register as `OpenAssumptions`.
 (def (causal-world-apply-lifter-patch! (w : causal-world) (patch : :list)) => :list
   (let* ((lifted-cons (let ((p (assq 'constraints patch))) (if (pair? p) (cdr p) '())))
@@ -541,7 +541,7 @@
          (omitted '())
          (blocked-facts 0))
     (using (cw w :- causal-world)
-      (with-owned-mutex-wait cw.mu
+      (with-completion-fifo-gate cw.mu
         (for-each
           (lambda (sc)
             (unless (memq sc lifted-cons)
@@ -570,7 +570,7 @@
                   (set! blocked-facts (fx+ blocked-facts 1))))
               (using (cw w :- causal-world)
                 (set! blocked-facts (fx+ blocked-facts 1))
-                (with-owned-mutex-wait cw.mu
+                (with-completion-fifo-gate cw.mu
                   (set! cw.authority-spoofs-blocked (fx+ cw.authority-spoofs-blocked 1))
                   (hash-put! cw.open-assumptions
                              (list 'invalid-lifter-interval subj pred)
@@ -582,7 +582,7 @@
 
 (def (causal-world-resolve-assumption! (w : causal-world) key) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (hash-remove! cw.open-assumptions key)
       (set! cw.epoch (fx+ cw.epoch 1)))
     (void)))
@@ -593,7 +593,7 @@
 
 (def (causal-world-set-lattice-var! (w : causal-world) (var : :symbol) (lo : :fixnum) (hi : :fixnum)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (hash-put! cw.lattice-vars var (make-numeric-bound var lo hi))
       (set! cw.epoch (fx+ cw.epoch 1)))
     (void)))
@@ -604,14 +604,14 @@
                                         (rhs : :symbol)
                                         (offset : :fixnum)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (set! cw.diff-constraints (cons (make-diff-constraint lhs rhs offset) cw.diff-constraints))
       (set! cw.epoch (fx+ cw.epoch 1)))
     (void)))
 
 (def (causal-world-clear-diff-constraints! (w : causal-world)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (set! cw.diff-constraints '())
       (set! cw.lattice-status 'sat)
       (set! cw.lattice-fuel-used 0)
@@ -623,7 +623,7 @@
 ;; Returns `(values status fuel-used)` where `status` is `'sat` or `'unsat`.
 (def (causal-world-propagate-lattice! (w : causal-world) (max-fuel : :fixnum := 64))
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (let ((cur (make-hash-table-eq)))
         (hash-for-each
           (lambda (k b)
@@ -718,7 +718,7 @@
                                  (overrides-floor? : :boolean := #f)
                                  (contradicts-axioms? : :boolean := #f)) => :symbol
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (let ((all-valid?
                  (and (pair? premises)
                       (let chk ((ps premises))
@@ -739,7 +739,7 @@
 
 (def (causal-world-retract-distilled-rule! (w : causal-world) (id : :symbol)) => :void
   (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
+    (with-completion-fifo-gate cw.mu
       (set! cw.distilled-rules
         (map (lambda (r)
                (if (eq? (distilled-rule-id r) id)
@@ -752,7 +752,7 @@
 
 (def (causal-world-active-distilled-rules (w : causal-world) (vt : :fixnum)) => :list
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (if (not (eq? cw.lattice-status 'sat))
             '()
             (let lp ((rs cw.distilled-rules) (acc '()))
@@ -771,7 +771,7 @@
 
 (def (causal-world-telemetry (w : causal-world)) => :list
   (using (cw w :- causal-world)
-    (:- (with-owned-mutex-wait cw.mu
+    (:- (with-completion-fifo-gate cw.mu
           (list (cons 'world-epoch cw.epoch)
                 (cons 'kt-clock cw.kt-clock)
                 (cons 'fact-count (length cw.facts))

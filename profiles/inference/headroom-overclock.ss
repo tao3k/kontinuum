@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0074 (Phase 16): Hardware-Blind & Model-Blind Emergent-Floor Headroom
+;;; ADR-0074: Hardware-Blind & Model-Blind Emergent-Floor Headroom
 ;;; Overclocking Policy Engine & Actuator (`profiles/inference/headroom-overclock.ss`).
 ;;;
 ;;; Built directly on Gerbil's native C4-linearized prototype object system:

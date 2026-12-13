@@ -354,10 +354,7 @@
   (let-values (((dyn-ok? dyn) (%parse-dynamic-overlay dyn-raw)))
     (if (not dyn-ok?)
       (values #f dyn)
-      (let* ((env-id (getenv "KONT_MACHINE_PLATFORM" #f))
-             (spec   (or platform-spec
-                         (and env-id (fx> (string-length env-id) 0) env-id)
-                         'macos-apple-pro))
+      (let* ((spec   (or platform-spec 'macos-apple-pro))
              (hit?   (and (not (object? spec)) (resolve-machine-profile spec)))
              (base0  (cond
                        ((object? spec) spec)
@@ -445,18 +442,9 @@
 (def (active-machine-profile)
   (or (*active-machine-profile*)
       (atomic-box-ref +authoritative-active-machine-box+ (memory-order acquire))
-      (let ((env-p (getenv "KONT_MACHINE_PLATFORM" #f))
-            (env-a (getenv "KONT_ACCEL_PROFILE" #f)))
-        (cond
-          ((and env-p (fx> (string-length env-p) 0))
-           (load-machine-profile env-p))
-          ((and env-a (fx> (string-length env-a) 0)
-                (not (string=? env-a "unified-amx")))
-           (load-machine-profile env-a hardware: (resolve-accelerator-profile env-a)))
-          (else
-           (or +default-active-machine+
-               (resolve-machine-profile 'macos-apple-pro)
-               (%universal-base)))))))
+      +default-active-machine+
+      (resolve-machine-profile 'macos-apple-pro)
+      (%universal-base)))
 
 (def (set-active-machine-profile! mach)
   (validate-machine-profile! mach)

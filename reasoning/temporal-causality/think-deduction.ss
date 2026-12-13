@@ -11,7 +11,7 @@
 ;;; dependency inversion (`set-ascent-think-effect-dispatcher!`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/runtime/concurrency/atomic
         :gerbil-ascent/program/api
         "./think-risk-semiring.ss")
@@ -163,12 +163,12 @@
    (limits 2048 16384 65536)))
 
 ;; Lazily compile the semi-naive Datalog program ONCE per process (acquire/release).
-(def %think-datalog-mu (make-mutex 'kont-ascent-think-prog))
+(def %think-datalog-mu (make-completion-fifo-gate 'kont-ascent-think-prog))
 (def %think-datalog-prog-box (make-atomic-box #f))
 
 (def (%get-cached-think-datalog-program)
   (or (atomic-box-ref %think-datalog-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %think-datalog-mu
+      (with-completion-fifo-gate %think-datalog-mu
         (or (atomic-box-ref %think-datalog-prog-box (memory-order acquire))
             (let ((p (%make-think-datalog-program)))
               (atomic-box-set! %think-datalog-prog-box p (memory-order release))

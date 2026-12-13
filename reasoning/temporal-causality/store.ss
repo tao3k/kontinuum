@@ -18,7 +18,7 @@
 ;;;   - `dev/proofs/lean/MarlinCausalBypass.lean`
 
 (import (only-in :clan/poo/object .ref)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/objects
                  agentic-ai-lab-temporal-instant
                  agentic-ai-lab-temporal-axes)
@@ -149,7 +149,7 @@
   final: #t)
 
 (defstruct fact-store
-  ((mu                      :- :mutex)
+  ((mu                      :- :object)
    (facts                   :~ hash-table?)
    (rev-deps                :~ hash-table?)
    (req-deps                :~ hash-table?)
@@ -184,7 +184,7 @@
 (def (make-live-fact-store)
   => fact-store
   (make-fact-store
-    (make-mutex 'kont-fact-store)
+    (make-completion-fifo-gate 'kont-fact-store)
     (make-hash-table)
     (make-hash-table)
     (make-hash-table)
@@ -211,7 +211,7 @@
 (def (fact-store-register-derivation! (fs : fact-store) (conclusion-id : :string) (premise-ids : :list))
   => :void
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (%register-derivation-locked! s conclusion-id premise-ids))
     (void)))
@@ -283,7 +283,7 @@
   => :list
   (using (s fs :- fact-store)
     (let ((norm (map canon-dep-key changed-ids)))
-      (with-owned-mutex-wait s.mu
+      (with-completion-fifo-gate s.mu
         
           (let-values (((affected _plan)
                         (%compute-upstream-tms-plan-locked s norm (fx+ s.mutation-count 1) "query")))
@@ -293,7 +293,7 @@
   => (Maybe fact-entry)
   (using (s fs :- fact-store)
     (let ((key (canon-fact-id fid)))
-      (with-owned-mutex-wait s.mu
+      (with-completion-fifo-gate s.mu
         
           (let ((e (hash-get s.facts key)))
             (if e (:- e fact-entry) #f))))))
@@ -343,7 +343,7 @@
   => :fixnum
   (using (s fs :- fact-store)
     (let ((key (canon-fact-id fid)))
-      (with-owned-mutex-wait s.mu
+      (with-completion-fifo-gate s.mu
         
           (let* ((existing (hash-get s.facts key))
                  (ver (if existing (fact-entry-version (:- existing fact-entry)) 0))
@@ -359,7 +359,7 @@
 (def (fact-store-unbind-req! (fs : fact-store) (req-id : :string))
   => :void
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (let ((fids (hash-get s.req-deps req-id)))
           (when (pair? fids)
@@ -401,7 +401,7 @@
 (def (fact-store-live-valid-quotes (fs : fact-store) (max-budget :? :real))
   => :list
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (live-valid-quotes-locked s max-budget))))
 
@@ -437,7 +437,7 @@
                         (canon-fact-id supersedes)))
           (pending-cbs '()))
       (let ((resp
-             (with-owned-mutex-wait s.mu
+             (with-completion-fifo-gate s.mu
                
                  (when (list? derived-from)
                    (%register-derivation-locked! s key derived-from))
@@ -587,7 +587,7 @@
                                  (max-budget :? :real))
   => :pair
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (if (%nonfinite-real? max-budget)
           (cons #f `((rule . "live_fact_budget_exceeded")
@@ -637,7 +637,7 @@
                                (arguments #f))
   => :pair
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (let ((existing (hash-get s.writes write-id)))
           (if existing
@@ -652,7 +652,7 @@
 (def (fact-store-list-facts (fs : fact-store))
   => :list
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (let ((out '()))
           (hash-for-each
@@ -665,7 +665,7 @@
 (def (fact-store-retracted-ids (fs : fact-store))
   => :list
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (let ((out '()))
           (hash-for-each
@@ -683,7 +683,7 @@
 (def (fact-store-list-writes (fs : fact-store))
   => :list
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (map (lambda ((wid :- :string))
                (write-receipt->hash (:- (hash-get s.writes wid) write-receipt)))
@@ -692,19 +692,19 @@
 (def (fact-store-write-count (fs : fact-store))
   => :fixnum
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       (length s.write-order))))
 
 (def (fact-store-epoch (fs : fact-store))
   => :fixnum
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       s.mutation-count)))
 
 (def (fact-store-temporal-log-snapshot (fs : fact-store))
   => :list
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       s.temporal-log)))
 
 ;;; Authoritative Bi-Temporal Cone Assessment delegating to `bitemporal-cone-eval.ss`.
@@ -750,7 +750,7 @@
 (def (fact-store-reset! (fs : fact-store) (clear-writes? : :boolean))
   => :void
   (using (s fs :- fact-store)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       
         (hash-clear! s.facts)
         (hash-clear! s.req-deps)

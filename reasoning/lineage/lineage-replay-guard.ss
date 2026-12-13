@@ -75,7 +75,8 @@
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
         :std/string/utf8
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -292,7 +293,7 @@
 ;; ============================================================================
 
 (def (evolution-evolve-lineage-replay-guard-policy!
-       snapshot-path:        (snap-path "/tmp/lineage_replay_guard_policy.json")
+       snapshot-path:        (snap-path (runtime-scratch-path "lineage_replay_guard_policy.json"))
        flapping-blocked:     (flap-n 1)
        slow-drift-contained: (drift-n 1)
        replays-verified:     (rep-n 1)
@@ -372,7 +373,7 @@
       (box %genesis-digest) (box 0) (box 0)
       (box 0) (box 0) (box 0) (box 0) (box 0)
       (box 0) (box 0) (box 0) (box 0) (box 0)
-      (make-mutex 'lineage-replay-guard))))
+      (make-completion-fifo-gate 'lineage-replay-guard))))
 
 (def (lineage-guard-policy g)               (unbox (%lineage-replay-guard-policy-box g)))
 (def (lineage-guard-chain-tip g)            (unbox (%lineage-replay-guard-chain-tip-box g)))
@@ -395,16 +396,15 @@
 
 (def (lineage-guard-set-policy! g pol)
   (let ((vpol (validate LineageReplayGuardPolicySpec pol)))
-    (with-lock (%lineage-replay-guard-mtx g)
-      (lambda () (set-box! (%lineage-replay-guard-policy-box g) vpol)))
+    (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+      (set-box! (%lineage-replay-guard-policy-box g) vpol))
     vpol))
 
 (def (lineage-guard-register-tenant! g tenant-id authorized-dids)
   (unless (%non-empty-str? tenant-id)
     (error "lineage-guard-register-tenant!: invalid tenant-id" tenant-id))
-  (with-lock (%lineage-replay-guard-mtx g)
-    (lambda ()
-      (hash-put! (%lineage-replay-guard-tenants g) tenant-id authorized-dids)))
+  (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+    (hash-put! (%lineage-replay-guard-tenants g) tenant-id authorized-dids))
   #t)
 
 (def (%tenant-authorized? g tenant-id did)
@@ -523,11 +523,10 @@
             (when (and has-prev? (< delta (.@ pol hysteresis_min_margin_milli)))
               (reject! (%lineage-replay-guard-hysteresis-drops-box g) #f #f #f
                        "below-hysteresis-margin"))
-            ;; Commit per-tenant hash-chained promotion entry atomically under guard mutex
+            ;; Commit per-tenant hash-chained promotion entry atomically under guard gate
             (let ((new-digest
-                   (with-lock (%lineage-replay-guard-mtx g)
-                     (lambda ()
-                       (let* ((ents      (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '()))
+                   (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+                     (let* ((ents      (or (hash-get (%lineage-replay-guard-tenant-chains g) tenant-id) '()))
                               (cur-tip   (or (hash-get (%lineage-replay-guard-tenant-tips g) tenant-id)
                                              %genesis-digest))
                               (entry-seq (+ (length ents) 1))
@@ -554,7 +553,7 @@
                          (set-box! (%lineage-replay-guard-chain-tip-box g) dig)
                          (%inc-box! (%lineage-replay-guard-total-entries-box g))
                          (%inc-box! (%lineage-replay-guard-admissions-box g))
-                         dig)))))
+                         dig))))
               (%make-promotion-decision #t domain-id tenant-id cand-name epoch delta
                                         #f #f #f new-digest "promotion-admitted-and-chained")))))
       (lambda (aborted) aborted))))
@@ -633,10 +632,9 @@
                                          entries:                kept))))
             (call-with-output-file snapshot-path
               (lambda (p) (write-json p (proto->json-hash LineageCheckpointSnapshot snap))))
-            (with-lock (%lineage-replay-guard-mtx g)
-              (lambda ()
-                (set-box! (%lineage-replay-guard-ckpt-seq-box g) cseq)
-                (hash-put! (%lineage-replay-guard-tenant-last-ckpts g) tenant-id cdig)))
+            (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+              (set-box! (%lineage-replay-guard-ckpt-seq-box g) cseq)
+              (hash-put! (%lineage-replay-guard-tenant-last-ckpts g) tenant-id cdig))
             (%make-checkpoint-record #t ckpt-id tenant-id max-ep cnt prev-ckpt cdig
                                      snapshot-path "checkpoint-persisted-and-chained"))))
       (lambda (aborted) aborted))))
@@ -691,17 +689,16 @@
                     (fail! (%lineage-replay-guard-tamper-drops-box g) cnt revs max-ep
                            "checkpoint-chain-digest-tampered"))
                   (when hydrate?
-                    (with-lock (%lineage-replay-guard-mtx g)
-                      (lambda ()
-                        (let ((old-cnt (length (or (hash-get (%lineage-replay-guard-tenant-chains g) tid) '()))))
-                          (hash-put! (%lineage-replay-guard-tenant-chains g) tid ents)
-                          (hash-put! (%lineage-replay-guard-tenant-tips g) tid last-dig)
-                          (hash-put! (%lineage-replay-guard-tenant-last-ckpts g)
-                                     tid (.@ snap chain_digest))
-                          (set-box! (%lineage-replay-guard-chain-tip-box g) last-dig)
-                          (set-box! (%lineage-replay-guard-total-entries-box g)
-                                    (+ (- (unbox (%lineage-replay-guard-total-entries-box g)) old-cnt)
-                                       cnt))))))
+                    (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
+                      (let ((old-cnt (length (or (hash-get (%lineage-replay-guard-tenant-chains g) tid) '()))))
+                        (hash-put! (%lineage-replay-guard-tenant-chains g) tid ents)
+                        (hash-put! (%lineage-replay-guard-tenant-tips g) tid last-dig)
+                        (hash-put! (%lineage-replay-guard-tenant-last-ckpts g)
+                                   tid (.@ snap chain_digest))
+                        (set-box! (%lineage-replay-guard-chain-tip-box g) last-dig)
+                        (set-box! (%lineage-replay-guard-total-entries-box g)
+                                  (+ (- (unbox (%lineage-replay-guard-total-entries-box g)) old-cnt)
+                                     cnt)))))
                   (%inc-box! (%lineage-replay-guard-replays-verified-box g))
                   (%make-replay-report #t tid cnt #t #f revs max-ep
                                        (if hydrate?
@@ -752,7 +749,7 @@
 
 (def (lineage-guard-evolve-from-telemetry! g guard-registry
                                            target-id:       (tid "lineage-replay-guard-default")
-                                           snapshot-path:   (snap-path "/tmp/lineage_replay_guard_live.json")
+                                           snapshot-path:   (snap-path (runtime-scratch-path "lineage_replay_guard_live.json"))
                                            sync-wire-nodes: (sync-nodes '()))
   (let-values (((gsum gchamp _ghist)
                 (evolution-evolve-lineage-replay-guard-policy!

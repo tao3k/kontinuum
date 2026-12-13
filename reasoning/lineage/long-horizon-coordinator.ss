@@ -314,7 +314,7 @@
 ;; Closed-Loop Coupling with Zero-C11-FFI `ShortCircuitEmmu.` + `EpistemicSlabPackStore.`
 ;; ============================================================================
 
-;; Execute one post-bandwidth cognitive step coupled to `ShortCircuitEmmu.`:
+;; Execute one entropy-driven cognitive step coupled to `ShortCircuitEmmu.`:
 ;;   - L0 hit: zero DRAM weight traffic, confirms probation hit (`k >= 3` graduation),
 ;;     advances Lineage+Ascent epoch step with `gpu-invoked? = #f`.
 ;;   - L1 hit: closed-set SLC narrow panel (`gpu-invoked? = #f`).

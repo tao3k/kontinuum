@@ -24,7 +24,7 @@
 (import (only-in :clan/poo/object .ref)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/std/ops/completion-gate
         :std/sync/atomic
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
@@ -205,7 +205,7 @@
 
 (defstruct evidence-store
   ((entries  :~ hash-table?)   ; (cons query-digest contract-digest) -> evidence-entry
-   (mx       :- :mutex)
+   (mx       :- :object)
    (closed-b :- AtomicFxBox))
   final: #t)
 
@@ -214,7 +214,7 @@
 
 (def (make-live-evidence-store)
   => evidence-store
-  (make-evidence-store (make-hash-table) (make-mutex 'kont-evidence-store) (make-atomic-fxbox 0)))
+  (make-evidence-store (make-hash-table) (make-completion-fifo-gate 'kont-evidence-store) (make-atomic-fxbox 0)))
 
 (def (evidence-store-closed? (es : evidence-store))
   => :boolean
@@ -224,7 +224,7 @@
 (def (evidence-store-close! (es : evidence-store))
   => :boolean
   (using (s es :- evidence-store)
-    (with-owned-mutex-wait s.mx
+    (with-completion-fifo-gate s.mx
       
         (let ((first? (fx= (atomic-fxbox-compare-and-swap! s.closed-b 0 1) 0)))
           (when first?
@@ -234,12 +234,12 @@
 (def (evidence-store-count (es : evidence-store))
   => :fixnum
   (using (s es :- evidence-store)
-    (with-owned-mutex-wait s.mx
+    (with-completion-fifo-gate s.mx
       (hash-length s.entries))))
 
 (def (evidence-store-get (es : evidence-store) (qdig : :fixnum) (cdig : :string := ""))
   (using (s es :- evidence-store)
-    (with-owned-mutex-wait s.mx
+    (with-completion-fifo-gate s.mx
       
         (if (evidence-store-closed? s)
           #f
@@ -440,7 +440,7 @@
                       dep-keys taint-clean? from-0ulp? tokens-count payload
                       cand #f calibration-digest))
              (stored?
-              (with-owned-mutex-wait s.mx
+              (with-completion-fifo-gate s.mx
                 
                   (if (evidence-store-closed? s)
                     #f
@@ -550,7 +550,7 @@
       ;; Atomically fetch entry and execute any Slice 51 quarantine promotion/rejection
       ;; under `es.mx` so concurrent reject vs promote cannot resurrect a rejected entry.
       (let-values (((entry quar-decision recallable? cand-tier)
-                    (with-owned-mutex-wait es.mx
+                    (with-completion-fifo-gate es.mx
                       
                         (let ((ent (if (evidence-store-closed? es) #f (hash-get es.entries ekey))))
                           (if (and ent (evidence-entry? ent)
@@ -708,7 +708,7 @@
                             (seal-tier (and cand (.ref cand 'memory-tier)))
                             (did-seal?
                              (and can-seal?
-                                  (with-owned-mutex-wait es.mx
+                                  (with-completion-fifo-gate es.mx
                                     
                                       (if (evidence-store-closed? es)
                                         #f

@@ -20,7 +20,7 @@
 ;;;     device kernel source is attached.
 ;;;   - Strictly ZERO direct C/FFI imports (uses only `runtime/decode/device-program.ss`).
 
-(import :std/sync/mutex-guard
+(import :tao3k/kontinuum/std/ops/completion-gate
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
@@ -128,7 +128,7 @@
         (aid (%dh-actor-id)))
     (when (fx> (uma-lease-owner ul) 0)
       (uma-lease-record-wait-contention! ul))
-    (with-owned-mutex-wait mu
+    (with-completion-fifo-gate mu
       (unless (decision-head-device-mount-resident? mnt)
         (error "with-decision-head-device-lease!: device mount is not resident" aid))
       (let-values (((ok? lgen) (uma-lease-try-acquire! ul aid)))
@@ -175,7 +175,7 @@
                    0 0 0 0 0 0 0 0 0 0 0 0
                    #f (make-f32vector mk 0.0)
                    (- (%now-ms) t0)
-                   (make-mutex 'decision-head-device-mount)
+                   (make-completion-fifo-gate 'decision-head-device-mount)
                    (uma-lease-create)
                    #f)))
         (set-decision-head-backend-id! head bid)
@@ -297,7 +297,7 @@
                       (make-u8vector (fx* n-disps +dev-disp-bytes+) 0)
                       (make-f32vector mk 0.0)
                       (- (%now-ms) t0)
-                      (make-mutex 'decision-head-device-mount)
+                      (make-completion-fifo-gate 'decision-head-device-mount)
                       (uma-lease-create)
                       #t)))
               (set-decision-head-backend-id! head bid)

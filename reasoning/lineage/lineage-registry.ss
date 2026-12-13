@@ -55,7 +55,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -249,7 +250,7 @@
     h))
 
 (def (make-lineage-registry registry-id contract seed-targets
-                            manifest-path: (mpath "/tmp/runtime_evolution_lineage_manifest.json")
+                            manifest-path: (mpath (runtime-scratch-path "runtime_evolution_lineage_manifest.json"))
                             on-activate: (on-act #f))
   (let ((tbl (make-hash-table))
         (order (map car seed-targets)))
@@ -262,7 +263,7 @@
       (hash-put! reg 'contract contract)
       (hash-put! reg 'seeds seed-targets)
       (hash-put! reg 'order order)
-      (hash-put! reg 'mtx (make-mutex (string->symbol (string-append "lineage-" registry-id))))
+      (hash-put! reg 'mtx (make-completion-fifo-gate (string->symbol (string-append "lineage-" registry-id))))
       (hash-put! reg 'manifest-path (box mpath))
       (hash-put! reg 'guard (box EvolvableTelemetryGuard.))
       (hash-put! reg 'targets (box tbl))
@@ -271,11 +272,11 @@
       reg)))
 
 (def (lineage-registry-manifest-path reg)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (unbox (hash-get reg 'manifest-path))))
 
 (def (lineage-registry-promotions-total reg)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (unbox (hash-get reg 'promotions-total))))
 
 (def (%target-box-locked reg tid)
@@ -337,7 +338,7 @@
         (contract (hash-get reg 'contract))
         (seeds (hash-get reg 'seeds)))
     (let ((pending-acts
-           (with-owned-mutex-wait mtx
+           (with-completion-fifo-gate mtx
              
                (when (and (string? mpath) (> (string-length mpath) 0))
                  (set-box! (hash-get reg 'manifest-path) mpath))
@@ -358,30 +359,30 @@
       #t)))
 
 (def (lineage-registry-active-proto reg tid)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (hash-get (%target-box-locked reg tid) 'active-proto)))
 
 (def (lineage-registry-active-generation reg tid)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (hash-get (%target-box-locked reg tid) 'active-gen)))
 
 (def (lineage-registry-active-guard reg)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (unbox (hash-get reg 'guard))))
 
 (def (lineage-registry-set-guard! reg guard)
   (let ((vguard (validate TelemetryGuardSpec guard)))
-    (with-owned-mutex-wait (hash-get reg 'mtx)
+    (with-completion-fifo-gate (hash-get reg 'mtx)
       
         (set-box! (hash-get reg 'guard) vguard)
         vguard)))
 
 (def (lineage-registry-manifest-snapshot reg)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (%build-manifest-locked reg)))
 
 (def (lineage-registry-save-manifest! reg path: (mpath #f))
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     
       (let* ((target-p (if (and (string? mpath) (> (string-length mpath) 0))
                          mpath
@@ -401,7 +402,7 @@
 ;; Domain 3 Driver: Evolve `EvolvableTelemetryGuard.` via `run-evolution-engine!`
 ;; ============================================================================
 (def (lineage-registry-run-guard-evolution!
-       reg snapshot-path: (snap-path "/tmp/runtime_evolved_telemetry_guard.json"))
+       reg snapshot-path: (snap-path (runtime-scratch-path "runtime_evolved_telemetry_guard.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((ws   (.@ cand window_size))
@@ -437,7 +438,7 @@
   (let ((mtx (hash-get reg 'mtx))
         (contract (hash-get reg 'contract)))
     (let-values (((entry epol)
-                  (with-owned-mutex-wait mtx
+                  (with-completion-fifo-gate mtx
                     
                       (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
                              (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
@@ -557,7 +558,7 @@
         tstates)
       ;; All validations & Ascent proofs succeeded -> atomic swap under lock, notify off-lock!
       (let ((rep
-             (with-owned-mutex-wait mtx
+             (with-completion-fifo-gate mtx
                
                  (set-box! (hash-get reg 'manifest-path) path)
                  (set-box! (hash-get reg 'guard) EvolvableTelemetryGuard.)
@@ -581,7 +582,7 @@
   (let ((mtx (hash-get reg 'mtx))
         (contract (hash-get reg 'contract)))
     (let-values (((res act-proto)
-                  (with-owned-mutex-wait mtx
+                  (with-completion-fifo-gate mtx
                     
                       (let* ((prev-mpath (unbox (hash-get reg 'manifest-path)))
                              (eff-mpath  (if (and (string? mpath) (> (string-length mpath) 0))
@@ -694,7 +695,7 @@
                            speedup_milli: speedup-milli accept_pct: accept-pct
                            parity_pct: parity-pct drift_ppm: drift-ppm
                            peak_phys_mb: peak-phys-mb))))
-    (with-owned-mutex-wait (hash-get reg 'mtx)
+    (with-completion-fifo-gate (hash-get reg 'mtx)
       
         (let* ((st    (%target-box-locked reg tid))
                (guard (unbox (hash-get reg 'guard)))
@@ -704,7 +705,7 @@
           (%evaluate-telemetry-status-locked reg tid)))))
 
 (def (lineage-registry-telemetry-status reg tid)
-  (with-owned-mutex-wait (hash-get reg 'mtx)
+  (with-completion-fifo-gate (hash-get reg 'mtx)
     (%evaluate-telemetry-status-locked reg tid)))
 
 ;; Closed-Loop Auto-Evolution Driver:
