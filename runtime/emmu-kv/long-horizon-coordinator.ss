@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Long-Horizon Closed-Loop Runtime Coordinator
-;;; (`runtime/evolution/long-horizon-coordinator.ss`):
+;;; (`runtime/emmu-kv/long-horizon-coordinator.ss`):
 ;;;
 ;;; Couples Kontinuum's three formally verified long-horizon planes into a
 ;;; unified, zero-FFI, preallocated-slab runtime loop backed by

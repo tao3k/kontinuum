@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/boot-barrier
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/dev/tools/perm-table-cartridge)

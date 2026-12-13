@@ -11,7 +11,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/models/mtl-graph/contract)
+        :tao3k/kontinuum/profiles/inference/model-graph-contract)
 
 (export GemmaBase.
         Gemma4Profile.)

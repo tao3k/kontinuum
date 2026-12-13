@@ -32,7 +32,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/types
         :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/objects
         :tao3k/kontinuum/server/wire/http-json

@@ -61,7 +61,7 @@
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/lineage-registry
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle)

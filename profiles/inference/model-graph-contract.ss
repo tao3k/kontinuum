@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Declarative POO Contract & Base Prototype for JSON-Extensible Model Profiles
-;;; (`models/mtl-graph/contract.ss`).
+;;; (`profiles/inference/model-graph-contract.ss`).
 ;;;
 ;;; Every model family (`models/qwen/`, `models/gemma/`, or any user-supplied
 ;;; JSON profile) composes over `ModelGraphBase.` via `json-proto` + POO

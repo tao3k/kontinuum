@@ -198,7 +198,7 @@
       expert-ids)
     v))
 
-;; DI hook registered by `reasoning/temporal-causality/expert-trigger.ss` on load
+;; DI hook registered by `runtime/decode/expert-trigger.ss` on load
 ;; (breaks `Runtime.decode <-> Reasoning.temporal-causality` cycle under `yuanxu@ba4e0633`).
 (def *causal-expert-analyzer-hook* #f)
 

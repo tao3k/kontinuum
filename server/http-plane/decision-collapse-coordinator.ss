@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects

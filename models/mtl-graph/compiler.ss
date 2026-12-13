@@ -22,7 +22,7 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder

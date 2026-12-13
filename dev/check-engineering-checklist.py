@@ -2,7 +2,7 @@
 """Mechanical 11-Point Engineering Checklist Gate for Kontinuum.
 
 Checks all 11 engineering invariants across std/, compiler/, kernel/, runtime/,
-server/, models/, and dev/proofs/ in a single deterministic pass.
+server/, models/, profiles/, reasoning/, and dev/proofs/ in a single deterministic pass.
 """
 
 import collections
@@ -10,7 +10,16 @@ import os
 import re
 import sys
 
-TOP_DIRS = ("std", "compiler", "kernel", "runtime", "server", "models")
+TOP_DIRS = (
+    "std",
+    "compiler",
+    "kernel",
+    "runtime",
+    "server",
+    "models",
+    "profiles",
+    "reasoning",
+)
 
 
 def strip_comments(line: str) -> str:

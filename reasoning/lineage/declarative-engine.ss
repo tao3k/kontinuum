@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Generic Declarative POO + `json-proto` Live Evolution Engine
-;;; (`runtime/evolution/declarative-engine.ss`).
+;;; (`reasoning/lineage/declarative-engine.ss`).
 ;;;
 ;;; Architecture:
 ;;;   A 100% domain-agnostic Live Evolution Engine that ANY POO prototype or

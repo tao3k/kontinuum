@@ -6,7 +6,7 @@
 (import "ascent-lineage-oracle.ss"
         "lineage-registry.ss"
         "federated-lineage.ss"
-        "long-horizon-coordinator.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
         "long-horizon-resumable-coordinator.ss"
         "causal-lineage-bridge.ss"
         "nonlinear-coupling-governor.ss")
@@ -14,7 +14,7 @@
 (export (import: "ascent-lineage-oracle.ss")
         (import: "lineage-registry.ss")
         (import: "federated-lineage.ss")
-        (import: "long-horizon-coordinator.ss")
+        (import: :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator)
         (import: "long-horizon-resumable-coordinator.ss")
         (import: "causal-lineage-bridge.ss")
         (import: "nonlinear-coupling-governor.ss"))

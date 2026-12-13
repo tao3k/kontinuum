@@ -24,7 +24,7 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
-        :tao3k/kontinuum/runtime/residency/cadence-orchestrator)
+        (only-in :tao3k/kontinuum/std/protocols/objects CadenceStageProto.))
 
 (export (struct-out federated-strategy-proposal)
         compute-proposal-fnv64

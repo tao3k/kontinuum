@@ -25,6 +25,7 @@
 ;;; Pure Gerbil Scheme, ZERO C/FFI, ZERO `Any`, idiomatic POO + CLOS-MOP.
 
 (import :std/format
+        :std/sync/atomic
         (only-in :clan/poo/object .@ .cc .def .mix .o)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly)
@@ -34,13 +35,13 @@
                  proto-slab-intern-symbol!
                  proto-slab-upsert-entity!
                  proto-slab-set-slot!)
-        "decision-head.ss"
         "context-ledger.ss")
 
 (export
   +SEMANTIC-MIN-MUTATE-MARGIN-BP+
   +SEMANTIC-DEFAULT-JUDGE-PROB-BP+
   +SEMANTIC-DEFAULT-JUDGE-MARGIN-BP+
+  register-semantic-decision-head-scorer!
   (struct-out semantic-route-decision)
   (struct-out semantic-judge-verdict)
   (struct-out semantic-open-ledger)
@@ -196,6 +197,20 @@
   router-id: 'zero-keyword-decision-head-semantic-router
   min-mutate-margin-bp: +SEMANTIC-MIN-MUTATE-MARGIN-BP+)
 
+;; Lock-free DI hook registered on load by `reasoning/decision-head/decision-head.ss`
+;; (breaks `runtime/emmu-kv -> reasoning/temporal-causality -> reasoning/decision-head -> runtime/emmu-kv` cycle).
+(def *semantic-decision-head-scorer-box* (make-atomic-box #f))
+
+(def (register-semantic-decision-head-scorer! (fn : :procedure))
+  (atomic-box-set! *semantic-decision-head-scorer-box* fn (memory-order release))
+  (void))
+
+(def (%call-semantic-decision-head-scorer! head sess state-s quest-s opts prefix-cache max-toks temp)
+  (let ((fn (atomic-box-ref *semantic-decision-head-scorer-box* (memory-order acquire))))
+    (unless (procedure? fn)
+      (error "semantic-decision-head-scorer not registered: load reasoning/decision-head/decision-head"))
+    (fn head sess state-s quest-s opts prefix-cache max-toks temp)))
+
 (.defgeneric semantic-route-speech-act-live! (engine head sess active-summary utterance endorsed?))
 (.defgeneric semantic-judge-entailment-live! (engine head sess reply-text target-hyp contrast-hyp min-prob-bp min-margin-bp))
 
@@ -212,7 +227,7 @@
                     (if (string? utterance) utterance "")))
          (quest-s "Classify the pragmatic intent of the latest user utterance relative to the current active state."))
     (let-values (((win-idx probs _logits head-ms tot-ms)
-                  (decision-head-score-session! head sess state-s quest-s opts #f 1 1)))
+                  (%call-semantic-decision-head-scorer! head sess state-s quest-s opts #f 1 1)))
       (let* ((win-p    (f64vector-ref probs win-idx))
              (ru-p     (%second-max-prob probs win-idx))
              (win-bp   (%prob->bp win-p))
@@ -247,9 +262,9 @@
   (let* ((state-s (string-append "Assistant response:\n" (if (string? reply-text) reply-text "")))
          (quest-s "Which semantic statement is faithfully entailed by the assistant response above?"))
     (let-values (((wf pf _lf hms1 tms1)
-                  (decision-head-score-session! head sess state-s quest-s (list target-hyp contrast-hyp) #f 1 1)))
+                  (%call-semantic-decision-head-scorer! head sess state-s quest-s (list target-hyp contrast-hyp) #f 1 1)))
       (let-values (((wr pr _lr hms2 tms2)
-                    (decision-head-score-session! head sess state-s quest-s (list contrast-hyp target-hyp) #f 1 1)))
+                    (%call-semantic-decision-head-scorer! head sess state-s quest-s (list contrast-hyp target-hyp) #f 1 1)))
         (let* ((pf0     (f64vector-ref pf 0))
                (pf1     (f64vector-ref pf 1))
                (pr0     (f64vector-ref pr 0))

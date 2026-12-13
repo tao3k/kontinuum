@@ -22,7 +22,7 @@
         (only-in "../../../../init.ss" tao3k/kontinuum.init.exports)
         (only-in :tao3k/kontinuum/profiles/platforms/macos-apple-silicon AppleSiliconProProfile.)
         (only-in :tao3k/kontinuum/profiles/platforms/cuda-nvidia CudaAdaProfile.)
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head-backend-profiles
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-backend-profiles
         :tao3k/kontinuum/benchmarks/decision-head/types
         :tao3k/kontinuum/benchmarks/decision-head/objects
         :tao3k/kontinuum/benchmarks/decision-head/interface)

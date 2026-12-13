@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Profile-Driven Hardware Backend Declarations for `DecisionHead`
-;;; (`reasoning/temporal-causality/decision-head-backend-profiles.ss`).
+;;; (`reasoning/decision-head/decision-head-backend-profiles.ss`).
 ;;;
 ;;; Architectural Principle:
 ;;;   `DecisionHead` itself is 100% hardware-agnostic. Machine/accelerator

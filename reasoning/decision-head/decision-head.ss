@@ -7,7 +7,7 @@
 ;;; Prefix-Anchor Cache, M27 Factored Option Wave, M29b Exclusive Metal UMA
 ;;; Mount Lease, M30 Queue-Ordered Async Metal Handoff & M25 Canonical
 ;;; `'decision-head` ASCENT Bridge
-;;; (`reasoning/temporal-causality/decision-head.ss`, Ceilings XXIX-XXXIII).
+;;; (`reasoning/decision-head/decision-head.ss`).
 ;;;
 ;;; Re-exports all core structs, safetensors loader, and multi-kind CPU
 ;;; evaluator from `decision-head-core.ss` with strictly ZERO direct C/FFI.
@@ -18,8 +18,10 @@
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head-core.ss"
-        "think-deduction.ss"
-        "think-stream.ss")
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        :tao3k/kontinuum/reasoning/temporal-causality/think-stream
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/semantic-speech-act-router
+                 register-semantic-decision-head-scorer!))
 
 (export
   (import: "decision-head-core.ss")
@@ -410,3 +412,6 @@
                   est-remaining inject-cost answer-overhead encode-fn)
                 'below-confidence-threshold)))
         (values verdict best-idx best-prob probs head-ms total-ms)))))
+
+;; Register live scorer hook into lower-layer `semantic-speech-act-router`.
+(register-semantic-decision-head-scorer! decision-head-score-session!)

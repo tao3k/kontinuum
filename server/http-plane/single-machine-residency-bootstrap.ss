@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
+        :tao3k/kontinuum/reasoning/decision-head/decision-head)
 
 (export (struct-out single-machine-residency-binding)
         bootstrap-single-machine-residency!

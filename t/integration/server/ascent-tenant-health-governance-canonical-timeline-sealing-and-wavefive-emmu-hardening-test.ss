@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :tao3k/kontinuum/reasoning/evolution/transport-interface
-        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/profiles/inference/json-proto-codec)

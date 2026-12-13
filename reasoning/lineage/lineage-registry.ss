@@ -60,7 +60,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle)
 
 ;; ============================================================================

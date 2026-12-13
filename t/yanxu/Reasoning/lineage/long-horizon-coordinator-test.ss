@@ -12,7 +12,7 @@
 
 (import :std/test
         :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator)
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator)
 
 (export runtime-long-horizon-coordinator-test)
 

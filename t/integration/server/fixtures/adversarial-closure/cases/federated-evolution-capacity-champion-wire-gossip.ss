@@ -19,7 +19,7 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/regime-champion-memory

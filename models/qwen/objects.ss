@@ -12,7 +12,7 @@
         "../hybrid-ssm/objects.ss"
         :tao3k/kontinuum/runtime/inference-engine/weight-binding-core
         "../profile/objects.ss"
-        "./module.ss")
+        "./profiles.ss")
 
 (export QwenBase.
         Qwen2Spec.

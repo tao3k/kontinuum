@@ -34,7 +34,7 @@
                  residency-wave-guard-execute!)
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger
         :tao3k/kontinuum/server/wire/http-json

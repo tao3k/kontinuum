@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)

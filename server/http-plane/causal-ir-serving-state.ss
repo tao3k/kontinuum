@@ -17,7 +17,7 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/server/http-plane/features/causal-operator/types
         :tao3k/kontinuum/server/http-plane/features/causal-operator/objects)
 

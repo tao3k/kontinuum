@@ -7,7 +7,7 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/models/profile/objects
-        "../../../../reasoning/temporal-causality/decision-head-core.ss"
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-core
         "../../../../reasoning/temporal-causality/store.ss"
         "../../../../reasoning/temporal-causality/think-risk-semiring.ss"
         "../../../../reasoning/temporal-causality/think-deduction.ss")

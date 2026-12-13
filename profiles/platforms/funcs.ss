@@ -18,7 +18,7 @@
         :std/sync/atomic
         :std/sync/spinlock
         (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec json-proto-datum)
-        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver

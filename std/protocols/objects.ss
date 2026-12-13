@@ -44,6 +44,7 @@
   ProtocolComponentBase.
   LoweredSnapshotMixin.
   PipelineStageBase.
+  CadenceStageProto.
   ;; Plane-3 compiled stage record implementing Gerbil `EpistemicStage` + `:json`
   (struct-out compiled-stage-handle)
   make-compiled-stage-handle/checked
@@ -397,3 +398,27 @@
           res))
       (lambda (ctx)
         (clos-gen-cache-call-fast! cache regime stage-obj ctx)))))
+
+;;; =========================================================================
+;;; Open Composable Cadence Stage Prototype (`CadenceStageProto.`)
+;;; =========================================================================
+
+(.def (CadenceStageProto. self [])
+  name: 'unnamed-stage
+  ;; `trigger-every:` = fire every N events (`1` = every event, `0` = predicate-only)
+  trigger-every: 1
+  ;; Optional custom predicate `(lambda (ctx event-seq) -> boolean)` overriding `trigger-every:`.
+  should-fire?: #f
+  .should-fire?:
+    (lambda (ctx (event-seq : :fixnum))
+      (let ((pred (.@ self should-fire?)))
+        (if (procedure? pred)
+          (and (pred ctx event-seq) #t)
+          (let ((every (:- (.@ self trigger-every) :fixnum)))
+            (and (fx> every 0) (fx= (fxmodulo event-seq every) 0))))))
+  .on-fire!:
+    (lambda (ctx) (void))
+  .snapshot:
+    (lambda () (hash ("stage" (symbol->string (:- (.@ self name) :symbol)))))
+  .shutdown!:
+    (lambda () (void)))

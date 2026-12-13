@@ -19,7 +19,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge)
 
 (export

@@ -10,10 +10,10 @@
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/models/mtl-graph/compiler
-        :tao3k/kontinuum/models/qwen/module
-        :tao3k/kontinuum/models/gemma/module
+        :tao3k/kontinuum/models/qwen/profiles
+        :tao3k/kontinuum/models/gemma/profiles
         (only-in :tao3k/kontinuum/profiles/platforms/objects
                  active-machine-profile
                  with-machine-profile))
@@ -53,6 +53,13 @@
   model-session-decode-token->utf8!
   model-session-begin-chat!
   model-session-next-piece!)
+
+;; Register built-in declarative Qwen & Gemma family model prototypes.
+(register-model-proto! Qwen2Profile.)
+(register-model-proto! Qwen3Profile.)
+(register-model-proto! Qwen35Profile.)
+(register-model-proto! Qwen4Profile.)
+(register-model-proto! Gemma4Profile.)
 
 ;; Open a model session governed end-to-end by a dual-contract `MachineProfile`
 ;; (`mach.models` supplies the `ModelGraphContract` prototype;

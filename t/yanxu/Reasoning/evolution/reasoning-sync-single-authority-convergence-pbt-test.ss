@@ -44,7 +44,7 @@
         :tao3k/kontinuum/reasoning/evolution/engine
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
-        :tao3k/kontinuum/reasoning/evolution/declarative-engine
+        :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/evolution/workload-feedback-mutator
         :tao3k/kontinuum/reasoning/evolution/wave-window-meter
         :tao3k/kontinuum/reasoning/evolution/ascent-evolution-federation-oracle
@@ -54,8 +54,8 @@
         :tao3k/kontinuum/reasoning/evolution/features/reasoning-sync-governor/interface
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
-        :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head-backend
+        :tao3k/kontinuum/runtime/decode/expert-trigger
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-backend
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop)
 

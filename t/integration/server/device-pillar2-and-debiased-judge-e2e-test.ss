@@ -23,7 +23,7 @@
         :std/time/timeout
         :std/os/pid
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/server/wire/http-json
                  read-request-json write-json-response! OK make-quiet-http-log-sink)
         :tao3k/kontinuum/server/http-plane/decision-head-adapter

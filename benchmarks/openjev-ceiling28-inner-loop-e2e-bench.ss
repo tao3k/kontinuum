@@ -24,9 +24,12 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/objects
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-backend
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-backend-profiles
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution

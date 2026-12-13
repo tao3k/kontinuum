@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Hardware-Agnostic Device Backend Layer for `DecisionHead`
-;;; (`reasoning/temporal-causality/decision-head-backend.ss`).
+;;; (`reasoning/decision-head/decision-head-backend.ss`).
 ;;;
 ;;; Replaces backend-specific modules with a single Profile-driven accelerator
 ;;; mount & execution engine:

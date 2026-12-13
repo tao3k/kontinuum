@@ -4,7 +4,7 @@
 ;;;
 ;;; Generic Model-Profile-Driven Pure-Scheme Non-Autoregressive Decision Head
 ;;; Core: Safetensors Loader, Structs & Multi-Kind CPU Evaluator
-;;; (`reasoning/temporal-causality/decision-head-core.ss`).
+;;; (`reasoning/decision-head/decision-head-core.ss`).
 ;;; Zero hardcoded dims, zero C/FFI.
 
 (import :std/encoding/json

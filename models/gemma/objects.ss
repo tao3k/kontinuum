@@ -4,5 +4,5 @@
 ;;;
 ;;; Unified Gemma Model-Family POO Prototypes (`models/gemma/objects.ss`).
 
-(import "./module.ss")
+(import "./profiles.ss")
 (export GemmaBase. Gemma4Profile.)

@@ -21,9 +21,7 @@
 (import :std/format
         (only-in :clan/poo/object .@ .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
-        (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/objects
-                 DelcSplitMerkleHybridPolicy. DelcSymbolicEscapePolicy.))
+        (only-in :clan/poo/number Integer))
 
 (export
   +DEFAULT-COMPACT-THRESHOLD-TURNS+
@@ -477,6 +475,13 @@
       (reverse (cdr rev))
       msgs)))
 
+;; Default policy prototype matching `DelcSplitMerkleHybridPolicy.` slot contract
+;; without creating an upward dependency on `runtime/emmu-kv/objects.ss`.
+(.def ContextLedgerDefaultPolicy.
+  milestone-k-max:        8
+  supersede-mass-rebase:  2
+  swa-frontier-relay-pct: 0)
+
 ;; Dual-Track Frame Preparation:
 ;; Computes `prev-led` vs `cur-led` for exact `delta-supersessions`, applies Tier-0
 ;; deterministic Speech-Act hard vetoes, triggers `Supersede-Mass` GDN flush when
@@ -485,7 +490,7 @@
 ;; `HYPOTHETICAL_FORK` shadow blocks without mutating `ACTIVE`, and emits zero-GPU CNL
 ;; for `'read-audit` turns. Returns `(values frame aug-msgs base-msgs)`.
 (def (context-ledger-prepare-frame (msgs : :list)
-                                   (policy : :t := DelcSplitMerkleHybridPolicy.)
+                                   (policy : :t := ContextLedgerDefaultPolicy.)
                                    (compact-threshold : :fixnum := +DEFAULT-COMPACT-THRESHOLD-TURNS+)
                                    (recent-window : :fixnum := +DEFAULT-RECENT-WINDOW-TURNS+)
                                    (swa-window-tokens : :fixnum := 512))
@@ -538,12 +543,12 @@
           ("hypothetical_shadow_count" (length fr.hypothetical-shadow))
           ("zero_gpu_cnl_ready" (string? fr.zero-gpu-audit-cnl)))))
 
-;; Legacy compatibility wrapper (`context-ledger-prepare-messages`) delegating to `context-ledger-prepare-frame`.
+;; Default-policy entry point delegating to `context-ledger-prepare-frame`.
 (def (context-ledger-prepare-messages (msgs : :list)
                                       (compact-threshold : :fixnum := +DEFAULT-COMPACT-THRESHOLD-TURNS+)
                                       (recent-window : :fixnum := +DEFAULT-RECENT-WINDOW-TURNS+))
   (let-values (((frame aug-msgs base-msgs)
-                (context-ledger-prepare-frame msgs DelcSplitMerkleHybridPolicy. compact-threshold recent-window)))
+                (context-ledger-prepare-frame msgs ContextLedgerDefaultPolicy. compact-threshold recent-window)))
     (values aug-msgs base-msgs (certified-temporal-frame-ledger frame))))
 
 (def (context-ledger-telemetry-hash (led : context-ledger-state))

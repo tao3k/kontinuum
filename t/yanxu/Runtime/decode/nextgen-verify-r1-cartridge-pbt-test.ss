@@ -29,7 +29,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec

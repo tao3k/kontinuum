@@ -33,8 +33,8 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head-backend
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
+        :tao3k/kontinuum/reasoning/decision-head/decision-head-backend
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge

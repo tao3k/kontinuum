@@ -21,6 +21,7 @@
         :std/sync/atomic
         :std/sync/channel
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/protocols/objects CadenceStageProto.)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
@@ -44,31 +45,8 @@
         shutdown-live-cadence-orchestrator!)
 
 ;;; =========================================================================
-;;; 1. Open Composable Stage Prototype (`CadenceStageProto.`)
-;;; =========================================================================
-
-(.def (CadenceStageProto. self [])
-  name: 'unnamed-stage
-  ;; `trigger-every:` = fire every N events (`1` = every event, `0` = predicate-only)
-  trigger-every: 1
-  ;; Optional custom predicate `(lambda (ctx event-seq) -> boolean)` overriding `trigger-every:`.
-  should-fire?: #f
-  .should-fire?:
-    (lambda (ctx (event-seq : :fixnum))
-      (let ((pred (.@ self should-fire?)))
-        (if (procedure? pred)
-          (and (pred ctx event-seq) #t)
-          (let ((every (:- (.@ self trigger-every) :fixnum)))
-            (and (fx> every 0) (fx= (fxmodulo event-seq every) 0))))))
-  .on-fire!:
-    (lambda (ctx) (void))
-  .snapshot:
-    (lambda () (hash ("stage" (symbol->string (:- (.@ self name) :symbol)))))
-  .shutdown!:
-    (lambda () (void)))
-
-;;; =========================================================================
-;;; 2. Open N-Stage Multi-Cadence Orchestrator (`CadenceOrchestratorProto.`)
+;;; 1. Open N-Stage Multi-Cadence Orchestrator (`CadenceOrchestratorProto.`)
+;;;    (`CadenceStageProto.` lives in `std/protocols/objects.ss`.)
 ;;; =========================================================================
 
 (.def (CadenceOrchestratorProto. self [])

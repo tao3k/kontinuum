@@ -6,7 +6,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List)
         (only-in :clan/poo/number Integer)
-        (only-in "long-horizon-coordinator.ss" make-long-horizon-coordinator))
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator make-long-horizon-coordinator))
 
 (export LineageCoordinatorType
         LineageSummaryType

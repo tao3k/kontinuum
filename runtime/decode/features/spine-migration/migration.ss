@@ -9,7 +9,7 @@
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
+        :tao3k/kontinuum/runtime/decode/expert-trigger
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
 
 (export (import: "types.ss")

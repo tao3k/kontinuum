@@ -27,7 +27,7 @@
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
-        "long-horizon-coordinator.ss")
+        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator)
 
 (export
   make-lh-resumable-runtime
