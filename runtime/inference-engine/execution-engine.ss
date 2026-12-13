@@ -24,12 +24,16 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-contract-admissible?$clos-generic)
+        (only-in :tao3k/kontinuum/std/contracts/lazy-wave-hook-capability
+                 make-lazy-wave-hook-capability register-lazy-wave-hook-capability!
+                 unregister-lazy-wave-hook-capability! invoke-lazy-wave-hook-cap!)
+        (only-in :tao3k/kontinuum/std/contracts/sparse-expert-controller-capability
+                 make-sparse-expert-controller-capability register-sparse-expert-controller-capability!
+                 unregister-sparse-expert-controller-capability! active-sparse-expert-controller-handle)
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
         (only-in :tao3k/kontinuum/std/protocols/objects clos-bump-epoch!)
         (only-in :tao3k/kontinuum/std/telemetry/objects
-                 make-still-telemetry-sink
-                 telemetry-sink-slot-index
-                 telemetry-sink-record-slot!)
+                 make-still-telemetry-sink telemetry-sink-slot-index telemetry-sink-record-slot!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
@@ -40,44 +44,23 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
                  execute-sparse-expert-routed-waves!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
-                 create-engine-state-index
-                 engine-state-index-register!
-                 engine-state-index-unregister!
-                 engine-state-index-lookup))
+                 create-engine-state-index engine-state-index-register!
+                 engine-state-index-unregister! engine-state-index-lookup))
 
 (export ;; Re-exported POO backend prototypes (`execution-engine-protos.ss`)
-        ExecutionEngineProto.
-        CpuExecutionEngineProto.
-        MetalExecutionEngineProto.
-        CudaExecutionEngineProto.
-        AscendExecutionEngineProto.
-        RocmExecutionEngineProto.
-        VulkanExecutionEngineProto.
-        *execution-engine-prototypes*
-        resolve-execution-engine-proto
-        engine-backend-ready?
-        engine-actuator-placeholder?
-        engine-actuator-dir
-        backend-available
-        metal-available
-        ExecutionEngineTelemetryCollector.
-        make-execution-engine-telemetry-collector
-        engine-telemetry-sink
-        (struct-out exec-plan)
-        (struct-out exec-ticket)
-        (struct-out batch-context)
-        (struct-out decode-context)
-        exec-plan-reclaimed?
-        engine-instance?
-        engine-destroyed?
-        engine-plans-created
-        engine-plans-reclaimed
-        engine-retired-pinned-plans
+        ExecutionEngineProto. CpuExecutionEngineProto. MetalExecutionEngineProto.
+        CudaExecutionEngineProto. AscendExecutionEngineProto. RocmExecutionEngineProto.
+        VulkanExecutionEngineProto. *execution-engine-prototypes* resolve-execution-engine-proto
+        engine-backend-ready? engine-actuator-placeholder? engine-actuator-dir
+        backend-available metal-available
+        ExecutionEngineTelemetryCollector. make-execution-engine-telemetry-collector engine-telemetry-sink
+        (struct-out exec-plan) (struct-out exec-ticket)
+        (struct-out batch-context) (struct-out decode-context)
+        exec-plan-reclaimed? engine-instance? engine-destroyed?
+        engine-plans-created engine-plans-reclaimed engine-retired-pinned-plans
         engine-with-pinned-plan!
-        register-lazy-wave-hook!
-        register-sparse-expert-controller!
-        engine-sparse-expert-controller
-        engine-run-sparse-moe-waves!
+        register-lazy-wave-hook! register-sparse-expert-controller!
+        engine-sparse-expert-controller engine-run-sparse-moe-waves!
         engine-create
         engine-destroy!
         engine-model
@@ -180,8 +163,6 @@
   final: #t)
 
 (def *next-plan-id-b* (make-atomic-fxbox 1))
-(def *lazy-wave-hook-b* (make-atomic-box (lambda (_model _backend) (void))))
-(def *sparse-expert-controller-b* (make-atomic-box #f))
 (def *mincore-last-probed-b* (make-atomic-fxbox 0))
 (def *mincore-last-total-b*  (make-atomic-fxbox 0))
 
@@ -190,16 +171,22 @@
 (def *engine-state-index* (create-engine-state-index))
 
 (def (register-lazy-wave-hook! fn)
-  (when (procedure? fn)
-    (atomic-box-set! *lazy-wave-hook-b* fn (memory-order release)))
+  (cond ((not fn) (unregister-lazy-wave-hook-capability!))
+        ((procedure? fn)
+         (register-lazy-wave-hook-capability!
+           (make-lazy-wave-hook-capability 'runtime-lazy-wave-hook fn)))
+        (else (error "register-lazy-wave-hook!: expected procedure or #f" fn)))
   (void))
 
 (def (register-sparse-expert-controller! ctrl)
-  (atomic-box-set! *sparse-expert-controller-b* ctrl (memory-order release))
+  (if (not ctrl)
+    (unregister-sparse-expert-controller-capability!)
+    (register-sparse-expert-controller-capability!
+      (make-sparse-expert-controller-capability 'runtime-sparse-expert-controller ctrl)))
   (void))
 
 (def (engine-sparse-expert-controller)
-  (atomic-box-ref *sparse-expert-controller-b* (memory-order acquire)))
+  (active-sparse-expert-controller-handle))
 
 (def (engine-run-sparse-moe-waves! routes spine-mask hot-expert-ids exfold-tbl wave-fn
                                    jacobi-lookahead-experts: (j-experts '())
@@ -601,7 +588,7 @@
             (atomic-fxbox-fetch-add! (engine-runtime-state-lin-slabs-box est) saved (memory-order relaxed))
             (atomic-fxbox-fetch-add! (engine-runtime-state-lin-bytes-box est)
                                      (fx* saved (model-kv-block-bytes model)) (memory-order relaxed))))
-        ((atomic-box-ref *lazy-wave-hook-b* (memory-order acquire)) model (engine-backend-name eng))
+        (invoke-lazy-wave-hook-cap! model (engine-backend-name eng))
         n))))
 
 (def (engine-batch-exec! eng bc _det compute-logits)

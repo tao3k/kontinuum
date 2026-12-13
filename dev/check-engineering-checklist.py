@@ -198,6 +198,7 @@ def main() -> int:
     yuanxu_requires_invalid = []
     build_spec_integrity_violations = []
     build_spec_files_checked = 0
+    pkg_missing_build_ss = []
     bare_string_contains = []
     edges = collections.defaultdict(set)
     pkgs = set()
@@ -246,6 +247,17 @@ def main() -> int:
     for d in TOP_DIRS:
         if not os.path.isdir(d):
             continue
+        for pkg_name in sorted(os.listdir(d)):
+            pkg_dir = os.path.join(d, pkg_name)
+            if not os.path.isdir(pkg_dir):
+                continue
+            has_prod_ss = any(
+                f.endswith(".ss") and f != "build.ss"
+                for _, _, fs in os.walk(pkg_dir)
+                for f in fs
+            )
+            if has_prod_ss and not os.path.isfile(os.path.join(pkg_dir, "build.ss")):
+                pkg_missing_build_ss.append(f"{d}/{pkg_name}")
         for root, _, files in os.walk(d):
             for f in sorted(files):
                 if not f.endswith(".ss"):
@@ -375,6 +387,17 @@ def main() -> int:
     for d in TOP_DIRS:
         if not os.path.isdir(d):
             continue
+        for pkg_name in sorted(os.listdir(d)):
+            pkg_dir = os.path.join(d, pkg_name)
+            if not os.path.isdir(pkg_dir):
+                continue
+            has_prod_ss = any(
+                f.endswith(".ss") and f != "build.ss"
+                for _, _, fs in os.walk(pkg_dir)
+                for f in fs
+            )
+            if has_prod_ss and not os.path.isfile(os.path.join(pkg_dir, "build.ss")):
+                pkg_missing_build_ss.append(f"{d}/{pkg_name}")
         for root, _, files in os.walk(d):
             if "build.ss" not in files:
                 continue
@@ -474,6 +497,7 @@ def main() -> int:
         f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
         f"BUILD_SPEC_FILES={build_spec_files_checked} "
         f"BUILD_SPEC_INTEGRITY_VIOLATIONS={len(build_spec_integrity_violations)} "
+        f"PKG_MISSING_BUILD_SS={len(pkg_missing_build_ss)} "
         f"BARE_STRING_CONTAINS={len(bare_string_contains)}"
     )
     print(
@@ -547,6 +571,8 @@ def main() -> int:
         hard_failures.append(
             f"BUILD_SPEC_INTEGRITY_VIOLATIONS={build_spec_integrity_violations[:10]}"
         )
+    if pkg_missing_build_ss:
+        hard_failures.append(f"PKG_MISSING_BUILD_SS={pkg_missing_build_ss[:10]}")
     if bare_string_contains:
         hard_failures.append(f"BARE_STRING_CONTAINS={bare_string_contains[:10]}")
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:

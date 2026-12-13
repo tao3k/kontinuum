@@ -26,4 +26,7 @@
         "model-lifecycle-capability"
         "profile-bundle-kdt-capability"
         "causal-expert-analyzer-capability"
-        "overclock-telemetry-capability")))
+        "overclock-telemetry-capability"
+        "lazy-wave-hook-capability"
+        "sparse-expert-controller-capability"
+        "live-wave-observer-capability")))
