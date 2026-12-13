@@ -27,8 +27,8 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory)
 
 (export actor-fast-rpc-and-shm-lane-test)
@@ -356,8 +356,8 @@
                                   :std/ensemble/keystore/interface :std/ensemble/keystore/persistent
                                   :std/ensemble/ucan/interface :std/ensemble/ucan/context
                                   :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-                                  :tao3k/kontinuum/server/actor-protocol/ensemble-host
-                                  :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
+                                  :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+                                  :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
                           (def (run-child!)
                             (let* ((pass (string->utf8 "kont-frpc-shm-test-pass"))
                                    (ks (open-persistent-keystore ,cks-dir pass))

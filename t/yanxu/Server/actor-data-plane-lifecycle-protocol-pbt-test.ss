@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool)
 

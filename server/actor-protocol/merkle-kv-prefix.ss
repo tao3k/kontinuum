@@ -25,8 +25,9 @@
         :std/sync/concurrent
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
 
 (export +mkv-probe-flag-want-partial+
         merkle-kv-index

@@ -69,4 +69,9 @@
               cartridge-plane
               trap-syscall
               lookahead-prefetch
-              delta-strata-control))
+              delta-strata-control
+              ensemble-host
+              shm-slab-lane
+              offheap-data-lane
+              silicon-concurrency
+              triple-overlap-scheduler))

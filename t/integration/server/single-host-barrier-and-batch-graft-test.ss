@@ -24,9 +24,9 @@
         :std/time/time
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology)
 
 (export single-host-barrier-and-batch-graft-test)
 

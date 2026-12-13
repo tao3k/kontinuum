@@ -38,8 +38,8 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/scheduler-credit/credit
         :tao3k/kontinuum/server/wire/spec-pipeline
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool

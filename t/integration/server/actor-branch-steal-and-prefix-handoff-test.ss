@@ -30,8 +30,9 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/server/actor-protocol/merkle-kv-prefix
         :tao3k/kontinuum/server/actor-protocol/branch-steal-mesh)
 

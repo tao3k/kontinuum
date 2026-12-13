@@ -54,7 +54,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)
 

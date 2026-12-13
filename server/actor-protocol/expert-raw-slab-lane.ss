@@ -16,7 +16,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
 (export +expert-raw-slab-default-chunk-bytes+
         expert-raw-slab-reassembler

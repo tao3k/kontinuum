@@ -15,9 +15,9 @@
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/server/actor-protocol/offheap-session)
 
 (def %pass (string->utf8 "kont-oh-scale-pass"))

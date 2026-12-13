@@ -29,7 +29,7 @@
         :tao3k/kontinuum/reasoning/evolution/federated-strategy-gossip
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge)
 
 (export shadow-prestage-and-federated-markov-e2e-test)

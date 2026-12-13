@@ -13,7 +13,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
-        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
+        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler
         :tao3k/kontinuum/server/actor-protocol/single-flight-forest
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session)
 

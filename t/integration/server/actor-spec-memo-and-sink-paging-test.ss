@@ -33,8 +33,8 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/server/actor-protocol/spec-memo-tree)
 
 (export actor-spec-memo-and-sink-paging-test)

@@ -49,7 +49,7 @@
         :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-slice-worker/worker
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/residency-mesh-bridge
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
 

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
-        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
+        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler)
 
 (export +idwr-profile-stage0-symbolic+
         +idwr-profile-spec-3b+

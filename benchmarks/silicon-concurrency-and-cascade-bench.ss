@@ -14,10 +14,10 @@
 (import :std/sync/atomic
         :std/sync/threads
         :std/time/time
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/server/actor-protocol/single-flight-forest
         :tao3k/kontinuum/server/actor-protocol/spec-memo-tree
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade)
 
 (export main)

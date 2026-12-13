@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme Actor-Fanout Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Data Plane
-;;; (`server/actor-protocol/offheap-data-lane.ss`, ADR-0188).
+;;; (`runtime/residency/features/offheap-data-lane/lane.ss`).
 ;;;
 ;;; Control-plane DID/UCAN authentication and 32-byte session-key exchange run
 ;;; over Lane 0 (`:std/ensemble/network` TLS 1.3); bulk KV-slab stripes transfer
@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
         :std/sync/threads
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
 
 (export offheap-aead-available?
         offheap-aead-version-num

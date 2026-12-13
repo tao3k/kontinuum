@@ -25,8 +25,8 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
 
 (export +smt-st-miss+
         +smt-st-hit+

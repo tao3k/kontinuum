@@ -2,15 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency
 ;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Same-Host Zero-Copy POSIX `mmap`/SHM Off-Heap Slab Lane with Packed
 ;;; `(closed-bit | active-ops)` Inline Atomic Drain-Before-Unmap, Inline-Atomic
 ;;; Parallel Batch Telemetry, and Hardware-Adaptive Worker Sizing
-;;; (`server/actor-protocol/shm-slab-lane.ss`, `REQ-NADPLP-1`, `REQ-NADPLP-5`, `REQ-NADPLP-6`).
+;;; (`runtime/residency/features/shm-slab-lane/lane.ss`).
 ;;;
-;;; Re-exports `branch-lease-lane.ss` for 100% public ABI compatibility.
 
 (import :std/sync/atomic
         :std/sync/completion
@@ -22,12 +21,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
-(export (import: :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane)
-        NativeDataPlaneLifecyclePolicy. adaptive-data-plane-max-workers
+(export NativeDataPlaneLifecyclePolicy. adaptive-data-plane-max-workers
         +shm-state-free+ +shm-state-writing+ +shm-state-sealed+ +shm-state-retired+
         +shm-unpin-only+ +shm-unpin-retire+ +shm-unpin-recycle+
         shm-slab-ring shm-slab-ring? shm-slab-ring-ptr shm-slab-ring-path
@@ -55,7 +52,7 @@
 
 ;; POO policy prototype for hardware-adaptive data-plane worker sizing (`REQ-NADPLP-5`).
 (.def (NativeDataPlaneLifecyclePolicy. self)
-  namespace:           'server/actor-protocol
+  namespace:           'runtime/residency
   feature:             'actor-data-plane-lifecycle-protocol
   min-workers:         1
   reserve-os-cores:    1

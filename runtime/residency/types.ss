@@ -56,6 +56,11 @@
         cartridge-plane: [Object optional: #t]
         trap-syscall: [Object optional: #t]
         lookahead-prefetch: [Object optional: #t]
-        delta-strata-control: [Object optional: #t])
+        delta-strata-control: [Object optional: #t]
+        ensemble-host: [Object optional: #t]
+        shm-slab-lane: [Object optional: #t]
+        offheap-data-lane: [Object optional: #t]
+        silicon-concurrency: [Object optional: #t]
+        triple-overlap-scheduler: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

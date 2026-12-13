@@ -17,9 +17,9 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
-        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
+        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler)
 
 (export adaptive-subwake-and-staging-test)
 

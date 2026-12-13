@@ -29,11 +29,11 @@
         :std/ensemble/ucan/ext
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
 
 (export actor-offheap-data-lane-test)
 
@@ -351,8 +351,8 @@
                   (call-with-output-file cscript
                     (lambda (out)
                       (for-each (lambda (form) (write form out) (newline out))
-                        `((import :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-                                  :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
+                        `((import :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+                                  :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
                           (def (run-child!)
                             ;; Regression: standalone gxi WITHOUT :std/ensemble preloading OpenSSL 3!
                             ;; Must isolate OpenSSL 3 (never libboringssl.dylib via RTLD_DEFAULT).

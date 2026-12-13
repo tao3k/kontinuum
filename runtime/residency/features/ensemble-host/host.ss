@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency
 ;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
 ;;; Zero-Mutex Symmetric Coalescing Gerbil `ActorHost` over
-;;; `:std/ensemble/network` + `:std/actor/serde` (`server/actor-protocol/ensemble-host.ss`):
+;;; `:std/ensemble/network` + `:std/actor/serde` (`runtime/residency/features/ensemble-host/host.ss`):
 ;;;   - Wait-free-read `ConcurrentTable` dispatch & address tables (`local-actors`,
 ;;;     `reply-waiters`, `fast-rpc-waiters`, `peer-channels`, `peer-data-lanes`, `peer-addrs`).
 ;;;   - Lock-free inline `struct-atomic-cas!` immutable list slots (`peer-list`,

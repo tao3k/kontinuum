@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/rx
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch)
 

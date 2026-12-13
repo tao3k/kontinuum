@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Apple Silicon 3-Engine Triple-Overlap Wave Coordinator directly on Gerbil's
-;;; Unified Native Thread / Actor Scheduler (`server/actor-protocol/triple-overlap-scheduler.ss`,
+;;; Unified Native Thread / Actor Scheduler (`runtime/residency/features/triple-overlap-scheduler/scheduler.ss`,
 ;;; ADR-0187 Wave-8).
 ;;;
 ;;; Overlaps all three distinct execution resources on Apple Silicon simultaneously:
@@ -23,8 +23,8 @@
         :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology)
 
 (export triple-overlap-coordinator
         triple-overlap-coordinator?

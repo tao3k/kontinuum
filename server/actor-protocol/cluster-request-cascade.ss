@@ -19,10 +19,10 @@
 ;;; Grounded in `SingleHostSiliconConcurrencyAndCascadeSafety.lean` Thm 10
 ;;; and CBMC `silicon-concurrency-and-cascade-c11/harness.c` (`MUTANT_H22_INVERT_ORDER`).
 
-(import :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+(import :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/server/actor-protocol/single-flight-forest
         :tao3k/kontinuum/server/actor-protocol/spec-memo-tree
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology)
 
 (export cascade-stage-id->symbol
         select-cluster-cascade-stage

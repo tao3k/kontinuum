@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Host Silicon Topology, Mach QoS Lane Affinity & Proof-Carrying
-;;; `Byte-DFA x H19` Draft Compaction (`server/actor-protocol/silicon-concurrency.ss`,
+;;; `Byte-DFA x H19` Draft Compaction (`runtime/residency/features/silicon-concurrency/topology.ss`,
 ;;; Levers M1 / M2-H21 / M3a, backed by `csrc/include/platform/`).
 ;;;
 ;;; Zero direct FFI imports (layers cleanly over `offheap-data-lane`).
 ;;; Grounded in `SingleHostSiliconConcurrencyAndCascadeSafety.lean` (10/10)
 ;;; and CBMC `silicon-concurrency-and-cascade-c11/harness.c` (0/127, 8/8 mutants).
 
-(import :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
+(import :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
 
 (export silicon-topology
         silicon-topology?

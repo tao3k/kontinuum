@@ -12,9 +12,9 @@
 (import :std/test
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
-        :tao3k/kontinuum/server/actor-protocol/silicon-concurrency
-        :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
+        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler)
 
 (export native-thread-parallel-and-overlap-test)
 

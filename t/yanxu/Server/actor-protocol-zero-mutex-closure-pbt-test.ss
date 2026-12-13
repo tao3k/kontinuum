@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-router
         :tao3k/kontinuum/server/actor-protocol/offheap-session
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host)
 
 (export actor-protocol-zero-mutex-closure-spec-test
         actor-protocol-zero-mutex-closure-pbt-test)

@@ -19,11 +19,11 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
+        :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/server/actor-protocol/offheap-session
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
 
 (export pd-delta-stream
         pd-delta-stream?
