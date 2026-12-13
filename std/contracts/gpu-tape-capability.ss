@@ -2,28 +2,39 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Tier-1 Blind GPU Crucible Capability Registry & Scoped RAII Buffer Tracker
-;;; (`std/contracts/gpu-tape-capability.ss`).
+;;; Tier-1 POO CLOS-MOP Blind GPU Crucible Capability & Scoped RAII Buffer
+;;; Tracker (`std/contracts/gpu-tape-capability.ss`).
 ;;;
-;;; Breaks every reverse `kernel/tile-crucible -> runtime` dependency edge by
-;;; inverting control through a pure Tier-1 capability contract:
-;;;   - `runtime/inference-engine/device-evaluator.ss` registers the live Metal
-;;;     capability backend at module load (downward `runtime -> std`).
-;;;   - `kernel/tile-crucible/*` invokes ONLY these blind capability hooks
-;;;     (downward `kernel -> std`), failing closed when unregistered.
+;;; Built natively on `:tao3k/kontinuum/std/contracts/capability-mop`:
+;;;   - `GpuCrucibleCap.` inherits `CapabilitySliceBase.` (`ContractProtocolMixin.`)
+;;;     with checked `:clan/poo/type` `Record` `ProcedureType` contract via CLOS
+;;;     `contract-and` (`Lean 4 Theorems 53, 54 & 65`).
+;;;   - `UnregisteredGpuCrucibleCap.` specializes CLOS multi-dispatch
+;;;     `(capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql ...)) args)`
+;;;     directly to return exact fail-closed numeric sentinel codes (`0`, `-2`, `-1`).
 ;;;   - `with-gpu-cap-buf-scope` guarantees zero device buffer leaks on both
-;;;     normal completion and exception unwind (Lean 4 Theorems 53 & 54).
+;;;     normal completion and exception unwind.
 ;;;
-;;; Strictly ZERO `kernel/` or `runtime/` imports, ZERO C/FFI, ZERO raw mutexes.
+;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
-(import :std/sync/spinlock)
+(import :std/sync/spinlock
+        (only-in :clan/poo/object .def .o .@ .mix)
+        (only-in :clan/poo/object/slot-observation without-observation)
+        (only-in :clan/poo/type define-type Record)
+        (only-in :clan/poo/mop .defmethod prototype eql)
+        "types.ss"
+        "capability-mop.ss")
 
 (export
-  (struct-out gpu-crucible-capability)
+  GpuCrucibleContract
+  GpuCrucibleCap.
+  UnregisteredGpuCrucibleCap.
+  make-gpu-crucible-capability
+  gpu-crucible-capability?
+  gpu-crucible-capability-id
   (struct-out gpu-cap-buf-scope)
   register-gpu-crucible-capability!
   unregister-gpu-crucible-capability!
-  current-gpu-crucible-capability
   active-gpu-crucible-capability
   with-gpu-crucible-capability
   current-gpu-cap-buf-scope
@@ -42,49 +53,72 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(defstruct gpu-crucible-capability
-  ((id                : :symbol)
-   (is-healthy-fn     : :t)
-   (compile-pso-fn    : :t)
-   (buf-alloc-fn      : :t)
-   (buf-free-fn       : :t)
-   (buf-xfer-fn       : :t)
-   (dispatch-batch-fn : :t))
-  transparent: #t
-  final: #t)
+;; ── 1. Typed POO Record Contract, Prototype & CLOS Multi-Dispatch Sentinels ─
 
-;; Scoped LIFO buffer tracker protecting against device-memory leaks on normal
-;; return or exception unwind (Lean 4 Theorem 54).
+(define-type GpuCrucibleContract
+  (.mix (Record is-healthy:     [ProcedureType]
+                compile-pso!:   [ProcedureType]
+                buf-alloc!:     [ProcedureType]
+                buf-free!:      [ProcedureType]
+                buf-xfer!:      [ProcedureType]
+                dispatch-batch!: [ProcedureType])
+        CapabilitySliceContract))
+
+(.def (GpuCrucibleCap. self [CapabilitySliceBase.])
+  feature-name: 'gpu-crucible-capability
+  slice-name:   'gpu.crucible
+  .contract:    GpuCrucibleContract)
+
+(.def (UnregisteredGpuCrucibleCap. self [UnregisteredCapabilitySlice.])
+  slice-name: 'gpu.crucible)
+
+;; Authentic CLOS-MOP 2-arg multi-dispatch: exact fail-closed sentinel codes
+;; when no runtime GPU crucible provider is registered (Lean 4 Theorem 53).
+(without-observation
+  (lambda ()
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'is-healthy)) _args) 0)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'compile-pso!)) _args) -2)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'buf-alloc!)) _args) -1)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'buf-free!)) _args) -1)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'buf-xfer!)) _args) -1)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredGpuCrucibleCap.)) (op (eql 'dispatch-batch!)) _args) 0)))
+
+(def (make-gpu-crucible-capability
+       (id : :symbol) %is-healthy %compile-pso! %buf-alloc! %buf-free! %buf-xfer! %dispatch-batch!)
+  (.mix (.o provider-id:     id
+            registered?:     #t
+            is-healthy:      %is-healthy
+            compile-pso!:    %compile-pso!
+            buf-alloc!:      %buf-alloc!
+            buf-free!:       %buf-free!
+            buf-xfer!:       %buf-xfer!
+            dispatch-batch!: %dispatch-batch!)
+        GpuCrucibleCap.))
+
+(def (gpu-crucible-capability? x) => :boolean
+  (capability-slice-instance? x GpuCrucibleCap.))
+
+(def (gpu-crucible-capability-id cap) => :symbol
+  (.@ cap provider-id))
+
+(def (register-gpu-crucible-capability! cap)
+  (register-capability-slice! 'gpu.crucible cap))
+(def (unregister-gpu-crucible-capability!)
+  (unregister-capability-slice! 'gpu.crucible))
+(def (active-gpu-crucible-capability)
+  (active-capability-slice 'gpu.crucible))
+(def (with-gpu-crucible-capability cap thunk)
+  (with-capability-slice 'gpu.crucible cap thunk))
+
+;; ── 2. Scoped LIFO RAII Buffer Tracker (Lean 4 Theorem 54) ─────────────────
+
 (defstruct gpu-cap-buf-scope
   ((lock    : :t)
    (buf-ids : :t))
   transparent: #t
   final: #t)
 
-(def *gpu-cap-registry-lock* (SpinLock))
-(def *registered-gpu-cap* #f)
-
-(def current-gpu-crucible-capability (make-parameter #f))
-(def current-gpu-cap-buf-scope       (make-parameter #f))
-
-(def (register-gpu-crucible-capability! (cap : gpu-crucible-capability))
-  (with-spin-lock *gpu-cap-registry-lock*
-    (lambda () (set! *registered-gpu-cap* cap)))
-  cap)
-
-(def (unregister-gpu-crucible-capability!)
-  (with-spin-lock *gpu-cap-registry-lock*
-    (lambda () (set! *registered-gpu-cap* #f)))
-  (void))
-
-(def (active-gpu-crucible-capability)
-  (or (current-gpu-crucible-capability)
-      (with-spin-lock *gpu-cap-registry-lock*
-        (lambda () *registered-gpu-cap*))))
-
-(def (with-gpu-crucible-capability (cap : gpu-crucible-capability) thunk)
-  (parameterize ((current-gpu-crucible-capability cap))
-    (thunk)))
+(def current-gpu-cap-buf-scope (make-parameter #f))
 
 (def (new-gpu-cap-buf-scope) => gpu-cap-buf-scope
   (make-gpu-cap-buf-scope (SpinLock) '()))
@@ -102,10 +136,9 @@
     (lambda () (length (gpu-cap-buf-scope-buf-ids scope)))))
 
 (def (gpu-cap-buf-free! (buf-id : :fixnum)) => :fixnum
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (fx>= buf-id 0) (procedure? (gpu-crucible-capability-buf-free-fn cap)))
-      ((gpu-crucible-capability-buf-free-fn cap) buf-id)
-      -1)))
+  (if (fx>= buf-id 0)
+    (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'buf-free! buf-id)
+    -1))
 
 (def (gpu-cap-scope-free-all! (scope : gpu-cap-buf-scope)) => :fixnum
   (let ((ids (with-spin-lock (gpu-cap-buf-scope-lock scope)
@@ -126,43 +159,32 @@
         (thunk))
       (gpu-cap-scope-free-all! scope))))
 
-;; ── Fail-Closed Blind Capability Primitives (Lean 4 Theorem 53) ─────────────
+;; ── 3. CLOS-MOP Blind GPU Operations ───────────────────────────────────────
 
 (def (gpu-cap-is-healthy) => :fixnum
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (procedure? (gpu-crucible-capability-is-healthy-fn cap)))
-      (let ((r ((gpu-crucible-capability-is-healthy-fn cap))))
-        (if (and (fixnum? r) (fx= r 1)) 1 0))
-      0)))
+  (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'is-healthy)))
+    (if (and (fixnum? r) (fx= r 1)) 1 0)))
 
 (def (gpu-cap-healthy?) => :boolean
   (fx= (gpu-cap-is-healthy) 1))
 
 (def (gpu-cap-compile-pso! (msl-src : :string) (fn-name : :string)) => :fixnum
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (procedure? (gpu-crucible-capability-compile-pso-fn cap)))
-      ((gpu-crucible-capability-compile-pso-fn cap) msl-src fn-name)
-      -2)))
+  (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'compile-pso! msl-src fn-name))
 
 (def (gpu-cap-buf-alloc! (byte-len : :integer)) => :fixnum
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (> byte-len 0) (procedure? (gpu-crucible-capability-buf-alloc-fn cap)))
-      (let ((bid ((gpu-crucible-capability-buf-alloc-fn cap) byte-len)))
-        (when (and (fixnum? bid) (fx>= bid 0))
-          (let ((sc (current-gpu-cap-buf-scope)))
-            (when (gpu-cap-buf-scope? sc)
-              (gpu-cap-scope-track! sc bid))))
-        bid)
-      -1)))
+  (if (> byte-len 0)
+    (let ((bid (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'buf-alloc! byte-len)))
+      (when (and (fixnum? bid) (fx>= bid 0))
+        (let ((sc (current-gpu-cap-buf-scope)))
+          (when (gpu-cap-buf-scope? sc)
+            (gpu-cap-scope-track! sc bid))))
+      bid)
+    -1))
 
 (def (gpu-cap-buf-xfer! (buf-id : :fixnum) (byte-off : :integer) vec (byte-len : :integer) (is-write : :fixnum)) => :fixnum
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (procedure? (gpu-crucible-capability-buf-xfer-fn cap)))
-      ((gpu-crucible-capability-buf-xfer-fn cap) buf-id byte-off vec byte-len is-write)
-      -1)))
+  (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'buf-xfer!
+                                    buf-id byte-off vec byte-len is-write))
 
 (def (gpu-cap-cb-dispatch-batch! (ops-u32 : :u32vector) (n-ops : :fixnum) (iters : :fixnum)) => :integer
-  (let ((cap (active-gpu-crucible-capability)))
-    (if (and cap (procedure? (gpu-crucible-capability-dispatch-batch-fn cap)))
-      ((gpu-crucible-capability-dispatch-batch-fn cap) ops-u32 n-ops iters)
-      0)))
+  (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'dispatch-batch!
+                                    ops-u32 n-ops iters))

@@ -5,7 +5,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type Type. Function. Record String List)
         (only-in :clan/poo/number Integer)
-        (only-in "../../runtime/recurrent-state/objects.ss" KVPoolType)
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability CompilerKvPoolHandleType)
         "./objects.ss")
 (export ParseArtifactValue
         DiagnosticList
@@ -75,12 +75,12 @@
                project-plan-poo: [(.cc Function. inputs: [ParseArtifactValue] outputs: [PlanBudgetContract])]
                validate-plan-poo: [(.cc Function. inputs: [PlanBudgetContract] outputs: [DiagnosticList])]
                lr-allowed-terminals-for-prefix: [(.cc Function. inputs: [(List String)] outputs: [TerminalList])]
-               decode-with-structural-contract: [(.cc Function. inputs: [KVPoolType ModelStepFn] optional: [Integer] outputs: [DecodeReportType])]
-               baseline-generate-then-retry: [(.cc Function. inputs: [KVPoolType (List (List String))] outputs: [DecodeReportType])]
-               run-adversarial-contract-benchmark: [(.cc Function. inputs: [KVPoolType KVPoolType] outputs: [AdversarialBenchmarkAlist])]
-               run-dependent-sql-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [SqlRollbackAlist])]
-               run-dependent-json-plus-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [JsonPlusRollbackAlist])]
-               run-dependent-typescript-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [TypeScriptRollbackAlist])]
+               decode-with-structural-contract: [(.cc Function. inputs: [CompilerKvPoolHandleType ModelStepFn] optional: [Integer] outputs: [DecodeReportType])]
+               baseline-generate-then-retry: [(.cc Function. inputs: [CompilerKvPoolHandleType (List (List String))] outputs: [DecodeReportType])]
+               run-adversarial-contract-benchmark: [(.cc Function. inputs: [CompilerKvPoolHandleType CompilerKvPoolHandleType] outputs: [AdversarialBenchmarkAlist])]
+               run-dependent-sql-rollback-benchmark: [(.cc Function. inputs: [CompilerKvPoolHandleType] outputs: [SqlRollbackAlist])]
+               run-dependent-json-plus-rollback-benchmark: [(.cc Function. inputs: [CompilerKvPoolHandleType] outputs: [JsonPlusRollbackAlist])]
+               run-dependent-typescript-rollback-benchmark: [(.cc Function. inputs: [CompilerKvPoolHandleType] outputs: [TypeScriptRollbackAlist])]
                contracts: [ContractDecoderContractsType])
        identity: 'contract-decoder/scope
        sealed: #t))

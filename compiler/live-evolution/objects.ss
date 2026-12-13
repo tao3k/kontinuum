@@ -17,7 +17,14 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 compiler-cap-metal-available
+                 compiler-cap-metal-eval-reset-worker!
+                 compiler-cap-metal-eval-is-healthy
+                 compiler-cap-metal-eval-last-compile-us
+                 compiler-cap-metal-eval-last-baseline-us
+                 compiler-cap-metal-eval-last-candidate-us
+                 compiler-cap-metal-eval-candidate-0ulp!)
         (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
                  relational-choice-program
@@ -49,7 +56,7 @@
                  graph-marlin-dispatch->c-abi-vector
                  make-marlin-execution-receipt
                  reconcile-marlin-execution-receipt)
-        (only-in "../../reasoning/evolution/atomic.ss"
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  make-fx-counter
                  fx-counter-ref
                  fx-counter-cas!
@@ -474,15 +481,15 @@
 
 (def (reset-metal-eval-worker!)
   => :boolean
-  (c-kont-metal-eval-reset-worker)
-  (fx= (c-kont-metal-eval-is-healthy) 1))
+  (compiler-cap-metal-eval-reset-worker!)
+  (fx= (compiler-cap-metal-eval-is-healthy) 1))
 
 (def (%pack-metal-qualification (rc : :fixnum))
   => metal-qualification-result
-  (let* ((healthy (fx= (c-kont-metal-eval-is-healthy) 1))
-         (comp-us (c-kont-metal-eval-last-compile-us))
-         (base-us (c-kont-metal-eval-last-baseline-us))
-         (cand-us (c-kont-metal-eval-last-candidate-us))
+  (let* ((healthy (fx= (compiler-cap-metal-eval-is-healthy) 1))
+         (comp-us (compiler-cap-metal-eval-last-compile-us))
+         (base-us (compiler-cap-metal-eval-last-baseline-us))
+         (cand-us (compiler-cap-metal-eval-last-candidate-us))
          (status  (cond
                     ((fx= rc 1)  'qualified-0ulp)
                     ((fx= rc 0)  'diff-mismatch)
@@ -498,20 +505,20 @@
                                        (dim : :fixnum)
                                        (batch-size : :fixnum))
   => metal-qualification-result
-  (if (not (fx= (c-kont-metal-available) 1))
+  (if (not (fx= (compiler-cap-metal-available) 1))
     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
     (%pack-metal-qualification
-      (c-kont-metal-eval-candidate-0ulp "rmsnorm_f32" msl-source fn-name dim batch-size))))
+      (compiler-cap-metal-eval-candidate-0ulp! "rmsnorm_f32" msl-source fn-name dim batch-size))))
 
 (def (qualify-metal-q4-gemm-candidate! (msl-source : :string)
                                        (fn-name : :string)
                                        (dim : :fixnum)
                                        (batch-size : :fixnum))
   => metal-qualification-result
-  (if (not (fx= (c-kont-metal-available) 1))
+  (if (not (fx= (compiler-cap-metal-available) 1))
     (make-metal-qualification-result 'metal-unavailable #f #t #f 0 0 0)
     (%pack-metal-qualification
-      (c-kont-metal-eval-candidate-0ulp "gemm_q4_0" msl-source fn-name dim batch-size))))
+      (compiler-cap-metal-eval-candidate-0ulp! "gemm_q4_0" msl-source fn-name dim batch-size))))
 
 ;;; ── 5. Context-Graph Anti-Hallucination Calibration & Weighted Ranking ───
 ;;; Directly delegates to upstream `tao3k/agentic-ai-lab`

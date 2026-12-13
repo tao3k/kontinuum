@@ -1,0 +1,230 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Tier-1 Authentic `:clan/poo/mop` Open Capability Protocol & Wait-Free
+;;; Atomic Persistent-Map Registry (`std/contracts/capability-mop.ss`).
+;;;
+;;; Replaces hand-rolled vtable structs and per-slice mutable spinlock slots
+;;; with Kontinuum's native CLOS Metaobject Protocol (`Std.Contracts`):
+;;;   1. Open POO prototype hierarchy (`CapabilitySliceBase.` inheriting
+;;;      `ContractProtocolMixin.`, plus fail-closed `UnregisteredCapabilitySlice.`).
+;;;   2. Checked `:clan/poo/type` `Record` `ObjectContract` enforcement via CLOS
+;;;      `contract-and` method combination at registration & scoped override
+;;;      boundaries (`Lean 4 Theorem 65`).
+;;;   3. Open CLOS-MOP generics on `+std-contract-protocol+`:
+;;;        - `capability-invoke`     (extensible via `(prototype ...)` + `(eql op)`)
+;;;        - `capability-predicate?` (strict fail-closed `#f` when unregistered)
+;;;      plus full participation in `engine-contract-admissible?`,
+;;;      `engine-capabilities`, and `engine-diagnostics`.
+;;;   4. Lock-free wait-free atomic persistent-map registry (`CapabilityRegistry.`)
+;;;      with single-slice CAS orthogonality and dynamic `parameterize` overrides.
+;;;
+;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object?)
+        (only-in :clan/poo/object/slot-observation without-observation)
+        (only-in :clan/poo/type define-type Type. Record Symbol Bool element?)
+        (only-in :clan/poo/mop .defgeneric .defmethod prototype prototype-instance?)
+        "types.ss"
+        "protocols.ss")
+
+(export
+  ;; Contracts & Base Prototypes
+  CapabilitySliceContract
+  CapabilitySliceBase.
+  UnregisteredCapabilitySlice.
+  CapabilityRegistry.
+  ;; Open CLOS-MOP Generics (+ `$clos-generic`)
+  capability-invoke       capability-invoke$clos-generic
+  capability-predicate?   capability-predicate?$clos-generic
+  ;; Wait-free Atomic Persistent-Map & Scoped Override API
+  current-capability-overrides
+  register-capability-slice!
+  unregister-capability-slice!
+  active-capability-slice
+  resolve-capability-slice
+  with-capability-slice
+  invoke-capability-slice
+  invoke-capability-slice/fallback
+  predicate-capability-slice?
+  make-capability-handle-type
+  capability-slice-instance?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; ── 1. Capability Slice POO Contract & Open Prototype Hierarchy ────────────
+
+(define-type CapabilitySliceContract
+  (.mix (Record slice-name:  [Symbol]
+                provider-id: [Symbol]
+                registered?: [Bool])
+        EngineProtocolContract))
+
+(.def (CapabilitySliceBase. self [ContractProtocolMixin.])
+  feature-name:        'tier1-blind-capability-slice
+  implementation-name: 'clos-mop-open-capability-prototype
+  zero-ulp-exact?:     #t
+  slice-name:          'unspecified-slice
+  provider-id:         'unregistered
+  registered?:         #f
+  .contract:           CapabilitySliceContract
+  ;; Single-line open prototype derivation (override on the LEFT in `.mix`)
+  .derive:             (lambda (overrides) (.mix overrides self))
+  .validate!:          (lambda ()
+                         (unless (engine-contract-admissible? self 'validate)
+                           (error "CapabilitySliceContract violation"
+                                  (.@ self slice-name)
+                                  (.@ self provider-id)))
+                         self))
+
+(.def (UnregisteredCapabilitySlice. self [CapabilitySliceBase.])
+  implementation-name: 'clos-mop-fail-closed-unregistered-slice
+  provider-id:         'unregistered
+  registered?:         #f)
+
+(def (capability-slice-instance? x (base-proto CapabilitySliceBase.)) => :boolean
+  (and (object? x) (prototype-instance? base-proto x) #t))
+
+;; ── 2. Authentic CLOS-MOP Generics & Method Combinations ───────────────────
+
+(.defgeneric capability-invoke (cap op args)
+  (protocol +std-contract-protocol+))
+
+(.defgeneric capability-predicate? (cap pred-op x)
+  (protocol +std-contract-protocol+))
+
+(without-observation
+  (lambda ()
+    ;; Fail-closed `contract-and` guard: BOTH `registered?` AND the slice's own
+    ;; typed `Record` `ObjectContract` (every op slot satisfies `ProcedureType`)
+    ;; must hold for admissibility (Lean 4 Theorem 65).
+    (.defmethod (engine-contract-admissible? (cap (prototype CapabilitySliceBase.)) _ctx)
+      (qualifier (contract-and))
+      (and (.@ cap registered?)
+           (element? (.@ cap .contract) cap)))
+
+    (.defmethod (engine-capabilities (cap (prototype CapabilitySliceBase.)))
+      (qualifier policy-append)
+      (list (.@ cap slice-name) (.@ cap provider-id)))
+
+    (.defmethod (engine-diagnostics (cap (prototype CapabilitySliceBase.)) _ctx)
+      (qualifier policy-append)
+      (list (cons 'slice (.@ cap slice-name))
+            (cons 'provider (.@ cap provider-id))
+            (cons 'registered? (.@ cap registered?))))
+
+    ;; Primary capability dispatch on registered prototypes
+    (.defmethod (capability-invoke (cap (prototype CapabilitySliceBase.)) op args)
+      (unless (.@ cap registered?)
+        (error "capability-mop: slice not registered" (.@ cap slice-name) op))
+      (let ((fn (.ref cap op)))
+        (unless (procedure? fn)
+          (error "capability-mop: missing operation procedure" (.@ cap slice-name) op))
+        (apply fn args)))
+
+    ;; Fail-closed dispatch on `UnregisteredCapabilitySlice.` (more specific in C4)
+    (.defmethod (capability-invoke (cap (prototype UnregisteredCapabilitySlice.)) op _args)
+      (error "capability-mop: slice not registered" (.@ cap slice-name) op))
+
+    ;; Primary handle predicate on registered prototypes
+    (.defmethod (capability-predicate? (cap (prototype CapabilitySliceBase.)) pred-op x)
+      (and (.@ cap registered?)
+           (let ((fn (.ref cap pred-op)))
+             (and (procedure? fn) (and (fn x) #t)))))
+
+    ;; Fail-closed handle predicate on `UnregisteredCapabilitySlice.` (Theorem 59 & 63)
+    (.defmethod (capability-predicate? (cap (prototype UnregisteredCapabilitySlice.)) _pred-op _x)
+      #f)))
+
+;; ── 3. Wait-Free Atomic Persistent-Map Registry & Scoped Overrides ─────────
+
+(def %capability-registry-box (make-atomic-box '()))
+(def current-capability-overrides (make-parameter '()))
+
+(def (%alist-remove (xs : :list) (key : :symbol)) => :list
+  (let lp ((rest xs) (acc '()))
+    (if (null? rest)
+      (reverse acc)
+      (let ((entry (car rest)))
+        (if (eq? (car entry) key)
+          (lp (cdr rest) acc)
+          (lp (cdr rest) (cons entry acc)))))))
+
+(def (%alist-set (xs : :list) (key : :symbol) val) => :list
+  (cons (cons key val) (%alist-remove xs key)))
+
+(def (register-capability-slice! (slice-name : :symbol) cap-proto)
+  (unless (and (capability-slice-instance? cap-proto)
+               (eq? (.@ cap-proto slice-name) slice-name)
+               (engine-contract-admissible? cap-proto 'register))
+    (error "register-capability-slice!: CLOS contract-and admissibility rejected provider"
+           slice-name cap-proto))
+  (let cas-loop ()
+    (let* ((cur (atomic-box-ref %capability-registry-box (memory-order acquire)))
+           (nxt (%alist-set cur slice-name cap-proto))
+           (prev (atomic-box-compare-and-swap!
+                   %capability-registry-box cur nxt (memory-order acquire-release))))
+      (unless (eq? prev cur)
+        (cas-loop))))
+  cap-proto)
+
+(def (unregister-capability-slice! (slice-name : :symbol)) => :void
+  (let cas-loop ()
+    (let* ((cur (atomic-box-ref %capability-registry-box (memory-order acquire)))
+           (nxt (%alist-remove cur slice-name))
+           (prev (atomic-box-compare-and-swap!
+                   %capability-registry-box cur nxt (memory-order acquire-release))))
+      (unless (eq? prev cur)
+        (cas-loop))))
+  (void))
+
+(def (active-capability-slice (slice-name : :symbol))
+  (let ((ov (assq slice-name (current-capability-overrides))))
+    (if ov
+      (cdr ov)
+      (let ((reg (assq slice-name (atomic-box-ref %capability-registry-box (memory-order acquire)))))
+        (and reg (cdr reg))))))
+
+(def (resolve-capability-slice (slice-name : :symbol) (fallback-unregistered #f))
+  (or (active-capability-slice slice-name)
+      (or fallback-unregistered
+          (.mix (.o slice-name: slice-name) UnregisteredCapabilitySlice.))))
+
+(def (with-capability-slice (slice-name : :symbol) override-proto thunk)
+  (unless (and (capability-slice-instance? override-proto)
+               (eq? (.@ override-proto slice-name) slice-name)
+               (engine-contract-admissible? override-proto 'scoped-override))
+    (error "with-capability-slice: CLOS contract-and admissibility rejected override"
+           slice-name override-proto))
+  (parameterize ((current-capability-overrides
+                  (cons (cons slice-name override-proto) (current-capability-overrides))))
+    (thunk)))
+
+(def (invoke-capability-slice (slice-name : :symbol) (op : :symbol) . args)
+  (capability-invoke (resolve-capability-slice slice-name) op args))
+
+(def (invoke-capability-slice/fallback (slice-name : :symbol) fallback-unregistered (op : :symbol) . args)
+  (capability-invoke (resolve-capability-slice slice-name fallback-unregistered) op args))
+
+(def (predicate-capability-slice? (slice-name : :symbol) (pred-op : :symbol) x) => :boolean
+  (and (capability-predicate? (resolve-capability-slice slice-name) pred-op x) #t))
+
+(def (make-capability-handle-type (type-id : :symbol) (slice-name : :symbol) (pred-op : :symbol))
+  (define-type (CapHandleType @ Type.)
+    identity: type-id
+    .element?: (lambda (x) (predicate-capability-slice? slice-name pred-op x)))
+  CapHandleType)
+
+(.def (CapabilityRegistry. self [ContractProtocolMixin.])
+  feature-name:        'tier1-capability-mop-registry
+  implementation-name: 'wait-free-atomic-persistent-map-clos-registry
+  zero-ulp-exact?:     #t
+  .register!:          register-capability-slice!
+  .unregister!:        unregister-capability-slice!
+  .active:             active-capability-slice
+  .resolve:            resolve-capability-slice
+  .with-slice:         with-capability-slice
+  .invoke:             invoke-capability-slice
+  .predicate?:         predicate-capability-slice?)

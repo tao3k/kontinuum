@@ -8,8 +8,16 @@
 ;;; verifier & delimited-continuation clause-level rollback benchmark
 ;;; demonstrating cross-clause constraints CFG/XGrammar cannot express.
 
-(import "../../runtime/continuation/objects.ss"
-        "../../runtime/recurrent-state/objects.ss")
+(import (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 compiler-cap-kv-pool?
+                 compiler-cap-reset
+                 compiler-cap-backtrack!
+                 compiler-cap-backtrack-effect?
+                 compiler-cap-make-initial-paged-state
+                 compiler-cap-state-fork
+                 compiler-cap-state-append-token
+                 compiler-cap-state-reclaim!
+                 compiler-cap-kv-pool-stats))
 (export list-every
         list-any
         list-last
@@ -85,7 +93,7 @@
           (set! issues (cons `(limit-exceeded (limit . ,limit-num) (max . ,max-limit)) issues)))
         (:- (reverse issues) :list)))))
 
-(def (run-dependent-sql-rollback-benchmark (pool : kv-pool))
+(def (run-dependent-sql-rollback-benchmark (pool :~ compiler-cap-kv-pool?))
   => :list
   (let* ((catalog '(("orders" . ("order_id" "customer_id" "amount_usd" "created_at"))
                     ("users"  . ("user_id" "email" "tier"))))
@@ -97,19 +105,19 @@
          (rollbacks 0)
          (st0 (foldl (lambda (tok acc)
                        (set! kont-toks (+ kont-toks 1))
-                       (state-append-token acc tok))
-                     (make-initial-state pool PagedKVState.)
+                       (compiler-cap-state-append-token acc tok))
+                     (compiler-cap-make-initial-paged-state pool)
                      prefix-toks))
-         (cp-where (state-fork st0)))
+         (cp-where (compiler-cap-state-fork st0)))
     ;; Clause 1: WHERE clause — attempt 1 uses `email` (belongs to `users`, NOT `orders`!)
     (let ((st-after-where
            (let retry-where ((candidates '(("WHERE" "email" "=" "'a'") ("WHERE" "amount_usd" ">" "50"))))
              (let* ((clause (car candidates))
-                    (res (reset
+                    (res (compiler-cap-reset
                            (let* ((st-try (foldl (lambda (tok acc)
                                                    (set! kont-toks (+ kont-toks 1))
-                                                   (state-append-token acc tok))
-                                                 (state-fork cp-where)
+                                                   (compiler-cap-state-append-token acc tok))
+                                                 (compiler-cap-state-fork cp-where)
                                                  clause))
                                   (where-col (cadr clause))
                                   (issues (validate-sql-dependent-contract
@@ -118,23 +126,23 @@
                                st-try
                                (begin
                                  (set! kont-wasted (+ kont-wasted (length clause)))
-                                 (state-reclaim! st-try)
-                                 (backtrack! issues)))))))
-               (if (backtrack-effect? res)
+                                 (compiler-cap-state-reclaim! st-try)
+                                 (compiler-cap-backtrack! issues)))))))
+               (if (compiler-cap-backtrack-effect? res)
                  (begin
                    (set! rollbacks (+ rollbacks 1))
                    (retry-where (cdr candidates)))
                  res)))))
       ;; Clause 2: LIMIT clause — attempt 1 uses `LIMIT 5000` (> max 100), attempt 2 `LIMIT 50`
-      (let* ((cp-limit (state-fork st-after-where))
+      (let* ((cp-limit (compiler-cap-state-fork st-after-where))
              (st-final
               (let retry-limit ((candidates '(("LIMIT" "5000" ";") ("LIMIT" "50" ";"))))
                 (let* ((clause (car candidates))
-                       (res (reset
+                       (res (compiler-cap-reset
                               (let* ((st-try (foldl (lambda (tok acc)
                                                       (set! kont-toks (+ kont-toks 1))
-                                                      (state-append-token acc tok))
-                                                    (state-fork cp-limit)
+                                                      (compiler-cap-state-append-token acc tok))
+                                                    (compiler-cap-state-fork cp-limit)
                                                     clause))
                                      (lim (string->number (cadr clause)))
                                      (issues (validate-sql-dependent-contract
@@ -143,26 +151,26 @@
                                   st-try
                                   (begin
                                     (set! kont-wasted (+ kont-wasted (length clause)))
-                                    (state-reclaim! st-try)
-                                    (backtrack! issues)))))))
-                  (if (backtrack-effect? res)
+                                    (compiler-cap-state-reclaim! st-try)
+                                    (compiler-cap-backtrack! issues)))))))
+                  (if (compiler-cap-backtrack-effect? res)
                     (begin
                       (set! rollbacks (+ rollbacks 1))
                       (retry-limit (cdr candidates)))
                     res)))))
         ;; Reclaim all handles cleanly and verify zero KV leaks
-        (state-reclaim! st-final)
-        (state-reclaim! cp-limit)
-        (state-reclaim! st-after-where)
-        (state-reclaim! cp-where)
-        (state-reclaim! st0)
+        (compiler-cap-state-reclaim! st-final)
+        (compiler-cap-state-reclaim! cp-limit)
+        (compiler-cap-state-reclaim! st-after-where)
+        (compiler-cap-state-reclaim! cp-where)
+        (compiler-cap-state-reclaim! st0)
         ;; CFG-only baseline: 3 full attempts x 19 tokens = 57 total, 38 wasted!
         (let* ((cfg-total 57)
                (cfg-wasted 38)
                (waste-red-pct (inexact->exact
                                (round (* 100.0 (- 1.0 (/ (exact->inexact kont-wasted)
                                                          (exact->inexact cfg-wasted)))))))
-               (stats (kv-pool-stats pool)))
+               (stats (compiler-cap-kv-pool-stats pool)))
           `((sql-accepted? . #t)
             (kontinuum-tokens . ,kont-toks)
             (kontinuum-wasted . ,kont-wasted)
@@ -196,7 +204,7 @@
       (set! issues (cons `(invalid-window (start . ,start-epoch) (end . ,end-epoch)) issues)))
     (:- (reverse issues) :list)))
 
-(def (run-dependent-json-plus-rollback-benchmark (pool : kv-pool))
+(def (run-dependent-json-plus-rollback-benchmark (pool :~ compiler-cap-kv-pool?))
   => :list
   (let* ((prefix-toks '("{" "\"invoice_id\"" ":" "\"inv-42\"" ","
                         "\"items\"" ":" "["
@@ -206,21 +214,21 @@
          (rollbacks 0)
          (st0 (foldl (lambda (tok acc)
                        (set! kont-toks (+ kont-toks 1))
-                       (state-append-token acc tok))
-                     (make-initial-state pool PagedKVState.)
+                       (compiler-cap-state-append-token acc tok))
+                     (compiler-cap-make-initial-paged-state pool)
                      prefix-toks))
-         (cp-item2 (state-fork st0)))
+         (cp-item2 (compiler-cap-state-fork st0)))
     ;; Item 2: attempt 1 duplicates SKU "gpu-h100" (CFG-valid JSON, semantically illegal!)
     (let ((st-after-item2
            (let retry-item ((cands '((("{" "\"sku\"" ":" "\"gpu-h100\"" "," "\"subtotal_cents\"" ":" "8000" "}" "]") . ("gpu-h100" . 8000))
                                      (("{" "\"sku\"" ":" "\"nvlink-sw\"" "," "\"subtotal_cents\"" ":" "8000" "}" "]") . ("nvlink-sw" . 8000)))))
              (let* ((toks (caar cands))
                     (item2 (cdar cands))
-                    (res (reset
+                    (res (compiler-cap-reset
                            (let* ((st-try (foldl (lambda (tok acc)
                                                    (set! kont-toks (+ kont-toks 1))
-                                                   (state-append-token acc tok))
-                                                 (state-fork cp-item2)
+                                                   (compiler-cap-state-append-token acc tok))
+                                                 (compiler-cap-state-fork cp-item2)
                                                  toks))
                                   (issues (validate-json-plus-dependent-contract
                                             (list '("gpu-h100" . 12000) item2) 20000 100 200)))
@@ -228,24 +236,24 @@
                                st-try
                                (begin
                                  (set! kont-wasted (+ kont-wasted (length toks)))
-                                 (state-reclaim! st-try)
-                                 (backtrack! issues)))))))
-               (if (backtrack-effect? res)
+                                 (compiler-cap-state-reclaim! st-try)
+                                 (compiler-cap-backtrack! issues)))))))
+               (if (compiler-cap-backtrack-effect? res)
                  (begin (set! rollbacks (+ rollbacks 1)) (retry-item (cdr cands)))
                  res)))))
       ;; Footer: attempt 1 declares total=25000 (!= 12000+8000) & start>=end; attempt 2 fixes both!
-      (let* ((cp-foot (state-fork st-after-item2))
+      (let* ((cp-foot (compiler-cap-state-fork st-after-item2))
              (st-final
               (let retry-foot ((cands '((("," "\"total\"" ":" "25000" "," "\"end\"" ":" "90" "}") . (25000 . 90))
                                         (("," "\"total\"" ":" "20000" "," "\"end\"" ":" "200" "}") . (20000 . 200)))))
                 (let* ((toks (caar cands))
                        (tot (cadr (car cands)))
                        (end-ep (cddr (car cands)))
-                       (res (reset
+                       (res (compiler-cap-reset
                               (let* ((st-try (foldl (lambda (tok acc)
                                                       (set! kont-toks (+ kont-toks 1))
-                                                      (state-append-token acc tok))
-                                                    (state-fork cp-foot)
+                                                      (compiler-cap-state-append-token acc tok))
+                                                    (compiler-cap-state-fork cp-foot)
                                                     toks))
                                      (issues (validate-json-plus-dependent-contract
                                                '(("gpu-h100" . 12000) ("nvlink-sw" . 8000)) tot 100 end-ep)))
@@ -253,23 +261,23 @@
                                   st-try
                                   (begin
                                     (set! kont-wasted (+ kont-wasted (length toks)))
-                                    (state-reclaim! st-try)
-                                    (backtrack! issues)))))))
-                  (if (backtrack-effect? res)
+                                    (compiler-cap-state-reclaim! st-try)
+                                    (compiler-cap-backtrack! issues)))))))
+                  (if (compiler-cap-backtrack-effect? res)
                     (begin (set! rollbacks (+ rollbacks 1)) (retry-foot (cdr cands)))
                     res)))))
-        (state-reclaim! st-final)
-        (state-reclaim! cp-foot)
-        (state-reclaim! st-after-item2)
-        (state-reclaim! cp-item2)
-        (state-reclaim! st0)
+        (compiler-cap-state-reclaim! st-final)
+        (compiler-cap-state-reclaim! cp-foot)
+        (compiler-cap-state-reclaim! st-after-item2)
+        (compiler-cap-state-reclaim! cp-item2)
+        (compiler-cap-state-reclaim! st0)
         ;; Full valid JSON = 18 + 10 + 9 = 37 tokens; CFG-only baseline retries 3 full payloads (111 total, 74 wasted)!
         (let* ((cfg-total 111)
                (cfg-wasted 74)
                (waste-red-pct (inexact->exact
                                (round (* 100.0 (- 1.0 (/ (exact->inexact kont-wasted)
                                                          (exact->inexact cfg-wasted)))))))
-               (stats (kv-pool-stats pool)))
+               (stats (compiler-cap-kv-pool-stats pool)))
           `((json-plus-accepted? . #t)
             (kontinuum-tokens . ,kont-toks)
             (kontinuum-wasted . ,kont-wasted)
@@ -307,7 +315,7 @@
         (set! issues (cons `(return-type-mismatch (got . ,expr-type) (expected . ,expected-ret)) issues)))))
     (:- (reverse issues) :list)))
 
-(def (run-dependent-typescript-rollback-benchmark (pool : kv-pool))
+(def (run-dependent-typescript-rollback-benchmark (pool :~ compiler-cap-kv-pool?))
   => :list
   (let* ((symtab '(("orderId" . string) ("amountCents" . number) ("summary" . OrderSummary)))
          (const-names '("orderId" "amountCents"))
@@ -319,10 +327,10 @@
          (rollbacks 0)
          (st0 (foldl (lambda (tok acc)
                        (set! kont-toks (+ kont-toks 1))
-                       (state-append-token acc tok))
-                     (make-initial-state pool PagedKVState.)
+                       (compiler-cap-state-append-token acc tok))
+                     (compiler-cap-make-initial-paged-state pool)
                      prefix-toks))
-         (cp-stmt1 (state-fork st0)))
+         (cp-stmt1 (compiler-cap-state-fork st0)))
     ;; Statement 1: attempt 1 mutates `const amountCents` (CFG-valid TS, type-illegal!)
     (let ((st-after-s1
            (let retry-s1 ((cands '((("amountCents" "=" "amountCents" "+" "fee" ";") . ("amountCents" . number))
@@ -330,11 +338,11 @@
              (let* ((toks (caar cands))
                     (ident (cadr (car cands)))
                     (kind (if (string=? (car toks) "const") 'decl 'assign))
-                    (res (reset
+                    (res (compiler-cap-reset
                            (let* ((st-try (foldl (lambda (tok acc)
                                                    (set! kont-toks (+ kont-toks 1))
-                                                   (state-append-token acc tok))
-                                                 (state-fork cp-stmt1)
+                                                   (compiler-cap-state-append-token acc tok))
+                                                 (compiler-cap-state-fork cp-stmt1)
                                                  toks))
                                   (issues (if (eq? kind 'decl)
                                             '()
@@ -344,24 +352,24 @@
                                st-try
                                (begin
                                  (set! kont-wasted (+ kont-wasted (length toks)))
-                                 (state-reclaim! st-try)
-                                 (backtrack! issues)))))))
-               (if (backtrack-effect? res)
+                                 (compiler-cap-state-reclaim! st-try)
+                                 (compiler-cap-backtrack! issues)))))))
+               (if (compiler-cap-backtrack-effect? res)
                  (begin (set! rollbacks (+ rollbacks 1)) (retry-s1 (cdr cands)))
                  res)))))
       ;; Statement 2: attempt 1 returns `orderId` (`string` != `OrderSummary`); attempt 2 returns `summary`!
-      (let* ((cp-ret (state-fork st-after-s1))
+      (let* ((cp-ret (compiler-cap-state-fork st-after-s1))
              (st-final
               (let retry-ret ((cands '((("return" "orderId" ";" "}") . ("orderId" . string))
                                        (("return" "summary" ";" "}") . ("summary" . OrderSummary)))))
                 (let* ((toks (caar cands))
                        (ident (cadr (car cands)))
                        (etype (cddr (car cands)))
-                       (res (reset
+                       (res (compiler-cap-reset
                               (let* ((st-try (foldl (lambda (tok acc)
                                                       (set! kont-toks (+ kont-toks 1))
-                                                      (state-append-token acc tok))
-                                                    (state-fork cp-ret)
+                                                      (compiler-cap-state-append-token acc tok))
+                                                    (compiler-cap-state-fork cp-ret)
                                                     toks))
                                      (issues (validate-typescript-dependent-contract
                                                symtab const-names 'OrderSummary 'return ident etype)))
@@ -369,23 +377,23 @@
                                   st-try
                                   (begin
                                     (set! kont-wasted (+ kont-wasted (length toks)))
-                                    (state-reclaim! st-try)
-                                    (backtrack! issues)))))))
-                  (if (backtrack-effect? res)
+                                    (compiler-cap-state-reclaim! st-try)
+                                    (compiler-cap-backtrack! issues)))))))
+                  (if (compiler-cap-backtrack-effect? res)
                     (begin (set! rollbacks (+ rollbacks 1)) (retry-ret (cdr cands)))
                     res)))))
-        (state-reclaim! st-final)
-        (state-reclaim! cp-ret)
-        (state-reclaim! st-after-s1)
-        (state-reclaim! cp-stmt1)
-        (state-reclaim! st0)
+        (compiler-cap-state-reclaim! st-final)
+        (compiler-cap-state-reclaim! cp-ret)
+        (compiler-cap-state-reclaim! st-after-s1)
+        (compiler-cap-state-reclaim! cp-stmt1)
+        (compiler-cap-state-reclaim! st0)
         ;; Valid TS function = 23 + 9 + 4 = 36 tokens; CFG-only baseline retries 3 full functions (108 total, 72 wasted)!
         (let* ((cfg-total 108)
                (cfg-wasted 72)
                (waste-red-pct (inexact->exact
                                (round (* 100.0 (- 1.0 (/ (exact->inexact kont-wasted)
                                                          (exact->inexact cfg-wasted)))))))
-               (stats (kv-pool-stats pool)))
+               (stats (compiler-cap-kv-pool-stats pool)))
           `((ts-accepted? . #t)
             (kontinuum-tokens . ,kont-toks)
             (kontinuum-wasted . ,kont-wasted)

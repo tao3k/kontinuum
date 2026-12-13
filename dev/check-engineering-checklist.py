@@ -177,10 +177,25 @@ def main() -> int:
     milestone_comment_hits = 0
     stale_mutex_comment_hits = 0
     digit_filenames = []
+    std_imports_higher = []
+    compiler_imports_higher = []
+    profiles_imports_runtime = []
     kernel_imports_higher = []
     non_server_imports_server = []
     edges = collections.defaultdict(set)
     pkgs = set()
+
+    def record_tier_edge(src_top, path, lineno, tgt_top, tgt):
+        if src_top == "std" and tgt_top != "std":
+            std_imports_higher.append((path, lineno, tgt))
+        if src_top == "compiler" and tgt_top not in ("std", "compiler"):
+            compiler_imports_higher.append((path, lineno, tgt))
+        if src_top == "profiles" and tgt_top in ("runtime", "reasoning", "server"):
+            profiles_imports_runtime.append((path, lineno, tgt))
+        if src_top == "kernel" and tgt_top in ("runtime", "models", "reasoning", "server"):
+            kernel_imports_higher.append((path, lineno, tgt))
+        if src_top != "server" and tgt_top == "server":
+            non_server_imports_server.append((path, lineno, tgt))
 
     for d in TOP_DIRS:
         if not os.path.isdir(d):
@@ -240,10 +255,7 @@ def main() -> int:
                     for m in rx_imp.finditer(code):
                         tgt = m.group(1)
                         tgt_top = tgt.split("/")[0]
-                        if d == "kernel" and tgt_top in ("runtime", "models", "reasoning", "server"):
-                            kernel_imports_higher.append((p, idx, tgt))
-                        if d != "server" and tgt_top == "server":
-                            non_server_imports_server.append((p, idx, tgt))
+                        record_tier_edge(d, p, idx, tgt_top, tgt)
                         if p.count("/") >= 2 and tgt != pkg:
                             edges[pkg].add(tgt)
                     for m in rx_rel_imp.finditer(code):
@@ -251,6 +263,7 @@ def main() -> int:
                         parts = norm.split(os.sep)
                         if len(parts) >= 2 and parts[0] in top_dir_set:
                             tgt = f"{parts[0]}/{parts[1]}"
+                            record_tier_edge(d, p, idx, parts[0], tgt)
                             if p.count("/") >= 2 and tgt != pkg:
                                 edges[pkg].add(tgt)
 
@@ -285,6 +298,9 @@ def main() -> int:
     print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
+        f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
+        f"COMPILER_IMPORTS_HIGHER={len(compiler_imports_higher)} "
+        f"PROFILES_IMPORTS_RUNTIME={len(profiles_imports_runtime)} "
         f"KERNEL_IMPORTS_HIGHER={len(kernel_imports_higher)} "
         f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)}"
     )
@@ -311,6 +327,12 @@ def main() -> int:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:
         hard_failures.append(f"OVER_800_LOC={over_800}")
+    if std_imports_higher:
+        hard_failures.append(f"STD_IMPORTS_HIGHER={std_imports_higher[:10]}")
+    if compiler_imports_higher:
+        hard_failures.append(f"COMPILER_IMPORTS_HIGHER={compiler_imports_higher[:10]}")
+    if profiles_imports_runtime:
+        hard_failures.append(f"PROFILES_IMPORTS_RUNTIME={profiles_imports_runtime[:10]}")
     if kernel_imports_higher:
         hard_failures.append(f"KERNEL_IMPORTS_HIGHER={kernel_imports_higher[:10]}")
     if non_server_imports_server:

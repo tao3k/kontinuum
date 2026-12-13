@@ -5,7 +5,6 @@
 ;;; Top-Level Yuanxu `Std.Cache` Domain Interface (`std/cache/interface.ss`).
 
 (import (only-in :clan/poo/object .def .o)
-        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 

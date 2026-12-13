@@ -12,7 +12,10 @@
         :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/objects
         :clan/poo/object
         (only-in :clan/poo/type Type. Record define-type String Bool List Or Exactly element? validate)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 make-compiler-recurrent-kv-capability
+                 register-compiler-recurrent-kv-capability!))
 
 (export (struct-out kv-pool)
         create-kv-pool
@@ -233,3 +236,15 @@
       (lambda ((id :- :fixnum)) (kv-pool-set-tier! pool id 'hbm))
       (.@ st block-ids))
     (void)))
+
+;; Register compiler recurrent-KV slice into Tier-1 registry (Theorem 63).
+(register-compiler-recurrent-kv-capability!
+  (make-compiler-recurrent-kv-capability
+    'runtime-recurrent-state-objects
+    kv-pool?
+    (lambda (pool) (make-initial-state pool PagedKVState.))
+    state-fork
+    state-append-token
+    state-reclaim!
+    state-tokens
+    kv-pool-stats))

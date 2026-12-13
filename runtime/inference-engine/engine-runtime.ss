@@ -21,7 +21,12 @@
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-engine-capability
-                 register-substrate-engine-capability!))
+                 register-substrate-engine-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 make-compiler-batch-exec-capability
+                 register-compiler-batch-exec-capability!
+                 make-compiler-metal-eval-capability
+                 register-compiler-metal-eval-capability!))
 
 (export (import: :tao3k/kontinuum/runtime/inference-engine/model-objects)
         (import: :tao3k/kontinuum/runtime/inference-engine/model-formats)
@@ -420,3 +425,26 @@
     c-kont-decode-ctx-create
     c-kont-decode-ctx-destroy
     c-kont-model-decode-step))
+
+;; Register compiler batch-exec & metal-eval slices into Tier-1 registry (Theorem 63).
+(register-compiler-batch-exec-capability!
+  (make-compiler-batch-exec-capability
+    'runtime-inference-engine-batch-exec
+    c-kont-batch-ctx-create
+    c-kont-batch-ctx-destroy
+    c-kont-batch-reset
+    c-kont-batch-push-unmasked
+    c-kont-batch-push
+    c-kont-batch-exec
+    c-kont-batch-result-token))
+
+(register-compiler-metal-eval-capability!
+  (make-compiler-metal-eval-capability
+    'runtime-inference-engine-metal-eval
+    c-kont-metal-available
+    c-kont-metal-eval-reset-worker
+    c-kont-metal-eval-is-healthy
+    c-kont-metal-eval-last-compile-us
+    c-kont-metal-eval-last-baseline-us
+    c-kont-metal-eval-last-candidate-us
+    c-kont-metal-eval-candidate-0ulp))

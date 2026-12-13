@@ -25,8 +25,17 @@
                  token-event?
                  token-event-token-kind
                  token-event-lexeme)
-        "../../runtime/continuation/objects.ss"
-        "../../runtime/recurrent-state/objects.ss"
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 compiler-cap-kv-pool?
+                 compiler-cap-reset
+                 compiler-cap-backtrack!
+                 compiler-cap-backtrack-effect?
+                 compiler-cap-make-initial-paged-state
+                 compiler-cap-state-fork
+                 compiler-cap-state-append-token
+                 compiler-cap-state-reclaim!
+                 compiler-cap-state-tokens
+                 compiler-cap-kv-pool-stats)
         "funcs.ss")
 
 (export plan-dsl-syntax
@@ -290,7 +299,7 @@
 ;;;
 ;;; `model-step-fn` takes `(prefix-tokens banned-at-step)` and returns an ordered
 ;;; list of ranked candidate tokens (highest-probability first).
-(def (decode-with-structural-contract (pool : kv-pool)
+(def (decode-with-structural-contract (pool :~ compiler-cap-kv-pool?)
                                       (model-step-fn : :procedure)
                                       (max-steps : :fixnum := 64))
   => decode-report
@@ -309,7 +318,7 @@
     ;; Recursive continuation-checkpointed decoder:
     ;; captures a delimited continuation at each valid statement boundary.
     (def (decode-loop st checkpoint-st checkpoint-prefix first-bad-tok-since-cp)
-      (let* ((prefix (state-tokens st))
+      (let* ((prefix (compiler-cap-state-tokens st))
              (done? (and (pair? prefix) (string=? (list-last prefix) "}"))))
         (if (or done? (>= tokens-generated max-steps))
           st
@@ -329,10 +338,10 @@
                           (loop-c (cdr cs) acc))))))))
             (if (null? valid-cands)
               ;; Trigger delimited continuation backtrack!
-              (backtrack! 'no-valid-candidate)
+              (compiler-cap-backtrack! 'no-valid-candidate)
               (let* ((chosen (car valid-cands))
-                     (next-st (state-append-token st chosen))
-                     (next-prefix (state-tokens next-st))
+                     (next-st (compiler-cap-state-append-token st chosen))
+                     (next-prefix (compiler-cap-state-tokens next-st))
                      (tracked-bad (or first-bad-tok-since-cp
                                       (and (not (equal? prefix checkpoint-prefix))
                                            #f)
@@ -343,16 +352,16 @@
                     ;; If a valid statement just closed, promote to new checkpoint!
                     (let ((is-boundary? (string=? chosen ";")))
                       (if is-boundary?
-                        (let ((forked-cp (state-fork next-st)))
+                        (let ((forked-cp (compiler-cap-state-fork next-st)))
                           (let ((res
-                                 (reset
+                                 (compiler-cap-reset
                                    (decode-loop next-st forked-cp next-prefix #f))))
-                            (if (backtrack-effect? res)
+                            (if (compiler-cap-backtrack-effect? res)
                               (begin
                                 (set! backtracks (+ backtracks 1))
-                                (decode-loop (state-fork forked-cp) forked-cp next-prefix #f))
+                                (decode-loop (compiler-cap-state-fork forked-cp) forked-cp next-prefix #f))
                               (begin
-                                (set! kv-reclaimed (+ kv-reclaimed (state-reclaim! forked-cp)))
+                                (set! kv-reclaimed (+ kv-reclaimed (compiler-cap-state-reclaim! forked-cp)))
                                 res))))
                         (decode-loop next-st checkpoint-st checkpoint-prefix
                                      (if (string=? chosen "=") #f tracked-bad))))
@@ -370,25 +379,25 @@
                              (bad-tok (list-ref (reverse next-prefix) (- ban-offset 1))))
                         (set! tokens-wasted (+ tokens-wasted wasted))
                         (ban-token! before-bad bad-tok)
-                        (set! kv-reclaimed (+ kv-reclaimed (state-reclaim! next-st)))
-                        (backtrack! issues)))))))))))
+                        (set! kv-reclaimed (+ kv-reclaimed (compiler-cap-state-reclaim! next-st)))
+                        (compiler-cap-backtrack! issues)))))))))))
 
-    (let* ((init-st (make-initial-state pool PagedKVState.))
-           (root-cp (state-fork init-st))
+    (let* ((init-st (compiler-cap-make-initial-paged-state pool))
+           (root-cp (compiler-cap-state-fork init-st))
            (final-st
             (let retry ((cur-st init-st) (attempts 0))
-              (let ((res (reset (decode-loop cur-st root-cp '() #f))))
-                (if (and (backtrack-effect? res) (< attempts 8))
+              (let ((res (compiler-cap-reset (decode-loop cur-st root-cp '() #f))))
+                (if (and (compiler-cap-backtrack-effect? res) (< attempts 8))
                   (begin
                     (set! backtracks (+ backtracks 1))
-                    (retry (state-fork root-cp) (+ attempts 1)))
-                  (if (backtrack-effect? res) cur-st res)))))
-           (final-src (join-tokens (state-tokens final-st)))
+                    (retry (compiler-cap-state-fork root-cp) (+ attempts 1)))
+                  (if (compiler-cap-backtrack-effect? res) cur-st res)))))
+           (final-src (join-tokens (compiler-cap-state-tokens final-st)))
            (artifact (parse-plan-source final-src))
            (accepted? (parse-artifact-success? artifact))
            (poo-obj (and accepted? (project-plan-poo artifact)))
            (issues (if accepted? (validate-plan-poo poo-obj) '(syntax-error))))
-      (set! kv-reclaimed (+ kv-reclaimed (state-reclaim! root-cp)))
+      (set! kv-reclaimed (+ kv-reclaimed (compiler-cap-state-reclaim! root-cp)))
       (make-decode-report
        'kontinuum-structural-poo
        (and accepted? (null? issues))
@@ -399,13 +408,13 @@
        syntax-masked
        backtracks
        kv-reclaimed
-       (kv-pool-stats pool)
+       (compiler-cap-kv-pool-stats pool)
        (parser-machine-grammar-digest plan-dsl-parser)))))
 
 ;;; Baseline comparator modeling vLLM + external post-hoc validator:
 ;;; Generates the full sequence blindly, validates only after `}`, and retries
 ;;; the ENTIRE sequence from scratch on failure.
-(def (baseline-generate-then-retry (pool : kv-pool) (attempt-streams : :list))
+(def (baseline-generate-then-retry (pool :~ compiler-cap-kv-pool?) (attempt-streams : :list))
   => decode-report
   (let ((tokens-generated 0)
         (tokens-wasted 0)
@@ -415,13 +424,13 @@
       (if (null? streams)
         (make-decode-report 'vllm-generate-then-retry #f "" #f
                             tokens-generated tokens-wasted 0 attempts
-                            kv-reclaimed (kv-pool-stats pool)
+                            kv-reclaimed (compiler-cap-kv-pool-stats pool)
                             (parser-machine-grammar-digest plan-dsl-parser))
         (let* ((toks (car streams))
                (st (foldl (lambda (tok acc)
                            (set! tokens-generated (+ tokens-generated 1))
-                           (state-append-token acc tok))
-                         (make-initial-state pool PagedKVState.)
+                           (compiler-cap-state-append-token acc tok))
+                         (compiler-cap-make-initial-paged-state pool)
                          toks))
                (src (join-tokens toks))
                (artifact (parse-plan-source src))
@@ -440,17 +449,18 @@
              0
              (- attempts 1)
              kv-reclaimed
-             (kv-pool-stats pool)
+             (compiler-cap-kv-pool-stats pool)
              (parser-machine-grammar-digest plan-dsl-parser))
             (begin
               (set! tokens-wasted (+ tokens-wasted (length toks)))
-              (set! kv-reclaimed (+ kv-reclaimed (state-reclaim! st)))
+              (set! kv-reclaimed (+ kv-reclaimed (compiler-cap-state-reclaim! st)))
               (loop (cdr streams)))))))))
 
 ;;; Multi-violation adversarial benchmark (Syntax traps + Duplicate Step Name
 ;;; + Cumulative Budget Overflow across a 3-step plan) comparing Kontinuum
 ;;; incremental rollback vs. stateless generate-then-retry.
-(def (run-adversarial-contract-benchmark (kont-pool : kv-pool) (base-pool : kv-pool))
+(def (run-adversarial-contract-benchmark (kont-pool :~ compiler-cap-kv-pool?)
+                                         (base-pool :~ compiler-cap-kv-pool?))
   => :list
   (let* ((model-step
           (lambda (prefix _banned)

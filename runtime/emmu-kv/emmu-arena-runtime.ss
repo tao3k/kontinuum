@@ -24,7 +24,10 @@
         :tao3k/kontinuum/std/algorithms/byte-dfa
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-arena-capability
-                 register-substrate-arena-capability!))
+                 register-substrate-arena-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 make-compiler-bitset-capability
+                 register-compiler-bitset-capability!))
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab)
         (import: :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu)
@@ -182,5 +185,13 @@
     emmu-seq-append-new-block!
     emmu-seq-ensure-writable-block!
     emmu-arena-bench-cow-ops))
+
+;; Register compiler bitset slice into Tier-1 registry (Theorem 63).
+(register-compiler-bitset-capability!
+  (make-compiler-bitset-capability
+    'runtime-emmu-kv-bitset
+    emmu-bitset-create
+    emmu-bitset-allow!
+    emmu-bitset-destroy!))
 
 

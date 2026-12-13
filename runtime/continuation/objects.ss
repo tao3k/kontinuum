@@ -9,6 +9,9 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 make-compiler-continuation-capability
+                 register-compiler-continuation-capability!)
         "./funcs.ss"
         "../concurrency/objects.ss")
 (export continuation-backend-symbol
@@ -236,3 +239,11 @@
                                  reason))))))))))
       (make-nested-control-report episodes completed aborts tool-suspends
                                   marks-ok? linear-blocked? zero-leak?))))
+
+;; Register compiler continuation slice into Tier-1 registry (Theorem 63).
+(register-compiler-continuation-capability!
+  (make-compiler-continuation-capability
+    'runtime-continuation-objects
+    reset-thunk
+    backtrack!
+    backtrack-effect?))

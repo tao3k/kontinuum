@@ -14,8 +14,28 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 substrate-cap-backend-available
+                 substrate-cap-model-create
+                 substrate-cap-model-destroy!
+                 substrate-cap-model-kv-block-bytes
+                 substrate-cap-arena-create
+                 substrate-cap-arena-destroy!
+                 substrate-cap-arena-live-blocks
+                 substrate-cap-seq-create
+                 substrate-cap-seq-fork
+                 substrate-cap-seq-release-all!)
+        (only-in :tao3k/kontinuum/std/contracts/compiler-exec-capability
+                 compiler-cap-batch-ctx-create
+                 compiler-cap-batch-ctx-destroy!
+                 compiler-cap-batch-reset!
+                 compiler-cap-batch-push-unmasked!
+                 compiler-cap-batch-push!
+                 compiler-cap-batch-exec!
+                 compiler-cap-batch-result-token
+                 compiler-cap-bitset-create
+                 compiler-cap-bitset-allow!
+                 compiler-cap-bitset-destroy!)
         :gerbil-ascent/program/api
         (only-in "../graph-ir/objects.ss"
                  make-transformer-decode-graph
@@ -198,60 +218,60 @@
                       (mk (vector-ref masks b)))
                   (when sq
                     (vector-set! seqs b #f)
-                    (emmu-seq-release-all! sq))
+                    (substrate-cap-seq-release-all! sq))
                   (when mk
                     (vector-set! masks b #f)
-                    (emmu-bitset-destroy! mk)))
+                    (compiler-cap-bitset-destroy! mk)))
                 (free-b (fx+ b 1))))
             (when root
-              (let ((r root)) (set! root #f) (emmu-seq-release-all! r)))
+              (let ((r root)) (set! root #f) (substrate-cap-seq-release-all! r)))
             (when bctx
-              (let ((bc bctx)) (set! bctx #f) (c-kont-batch-ctx-destroy bc)))
+              (let ((bc bctx)) (set! bctx #f) (compiler-cap-batch-ctx-destroy! bc)))
             (when arena
-              (let ((ar arena)) (set! arena #f) (emmu-arena-destroy! ar)))
+              (let ((ar arena)) (set! arena #f) (substrate-cap-arena-destroy! ar)))
             (when model
-              (let ((md model)) (set! model #f) (c-kont-model-destroy md)))))
+              (let ((md model)) (set! model #f) (substrate-cap-model-destroy! md)))))
         (dynamic-wind
           (lambda () (void))
           (lambda ()
-            (set! model (c-kont-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
-            (let ((kv-bytes (c-kont-model-kv-block-bytes model)))
-              (set! arena (emmu-arena-create (+ (* batch-size 4) 16) kv-bytes))
-              (set! bctx (c-kont-batch-ctx-create model batch-size 64))
-              (set! root (emmu-seq-create arena 16)))
+            (set! model (substrate-cap-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
+            (let ((kv-bytes (substrate-cap-model-kv-block-bytes model)))
+              (set! arena (substrate-cap-arena-create (+ (* batch-size 4) 16) kv-bytes))
+              (set! bctx (compiler-cap-batch-ctx-create model batch-size 64))
+              (set! root (substrate-cap-seq-create arena 16)))
             ;; Prefill 4 shared prefix tokens into 1 physical COW slab
             (let pfill ((p 0) (tok 1))
               (when (< p tokens-per-block)
-                (c-kont-batch-reset bctx)
-                (c-kont-batch-push-unmasked bctx root p tok)
-                (c-kont-batch-exec model bctx det-flag)
-                (pfill (+ p 1) (c-kont-batch-result-token bctx 0))))
+                (compiler-cap-batch-reset! bctx)
+                (compiler-cap-batch-push-unmasked! bctx root p tok)
+                (compiler-cap-batch-exec! model bctx det-flag)
+                (pfill (+ p 1) (compiler-cap-batch-result-token bctx 0))))
             ;; Fork B sequences sharing root COW slab + per-sequence vocab bitset
             (let init ((b 0))
               (when (< b batch-size)
-                (let ((bs (emmu-bitset-create vocab-size))
+                (let ((bs (compiler-cap-bitset-create vocab-size))
                       (lo (+ 4 (* (modulo b 8) 6))))
-                  (emmu-bitset-allow! bs lo)
-                  (emmu-bitset-allow! bs (+ lo 1))
-                  (vector-set! seqs b (emmu-seq-fork root))
+                  (compiler-cap-bitset-allow! bs lo)
+                  (compiler-cap-bitset-allow! bs (+ lo 1))
+                  (vector-set! seqs b (substrate-cap-seq-fork root))
                   (vector-set! masks b bs))
                 (init (+ b 1))))
             ;; Timed execution of approved C11 kernel plan
             (let ((t0 (time->seconds (current-time))))
               (let sloop ((s 0))
                 (when (< s decode-steps)
-                  (c-kont-batch-reset bctx)
+                  (compiler-cap-batch-reset! bctx)
                   (let push ((b 0))
                     (when (< b batch-size)
-                      (c-kont-batch-push bctx (vector-ref seqs b)
-                                         (+ tokens-per-block s)
-                                         (vector-ref cur-toks b)
-                                         (vector-ref masks b))
+                      (compiler-cap-batch-push! bctx (vector-ref seqs b)
+                                                (+ tokens-per-block s)
+                                                (vector-ref cur-toks b)
+                                                (vector-ref masks b))
                       (push (+ b 1))))
-                  (c-kont-batch-exec model bctx det-flag)
+                  (compiler-cap-batch-exec! model bctx det-flag)
                   (let collect ((b 0))
                     (when (< b batch-size)
-                      (let ((nt (c-kont-batch-result-token bctx b))
+                      (let ((nt (compiler-cap-batch-result-token bctx b))
                             (lo (+ 4 (* (modulo b 8) 6))))
                         (set! total-tokens (+ total-tokens 1))
                         (unless (or (= nt lo) (= nt (+ lo 1)))
@@ -262,7 +282,7 @@
               (let* ((elapsed-us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
                      (c-token-us (max 1 (quotient elapsed-us (max 1 total-tokens))))
                      (det-ok? (if (= det-flag 1)
-                                (and (= (c-kont-backend-available "cpu") 1) (> batch-size 0))
+                                (and (= (substrate-cap-backend-available "cpu") 1) (> batch-size 0))
                                 #t)))
                 ;; Release sequences before sampling live-after so arena reports exact 0 leaks
                 (let free-b ((b 0 :- :fixnum))
@@ -271,14 +291,14 @@
                           (mk (vector-ref masks b)))
                       (when sq
                         (vector-set! seqs b #f)
-                        (emmu-seq-release-all! sq))
+                        (substrate-cap-seq-release-all! sq))
                       (when mk
                         (vector-set! masks b #f)
-                        (emmu-bitset-destroy! mk)))
+                        (compiler-cap-bitset-destroy! mk)))
                     (free-b (fx+ b 1))))
                 (when root
-                  (let ((r root)) (set! root #f) (emmu-seq-release-all! r)))
-                (let ((live-after (emmu-arena-live-blocks arena)))
+                  (let ((r root)) (set! root #f) (substrate-cap-seq-release-all! r)))
+                (let ((live-after (substrate-cap-arena-live-blocks arena)))
                   (cleanup-native-handles!)
                   (make-approved-plan-report
                     (regime-context-name regime)
