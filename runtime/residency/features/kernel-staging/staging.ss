@@ -23,7 +23,6 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-roofline-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
@@ -101,15 +100,7 @@
   (ptq1-amx-swiglu-8x32      (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 1 dim))
   (ptq1-amx-swiglu-16x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 2 dim))
   (ptq1-amx-swiglu-24x32     (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-mx32-swiglu 3 dim))
-  ;; Stage XIX (ADR-0069): 7 active FastCommodity 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline
-  (ptq1-amx-gemm-16x32-clut  (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-gemm 16 32 dim))
-  (ptq1-amx-gemm-32x32-clut  (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-gemm 32 32 dim))
-  (ptq1-amx-swiglu-16x32-clut (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-swiglu 16 dim))
-  (ptq1-amx-swiglu-32x32-clut (_tgt dim _bm _prom?) (stage-msl-ptq1-amx-clut-swiglu 32 dim))
-  (ptq1-b1-gemv-nr4          (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-gemv dim))
-  (ptq1-b1-swiglu-nr4        (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-swiglu dim))
-  (ptq1-b1-multi-nr4         (_tgt dim _bm _prom?) (stage-msl-ptq1-b1-nr4-multi dim))
-  ;; Stage XX: 6 Fast Raw PTQ1_0 Pareto KDT kernels (slots 109..114, 100% shaders_ptq1_x3_fast.h closure)
+  ;; Fast Raw PTQ1_0 Pareto KDT kernels (slots 109..114)
   (ptq1-gemm-bm4-tglut-nr4   (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-gemm-bm 4 4 #t dim))
   (ptq1-gemm-bm8-tglut-nr2   (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-gemm-bm 8 2 #f dim))
   (ptq1-swiglu-bm4-tglut-nr2 (_tgt dim _bm _prom?) (stage-msl-ptq1-fast-swiglu-bm 4 2 #t dim))

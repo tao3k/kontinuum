@@ -141,7 +141,6 @@
         "features/graph-ast/graph-pipeline-objects"
         "features/unary-quant-ast/ternary-quant-core-amx-ast"
         "features/unary-quant-ast/unary-quant-fast-ast"
-        "features/unary-quant-ast/unary-quant-roofline-ast"
         "features/shader-bundles/kernel-pipeline"
         "features/shader-bundles/shader-bundles-core"
         "features/shader-bundles/shader-bundles-mla"

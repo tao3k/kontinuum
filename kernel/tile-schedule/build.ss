@@ -11,5 +11,6 @@
       '("ascend-davinci-ub-cube-router"
         "funcs"
         "online-solver"
+        "tile-descriptor-catalog"
         "tile-dispatch-solver"
         "graph-dag-analyzer")))

@@ -134,7 +134,7 @@
       (check (element? AlgorithmContract EngramPriorTable.) => #t)
       (check (element? AlgorithmContract UnifiedTileEngine.) => #t)
       (check (element? AlgorithmContract CsrSccGraphAnalyzer.) => #t)
-      (check (.@ UnifiedTileEngine. feature-name) => 'roofline-tile-engine)
+      (check (.@ UnifiedTileEngine. feature-name) => 'pareto-tile-engine)
       (check (.@ CsrSccGraphAnalyzer. feature-name) => 'csr-dag-analyzer)
       (check (pair? (.call UnifiedTileEngine. describe)) => #t)
       (check (pair? (.call CsrSccGraphAnalyzer. describe)) => #t))

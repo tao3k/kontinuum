@@ -5,8 +5,8 @@
 ;;; Profile-Driven Tile Dispatch Facade (`runtime/decode/graph-dispatch-spec.ss`).
 ;;;
 ;;; Thin control-plane adapter bridging binary graph wire-dtype headers into
-;;; the formal `UnifiedTileEngine.` (`roofline-tile-engine` /
-;;; `pareto-roofline-sram-occupancy-solver`), parameterized strictly by the
+;;; the formal `UnifiedTileEngine.` (`pareto-tile-engine` /
+;;; `pareto-sram-occupancy-dispatch-solver`), parameterized strictly by the
 ;;; active `AcceleratorProfileContract` JSON profile and exact graph `(N, K)`
 ;;; tensor geometry. ZERO hardcoded hardware thresholds, ZERO model-specific
 ;;; dimensions, ZERO FFI, ZERO vendor syntax.

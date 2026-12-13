@@ -29,16 +29,12 @@
         MXFP4DequantProto.
         Q2tDequantProto.
         Ptq1DequantProto.
-        Ptq1ClutDequantProto.
         AccumProto.
         Amx8x64AccumProto.
         Amx8x32AccumProto.
         Amx16x32AccumProto.
         Amx24x32AccumProto.
         Amx16x64AccumProto.
-        Amx8x64ClutAccumProto.
-        Amx16x32ClutAccumProto.
-        Amx32x32ClutAccumProto.
         TgLutBm4AccumProto.
         TgLutBm8AccumProto.
         CudaSmemBm8AccumProto.

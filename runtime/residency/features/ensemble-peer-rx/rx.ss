@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/residency/features/ensemble-peer-rx
 ;;; Feature:   ActorTransportWireDirectReplyProtocol
 ;;;
 ;;; Symmetric Native `:std/actor` Per-Peer RX Lane Actor, Remote Wire
 ;;; `DirectReplyPeer` Dispatch, and Hardware-Adaptive Disconnect-Pool Policy
-;;; (`server/actor-protocol/ensemble-peer-rx.ss`, `REQ-NATWDRP-2..4`).
+;;; (`runtime/residency/features/ensemble-peer-rx/rx.ss`).
 ;;;
-;;; Mirrors `ensemble-peer-tx.ss`:
+;;; Mirrors `runtime/residency/features/ensemble-peer-tx/tx.ss`:
 ;;;   - Spawns per-channel RX actors (`kont-wire-rx` / `kont-kv-rx`) via native
 ;;;     `(spawn-actor thunk '() name #f)` + eager `(actor-local-state)`.
 ;;;   - Dispatches inbound wire envelopes to local actors, `LocalActor` reply
@@ -54,7 +54,7 @@
         spawn-channel-rx-actor!)
 
 ;; ============================================================================
-;; 1. POO Hardware-Adaptive Disconnect-Hook Pool Policy (`REQ-NATWDRP-4`)
+;; 1. POO Hardware-Adaptive Disconnect-Hook Pool Policy 
 ;; ============================================================================
 ;; Matches Lean 4 `adaptiveDisconnectWorkers` (`ActorTransportWireDirectReplyProtocolSafety.lean`).
 
@@ -165,7 +165,7 @@
   (void))
 
 ;; ============================================================================
-;; 3. Native `spawn-actor` Per-Peer RX Lane Actor (`REQ-NATWDRP-3`)
+;; 3. Native `spawn-actor` Per-Peer RX Lane Actor 
 ;; ============================================================================
 ;; `rx-counters` layout:
 ;;   `#(frames-recv bytes-recv rx-reads rx-raw-slabs rx-raw-direct rx-fast-rpc wire-fastpath-skips)`

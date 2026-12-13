@@ -1,7 +1,7 @@
 {
   "name": "unified-amx",
   "feature-name": "unified-memory-matrix-engine",
-  "solver-implementation": "pareto-roofline-sram-occupancy-solver",
+  "solver-implementation": "pareto-sram-occupancy-dispatch-solver",
   "backend-id": "metal",
   "device-class": "unified-gpu",
   "memory-topology": "unified",

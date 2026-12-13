@@ -520,7 +520,6 @@
         "qtwo",
         "ssm-gqa",
         "ptq-amx",
-        "ptq-roofline",
         "ptq-fast"
       ],
       "state-kind": 2,
@@ -561,16 +560,6 @@
       "mode": "replace",
       "spec-groups": [
         "ptq-amx"
-      ],
-      "state-kind": 2,
-      "weight-dtype": "ptq1_0",
-      "require-audit-zero-ulp": false
-    },
-    {
-      "profile-id": "apple8-ptq1-s18-roofline",
-      "mode": "replace",
-      "spec-groups": [
-        "ptq-roofline"
       ],
       "state-kind": 2,
       "weight-dtype": "ptq1_0",

@@ -242,6 +242,7 @@
       +kernel-staging
       +batch-prep-lanes
       +ensemble-peer-tx
+      +ensemble-peer-rx
       +semantic-repair-actor
       +crucible-cadence)
     (substrate-bridge)
@@ -301,7 +302,7 @@
       +graph-ast
       +shader-bundles)
     (tile-schedule
-      +roofline-tile-engine
+      +pareto-tile-engine
       +csr-dag-analyzer)
     (tile-crucible)
 

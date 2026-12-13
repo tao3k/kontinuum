@@ -118,7 +118,7 @@
                [(.cc Function. inputs: [JointCostProfileType (List DemandWindowType)] outputs: [JointScheduleDecisionType])]
                lower-schedule-to-metal-plan:
                [(.cc Function. inputs: [SchedProgramType JointScheduleDecisionType] outputs: [MetalExecPlanType])]
-               roofline-tile-engine: [Object optional: #t]
+               pareto-tile-engine: [Object optional: #t]
                csr-dag-analyzer: [Object optional: #t])
        identity: 'tile-schedule/scope
        sealed: #t))

@@ -87,7 +87,7 @@
   (.cc (Record
         name:                    [String  default: "unified-amx"]
         feature-name:            [String  default: "unified-memory-matrix-engine"]
-        solver-implementation:   [String  default: "pareto-roofline-sram-occupancy-solver"]
+        solver-implementation:   [String  default: "pareto-sram-occupancy-dispatch-solver"]
         backend-id:              [String  default: "metal"]
         device-class:            [String  default: "unified-gpu"]
         memory-topology:         [String  default: "unified"]

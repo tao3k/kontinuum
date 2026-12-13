@@ -40,7 +40,7 @@ package KontinuumMultiActorEpistemicAdmissionQos {
 
     part def MicroQuantumGpuDispatcher {
         attribute yuanxuNamespace : String = "Kernel.tile-schedule";
-        attribute featureMount : String = "+roofline-tile-engine";
+        attribute featureMount : String = "+pareto-tile-engine";
         attribute localCapAloneInsufficient : Boolean = true;
         attribute globalBankCheckMandatory : Boolean = true;
     }

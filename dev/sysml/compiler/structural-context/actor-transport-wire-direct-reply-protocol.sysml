@@ -31,7 +31,7 @@ package KontinuumActorTransportWireDirectReplyProtocol {
   }
 
   requirement def <'REQ-NATWDRP-3'> SymmetricNativeSpawnActorRxLaneModularization {
-    doc /* server/actor-protocol/ensemble-peer-rx.ss extracts inbound wire envelope/fast-rpc/raw-slab dispatch and spawns per-channel RX actors via native spawn-actor with eager actor-local-state, bringing ensemble-host.ss cleanly below 650 lines while preserving 100 percent of public ABI. */
+    doc /* runtime/residency/features/ensemble-peer-rx/rx.ss (mounted via Runtime.residency +ensemble-peer-rx) extracts inbound wire envelope/fast-rpc/raw-slab dispatch and spawns per-channel RX actors via native spawn-actor with eager actor-local-state, bringing ensemble-host.ss cleanly below 650 lines while preserving 100 percent of public ABI. */
   }
 
   requirement def <'REQ-NATWDRP-4'> DrainBeforeStopDisconnectHookDispatchPool {

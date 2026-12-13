@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-schedule/graph-dag-analyzer
         :tao3k/kontinuum/kernel/tile-schedule/interface
-        (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/roofline-tile-engine/interface rte.)
+        (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/pareto-tile-engine/interface rte.)
         (prefix-in :tao3k/kontinuum/kernel/tile-schedule/features/csr-dag-analyzer/interface dag.)
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/qwen/module
@@ -305,15 +305,15 @@
         (check (s32vector-ref preds 6) => 916)
         (check (s32vector-ref preds 7) => 17)))
 
-    (test-case "10. UnifiedTileEngine POO feature contracts, 6 hardware profiles, register zero-spill & smooth Roofline"
-      ;; Yuanxu POO feature contracts on TileSchedule (+roofline-tile-engine, +csr-dag-analyzer)
+    (test-case "10. UnifiedTileEngine POO feature contracts, 6 hardware profiles, register zero-spill & Pareto occupancy"
+      ;; Yuanxu POO feature contracts on TileSchedule (+pareto-tile-engine, +csr-dag-analyzer)
       (let* ((base-scope (.@ (.@ TileSchedule core) exports))
              (s1 ((.@ rte.Feature refine) base-scope))
              (s2 ((.@ dag.Feature refine) s1)))
         (check (.call (.@ rte.Feature contract) .element? s1) => #t)
         (check (.call (.@ dag.Feature contract) .element? s2) => #t)
-        (check (.@ (.@ s2 roofline-tile-engine) feature) => 'roofline-tile-engine)
-        (check (.@ (.@ s2 roofline-tile-engine) implementation) => 'pareto-roofline-sram-occupancy-solver)
+        (check (.@ (.@ s2 pareto-tile-engine) feature) => 'pareto-tile-engine)
+        (check (.@ (.@ s2 pareto-tile-engine) implementation) => 'pareto-sram-occupancy-dispatch-solver)
         (check (.@ (.@ s2 csr-dag-analyzer) feature) => 'csr-dag-analyzer)
         (check (.@ (.@ s2 csr-dag-analyzer) implementation) => 'csr-tarjan-scc-critical-path-and-dirty-cone))
       ;; Algebraic SRAM & FP32-equiv register-file zero-spill guard across profiles
@@ -342,7 +342,7 @@
       (for-each
         (lambda (p)
           (check (string? (.@ p feature-name)) => #t)
-          (check (.@ p solver-implementation) => "pareto-roofline-sram-occupancy-solver")
+          (check (.@ p solver-implementation) => "pareto-sram-occupancy-dispatch-solver")
           (check (eq? (select-recurrent-commit-policy p) 'async-snapshot-zero-replay) => #t)
           (check (tile-dispatch-plan? (solve-tile-dispatch-plan p 'linear 'q4_0 32 4096 2560 #t #t)) => #t))
         (list UnifiedAmxProfile. DiscreteTensorProfile. DiscreteMatrixProfile.

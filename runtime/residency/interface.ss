@@ -58,5 +58,6 @@
               kernel-staging
               batch-prep-lanes
               ensemble-peer-tx
+              ensemble-peer-rx
               semantic-repair-actor
               crucible-cadence))

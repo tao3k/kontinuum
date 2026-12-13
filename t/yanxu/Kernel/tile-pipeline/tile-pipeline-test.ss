@@ -212,24 +212,20 @@
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fastmath 'cuda-sm90)) => #f)
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)))
 
-    (test-case "Stage XVIII..XX Contract-First POO + Method-Combination GPU Pipeline (24 kernels, cross-backend CUDA/Metal, .defmethod-bundle)"
-      (check (length +all-gpu-kernels+) => 24)
+    (test-case "Contract-First POO + Method-Combination GPU Pipeline (17 kernels, cross-backend CUDA/Metal, .defmethod-bundle)"
+      (check (length +all-gpu-kernels+) => 17)
       ;; Verify 100% parity between POO lowering and AOT platform spec tables!
       (check (map lower-gpu-kernel->spec +ssm-gqa-kernels+) => +macos-apple-silicon-ssm-gqa-specs+)
       (check (map lower-gpu-kernel->spec +ptq1-amx-kernels+) => +macos-apple-silicon-ptq1-amx-specs+)
-      (check (map lower-gpu-kernel->spec +ptq1-s18-roofline-kernels+) => +macos-apple-silicon-ptq1-s18-roofline-specs+)
       (check (map lower-gpu-kernel->spec +ptq1-x3-fast-kernels+) => +macos-apple-silicon-ptq1-x3-fast-specs+)
       (check (element? DequantAxisContract Ptq1DequantProto.) => #t)
-      (check (element? DequantAxisContract Ptq1ClutDequantProto.) => #t)
       (check (element? AccumAxisContract Amx16x32AccumProto.) => #t)
-      (check (element? AccumAxisContract Amx32x32ClutAccumProto.) => #t)
       (check (element? EpilogueAxisContract IdentityEpilogueProto.) => #t)
       (check (element? EpilogueAxisContract FusedSwiGLUUpBiasEpilogueProto.) => #t)
       ;; Verify lazy POO slot fixed-point derivation (1-line concrete kernel declarations!)
       (check (.@ Ptq1Amx16x32SwiGLU. op-key) => 'ptq1-amx-swiglu-16x32)
       (check (.@ Ptq1Amx16x32SwiGLU. eval-op) => "ptq1_amx_swiglu_16x32")
       (check (.@ Ptq1Amx16x32SwiGLU. default-bm) => 16)
-      (check (.@ Ptq1Amx32x32ClutSwiGLU. op-key) => 'ptq1-amx-swiglu-32x32-clut)
       (check (.@ Ptq1FastGemmBm4Nr4. op-key) => 'ptq1-gemm-bm4-tglut-nr4)
       (check (.@ Ptq1FastSwiGLUBm8Nr1. op-key) => 'ptq1-swiglu-bm8-tglut-nr1)
       (let ((digs (make-hash-table)))
@@ -246,7 +242,7 @@
                 (when (= (c-kont-backend-available "metal") 1)
                   (check (c-kont-metal-verify-msl-compiles s.msl-source s.fn-name) => 1)))))
           +all-gpu-kernels+)
-        (check (hash-length digs) => 24))
+        (check (hash-length digs) => 17))
       ;; Verify 1-line open extensibility through `gpu-kernel-pipeline` + `cst-append` method combinations!
       ;; Brand-new BM=2 NR=4 kernel inherits ALL includes/helpers/params/SRAM/prologue/kloop/epilogue automatically!
       (def-gpu-kernel Ptq1FastGemmBm2Nr4.

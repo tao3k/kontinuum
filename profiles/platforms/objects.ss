@@ -35,7 +35,6 @@
         MacOSAppleSiliconQ2tKernelProfile.
         MacOSAppleSiliconSsmGqaKernelProfile.
         MacOSAppleSiliconPtq1AmxKernelProfile.
-        MacOSAppleSiliconPtq1RooflineKernelProfile.
         MacOSAppleSiliconPtq1FastKernelProfile.
         CudaSm89KernelProfile.
         CudaSm90KernelProfile.)
@@ -132,13 +131,6 @@
   state-kind: 'ssm-snapshot
   weight-dtype: 'ptq1_0
   staged-specs: (map lower-gpu-kernel->spec +ptq1-amx-kernels+)
-  require-audit-0ulp?: #f)
-
-(.def (MacOSAppleSiliconPtq1RooflineKernelProfile. @ [MacOSAppleSiliconKernelProfile.])
-  profile-id: 'apple8-ptq1-s18-roofline
-  state-kind: 'ssm-snapshot
-  weight-dtype: 'ptq1_0
-  staged-specs: (map lower-gpu-kernel->spec +ptq1-s18-roofline-kernels+)
   require-audit-0ulp?: #f)
 
 (.def (MacOSAppleSiliconPtq1FastKernelProfile. @ [MacOSAppleSiliconKernelProfile.])

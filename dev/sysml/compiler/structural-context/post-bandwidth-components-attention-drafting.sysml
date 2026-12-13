@@ -70,7 +70,7 @@ package KontinuumPostBandwidthComponents {
     }
 
     requirement <'REQ-PBC-4'> RecalibratedRooflineAndZeroGpuSchedulerRequirement {
-        doc /* Kernel.tile-schedule +roofline-tile-engine MUST optimize VCV inside the
+        doc /* Kernel.tile-schedule +pareto-tile-engine MUST optimize VCV inside the
              * `[800 us, 1500 us]` VSync-admissible window rather than unconstrained max GB/s,
              * and Server.scheduler-plane MUST route purely symbolic requests (`0` unresolved
              * bifurcations) with `0` GPU submissions. */

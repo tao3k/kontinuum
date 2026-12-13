@@ -23,7 +23,6 @@
          'unary-quant-amx-wide-k-ast
          'unary-quant-fast-ast
          'unary-quant-pretrans-ast
-         'unary-quant-roofline-ast
          'unary-quant-single-batch-fast-ast
          'unary-quant-strict-ast))))
 

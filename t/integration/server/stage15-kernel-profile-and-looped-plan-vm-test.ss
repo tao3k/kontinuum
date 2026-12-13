@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
+        :tao3k/kontinuum/server/wire/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/kernel-staging/staging
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
@@ -393,20 +393,7 @@
                 (check (hash-get s-amx "promoted") => 6)
                 (check (hash-get s-amx "rejected") => 0)
                 (check (c-kont-metal-pso-generation) => 11))
-              ;; 3. Promote all 7 active Stage XVIII-1 2x-Occupancy CLUT AMX & B=1 NR=4 Roofline kernels
-              (let ((s-s18 (stage-and-promote-kernel-profile!
-                             +kernel-profile-apple8-ptq1-s18-roofline+
-                             evo
-                             '((hidden . 5120))
-                             #t
-                             cache-dir
-                             0
-                             "metal")))
-                (check (hash-get s-s18 "synthesized") => 7)
-                (check (hash-get s-s18 "promoted") => 7)
-                (check (hash-get s-s18 "rejected") => 0)
-                (check (c-kont-metal-pso-generation) => 18))
-              ;; 4. Promote all 6 Stage XX Fast PTQ1_0 Pareto KDT kernels (slots 109..114, 100% shaders_ptq1_x3_fast.h!)
+              ;; 3. Promote all 6 Fast PTQ1_0 Pareto KDT kernels (slots 109..114)
               (let ((s-fast (stage-and-promote-kernel-profile!
                               +kernel-profile-apple8-ptq1-x3-fast+
                               evo
@@ -418,8 +405,8 @@
                 (check (hash-get s-fast "synthesized") => 6)
                 (check (hash-get s-fast "promoted") => 6)
                 (check (hash-get s-fast "rejected") => 0)
-                (check (c-kont-metal-pso-generation) => 24))
-              ;; 5. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
+                (check (c-kont-metal-pso-generation) => 17))
+              ;; 4. Fail-closed negative mutant on qwen35_sigmoid_gate_0ulp MUST be rejected!
               (let* ((bad-src
                        (string-append
                          "#include <metal_stdlib>\nusing namespace metal;\n"
@@ -428,8 +415,8 @@
                          " if (gid < c) x[gid] = x[gid] * 2.0f + g[gid] * 0.0f; }\n"))
                      (rc (c-kont-metal-eval-candidate-0ulp "qwen35_sigmoid_gate_0ulp" bad-src "bad_sig" 256 4)))
                 (check rc => 0)
-                (check (c-kont-metal-pso-generation) => 24))
-              ;; 6. Genesis rollback resets all 24 newly promoted PSOs cleanly
+                (check (c-kont-metal-pso-generation) => 17))
+              ;; 5. Genesis rollback resets all 17 newly promoted PSOs cleanly
               (c-kont-metal-rollback-psos)
               (check (c-kont-metal-pso-generation) => 0))
             (lambda ()

@@ -41,7 +41,6 @@
         +macos-apple-silicon-q2t-specs+
         +macos-apple-silicon-ssm-gqa-specs+
         +macos-apple-silicon-ptq1-amx-specs+
-        +macos-apple-silicon-ptq1-s18-roofline-specs+
         +macos-apple-silicon-ptq1-x3-fast-specs+
         +macos-apple-silicon-vpt-amx-specs+
         +kernel-profile-apple8-base+
@@ -51,7 +50,6 @@
         +kernel-profile-apple8-q2t+
         +kernel-profile-apple8-ssm-gqa+
         +kernel-profile-apple8-ptq1-amx+
-        +kernel-profile-apple8-ptq1-s18-roofline+
         +kernel-profile-apple8-ptq1-x3-fast+
         +kernel-profile-apple8-vpt-amx+)
 
@@ -95,7 +93,6 @@
       (list 'qtwo         (ProtoList PlatformStagedSpecContract) '())
       (list 'ssm-gqa      (ProtoList PlatformStagedSpecContract) '())
       (list 'ptq-amx      (ProtoList PlatformStagedSpecContract) '())
-      (list 'ptq-roofline (ProtoList PlatformStagedSpecContract) '())
       (list 'ptq-fast     (ProtoList PlatformStagedSpecContract) '())
       (list 'vpt-amx      (ProtoList PlatformStagedSpecContract) '()))))
 
@@ -140,7 +137,6 @@
 (def +macos-apple-silicon-q2t-specs+           (%lower-spec-group 'qtwo))
 (def +macos-apple-silicon-ssm-gqa-specs+       (%lower-spec-group 'ssm-gqa))
 (def +macos-apple-silicon-ptq1-amx-specs+      (%lower-spec-group 'ptq-amx))
-(def +macos-apple-silicon-ptq1-s18-roofline-specs+ (%lower-spec-group 'ptq-roofline))
 (def +macos-apple-silicon-ptq1-x3-fast-specs+  (%lower-spec-group 'ptq-fast))
 (def +macos-apple-silicon-vpt-amx-specs+       (%lower-spec-group 'vpt-amx))
 
@@ -151,7 +147,6 @@
         (cons 'qtwo         +macos-apple-silicon-q2t-specs+)
         (cons 'ssm-gqa      +macos-apple-silicon-ssm-gqa-specs+)
         (cons 'ptq-amx      +macos-apple-silicon-ptq1-amx-specs+)
-        (cons 'ptq-roofline +macos-apple-silicon-ptq1-s18-roofline-specs+)
         (cons 'ptq-fast     +macos-apple-silicon-ptq1-x3-fast-specs+)
         (cons 'vpt-amx      +macos-apple-silicon-vpt-amx-specs+)))
 
@@ -204,7 +199,6 @@
 (def +kernel-profile-apple8-q2t+               (%build-overlay-profile 'apple8-q2t))
 (def +kernel-profile-apple8-ssm-gqa+           (%build-overlay-profile 'apple8-ssm-gqa))
 (def +kernel-profile-apple8-ptq1-amx+          (%build-overlay-profile 'apple8-ptq1-amx))
-(def +kernel-profile-apple8-ptq1-s18-roofline+ (%build-overlay-profile 'apple8-ptq1-s18-roofline))
 (def +kernel-profile-apple8-ptq1-x3-fast+      (%build-overlay-profile 'apple8-ptq1-x3-fast))
 (def +kernel-profile-apple8-vpt-amx+           (%build-overlay-profile 'apple8-vpt-amx))
 

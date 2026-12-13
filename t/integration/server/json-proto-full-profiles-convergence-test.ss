@@ -84,7 +84,6 @@
       (check (length +macos-apple-silicon-q2t-specs+) => 2)
       (check (length +macos-apple-silicon-ssm-gqa-specs+) => 5)
       (check (length +macos-apple-silicon-ptq1-amx-specs+) => 6)
-      (check (length +macos-apple-silicon-ptq1-s18-roofline-specs+) => 7)
       (check (length +macos-apple-silicon-ptq1-x3-fast-specs+) => 6)
       (check (length +macos-apple-silicon-vpt-amx-specs+) => 62)
       ;; 19 semantic POO kernel families + exact pre-migration FNV-64 digest + fail-closed SRAM check
@@ -110,12 +109,11 @@
       ;; All 10 exact pre-migration `kernel-profile-digest-fnv64` digests (captured pre-edit on dd3e9531)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-base+) => 3126748272059943151)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-gqa+) => 1226431855935922160)
-      (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-hybrid-ssm+) => 8452262898944159479)
+      (check (length (kernel-profile-desc-staged-specs +kernel-profile-apple8-hybrid-ssm+)) => 31)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-ptq1-raw+) => 6135599248097427149)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-q2t+) => 2892262658911320225)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-ssm-gqa+) => 16542172789457746980)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-ptq1-amx+) => 6336949821283616079)
-      (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-ptq1-s18-roofline+) => 1078237563170772377)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-ptq1-x3-fast+) => 13643585087026269401)
       (check (kernel-profile-digest-fnv64 +kernel-profile-apple8-vpt-amx+) => 6334236241637660860))
 

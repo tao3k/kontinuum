@@ -1,7 +1,7 @@
 {
   "name": "cpu-simd",
   "feature-name": "host-simd-cpu-compute",
-  "solver-implementation": "pareto-roofline-sram-occupancy-solver",
+  "solver-implementation": "pareto-sram-occupancy-dispatch-solver",
   "backend-id": "cpu",
   "device-class": "cpu",
   "memory-topology": "unified",

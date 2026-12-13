@@ -39,17 +39,12 @@
         MXFP4DequantProto.
         Q2tDequantProto.
         Ptq1DequantProto.
-        Ptq1ClutDequantProto.
         AccumProto.
-        AmxClutAccumProto.
         Amx8x64AccumProto.
         Amx8x32AccumProto.
         Amx16x32AccumProto.
         Amx24x32AccumProto.
         Amx16x64AccumProto.
-        Amx8x64ClutAccumProto.
-        Amx16x32ClutAccumProto.
-        Amx32x32ClutAccumProto.
         TgLutBm4AccumProto.
         TgLutBm8AccumProto.
         CudaSmemBm8AccumProto.
@@ -85,25 +80,14 @@
         CrossBackendGpuKernel.
         Ptq1AmxKernel.
         Ptq1AmxSwiGLU.
-        Ptq1ClutAmxKernel.
-        Ptq1ClutSwiGLU.
-        Ptq1B1Nr4Kernel.
         SsmGqa0UlpKernel.
-        ;; Concrete Kernels (24 promoted POO kernels)
+        ;; Concrete Kernels (17 promoted POO kernels)
         Ptq1Amx8x32Gemm.
         Ptq1Amx16x32Gemm.
         Ptq1Amx24x32Gemm.
         Ptq1Amx8x32SwiGLU.
         Ptq1Amx16x32SwiGLU.
         Ptq1Amx24x32SwiGLU.
-        Ptq1Amx8x64ClutGemm.
-        Ptq1Amx16x32ClutGemm.
-        Ptq1Amx32x32ClutGemm.
-        Ptq1Amx16x32ClutSwiGLU.
-        Ptq1Amx32x32ClutSwiGLU.
-        Ptq1B1GemvNr4.
-        Ptq1B1SwiGLUNr4.
-        Ptq1B1MultiNr4.
         Ptq1FastGemmBm4Nr4.
         Ptq1FastGemmBm8Nr2.
         Ptq1FastSwiGLUBm4Nr2.
@@ -116,7 +100,6 @@
         Qwen35SigmoidGate.
         Qwen35GdnVPerm.
         +ptq1-amx-kernels+
-        +ptq1-s18-roofline-kernels+
         +ptq1-x3-fast-kernels+
         +ssm-gqa-kernels+
         +all-gpu-kernels+)
@@ -238,7 +221,6 @@
 (.def (MXFP4DequantProto.    @ DequantProto.) dtype-id: 'mxfp4)
 (.def (Q2tDequantProto.      @ DequantProto.) dtype-id: 'q2t)
 (.def (Ptq1DequantProto.     @ DequantProto.) dtype-id: 'ptq1_0)
-(.def (Ptq1ClutDequantProto. @ DequantProto.) dtype-id: 'ptq1_0 audit-0ulp?: #f)
 
 (.def AccumProto.
   axis: 'accum
@@ -246,15 +228,11 @@
   tile-m: 8 tile-n: 64 mt-tiles: 1
   audit-0ulp?: #t)
 
-(.def (AmxClutAccumProto.      @ AccumProto.)       audit-0ulp?: #f)
 (.def (Amx8x64AccumProto.      @ AccumProto.)       accum-id: 'amx-8x64       tile-m: 8  tile-n: 64 mt-tiles: 1)
 (.def (Amx8x32AccumProto.      @ AccumProto.)       accum-id: 'amx-8x32       tile-m: 8  tile-n: 32 mt-tiles: 1)
 (.def (Amx16x32AccumProto.     @ AccumProto.)       accum-id: 'amx-16x32      tile-m: 16 tile-n: 32 mt-tiles: 2 audit-0ulp?: #f)
 (.def (Amx24x32AccumProto.     @ AccumProto.)       accum-id: 'amx-24x32      tile-m: 24 tile-n: 32 mt-tiles: 3 audit-0ulp?: #f)
 (.def (Amx16x64AccumProto.     @ AccumProto.)       accum-id: 'amx-16x64      tile-m: 16 tile-n: 64 mt-tiles: 2)
-(.def (Amx8x64ClutAccumProto.  @ AmxClutAccumProto.) accum-id: 'amx-8x64-clut  tile-m: 8  tile-n: 64 mt-tiles: 1)
-(.def (Amx16x32ClutAccumProto. @ AmxClutAccumProto.) accum-id: 'amx-16x32-clut tile-m: 16 tile-n: 32 mt-tiles: 2)
-(.def (Amx32x32ClutAccumProto. @ AmxClutAccumProto.) accum-id: 'amx-32x32-clut tile-m: 32 tile-n: 32 mt-tiles: 4)
 (.def (TgLutBm4AccumProto.     @ AccumProto.)       accum-id: 'tglut-bm4      tile-m: 4  tile-n: 16 mt-tiles: 1)
 (.def (TgLutBm8AccumProto.     @ AccumProto.)       accum-id: 'tglut-bm8      tile-m: 8  tile-n: 8  mt-tiles: 1)
 (.def (CudaSmemBm8AccumProto.  @ AccumProto.)       accum-id: 'cuda-smem-bm8  tile-m: 8  tile-n: 8  mt-tiles: 1)
@@ -301,18 +279,6 @@
               (acc (prototype AccumProto.))
               (epi (prototype FusedSwiGLUEpilogueProto.)))
   (string->symbol (string-append "ptq1-amx-swiglu-" (%tile-dims-tag acc))))
-
-(.defmethod (tile-kernel-op-key
-              (deq (prototype Ptq1ClutDequantProto.))
-              (acc (prototype AccumProto.))
-              (epi (prototype IdentityEpilogueProto.)))
-  (string->symbol (string-append "ptq1-amx-gemm-" (%tile-dims-tag acc) "-clut")))
-
-(.defmethod (tile-kernel-op-key
-              (deq (prototype Ptq1ClutDequantProto.))
-              (acc (prototype AccumProto.))
-              (epi (prototype FusedSwiGLUEpilogueProto.)))
-  (string->symbol (string-append "ptq1-amx-swiglu-" (%tile-dims-tag acc) "-clut")))
 
 (.defmethod (tile-kernel-fn-prefix
               (deq (prototype DequantProto.))
@@ -470,25 +436,7 @@
 (def-gpu-kernel Ptq1Amx16x32SwiGLU. (@ Ptq1AmxSwiGLU.) accum-proto: Amx16x32AccumProto.)
 (def-gpu-kernel Ptq1Amx24x32SwiGLU. (@ Ptq1AmxSwiGLU.) accum-proto: Amx24x32AccumProto.)
 
-;; ── Family B1: Stage XVIII-1 2x-Occupancy CLUT AMX Roofline ──
-(def-gpu-kernel Ptq1ClutAmxKernel. (@ TileComposedKernel.) dequant-proto: Ptq1ClutDequantProto.)
-(def-gpu-kernel Ptq1ClutSwiGLU.    (@ Ptq1ClutAmxKernel.)  epilogue-proto: FusedSwiGLUUpBiasEpilogueProto.)
-
-(def-gpu-kernel Ptq1Amx8x64ClutGemm.   (@ Ptq1ClutAmxKernel.) accum-proto: Amx8x64ClutAccumProto.)
-(def-gpu-kernel Ptq1Amx16x32ClutGemm.  (@ Ptq1ClutAmxKernel.) accum-proto: Amx16x32ClutAccumProto.)
-(def-gpu-kernel Ptq1Amx32x32ClutGemm.  (@ Ptq1ClutAmxKernel.) accum-proto: Amx32x32ClutAccumProto.)
-(def-gpu-kernel Ptq1Amx16x32ClutSwiGLU.(@ Ptq1ClutSwiGLU.)    accum-proto: Amx16x32ClutAccumProto.)
-(def-gpu-kernel Ptq1Amx32x32ClutSwiGLU.(@ Ptq1ClutSwiGLU.)    accum-proto: Amx32x32ClutAccumProto.)
-
-;; ── Family B2: Stage XVIII-1 B=1 NR=4 Roofline ──
-(def-gpu-kernel Ptq1B1Nr4Kernel. (@ DirectMslKernel.)
-  min-dim: 128 dim-align: 128 default-bm: 1 require-0ulp?: #f)
-
-(def-gpu-kernel Ptq1B1GemvNr4.   (@ Ptq1B1Nr4Kernel.) op-key: 'ptq1-b1-gemv-nr4)
-(def-gpu-kernel Ptq1B1SwiGLUNr4. (@ Ptq1B1Nr4Kernel.) op-key: 'ptq1-b1-swiglu-nr4)
-(def-gpu-kernel Ptq1B1MultiNr4.  (@ Ptq1B1Nr4Kernel.) op-key: 'ptq1-b1-multi-nr4)
-
-;; ── Family B3: Stage XX MOP-Pipeline Fast PTQ1_0 Pareto KDT (slots 109..114) ──
+;; ── Family B3: MOP-Pipeline Fast PTQ1_0 Pareto KDT (slots 109..114) ──
 (def-gpu-kernel Ptq1FastGemmBm4Nr4.   (@ Ptq1SimdBmGemmKernel.)   default-bm: 4 nr-rows: 4 use-h2?: #t)
 (def-gpu-kernel Ptq1FastGemmBm8Nr2.   (@ Ptq1SimdBmGemmKernel.)   default-bm: 8 nr-rows: 2 use-h2?: #f)
 (def-gpu-kernel Ptq1FastSwiGLUBm4Nr2. (@ Ptq1SimdBmSwiGLUKernel.) default-bm: 4 nr-rows: 2 use-h2?: #t)
@@ -513,11 +461,6 @@
   (list Ptq1Amx8x32Gemm. Ptq1Amx16x32Gemm. Ptq1Amx24x32Gemm.
         Ptq1Amx8x32SwiGLU. Ptq1Amx16x32SwiGLU. Ptq1Amx24x32SwiGLU.))
 
-(def +ptq1-s18-roofline-kernels+
-  (list Ptq1Amx16x32ClutGemm. Ptq1Amx32x32ClutGemm.
-        Ptq1Amx16x32ClutSwiGLU. Ptq1Amx32x32ClutSwiGLU.
-        Ptq1B1GemvNr4. Ptq1B1SwiGLUNr4. Ptq1B1MultiNr4.))
-
 (def +ptq1-x3-fast-kernels+
   (list Ptq1FastGemmBm4Nr4. Ptq1FastGemmBm8Nr2.
         Ptq1FastSwiGLUBm4Nr2. Ptq1FastSwiGLUBm8Nr1.
@@ -528,5 +471,4 @@
         Qwen35SplitQg. Qwen35SigmoidGate. Qwen35GdnVPerm.))
 
 (def +all-gpu-kernels+
-  (append +ssm-gqa-kernels+ +ptq1-amx-kernels+
-          +ptq1-s18-roofline-kernels+ +ptq1-x3-fast-kernels+))
+  (append +ssm-gqa-kernels+ +ptq1-amx-kernels+ +ptq1-x3-fast-kernels+))

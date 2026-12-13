@@ -2,19 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu Feature refinement object for `(tile-schedule +roofline-tile-engine)`.
+;;; Yuanxu Feature refinement object for `(tile-schedule +pareto-tile-engine)`.
 
 (import (only-in :clan/poo/object .o object?)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)
 
-(export TileScheduleRooflineEngineExports
-        EnableTileScheduleRooflineEngine)
+(export TileScheduleParetoEngineExports
+        EnableTileScheduleParetoEngine)
 
-(def TileScheduleRooflineEngineExports
-  (.o (feature := 'roofline-tile-engine)
-      (implementation := 'pareto-roofline-sram-occupancy-solver)
-      (library := 'tao3k/kontinuum/kernel/tile-schedule/features/roofline-tile-engine/interface)
+(def TileScheduleParetoEngineExports
+  (.o (feature := 'pareto-tile-engine)
+      (implementation := 'pareto-sram-occupancy-dispatch-solver)
+      (library := 'tao3k/kontinuum/kernel/tile-schedule/features/pareto-tile-engine/interface)
       (engine := UnifiedTileEngine.)
       (contract := TileEngineContract)
       (descriptor-contract := TileKernelDescriptorContract)
@@ -30,6 +30,6 @@
       (ascend-ping-pong-ub-banks := ascend-ping-pong-ub-banks)
       (solve-ascend-davinci-attn-island := solve-ascend-davinci-attn-island)))
 
-(def (EnableTileScheduleRooflineEngine (inherited :~ object?))
+(def (EnableTileScheduleParetoEngine (inherited :~ object?))
   (.o (:: self inherited)
-      (roofline-tile-engine := TileScheduleRooflineEngineExports)))
+      (pareto-tile-engine := TileScheduleParetoEngineExports)))

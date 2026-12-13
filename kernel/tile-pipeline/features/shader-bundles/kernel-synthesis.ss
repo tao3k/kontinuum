@@ -15,7 +15,6 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/attention-moe-ast/qwen-hybrid-ops-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-roofline-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/kernels
         :tao3k/kontinuum/kernel/tile-pipeline/features/shader-bundles/kernel-pipeline)
 
@@ -74,37 +73,9 @@
         emit-amx-swiglu-upbias-epilogue-cst
         eff-op eff-fn (.@ target max-tg-sram-bytes)))))
 
-;; Stage XVIII-1 2x-Occupancy CLUT AMX GEMM (Ptq1ClutDequantProto. x IdentityEpilogueProto.)
-(.defmethod (emit-tile-kernel
-              (deq (prototype Ptq1ClutDequantProto.))
-              (acc (prototype AccumProto.))
-              (epi (prototype IdentityEpilogueProto.))
-              _target &key ((dim: dim) 5120) ((op-str: _op) "") ((fn-prefix: _pfx) ""))
-  (stage-msl-ptq1-amx-clut-gemm (.@ acc tile-m) (.@ acc tile-n) dim))
-
-;; Stage XVIII-1 2x-Occupancy CLUT AMX SwiGLU (Ptq1ClutDequantProto. x FusedSwiGLUEpilogueProto.)
-(.defmethod (emit-tile-kernel
-              (deq (prototype Ptq1ClutDequantProto.))
-              (acc (prototype AccumProto.))
-              (epi (prototype FusedSwiGLUEpilogueProto.))
-              _target &key ((dim: dim) 5120) ((op-str: _op) "") ((fn-prefix: _pfx) ""))
-  (stage-msl-ptq1-amx-clut-swiglu (.@ acc tile-m) dim))
-
 ;;; =========================================================================
-;;; 2. Single-Dispatch `synthesize-gpu-kernel` Methods for B=1 NR=4 & Audit0ULP
+;;; 2. Single-Dispatch `synthesize-gpu-kernel` Methods for Audit0ULP
 ;;; =========================================================================
-
-(.defmethod (synthesize-gpu-kernel
-              (kernel (prototype Ptq1B1GemvNr4.)) _target &key ((dim: dim) 5120) ((bm: _bm) 0))
-  (stage-msl-ptq1-b1-nr4-gemv dim))
-
-(.defmethod (synthesize-gpu-kernel
-              (kernel (prototype Ptq1B1SwiGLUNr4.)) _target &key ((dim: dim) 5120) ((bm: _bm) 0))
-  (stage-msl-ptq1-b1-nr4-swiglu dim))
-
-(.defmethod (synthesize-gpu-kernel
-              (kernel (prototype Ptq1B1MultiNr4.)) _target &key ((dim: dim) 5120) ((bm: _bm) 0))
-  (stage-msl-ptq1-b1-nr4-multi dim))
 
 (.defmethod (synthesize-gpu-kernel
               (kernel (prototype SsmF32AbBm8.)) _target &key ((dim: dim) 5120) ((bm: _bm) 0))

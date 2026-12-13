@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(tile-schedule/roofline-tile-engine)
+  requires: '(tile-schedule/pareto-tile-engine)
   implied-modules: '()
   refine: EnableTileScheduleCsrDagAnalyzer
   contract: TileScheduleCsrDagAnalyzerFeatureContract)

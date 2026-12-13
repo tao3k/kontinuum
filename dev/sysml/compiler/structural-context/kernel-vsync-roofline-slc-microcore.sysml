@@ -10,7 +10,7 @@ package KontinuumKernelVsyncRooflineSlcMicroCore {
 
     part def VsyncParetoRooflinePlanner {
         attribute yuanxuNamespace : String = "Kernel.tile-schedule";
-        attribute featureMount : String = "+roofline-tile-engine";
+        attribute featureMount : String = "+pareto-tile-engine";
         attribute algorithmsNamespace : String = "Std.algorithms";
         attribute minSliceUs : Integer = 800;
         attribute maxSliceUs : Integer = 1500;
@@ -43,7 +43,7 @@ package KontinuumKernelVsyncRooflineSlcMicroCore {
     }
 
     requirement <'REQ-KVRS-1'> VsyncParetoSliceEnvelopeRequirement {
-        doc /* Kernel.tile-schedule +roofline-tile-engine and Std.algorithms +smooth-roofline
+        doc /* Kernel.tile-schedule +pareto-tile-engine and Std.algorithms +smooth-roofline
              * MUST clamp every GPU micro-quantum strictly inside `[800, 1500] us` with
              * `inFlight <= 2` (`<= 3000 us` total per 8333 us 120Hz frame), eliminating
              * both launch-tax collapse (`< 800 us`) and VSync overruns (`> 1500 us`). */

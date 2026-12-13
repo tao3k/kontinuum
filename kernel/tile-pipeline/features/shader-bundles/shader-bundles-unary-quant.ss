@@ -18,14 +18,12 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-strict-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-roofline-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-pretrans-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-single-batch-fast-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-alg-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-wide-k-ast)
 
-(export emit-ptq1-s18-roofline-bundle
-        emit-ptq1-s20-pretrans-bundle
+(export emit-ptq1-s20-pretrans-bundle
         emit-ptq1-x3-fast-bundle
         emit-ptq1-x3-strict-bundle
         emit-looped-depth-bundle
@@ -36,17 +34,6 @@
         emit-ptq1-b1-fast-bundle
         emit-ptq1-fast-bundle
         emit-ptq1-amx-bundle)
-
-(def (emit-ptq1-s18-roofline-bundle)
-  (assemble-metal-shader-bundle
-    (list
-      (cons (stage-msl-ptq1-amx-clut-gemm 16 32)  "kont_msl_ptq1_amx_16x32_clut_s128")
-      (cons (stage-msl-ptq1-amx-clut-gemm 32 32)  "kont_msl_ptq1_amx_32x32_clut_s128")
-      (cons (stage-msl-ptq1-amx-clut-swiglu 16)   "kont_msl_ptq1_amx_swiglu_16x32_clut_s128")
-      (cons (stage-msl-ptq1-amx-clut-swiglu 32)   "kont_msl_ptq1_amx_swiglu_32x32_clut_s128")
-      (cons (stage-msl-ptq1-b1-nr4-gemv)          "kont_msl_ptq1_gemv_b1_tglut_4sg_nr4")
-      (cons (stage-msl-ptq1-b1-nr4-swiglu)        "kont_msl_ptq1_fused_swiglu_b1_tglut_4sg_nr4")
-      (cons (stage-msl-ptq1-b1-nr4-multi)         "kont_msl_ptq1_fused_multi_b1_tglut_4sg_nr4"))))
 
 (def (emit-ptq1-s20-pretrans-bundle)
   (assemble-metal-shader-bundle

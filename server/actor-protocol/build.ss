@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("serve-ensemble"
-        "ensemble-peer-rx"
         "cluster-router"
         "shm-slab-lane"
         "offheap-data-lane"

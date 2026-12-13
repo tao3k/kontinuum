@@ -637,6 +637,10 @@ package 'Kontinuum' {
         doc /* Parallel batch preparation core/PLAS lanes, per-peer actor lock-free TX coalescing channels, delimited-continuation Byte-DFA COW semantic repair actors (backed by `std/ops/clock`), and autonomous crucible cadence/federated gossip stages converge as four Yuanxu Features under `runtime/residency/features/` (`+batch-prep-lanes`, `+ensemble-peer-tx`, `+semantic-repair-actor`, `+crucible-cadence`) with `:std/interface` contracts, scope-qualified `requires:`, strict `RUNTIME_IMPORTS_SERVER = 0`, zero raw mutexes, and zero forwarding shims. All six superseded `server/` files (`batch-prep-core.ss`, `batch-prep-lanes.ss`, `ensemble-peer-tx.ss`, `semantic-repair-actor.ss`, `crucible-cadence-stage.ss`, `crucible-federated-gossip.ss`) are physically deleted. */
     }
 
+    requirement <'REQ-KERNEL-PARETO-TILE-ENGINE-AND-PEER-RX-CONVERGENCE'> 'singleAuthorityParetoTileEngineAndPeerRxContract' : 'KontinuumInvariant' {
+        doc /* Legacy Apple-Silicon-only `unary-quant-roofline-ast.ss` and its `ptq-roofline` platform profile overlay are physically deleted in favor of the portable `Kernel.tile-lang` and Pareto `Q4_0_GPU` backbone; `Kernel.tile-schedule` retires the legacy `+roofline-tile-engine` Feature name in favor of `(tile-schedule +pareto-tile-engine)` (`pareto-sram-occupancy-dispatch-solver`) and splits the algebraic descriptor catalog (`tile-descriptor-catalog.ss`) out of `tile-dispatch-solver.ss` so every file stays strictly under 800 lines; and symmetric per-peer RX lane dispatch converges into `Runtime.residency` `(residency +ensemble-peer-rx)` (`EnsemblePeerRxIface`, requiring `residency/ensemble-peer-tx` and `emmu-kv/wire-frame-codec`) while physically deleting `server/actor-protocol/ensemble-peer-rx.ss`. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }
