@@ -53,10 +53,16 @@ theorem rbs1a_k_only_merge_cancels_divergent_values
     compactedNumerator = 0 ∧
     trueWeightedNumerator = (w1 - w2) * vMag ∧
     trueWeightedNumerator > 0 := by
-  refine ⟨by omega, by simp, ?_, ?_⟩
+  refine ⟨by omega, ?_, ?_, ?_⟩
+  · have hZ : (vMag + -vMag) / 2 = 0 := by omega
+    simp [hZ]
   · have hSub : (w1 - w2) * vMag = w1 * vMag - w2 * vMag := Int.sub_mul w1 w2 vMag
+    have hNeg : w2 * (-vMag) = -(w2 * vMag) := Int.mul_neg w2 vMag
     omega
-  · exact Int.mul_pos (by omega) hV
+  · have hSub : (w1 - w2) * vMag = w1 * vMag - w2 * vMag := Int.sub_mul w1 w2 vMag
+    have hNeg : w2 * (-vMag) = -(w2 * vMag) := Int.mul_neg w2 vMag
+    have hPos : (w1 - w2) * vMag > 0 := Int.mul_pos (by omega) hV
+    omega
 
 theorem bts1a_joint_kv_bisimulation_bounds_value_drift
     (w1 w2 v1 v2 vBar epsV : Int)
@@ -214,7 +220,7 @@ theorem bts3d_l2_to_l0_upward_compilation_firewall_soundness
 theorem bts4a_utf8_multibyte_char_offset_skew_vs_exact_byte_span
     (prefixCharLen deltaUtf8 culpritByteLen repByteLen suffixByteLen : Nat)
     (hMultiByte : deltaUtf8 ≥ 1)
-    (hCulpritNonEmpty : culpritByteLen ≥ 1) :
+    (_hCulpritNonEmpty : culpritByteLen ≥ 1) :
     let prefixByteLen : Nat := prefixCharLen + deltaUtf8
     let origTotalBytes : Nat := prefixByteLen + culpritByteLen + suffixByteLen
     let repairedTotalBytes : Nat := prefixByteLen + repByteLen + suffixByteLen
@@ -283,7 +289,7 @@ def doubleBarrierForceClose (riskLcb tauCert : Nat) (tripleBarrierOk : Bool) : B
 
 theorem bts5a_ternary_wy_fold_zero_conv_leak_and_double_barrier_gate
     (nDirty cNet dirtyTapDelta riskBad riskOk tauCert : Nat)
-    (hNetPos : cNet ≥ 1)
+    (_hNetPos : cNet ≥ 1)
     (hCompress : cNet < nDirty)
     (hDirtyTap : dirtyTapDelta ≥ 1)
     (hBadRisk : riskBad > tauCert)
@@ -547,10 +553,8 @@ theorem bts8b_fwht_shared_capsule_dual_anchor_shrink_and_autonomy_firewall
   have hPos : delta > 0 := by omega
   simp [hPos]
   split
-  · refine ⟨by omega, by omega, by omega, ?_⟩
-    exact decide_eq_true hCurBound
-  · refine ⟨by omega, by omega, hCurBound, ?_⟩
-    exact decide_eq_true hCurBound
+  · refine ⟨by omega, by omega, by omega, hCurBound⟩
+  · refine ⟨by omega, by omega, hCurBound, hCurBound⟩
 
 def admitBgUnderVsyncBank
     (fgWaiting hostPressure reqBgUs remBankUs : Nat) : Nat :=
@@ -635,11 +639,10 @@ theorem bts9b_cross_silicon_tier_c_witness_zero_false_slash_and_forgery_catch
   have hTieNotNeg : decide ((epsHwMilli : Int) < 0) = false := decide_eq_false (by omega)
   have hTieLe : decide ((epsHwMilli : Int) ≤ 2 * (epsHwMilli : Int)) = true :=
     decide_eq_true (by omega)
-  have hBadGt : decide (2 * epsHwMilli + 1 > 2 * epsHwMilli) = true := decide_eq_true (by omega)
   refine ⟨?_, ?_, ?_, rfl⟩
   · simp [hNotGt, hClearNotNeg, hClearNotTie]
   · simp [hNotGt, hTieNotNeg, hTieLe]
-  · simp [hBadGt]
+  · simp
 
 def crdtJoinEpochAllowed (srcEpoch dstEpoch : Nat) : Bool :=
   decide (srcEpoch ≥ dstEpoch)
@@ -689,10 +692,9 @@ theorem bts10a_unified_orchestrator_pure_lookahead_oracle_and_r1_spin_excision
     unifiedTurnL3Waves bifurcations spinWaves true <
       unifiedTurnL3Waves bifurcations spinWaves false := by
   unfold probeForcedLookaheadSafe mutantLookaheadMutatesOracle unifiedTurnL3Waves
-  have hGt : decide (committed + 3 > committed) = true := decide_eq_true (by omega)
   refine ⟨?_, ?_, ?_⟩
   · split <;> omega
-  · simp [hGt]; omega
+  · simp; omega
   · simp; omega
 
 def unifiedTierL0Admit
@@ -712,14 +714,11 @@ theorem bts10b_e2e_autonomy_firewall_and_coupled_epoch_cone_revocation_zero_stal
     unifiedTierL0Admit true (ep + 1) (ep + 1) cone dirty = false ∧
     unifiedTierL0Admit true (ep + 1) (ep + 1) cone 0 = true := by
   unfold unifiedTierL0Admit
-  have hEpNe : decide (ep = ep + 1) = false := decide_eq_false (by omega)
-  have hEpEq : decide (ep + 1 = ep + 1) = true := decide_eq_true rfl
   have hOvNe : decide (cone * dirty = 0) = false := decide_eq_false (by omega)
-  have hClean : decide (cone * 0 = 0) = true := decide_eq_true (by simp)
   refine ⟨rfl, ?_, ?_, ?_⟩
-  · simp [hEpNe]
-  · simp [hEpEq, hOvNe]
-  · simp [hEpEq, hClean]
+  · simp
+  · simp [hOvNe]
+  · simp
 
 /--
   Gap 10C (bts10c): Across a 16-turn heterogeneous workload (`nCold` edge turns,
@@ -730,6 +729,7 @@ theorem bts10b_e2e_autonomy_firewall_and_coupled_epoch_cone_revocation_zero_stal
 theorem bts10c_e2e_16turn_unified_wave_and_dram_strict_dominance
     (nTie wavesPerTurn : Nat)
     (hTie : nTie ≥ 2)
+    (hTieBound : nTie ≤ 16)
     (hWaves : wavesPerTurn ≥ 32) :
     1 < nTie ∧ nTie < 16 * wavesPerTurn := by
   omega

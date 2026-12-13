@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/hole-dag-actors/actor
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
+        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -126,6 +127,7 @@
           (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
           (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)
+          (telemetry-prometheus-lines ThoughtGraphServingCollector.)
           (telemetry-prometheus-lines MconeStratumTelemetryCollector.)
           (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)
           (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)))
@@ -226,6 +228,8 @@
              (build-dynamic-config-health-summary))
             ("think_continuation_trap"
              (think-trap-metrics-hash))
+            ("thought_graph_epistemic"
+             (thought-graph-serving-telemetry-hash))
             ("mcone_stratum"
              (mcone-stratum-metrics-hash))
             ("structured_outputs_dfa" #t)

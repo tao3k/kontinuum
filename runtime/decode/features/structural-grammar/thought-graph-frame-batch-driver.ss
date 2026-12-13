@@ -219,7 +219,8 @@
           (if (fx>= i n)
             (mask-sixty-bit h)
             (lp (fx+ i 1)
-                (mask-sixty-bit (fx+ (fx* (##fxxor h (u8vector-ref u8v i)) 1099511) i)))))
+                (mask-sixty-bit
+                  (##fxwrap+ (##fxwrap* (##fxxor h (u8vector-ref u8v i)) 1099511) i)))))
         :fixnum)))
 
 ;; Compute lossless 5-lane (`4 x 60 + 1 x 16 = 256` bits) unboxed FWHT locality-sensitive

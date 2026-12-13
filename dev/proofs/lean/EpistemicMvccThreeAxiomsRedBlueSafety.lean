@@ -56,7 +56,7 @@ namespace EpistemicMvccThreeAxiomsRedBlue
 theorem rb1a_raw_p0_blinded_while_compacted_logical_frame_survives_swa
     (p0 pCur pLogical M W : Nat)
     (hLag : p0 + W ≤ pCur)
-    (hLogicalInFrame : pLogical < M)
+    (_hLogicalInFrame : pLogical < M)
     (hCompactFitsWindow : M < W) :
     (p0 + W ≤ pCur) ∧ (M < pLogical + W) := by
   refine ⟨hLag, ?_⟩
@@ -100,17 +100,18 @@ def clampedSoftcap (gamma u : Int) : Int :=
 -/
 theorem rb1b_pre_softcap_log_mass_suffers_saturation_deficit
     (gamma u mu : Int)
-    (hGammaPos : gamma > 0)
-    (hMuPos : mu > 0)
+    (_hGammaPos : gamma > 0)
+    (_hMuPos : mu > 0)
     (hHighLogit : u > gamma - mu)
     (hBelowCap : u ≤ gamma) :
     clampedSoftcap gamma (u + mu) < clampedSoftcap gamma u + mu := by
   unfold clampedSoftcap
   have h1 : u + mu > gamma := by omega
   have h2 : ¬ (u > gamma) := by omega
-  have h3 : ¬ (u < -gamma) := by omega
-  simp [h1, h2, h3]
-  omega
+  by_cases h3 : u < -gamma
+  · simp [h1, h2, h3]
+    omega
+  · simp [h1, h2, h3]
 
 /--
   Theorem 4 (Blue Defense BT-1B — Post-Nonlinearity Boltzmann Partition Mass
@@ -191,7 +192,7 @@ theorem rb2a_reverse_decay_inversion_amplifies_rounding_error
 theorem rb2b_missing_conv1d_ring_poisons_receptive_cone
     (Lrec ck bConclusion : Nat)
     (hL : Lrec ≥ 1)
-    (hCk : ck ≥ 2) :
+    (_hCk : ck ≥ 2) :
     (Lrec * (ck - 1) ≥ ck - 1) ∧
     (24 * (4 - 1) = 72) ∧
     (24 * (4 - 1) ≥ 25) ∧
@@ -251,7 +252,7 @@ theorem bt2a_right_affine_wy_fold_associative_and_mvcc_exact
 -/
 theorem bt2b_two_tier_wy_rank_promotion_and_disjoint_wy_scratch
     (depth wyMaxRank yBase uBase len : Nat)
-    (hLen : len > 0)
+    (_hLen : len > 0)
     (hDisjoint : yBase + len ≤ uBase ∨ uBase + len ≤ yBase) :
     ((depth ≤ wyMaxRank) ∨ (depth > wyMaxRank)) ∧
     (∀ i j, i < len → j < len → yBase + i ≠ uBase + j) := by
@@ -432,7 +433,7 @@ theorem bt3c_cegar_unsat_culprit_exists_and_terminates
 -/
 theorem bt3d_tier_c_margin_witness_zero_false_slash_and_byzantine_catch
     (z1 z2 zForge z1' z2' zForge' epsHw : Int)
-    (hEps : epsHw ≥ 0)
+    (_hEps : epsHw ≥ 0)
     (hCertMargin : z1 - z2 > 2 * epsHw)
     (hHonest1 : z1 - epsHw ≤ z1' ∧ z1' ≤ z1 + epsHw)
     (hHonest2 : z2 - epsHw ≤ z2' ∧ z2' ≤ z2 + epsHw)

@@ -39,6 +39,7 @@
                  default-think-trap-governor-iface)
         (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
                  run-governed-think-loop!)
+        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "epistemic-short-circuit-adapter.ss")
@@ -63,9 +64,10 @@
   serve-openai-five-tier-http-direct!
   serve-openai-zero-gpu-under-pressure-core!
 
-  ;; 4. Live Platform-Agnostic `<think>` Continuation-Trap Turn Governance
+  ;; 4. Platform-Agnostic `<think>` Continuation-Trap & `ThoughtGraphAST` Turn Governance
   epistemic-extract-think-trap-policy
-  serve-openai-governed-think-turn!)
+  serve-openai-governed-think-turn!
+  serve-openai-thought-graph-turn!)
 
 ;; ============================================================================
 ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
@@ -663,3 +665,66 @@
       resp is-chat? stream? req-id model-name text
       make-sse-emitter-fn watermark-fn payload begin-sse-fn write-json-fn)
     (values outcome payload)))
+
+;; Execute an RFC-0004 `ThoughtGraphAST` epistemic decode turn over the OpenAI
+;; JSON/SSE serving plane (`"thinking_grammar": "thought-graph-ast"`):
+;;   - Routes through `execute-server-thought-graph-turn!` (zero-mutex shared
+;;     5-Lane FWHT `EpistemicTlbSlab.` + A/B `PackStore` + Two-Tier WY/CoW +
+;;     `R1-Hard` `</think>\n\n` short-circuit + Autonomy Firewall).
+;;   - Attaches `"kontinuum_thought_graph"` receipt metadata to JSON responses
+;;     and streams zero-hop SSE frames via `SpanEmitterIface` when `stream? = #t`.
+;;   - Records Tier-0 amplification metrics on zero-GPU warm capsule hits.
+;;   - Returns `(values receipt payload-or-#f metadata-hash)`.
+(def (serve-openai-thought-graph-turn! resp
+                                       req-obj
+                                       (is-chat? : :boolean)
+                                       (stream? : :boolean)
+                                       (req-id : :string)
+                                       (model-name : :string)
+                                       spec
+                                       (goal-id : :symbol)
+                                       (initial-skeleton : :string)
+                                       (thought-source : :string)
+                                       (final-answer-text : :string)
+                                       (make-sse-emitter-fn : :procedure)
+                                       (watermark-fn : :procedure)
+                                       meta-holes:          (meta-holes          : :list   := '())
+                                       feature-tokens:      (feature-tokens      : :list   := '())
+                                       clause-dirty-tokens: (clause-dirty-tokens : :fixnum := 24)
+                                       risk-profile-opt:    (risk-profile-opt    #f)
+                                       fwht-pool-opt:       (fwht-pool-opt       #f)
+                                       packstore-dir-opt:   (packstore-dir-opt   #f)
+                                       mesh-node-opt:       (mesh-node-opt       #f)
+                                       frame-bank-opt:      (frame-bank-opt      #f)
+                                       emmu-opt:            (emmu-opt            #f)
+                                       min-logit-margin:    (min-logit-margin    : :fixnum := 52)
+                                       begin-sse-fn:        (begin-sse-fn        : :procedure := begin-sse-stream!)
+                                       write-json-fn:       (write-json-fn       : :procedure := write-json-response!))
+  (let-values (((rcpt meta-h _env)
+                (execute-server-thought-graph-turn!
+                  req-obj spec goal-id initial-skeleton thought-source final-answer-text
+                  meta-holes: meta-holes
+                  feature-tokens: feature-tokens
+                  clause-dirty-tokens: clause-dirty-tokens
+                  risk-profile-opt: risk-profile-opt
+                  fwht-pool-opt: fwht-pool-opt
+                  packstore-dir-opt: packstore-dir-opt
+                  mesh-node-opt: mesh-node-opt
+                  frame-bank-opt: frame-bank-opt
+                  emmu-opt: emmu-opt
+                  min-logit-margin: min-logit-margin)))
+    (let* ((warm-l0? (eq? (hash-get meta-h "warm_l0_short_circuit") #t))
+           (out-txt  (unified-epistemic-turn-receipt-emitted-text rcpt))
+           (payload  (if stream?
+                       #f
+                       (let ((base (make-openai-completion-json-payload
+                                     req-id model-name is-chat? out-txt "stop")))
+                         (hash-put! base "kontinuum_thought_graph" meta-h)
+                         base))))
+      (let-values (((toks wm)
+                    (emit-openai-direct-response!
+                      resp is-chat? stream? req-id model-name out-txt
+                      make-sse-emitter-fn watermark-fn payload begin-sse-fn write-json-fn)))
+        (when warm-l0?
+          (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f))
+        (values rcpt payload meta-h)))))

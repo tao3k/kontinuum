@@ -10,8 +10,7 @@
 ;;; single-command-buffer Metal execution plan, plus its Scheme chat template.
 ;;; Zero per-model C/ObjC code and zero duplicated per-version graph loops!
 
-(import :std/sync/atomic
-        (only-in :clan/poo/object .@ .+ .call)
+(import (only-in :clan/poo/object .@ .+ .call)
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
@@ -21,6 +20,7 @@
                  sparse-expert-register!
                  partition-micro-waves)
         :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/runtime/decode/device-program
@@ -36,45 +36,8 @@
   register-model-json-file!)
 
 ;; -------------------------------------------------------------------------
-;; 1. Declarative Chat Template Encoders (driven by POO `chat-template` slot)
+;; 1. Sparse-Expert Residency Controller & Chat Template Delegation
 ;; -------------------------------------------------------------------------
-(def (%replace-space-spm s)
-  (let* ((u (string->utf8 s))
-         (n (u8vector-length u)))
-    (let lp ((i 0) (acc '()))
-      (if (>= i n)
-        (utf8->string (list->u8vector (reverse acc)))
-        (let ((b (u8vector-ref u i)))
-          (if (= b 32)
-            (lp (+ i 1) (cons #x81 (cons #x96 (cons #xE2 acc))))
-            (lp (+ i 1) (cons b acc))))))))
-
-(def (%spm-encode-text tok text nl-tok)
-  (let ((n (string-length text)))
-    (let lp ((pos 0) (acc '()))
-      (if (>= pos n)
-        (reverse acc)
-        (if (char=? (string-ref text pos) #\newline)
-          (lp (+ pos 1) (cons nl-tok acc))
-          (let ((end (let f ((j pos))
-                       (if (or (>= j n) (char=? (string-ref text j) #\newline)) j (f (+ j 1))))))
-            (let* ((seg (substring text pos end))
-                   (ids (mg-tok-encode-list tok (%replace-space-spm seg))))
-              (lp end (append (reverse ids) acc)))))))))
-
-(def (%make-turn-token-cache (cap : :fixnum := 256))
-  (let ((ht-ab (make-atomic-box (make-hash-table))))
-    (lambda (key thunk)
-      (let ((cur (atomic-box-ref ht-ab (memory-order acquire))))
-        (or (hash-get cur key)
-            (let ((val (thunk))
-                  (nxt (if (fx>= (hash-length cur) cap)
-                         (make-hash-table)
-                         (let ((c (make-hash-table)))
-                           (hash-for-each (lambda (k v) (hash-put! c k v)) cur) c))))
-              (hash-put! nxt key val)
-              (atomic-box-set! ht-ab nxt (memory-order release))
-              val))))))
 
 ;; Portable MoE Sparse-Expert Residency Controller builder (`REQ-DELC-59`):
 ;; registers spine weights as `SpineLocked` and all `(layer, expert)` slots for
@@ -90,95 +53,6 @@
       (do ((e 0 (fx+ e 1))) ((fx>= e n-experts))
         (sparse-expert-register! ctrl l e (max 1 expert-bytes))))
     ctrl))
-
-(def (%make-turn-encoder tmpl-kind t-toks bos-id)
-  (let ((tcache (%make-turn-token-cache 256)))
-  (cond
-   ((string=? tmpl-kind "gemma4-turn")
-    ;; template-tokens: [turn_start=105, turn_end=106, chan_start=100, chan_end=101, nl=107]
-    (let ((t-st (if (>= (length t-toks) 1) (list-ref t-toks 0) 105))
-          (t-en (if (>= (length t-toks) 2) (list-ref t-toks 1) 106))
-          (c-st (if (>= (length t-toks) 3) (list-ref t-toks 2) 100))
-          (c-en (if (>= (length t-toks) 4) (list-ref t-toks 3) 101))
-          (nl   (if (>= (length t-toks) 5) (list-ref t-toks 4) 107)))
-      (lambda (tok turns)
-        (let ((acc (list bos-id)))
-          (for-each
-            (lambda (rc)
-              (let* ((role (car rc)) (content (cdr rc))
-                     (seg-rev
-                      (tcache (string-append "g4:" role "\x00;" content)
-                        (lambda ()
-                          (let ((s (list t-st)))
-                            (if (string=? role "assistant")
-                              (begin
-                                (set! s (append (reverse (%spm-encode-text tok "model\n" nl)) s))
-                                (set! s (cons c-st s))
-                                (set! s (append (reverse (%spm-encode-text tok "thought\n" nl)) s))
-                                (set! s (cons c-en s))
-                                (set! s (append (reverse (%spm-encode-text tok content nl)) s)))
-                              (begin
-                                (set! s (append (reverse (%spm-encode-text tok role nl)) s))
-                                (set! s (cons nl s))
-                                (set! s (append (reverse (%spm-encode-text tok content nl)) s))))
-                            (set! s (cons t-en s))
-                            (cons nl s))))))
-                (set! acc (append seg-rev acc))))
-            turns)
-          (set! acc (cons t-st acc))
-          (set! acc (append (reverse (%spm-encode-text tok "model\n" nl)) acc))
-          (set! acc (cons c-st acc))
-          (set! acc (append (reverse (%spm-encode-text tok "thought\n" nl)) acc))
-          (set! acc (cons c-en acc))
-          (reverse acc)))))
-   ((string=? tmpl-kind "qwen4-chatml")
-    ;; template-tokens: [im_start=248045, im_end=248046, think_start=248068, think_end=248069]
-    (let ((im-s (if (>= (length t-toks) 1) (list-ref t-toks 0) 248045))
-          (im-e (if (>= (length t-toks) 2) (list-ref t-toks 1) 248046))
-          (th-s (if (>= (length t-toks) 3) (list-ref t-toks 2) 248068))
-          (th-e (if (>= (length t-toks) 4) (list-ref t-toks 3) 248069)))
-      (lambda (tok turns)
-        (let ((acc '()))
-          (for-each
-            (lambda (rc)
-              (let ((seg-rev
-                     (tcache (string-append "q4:" (car rc) "\x00;" (cdr rc))
-                       (lambda ()
-                         (let ((s (list im-s)))
-                           (set! s (append (reverse (mg-tok-encode-list tok (car rc))) s))
-                           (set! s (append (reverse (mg-tok-encode-list tok "\n")) s))
-                           (set! s (append (reverse (mg-tok-encode-list tok (cdr rc))) s))
-                           (set! s (cons im-e s))
-                           (append (reverse (mg-tok-encode-list tok "\n")) s))))))
-                (set! acc (append seg-rev acc))))
-            turns)
-          (set! acc (cons im-s acc))
-          (set! acc (append (reverse (mg-tok-encode-list tok "assistant\n")) acc))
-          (set! acc (cons th-s acc))
-          (if (current-enable-thinking?)
-            (set! acc (append (reverse (mg-tok-encode-list tok "\n")) acc))
-            (begin
-              (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))
-              (set! acc (cons th-e acc))
-              (set! acc (append (reverse (mg-tok-encode-list tok "\n\n")) acc))))
-          (reverse acc)))))
-   (else
-    ;; Standard ChatML (`qwen2`, `qwen3`, `llama` instruct)
-    (lambda (tok turns)
-      (let ((acc '()))
-        (for-each
-          (lambda (rc)
-            (let ((seg-rev
-                   (tcache (string-append "cm:" (car rc) "\x00;" (cdr rc))
-                     (lambda ()
-                       (reverse (mg-tok-encode-list tok
-                                  (string-append "<|im_start|>" (car rc) "\n" (cdr rc) "<|im_end|>\n")))))))
-              (set! acc (append seg-rev acc))))
-          turns)
-        (let ((sfx-rev (tcache "cm:__assistant_sfx__"
-                         (lambda () (reverse (mg-tok-encode-list tok "<|im_start|>assistant\n"))))))
-          (set! acc (append sfx-rev acc)))
-        (reverse acc)))))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Composable Subgraph Emitters (HC / PLE / Attention / FFN)
@@ -593,7 +467,7 @@
         (%compile-hc-mtp-graph! store g b-h4 n-layers max-seq-len
                                 H ns hc-lr n-q n-kv hd rot-dim rope-base eps
                                 n-experts top-k moe-ffn sh-ffn vocab-size all-eos))
-      (values (%make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) 0)
+      (values (mtl-graph-make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) 0)
               all-eos
               (and (.@ proto spm-clean) mg-clean-spm-bytes)))))
 
@@ -769,7 +643,7 @@
     (mg-emit! g +mg-op-rmsnorm+ (list b-x b-h) (list w-out-norm) (list H) (list eps))
     (mg-emit! g +mg-op-lm-head-argmax+ (list b-h b-logits b-blk-val b-blk-idx b-out-tok b-out-val) (list w-output) (list vocab-size H) (list softcap))
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
-    (values (%make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) bos-id)
+    (values (mtl-graph-make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) bos-id)
             (cons eos-id (.@ proto eos-ids))
             (and (.@ proto spm-clean) mg-clean-spm-bytes))))
 

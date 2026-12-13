@@ -245,7 +245,7 @@
                    (mask-sixty-bit h)
                    (lp (fx+ i 1)
                        (mask-sixty-bit
-                         (fx+ (fx* (##fxxor h (u8vector-ref u8v i)) 1099511) i)))))))
+                         (##fxwrap+ (##fxwrap* (##fxxor h (u8vector-ref u8v i)) 1099511) i)))))))
     (:- (mask-sixty-bit (bitwise-xor (bitwise-and sdig #xFFFFFFFFFFFFFFF) gh)) :fixnum)))
 
 ;; Execute one complete turn through `EpistemicDecodeOrchestrator.` (`epistemic-decode-run!`)

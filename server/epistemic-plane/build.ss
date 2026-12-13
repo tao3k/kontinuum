@@ -10,4 +10,5 @@
         "dfa-tools"
         "multi-choice"
         "program-verifiers"
-        "substrate-wave-actuator")))
+        "substrate-wave-actuator"
+        "thought-graph-transducer-plane")))
