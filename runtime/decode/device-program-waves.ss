@@ -225,7 +225,9 @@
               (let ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd)))
                 (if (< tk 0) -5
                   (let ((wrc (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk)))
-                    (when (= wrc 0) (gpu-prog-bump-kv-write-epoch! prog))
+                    (when (= wrc 0)
+                      (gpu-prog-bump-kv-write-epoch! prog)
+                      (gpu-prog-bump-kv-compaction-epoch! prog))
                     wrc))))))))))
 
 (def (%submit-recur-copy! prog to-snap? skip-gdn-s?)

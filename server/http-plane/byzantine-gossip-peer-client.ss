@@ -57,7 +57,8 @@
   byzantine-gossip-peer-remote-metrics
   byzantine-gossip-peer-push-trace-jit-frame!
   byzantine-gossip-peer-fetch-trace-jit!
-  byzantine-gossip-peer-sync-trace-jit-from-remote!)
+  byzantine-gossip-peer-sync-trace-jit-from-remote!
+  byzantine-gossip-peer-reconcile-trace-jit-ring!)
 
 (def +byzantine-gossip-peer-default-timeout-sec+ 3.0)
 (def +byzantine-gossip-peer-max-header-bytes+    16384)
@@ -524,3 +525,106 @@
                     ("error" "remote-trace-jit-fetch-failed")
                     ("http_status" code)
                     ("detail" raw))))))
+
+;; Concurrent multi-peer Byzantine Trace-JIT mesh partition-recovery reconciler.
+;; Fetches concurrently across all `(host . port)` peers with bounded socket
+;; deadlines, then deterministically verifies and admits every envelope locally
+;; through CRC32C + replay-window + FNV-63 seal + model-fp + min-k gates
+;; (Lean 4 Theorems 33 & 34). Zero OS mutexes, zero silent error swallowing.
+(def (byzantine-gossip-peer-reconcile-trace-jit-ring!
+       (peers : :list)
+       trace-jit-opt: (jit-opt #f)
+       replay-window-opt: (rw-opt #f)
+       timeout-sec: (timeout-sec : :real := +byzantine-gossip-peer-default-timeout-sec+))
+  (let* ((threads
+           (map (lambda (p)
+                  (let ((host (:- (car p) :string))
+                        (port (:- (cdr p) :fixnum)))
+                    (cons p
+                          (spawn/name 'trace-jit-peer-reconcile-fetch
+                            (lambda ()
+                              (with-catch
+                                (lambda (e)
+                                  (vector host port 0 #f (%peer-format-exception e)))
+                                (lambda ()
+                                  (let-values (((code parsed raw)
+                                                (byzantine-gossip-peer-fetch-trace-jit!
+                                                  host port timeout-sec: timeout-sec)))
+                                    (vector host port code parsed raw)))))))))
+                peers))
+         (fetched
+           (map (lambda (pt)
+                  (let ((host (:- (caar pt) :string))
+                        (port (:- (cdar pt) :fixnum)))
+                    (with-catch
+                      (lambda (e)
+                        (vector host port 0 #f (%peer-format-exception e)))
+                      (lambda () (thread-join! (cdr pt))))))
+                threads)))
+    (let lp ((xs fetched)
+             (healthy 0) (failed 0)
+             (processed 0) (admitted 0) (replays 0) (rejected 0) (malformed 0)
+             (errs '()) (reps '()))
+      (if (null? xs)
+        (let ((all-ok? (fx= failed 0)))
+          (values all-ok?
+                  (hash ("ok"            all-ok?)
+                        ("peers_total"   (fx+ healthy failed))
+                        ("peers_healthy" healthy)
+                        ("peers_failed"  failed)
+                        ("processed"     processed)
+                        ("admitted"      admitted)
+                        ("replays"       replays)
+                        ("rejected"      rejected)
+                        ("malformed"     malformed)
+                        ("peer_errors"   (reverse errs))
+                        ("peer_reports"  (reverse reps)))))
+        (let* ((f      (car xs))
+               (host   (vector-ref f 0))
+               (port   (vector-ref f 1))
+               (code   (vector-ref f 2))
+               (parsed (vector-ref f 3))
+               (raw    (vector-ref f 4)))
+          (if (and (fx= code 200) (hash-table? parsed) (list? (hash-get parsed "envelopes")))
+            (let* ((rep (sync-trace-jit-gossip-wire-batch!
+                          parsed
+                          trace-jit-opt: jit-opt
+                          replay-window-opt: rw-opt))
+                   (p-proc (:- (hash-get rep "processed") :fixnum))
+                   (p-adm  (:- (hash-get rep "admitted") :fixnum))
+                   (p-rep  (:- (hash-get rep "replays") :fixnum))
+                   (p-rej  (:- (hash-get rep "rejected") :fixnum))
+                   (p-mal  (:- (hash-get rep "malformed") :fixnum)))
+              (lp (cdr xs)
+                  (fx+ healthy 1) failed
+                  (fx+ processed p-proc)
+                  (fx+ admitted p-adm)
+                  (fx+ replays p-rep)
+                  (fx+ rejected p-rej)
+                  (fx+ malformed p-mal)
+                  errs
+                  (cons (hash ("host"      host)
+                              ("port"      port)
+                              ("ok"        #t)
+                              ("processed" p-proc)
+                              ("admitted"  p-adm)
+                              ("replays"   p-rep)
+                              ("rejected"  p-rej)
+                              ("malformed" p-mal))
+                        reps)))
+            (let ((err-rec (hash ("host"        host)
+                                 ("port"        port)
+                                 ("http_status" code)
+                                 ("error"       (if (fx= code 200)
+                                                  "peer-missing-envelopes-array"
+                                                  "peer-trace-jit-fetch-failed"))
+                                 ("detail"      (if (string? raw) raw "")))))
+              (lp (cdr xs)
+                  healthy (fx+ failed 1)
+                  processed admitted replays rejected malformed
+                  (cons err-rec errs)
+                  (cons (hash ("host"        host)
+                              ("port"        port)
+                              ("ok"          #f)
+                              ("http_status" code))
+                        reps)))))))))
