@@ -18,7 +18,7 @@
 ;;;     zero-barrier pruners and single-W-read indirect exact verifiers!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export
   +q6k-msb3-sb-bytes+

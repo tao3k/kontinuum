@@ -3,8 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yuanxu `objects` role of `Kernel.TileLang` (`kernel/tile-lang/objects.ss`):
-;;; aggregates the three private language layers. Code never imports this role
-;;; directly; it loads the public entry `:tao3k/kontinuum/kernel/tile-lang`.
+;;; single public aggregate entry for `:tao3k/kontinuum/kernel/tile-lang/objects`.
+;;; Private implementation layers (`lowering`, `syntax`, `geometry`, `contract`)
+;;; are never imported directly from outside `kernel/tile-lang/`.
 
 (import "lowering.ss"
         "syntax.ss"

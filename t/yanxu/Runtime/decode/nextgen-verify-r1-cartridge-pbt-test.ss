@@ -22,7 +22,7 @@
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles

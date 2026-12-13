@@ -8,13 +8,16 @@
         (only-in :clan/poo/type define-type Type. Function. Record Symbol List)
         (only-in :clan/poo/number Integer)
         (only-in "./geometry.ss"
-                 tile-layout? coop-copy-plan? mma-warp-grid? register-stream-plan?))
+                 tile-layout? coop-copy-plan? mma-warp-grid? register-stream-plan?
+                 online-attention-plan? chunk-recurrent-plan?))
 
 (export TileLoweringType
         TileLayoutType
         CoopCopyPlanType
         MmaWarpGridType
         RegisterStreamPlanType
+        OnlineAttentionPlanType
+        ChunkRecurrentPlanType
         TileLangScopeType)
 
 ;; A backend lowering prototype: any POO object carrying the `backend-id` protocol slot.
@@ -32,6 +35,12 @@
 
 (define-type (RegisterStreamPlanType @ Type.)
   .element?: register-stream-plan?)
+
+(define-type (OnlineAttentionPlanType @ Type.)
+  .element?: online-attention-plan?)
+
+(define-type (ChunkRecurrentPlanType @ Type.)
+  .element?: chunk-recurrent-plan?)
 
 ;; Mirrors the `exports:` shape of `TileLang` in `interface.ss` (`prototypes:` + `functions:`).
 (define-type TileLangScopeType
@@ -54,6 +63,10 @@
                                                             outputs: [MmaWarpGridType])]
                  make-register-stream-plan: [(.cc Function. inputs: [Integer Integer Integer] optional: [Symbol]
                                                             outputs: [RegisterStreamPlanType])]
+                 make-online-attention-plan: [(.cc Function. inputs: [Integer Integer Integer] optional: [Integer Integer]
+                                                            outputs: [OnlineAttentionPlanType])]
+                 make-chunk-recurrent-plan:  [(.cc Function. inputs: [Integer Integer] optional: [Integer Integer]
+                                                            outputs: [ChunkRecurrentPlanType])]
                  coop-copy-plan-num-passes: [(.cc Function. inputs: [CoopCopyPlanType] outputs: [Integer])]
                  resolve-tile-lowering:     [(.cc Function. inputs: [Symbol] outputs: [TileLoweringType])]
                  all-tile-lowerings:        [(.cc Function. inputs: [] outputs: [(List TileLoweringType)])]))])

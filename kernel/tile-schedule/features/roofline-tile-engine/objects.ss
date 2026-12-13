@@ -5,7 +5,7 @@
 ;;; Yuanxu Feature refinement object for `(tile-schedule +roofline-tile-engine)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)
 
 (export TileScheduleRooflineEngineExports
@@ -25,7 +25,10 @@
       (flush-tile-dispatch-cache! := flush-tile-dispatch-cache!)
       (compute-tile-sram-bytes := compute-tile-sram-bytes)
       (compute-live-mma-accumulators := compute-live-mma-accumulators)
-      (ggml-wire-dtype->symbol := ggml-wire-dtype->symbol)))
+      (ggml-wire-dtype->symbol := ggml-wire-dtype->symbol)
+      (ascend-gqa-effective-query-rows := ascend-gqa-effective-query-rows)
+      (ascend-ping-pong-ub-banks := ascend-ping-pong-ub-banks)
+      (solve-ascend-davinci-attn-island := solve-ascend-davinci-attn-island)))
 
 (def (EnableTileScheduleRooflineEngine (inherited :~ object?))
   (.o (:: self inherited)

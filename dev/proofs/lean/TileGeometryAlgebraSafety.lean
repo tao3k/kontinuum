@@ -292,4 +292,130 @@ theorem register_stream_hoisted_exact_parity
   rw [h0] at h
   exact h
 
+-- =========================================================================
+-- Part 6: Online Attention Skeleton Geometry & Block-Softmax Associativity
+-- =========================================================================
+
+structure OnlineAttentionGeom where
+  br       : Nat
+  bc       : Nat
+  headDim  : Nat
+  bk       : Nat
+  warps    : Nat
+  mmaM     : Nat
+  mmaN     : Nat
+  deriving DecidableEq, Repr
+
+/-- Bijective row ownership: each subgroup `sg < warps` owns `rowsPerWarp = br / warps`
+    contiguous query rows, covering `0 .. br - 1` with zero gaps and zero overlaps. -/
+def attnRowIndex (rowsPerWarp sg localRow : Nat) : Nat :=
+  sg * rowsPerWarp + localRow
+
+def attnRowOwner (rowsPerWarp row : Nat) : Nat × Nat :=
+  (row / rowsPerWarp, row % rowsPerWarp)
+
+theorem online_attention_row_partition_bijective
+    (warps rowsPerWarp row : Nat)
+    (hrpwPos : rowsPerWarp > 0)
+    (hRow : row < warps * rowsPerWarp) :
+    let own := attnRowOwner rowsPerWarp row
+    own.1 < warps ∧ own.2 < rowsPerWarp ∧
+    attnRowIndex rowsPerWarp own.1 own.2 = row := by
+  unfold attnRowOwner attnRowIndex
+  dsimp
+  have hSgLt : row / rowsPerWarp < warps :=
+    Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hRow)
+  have hRec : (row / rowsPerWarp) * rowsPerWarp + row % rowsPerWarp = row := by
+    rw [Nat.mul_comm]; exact Nat.div_add_mod row rowsPerWarp
+  exact ⟨hSgLt, Nat.mod_lt row hrpwPos, hRec⟩
+
+theorem online_attention_row_partition_disjoint
+    (rowsPerWarp sgA locA sgB locB : Nat)
+    (hrpwPos : rowsPerWarp > 0)
+    (hA : locA < rowsPerWarp) (hB : locB < rowsPerWarp)
+    (hEq : attnRowIndex rowsPerWarp sgA locA = attnRowIndex rowsPerWarp sgB locB) :
+    sgA = sgB ∧ locA = locB := by
+  unfold attnRowIndex at hEq
+  have hDivA : (sgA * rowsPerWarp + locA) / rowsPerWarp = sgA := by
+    rw [Nat.mul_comm, Nat.mul_add_div hrpwPos, Nat.div_eq_of_lt hA, Nat.add_zero]
+  have hDivB : (sgB * rowsPerWarp + locB) / rowsPerWarp = sgB := by
+    rw [Nat.mul_comm, Nat.mul_add_div hrpwPos, Nat.div_eq_of_lt hB, Nat.add_zero]
+  have hModA : (sgA * rowsPerWarp + locA) % rowsPerWarp = locA := by
+    rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hA]
+  have hModB : (sgB * rowsPerWarp + locB) % rowsPerWarp = locB := by
+    rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hB]
+  exact ⟨by rw [← hDivA, hEq, hDivB], by rw [← hModA, hEq, hModB]⟩
+
+/-- Register-budget zero-spill bound for unrolled FP32 attention output accumulators:
+    `rowsPerWarp * (2 * (headDim / bk)) ≤ regBudget`. -/
+theorem online_attention_register_budget_zero_spill
+    (rowsPerWarp chunksD regBudget : Nat)
+    (hBound : rowsPerWarp * (2 * chunksD) ≤ regBudget) :
+    2 * rowsPerWarp * chunksD ≤ regBudget := by
+  have hComm : 2 * rowsPerWarp * chunksD = rowsPerWarp * (2 * chunksD) := by
+    rw [Nat.mul_comm 2 rowsPerWarp, Nat.mul_assoc]
+  omega
+
+/-- Exact algebraic associativity of online rescaled block accumulation:
+    rescaling `(accA * scaleAB + accB)` by `scaleBC` and adding `accC` equals
+    combining `accA` with `scaleAB * scaleBC` and `(accB * scaleBC + accC)`. -/
+theorem online_softmax_block_associativity
+    (accA accB accC scaleAB scaleBC : Int) :
+    (accA * scaleAB + accB) * scaleBC + accC =
+      accA * (scaleAB * scaleBC) + (accB * scaleBC + accC) := by
+  rw [Int.add_mul, Int.mul_assoc, Int.add_assoc]
+
+-- =========================================================================
+-- Part 7: Chunk Recurrent Skeleton Partition & Affine State Conservation
+-- =========================================================================
+
+theorem chunk_recurrent_partition_exact
+    (chunkSize seqLen t : Nat)
+    (hChunkPos : chunkSize > 0)
+    (ht : t < seqLen) :
+    let chunkIdx := t / chunkSize
+    let intraIdx := t % chunkSize
+    intraIdx < chunkSize ∧ chunkIdx * chunkSize + intraIdx = t ∧
+    chunkIdx * chunkSize + intraIdx < seqLen := by
+  dsimp
+  have hRec : (t / chunkSize) * chunkSize + t % chunkSize = t := by
+    rw [Nat.mul_comm]; exact Nat.div_add_mod t chunkSize
+  refine ⟨Nat.mod_lt t hChunkPos, hRec, by omega⟩
+
+/-- Step-by-step scalar/diagonal linear recurrence `S_{k+1} = a_k * S_k + u_k`. -/
+def stepRecurrence (sInit : Int) (steps : List (Int × Int)) : Int :=
+  steps.foldl (fun s p => p.1 * s + p.2) sInit
+
+/-- Collapsed chunk affine summary `(A_chunk, U_chunk)` such that
+    `stepRecurrence s0 steps = A_chunk * s0 + U_chunk`. -/
+def chunkAffineSummary (steps : List (Int × Int)) : Int × Int :=
+  steps.foldl (fun au p => (p.1 * au.1, p.1 * au.2 + p.2)) (1, 0)
+
+private theorem foldl_affine_step (steps : List (Int × Int)) (sInit aAcc uAcc : Int) :
+    steps.foldl (fun s p => p.1 * s + p.2) (aAcc * sInit + uAcc) =
+      let res := steps.foldl (fun au p => (p.1 * au.1, p.1 * au.2 + p.2)) (aAcc, uAcc)
+      res.1 * sInit + res.2 := by
+  induction steps generalizing aAcc uAcc with
+  | nil => simp
+  | cons hd tl ih =>
+    simp only [List.foldl_cons]
+    have hAlg : hd.1 * (aAcc * sInit + uAcc) + hd.2 =
+        (hd.1 * aAcc) * sInit + (hd.1 * uAcc + hd.2) := by
+      rw [Int.mul_add, ← Int.mul_assoc, Int.add_assoc]
+    rw [hAlg]
+    exact ih (hd.1 * aAcc) (hd.1 * uAcc + hd.2)
+
+/-- Theorem 8: Chunk-collapsed WY/SSM state update is algebraically bit-identical
+    to token-by-token recurrence for ANY chunk length and decay/input sequence. -/
+theorem chunk_recurrent_state_conservation
+    (sInit : Int) (steps : List (Int × Int)) :
+    let summary := chunkAffineSummary steps
+    stepRecurrence sInit steps = summary.1 * sInit + summary.2 := by
+  unfold stepRecurrence chunkAffineSummary
+  dsimp
+  have h := foldl_affine_step steps sInit 1 0
+  have hId : (1 : Int) * sInit + 0 = sInit := by omega
+  rw [hId] at h
+  exact h
+
 end Kontinuum.TileGeometryAlgebraSafety

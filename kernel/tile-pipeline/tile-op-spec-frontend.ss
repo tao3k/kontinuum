@@ -26,10 +26,11 @@
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/std/ops/transform-algebra
                  parse-algebraic-transform-chain)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/compiler/abi/c/audit
+        (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
+        :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-clos-dispatch)
 
 (export
   +tile-op-spec-schema-id+
@@ -49,21 +50,34 @@
 (def +tile-op-spec-schema-id+ "dsl/tile-op-spec-v1")
 
 ;; Canonical JSON Schema directly consumable by `compile-json-schema-r1-grammar!`
-;; so an LLM can synthesize custom fused operators under 100% hard R1 grammar safety.
+;; so external LLM orchestrators (Weaver / Marlin) can synthesize custom fused
+;; operators under 100% hard R1 grammar safety.
 (def +tile-op-spec-json-schema+
   (string-append
     "{\"type\":\"object\","
+    "\"additionalProperties\":false,"
     "\"required\":[\"schema\",\"base_op\",\"quant\",\"epilogue\",\"profile\"],"
     "\"properties\":{"
       "\"schema\":{\"enum\":[\"dsl/tile-op-spec-v1\"]},"
-      "\"base_op\":{\"enum\":[\"paired-k-verify\",\"paired-k-mega\",\"zero-shift-hoisted\",\"recurrent-gdn\",\"epistemic-super-attention\"]},"
-      "\"prologue\":{\"enum\":[\"identity\",\"rmsnorm-q8\",\"rope-rotate\",\"sparse-index-gather\"]},"
+      "\"base_op\":{\"enum\":[\"paired-k-verify\",\"paired-k-mega\",\"zero-shift-hoisted\",\"recurrent-gdn\",\"epistemic-super-attention\",\"rmsnorm-stage\",\"swiglu-stage\",\"dense-linear\"]},"
+      "\"prologue\":{\"enum\":[\"identity\",\"rmsnorm-q8\",\"rope-rotate\",\"sparse-index-gather\",\"block-gather-addressing\"]},"
       "\"quant\":{\"enum\":[\"fp16\",\"q4_0\",\"q8_0\",\"q4_k\",\"q5_k\",\"q6_k\",\"iq4_xs\",\"q2_lm64\"]},"
-      "\"epilogue\":{\"enum\":[\"linear-store\",\"swiglu\",\"warp-argmax\",\"softcap-argmax\",\"closed-set-shortlist\"]},"
-      "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"narrow-verify-32-pad4\",\"mega-prefill-64\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
+      "\"epilogue\":{\"enum\":[\"linear-store\",\"swiglu\",\"warp-argmax\",\"softcap-argmax\",\"closed-set-shortlist\",\"peer-direct-store\"]},"
+      "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"narrow-verify-32-pad4\",\"mega-prefill-64\",\"hoisted-gemv-1\",\"hoisted-gemv-2\",\"hoisted-gemv-4\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
       "\"accum_prec\":{\"enum\":[\"fp16-high-throughput\",\"fp32-zero-ulp\"]},"
       "\"backend\":{\"enum\":[\"metal\",\"cuda\",\"rocm\",\"ascend\",\"vulkan\"]},"
-      "\"machine_profile\":{\"enum\":[\"unified-workstation\",\"discrete-accelerator\"]}"
+      "\"machine_profile\":{\"enum\":[\"unified-workstation\",\"discrete-accelerator\"]},"
+      "\"fused_transforms\":{\"type\":\"array\",\"maxItems\":8,\"items\":{\"type\":\"object\"}},"
+      "\"overrides\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
+        "\"bm\":{\"enum\":[1,2,4,8,16,32,64]},"
+        "\"bn\":{\"enum\":[4,8,16,32,64,128]},"
+        "\"bk\":{\"enum\":[32,64,128,256,512]},"
+        "\"bank_pad\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":16},"
+        "\"warps\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16},"
+        "\"min_batch\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096},"
+        "\"max_batch\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096},"
+        "\"custom_tag\":{\"type\":\"string\",\"maxLength\":32}"
+      "}}"
     "}}"))
 
 ;; ---------------------------------------------------------------------------
@@ -235,6 +249,29 @@
   (let ((norm (if (list? raw) (map %normalize-json-transform-item raw) raw)))
     (parse-algebraic-transform-chain norm max-len)))
 
+(def +allowed-spec-keys+
+  '("schema" "base_op" "prologue" "quant" "epilogue" "profile" "accum_prec"
+    "backend" "machine_profile" "fused_transforms" "overrides"
+    schema base-op prologue quant epilogue profile accum-prec
+    backend machine-profile fused-transforms overrides))
+
+(def +allowed-override-keys+
+  '("bm" "bn" "bk" "bank_pad" "warps" "min_batch" "max_batch" "custom_tag"
+    bm bn bk bank-pad warps min-batch max-batch custom-tag))
+
+(def (%obj-has-unknown-keys? tbl (allowed : :list)) => :boolean
+  (let ((ks (cond
+              ((WAList? tbl)     (map car (json->alist tbl)))
+              ((hash-table? tbl) (hash-keys tbl))
+              ((list? tbl)       (map (lambda (p) (if (pair? p) (car p) p)) tbl))
+              (else              '()))))
+    (let lp ((rem ks)) => :boolean
+      (if (null? rem)
+        #f
+        (if (member (car rem) allowed)
+          (lp (cdr rem))
+          #t)))))
+
 (def (%allowed-int? v allowed) => :boolean
   (and (fixnum? v) (not (not (memv v allowed)))))
 
@@ -243,7 +280,9 @@
     (values #t op)
     (if (not (%json-obj? ov))
       (values #f 'overrides-must-be-object)
-      (let ((bm-v   (%spec-get ov "bm"         'bm #f))
+      (if (%obj-has-unknown-keys? ov +allowed-override-keys+)
+        (values #f 'unknown-override-property)
+        (let ((bm-v   (%spec-get ov "bm"         'bm #f))
             (bn-v   (%spec-get ov "bn"         'bn #f))
             (bk-v   (%spec-get ov "bk"         'bk #f))
             (pad-v  (%spec-get ov "bank_pad"   'bank-pad #f))
@@ -271,26 +310,43 @@
              (when minb-v (set! cur (.cc cur min-batch: minb-v)))
              (when maxb-v (set! cur (.cc cur max-batch: maxb-v)))
              (when tag-v  (set! cur (.cc cur custom-tag: tag-v)))
-             (values #t cur))))))))
+             (values #t cur)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. 4-Gate Static Synthesis Pipeline (Native `.mix`/`.cc` + `Record` Gates)
 ;; ---------------------------------------------------------------------------
 
 (def (%verify-5-backend-lowering? op) => :boolean
-  (if (not (eq? (.@ op op-family) 'paired-k-verify))
+  (if (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention)))
     #t
     (:- (with-catch
           (lambda (_e) #f)
           (lambda ()
-            (let lp ((ls (all-tile-lowerings))) => :boolean
-              (if (null? ls)
-                #t
-                (let ((ast (.call op .emit-ast (car ls))))
-                  (if (and (pair? ast)
-                           (memq (car ast) '(kernel cuda-global-kernel ascend-aicore-kernel vk-compute-kernel)))
-                    (lp (cdr ls))
-                    #f))))))
+            (let ((audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))
+                  (core-only?  (and (eq? (.@ op prologue-id) 'identity)
+                                    (not (eq? (.@ op epilogue-id) 'closed-set-shortlist)))))
+              (let lp ((ls (all-tile-lowerings))) => :boolean
+                (if (null? ls)
+                  #t
+                  (let* ((lr   (car ls))
+                         (ast  (.call op .emit-ast lr))
+                         (tree (and (pair? ast) (tile-kernel-ast->c-tree (.@ lr backend-id) ast)))
+                         (sram (and tree (c-tree-static-sram-bytes tree)))
+                         (rep  (and tree
+                                    (analyze-c-tree-resources tree
+                                      tg-threads: (fxmax 1 (.@ op tg-threads))
+                                      max-sram-bytes: (.@ op sram-bytes)
+                                      require-audit-0ulp?: audit-0ulp?
+                                      forbid-indirect-core?: core-only?))))
+                    (if (and tree
+                             (c-tree-validate! tree)
+                             (or (not audit-0ulp?) (c-tree-audit-0ulp-clean? tree))
+                             (fx>= sram 0)
+                             (fx<= sram (.@ op sram-bytes))
+                             rep
+                             (c-tree-resource-report-admitted? rep))
+                      (lp (cdr ls))
+                      #f)))))))
         :boolean)))
 
 (def (synthesize-tile-op-from-spec spec (limits-or-hw DefaultTileOpLimits.))
@@ -298,6 +354,7 @@
   (cond
     ((not limits)            (%reject 'invalid-synthesis-limits))
     ((not (%json-obj? spec)) (%reject 'spec-not-object))
+    ((%obj-has-unknown-keys? spec +allowed-spec-keys+) (%reject 'unknown-spec-property))
     (else
      (let* ((schema   (%spec-get spec "schema"     'schema #f))
             (base-sym (%as-sym (%spec-get spec "base_op"    'base-op #f)))

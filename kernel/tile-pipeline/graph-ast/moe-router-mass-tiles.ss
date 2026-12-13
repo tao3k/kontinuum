@@ -18,7 +18,7 @@
 ;;;   Ascend, ROCm, and Vulkan via `MetalTileLowering.`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export emit-moe-router-mass-tiles-ast)
 

@@ -11,7 +11,7 @@
 ;;; ZERO raw vendor tokens — lowers cleanly across all 5 GPU backends!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         "./spec-quant-formats.ss")
 
 (export

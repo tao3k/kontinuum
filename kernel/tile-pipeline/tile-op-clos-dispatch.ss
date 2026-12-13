@@ -163,9 +163,15 @@
              (fx<= (fx+ (.@ producer sram-bytes) (.@ consumer sram-bytes)) max-sram)
              (fx<= (fxmax (.@ producer live-mmas) (.@ consumer live-mmas)) max-mma))))
 
-    ;; Guard B (CoW boundary): a recurrent CoW-state producer cannot be fused into
-    ;; another stateful consumer (preserves 0-ULP branch rollback granularity).
+    ;; Guard B (CoW boundary): a stateful CoW producer (RecurrentGdn or AttentionSuper)
+    ;; cannot be fused into another stateful consumer (preserves 0-ULP branch rollback).
     (.defmethod (op-fusion-admissible? (producer (prototype RecurrentGdnTileOp.))
+                                       (consumer (prototype TileOpBase.))
+                                       _limits)
+      (qualifier (contract-and))
+      (null? (tile-op-state-slots consumer)))
+
+    (.defmethod (op-fusion-admissible? (producer (prototype AttentionSuperTileOp.))
                                        (consumer (prototype TileOpBase.))
                                        _limits)
       (qualifier (contract-and))

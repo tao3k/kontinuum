@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yuanxu module declaration for `Kernel.TileLang` (`kernel/tile-lang/interface.ss`).
-;;; Bindings are loaded through the single entry `:tao3k/kontinuum/kernel/tile-lang`;
+;;; Bindings are loaded through the single entry `:tao3k/kontinuum/kernel/tile-lang/objects`;
 ;;; this file only declares the POO module object (tags, scope contract, export slots).
 
 (import (only-in :clan/poo/object .def .o)
@@ -37,6 +37,8 @@
             make-coop-copy-plan
             make-mma-warp-grid
             make-register-stream-plan
+            make-online-attention-plan
+            make-chunk-recurrent-plan
             coop-copy-plan-num-passes
             resolve-tile-lowering
             all-tile-lowerings)))

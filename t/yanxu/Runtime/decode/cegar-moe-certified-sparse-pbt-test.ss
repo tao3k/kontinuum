@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .@ .call)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles

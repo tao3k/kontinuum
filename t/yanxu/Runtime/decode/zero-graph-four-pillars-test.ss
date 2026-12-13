@@ -12,7 +12,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles

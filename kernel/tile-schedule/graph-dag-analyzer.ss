@@ -16,7 +16,7 @@
         :std/algorithm/graph
         :std/algorithm/scc
         :tao3k/kontinuum/std/algorithms/csr-graph
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         "./tile-dispatch-solver.ss")
 
 (export

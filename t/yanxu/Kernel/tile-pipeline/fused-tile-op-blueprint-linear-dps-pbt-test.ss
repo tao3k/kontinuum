@@ -16,6 +16,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/model-blueprint-compiler
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/models/spec/objects
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
@@ -571,4 +573,114 @@
               (set! cm-total (fx+ cm-total (length cms)))))
           (all-tile-lowerings))
         (check pk-total => 110)
-        (check cm-total => 145)))))
+        (check cm-total => 145)))
+
+    (test-case "21. Symmetric EpilogueBase. open-recursive port-bijection & ClosedSetShortlistEpilogue. column contraction"
+      (let* ((op    (.mix Fp16HighThroughput. RmsNormQ8Prologue. QuantQ4_0.
+                          NarrowVerify16Pad4Schedule. ClosedSetShortlistEpilogue.
+                          TiledMmaSkeleton.))
+             (slots (.@ op port-slots))
+             (pids  (map tensor-port-slot-port-id slots))
+             (outs  (tile-op-dps-output-slots op)))
+        (check (element? TileOpContract op) => #t)
+        ;; Logical column domain contracts from full vocabulary / hidden width to `shortlist-k = 64`
+        (check (.call op .logical-n-domain 1024) => 64)
+        (check (.call op .logical-n-domain 152064) => 64)
+        ;; Co-derived Prologue (`inv-rms`, `norm-w`) AND Epilogue (`cand-ids`, `y`, `blk-idx`) ports
+        (check (not (not (memq 'inv-rms pids))) => #t)
+        (check (not (not (memq 'norm-w pids))) => #t)
+        (check (not (not (memq 'cand-ids pids))) => #t)
+        (check (not (not (memq 'y pids))) => #t)
+        (check (not (not (memq 'blk-idx pids))) => #t)
+        (check (length outs) => 2)
+        (check (port-slots-aliasing-sound? slots) => #t)
+        ;; 5-backend structured IR bijection + fail-closed rejection when `cand-ids` is stripped
+        (for-each
+          (lambda (L)
+            (let* ((sir (.call op .emit-structured-ir L))
+                   (tampered (make-structured-tile-kernel-ir
+                               (structured-tile-kernel-ir-pso-name sir)
+                               (structured-tile-kernel-ir-prologue-id sir)
+                               (structured-tile-kernel-ir-epilogue-id sir)
+                               '(x w inv-rms norm-w y blk-idx)
+                               (structured-tile-kernel-ir-prologue-arg-names sir)
+                               (structured-tile-kernel-ir-epilogue-arg-names sir)
+                               (structured-tile-kernel-ir-emitted-arg-count sir)
+                               (structured-tile-kernel-ir-kernel-ast sir))))
+              (check (verify-structured-ir-port-bijection sir) => #t)
+              (check (verify-structured-ir-port-bijection tampered) => #f)))
+          (all-tile-lowerings))))
+
+    (test-case "22. Layer-4 Vendor BLAS Custody Gate (R2-3): Audit0ULP non-Split-K lock & 1500 us Chunked-M VSync slicing"
+      (let* ((dense-op (.mix Fp16HighThroughput. IdentityPrologue. QuantFp16.
+                             MegaPrefill64Schedule. LinearStoreEpilogue. TileOpBase.))
+             (fused-op (.mix Fp16HighThroughput. RmsNormQ8Prologue. QuantQ4_0.
+                             NarrowVerify16Pad4Schedule. ClosedSetShortlistEpilogue.
+                             TiledMmaSkeleton.))
+             (c-det    (plan-vendor-blas-custody dense-op 512 4200.0
+                                                 audit-0ulp?: #t vendor-non-split-k?: #t
+                                                 max-vsync-slice-us: 1500))
+             (c-splitk (plan-vendor-blas-custody dense-op 512 4200.0
+                                                 audit-0ulp?: #t vendor-non-split-k?: #f
+                                                 max-vsync-slice-us: 1500))
+             (c-port   (plan-vendor-blas-custody fused-op 16 320.0
+                                                 audit-0ulp?: #t vendor-non-split-k?: #f
+                                                 max-vsync-slice-us: 1500)))
+        (check (vendor-blas-custody-plan-admitted-track c-det) => 'audit-0ulp)
+        (check (vendor-blas-custody-plan-deterministic-non-split-k? c-det) => #t)
+        (check (fx>= (vendor-blas-custody-plan-num-chunks c-det) 3) => #t)
+        (check (<= (vendor-blas-custody-plan-slice-us c-det) 1500.0) => #t)
+        ;; Non-deterministic Split-K vendor kernel MUST demote fail-closed to FastCommodity
+        (check (vendor-blas-custody-plan-admitted-track c-splitk) => 'fast-commodity)
+        (check (vendor-blas-custody-plan-deterministic-non-split-k? c-splitk) => #f)
+        (check (<= (vendor-blas-custody-plan-slice-us c-splitk) 1500.0) => #t)
+        ;; Fused / quantized operator stays on portable Tile AST track
+        (check (vendor-blas-custody-plan-admitted-track c-port) => 'portable-tile-ast)))
+
+    (test-case "23. OnlineAttentionSkeleton & ChunkRecurrentSkeleton algebra + 5-backend coalesced-lmhead (20) & super-attn (30) emission"
+      ;; 1) OnlineAttentionPlan bijective row partition & zero-spill register budget
+      (for-each
+        (lambda (cfg)
+          (let* ((D   (car cfg))
+                 (Br  (cadr cfg))
+                 (pl  (make-online-attention-plan Br 32 D 64 8)))
+            (check (fx<= (online-attention-plan-o-acc-regs pl) 32) => #t)
+            (let lp ((r 0))
+              (when (fx< r Br)
+                (let-values (((sg lr) (online-attention-row-owner pl r)))
+                  (check (and (fx>= sg 0) (fx< sg 8)) => #t)
+                  (check (online-attention-row-index pl sg lr) => r))
+                (lp (fx+ r 1))))))
+        '((128 32) (256 32) (512 16)))
+      ;; 2) ChunkRecurrentPlan exact partition & affine chunk-fold parity
+      (let ((cr (make-chunk-recurrent-plan 128 8 8 4)))
+        (check (chunk-recurrent-plan-state-regs-lane cr) => 32)
+        (let lp ((t 0))
+          (when (fx< t 64)
+            (let-values (((ci ii) (chunk-recurrent-partition cr t)))
+              (check (fx+ (fx* ci 8) ii) => t))
+            (lp (fx+ t 1))))
+        (let* ((steps '((0.9 . 1.25) (0.85 . -0.5) (0.95 . 0.75) (0.8 . 2.0)))
+               (s0    3.5)
+               (step-by-step
+                 (let lp ((xs steps) (s s0))
+                   (if (null? xs) s (lp (cdr xs) (+ (* (caar xs) s) (cdar xs))))))
+               (au    (chunk-recurrent-affine-fold steps))
+               (folded (+ (* (car au) s0) (cdr au))))
+          (check (< (abs (- step-by-step folded)) 1e-12) => #t)))
+      ;; 3) All 4 Canonical Algebraic Skeletons compose cleanly
+      (check (online-attention-plan? (.@ OnlineAttentionSkeleton. online-attn-plan)) => #t)
+      (check (chunk-recurrent-plan? (.@ ChunkRecurrentSkeleton. chunk-recurrent-plan)) => #t)
+      ;; 4) 5-backend portable AST emission of folded coalesced-lmhead & epistemic-super-attn
+      (let ((clm-tot 0) (esa-tot 0))
+        (for-each
+          (lambda (L)
+            (let ((clm (emit-coalesced-lmhead-mma-tiles-ast L))
+                  (esa (emit-epistemic-super-attn-tiles-ast L)))
+              (check (length clm) => 4)
+              (check (length esa) => 6)
+              (set! clm-tot (fx+ clm-tot (length clm)))
+              (set! esa-tot (fx+ esa-tot (length esa)))))
+          (all-tile-lowerings))
+        (check clm-tot => 20)
+        (check esa-tot => 30)))))

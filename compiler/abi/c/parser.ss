@@ -224,10 +224,10 @@
 ;;; Reverse-parse (unparse) ANY `c-node` or `gerbil-parser` `syntax-node` via POO/MOP `KontCUnparserPolicy.`.
 (def (unparse-c-tree tree (policy KontCUnparserPolicy.)) => :string
   (let ((cst (if (c-node? tree) (c-tree->syntax-node tree) tree)))
-    (.call policy .unparse cst)))
+    (:- (.call policy .unparse cst) :string)))
 
 (def (unparse-c-artifact artifact (policy KontCUnparserPolicy.)) => :string
-  (unparse-artifact artifact policy))
+  (:- (unparse-artifact artifact policy) :string))
 
 ;;; Dual exact tree-level roundtrip proof:
 ;;;   1. Forward `c-tree->string` -> `parse-c` -> literal `equal?` `c-tree` isomorphism

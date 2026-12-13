@@ -59,7 +59,9 @@
   c-param
   c-block
   c-inline-fn
+  c-kernel-qual
   c-kernel
+  c-shared-array-space
   c-shared-array
   c-shared-ptr
   c-const-static-array
@@ -414,8 +416,8 @@
                   (let* ((acs (c-node-children pc))
                          (an  (c-field-first-sym (c-find-field acs 'attr-name)))
                          (ar  (c-field-first-lex (c-find-field acs 'attr-arg))))
-                    (when (and (eq? an 'buffer) ar)
-                      (when (member ar bufs) (error "Duplicate kernel buffer slot" fn-name ar))
+                    (when (and (memq an '(buffer binding)) ar)
+                      (when (member ar bufs) (error "Duplicate kernel buffer/binding slot" fn-name ar))
                       (set! bufs (cons ar bufs))))))
               pcs))))
       params)))
@@ -431,25 +433,31 @@
                    (%commas params)
                    (list (c-tok-punct ")") (%fld 'body (list (c-block body))))))))
 
-(def (c-kernel (cuda? : :boolean) name (params : :list) (body : :list)) => c-node
+(def (c-kernel-qual (quals : :list) name (params : :list) (body : :list)) => c-node
   (%check-params! name params)
   (%node 'KernelDecl
-         (append (list (%fld 'qualifier (list (c-tok-ident (if cuda? '__global__ 'kernel))))
+         (append (list (%fld 'qualifier (map c-tok-ident quals))
                        (c-tok-ident 'void) (%fld 'name (list (c-tok-ident name))) (c-tok-punct "("))
                  (%commas params)
                  (list (c-tok-punct ")") (%fld 'body (list (c-block body)))))))
 
-(def (c-shared-array (cuda? : :boolean) elem-type name (dim0 : :fixnum) (dim1 #f)) => c-node
+(def (c-kernel (cuda? : :boolean) name (params : :list) (body : :list)) => c-node
+  (c-kernel-qual (list (if cuda? '__global__ 'kernel)) name params body))
+
+(def (c-shared-array-space (space-sym : :symbol) elem-type name (dim0 : :fixnum) (dim1 #f)) => c-node
   (unless (and (fx> dim0 0) (or (not dim1) (and (fixnum? dim1) (fx> dim1 0))))
     (error "Shared/threadgroup array requires positive dimensions" name dim0 dim1))
   (%node 'SharedDecl
-         (list (%fld 'space (list (c-tok-ident (if cuda? '__shared__ 'threadgroup))))
+         (list (%fld 'space (list (c-tok-ident space-sym)))
                (%fld 'elem-type (list (c-tok-ident elem-type)))
                (%node 'SharedArrayTail
                       (append (list (%fld 'name (list (c-tok-ident name)))
                                     (c-tok-punct "[") (%fld 'dim0 (list (c-tok-num (number->string dim0)))) (c-tok-punct "]"))
                               (if dim1 (list (c-tok-punct "[") (%fld 'dim1 (list (c-tok-num (number->string dim1)))) (c-tok-punct "]")) '())
                               (list (c-tok-punct ";")))))))
+
+(def (c-shared-array (cuda? : :boolean) elem-type name (dim0 : :fixnum) (dim1 #f)) => c-node
+  (c-shared-array-space (if cuda? '__shared__ 'threadgroup) elem-type name dim0 dim1))
 
 (def (c-shared-ptr (cuda? : :boolean) elem-type name (init #f)) => c-node
   (%node 'SharedDecl

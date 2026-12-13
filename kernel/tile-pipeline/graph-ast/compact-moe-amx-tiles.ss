@@ -22,7 +22,7 @@
 ;;;   - ZERO raw vendor GPU tokens: lowers across Metal, CUDA, ROCm, Ascend, Vulkan!
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         "./spec-quant-formats.ss")
 
 (export

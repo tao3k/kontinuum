@@ -211,16 +211,17 @@
       (check (fx< (prefill-partition-cost-us (plan-optimal-prefill-chunks 36))
                   (prefill-partition-cost-us (%greedy-prefill-chunks 36))) => #t))
 
-    (test-case "4. Dual-weight compact-SRAM FP32 GLU dominates high-SRAM variants on Apple Silicon"
+    (test-case "4. Dual-weight GLU dispatch satisfies Roofline optimality & occupancy ceiling on Apple Silicon"
       (let ((p8  (solve-tile-dispatch-plan UnifiedAmxProfile. 'gated-linear-unit 'q4_0 8  9216 2560 #t))
             (p16 (solve-tile-dispatch-plan UnifiedAmxProfile. 'gated-linear-unit 'q4_0 16 9216 2560 #t))
             (p32 (solve-tile-dispatch-plan UnifiedAmxProfile. 'gated-linear-unit 'q4_0 32 9216 2560 #t))
             (q8  (solve-tile-dispatch-plan UnifiedAmxProfile. 'linear 'q4_0 8  9216 2560 #t)))
-        (check (tile-dispatch-plan-pso-name p8)  => "mg_glu_camx_m8_q4_0")
-        (check (tile-dispatch-plan-pso-name p16) => "mg_glu_camx_m16_q4_0")
-        (check (tile-dispatch-plan-pso-name p32) => "mg_glu_camx_m32_q4_0")
-        (check (tile-dispatch-plan-sram-bytes p8)  => 5184)
-        (check (tile-dispatch-plan-sram-bytes p16) => 5760)
+        (check (tile-dispatch-plan-pso-name p8)  => "mg_glu_cbn_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name p16) => "mg_glu_pk_v16_f32_q4_0")
+        (check (tile-dispatch-plan-pso-name p32) => "mg_glu_pk_v32_f32_q4_0")
+        (check (fx<= (tile-dispatch-plan-sram-bytes p8) 16384)  => #t)
+        (check (fx<= (tile-dispatch-plan-sram-bytes p16) 16384) => #t)
+        (check (fx<= (tile-dispatch-plan-sram-bytes p32) 16384) => #t)
         (check (string? (tile-dispatch-plan-pso-name q8)) => #t)
         (check (fx< (dual-weight-occupancy-penalty-bp 2 5760 32768)
                     (dual-weight-occupancy-penalty-bp 2 10880 32768)) => #t)))

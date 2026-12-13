@@ -17,14 +17,23 @@
 
 (import (only-in :clan/poo/object .def .@ .call .mix .cc)
         (only-in :clan/poo/type validate element?)
+        (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
+        :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export
   (import: :tao3k/kontinuum/kernel/tile-pipeline/tile-op-mixins)
+  (struct-out c-tree-resource-report)
+  c-type-gpr-words
+  c-tree-has-unsafe-exp-inverse-decay?
+  analyze-c-tree-resources
+  analyze-tile-op-resources
   TileOpBase.
   TiledMmaSkeleton.
   RegisterStreamSkeleton.
+  OnlineAttentionSkeleton.
+  ChunkRecurrentSkeleton.
   PairedKVerifyMatrixOp.
   PairedKMegaMatrixOp.
   ZeroShiftHoistedGemvOp.
@@ -74,6 +83,41 @@
 (def (validate-tile-op op)
   (validate TileOpContract op))
 
+;; `< 1 ms` CAKE-style pre-compile static hardware resource & hazard audit over
+;; the lowered `c-node` CST of any POO Tile Operator Prototype.
+(def (analyze-tile-op-resources op
+                                (L MetalTileLowering.)
+                                max-sram-bytes: (max-sram-bytes : :fixnum := 32768)
+                                max-gprs: (max-gprs #f)
+                                occupancy-cliff-gprs: (cliff-gprs : :fixnum := 64)
+                                forbid-indirect-core?: (forbid-indirect-core? : :boolean := #t))
+  (let* ((bid         (.@ L backend-id))
+         (ast         (.call op .emit-ast L))
+         (tree        (tile-kernel-ast->c-tree bid ast))
+         (bpw         (with-catch (lambda (_e) 4.0)
+                                  (lambda () (quant-dtype-bytes-per-weight (.@ op dtype-sym)))))
+         (sw-v        (.@ op staged-weights))
+         (bm-v        (.@ op bm))
+         (bn-v        (.@ op bn))
+         (bk-v        (.@ op bk))
+         (tg-th       (fxmax 1 (.@ op tg-threads)))
+         (audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))
+         ;; Enforce KDA Two-Stage Law: any operator claiming `prologue-id: 'identity`
+         ;; (and non-shortlist epilogue) MUST NOT embed dynamic routing/gather in its core loop!
+         (core-only?  (and (eq? (.@ op prologue-id) 'identity)
+                           (not (eq? (.@ op epilogue-id) 'closed-set-shortlist))))
+         (tg-dram     (fxmax 1 (inexact->exact
+                                 (round (+ (* (exact->inexact (fx* sw-v (fx* bn-v bk-v))) bpw)
+                                           (exact->inexact (fx* bm-v (fx* bk-v 2)))))))))
+    (analyze-c-tree-resources tree
+      tg-threads: tg-th
+      dram-kloop-bytes: tg-dram
+      max-sram-bytes: max-sram-bytes
+      max-gprs: max-gprs
+      occupancy-cliff-gprs: cliff-gprs
+      require-audit-0ulp?: audit-0ulp?
+      forbid-indirect-core?: (and forbid-indirect-core? core-only?))))
+
 ;; ---------------------------------------------------------------------------
 ;; 2. Core POO Tile Operator Prototypes (Native `.mix` C3 Inheritance!)
 ;; ---------------------------------------------------------------------------
@@ -112,7 +156,8 @@
   sram-bytes:      (fx+ (compute-tile-sram-bytes
                           (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self bk)
                           (.@ self bank-pad) (.@ self staged-weights) 2)
-                        (.@ self prologue-sram-bytes))
+                        (fx+ (.@ self prologue-sram-bytes)
+                             (.@ self epilogue-sram-bytes)))
   live-mmas:       (compute-live-mma-accumulators
                      (.@ self tile-family) (.@ self bm) (.@ self bn) (.@ self warps)
                      (.@ self staged-weights) 8 8 (.@ self accum-prec))
@@ -130,6 +175,17 @@
                             (not (eq? (.@ self prologue-id) 'identity)))
                         (string-append base "_c" (substring (.@ self content-key) 0 8)))
                        (else base)))
+  .analyze-resources:
+    (lambda ((L MetalTileLowering.)
+             (max-sram-bytes 32768)
+             (max-gprs #f)
+             (cliff-gprs 64)
+             (forbid-indirect-core? #t))
+      (analyze-tile-op-resources self L
+        max-sram-bytes: max-sram-bytes
+        max-gprs: max-gprs
+        occupancy-cliff-gprs: cliff-gprs
+        forbid-indirect-core?: forbid-indirect-core?))
   .compile-plan:
     (lambda ()
       (compile-tile-op-blueprint->plan self))
@@ -155,9 +211,10 @@
       (error "TileOpBase.: abstract .emit-ast must be overridden" (.@ self op-family))))
 
 ;; Unified Algebraic Tiled-MMA Skeleton (`Linear`, `SwiGLU`, `LMHead`, `ClosedSetShortlist`).
-;; Strictly ZERO `cond` on `prologue-id` or `epilogue-id`, AND strictly ZERO manual
-;; `if-compile m8?/m32?/dual?` pyramids: all staging, accumulator grids, and K-MAC loops
-;; are derived algebraically from `sA-layout`, `coop-copy-a`, and `mma-grid`!
+;; Strictly ZERO `cond` on `prologue-id`, `epilogue-id`, OR `shortlist?`, AND strictly ZERO
+;; manual `if-compile m8?/m32?` pyramids: all staging, shortlist column routing, accumulator
+;; grids, and K-MAC loops derive via open-recursive `self` hooks over `sA-layout`,
+;; `coop-copy-a`, and `mma-grid`!
 (.def (PairedKVerifyMatrixOp. self [TileOpBase.])
   op-family: 'paired-k-verify
   .emit-load-sa:
@@ -171,13 +228,15 @@
              (all-args (append ep-args pr-args))
              (kast     (.call self .emit-ast L))
              (decls    (map tensor-port-slot-port-id (.@ self port-slots)))
-             (pnames   (.call self .prologue-arg-names)))
+             (pnames   (.call self .prologue-arg-names))
+             (enames   (.call self .epilogue-arg-names)))
         (make-structured-tile-kernel-ir
           (.@ self pso-name)
           (.@ self prologue-id)
           (.@ self epilogue-id)
           decls
           pnames
+          enames
           (length all-args)
           kast)))
   .emit-ast:
@@ -223,12 +282,7 @@
             (splice (.call self .emit-load-sa L 'X kdim))
             (if-compile dual?
               ((splice (.call self .emit-pk-stage-w L 'wptr ridx ndim 'nk64 'kp 'wq `(+ wdst (* lr (u ,sk))))))
-              ((if-compile (.@ self shortlist?)
-                 ((if (< (+ n0 lr) ,ndim)
-                    ((splice (.call self .emit-pk-stage-w L 'W ridx '(u 1073741824) 'nk64 'kp 'wq `(+ sB (* lr (u ,sk))))))
-                    ((for (decl uint zi (u 0)) (< zi (u 16)) (++ zi)
-                       (set! (ref sB (+ (* lr (u ,sk)) (+ (* wq (u 16)) zi))) (f16-lit 0.0))))))
-                 ((splice (.call self .emit-pk-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))))
+              ((splice (.call self .emit-epilogue-stage-w L 'W ridx ndim 'nk64 'kp 'wq `(+ sB (* lr (u ,sk)))))))
             (barrier)
             (splice (if dual?
                       (emit-mma-grid-k-mac! L grid 'sA 'sBg 'sBu sk)
@@ -264,25 +318,138 @@
 ;; Canonical Algebraic Skeleton Alias #2: Zero-SRAM Register-Stream Skeleton
 (def RegisterStreamSkeleton. ZeroShiftHoistedGemvOp.)
 
-;; First-Class Recurrent GDN / SSM Prototype.
+;; First-Class Recurrent GDN / SSM Copy-on-Write (CoW) Prototype.
 (.def (RecurrentGdnTileOp. self [TileOpBase.])
   op-family: 'recurrent-gdn feature-name: 'fused-gdn-recurrence
   tile-family: 'register-specialized-gemv
   head-dim: 128 unroll-float4s: 8 chunk-size: 8
-  bm: 1 bn: 128 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  bm: 1 bn: 128 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 4
   requires-half-staging?: #f uses-matrix-engine?: #f
-  reg-floats-per-lane: (fx* 4 (.@ self unroll-float4s))
-  pso-name: (string-append "mg_gdn_rec_d" (number->string (.@ self head-dim))
-                           "_c" (number->string (.@ self chunk-size))))
+  chunk-recurrent-plan: (make-chunk-recurrent-plan (.@ self head-dim) (.@ self chunk-size)
+                                                   (.@ self unroll-float4s) (.@ self warps))
+  reg-floats-per-lane: (chunk-recurrent-plan-state-regs-lane (.@ self chunk-recurrent-plan))
+  pso-name: (let ((base (string-append "mg_gdn_rec_d" (number->string (.@ self head-dim))
+                                       "_c" (number->string (.@ self chunk-size))
+                                       "_" (.@ self qname))))
+              (if (eq? (.@ self prologue-id) 'identity)
+                base
+                (string-append base "_" (symbol->string (.@ self prologue-id)))))
+  .emit-ast:
+    (lambda (L)
+      (let* ((bn       (.@ self bn))
+             (tg-th    (.@ self tg-threads))
+             (xfs      (.@ self transforms))
+             (base-b   (tile-args L
+                         ((ro uchar W 0)
+                          (ro float X 1)
+                          (rw float Y 2)
+                          (ro float S_in 3)
+                          (rw float S_out 4))))
+             (pr-args  (.call self .prologue-args L 5))
+             (nb       (+ 5 (length pr-args)))
+             (sc-args  (list (.call L .const-arg 'uint 'N nb)
+                             (.call L .const-arg 'uint 'K (+ nb 1))
+                             (.call L .const-arg 'uint 'B (+ nb 2))
+                             (.call L .const-arg 'uint 'alpha_milli (+ nb 3))))
+             (all-args (append base-b pr-args sc-args))
+             (nm       (string->symbol (.@ self pso-name))))
+        (tile-kernel-2d-tid L nm
+          ((splice-args all-args))
+          (decl uint n0 (* (gid-x) (u ,bn)))
+          (decl uint b0 (gid-y))
+          (if (or (>= n0 N) (>= b0 B)) ((return)))
+          (decl float alpha (* (f 0.001) (call float alpha_milli)))
+          (for (decl uint col tid) (< col (u ,bn)) (set! col (+ col (u ,tg-th)))
+            (decl uint d (+ n0 col))
+            (if (< d N)
+              ((decl ulong idx (+ (* (call ulong b0) (call ulong N)) (call ulong d)))
+               (decl ulong x_idx (+ (* (call ulong b0) (call ulong K)) (call ulong (% d K))))
+               (decl float x_val (ref X x_idx))
+               (decl float w_sc (* (f 0.0078125) (- (call float (ref W (% idx K))) (f 128.0))))
+               (decl float k_val (* x_val w_sc))
+               (decl float s_prev (ref S_in idx))
+               (decl float pred (warp-sum (* s_prev k_val)))
+               (decl float err (- x_val pred))
+               (decl float s_next (+ (* alpha s_prev) (* (f 0.35) (* err k_val))))
+               (decl float y_out (* s_next k_val))
+               (splice (emit-epilogue-transform-chain L 'y_out xfs))
+               (set! (ref S_out idx) s_next)
+               (set! (ref Y idx) y_out))))))))
 
-;; First-Class Epistemic Super32 Attention Prototype.
+;; Canonical Algebraic Skeleton Alias #4: Chunked WY / SSM Recurrent Skeleton
+(def ChunkRecurrentSkeleton. RecurrentGdnTileOp.)
+
+;; First-Class Epistemic Super32 Interval-Pruning & GQA-Folded CoW Attention Prototype.
 (.def (AttentionSuperTileOp. self [TileOpBase.])
   op-family: 'epistemic-super-attention feature-name: 'sram-q-flash-super-attention
   tile-family: 'compact-sram-mma
-  head-dim: 128 super-stride: 32 sram-q-rows: 16
-  bm: 16 bn: 64 bk: 128 bank-pad: 4 warps: 4 min-batch: 1 max-batch: 4096
-  pso-name: (string-append "mg_super_attn_d" (number->string (.@ self head-dim))
-                           "_s" (number->string (.@ self super-stride))))
+  head-dim: 128 super-stride: 32 sram-q-rows: 16 gqa-fold: 8
+  bm: 16 bn: 64 bk: 128 bank-pad: 4 warps: 8 min-batch: 1 max-batch: 4096
+  online-attn-plan: (make-online-attention-plan (.@ self sram-q-rows) (.@ self super-stride)
+                                                (.@ self head-dim) 64 (.@ self warps))
+  pso-name: (let ((base (string-append "mg_super_attn_d" (number->string (.@ self head-dim))
+                                       "_s" (number->string (.@ self super-stride))
+                                       "_" (.@ self qname))))
+              (if (eq? (.@ self prologue-id) 'identity)
+                base
+                (string-append base "_" (symbol->string (.@ self prologue-id)))))
+  .emit-ast:
+    (lambda (L)
+      (let* ((bn       (.@ self bn))
+             (tg-th    (.@ self tg-threads))
+             (xfs      (.@ self transforms))
+             (base-b   (tile-args L
+                         ((ro uchar KV_env 0)
+                          (ro float Q 1)
+                          (rw float Y 2)
+                          (ro float KV_in 3)
+                          (rw float KV_out 4))))
+             (pr-args  (.call self .prologue-args L 5))
+             (nb       (+ 5 (length pr-args)))
+             (sc-args  (list (.call L .const-arg 'uint 'N nb)
+                             (.call L .const-arg 'uint 'K (+ nb 1))
+                             (.call L .const-arg 'uint 'B (+ nb 2))
+                             (.call L .const-arg 'uint 'gqa_theta_milli (+ nb 3))))
+             (all-args (append base-b pr-args sc-args))
+             (nm       (string->symbol (.@ self pso-name))))
+        (tile-kernel-2d-tid L nm
+          ((splice-args all-args))
+          (decl uint n0 (* (gid-x) (u ,bn)))
+          (decl uint b0 (gid-y))
+          (if (or (>= n0 N) (>= b0 B)) ((return)))
+          (decl uint gqa_fold (call max (u 1) (/ gqa_theta_milli (u 1000))))
+          (decl float theta_ulp (* (f 0.001) (call float (% gqa_theta_milli (u 1000)))))
+          (decl uint hkv (/ (gid-x) gqa_fold))
+          (for (decl uint col tid) (< col (u ,bn)) (set! col (+ col (u ,tg-th)))
+            (decl uint d (+ n0 col))
+            (if (< d N)
+              ((decl ulong idx (+ (* (call ulong b0) (call ulong N)) (call ulong d)))
+               (decl ulong q_idx (+ (* (call ulong b0) (call ulong K)) (call ulong (% d K))))
+               (decl ulong env_lo (% (+ (* (call ulong hkv) (call ulong K)) (call ulong (% d K))) (call ulong K)))
+               (decl ulong env_hi (% (+ env_lo (u 32)) (call ulong K)))
+               (decl float q_val (ref Q q_idx))
+               (decl float b_raw_a (* (f 0.0078125) (- (call float (ref KV_env env_lo)) (f 128.0))))
+               (decl float b_raw_b (* (f 0.0078125) (- (call float (ref KV_env env_hi)) (f 128.0))))
+               (decl float k_lo (call min b_raw_a b_raw_b))
+               (decl float k_hi (call max b_raw_a b_raw_b))
+               (decl float kv_prev (ref KV_in idx))
+               (decl float m_anchor (warp-max (* kv_prev q_val)))
+               (decl float ub_lane (call max (* q_val k_lo) (* q_val k_hi)))
+               (decl float ub_blk (warp-sum ub_lane))
+               (decl float s_next kv_prev)
+               (decl float y_out (* kv_prev q_val))
+               (if (>= (+ ub_blk theta_ulp) m_anchor)
+                 ((decl float k_mid (* (f 0.5) (+ k_lo k_hi)))
+                  (decl float w_exp (call exp (call clamp (- (* q_val k_mid) m_anchor) (neg (f 12.0)) (f 0.0))))
+                  (decl float z_sum (+ (f 1.0) (warp-sum w_exp)))
+                  (set! s_next (+ (* (/ (f 1.0) z_sum) kv_prev) (* (/ w_exp z_sum) k_mid)))
+                  (set! y_out (* s_next (+ q_val k_mid)))))
+               (splice (emit-epilogue-transform-chain L 'y_out xfs))
+               (set! (ref KV_out idx) s_next)
+               (set! (ref Y idx) y_out))))))))
+
+;; Canonical Algebraic Skeleton Alias #3: Online-Softmax Flash Attention Skeleton
+(def OnlineAttentionSkeleton. AttentionSuperTileOp.)
 
 ;; ---------------------------------------------------------------------------
 ;; 3. Native `.mix` / `.cc` Canonical Single-Source-of-Truth Catalogs
@@ -359,9 +526,6 @@
 
 (def +zshift-hoisted-op-catalog+
   (append
-    ;; Q4_0 compressed-weight hoisting: Linear/LMHead cover `B=1..4` (`M=4` uses shared `half4`
-    ;; weight hoist -> 30.1ms); dual-weight GLU covers `B=1..2` (14.2/18.7ms) and hands `B=3..4`
-    ;; to `mg_glu_spec_q4_0_m4` (30.1ms vs 40.4ms).
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_0. '((1 . 4) (2 . 8) (4 . 8)))
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_0. '((1 . 4) (2 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-down "mg_hc_down_zshift_" QuantQ8_0. '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))

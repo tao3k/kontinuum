@@ -14,7 +14,7 @@
 ;;;   - ZERO raw vendor tokens: lowers across Metal, CUDA, ROCm, Ascend, and Vulkan!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         "./spec-quant-formats.ss"
         "./paired-k-dequant-helpers.ss")
 

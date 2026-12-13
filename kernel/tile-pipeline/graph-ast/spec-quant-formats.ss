@@ -11,7 +11,7 @@
 ;;;   - ZERO digits in filename.
 
 (import (only-in :clan/poo/object .def .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export
   %sym

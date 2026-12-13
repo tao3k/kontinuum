@@ -2,9 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; First-Class POO Prologue Mixin Axis, Explicit Tensor Port-Slot Ledger,
-;;; Generic Parameter/Slot Traversal Protocol, Dual-Track Backend Router,
-;;; and Zero-POO Compiled Execution Plan (`CompiledTileOpPlan` / `TileOpPlanIface`).
+;;; First-Class POO Prologue/Epilogue Port-Bijection Protocol, Explicit Tensor
+;;; Port-Slot Ledger, Generic Parameter/Slot Traversal, Dual-Track Layer-4
+;;; VSync / Audit0ULP Custody Gate, and Zero-POO Compiled Execution Plan
+;;; (`CompiledTileOpPlan` / `TileOpPlanIface`).
 ;;;
 ;;; Strictly ZERO vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutexes.
 ;;; POO prototypes exist strictly at Blueprint / Compile time; hot execution
@@ -12,16 +13,17 @@
 ;;; `:std/interface` dispatch with explicit EMMU-KV leased DPS buffers.
 
 (import :std/interface
-        (only-in :clan/poo/object .def .@ .cc .call object?)
+        (only-in :clan/poo/object .def .@ .cc .call .has? object?)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly)
         :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export
   ;; Contracts & Domain Symbols
   ResidencyTierSymbol
   PortOwnershipSymbol
   ExecutionTrackSymbol
+  LinearCustodyTrackSymbol
   TilePrologueContract
   ;; First-Class Orthogonal Prologue Mixins
   PrologueBase.
@@ -29,15 +31,18 @@
   RmsNormQ8Prologue.
   RopeRotatePrologue.
   SparseIndexGatherPrologue.
+  AddressingTraitBase.
+  BlockGatherAddressingPrologue.
   resolve-prologue-proto
   ;; Explicit Port-Slot Ledger & Aliasing/Residency Predicates
+  port-align-up
   (struct-out tensor-port-slot)
   port-ranges-disjoint?
   dps-aliasing-sound?
   port-slots-aliasing-sound?
   can-fuse-port-tiers?
   port-edge-admitted?
-  ;; Generic Model-Agnostic Parameter / Slot Traversal & Dual-Track Routing
+  ;; Generic Model-Agnostic Parameter / Slot Traversal & Dual-Track Custody
   tile-op-default-port-slots
   fold-tile-op-slots
   tile-op-weight-slots
@@ -45,6 +50,8 @@
   tile-op-dps-output-slots
   tile-op-slot-bytes-by-tier
   tile-op-execution-track
+  (struct-out vendor-blas-custody-plan)
+  plan-vendor-blas-custody
   ;; Zero-POO Compiled Execution Plan & Static `:std/interface`
   (struct-out compiled-tile-op-plan)
   (struct-out structured-tile-kernel-ir)
@@ -73,6 +80,11 @@
   (Or (Exactly 'vendor-blas-primitive)
       (Exactly 'portable-tile-ast)))
 
+(define-type LinearCustodyTrackSymbol
+  (Or (Exactly 'audit-0ulp)
+      (Exactly 'fast-commodity)
+      (Exactly 'portable-tile-ast)))
+
 (define-type TilePrologueContract
   (.cc (Record prologue-id:           [Symbol]
                prologue-sram-bytes:   [NonNegativeInt]
@@ -81,6 +93,10 @@
                requires-index-map?:   [Bool]
                identity-prologue?:    [Bool])
        identity: 'kontinuum.kernel.tile-prologue-mixin))
+
+(def (port-align-up (n : :fixnum) (align : :fixnum)) => :fixnum
+  (let ((rem (fxmodulo n align)))
+    (if (fx= rem 0) n (fx+ n (fx- align rem)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. First-Class Orthogonal Prologue Mixins (Dual-Interpretation Stage DSL)
@@ -116,8 +132,6 @@
 
 ;; Exact Fused RMSNorm-Affine Prologue:
 ;;   y[r, k] = x[r, k] * inv_rms[b0 + r] * norm_w[k]
-;; Eliminates full B x K intermediate activation tensor while preserving exact
-;; numerical equivalence to two-pass RMSNorm + MatMul.
 (.def (RmsNormQ8Prologue. self [PrologueBase.])
   prologue-id:           'rmsnorm-q8
   prologue-sram-bytes:   2048
@@ -127,8 +141,8 @@
   identity-prologue?:    #f
   .prologue-port-specs:
     (lambda (bm _bn bk)
-      (list (list 'inv-rms 'activation 'hot-gpu 'fp32 64 (%align-up (fx* bm 4) 64))
-            (list 'norm-w  'weight     'hot-gpu 'fp32 64 (%align-up (fx* bk 4) 64))))
+      (list (list 'inv-rms 'activation 'hot-gpu 'fp32 64 (port-align-up (fx* bm 4) 64))
+            (list 'norm-w  'weight     'hot-gpu 'fp32 64 (port-align-up (fx* bk 4) 64))))
   .prologue-arg-names:
     (lambda () '(inv-rms norm-w))
   .prologue-args:
@@ -159,8 +173,6 @@
 ;; Exact Pairwise Rotary Position Embedding (RoPE) Prologue:
 ;;   (x0', y0') = (x0*c0 - y0*s0, y0*c0 + x0*s0)
 ;;   (x1', y1') = (x1*c1 - y1*s1, y1*c1 + x1*s1)
-;; Explicitly binds `cos_tab` and `sin_tab` indexed by `(b0 + r, col)` and
-;; strictly conserves Euclidean norm `x'^2 + y'^2 = x^2 + y^2`.
 (.def (RopeRotatePrologue. self [PrologueBase.])
   prologue-id:           'rope-rotate
   prologue-sram-bytes:   1024
@@ -170,7 +182,7 @@
   identity-prologue?:    #f
   .prologue-port-specs:
     (lambda (bm _bn bk)
-      (let ((tb (%align-up (fx* bm (fx* bk 4)) 64)))
+      (let ((tb (port-align-up (fx* bm (fx* bk 4)) 64)))
         (list (list 'cos-tab 'activation 'hot-gpu 'fp32 64 tb)
               (list 'sin-tab 'activation 'hot-gpu 'fp32 64 tb))))
   .prologue-arg-names:
@@ -215,7 +227,7 @@
   identity-prologue?:    #f
   .prologue-port-specs:
     (lambda (bm _bn _bk)
-      (list (list 'idx-map 'index 'warm-uma 'u32 64 (%align-up (fx* bm 4) 64))))
+      (list (list 'idx-map 'index 'warm-uma 'u32 64 (port-align-up (fx* bm 4) 64))))
   .prologue-arg-names:
     (lambda () '(idx-map))
   .prologue-args:
@@ -226,12 +238,46 @@
   .eval-prologue-vec4:
     (lambda (x0 x1 x2 x3 _aux) (values x0 x1 x2 x3)))
 
+;; KDA Two-Stage Progressive Synthesis Addressing Trait:
+;; Keeps inner micro-kernels strictly contiguous fixed-shape `(M_tile, N_tile, K_tile)`
+;; while outer `BlockGatherAddressingPrologue.` composes EmmuKvBranchingTree page
+;; indirection or MoE compacted token-expert gather + routing-weight scaling.
+(def AddressingTraitBase. SparseIndexGatherPrologue.)
+
+(.def (BlockGatherAddressingPrologue. self [SparseIndexGatherPrologue.])
+  prologue-id:         'block-gather-addressing
+  prologue-sram-bytes: 1024
+  .prologue-port-specs:
+    (lambda (bm _bn _bk)
+      (let ((nb (port-align-up (fx* bm 4) 64)))
+        (list (list 'idx-map     'index      'warm-uma 'u32  64 nb)
+              (list 'route-scale 'activation 'hot-gpu  'fp32 64 nb))))
+  .prologue-arg-names:
+    (lambda () '(idx-map route-scale))
+  .prologue-args:
+    (lambda (L next-slot)
+      (list (.call L .buf-arg (.call L .gptr-ro 'uint)  'idx_map     next-slot)
+            (.call L .buf-arg (.call L .gptr-ro 'float) 'route_scale (fx+ next-slot 1))))
+  .emit-prologue-vec4:
+    (lambda (L vec-sym r-expr _col-expr)
+      (tile-ir-stmts L
+        (decl float rw_s (ref route_scale (+ b0 ,r-expr)))
+        (set! (field ,vec-sym x) (* (field ,vec-sym x) rw_s))
+        (set! (field ,vec-sym y) (* (field ,vec-sym y) rw_s))
+        (set! (field ,vec-sym z) (* (field ,vec-sym z) rw_s))
+        (set! (field ,vec-sym w) (* (field ,vec-sym w) rw_s))))
+  .eval-prologue-vec4:
+    (lambda (x0 x1 x2 x3 aux)
+      (let ((w (if (pair? aux) (car aux) 1.0)))
+        (values (* x0 w) (* x1 w) (* x2 w) (* x3 w)))))
+
 (def (resolve-prologue-proto (id : :symbol))
   (case id
-    ((identity)            IdentityPrologue.)
-    ((rmsnorm-q8)          RmsNormQ8Prologue.)
-    ((rope-rotate)         RopeRotatePrologue.)
-    ((sparse-index-gather) SparseIndexGatherPrologue.)
+    ((identity)                IdentityPrologue.)
+    ((rmsnorm-q8)              RmsNormQ8Prologue.)
+    ((rope-rotate)             RopeRotatePrologue.)
+    ((sparse-index-gather)     SparseIndexGatherPrologue.)
+    ((block-gather-addressing) BlockGatherAddressingPrologue.)
     (else #f)))
 
 ;; ---------------------------------------------------------------------------
@@ -330,47 +376,63 @@
                         #f))))))))))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. Generic Model-Agnostic Parameter / Slot Traversal & Dual-Track Routing
+;; 4. Generic Model-Agnostic Parameter / Slot Traversal & Dual-Track Custody
 ;; ---------------------------------------------------------------------------
 
-(def (%align-up (n : :fixnum) (align : :fixnum)) => :fixnum
-  (let ((rem (fxmodulo n align)))
-    (if (fx= rem 0) n (fx+ n (fx- align rem)))))
-
 ;; Derive canonical non-overlapping default port-slot ledger directly from any
-;; pure POO TileOp blueprint (Blueprint -> Port-Slot Ledger projection).
+;; pure POO TileOp blueprint (symmetric Prologue + Epilogue fixed-point co-derivation).
 (def (tile-op-default-port-slots op) => :list
   (let* ((bm       (:- (.@ op bm) :fixnum))
          (bn       (:- (.@ op bn) :fixnum))
          (bk       (:- (.@ op bk) :fixnum))
+         (eff-n    (if (.has? op .logical-n-domain)
+                     (:- (.call op .logical-n-domain bn) :fixnum)
+                     bn))
          (dt       (:- (.@ op dtype-sym) :symbol))
          (fam      (:- (.@ op op-family) :symbol))
          (st-w     (:- (.@ op staged-weights) :fixnum))
          (pro-ps   (:- (.call op .prologue-port-specs bm bn bk) :list))
-         (act-b    (%align-up (fx* bm (fx* bk 4)) 64))
-         (w-b      (%align-up (fx* bn (fxmax 64 bk)) 64))
-         (out-b    (%align-up (fx* bm (fx* bn 4)) 64))
+         (epi-ps   (if (.has? op .epilogue-port-specs)
+                     (:- (.call op .epilogue-port-specs bm eff-n bk) :list)
+                     '()))
+         (out-b    (port-align-up (fx* bm (fx* eff-n 4)) 64))
+         (epi-outs (if (.has? op .epilogue-output-port-specs)
+                     (:- (.call op .epilogue-output-port-specs bm eff-n) :list)
+                     (list (list 'y 'output 'hot-gpu 'fp32 64 out-b))))
+         (act-b    (port-align-up (fx* bm (fx* bk 4)) 64))
+         (w-b      (port-align-up (fx* eff-n (fxmax 64 bk)) 64))
          (off      0)
          (slots    '()))
     (def (push-slot! id role tier dtype align len own lease?)
-      (let ((cur (%align-up off align)))
+      (let ((cur (port-align-up off align)))
         (set! slots (cons (make-tensor-port-slot id role tier dtype align cur len own lease?) slots))
         (set! off (fx+ cur len))))
     (push-slot! 'x 'activation 'hot-gpu 'fp32 64 act-b 'read-only #f)
     (push-slot! 'w 'weight (if (eq? dt 'q2_lm64) 'cold-bitplane 'hot-gpu) dt 64 w-b 'read-only #f)
     (when (fx>= st-w 2)
       (push-slot! 'w-up 'weight 'hot-gpu dt 64 w-b 'read-only #f))
-    ;; Co-derived directly from the active Prologue mixin's `.prologue-port-specs`
-    ;; (single source of truth under POO open-recursive fixed-point semantics!)
+    ;; Co-derived directly from both Prologue and Epilogue open-recursive hooks
+    ;; (single source of truth under POO fixed-point `self` semantics).
     (for-each
       (lambda (ps)
         (push-slot! (list-ref ps 0) (list-ref ps 1) (list-ref ps 2)
                     (list-ref ps 3) (list-ref ps 4) (list-ref ps 5)
                     'read-only #f))
       pro-ps)
+    (for-each
+      (lambda (es)
+        (push-slot! (list-ref es 0) (list-ref es 1) (list-ref es 2)
+                    (list-ref es 3) (list-ref es 4) (list-ref es 5)
+                    'read-only #f))
+      epi-ps)
     (when (or (eq? fam 'recurrent-gdn) (eq? fam 'epistemic-super-attention))
-      (push-slot! 'state 'recurrent-state 'hot-gpu 'fp32 64 (%align-up (fx* bm (fx* bk 4)) 64) 'cow-state #f))
-    (push-slot! 'y 'output 'hot-gpu 'fp32 64 out-b 'dps-out #t)
+      (push-slot! 'state 'recurrent-state 'hot-gpu 'fp32 64 (port-align-up (fx* bm (fx* bk 4)) 64) 'cow-state #f))
+    (for-each
+      (lambda (os)
+        (push-slot! (list-ref os 0) (list-ref os 1) (list-ref os 2)
+                    (list-ref os 3) (list-ref os 4) (list-ref os 5)
+                    'dps-out #t))
+      epi-outs)
     (reverse slots)))
 
 ;; Pure dual-track backend router (matches Lean 4 Theorem 5 & SysML v2):
@@ -387,6 +449,54 @@
     (if (and id-pro? dense? lin? (null? xfs))
       'vendor-blas-primitive
       'portable-tile-ast)))
+
+;; Second-Order Red-Blue Closure `R2-3`:
+;; Layer-4 Dual-Track Custody Gate isolating `Audit0ULP` non-Split-K determinism
+;; from `FastCommodity` heuristics while enforcing Chunked-M `<= 1500 us` VSync slicing.
+(defstruct vendor-blas-custody-plan
+  ((admitted-track            : :symbol)   ;; 'audit-0ulp | 'fast-commodity | 'portable-tile-ast
+   (execution-track           : :symbol)   ;; 'vendor-blas-primitive | 'portable-tile-ast
+   (deterministic-non-split-k? : :boolean)
+   (batch-m                   : :fixnum)
+   (chunk-m-rows              : :fixnum)
+   (num-chunks                : :fixnum)
+   (slice-us                  : :flonum)
+   (max-vsync-slice-us        : :fixnum))
+  id: tao3k/kontinuum/kernel/tile-pipeline#vendor-blas-custody-plan
+  transparent: #t
+  final: #t)
+
+(def (plan-vendor-blas-custody
+       op
+       (batch-m            : :fixnum := 64)
+       (est-total-us       : :real   := 900.0)
+       audit-0ulp?:        (audit-0ulp? #t)
+       vendor-non-split-k?:(non-split-k? #t)
+       max-vsync-slice-us: (max-slice-us 1500))
+  => vendor-blas-custody-plan
+  (let* ((eff-m     (fxmax 1 batch-m))
+         (cap-us    (fxmax 100 max-slice-us))
+         (tot-us    (max 0.1 (exact->inexact est-total-us)))
+         (base-trk  (if (compiled-tile-op-plan? op)
+                      (compiled-tile-op-plan-execution-track op)
+                      (:- (.@ op execution-track) :symbol)))
+         (n-chunks  (fxmax 1 (inexact->exact (ceiling (/ tot-us (exact->inexact cap-us))))))
+         (chunk-m   (fxmax 1 (fxquotient (fx+ eff-m (fx- n-chunks 1)) n-chunks)))
+         (eff-chs   (fxmax 1 (fxquotient (fx+ eff-m (fx- chunk-m 1)) chunk-m)))
+         (slice-us  (/ tot-us (exact->inexact eff-chs))))
+    (if (not (eq? base-trk 'vendor-blas-primitive))
+      (make-vendor-blas-custody-plan
+        'portable-tile-ast 'portable-tile-ast #t eff-m chunk-m eff-chs slice-us cap-us)
+      (if audit-0ulp?
+        (if non-split-k?
+          (make-vendor-blas-custody-plan
+            'audit-0ulp 'vendor-blas-primitive #t eff-m chunk-m eff-chs slice-us cap-us)
+          ;; Fail-closed demotion: heuristic workspace or Split-K vendor kernels
+          ;; break batch invariance (`batch_ulp_diff != 0`) and MUST demote to FastCommodity!
+          (make-vendor-blas-custody-plan
+            'fast-commodity 'vendor-blas-primitive #f eff-m chunk-m eff-chs slice-us cap-us))
+        (make-vendor-blas-custody-plan
+          'fast-commodity 'vendor-blas-primitive non-split-k? eff-m chunk-m eff-chs slice-us cap-us)))))
 
 (def (%extract-slots-from-item item)
   (cond
@@ -479,32 +589,39 @@
   final: #t)
 
 ;; First-class auditable Stage-IR pairing the lowered 5-backend kernel AST
-;; with its declared `port-slots` and emitted Prologue buffer names.
+;; with its declared `port-slots` and emitted Prologue + Epilogue buffer names.
 (defstruct structured-tile-kernel-ir
   ((pso-name            : :string)
    (prologue-id         : :symbol)
    (epilogue-id         : :symbol)
    (declared-port-ids   : :list)
    (prologue-arg-names  : :list)
+   (epilogue-arg-names  : :list)
    (emitted-arg-count   : :fixnum)
    (kernel-ast          : :t))
   id: tao3k/kontinuum/kernel/tile-pipeline#structured-tile-kernel-ir
   transparent: #t
   final: #t)
 
-;; Mechanical 1-to-1 bijection audit: every Prologue buffer emitted into the
-;; kernel signature MUST exist in `declared-port-ids` (zero ghost buffers!).
+;; Mechanical 1-to-1 bijection audit: every Prologue AND Epilogue buffer emitted
+;; into the kernel signature MUST exist in `declared-port-ids` (zero ghost buffers!).
 (def (verify-structured-ir-port-bijection (ir : structured-tile-kernel-ir)) => :boolean
   (let ((decls (structured-tile-kernel-ir-declared-port-ids ir))
         (pargs (structured-tile-kernel-ir-prologue-arg-names ir))
+        (eargs (structured-tile-kernel-ir-epilogue-arg-names ir))
         (kast  (structured-tile-kernel-ir-kernel-ast ir)))
     (and (pair? kast)
          (not (not (memq (car kast) '(kernel cuda-global-kernel ascend-aicore-kernel vk-compute-kernel))))
          (fx> (structured-tile-kernel-ir-emitted-arg-count ir) 0)
-         (let lp ((xs pargs)) => :boolean
+         (let lp-p ((xs pargs)) => :boolean
            (cond
              ((null? xs) #t)
-             ((memq (car xs) decls) (lp (cdr xs)))
+             ((memq (car xs) decls) (lp-p (cdr xs)))
+             (else #f)))
+         (let lp-e ((ys eargs)) => :boolean
+           (cond
+             ((null? ys) #t)
+             ((memq (car ys) decls) (lp-e (cdr ys)))
              (else #f))))))
 
 (interface TileOpPlanIface

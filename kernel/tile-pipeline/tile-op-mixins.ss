@@ -29,14 +29,13 @@
                  TransformChainMixin.
                  eval-algebraic-transform-chain-f64
                  apply-algebraic-transform-chain-f32!)
-        :tao3k/kontinuum/kernel/tile-lang
+        :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers
-        :tao3k/kontinuum/kernel/tile-lang)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers)
 
 (export
-  (import: :tao3k/kontinuum/kernel/tile-lang)
+  (import: :tao3k/kontinuum/kernel/tile-lang/objects)
   (import: :tao3k/kontinuum/kernel/tile-pipeline/tile-op-ports-and-prologue)
   ;; Composable `Record` contracts (open subtyping via `.mix`)
   TileQuantizerContract
@@ -62,6 +61,7 @@
   WarpArgmaxEpilogue.
   SoftcapArgmaxEpilogue.
   ClosedSetShortlistEpilogue.
+  PeerDirectStoreEpilogue.
   resolve-epilogue-proto
   ;; Algebraic Hardware-Agnostic Schedule Mixins (zero device-specific names in pipeline!)
   ScheduleProfileBase.
@@ -88,11 +88,13 @@
        identity: 'kontinuum.kernel.tile-quantizer-mixin))
 
 (define-type TileEpilogueContract
-  (.cc (.mix (Record epilogue-id:    [Symbol]
-                     op-kind:        [TileOperatorSymbol]
-                     pso-prefix:     [String]
-                     staged-weights: [PositiveInt]
-                     bn:             [PositiveInt])
+  (.cc (.mix (Record epilogue-id:         [Symbol]
+                     epilogue-sram-bytes: [NonNegativeInt]
+                     epilogue-icache-ops: [PositiveInt]
+                     op-kind:             [TileOperatorSymbol]
+                     pso-prefix:          [String]
+                     staged-weights:      [PositiveInt]
+                     bn:                  [PositiveInt])
              TransformChainContract)
        identity: 'kontinuum.kernel.tile-epilogue-mixin))
 
@@ -210,30 +212,52 @@
            '(x y z w)))))
 
 ;; ---------------------------------------------------------------------------
-;; 5. Orthogonal Epilogue Mixins (`EpilogueBase.` — Direct `self` Binding!)
+;; 5. Orthogonal Epilogue Mixins (`EpilogueBase.` — Symmetric Open-Recursive `self`!)
+;;    Symmetric to `PrologueBase.`, every `Epilogue.` co-derives:
+;;      - `.logical-n-domain`          : effective output column domain (shrinks on shortlist)
+;;      - `.resolve-logical-col`       : logical column -> physical weight column indirection
+;;      - `.epilogue-port-specs`       : extra read-only/index EMMU-tracked ports (`cand-ids`)
+;;      - `.epilogue-output-port-specs`: exclusive `dps-out` output ports (`y`, `blk-idx`)
+;;      - `.epilogue-arg-names`        : declared port symbols audited for 1-to-1 AST bijection
+;;      - `.emit-epilogue-stage-w`     : open-recursive weight-tile loader (zero `shortlist?` `cond` in Core!)
 ;; ---------------------------------------------------------------------------
 
 (.def (EpilogueBase. self [TransformChainMixin.])
+  epilogue-id:            'linear-store
+  epilogue-sram-bytes:    0
+  epilogue-icache-ops:    4
+  op-kind:                'linear
+  pso-prefix:             "mg_qmm"
+  staged-weights:         1
+  bn:                     64
+  n-dim-sym:              'N
+  k-dim-sym:              'K
+  softcap-default:        0.0
+  shortlist?:             #f
+  shortlist-k:            0
+  .logical-n-domain:      (lambda (phys-n) phys-n)
+  .resolve-logical-col:   (lambda (_L col-expr) col-expr)
+  .epilogue-port-specs:   (lambda (_bm _bn _bk) '())
+  .epilogue-output-port-specs:
+    (lambda (bm eff-n)
+      (list (list 'y 'output 'hot-gpu 'fp32 64 (port-align-up (fx* bm (fx* eff-n 4)) 64))))
+  .epilogue-arg-names:    (lambda () '(x w y))
+  .epilogue-args:         (lambda (_L) '())
+  .row-index-expr:        (lambda (L) (.call self .resolve-logical-col L '(+ n0 lr)))
+  .emit-token-id-expr:    (lambda (_L pos-sym) pos-sym)
+  .emit-epilogue-stage-w:
+    (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr)
+      (.call self .emit-pk-stage-w L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr))
+  .emit-epilogue:         (lambda (_L) '()))
+
+(.def (LinearStoreEpilogue. self [EpilogueBase.])
   epilogue-id:         'linear-store
+  epilogue-icache-ops: 4
   op-kind:             'linear
   pso-prefix:          "mg_qmm"
   staged-weights:      1
   bn:                  64
-  n-dim-sym:           'N
-  k-dim-sym:           'K
-  softcap-default:     0.0
-  shortlist?:          #f
-  .epilogue-args:      (lambda (L) '())
-  .row-index-expr:     (lambda (L) '(+ n0 lr))
-  .emit-token-id-expr: (lambda (L pos-sym) pos-sym)
-  .emit-epilogue:      (lambda (L) '()))
-
-(.def (LinearStoreEpilogue. self [EpilogueBase.])
-  epilogue-id:    'linear-store
-  op-kind:        'linear
-  pso-prefix:     "mg_qmm"
-  staged-weights: 1
-  bn:             64
+  .epilogue-arg-names: (lambda () '(w x y))
   .epilogue-args:
     (lambda (L)
       (tile-args L
@@ -281,11 +305,13 @@
           (splice (emit-coop-row-passes! L ep-copy wr-pass))))))
 
 (.def (SwiGluEpilogue. self [EpilogueBase.])
-  epilogue-id:    'swiglu
-  op-kind:        'gated-linear-unit
-  pso-prefix:     "mg_glu"
-  staged-weights: 2
-  bn:             32
+  epilogue-id:         'swiglu
+  epilogue-icache-ops: 6
+  op-kind:             'gated-linear-unit
+  pso-prefix:          "mg_glu"
+  staged-weights:      2
+  bn:                  32
+  .epilogue-arg-names: (lambda () '(w w-up x y))
   .epilogue-args:
     (lambda (L)
       (tile-args L
@@ -342,14 +368,23 @@
           (splice (emit-coop-row-passes! L ep-copy glu-pass))))))
 
 (.def (WarpArgmaxEpilogue. self [EpilogueBase.])
-  epilogue-id:    'warp-argmax
-  op-kind:        'lm-head
-  pso-prefix:     "mg_lmhead"
-  staged-weights: 1
-  bn:             64
-  n-dim-sym:      'V
-  k-dim-sym:      'H
-  shortlist?:     #f
+  epilogue-id:         'warp-argmax
+  epilogue-icache-ops: 7
+  op-kind:             'lm-head
+  pso-prefix:          "mg_lmhead"
+  staged-weights:      1
+  bn:                  64
+  n-dim-sym:           'V
+  k-dim-sym:           'H
+  shortlist?:          #f
+  .epilogue-output-port-specs:
+    (lambda (bm eff-n)
+      (let* ((n-blks (fxmax 1 (fxquotient (fx+ eff-n 63) 64)))
+             (val-b  (port-align-up (fx* bm (fx* n-blks 4)) 64))
+             (idx-b  (port-align-up (fx* bm (fx* n-blks 4)) 64)))
+        (list (list 'y       'output 'hot-gpu 'fp32 64 val-b)
+              (list 'blk-idx 'output 'hot-gpu 'u32  64 idx-b))))
+  .epilogue-arg-names: (lambda () '(w x y blk-idx))
   .epilogue-args:
     (lambda (L)
       (tile-args L
@@ -411,9 +446,26 @@
   softcap-default: 30.0)
 
 (.def (ClosedSetShortlistEpilogue. self [WarpArgmaxEpilogue.])
-  epilogue-id: 'closed-set-shortlist
-  pso-prefix:  "mg_lmhead_shortlist_r1"
-  shortlist?:  #t
+  epilogue-id:         'closed-set-shortlist
+  epilogue-icache-ops: 8
+  pso-prefix:          "mg_lmhead_shortlist_r1"
+  shortlist?:          #t
+  shortlist-k:         64
+  .logical-n-domain:
+    (lambda (phys-n)
+      (let ((sk (.@ self shortlist-k)))
+        (if (and (fixnum? sk) (fx> sk 0))
+          (fxmin phys-n sk)
+          phys-n)))
+  .resolve-logical-col:
+    (lambda (_L col-expr)
+      `(?: (< ,col-expr ,(.@ self n-dim-sym)) (ref cand_ids ,col-expr) (u 0)))
+  .epilogue-port-specs:
+    (lambda (_bm eff-n _bk)
+      (let ((k-cnt (fxmax eff-n (.@ self shortlist-k))))
+        (list (list 'cand-ids 'index 'hot-gpu 'u32 64 (port-align-up (fx* k-cnt 4) 64)))))
+  .epilogue-arg-names:
+    (lambda () '(w x cand-ids y blk-idx))
   .epilogue-args:
     (lambda (L)
       (tile-args L
@@ -421,8 +473,88 @@
          (rw float blk_val 3) (rw uint blk_idx 4)
          (const uint V 5) (const uint H 6) (const uint B 7)
          (const float softcap 8) (const uint n_blks 9))))
-  .row-index-expr:     (lambda (L) '(?: (< (+ n0 lr) V) (ref cand_ids (+ n0 lr)) (u 0)))
-  .emit-token-id-expr: (lambda (L pos-sym) `(ref cand_ids ,pos-sym)))
+  .row-index-expr:     (lambda (L) (.call self .resolve-logical-col L '(+ n0 lr)))
+  .emit-token-id-expr: (lambda (_L pos-sym) `(ref cand_ids ,pos-sym))
+  .emit-epilogue-stage-w:
+    (lambda (L wptr ridx ndim nk64-sym kp-sym wq-sym dst-expr)
+      (let ((sk (.@ self stride-k)))
+        (tile-ir-stmts L
+          (if (< (+ n0 lr) ,ndim)
+            ((splice (.call self .emit-pk-stage-w L wptr ridx '(u 1073741824) nk64-sym kp-sym wq-sym dst-expr)))
+            ((for (decl uint zi (u 0)) (< zi (u 16)) (++ zi)
+               (set! (ref sB (+ (* lr (u ,sk)) (+ (* ,wq-sym (u 16)) zi))) (f16-lit 0.0)))))))))
+
+;; muse-spark Tile-Level Cross-GPU NVLink Direct Store / RoCE RDMA Put Epilogue:
+;; Eliminates standalone global All-to-All / NCCL kernel launches by writing each
+;; completed tile directly into peer-mapped VRAM (`peer_dst`) and ringing a
+;; per-tile atomic arrival counter (`peer_sig[gid_x]`) at tile epilogue time.
+(.def (PeerDirectStoreEpilogue. self [LinearStoreEpilogue.])
+  epilogue-id:         'peer-direct-store
+  epilogue-icache-ops: 8
+  pso-prefix:          "mg_qmm_p2p"
+  .epilogue-output-port-specs:
+    (lambda (bm eff-n)
+      (let ((out-b (port-align-up (fx* bm (fx* eff-n 4)) 64))
+            (sig-b (port-align-up (fx* (fxmax 1 (fxquotient (fx+ eff-n 63) 64)) 4) 64)))
+        (list (list 'y        'output 'hot-gpu 'fp32 64 out-b)
+              (list 'peer-dst 'output 'hot-gpu 'fp32 64 out-b)
+              (list 'peer-sig 'output 'hot-gpu 'u32  64 sig-b))))
+  .epilogue-arg-names:
+    (lambda () '(w x y peer-dst peer-sig))
+  .epilogue-args:
+    (lambda (L)
+      (let (( sig-arg (.call L .buf-arg (.call L .atomic-u32-ptr) 'peer_sig 4)))
+        (tile-args L
+          ((ro uchar W 0) (ro float X 1) (rw float Y 2) (rw float peer_dst 3)
+           (splice-args (list sig-arg))
+           (const uint N 5) (const uint K 6) (const uint B 7) (const uint add_y 8)))))
+  .emit-epilogue:
+    (lambda (L)
+      (let* ((bm      (.@ self bm))
+             (bn      (.@ self bn))
+             (grid    (.@ self mma-grid))
+             (ep-copy (make-coop-copy-plan (.@ self tg-threads) bm bn 4))
+             (f16?    (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (src     (if f16? 'sA 'sC))
+             (xfs     (.@ self transforms))
+             (p2p-pass
+               (lambda (r-expr c-expr)
+                 (tile-ir-stmts L
+                   (scope
+                     (decl uint r ,r-expr)
+                     (decl uint c ,c-expr)
+                     (if (< r bm)
+                       ((decl uint nc (+ n0 c))
+                        (if (<= (+ nc (u 4)) N)
+                          ((if-compile f16?
+                             ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u ,bn)) c))))))
+                             ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u ,bn)) c))))))
+                           (splice (%emit-vec4-transform-chain L 'v xfs))
+                           (decl ulong off (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc)))
+                           (decl (gptr-rw float) yp (+ Y off))
+                           (decl (gptr-rw float) pp (+ peer_dst off))
+                           (decl float4 out_v (?: (!= add_y (u 0)) (+ (deref-cast (gptr-ro float4) yp) v) v))
+                           (set! (deref-cast (gptr-rw float4) yp) out_v)
+                           (set! (deref-cast (gptr-rw float4) pp) out_v))
+                          ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
+                             (if (< (+ nc j) N)
+                               ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j))))
+                                (if-compile f16?
+                                  ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u ,bn)) c) j)))))
+                                  ((decl float sv (ref ,src (+ (+ (* r (u ,bn)) c) j)))))
+                                (splice (emit-epilogue-transform-chain L 'sv xfs))
+                                (decl float out_s (?: (!= add_y (u 0)) (+ (ref Y idx) sv) sv))
+                                (set! (ref Y idx) out_s)
+                                (set! (ref peer_dst idx) out_s)))))))))))))
+        (tile-ir-stmts L
+          (when-compile (not f16?)
+            (decl (lptr-rw float) sC (lcast float sB)))
+          (splice (emit-mma-grid-store-sram! L grid src bn))
+          (barrier)
+          (splice (emit-coop-row-passes! L ep-copy p2p-pass))
+          (barrier)
+          (if (== tid (u 0))
+            ((expr-stmt (atomic-add-u32 (+ peer_sig (gid-x)) (u 1)))))))))
 
 (def (resolve-epilogue-proto (id : :symbol))
   (case id
@@ -431,6 +563,7 @@
     ((warp-argmax)          WarpArgmaxEpilogue.)
     ((softcap-argmax)       SoftcapArgmaxEpilogue.)
     ((closed-set-shortlist) ClosedSetShortlistEpilogue.)
+    ((peer-direct-store)    PeerDirectStoreEpilogue.)
     (else #f)))
 
 ;; ---------------------------------------------------------------------------

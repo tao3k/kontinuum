@@ -312,7 +312,55 @@
           "kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss"
-          "kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles.ss")))
+          "kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles.ss")))
+    ;; 6b. Single-entry `kernel/tile-lang/objects` & strict 4-layer Kernel DAG mechanical guard:
+    ;;     - Private layers under `kernel/tile-lang/` MUST ONLY be loaded via `:tao3k/kontinuum/kernel/tile-lang/objects`.
+    ;;     - Strict acyclic DAG: `tile-lang < tile-pipeline < tile-schedule < tile-crucible`.
+    (let ((private-tl '("kernel/tile-lang/lowering"
+                        "kernel/tile-lang/syntax"
+                        "kernel/tile-lang/geometry"
+                        "kernel/tile-lang/geometry-"
+                        "kernel/tile-lang/contract")))
+      (for-each
+        (lambda (sub)
+          (%for-each-ss (string-append srcdir "/" sub) sub
+            (lambda (full rel)
+              (unless (%str-pfx? "kernel/tile-lang/" rel)
+                (call-with-input-file full
+                  (lambda (p)
+                    (let lp ((line-no 1))
+                      (let ((ln (read-line p)))
+                        (unless (eof-object? ln)
+                          (let ((cl (%strip-comment ln)))
+                            (for-each
+                              (lambda (priv)
+                                (when (%sub-contains? cl priv)
+                                  (set! leaks (cons (string-append "TILE_LANG_PRIVATE_IMPORT: " rel ":" (number->string line-no) " :: " priv) leaks))))
+                              private-tl))
+                          (lp (+ line-no 1)))))))))))
+        '("std" "runtime" "server" "compiler" "kernel" "models" "profiles" "reasoning" "t")))
+    (for-each
+      (lambda (rule)
+        (let ((dir (car rule)) (forb-list (cdr rule)))
+          (%for-each-ss (string-append srcdir "/" dir) dir
+            (lambda (full rel)
+              (call-with-input-file full
+                (lambda (p)
+                  (let lp ((line-no 1))
+                    (let ((ln (read-line p)))
+                      (unless (eof-object? ln)
+                        (let ((cl (%strip-comment ln)))
+                          (for-each
+                            (lambda (forb)
+                              (when (%sub-contains? cl forb)
+                                (set! leaks (cons (string-append "KERNEL_DAG_BACK_EDGE: " rel ":" (number->string line-no) " :: " forb) leaks))))
+                            forb-list))
+                        (lp (+ line-no 1)))))))))))
+      '(("kernel/tile-lang"     "kernel/tile-pipeline" "kernel/tile-schedule" "kernel/tile-crucible" "runtime/" "server/" "csrc/ffi")
+        ("kernel/tile-pipeline" "kernel/tile-schedule" "kernel/tile-crucible")
+        ("kernel/tile-schedule" "kernel/tile-crucible")
+        ("runtime"              "kernel/tile-crucible")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.
     (for-each
       (lambda (sub)

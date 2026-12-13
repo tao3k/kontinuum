@@ -24,9 +24,13 @@
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        :tao3k/kontinuum/kernel/tile-lang)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
+                 +q4-gpu-native-op-catalog+)
+        :tao3k/kontinuum/kernel/tile-lang/objects
+        "./ascend-davinci-ub-cube-router.ss")
 
 (export
+  (import: "./ascend-davinci-ub-cube-router.ss")
   ;; Tile-engine contract vocabulary (owned by `kernel/tile-lang/contract.ss`), re-exported
   ;; by name only so dispatch consumers keep one import without pulling the whole language.
   QuantDtypeSymbol TileOperatorSymbol TileFamilySymbol AccumulatorPrecisionSymbol
@@ -37,9 +41,14 @@
   TileKernelDescriptorContract TileEngineContract
   (struct-out tile-kernel-descriptor)
   (struct-out tile-dispatch-plan)
+  (struct-out c-tree-resource-report)
+  analyze-tile-op-resources
+  tile-resource-static-penalty
   make-algebraic-tile-descriptor
   +baseline-fallback-tile-descriptors+
   +unified-tile-descriptors+
+  +q4-gpu-native-compute-ops+
+  +q4-gpu-native-tile-descriptors+
   (struct-out tile-solver-calibration)
   +default-tile-solver-calibration+
   (struct-out profile-physics-snapshot)
@@ -49,6 +58,8 @@
   UnifiedTileEngine.
   solve-tile-dispatch-plan
   solve-tile-dispatch-plan-for-catalog
+  solve-q4-gpu-native-dispatch-plan
+  solve-cake-verified-tile-plan
   solve-moe-hot-tile-name
   select-recurrent-commit-policy
   profile-prefer-snap-over-ro-gdn?
@@ -767,3 +778,102 @@
          profile op-kind dtype-or-id B N K
          requested-slice-us fixed-overhead-us in-flight-cmdbufs
          proposed-tree-width sxhalf? require-0ulp-body?))
+
+;; -------------------------------------------------------------------------
+;; 5. CAKE Pre-Compile Resource Gate + Pre-Swizzled `Q4_0_GPU` Solver
+;; -------------------------------------------------------------------------
+
+(def +q4-gpu-native-compute-ops+
+  (filter (lambda (op) (not (eq? (.@ op op-kind) 'pack)))
+          +q4-gpu-native-op-catalog+))
+
+(def +q4-gpu-native-tile-descriptors+
+  (tile-op-catalog-descriptors +q4-gpu-native-compute-ops+))
+
+(def +cake-resource-report-cache+ (make-hash-table))
+
+(def (%cached-op-resource-report op lowering (core-sram : :fixnum))
+  (let ((key (list (.@ op pso-name) (.@ lowering backend-id) core-sram)))
+    (or (with-spin-lock +tile-engine-lock+
+          (lambda () (hash-get +cake-resource-report-cache+ key)))
+        (let ((rep (analyze-tile-op-resources op lowering
+                     max-sram-bytes: core-sram
+                     forbid-indirect-core?: #t)))
+          (with-spin-lock +tile-engine-lock+
+            (lambda ()
+              (when (fx>= (hash-length +cake-resource-report-cache+) 256)
+                (set! +cake-resource-report-cache+ (make-hash-table)))
+              (hash-put! +cake-resource-report-cache+ key rep)))
+          rep))))
+
+;; Multiplicative static bottleneck penalty derived purely from lowered `c-node` CST:
+;;   - Hard pre-compile rejection (`+inf.0`) on any CAKE hazard / spill / routing violation
+;;   - GPR occupancy-cliff penalty when `estimated-gprs >= 64` (catches `cbn_m8` 64+ GPR cliff)
+;;   - Unaligned `18B`/`144B` block-stride + ALU unpack ops/DRAM-byte penalty
+(def (tile-resource-static-penalty (rep : c-tree-resource-report)) => :flonum
+  (if (not (c-tree-resource-report-admitted? rep))
+    +inf.0
+    (let* ((gprs     (c-tree-resource-report-estimated-gprs rep))
+           (cliff?   (c-tree-resource-report-occupancy-cliff? rep))
+           (unalign? (c-tree-resource-report-unaligned-block-stride? rep))
+           (rho      (c-tree-resource-report-alu-ops-per-dram-byte rep))
+           (gpr-pen  (if cliff?
+                       (+ 1.25 (* 0.025 (exact->inexact (fxmax 0 (fx- gprs 64)))))
+                       1.0))
+           (alu-pen  (* (if unalign? 1.28 1.0)
+                        (+ 1.0 (* 2.5 (max 0.0 (- rho 0.012)))))))
+      (* gpr-pen alu-pen))))
+
+(def (solve-q4-gpu-native-dispatch-plan profile (op-kind : :symbol)
+                                        (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                                        (sxhalf? #t) (require-0ulp-body? #t))
+  (solve-tile-dispatch-plan-for-catalog
+    profile 'q4-gpu-native-1152b +q4-gpu-native-tile-descriptors+
+    +default-tile-solver-calibration+
+    op-kind 'q4_0 B N K sxhalf? require-0ulp-body?))
+
+(def (solve-cake-verified-tile-plan profile (op-kind : :symbol) dtype-or-id
+                                    (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                                    candidates:
+                                    (candidates (append +q4-gpu-native-compute-ops+
+                                                        +cbn-verify-op-catalog+
+                                                        +paired-k-verify-op-catalog+
+                                                        +zshift-hoisted-op-catalog+))
+                                    lowering: (lowering MetalTileLowering.)
+                                    sxhalf?: (sxhalf? #t)
+                                    require-0ulp-body?: (require-0ulp-body? #t))
+  (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
+         (b-cls (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
+         (snap  (snapshot-profile-physics profile))
+         (sram  (profile-physics-snapshot-core-sram-bytes snap)))
+    (let lp ((rem candidates) (best-d #f) (best-op #f) (best-rep #f) (best-us +inf.0))
+      (if (null? rem)
+        (and best-d
+             (list (cons 'plan
+                         (make-tile-dispatch-plan
+                           (tile-kernel-descriptor-feature-name best-d)
+                           (tile-kernel-descriptor-implementation-name best-d)
+                           (tile-kernel-descriptor-pso-name best-d)
+                           (tile-kernel-descriptor-tile-n best-d)
+                           (%cdiv B (tile-kernel-descriptor-tile-m best-d))
+                           (tile-kernel-descriptor-tg-threads best-d)
+                           best-us
+                           (tile-kernel-descriptor-tile-m best-d)
+                           (tile-kernel-descriptor-sram-bytes best-d)
+                           (tile-kernel-descriptor-live-mma-accumulators best-d)))
+                   (cons 'op-proto best-op)
+                   (cons 'resource-report best-rep)))
+        (let* ((op   (car rem))
+               (desc (.call op .to-descriptor)))
+          (if (not (and (tile-descriptor-admissible? desc snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
+                        (or (not (eq? (tile-kernel-descriptor-feature-name desc) 'paired-k-zerospill-mma))
+                            (fx= (bitwise-and K 63) 0))))
+            (lp (cdr rem) best-d best-op best-rep best-us)
+            (let* ((rep (%cached-op-resource-report op lowering sram))
+                   (pen (tile-resource-static-penalty rep)))
+              (if (not (c-tree-resource-report-admitted? rep))
+                (lp (cdr rem) best-d best-op best-rep best-us)
+                (let ((eff-us (* (tile-descriptor-predict-us desc snap b-cls N K) pen)))
+                  (if (< eff-us best-us)
+                    (lp (cdr rem) desc op rep eff-us)
+                    (lp (cdr rem) best-d best-op best-rep best-us)))))))))))
