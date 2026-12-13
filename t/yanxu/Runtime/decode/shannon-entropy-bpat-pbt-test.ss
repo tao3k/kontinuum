@@ -23,6 +23,8 @@
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/mimo-dark-slot-scheduler
+        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
+        :tao3k/kontinuum/runtime/decode/eagle-bottleneck-runtime
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/eagle-self-distiller
         :tao3k/kontinuum/runtime/decode/eagle-bottleneck-distiller
@@ -371,7 +373,7 @@
         (check (cdr (assq 'quotient-extra-toks st)) => 4)
         (check (> (cdr (assq 'bpat-reduction-x st)) 5.0) => #t)))
 
-    (test-case "14. P0 Ordered-Spine 11-Kernel Catalog & Gap 1A Super32 + mu_C^(2) (RFC-0005 Dim I-A/IV-B)"
+    (test-case "14. Ordered-Spine 11-Kernel Catalog & Gap 1A Super32 + mu_C^(2) (RFC-0005 Dim I-A/IV-B)"
       (for-each
         (lambda (L)
           (check (= (length (emit-ordered-spine-fused-quant-tiles-ast L)) 11) => #t)
@@ -392,7 +394,7 @@
             (check (> (list-ref p1 7) (list-ref p0 7)) => #t)))
         (lambda () (set-prefill-audit-exact! #f) (set-prefill-post-softcap-mu2! 0.0))))
 
-    (test-case "15. P1 Low-Rank Bottleneck KEG3 (< 10 MiB) & Live Idempotent Canonical Quotient Verifier (Theorem 19)"
+    (test-case "15. Low-Rank Bottleneck KEG3 (< 10 MiB) & Live Idempotent Canonical Quotient Verifier (Theorem 19)"
       ;; Low-Rank R=256 (`n_q=2, n_kv=1, hd=128, I_d=512`) is >14x smaller & well below caps!
       (let* ((lr-q4 (eagle-keg3-payload-bytes 2560 512 +eagle-dt-q4-0+ 2 1 128 +eagle-flag-lowrank-bottleneck+))
              (lr-q8 (eagle-keg3-payload-bytes 2560 512 +eagle-dt-q8-0+ 2 1 128 +eagle-flag-lowrank-bottleneck+))
@@ -427,7 +429,7 @@
             (check (= (s32vector-ref out 1) 4) => #t)
             (check (= (s32vector-ref out 2) 7) => #t)))))
 
-    (test-case "16. P3 Phase-Split Masked MIMO 8x8 & Coherent Ticketed Super-Stages (Theorem 20)"
+    (test-case "16. Masked MIMO 8x8 & Coherent Ticketed Super-Stages (Theorem 20)"
       (for-each
         (lambda (L)
           (check (= (length (emit-mimo-dark-slot-tiles-ast L)) 4) => #t))
@@ -437,4 +439,43 @@
       (let ((cert (certify-ordered-spine-cps-stages gpu-cores: 19 k-resident: 2 launched-tgs: 38)))
         (check (.@ cert admitted?) => #t)
         (check (= (.@ cert extracted-cost) 286) => #t)
-        (check (= (.@ cert super-stage-count) 5) => #t)))))
+        (check (= (.@ cert super-stage-count) 5) => #t)))
+
+    (test-case "17. Single-CB Leaf-Elided EAGLE-3, R=512/k=8192 Budget & Rollout Pool (Theorem 21)"
+      (let* ((plan   (.@ EagleBushyProseTopology. compiled-plan))
+             ;; Edges `((0 . 0) (0 . 1) (1 . 0) (3 . 0))`: steps 1 & 3 are internal (`#t`), 2 & 4 are leaves (`#f`)!
+             (st1    (vector-ref (vector-ref plan 0) 8))
+             (st2    (vector-ref (vector-ref plan 1) 8))
+             (st3    (vector-ref (vector-ref plan 2) 8))
+             (st4    (vector-ref (vector-ref plan 3) 8))
+             (r512-q8 (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q8-0+ 4 1 128 +eagle-flag-lowrank-bottleneck+))
+             (r512-kv (eagle-draft-kv-bytes 1 128))
+             (r512-ws (eagle-bottleneck-workspace-bytes 2560 1024 4 1 128 64 8192)))
+        (check st1 => #t)
+        (check st2 => #f)
+        (check st3 => #t)
+        (check st4 => #f)
+        (check (.call EagleEntropyTopologyPolicy. .admit-root-mass? 0.40) => #t)
+        (check (.call EagleEntropyTopologyPolicy. .admit-root-mass? 0.12) => #f)
+        (check (eagle-budget-admissible? r512-q8 (+ r512-kv 2621440)) => #t)
+        (check (< r512-q8 (* 7 1048576)) => #t)
+        (check (< r512-ws (* 260 1048576)) => #t)
+        ;; Candidate pool assembly from mock 5-step GPU readback
+        (let ((rb-t (make-u32vector 20 0))
+              (rb-m (make-f32vector 30 0.0)))
+          (u32vector-set! rb-t 0 101) (f32vector-set! rb-m 0 0.60)
+          (u32vector-set! rb-t 1 102) (f32vector-set! rb-m 1 0.25)
+          (u32vector-set! rb-t 4 201) (f32vector-set! rb-m 6 0.70)
+          (let ((pool (eagle-build-rollout-pool plan 5 rb-t rb-m)))
+            (check (>= (length pool) 3) => #t)
+            (check (= (cadr (car pool)) 101) => #t)))))
+
+    (test-case "18. Heterogeneous Multi-Session MIMO Coalescer SWA/Recurrence Safety (Theorem 22)"
+      (check (.@ MimoWaveCoalescer. zero-ulp-exact?) => #t)
+      (check (= (.@ MimoWaveCoalescer. max-streams) 8) => #t)
+      ;; Non-recurrent Gemma-4 SWA (`min-kv-cap = 1024`): `P=24 + K=8 * S=120 = 984 <= 1024` admitted!
+      (check (mimo-coalesce-plan-admissible? #f 8 24 120 1024) => #t)
+      ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=9 > 8`, or recurrent GDN!
+      (check (mimo-coalesce-plan-admissible? #f 8 24 130 1024) => #f)
+      (check (mimo-coalesce-plan-admissible? #f 9 24 80  1024) => #f)
+      (check (mimo-coalesce-plan-admissible? #t 4 24 120 1024) => #f))))

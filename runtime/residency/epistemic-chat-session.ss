@@ -11,8 +11,8 @@
 ;;;      OOPP Pyramidal Super32 Mega-Waves (`models/mtl-graph/dsl.ss`).
 ;;;   2. Decode: `EpistemicWaveDriver.` (`R1` Hard-Certified Zero-DRAM Streaming Grammar
 ;;;      via `gerbil-parser` / `std/encoding/json` Schema & Template + 8K Suffix Tree +
-;;;      Multi-Branch Tree Verify `is_tree=1` over OOPP Compacted KV + Campaign 1
-;;;      `ExactBitplaneLmHeadPruner.` / Campaign 2B `MoECertifiedSparseDriver.`).
+;;;      Multi-Branch Tree Verify `is_tree=1` over OOPP Compacted KV +
+;;;      `ExactBitplaneLmHeadPruner.` / `MoECertifiedSparseDriver.`).
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
 
@@ -155,6 +155,7 @@
                                  moe-active-k:    (moe-active-k : :fixnum := 5)
                                  enable-q4gpu?:   (enable-q4gpu? 'auto)
                                  keg3-path:       (keg3-path #f)
+                                 max-frspec-k:    (max-frspec-k : :fixnum := +eagle-frspec-default-k+)
                                  sub-ms-slot:     (sub-ms-slot #f)
                                  verify-mode:     (verify-mode : :symbol := 'strict-bit-zero-ulp)
                                  quotient-policy: (quotient-policy : :symbol := 'prose-lexical)
@@ -165,7 +166,7 @@
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'pareto-f32 2 16)))
+         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'pareto-f32 1 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -189,7 +190,8 @@
                                              quotient-opt: qsess))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
          (eagle  (and keg3-path
-                      (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws))))
+                      (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws)
+                                                    max-frspec-k: max-frspec-k)))
                         (and e (eagle-engine-load-keg3! e keg3-path)
                              (begin
                                (eagle-engine-install-tap-hook! e tenc)
@@ -454,7 +456,7 @@
       (epistemic-chat-begin-turn-tokens! d pids))))
 
 ;; Generate up to `max-tokens` via unified `EpistemicWaveDriver.` (`R1` Zero-DRAM
-;; forced strides + Multi-Branch Tree `V ∪ J` over OOPP Compacted KV + Campaign 1/2B).
+;; forced strides + Multi-Branch Tree `V ∪ J` over OOPP Compacted KV + exact pruning).
 ;; Maintains exact `|live-toks| == (gpu-prog-pos prog)` for zero-re-prefill Turn `k+1`.
 ;; Returns `(values text emitted-ids dec-ms nan-count)`.
 (def (epistemic-chat-generate-turn! (drv : epistemic-chat-driver)

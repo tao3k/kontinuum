@@ -5,7 +5,7 @@
 ;;; `KEG3` Compact 1-Layer EAGLE-3 Binary Weight Codec, Unified-Memory Budget
 ;;; Guard (`<= 110 MiB`), Model-Blind Hidden Tap Discovery, and Zero-Copy `72 KiB`
 ;;; `18K FR-Spec` Shortlist Builder (`runtime/decode/eagle-keg3-codec.ss`,
-;;; ADR-0246 Campaign 3, `REQ-SEB-6..8`).
+;;; ADR-0246, `REQ-SEB-6..8`).
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `c-ast`/`gpu-dsl` imports, ZERO `Any`, ZERO raw locks.
 
@@ -369,6 +369,7 @@
          (slots (make-vector (fx+ m 1) 1))
          (ancs  (make-vector (fx+ m 1) '()))
          (deps  (make-vector (fx+ m 1) 1))
+         (used? (make-vector (fx+ m 1) #f))
          (out   '()))
     (let lp ((xs edges) (si 1))
       (when (and (pair? xs) (fx<= si m))
@@ -388,11 +389,16 @@
                 (vector-set! slots si dst)
                 (vector-set! ancs  si my-anc)
                 (vector-set! deps  si dep)
+                (vector-set! used? pstep #t)
                 (set! out (cons (vector (fx+ (fx* pstep 4) prank) pslot dst
-                                        (%pack-anc-u32 my-anc) n-anc pstep prank dep)
+                                        (%pack-anc-u32 my-anc) n-anc pstep prank dep #t)
                                 out)))))
           (lp (cdr xs) (fx+ si 1)))))
-    (list->vector (reverse out))))
+    (let ((vec (list->vector (reverse out))))
+      ;; Mark internal steps (`used?[si]`) vs leaf steps (`#f` -> skip redundant `norm_store`).
+      (do ((j 0 (fx+ j 1))) ((fx>= j (vector-length vec)) vec)
+        (let ((v (vector-ref vec j)))
+          (vector-set! v 8 (vector-ref used? (fx+ j 1))))))))
 
 (.def (EagleRolloutTopologyBase. self)
   topology-id:   'base
@@ -420,15 +426,21 @@
   topology-id: 'deep-spine
   edges:       '((0 . 0) (1 . 0) (2 . 0) (3 . 0) (4 . 0)))
 
-;; Composable POO entropy-to-topology selector (override any slot via `.mix` / `.cc`).
+;; Composable POO single-CB entropy-to-topology selector (override any slot via `.mix` / `.cc`).
+;; Maps live Shannon predictive entropy `H_t` (bits) directly onto a single-CB rollout DAG
+;; (`zero` extra Host-GPU barriers; obeys Maxwell's Demon Observer Cost Guard).
 (.def (EagleEntropyTopologyPolicy. self)
-  high-entropy-bits:     4.2
-  medium-entropy-bits:   2.0
-  low-entropy-bits:      1.1
-  narrow-topology:       EagleNarrowProbeTopology.
-  bushy-topology:        EagleBushyProseTopology.
-  balanced-topology:     EagleBalancedBranchTopology.
-  deep-topology:         EagleDeepSpineTopology.
+  min-root-topk-mass:      0.24
+  high-entropy-bits:       3.5
+  medium-entropy-bits:     2.0
+  low-entropy-bits:        1.1
+  narrow-topology:         EagleNarrowProbeTopology.
+  bushy-topology:          EagleBushyProseTopology.
+  balanced-topology:       EagleBalancedBranchTopology.
+  deep-topology:           EagleDeepSpineTopology.
+  .admit-root-mass?:
+    (lambda ((sum4 : :flonum))
+      (fl>= sum4 (.@ self min-root-topk-mass)))
   .select-topology:
     (lambda ((h-bits : :flonum) (cap : :fixnum))
       (cond
