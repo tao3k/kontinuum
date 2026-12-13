@@ -20,12 +20,13 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-base-quant
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        (only-in :tao3k/kontinuum/runtime/inference-engine/device-evaluator
-                 metal-eval-is-healthy
-                 mtl-cap-compile-pso!
-                 mtl-cap-buf-alloc!
-                 mtl-cap-buf-xfer!
-                 mtl-cap-cb-dispatch-batch!))
+        (only-in :tao3k/kontinuum/std/contracts/gpu-tape-capability
+                 gpu-cap-is-healthy
+                 gpu-cap-compile-pso!
+                 gpu-cap-buf-alloc!
+                 gpu-cap-buf-free!
+                 gpu-cap-buf-xfer!
+                 gpu-cap-cb-dispatch-batch!))
 
 (export
   MetalTimingFallbackPolicySymbol
@@ -65,6 +66,7 @@
                is-healthy:    [(.cc Function. inputs: [] outputs: [Integer])]
                compile-pso!:  [(.cc Function. inputs: [String String] outputs: [Integer])]
                buf-alloc!:    [(.cc Function. inputs: [Integer] outputs: [Integer])]
+               buf-free!:     [(.cc Function. inputs: [Integer] outputs: [Integer]) optional: #t]
                buf-xfer!:     [(.cc Function. inputs: [Integer Integer U8VectorObjType Integer Integer]
                                               outputs: [Integer])]
                dispatch-ns!:  [(.cc Function. inputs: [U32VectorObjType Integer Integer]
@@ -236,13 +238,14 @@
 
 (.def (LiveMetalTapeActuator. self [])
   actuator-id:  'apple-metal-blind-tape
-  is-healthy:   (lambda () (metal-eval-is-healthy))
-  compile-pso!: (lambda (msl-src fn-name) (mtl-cap-compile-pso! msl-src fn-name))
-  buf-alloc!:   (lambda (nbytes) (mtl-cap-buf-alloc! nbytes))
+  is-healthy:   (lambda () (gpu-cap-is-healthy))
+  compile-pso!: (lambda (msl-src fn-name) (gpu-cap-compile-pso! msl-src fn-name))
+  buf-alloc!:   (lambda (nbytes) (gpu-cap-buf-alloc! nbytes))
+  buf-free!:    (lambda (buf-id) (gpu-cap-buf-free! buf-id))
   buf-xfer!:    (lambda (buf-id byte-off u8-vec byte-len is-write)
-                  (mtl-cap-buf-xfer! buf-id byte-off u8-vec byte-len is-write))
+                  (gpu-cap-buf-xfer! buf-id byte-off u8-vec byte-len is-write))
   dispatch-ns!: (lambda (ops-u32 n-ops iters)
-                  (mtl-cap-cb-dispatch-batch! ops-u32 n-ops iters)))
+                  (gpu-cap-cb-dispatch-batch! ops-u32 n-ops iters)))
 
 (def (make-deterministic-mock-tape-actuator
        base-ns-per-dispatch:  (base-ns 18000)
@@ -329,6 +332,13 @@
                     ;; mock sweeps never exhaust the Scheme heap with unused zero-padded megabytes.
                     (hash-put! buf-store bid (cons nbytes (make-u8vector (min nbytes 65536) 0)))
                     bid)))))
+        buf-free!:
+          (lambda (buf-id)
+            (with-spin-lock lock
+              (lambda ()
+                (if (hash-key? buf-store buf-id)
+                  (begin (hash-remove! buf-store buf-id) 0)
+                  -1))))
         buf-xfer!:
           (lambda (buf-id byte-off u8-vec byte-len is-write)
             (with-spin-lock lock

@@ -30,7 +30,10 @@
                  device-gqa-super32-driver?
                  device-gqa-super32-create!
                  device-gqa-super32-free!)
-        "super32-graph-rewriter.ss")
+        "super32-graph-rewriter.ss"
+        (only-in "mimo-wave-coalescer.ss"
+                 mimo-coalescer-run-continuous-queue!
+                 mimo-coalescer-run-heterogeneous-sessions!))
 
 (export
   make-metal-tape-encoder
@@ -329,6 +332,23 @@
                      (rewriter-installed? . ,(unbox s32-inst?))
                      (spec-verify-bypasses . ,(super32-layer-bank-spec-verify-bypasses (:- b super32-layer-bank)))
                      (layers . ,(super32-layer-bank-stats (:- b super32-layer-bank)))))))
+        .run-mimo-queue!:
+          (lambda (prefix-toks request-prompts (max-gen 64)
+                   max-lanes: (max-lanes 0) max-gens: (max-gens #f)
+                   eos-ids: (eos-ids '()) sched-opt: (sched-opt #f)
+                   gov-opt: (gov-opt #f) b1-bytes: (b1-bytes 4200000000.0))
+            (mimo-coalescer-run-continuous-queue!
+              prog tenc prefix-toks request-prompts max-gen
+              max-lanes: max-lanes max-gens: max-gens eos-ids: eos-ids
+              sched-opt: sched-opt gov-opt: gov-opt b1-bytes: b1-bytes))
+        .run-mimo-sessions!:
+          (lambda (prefix-toks stream-prompts (max-gen 64)
+                   eos-ids: (eos-ids '()) sched-opt: (sched-opt #f)
+                   gov-opt: (gov-opt #f) b1-bytes: (b1-bytes 4200000000.0))
+            (mimo-coalescer-run-heterogeneous-sessions!
+              prog tenc prefix-toks stream-prompts max-gen
+              eos-ids: eos-ids sched-opt: sched-opt
+              gov-opt: gov-opt b1-bytes: b1-bytes))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)

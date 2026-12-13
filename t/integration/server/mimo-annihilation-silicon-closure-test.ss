@@ -7,6 +7,7 @@
 ;;; Annihilation (`t/integration/server/mimo-annihilation-silicon-closure-test.ss`).
 
 (import :std/test
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/kernel/tile-crucible/mimo-annihilation-silicon-crucible)
 
 (export mimo-annihilation-silicon-closure-test)

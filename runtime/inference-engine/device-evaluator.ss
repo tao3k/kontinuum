@@ -21,6 +21,9 @@
                  GpuTapeOps. tape-pack-dispatch!)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-f32!)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
+        (only-in :tao3k/kontinuum/std/contracts/gpu-tape-capability
+                 make-gpu-crucible-capability
+                 register-gpu-crucible-capability!)
         :tao3k/kontinuum/csrc/ffi-gpu-device
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
 
@@ -40,6 +43,7 @@
         metal-generated-shader-digest
         mtl-cap-compile-pso!
         mtl-cap-buf-alloc!
+        mtl-cap-buf-free!
         mtl-cap-buf-xfer!
         mtl-cap-cb-dispatch-batch!
         mtl-cap-release!)
@@ -563,6 +567,15 @@
       (let ((d (%cap-dev!)))
         (if (not d) -1 (c-kont-gpu-dev-alloc-buf d byte-len 0))))))
 
+;; Epoch-quiesced per-buffer reclaim via native zero-new-FFI `n_bytes == 0` sentinel
+;; in `kont_gpu_dev_alloc_buf` (`0` on success, `-1` on invalid/already-freed id).
+(def (mtl-cap-buf-free! buf-id)
+  (if (or (not (fixnum? buf-id)) (fx< buf-id 0))
+    -1
+    (with-completion-fifo-gate *cap-mu*
+      (let ((d *cap-dev*))
+        (if (not d) -1 (c-kont-gpu-dev-alloc-buf d 0 buf-id))))))
+
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
   (if (or (< buf-id 0) (< byte-off 0) (<= byte-len 0) (not vec))
     -1
@@ -617,9 +630,27 @@
                   (c-kont-gpu-dev-wait-ticket d tk)
                   (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))))
 
-(def (mtl-cap-release! kind _handle-id)
-  (with-completion-fifo-gate *cap-mu*
-    (when (and (fx= kind 2) *cap-dev*)
-      (c-kont-gpu-dev-close *cap-dev*)
-      (set! *cap-dev* #f)))
-  1)
+(def (mtl-cap-release! kind handle-id)
+  (cond
+    ((fx= kind 1)
+     (if (fx= (mtl-cap-buf-free! handle-id) 0) 1 0))
+    ((fx= kind 2)
+     (with-completion-fifo-gate *cap-mu*
+       (when *cap-dev*
+         (c-kont-gpu-dev-close *cap-dev*)
+         (set! *cap-dev* #f)))
+     1)
+    (else 1)))
+
+;; Auto-register the live Apple Silicon Metal capability provider into Tier-1
+;; `std/contracts/gpu-tape-capability` so `kernel/tile-crucible/*` never needs a
+;; reverse `kernel -> runtime` import edge (Lean 4 Theorem 53).
+(register-gpu-crucible-capability!
+  (make-gpu-crucible-capability
+    'apple-metal-blind-tape
+    metal-eval-is-healthy
+    mtl-cap-compile-pso!
+    mtl-cap-buf-alloc!
+    mtl-cap-buf-free!
+    mtl-cap-buf-xfer!
+    mtl-cap-cb-dispatch-batch!))

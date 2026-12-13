@@ -33,6 +33,7 @@
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/kernel/tile-crucible/objects)
 
 (export apple-silicon-platform-combat-test)

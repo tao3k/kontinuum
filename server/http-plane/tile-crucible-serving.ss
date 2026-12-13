@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage
         :tao3k/kontinuum/runtime/residency/features/crucible-cadence/gossip
         :tao3k/kontinuum/server/wire/http-framing

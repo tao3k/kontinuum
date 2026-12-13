@@ -17,9 +17,11 @@
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
         (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
                  active-accelerator-profile)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/device-evaluator
-                 mtl-cap-buf-alloc!
-                 mtl-cap-buf-xfer!))
+        (only-in :tao3k/kontinuum/std/contracts/gpu-tape-capability
+                 gpu-cap-buf-alloc!
+                 gpu-cap-buf-free!
+                 gpu-cap-buf-xfer!
+                 with-gpu-cap-buf-scope))
 
 (export
   crucible-active-gpu-cores
@@ -32,6 +34,9 @@
   crucible-f32-range-bit-equal?
   crucible-f32-all-finite-nonzero?
   crucible-pack-cap-op!
+  crucible-alloc-buf!
+  crucible-free-buf!
+  with-crucible-buf-scope
   crucible-alloc-upload-f32!
   crucible-alloc-upload-u8!
   crucible-alloc-upload-u32!)
@@ -126,23 +131,31 @@
         (u32vector-set! ops (fx+ base (fx+ 22 i)) (car is))
         (ilp (fx+ i 1) (cdr is))))))
 
+(def (crucible-alloc-buf! (bytes : :integer)) => :fixnum
+  (let ((bid (gpu-cap-buf-alloc! bytes)))
+    (when (fx< bid 0) (error "gpu-cap-buf-alloc! failed" bytes))
+    bid))
+
+(def (crucible-free-buf! (bid : :fixnum)) => :fixnum
+  (gpu-cap-buf-free! bid))
+
+(def (with-crucible-buf-scope thunk)
+  (with-gpu-cap-buf-scope thunk))
+
 (def (crucible-alloc-upload-f32! vec)
   (let* ((bytes (* (f32vector-length vec) 4))
-         (bid   (mtl-cap-buf-alloc! bytes)))
-    (when (< bid 0) (error "mtl-cap-buf-alloc! failed" bytes))
-    (mtl-cap-buf-xfer! bid 0 vec bytes 1)
+         (bid   (crucible-alloc-buf! bytes)))
+    (gpu-cap-buf-xfer! bid 0 vec bytes 1)
     bid))
 
 (def (crucible-alloc-upload-u8! vec)
   (let* ((bytes (u8vector-length vec))
-         (bid   (mtl-cap-buf-alloc! bytes)))
-    (when (< bid 0) (error "mtl-cap-buf-alloc! failed" bytes))
-    (mtl-cap-buf-xfer! bid 0 vec bytes 1)
+         (bid   (crucible-alloc-buf! bytes)))
+    (gpu-cap-buf-xfer! bid 0 vec bytes 1)
     bid))
 
 (def (crucible-alloc-upload-u32! vec)
   (let* ((bytes (* (u32vector-length vec) 4))
-         (bid   (mtl-cap-buf-alloc! bytes)))
-    (when (< bid 0) (error "mtl-cap-buf-alloc! failed" bytes))
-    (mtl-cap-buf-xfer! bid 0 vec bytes 1)
+         (bid   (crucible-alloc-buf! bytes)))
+    (gpu-cap-buf-xfer! bid 0 vec bytes 1)
     bid))

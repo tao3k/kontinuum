@@ -56,4 +56,5 @@
               spine-migration
               spec-verify-lanes
               execution-residency
-              device-slab))
+              device-slab
+              epistemic-annihilation-plane))

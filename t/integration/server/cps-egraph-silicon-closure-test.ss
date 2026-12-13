@@ -7,6 +7,7 @@
 ;;; `0-ULP` E-Graph Evolution (`t/integration/server/cps-egraph-silicon-closure-test.ss`).
 
 (import :std/test
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/kernel/tile-crucible/silicon-crucible-helpers
         :tao3k/kontinuum/kernel/tile-crucible/cps-egraph-silicon-crucible)
 
