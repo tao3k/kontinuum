@@ -31,7 +31,7 @@
         (rename-in :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/interface
                    (Feature AscentPolicyConeFeature))
         :tao3k/kontinuum/server/delta-strata/timeline-binding
-        :tao3k/kontinuum/server/delta-strata/proof-audit
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
         :tao3k/kontinuum/dev/check-actuator-boundary)

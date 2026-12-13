@@ -768,33 +768,20 @@
                            (prompt-name : :symbol := 'kont-effect-prompt))
   (with-effect-handlers/kind (%table-dispatch-kind handler-table) handler-table thunk prompt-name #f))
 
-(def (perform! (tag : :symbol) payload)
+(def (%dispatch-effect (tag : :symbol) payload (on-missing : :procedure))
   (let-values (((tok handler outer) (%lookup-effect-frame tag)))
     (cond
-     ((tail-effect-handler? handler)
-      (%invoke-tail-handler handler payload outer))
-     ((linear-park-effect-handler? handler)
-      (%invoke-linear-park-handler tok tag handler payload outer))
-     ((abort-effect-handler? handler)
-      (%invoke-abort-handler tok tag handler payload))
-     ((not tok)
-      (error "Unhandled algebraic effect" tag))
-     (else
-      (%invoke-shift-handler tok tag handler payload)))))
+     ((tail-effect-handler? handler) (%invoke-tail-handler handler payload outer))
+     ((linear-park-effect-handler? handler) (%invoke-linear-park-handler tok tag handler payload outer))
+     ((abort-effect-handler? handler) (%invoke-abort-handler tok tag handler payload))
+     ((not tok) (on-missing))
+     (else (%invoke-shift-handler tok tag handler payload)))))
+
+(def (perform! (tag : :symbol) payload)
+  (%dispatch-effect tag payload (lambda () (error "Unhandled algebraic effect" tag))))
 
 (def (try-perform! (tag : :symbol) payload (default-thunk : :procedure))
-  (let-values (((tok handler outer) (%lookup-effect-frame tag)))
-    (cond
-     ((tail-effect-handler? handler)
-      (%invoke-tail-handler handler payload outer))
-     ((linear-park-effect-handler? handler)
-      (%invoke-linear-park-handler tok tag handler payload outer))
-     ((abort-effect-handler? handler)
-      (%invoke-abort-handler tok tag handler payload))
-     ((not tok)
-      (default-thunk))
-     (else
-      (%invoke-shift-handler tok tag handler payload)))))
+  (%dispatch-effect tag payload default-thunk))
 
 ;; Register effect-handler hooks into lower `runtime/concurrency` fiber lane
 ;; so `runtime/concurrency` never imports upward into `runtime/continuation`.

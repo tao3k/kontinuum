@@ -40,7 +40,7 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
-        :tao3k/kontinuum/server/delta-strata/proof-audit
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
         :tao3k/kontinuum/server/delta-strata/incremental-witness)
 
 (export tdp-lease-and-incremental-witness-e2e-test)

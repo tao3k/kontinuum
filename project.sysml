@@ -649,6 +649,10 @@ package 'Kontinuum' {
         doc /* Unused legacy Apple-Silicon-only shader ASTs (`unary-quant-pretrans-ast.ss`, `unary-quant-amx-wide-k-ast.ss`, and `ternary-quant-tile-ast.ss`) and their four retired codegen bundles (`ptq1_s20_pretrans`, `q2t_bm8_fast`, `q2t_bm8_audit`, `ptq1_amx`) are physically deleted from `Kernel.tile-pipeline` and `dev/codegen/metal-shader-gen.ss`; the multi-shot continuation branching wavefront, conjunctive relational oracle pruner, and zero-rollback GDN prefix commit engine converge into `Runtime.residency` `(residency +subspace-wavefront)` (`SubspaceWavefrontIface`, requiring `emmu-kv/dag-sealing` and `oopp-effect-handlers`) with zero `server/` imports while `server/delta-strata/subspace-wavefront.ss` retains only the thin HTTP route adapter (`dispatch-subspace-wavefront-route`) with zero forwarding shims; and `server/delimited-control/proof-ledger.ss` stays strictly under 800 lines. */
     }
 
+    requirement <'REQ-POLICY-PROOF-AUDIT-CONVERGENCE-AND-RUNTIME-LOC-HYGIENE'> 'singleAuthorityPolicyProofAuditAndRuntimeLocHygieneContract' : 'KontinuumInvariant' {
+        doc /* The proof-carrying Merkle DAG auditor, `WitnessTree` diff, sub-layer KV dirty-range analyzer, and Ascent-verified transitive swap dirty-cone engine converge into `Runtime.residency` `(residency +policy-proof-audit)` (`PolicyProofAuditIface`, requiring `emmu-kv/dag-sealing` and `ascent-policy-cone`) with zero `server/` imports while `server/delta-strata/proof-audit.ss` retains only the thin HTTP route adapter (`dispatch-policy-proof-audit-route`) with zero forwarding shims; `runtime/emmu-kv/resumable-silicon-bank.ss` and `runtime/continuation/features/effect-handlers/handlers.ss` remain strictly under 800 lines. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

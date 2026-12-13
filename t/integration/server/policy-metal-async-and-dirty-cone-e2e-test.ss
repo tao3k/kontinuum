@@ -37,6 +37,11 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/types
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/interface
+                   (Feature PolicyProofAuditFeature))
         :tao3k/kontinuum/server/delta-strata/proof-audit)
 
 (export policy-metal-async-and-dirty-cone-e2e-test)
@@ -618,4 +623,10 @@
                           (check (hash-get paud "bad_prune_edges") => 1))
                         (hash-put! pe0 "prune_fnv64_seal" orig-s))))))))
           (%rm-rf-dir tmp))
+        ;; Verify `(residency +policy-proof-audit)` Yuanxu Feature & `:std/interface` contract:
+        (let ((iface (make-policy-proof-audit-iface)))
+          (check (.@ PolicyProofAuditFeature requires) => '(emmu-kv/dag-sealing ascent-policy-cone))
+          (check (PolicyProofAuditIface? iface) => #t)
+          (let-values (((ok? code _rep) (&PolicyProofAuditIface-audit-layer-radix-receipt iface #f)))
+            (check (list ok? code) => '(#f 400))))
         (displayln "PHASE69_E2E_OK metal_async_ffn_available=" (emmu-metal-async-ffn-available?))))))

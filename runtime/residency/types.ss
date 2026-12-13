@@ -49,6 +49,7 @@
         semantic-repair-actor: [Object optional: #t]
         crucible-cadence: [Object optional: #t]
         ascent-policy-cone: [Object optional: #t]
-        subspace-wavefront: [Object optional: #t])
+        subspace-wavefront: [Object optional: #t]
+        policy-proof-audit: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delta-strata/proof-audit)
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit)
 
 (export make-snapshot-audit-cache
         snapshot-audit-cache-stats
