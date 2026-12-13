@@ -8,7 +8,7 @@
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/trace-jit-anti-entropy-supervisor
 ;;;
 ;;; Grounded in:
-;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Section 16, Theorem 40)
+;;;   - Lean 4: `dev/proofs/lean/persistent-cps-mimo/TraceJitMeshAndActuatorSafety.lean` (`tao3k/lean-poo`)
 ;;;   - Quint:  `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt` (`[NEG 14]`)
 ;;;
 ;;; Architectural Properties:

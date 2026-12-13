@@ -19,6 +19,7 @@
          'msl-staging
          'msl-staging-core
          'cps-persistent-ffn-ast
+         'persistent-megakernel-vm-ast
          'super-block-annihilation-ast
          'msl-staging-fwht
          'shader-bundle-core

@@ -6,7 +6,7 @@
 // Dark-Slot MoE / Atomic Coherent Ticket Handoff Closure (`[NEG 1..5]`).
 //
 // Paired with Lean 4 Theorems 41..44 in:
-//   dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean
+//   dev/proofs/lean/persistent-cps-mimo/*.lean (`tao3k/lean-poo`)
 
 module p0_closure_positive {
   var d256CoveredDims: int

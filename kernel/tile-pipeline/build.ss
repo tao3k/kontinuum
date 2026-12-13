@@ -29,6 +29,7 @@
         "features/graph-ast/quant-dequant"
         "features/msl-staging/msl-staging-core"
         "features/msl-staging/cps-persistent-ffn-ast"
+        "features/msl-staging/persistent-megakernel-vm-ast"
         "features/msl-staging/super-block-annihilation-ast"
         "features/tile-op-lattice/paired-k-dequant-helpers"
         "features/tile-op-lattice/spec-quant-formats"

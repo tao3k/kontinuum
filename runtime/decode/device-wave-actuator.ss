@@ -33,12 +33,14 @@
         "super32-graph-rewriter.ss"
         (only-in "mimo-wave-coalescer.ss"
                  mimo-coalescer-run-continuous-queue!
-                 mimo-coalescer-run-heterogeneous-sessions!))
+                 mimo-coalescer-run-heterogeneous-sessions!)
+        "persistent-megakernel-rewriter.ss")
 
 (export
   make-metal-tape-encoder
   make-metal-wave-actuator
   with-actuator-super32-annihilation
+  with-actuator-persistent-megakernel
   make-metal-draft-shortlist-toggle
   make-metal-continuation-forward-fn
   metal-process-major-page-faults
@@ -210,6 +212,10 @@
         (s32-on?    (box #f))
         (s32-inst?  (box #f))
         (s32-prev   (box #f))
+        (pvm-bank   (box #f))
+        (pvm-on?    (box #f))
+        (pvm-inst?  (box #f))
+        (pvm-prev   (box #f))
         (step-tok1  (make-s32vector 1 0))
         (step-out1  (make-s32vector 1 -1))
         (step-st4   (make-u32vector 4 0)))
@@ -349,6 +355,50 @@
               prog tenc prefix-toks stream-prompts max-gen
               eos-ids: eos-ids sched-opt: sched-opt
               gov-opt: gov-opt b1-bytes: b1-bytes))
+        ;; Optional hardware-parametric Persistent Megakernel VM multi-op rewriter
+        ;; (`Lean 4 PersistentMegakernelVmSafety.lean` + Quint `[NEG 23..26]`):
+        ;; composes cleanly with Super32 annihilation and restores prior rewriter on disable.
+        .enable-persistent-megakernel!:
+          (lambda ((k-res +persistent-vm-default-k-res+))
+            (let ((b (or (unbox pvm-bank)
+                         (let ((nb (persistent-megakernel-bank-create! prog k-res: k-res)))
+                           (set-box! pvm-bank nb)
+                           nb))))
+              (if (not (persistent-megakernel-bank? b))
+                #f
+                (begin
+                  (unless (unbox pvm-inst?)
+                    (set-box! pvm-prev (persistent-megakernel-bank-install-rewriter! tenc (:- b persistent-megakernel-bank)))
+                    (set-box! pvm-inst? #t))
+                  (set-box! pvm-on? #t)
+                  #t))))
+        .disable-persistent-megakernel!:
+          (lambda ()
+            (set-box! pvm-on? #f)
+            (when (unbox pvm-inst?)
+              (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
+              (set-box! pvm-prev #f)
+              (set-box! pvm-inst? #f))
+            (void))
+        .free-persistent-megakernel!:
+          (lambda ()
+            (set-box! pvm-on? #f)
+            (when (unbox pvm-inst?)
+              (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
+              (set-box! pvm-prev #f)
+              (set-box! pvm-inst? #f))
+            (let ((b (unbox pvm-bank)))
+              (when (persistent-megakernel-bank? b)
+                (persistent-megakernel-bank-free! (:- b persistent-megakernel-bank))
+                (set-box! pvm-bank #f)))
+            (void))
+        .persistent-megakernel-stats:
+          (lambda ()
+            (let ((b (unbox pvm-bank)))
+              (and (persistent-megakernel-bank? b)
+                   (cons (cons 'enabled? (unbox pvm-on?))
+                         (cons (cons 'rewriter-installed? (unbox pvm-inst?))
+                               (persistent-megakernel-bank-stats (:- b persistent-megakernel-bank)))))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
@@ -466,6 +516,16 @@
       (finally
         (when enabled?
           (.call actuator .disable-super32-annihilation!))))))
+
+(def (with-actuator-persistent-megakernel
+       actuator thunk
+       k-res: (k-res +persistent-vm-default-k-res+))
+  (let ((enabled? (.call actuator .enable-persistent-megakernel! k-res)))
+    (try
+      (thunk enabled?)
+      (finally
+        (when enabled?
+          (.call actuator .disable-persistent-megakernel!))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist.

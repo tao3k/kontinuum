@@ -597,6 +597,16 @@ int32_t kont_gpu_dev_load_library(kont_gpu_device_t *d, uint32_t lib_slot,
         NSString *src = [NSString stringWithUTF8String:shader_src];
         if (!src) return -2;
         MTLCompileOptions *opts = [MTLCompileOptions new];
+        /* Explicitly request the highest runtime-supported MSL version so device-scope
+         * fences (`atomic_thread_fence(..., memory_order_seq_cst, thread_scope_device)`)
+         * and `coherent(device)` compile identically even under host binaries linked
+         * against an older macOS SDK (e.g. SDK 14.4 running on macOS 15+/26+). */
+        NSOperatingSystemVersion os_ver = [[NSProcessInfo processInfo] operatingSystemVersion];
+        if (os_ver.majorVersion >= 26) {
+            opts.languageVersion = (MTLLanguageVersion)((4u << 16) + 0u);
+        } else if (os_ver.majorVersion >= 15) {
+            opts.languageVersion = (MTLLanguageVersion)((3u << 16) + 2u);
+        }
         if (fast_math == 0) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

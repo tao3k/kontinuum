@@ -22,7 +22,7 @@
 :SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 :SYSML_PACKAGE: KontinuumFourDimBeyondBandwidth
 :FORMAL_SCOPE: hybrid-disjoint
-:LEAN_PROOF: dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean
+:LEAN_PROOF: dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean
 :QUINT_SPEC: dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth.qnt
 :END:
 
@@ -33,7 +33,7 @@
 - SUPER32_SPEC_SECTION :: [[file:../40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org::#jd-41-05-10][41.05.10 Super32 & Chunked-WY GDN]]
 - SHANNON_TILE_SPEC :: [[file:../40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org::#jd-45-01-10][45.01.10 Shannon Cross-Boundary Epistemic Capacity]]
 - SCHEME_PROTOTYPE :: [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss::EGraphCpsMimoCrucible.][EGraphCpsMimoCrucible.]]
-- LEAN_THEOREM :: [[file:../../dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean::super32_directed_affine_upper_sound][super32_directed_affine_upper_sound]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean::super32_directed_affine_upper_sound][super32_directed_affine_upper_sound]]
 - CBMC_HARNESS :: [[file:../../dev/proofs/cbmc/four-dim-beyond-bandwidth-c11/harness.c::should_skip_super32_v_block][should_skip_super32_v_block]]
 :END:
 
@@ -178,7 +178,7 @@ Implemented in [[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss][ke
 :END:
 
 - *SysML v2 Structural & Requirement Architecture* ([[file:../../dev/sysml/compiler/structural-context/four-dim-beyond-bandwidth.sysml][KontinuumFourDimBeyondBandwidth]]): Formalizes =REQ-FDBB-1= through =REQ-FDBB-5= across =Super32AffineAnnihilator=, =IdempotentQuotientVerifier=, =CpsPersistentMegakernelVm=, =PhaseSplitMimoMux=, =OrderedSpinePooEGraph=, and =ByzantineTraceJitCache=.
-- *Lean 4 Zero-Import, Zero-=sorry= Mechanized Proofs* ([[file:../../dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean][PersistentCpsMimoAnnihilationSafety.lean]]): =24= constructively proved theorems covering directed affine interval soundness & strict tightness over isotropic bounds, naive fixed-threshold cancellation falsification, cumulative block-mass quarter-ULP annihilation, idempotent quotient state-transcript coherence, hardware-parametric occupancy deadlock-freedom, chunked F-streaming exact ordered accumulation & fail-closed SRAM budgeting, ticketed-epoch ABA injectivity, phase-split MIMO zero extra DRAM, ordered-spine E-Graph congruence, and Trace-JIT Byzantine gossip admission & conflict demotion safety.
+- *Lean 4 `tao3k/lean-poo` Modularized Proofs* ([[file:../../dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean][persistent-cps-mimo/]]): =62= constructively proved theorems across 4 modular files (< 560 LOC each) covering directed affine interval soundness & strict tightness over isotropic bounds, naive fixed-threshold cancellation falsification, cumulative block-mass quarter-ULP annihilation, idempotent quotient state-transcript coherence, hardware-parametric occupancy deadlock-freedom, chunked F-streaming exact ordered accumulation & fail-closed SRAM budgeting, ticketed-epoch ABA injectivity, phase-split MIMO zero extra DRAM, ordered-spine E-Graph congruence, Persistent Megakernel VM multi-op subgraph lowering & self-resetting work-stealing rings, and Trace-JIT Byzantine gossip admission & conflict demotion safety.
 - *CBMC Bit-Precise IEEE-754 C11 Symbolic Model Checking & 9-Mutant Kill Matrix* ([[file:../../dev/proofs/cbmc/four-dim-beyond-bandwidth-c11/harness.c][four-dim-beyond-bandwidth-c11/harness.c]]): =just verify-cbmc-harness four-dim-beyond-bandwidth-c11 --no-cache= verified cold across =10 / 10= FunFlow DAG nodes (=23 / 23= bit-precise IEEE-754 & systems assertions passing on baseline + =9 / 9 = 100%= Red-Team mutants killed with =rc=10=: =MUTANT_NAIVE_FIXED_ANNIHILATION=, =MUTANT_UNNORMALIZED_QUOTIENT_COMMIT=, =MUTANT_OVER_OCCUPANCY_SPIN_DEADLOCK=, =MUTANT_MISSING_COHERENT_DEVICE_FENCE=, =MUTANT_UNTICKETED_RING_ABA=, =MUTANT_UNSPLIT_MIMO_EXPERT_LEAK=, =MUTANT_MIMO_ALIEN_KV_THRASH=, =MUTANT_EGRAPH_FP_REASSOCIATE=, =MUTANT_UNVERIFIED_TRACE_JIT_SPLICE=).
 - *Quint Temporal Model Checking & 12-Trace Adversarial Suite* ([[file:../../dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth.qnt][four_dim_beyond_bandwidth.qnt]] & [[file:../../dev/proofs/quint/four-dim-beyond-bandwidth/four_dim_beyond_bandwidth_adversarial.qnt][four_dim_beyond_bandwidth_adversarial.qnt]]): =10= end-to-end invariants (=invAll=) verified across =12 / 12= passing positive & Red-Team adversarial traces plus =2,000= random temporal simulations $\times 25$ steps (=50,000= transitions, =0= violations).
 - *Executable Pure-Scheme POO Prototype & Live =f32vector= Red-Blue Verification* ([[file:../../kernel/tile-crucible/egraph-cps-mimo-crucible.ss][egraph-cps-mimo-crucible.ss]] & [[file:../../t/yanxu/Kernel/tile-crucible/egraph-cps-mimo-crucible-test.ss][egraph-cps-mimo-crucible-test.ss]]): =run-four-dim-crucible-red-blue-verification!= passes =100%= of positive and adversarial checks live (=affine-vs-isotropic: -4.00 vs +43.08=, =quotient-wave-gain: 2 -> 6=, =egraph-merges-and-cost: 3 merges, 194 -> 154=, =metal-vs-cuda-super-stages: 4 vs 1=, =mimo-utilization-pct: 100.0%=).

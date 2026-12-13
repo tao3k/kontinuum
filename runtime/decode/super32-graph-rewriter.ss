@@ -8,7 +8,7 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
 ;;;
 ;;; Grounded in:
-;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Section 13, Theorems 35 & 36)
+;;;   - Lean 4: `dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean` (`tao3k/lean-poo`)
 ;;;   - Quint:  `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt`
 ;;;
 ;;; Architectural Properties:

@@ -15,7 +15,7 @@
 ;;;   - `POST /v1/emmu/gossip/trace-jit/reconcile` (concurrent multi-peer partition recovery)
 ;;;
 ;;; Grounded in:
-;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Section 10)
+;;;   - Lean 4: `dev/proofs/lean/persistent-cps-mimo/TraceJitMeshAndActuatorSafety.lean` (`tao3k/lean-poo`)
 ;;;   - Quint:  `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt`
 ;;;
 ;;; Security & Concurrency Invariants:

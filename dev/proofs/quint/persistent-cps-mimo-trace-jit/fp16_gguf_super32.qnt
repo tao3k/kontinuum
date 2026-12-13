@@ -5,8 +5,8 @@
 // Formal State-Machine Model for Native FP16 (`half`) Token-Major GGUF KV
 // Super32 Annihilation Matching `mg_gqa_attn_d128/256/512_b` & `mg_gqa_attn_b`.
 //
-// Companion to Lean 4 Section 18 (`PersistentCpsMimoAnnihilationSafety.lean`,
-// Theorems 43-44) and `fp16_gguf_super32_adversarial.qnt` (`[NEG 19..22]`).
+// Companion to `dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean`
+// (`tao3k/lean-poo`) and `fp16_gguf_super32_adversarial.qnt` (`[NEG 19..22]`).
 
 module fp16_gguf_super32 {
   val LAYOUT_F16_TOK_MAJOR: int = 1

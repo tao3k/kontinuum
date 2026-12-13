@@ -11,7 +11,7 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
 ;;;
 ;;; Grounded in:
-;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Sections 8, 9 & 11)
+;;;   - Lean 4: `dev/proofs/lean/persistent-cps-mimo/{PersistentMegakernelVmSafety,Super32AnnihilationSafety}.lean` (`tao3k/lean-poo`)
 ;;;   - Quint:  `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt`
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO hardcoded hardware core counts, ZERO raw
