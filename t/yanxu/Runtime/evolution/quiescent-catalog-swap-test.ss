@@ -6,12 +6,11 @@
 ;;; PBT Suite for `Runtime.evolution` (`runtime/evolution/quiescent-catalog-swap.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .get)
+        (only-in :clan/poo/object .@)
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/init
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap)
+        :tao3k/kontinuum/runtime/evolution/objects)
 
 (export quiescent-catalog-swap-test)
 
@@ -35,12 +34,11 @@
 (def quiescent-catalog-swap-test
   (test-suite "Runtime.evolution turn-quiescent operator catalog hot-swap & adversarial PBT"
 
-    (test-case "1. Yuanxu Runtime.evolution scope exports & immediate quiescent epoch commit"
+    (test-case "1. Runtime.evolution coordinator prototype exports & immediate quiescent epoch commit"
       (dynamic-wind
         clear-authoritative-machine-profile!
         (lambda ()
-          (let* ((evo-mod (.get Runtime evolution))
-                 (coord   ((.@ evo-mod make-quiescent-catalog-coordinator)
+          (let* ((coord   ((.@ QuiescentCatalogSwapCoordinator. make-coordinator)
                            initial-machine: AppleSiliconProMachine.))
                  (mach-v2 (%make-adapted-test-machine "qswap_v2"))
                  (rcpt    (quiescent-coord-stage-or-commit!
@@ -182,7 +180,7 @@
                     ((2)
                      (when (pair? pinned-w)
                        (let ((tel-pre (quiescent-coord-telemetry coord)))
-                         (if (and (fx= (length pinned-w) 1) (.@ tel-pre fence-think-open?))
+                         (if (and (fx= (length pinned-w) 1) (.@ tel-pre think-open?))
                            ;; Must fail-closed (`#f`) when `<think>` is still open on final wave!
                            (check (quiescent-coord-close-turn! coord) => #f)
                            (let ((res (quiescent-coord-close-turn! coord)))
@@ -251,4 +249,45 @@
                       (check (null? pinned-w) => #t)
                       (check (.@ tel has-pending?) => #f)))
                   (lp (fx+ step 1) s2))))))
+        clear-authoritative-machine-profile!))
+
+    (test-case "5. Multi-wave `<think>` preservation, mid-turn rollback refusal & 8-core SMP stress"
+      (dynamic-wind
+        clear-authoritative-machine-profile!
+        (lambda ()
+          (let* ((coord   (make-quiescent-catalog-coordinator
+                            initial-machine: AppleSiliconProMachine.))
+                 (mach-v2 (%make-adapted-test-machine "qswap_mw_v2"))
+                 (mach-v3 (%make-adapted-test-machine "qswap_mw_v3")))
+            ;; Commit v2 quiescently so rollback history is non-empty
+            (check (.@ (quiescent-coord-stage-or-commit! coord mach-v2 artifact-digest: "sha256:mw-v2") outcome)
+                   => 'committed-quiescent)
+            ;; Open overlapping Wave A and Wave B
+            (let ((snap-a (quiescent-coord-open-turn! coord)))
+              (with-quiescent-serving-turn coord
+                (lambda (snap-b)
+                  (check (.@ snap-b epoch-id) => (.@ snap-a epoch-id))
+                  (check (.@ (quiescent-coord-telemetry coord) pinned-waves) => 2)
+                  (check (.@ (quiescent-coord-telemetry coord) think-open?) => #t)
+                  ;; Mid-turn rollback MUST fail-closed without tearing active waves!
+                  (let ((rb (quiescent-coord-rollback! coord)))
+                    (check (.@ rb admitted?) => #f)
+                    (check (.@ rb outcome) => 'quiescent-busy-cannot-rollback)
+                    (check (.@ (quiescent-coord-active-snapshot coord) epoch-id) => (.@ snap-a epoch-id)))
+                  ;; Stage v3 mid-turn
+                  (check (.@ (quiescent-coord-stage-or-commit! coord mach-v3 artifact-digest: "sha256:mw-v3") outcome)
+                         => 'staged-for-quiescent-boundary)))
+              ;; Wave B exited, but Wave A is still pinned: `<think>` MUST still be open and v3 still pending!
+              (let ((tel-mid (quiescent-coord-telemetry coord)))
+                (check (.@ tel-mid pinned-waves) => 1)
+                (check (.@ tel-mid think-open?) => #t)
+                (check (.@ tel-mid has-pending?) => #t)
+                (check (.@ tel-mid active-epoch-id) => (.@ snap-a epoch-id)))
+              ;; Premature close of final Wave A while `<think>` open fails closed
+              (check (quiescent-coord-close-turn! coord) => #f)
+              ;; Clean close of Wave A drains staged v3 atomically
+              (check (quiescent-coord-close-think! coord) => #t)
+              (let ((final-snap (quiescent-coord-close-turn! coord)))
+                (check (.@ final-snap epoch-id) => 3)
+                (check (eq? (quiescent-coord-active-machine coord) mach-v3) => #t)))))
         clear-authoritative-machine-profile!))))

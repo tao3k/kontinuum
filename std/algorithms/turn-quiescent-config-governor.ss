@@ -2,13 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Ceiling XXX (Cross-Plane Defect M22: M12 x M15 x M16 x M18 x M19 x M20 x M21):
+;;; Namespace: Std.Algorithms
+;;; Feature:   TurnQuiescentConfigGovernor
+;;;
 ;;; `Std.Types` `define-still-slab-schema` + `Std.Contracts` CLOS-MOP &
-;;; `ReactiveConfigLensMixin.` Turn-Quiescent Live Config Governance,
+;;; `ReactiveConfigLensMixin.` Turn-Quiescent Config Governance,
 ;;; Watermark-Guarded GDN Pool Shrink & Shadow-Isolated Evolution Fence
 ;;; (`std/algorithms/turn-quiescent-config-governor.ss`).
 ;;;
-;;; Migrated onto ADR-0201 top-level `Std` domains:
+;;; Built on top-level `Std` domains:
 ;;;   - `Std.Types` (`define-still-slab-schema`): Gambit 8B header-padded 128B
 ;;;     cache-line-aligned immortal `still` slab, compile-time 60-bit unboxed
 ;;;     fixnum field macros, automatic `StillSlabIface` + `:std/iter` `Iterable`.
@@ -37,6 +39,7 @@
   turn-config-fence-create
   turn-config-fence?
   turn-config-fence-live-gen
+  turn-config-fence-effective-gen
   turn-config-fence-pinned-gen
   turn-config-fence-soft-limit
   turn-config-fence-phys-cap
@@ -164,7 +167,15 @@
 (def (turn-config-fence? x) => :boolean
   (turn-config-cell-slab? x))
 
+(def (%tq-effective-gen v b) => :fixnum
+  (let ((fl (:- (turn-config-cell-packed-flags-ref v b) :fixnum)))
+    (if (%tq-bit? fl 5)
+      (:- (turn-config-cell-pending-gen-ref v b) :fixnum)
+      (:- (turn-config-cell-live-gen-ref v b) :fixnum))))
+
 (def (turn-config-fence-live-gen s) => :fixnum (%tq-get s turn-config-cell-live-gen-ref))
+(def (turn-config-fence-effective-gen s) => :fixnum
+  (%tq-effective-gen (turn-config-cell-slab-vec s) (turn-config-cell-slab-pad s)))
 (def (turn-config-fence-pinned-gen s) => :fixnum (%tq-get s turn-config-cell-pinned-turn-gen-ref))
 (def (turn-config-fence-phys-cap s) => :fixnum (%tq-get s turn-config-cell-phys-slot-cap-ref))
 (def (turn-config-fence-soft-limit s) => :fixnum (%tq-get s turn-config-cell-soft-slot-limit-ref))
@@ -263,7 +274,9 @@
   (let* ((v       (turn-config-cell-slab-vec s))
          (b       (turn-config-cell-slab-pad s))
          (fl      (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
-         (next-g  (##fx+ (:- (turn-config-cell-live-gen-ref v b) :fixnum) 1))
+         ;; Advance strictly beyond `effective-gen` (`pending-gen` when staged, else `live-gen`)
+         ;; so consecutive mid-turn reloads are strictly monotone and visible to shadow CAS.
+         (next-g  (##fx+ (%tq-effective-gen v b) 1))
          (pm      (##fxand proj-mode #x3))
          (clamped (%tq-clamp-soft gdn-target (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))))
     (if (%tq-bit? fl 3)
@@ -295,7 +308,8 @@
                                       (pareto-gain? : :boolean)) => :fixnum
   (let* ((v      (turn-config-cell-slab-vec s))
          (b      (turn-config-cell-slab-pad s))
-         (base-g (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+         ;; Capture canonical `effective-gen` so mid-turn operator reloads invalidate stale shadow CAS.
+         (base-g (%tq-effective-gen v b))
          (fl     (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
          (nfl    (%tq-set-bit fl 6 #t)))
     (set! nfl (%tq-set-bit nfl 7 verified?))
@@ -318,11 +332,11 @@
              (gain?   (%tq-bit? fl 8))
              (jit     (:- (turn-config-cell-shadow-jitter-pct-ref v b) :fixnum))
              (base-g  (:- (turn-config-cell-shadow-base-gen-ref v b) :fixnum))
-             (live-g  (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+             (eff-g   (%tq-effective-gen v b))
              (cleared (%tq-set-bit fl 6 #f)))
         (turn-config-cell-packed-flags-set! v b cleared)
         (cond
-          ((not (##fx= base-g live-g))
+          ((not (##fx= base-g eff-g))
            (turn-config-cell-shadow-cas-conflicts-set!
              v b (##fx+ (:- (turn-config-cell-shadow-cas-conflicts-ref v b) :fixnum) 1))
            'stale-base-gen-conflict)
@@ -380,6 +394,8 @@
   (and (turn-config-cell-slab? s)
        (let* ((v    (turn-config-cell-slab-vec s))
               (b    (turn-config-cell-slab-pad s))
+              (lgen (:- (turn-config-cell-live-gen-ref v b) :fixnum))
+              (pgen (:- (turn-config-cell-pending-gen-ref v b) :fixnum))
               (viol (:- (turn-config-cell-violation-packed-ref v b) :fixnum))
               (cap  (:- (turn-config-cell-phys-slot-cap-ref v b) :fixnum))
               (soft (:- (turn-config-cell-soft-slot-limit-ref v b) :fixnum))
@@ -387,6 +403,8 @@
               (fl   (:- (turn-config-cell-packed-flags-ref v b) :fixnum))
               (st   (:- (turn-config-cell-staged-tools-mask-ref v b) :fixnum)))
          (and (##fx= viol 0)
+              (##fx>= lgen 1)
+              (or (not (%tq-bit? fl 5)) (##fx> pgen lgen))
               (##fx>= cap 1)
               (##fx<= cap +TQCE-MAX-GDN-SLOT-CAP+)
               (##fx>= soft 1)
@@ -394,6 +412,7 @@
               (##fx= (##fxarithmetic-shift-right msk cap) 0)
               (or (%tq-bit? fl 3)
                   (and (not (%tq-bit? fl 4))
+                       (not (%tq-bit? fl 5))
                        (##fx= st 0)))))))
 
 (def (turn-config-fence-stats s)

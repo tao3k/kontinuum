@@ -2,6 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: Runtime.Evolution
+;;; Feature:   QuiescentCatalogSwapCoordinator
+;;;
 ;;; Zero-Downtime Turn-Quiescent Operator Catalog Hot-Swap Coordinator
 ;;; (`runtime/evolution/quiescent-catalog-swap.ss`).
 ;;;
@@ -24,7 +27,7 @@
 
 (import :std/sync/atomic
         :std/sync/spinlock
-        (only-in :clan/poo/object .def .o .@ .cc object?)
+        (only-in :clan/poo/object .def .o .@ .cc object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
@@ -66,6 +69,7 @@
       (Exactly 'staged-for-quiescent-boundary)
       (Exactly 'committed-at-turn-boundary)
       (Exactly 'rolled-back-monotonic)
+      (Exactly 'quiescent-busy-cannot-rollback)
       (Exactly 'stale-base-gen-conflict)
       (Exactly 'rejected-unsafe)
       (Exactly 'evolution-declined)
@@ -141,7 +145,7 @@
    (epoch-seq-box        : :t)
    (pinned-waves-box     : :t)
    (pending-box          : :t)
-   (history-ring         : :list)
+   (history-ring-box     : :t)
    (immediate-commits-b  : :t)
    (staged-deferrals-b   : :t)
    (boundary-commits-b   : :t)
@@ -157,15 +161,19 @@
                      (dig : :string)
                      (promoted-cnt : :fixnum)
                      mach)
-  (.o epoch-id:          ep-id
-      fence-gen:         f-gen
-      evo-epoch:         ev-ep
-      artifact-digest:   dig
-      platform-id:       (.@ mach platform-id)
-      adaptation-tier:   (.@ mach adaptation-tier)
-      promoted-op-count: promoted-cnt
-      total-op-count:    (length (.@ (.@ mach ops) ops))
-      machine-profile:   mach))
+  ;; Eagerly materialize POO slot tables before publishing across SMP threads.
+  (when (object? mach) (force-object mach))
+  (let ((snap (.o epoch-id:          ep-id
+                  fence-gen:         f-gen
+                  evo-epoch:         ev-ep
+                  artifact-digest:   dig
+                  platform-id:       (.@ mach platform-id)
+                  adaptation-tier:   (.@ mach adaptation-tier)
+                  promoted-op-count: promoted-cnt
+                  total-op-count:    (length (.@ (.@ mach ops) ops))
+                  machine-profile:   mach)))
+    (force-object snap)
+    snap))
 
 (def (%trim-history (ring : :list) (cap : :fixnum)) => :list
   (let lp ((xs ring) (n 0) (acc '()))
@@ -199,7 +207,7 @@
         (make-atomic-fxbox 1)
         (make-atomic-fxbox 0)
         (make-atomic-box #f)
-        '()
+        (make-atomic-box '())
         (make-atomic-fxbox 0)
         (make-atomic-fxbox 0)
         (make-atomic-fxbox 0)
@@ -278,10 +286,11 @@
                (f-gen     (turn-config-fence-live-gen fence))
                (evo-ep    (hash-ref adm-res "published_epoch" (.@ prev-snap evo-epoch)))
                (next-snap (%make-snapshot next-ep f-gen evo-ep digest promoted-cnt mach)))
-          (set! (quiescent-catalog-coordinator-history-ring coord)
-                (%trim-history
-                  (cons prev-snap (quiescent-catalog-coordinator-history-ring coord))
-                  +quiescent-catalog-max-history+))
+          (let* ((ring-box  (quiescent-catalog-coordinator-history-ring-box coord))
+                 (cur-ring  (atomic-box-ref ring-box (memory-order acquire)))
+                 (next-ring (%trim-history (cons prev-snap cur-ring)
+                                           +quiescent-catalog-max-history+)))
+            (atomic-box-set! ring-box next-ring (memory-order release)))
           (atomic-box-set! (quiescent-catalog-coordinator-pending-box coord) #f (memory-order release))
           (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
           (when (quiescent-catalog-coordinator-publish-global? coord)
@@ -324,55 +333,84 @@
 (def (quiescent-coord-close-think! (coord : quiescent-catalog-coordinator)) => :boolean
   (with-spin-lock (quiescent-catalog-coordinator-lock coord)
     (lambda ()
-      (turn-config-fence-close-think!
-        (quiescent-catalog-coordinator-turn-fence coord)))))
+      ;; Preserve `<think>` while multiple concurrent serving waves remain pinned;
+      ;; close `<think>` only when at most one final wave remains active.
+      (let ((waves (atomic-fxbox-ref
+                     (quiescent-catalog-coordinator-pinned-waves-box coord)
+                     (memory-order acquire))))
+        (if (fx> waves 1)
+          #f
+          (turn-config-fence-close-think!
+            (quiescent-catalog-coordinator-turn-fence coord)))))))
 
-;; Closes an active turn/wave. If `<think>` is still open (`think-open? == #t`),
-;; refuses to close the turn fence (preventing mid-think tears!) and returns `#f`.
-;; When the final pinned wave finishes AND `<think>` is closed, transitions to
-;; quiescence and atomically commits any staged pending operator catalog!
+;; Internal locked helper: commit any staged pending catalog at exact quiescence.
+(def (%drain-pending-at-quiescence-locked! (coord : quiescent-catalog-coordinator))
+  (let ((fence (quiescent-catalog-coordinator-turn-fence coord)))
+    (when (turn-config-fence-turn-active? fence)
+      (turn-config-fence-close-turn! fence))
+    (let ((pend (atomic-box-ref
+                  (quiescent-catalog-coordinator-pending-box coord)
+                  (memory-order acquire))))
+      (if (not (%staged-catalog-candidate? pend))
+        (quiescent-coord-active-snapshot coord)
+        (let ((rcpt (%admit-and-install-quiescent!
+                      coord
+                      (%staged-catalog-candidate-machine-profile pend)
+                      (%staged-catalog-candidate-artifact-digest pend)
+                      (%staged-catalog-candidate-promoted-op-count pend)
+                      (%staged-catalog-candidate-producer-weights-id pend)
+                      (%staged-catalog-candidate-kv-token-count pend)
+                      'committed-at-turn-boundary
+                      #f)))
+          (when (.@ rcpt admitted?)
+            (atomic-fxbox-fetch-add!
+              (quiescent-catalog-coordinator-boundary-commits-b coord) 1))
+          (.@ rcpt snapshot))))))
+
+;; Closes an active turn/wave.
+;; - While multiple overlapping waves are pinned (`pinned-waves > 1`), decrements
+;;   `pinned-waves` without disturbing `<think>` or the active turn fence.
+;; - On the final pinned wave (`pinned-waves <= 1`), refuses fail-closed (`#f`) if
+;;   `<think>` is still open; otherwise transitions to exact quiescence and
+;;   atomically commits any staged pending operator catalog!
 (def (quiescent-coord-close-turn! (coord : quiescent-catalog-coordinator))
   (with-spin-lock (quiescent-catalog-coordinator-lock coord)
     (lambda ()
-      (let ((fence (quiescent-catalog-coordinator-turn-fence coord)))
-        (if (turn-config-fence-think-open? fence)
-          #f
-          (let* ((old-w (atomic-fxbox-ref
-                          (quiescent-catalog-coordinator-pinned-waves-box coord)
-                          (memory-order acquire)))
-                 (rem-w (fxmax 0 (fx- old-w 1))))
-            (atomic-fxbox-set!
-              (quiescent-catalog-coordinator-pinned-waves-box coord)
-              rem-w
-              (memory-order release))
-            (if (fx> rem-w 0)
-              (quiescent-coord-active-snapshot coord)
-              (begin
-                (when (turn-config-fence-turn-active? fence)
-                  (turn-config-fence-close-turn! fence))
-                (let ((pend (atomic-box-ref
-                              (quiescent-catalog-coordinator-pending-box coord)
-                              (memory-order acquire))))
-                  (if (not (%staged-catalog-candidate? pend))
-                    (quiescent-coord-active-snapshot coord)
-                    (let ((rcpt (%admit-and-install-quiescent!
-                                  coord
-                                  (%staged-catalog-candidate-machine-profile pend)
-                                  (%staged-catalog-candidate-artifact-digest pend)
-                                  (%staged-catalog-candidate-promoted-op-count pend)
-                                  (%staged-catalog-candidate-producer-weights-id pend)
-                                  (%staged-catalog-candidate-kv-token-count pend)
-                                  'committed-at-turn-boundary
-                                  #f)))
-                      (when (.@ rcpt admitted?)
-                        (atomic-fxbox-fetch-add!
-                          (quiescent-catalog-coordinator-boundary-commits-b coord) 1))
-                      (.@ rcpt snapshot))))))))))))
+      (let* ((fence (quiescent-catalog-coordinator-turn-fence coord))
+             (wbox  (quiescent-catalog-coordinator-pinned-waves-box coord))
+             (old-w (atomic-fxbox-ref wbox (memory-order acquire))))
+        (cond
+          ((fx> old-w 1)
+           (atomic-fxbox-set! wbox (fx- old-w 1) (memory-order release))
+           (quiescent-coord-active-snapshot coord))
+          ((turn-config-fence-think-open? fence)
+           #f)
+          (else
+           (atomic-fxbox-set! wbox 0 (memory-order release))
+           (%drain-pending-at-quiescence-locked! coord)))))))
+
+;; Atomic exit helper for `with-quiescent-serving-turn`: closes `<think>` ONLY
+;; when this exiting wave is the final pinned wave so concurrent waves never
+;; clobber each other's `<think>` state.
+(def (%quiescent-coord-exit-serving-turn! (coord : quiescent-catalog-coordinator))
+  (with-spin-lock (quiescent-catalog-coordinator-lock coord)
+    (lambda ()
+      (let* ((fence (quiescent-catalog-coordinator-turn-fence coord))
+             (wbox  (quiescent-catalog-coordinator-pinned-waves-box coord))
+             (old-w (atomic-fxbox-ref wbox (memory-order acquire))))
+        (if (fx> old-w 1)
+          (begin
+            (atomic-fxbox-set! wbox (fx- old-w 1) (memory-order release))
+            (quiescent-coord-active-snapshot coord))
+          (begin
+            (turn-config-fence-close-think! fence)
+            (atomic-fxbox-set! wbox 0 (memory-order release))
+            (%drain-pending-at-quiescence-locked! coord)))))))
 
 ;; Unwind-safe serving turn wrapper: pins the active `MachineProfileContract`
 ;; onto the executing thread via `with-machine-profile` for the entire duration
-;; of `thunk`, ensuring 0 mid-turn prototype tears, then closes `<think>` and
-;; drains any staged catalog hot-swap at the quiescent turn exit boundary.
+;; of `thunk`, ensuring 0 mid-turn prototype tears, then atomically drains any
+;; staged catalog hot-swap when the final overlapping wave reaches quiescence.
 (def (with-quiescent-serving-turn (coord : quiescent-catalog-coordinator) thunk)
   (let ((pinned-snap (quiescent-coord-open-turn! coord)))
     (dynamic-wind
@@ -381,8 +419,7 @@
         (with-machine-profile (.@ pinned-snap machine-profile)
           (lambda () (thunk pinned-snap))))
       (lambda ()
-        (quiescent-coord-close-think! coord)
-        (quiescent-coord-close-turn! coord)))))
+        (%quiescent-coord-exit-serving-turn! coord)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Stage-or-Commit Crystallized Catalog & Non-Resurrecting O(1) Rollback
@@ -488,58 +525,78 @@
 (def (quiescent-coord-rollback! (coord : quiescent-catalog-coordinator))
   (with-spin-lock (quiescent-catalog-coordinator-lock coord)
     (lambda ()
-      (let ((ring     (quiescent-catalog-coordinator-history-ring coord))
-            (fence    (quiescent-catalog-coordinator-turn-fence coord))
-            (cur-snap (quiescent-coord-active-snapshot coord)))
-        (if (null? ring)
-          (.o admitted?:      #f
-              outcome:        'rollback-history-empty
-              selected-route: 'decline
-              epoch-id:       (.@ cur-snap epoch-id)
-              fence-gen:      (turn-config-fence-live-gen fence)
-              evo-epoch:      (.@ cur-snap evo-epoch)
-              kv-reusable?:   #t
-              weight-reloads: 0
-              torn-reads:     0
-              pending?:       (turn-config-fence-pending? fence)
-              snapshot:       cur-snap)
-          (let* ((prev-snap (car ring))
-                 (prev-mach (.@ prev-snap machine-profile)))
-            (set! (quiescent-catalog-coordinator-history-ring coord) (cdr ring))
-            (turn-config-fence-apply-reload!
-              fence
-              (turn-config-fence-live-thinking? fence)
-              (turn-config-fence-live-proj-mode fence)
-              (turn-config-fence-soft-limit fence))
-            (let* ((next-ep   (fx+ 1 (atomic-fxbox-fetch-add!
-                                       (quiescent-catalog-coordinator-epoch-seq-box coord) 1)))
-                   (f-gen     (turn-config-fence-live-gen fence))
-                   (next-snap (%make-snapshot
-                                next-ep f-gen (.@ cur-snap evo-epoch)
-                                (string-append "rollback:" (.@ prev-snap artifact-digest))
-                                (.@ prev-snap promoted-op-count)
-                                prev-mach)))
-              (atomic-box-set! (quiescent-catalog-coordinator-pending-box coord) #f (memory-order release))
-              (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
-              (when (quiescent-catalog-coordinator-publish-global? coord)
-                (publish-authoritative-machine-profile! prev-mach))
-              (invoke-dispatch-cache-flush-hooks!)
-              (atomic-fxbox-fetch-add! (quiescent-catalog-coordinator-rollbacks-b coord) 1)
-              (.o admitted?:      #t
-                  outcome:        'rolled-back-monotonic
-                  selected-route: 'quiescent-reuse-kv
-                  epoch-id:       next-ep
-                  fence-gen:      f-gen
-                  evo-epoch:      (.@ cur-snap evo-epoch)
-                  kv-reusable?:   #t
-                  weight-reloads: 0
-                  torn-reads:     0
-                  pending?:       #f
-                  snapshot:       next-snap))))))))
+      (let* ((ring-box (quiescent-catalog-coordinator-history-ring-box coord))
+             (ring     (atomic-box-ref ring-box (memory-order acquire)))
+             (fence    (quiescent-catalog-coordinator-turn-fence coord))
+             (cur-snap (quiescent-coord-active-snapshot coord)))
+        (cond
+          ;; Fail-closed whenever any turn, `<think>`, staged tool, or pinned wave is active!
+          ;; Prevents mid-turn catalog tears and `head-box` / `turn-fence` split-brain.
+          ((not (quiescent-coord-quiescent? coord))
+           (atomic-fxbox-fetch-add! (quiescent-catalog-coordinator-rejected-b coord) 1)
+           (.o admitted?:      #f
+               outcome:        'quiescent-busy-cannot-rollback
+               selected-route: 'decline
+               epoch-id:       (.@ cur-snap epoch-id)
+               fence-gen:      (turn-config-fence-live-gen fence)
+               evo-epoch:      (.@ cur-snap evo-epoch)
+               kv-reusable?:   #t
+               weight-reloads: 0
+               torn-reads:     0
+               pending?:       (turn-config-fence-pending? fence)
+               snapshot:       cur-snap))
+          ((null? ring)
+           (.o admitted?:      #f
+               outcome:        'rollback-history-empty
+               selected-route: 'decline
+               epoch-id:       (.@ cur-snap epoch-id)
+               fence-gen:      (turn-config-fence-live-gen fence)
+               evo-epoch:      (.@ cur-snap evo-epoch)
+               kv-reusable?:   #t
+               weight-reloads: 0
+               torn-reads:     0
+               pending?:       (turn-config-fence-pending? fence)
+               snapshot:       cur-snap))
+          (else
+           (let* ((prev-snap (car ring))
+                  (prev-mach (.@ prev-snap machine-profile)))
+             (atomic-box-set! ring-box (cdr ring) (memory-order release))
+             (turn-config-fence-apply-reload!
+               fence
+               (turn-config-fence-live-thinking? fence)
+               (turn-config-fence-live-proj-mode fence)
+               (turn-config-fence-soft-limit fence))
+             (let* ((next-ep   (fx+ 1 (atomic-fxbox-fetch-add!
+                                        (quiescent-catalog-coordinator-epoch-seq-box coord) 1)))
+                    (f-gen     (turn-config-fence-live-gen fence))
+                    (next-snap (%make-snapshot
+                                 next-ep f-gen (.@ cur-snap evo-epoch)
+                                 (string-append "rollback:" (.@ prev-snap artifact-digest))
+                                 (.@ prev-snap promoted-op-count)
+                                 prev-mach)))
+               (atomic-box-set! (quiescent-catalog-coordinator-pending-box coord) #f (memory-order release))
+               (atomic-box-set! (quiescent-catalog-coordinator-head-box coord) next-snap (memory-order release))
+               (when (quiescent-catalog-coordinator-publish-global? coord)
+                 (publish-authoritative-machine-profile! prev-mach))
+               (invoke-dispatch-cache-flush-hooks!)
+               (atomic-fxbox-fetch-add! (quiescent-catalog-coordinator-rollbacks-b coord) 1)
+               (.o admitted?:      #t
+                   outcome:        'rolled-back-monotonic
+                   selected-route: 'quiescent-reuse-kv
+                   epoch-id:       next-ep
+                   fence-gen:      f-gen
+                   evo-epoch:      (.@ cur-snap evo-epoch)
+                   kv-reusable?:   #t
+                   weight-reloads: 0
+                   torn-reads:     0
+                   pending?:       #f
+                   snapshot:       next-snap)))))))))
 
 (def (quiescent-coord-telemetry (coord : quiescent-catalog-coordinator))
   (let* ((fence (quiescent-catalog-coordinator-turn-fence coord))
          (snap  (quiescent-coord-active-snapshot coord))
+         (ring  (atomic-box-ref (quiescent-catalog-coordinator-history-ring-box coord)
+                                (memory-order acquire)))
          (pend  (atomic-box-ref (quiescent-catalog-coordinator-pending-box coord)
                                 (memory-order acquire))))
     (.o active-epoch-id:     (.@ snap epoch-id)
@@ -555,7 +612,7 @@
                                (memory-order acquire))
         has-pending?:        (or (turn-config-fence-pending? fence)
                                  (%staged-catalog-candidate? pend))
-        history-len:         (length (quiescent-catalog-coordinator-history-ring coord))
+        history-len:         (length ring)
         immediate-commits:   (atomic-fxbox-ref (quiescent-catalog-coordinator-immediate-commits-b coord))
         staged-deferrals:    (atomic-fxbox-ref (quiescent-catalog-coordinator-staged-deferrals-b coord))
         boundary-commits:    (atomic-fxbox-ref (quiescent-catalog-coordinator-boundary-commits-b coord))

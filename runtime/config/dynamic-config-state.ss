@@ -22,7 +22,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/misc/ports read-file-string)
-        (only-in :clan/poo/object .@ .call .slot?)
+        (only-in :clan/poo/object .@ .call .slot? object? force-object)
         :tao3k/kontinuum/profiles/config/types
         :tao3k/kontinuum/profiles/config/objects
         (only-in :tao3k/kontinuum/profiles/inference/objects
@@ -100,6 +100,11 @@
 (def (dynamic-config-runtime? x) => :boolean
   (dc-runtime? x))
 
+(def (%force-if-poo obj)
+  ;; Eagerly materialize lazy POO slot table before publishing across SMP threads.
+  (when (object? obj) (force-object obj))
+  obj)
+
 (def (%trim-history xs cap)
   (let lp ((cur xs) (k cap) (acc '()))
     (if (or (fx<= k 0) (null? cur))
@@ -127,7 +132,7 @@
       (lambda (did)
         (let-values (((kind canon dom _notes) (resolve-config-domain-entry iface did)))
           (when (and (eq? kind 'active) (eq? canon did))
-            (let* ((base (if (.slot? dom 'base-proto) (.@ dom base-proto) #f))
+            (let* ((base (%force-if-poo (if (.slot? dom 'base-proto) (.@ dom base-proto) #f)))
                    (vfn  (or (and (.slot? dom 'validator) (.@ dom validator))
                              (if (and base (.slot? base '.to-desc))
                                (lambda (p) (.call p .to-desc))
@@ -270,7 +275,7 @@
                        (cons 'err (call-with-output-string (lambda (p) (display-exception e p)))))
                      (lambda ()
                        (let-values (((nj ns ne nc notes) (compute-fn dom curp cj cs ce cc)))
-                         (let* ((eff (dc-compose-domain-stack base nj ns ne nc)))
+                         (let* ((eff (%force-if-poo (dc-compose-domain-stack base nj ns ne nc))))
                            (config-verify-cold-slots-immutable! dom curp eff hot-swap?)
                            (let ((desc (vfn eff)))
                              (cons 'ok (cons (vector (fx+ cgen 1) eff desc nj ns ne nc)
@@ -383,7 +388,7 @@
                               compiled)
                             #f))
                      (ns  (if sl (dc-compose-opt cs sl) cs))
-                     (eff (dc-compose-domain-stack base cj ns ne cc)))
+                     (eff (%force-if-poo (dc-compose-domain-stack base cj ns ne cc))))
                 (config-verify-cold-slots-immutable! dom curp eff #t)
                 (values #t cgen
                         (vector (fx+ cgen 1) eff (vfn eff) cj ns ne cc
@@ -430,7 +435,8 @@
                     (atomic-box-set! (dc-domain-entry-last-error-ab ent) cold-err (memory-order release))
                     (values #f cgen cold-err))
                   (let* ((ngen  (fx+ cgen 1))
-                         (nsnap (vector ngen (vector-ref shadow-snap 1) (vector-ref shadow-snap 2)
+                         (eff   (%force-if-poo (vector-ref shadow-snap 1)))
+                         (nsnap (vector ngen eff (vector-ref shadow-snap 2)
                                         (vector-ref shadow-snap 3) (vector-ref shadow-snap 4)
                                         (vector-ref shadow-snap 5) (vector-ref shadow-snap 6)))
                          (trim  (%trim-history (cons nsnap (dc-domain-entry-history-ring ent))
@@ -459,8 +465,9 @@
               (let* ((cur   (car hist))
                      (prev  (cadr hist))
                      (ngen  (fx+ (vector-ref cur 0) 1))
+                     (eff   (%force-if-poo (vector-ref prev 1)))
                      (rest  (vector ngen
-                                    (vector-ref prev 1) (vector-ref prev 2)
+                                    eff (vector-ref prev 2)
                                     (vector-ref prev 3) (vector-ref prev 4)
                                     (vector-ref prev 5) (vector-ref prev 6)))
                      (trim  (%trim-history (cons rest (cddr hist))
