@@ -56,10 +56,7 @@
       specs)))
 
 (def +ptq1-specs+
-  '(("shaders_ptq1_s20_pretrans.gen.h" "KONTINUUM_SHADERS_PTQ1_S20_PRETRANS_GEN_H"
-     "kKontinuumMslPtq1S20PretransPart" "kKontinuumAstDigestPtq1S20Pretrans"
-     "ptq1_s20_pretrans" emit-ptq1-s20-pretrans-bundle)
-    ("shaders_ptq1_x3_fast.gen.h" "KONTINUUM_SHADERS_PTQ1_X3_FAST_GEN_H"
+  '(("shaders_ptq1_x3_fast.gen.h" "KONTINUUM_SHADERS_PTQ1_X3_FAST_GEN_H"
      "kKontinuumMslPtq1X3FastPart" "kKontinuumAstDigestPtq1X3Fast"
      "ptq1_x3_fast" emit-ptq1-x3-fast-bundle)
     ("shaders_ptq1_x3_strict.gen.h" "KONTINUUM_SHADERS_PTQ1_X3_STRICT_GEN_H"
@@ -74,21 +71,12 @@
     ("shaders_hybrid_ssm_27b.gen.h" "KONTINUUM_SHADERS_HYBRID_SSM_27B_GEN_H"
      "kKontinuumMslHybridSsm27bPart" "kKontinuumAstDigestHybridSsm27b"
      "hybrid_ssm_27b" emit-hybrid-ssm-27b-bundle)
-    ("shaders_q2t_bm8_fast.gen.h" "KONTINUUM_SHADERS_Q2T_BM8_FAST_GEN_H"
-     "kKontinuumMslQ2tBm8FastSrc" "kKontinuumAstDigestQ2tBm8Fast"
-     "q2t_bm8_fast" emit-q2t-bm8-fast-bundle)
-    ("shaders_q2t_bm8_audit.gen.h" "KONTINUUM_SHADERS_Q2T_BM8_AUDIT_GEN_H"
-     "kKontinuumMslQ2tBm8AuditSrc" "kKontinuumAstDigestQ2tBm8Audit"
-     "q2t_bm8_audit" emit-q2t-bm8-audit-bundle)
     ("shaders_ptq1_b1_fast.gen.h" "KONTINUUM_SHADERS_PTQ1_B1_FAST_GEN_H"
      "kKontinuumMslPtq1B1FastPart" "kKontinuumAstDigestPtq1B1Fast"
      "ptq1_b1_fast" emit-ptq1-b1-fast-bundle)
     ("shaders_ptq1_fast.gen.h" "KONTINUUM_SHADERS_PTQ1_FAST_GEN_H"
      "kKontinuumMslPtq1FastPart" "kKontinuumAstDigestPtq1Fast"
-     "ptq1_fast" emit-ptq1-fast-bundle)
-    ("shaders_ptq1_amx.gen.h" "KONTINUUM_SHADERS_PTQ1_AMX_GEN_H"
-     "kKontinuumMslPtq1AmxPart" "kKontinuumAstDigestPtq1Amx"
-     "ptq1_amx" emit-ptq1-amx-bundle)))
+     "ptq1_fast" emit-ptq1-fast-bundle)))
 
 (def +core-specs+
   '(("shaders_gemm.gen.h" "KONTINUUM_SHADERS_GEMM_GEN_H"

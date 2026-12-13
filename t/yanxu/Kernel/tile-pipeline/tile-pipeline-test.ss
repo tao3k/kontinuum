@@ -134,7 +134,6 @@
           '(".gerbil/runtime/generated/shaders_ptq1_x3_strict.gen.h"
             ".gerbil/runtime/generated/shaders_looped_depth.gen.h"
             ".gerbil/runtime/generated/shaders_hybrid_ssm.gen.h"
-            ".gerbil/runtime/generated/shaders_q2t_bm8_audit.gen.h"
             ".gerbil/runtime/generated/shaders_q2t.gen.h"
             ".gerbil/runtime/generated/shaders_spec_tree.gen.h"
             ".gerbil/runtime/generated/shaders_attn.gen.h"

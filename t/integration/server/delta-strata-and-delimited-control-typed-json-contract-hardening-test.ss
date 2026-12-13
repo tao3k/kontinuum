@@ -19,6 +19,7 @@
 
 (import :std/test
         :std/misc/ports
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront
@@ -144,7 +145,7 @@
              (bk   (new-i8mm-head-bank max-slots: 4 idle-ttl-ms: 60000))
              (gov  (new-head-bank-governor bank: bk))
              (lst  (make-unified-serving-http-listener
-                     (make-mutex 'test-lst) gw bk gov #f 0 #f #f #f
+                     (make-completion-fifo-gate) gw bk gov #f 0 #f #f #f
                      0 0 0 0 0 0 0 0 0 0 0)))
         ;; 1) Auth-first 403 precedence before field 400 on /v1/serving/head-plan & /v1/serving/cache-gate
         (check (%status-of (lambda () (dispatch-unified-microkernel-serving-route

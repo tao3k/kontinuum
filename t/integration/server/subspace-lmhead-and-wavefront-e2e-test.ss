@@ -19,6 +19,7 @@
 ;;;   6. Composable IoC HTTP route `POST /v1/wavefront/subspace-plan` (single & union modes).
 
 (import :std/test
+        (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
@@ -27,6 +28,11 @@
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/wavefront
+        :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/types
+        :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/objects
+        (rename-in :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/interface
+                   (Feature SubspaceWavefrontFeature))
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront)
 
 (export subspace-lmhead-and-wavefront-e2e-test)
@@ -322,4 +328,12 @@
           (check (hash-get j1 "active_ids") => '(2 4))
           (check (hash-get j2 "union_count") => 5)
           (check (hash-get j2 "shared_rows_saved") => 4)))
+      ;; Verify `(residency +subspace-wavefront)` Yuanxu Feature & `:std/interface` contract:
+      (let* ((iface (make-subspace-wavefront-iface)))
+        (check (.@ SubspaceWavefrontFeature requires) => '(emmu-kv/dag-sealing oopp-effect-handlers))
+        (check (SubspaceWavefrontIface? iface) => #t)
+        (let-values (((ok? rep) (&SubspaceWavefrontIface-evaluate-oracles
+                                  iface (list (cons "always-ok" (lambda (_h) #t))) (hash) #f)))
+          (check ok? => #t)
+          (check (hash-get rep "admitted") => #t)))
       (displayln "PHASE74_E2E_OK adr0121_subspace_multishot_wavefront=verified"))))

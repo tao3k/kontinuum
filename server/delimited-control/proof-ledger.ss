@@ -637,14 +637,16 @@
 ;;; Epistemic Subgraph Scheduler under Single-Active-Big-MoE (`active_big <= 1`)
 ;;; ============================================================================
 
+(def (%compact-graph-edge-alist g n)
+  (let elp ((u 0) (acc '()))
+    (if (>= u n) acc
+      (let ((uid (compact-graph-key g u)))
+        (elp (+ u 1)
+             (append (map (lambda (v) (cons uid (compact-graph-key g v)))
+                          (compact-graph-neighbors g u))
+                     acc))))))
+
 (def (schedule-epistemic-subgraph task-specs)
-  ;; `task-specs`: list of alists with keys `(id model weight deps prompt)`.
-  ;;   1. Builds CSR `CompactGraph` (`u -> dep`, i.e., `u` depends on `dep`).
-  ;;   2. Runs `compact-graph-scc`: if cyclic, uses `scc-break-cycle-edges` to
-  ;;      break intra-SCC cycles while preserving 100% of cross-SCC edges.
-  ;;   3. Runs `scc-critical-path-weights` on the guaranteed-acyclic graph.
-  ;;   4. Runs an LPT Critical-Path + Model-Affinity Kahn topological scheduler
-  ;;      minimizing Gemma <-> Qwen4 cold-swap thrash under `active_big <= 1`.
   (if (or (not (pair? task-specs)) (null? task-specs))
     #f
     (let* ((spec-tbl (make-hash-table))
@@ -654,7 +656,6 @@
                                    (id (and ip (cdr ip)))
                                    (wp (and (pair? s) (assq 'weight s)))
                                    (w  (if wp (cdr wp) 1)))
-                              ;; RT-55b: Reject duplicate task IDs or non-finite weights fail-closed!
                               (if (or (not id) (hash-key? spec-tbl id)
                                       (not (real? w)) (not (finite? w)))
                                 (set! dup-or-bad? #t)
@@ -684,11 +685,7 @@
                           (orig  (map (lambda (v) (compact-graph-key g0 v))
                                       (compact-graph-neighbors g0 u)))
                           (kept  (vector-ref filt-vec u))
-                          (drops (let dlp ((xs orig) (ds '()))
-                                   (cond
-                                    ((null? xs) ds)
-                                    ((member (car xs) kept) (dlp (cdr xs) ds))
-                                    (else (dlp (cdr xs) (cons (cons uid (car xs)) ds)))))))
+                          (drops (filter-map (lambda (dst) (and (not (member dst kept)) (cons uid dst))) orig)))
                      (lp (+ u 1) (append drops acc)))))))
            (g-dag    (if cyclic?
                        (make-compact-graph
@@ -706,7 +703,7 @@
             (vector-set! w-vec u (max 1 w)))
           (lp (+ u 1))))
       (let* ((cp-vec  (scc-critical-path-weights part-dag w-vec))
-             (rev-dag (compact-graph-reverse g-dag)) ;; dep -> dependents
+             (rev-dag (compact-graph-reverse g-dag))
              (rem-dep (make-vector n 0))
              (done-v  (make-vector n #f)))
         (let lp ((u 0))
@@ -716,41 +713,17 @@
         ;; Critical-path LPT + model-affinity Kahn topological wave scheduler
         (let loop ((scheduled '()) (cur-model #f) (switches 0) (count 0))
           (if (>= count n)
-            (let* ((order (reverse scheduled))
-                   (ord-ids (map (lambda (s) (cdr (assq 'id s))) order))
-                   (pre-edges
-                     (let elp ((u 0) (acc '()))
-                       (if (>= u n)
-                         acc
-                         (let ((uid (compact-graph-key g0 u)))
-                           (elp (+ u 1)
-                                (append (map (lambda (v) (cons uid (compact-graph-key g0 v)))
-                                             (compact-graph-neighbors g0 u))
-                                        acc))))))
-                   (post-edges
-                     (let elp ((u 0) (acc '()))
-                       (if (>= u n)
-                         acc
-                         (let ((uid (compact-graph-key g-dag u)))
-                           (elp (+ u 1)
-                                (append (map (lambda (v) (cons uid (compact-graph-key g-dag v)))
-                                             (compact-graph-neighbors g-dag u))
-                                        acc))))))
-                   (tenants
-                     (let tlp ((xs task-specs) (acc '()))
-                       (if (null? xs)
-                         (reverse acc)
-                         (let* ((s (car xs))
-                                (tp (assq 'tenant s)))
-                           (if (and tp (cdr tp))
-                             (tlp (cdr xs) (cons (cons (cdr (assq 'id s)) (cdr tp)) acc))
-                             (tlp (cdr xs) acc))))))
-                   (cp-alist
-                     (let clp ((u 0) (acc '()))
-                       (if (>= u n)
-                         (reverse acc)
-                         (clp (+ u 1)
-                              (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
+            (let* ((order      (reverse scheduled))
+                   (ord-ids    (map (lambda (s) (cdr (assq 'id s))) order))
+                   (pre-edges  (%compact-graph-edge-alist g0 n))
+                   (post-edges (%compact-graph-edge-alist g-dag n))
+                   (tenants    (filter-map (lambda (s)
+                                             (let ((tp (assq 'tenant s)))
+                                               (and tp (cdr tp) (cons (cdr (assq 'id s)) (cdr tp)))))
+                                           task-specs))
+                   (cp-alist   (let clp ((u 0) (acc '()))
+                                 (if (>= u n) (reverse acc)
+                                   (clp (+ u 1) (cons (cons (compact-graph-key g-dag u) (vector-ref cp-vec u)) acc))))))
               (let-values (((asc-ok? asc-rep)
                             (ascent-verify-workflow-schedule ids pre-edges post-edges ord-ids
                                                              tenants: tenants)))

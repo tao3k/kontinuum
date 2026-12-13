@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Source Metal Shader Bundles — Group 1 (`ptq1`):
-;;;   PTQ1_0 / Looped Depth / Hybrid SSM / Q2T BM=8 families (11 `.gen.h` headers).
+;;;   PTQ1_0 / Looped Depth / Hybrid SSM families (7 `.gen.h` headers).
 ;;; Compiled AOT Actor-Fanout shader bundle module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/shader-bundle-core
@@ -14,36 +14,19 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/hybrid-ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/decode-ssm-ast/hybrid-ssm-dense-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/ternary-quant-tile-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-strict-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-pretrans-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-single-batch-fast-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-alg-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-wide-k-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-alg-ast)
 
-(export emit-ptq1-s20-pretrans-bundle
-        emit-ptq1-x3-fast-bundle
+(export emit-ptq1-x3-fast-bundle
         emit-ptq1-x3-strict-bundle
         emit-looped-depth-bundle
         emit-hybrid-ssm-bundle
         emit-hybrid-ssm-27b-bundle
-        emit-q2t-bm8-fast-bundle
-        emit-q2t-bm8-audit-bundle
         emit-ptq1-b1-fast-bundle
-        emit-ptq1-fast-bundle
-        emit-ptq1-amx-bundle)
-
-(def (emit-ptq1-s20-pretrans-bundle)
-  (assemble-metal-shader-bundle
-    (list
-      (cons (stage-msl-ptq1-s20-amx-8x64)         "kont_msl_ptq1_amx_8x64_k64_f32")
-      (cons (stage-msl-ptq1-s20-amx-8x64-multi3)  "kont_msl_ptq1_amx_8x64_k64_multi3_f32")
-      (cons (stage-msl-ptq1-s20-amx-16x64)        "kont_msl_ptq1_amx_16x64_k64_f32")
-      (cons (stage-msl-ptq1-s20-amx-32x64)        "kont_msl_ptq1_amx_32x64_k64_f32")
-      (cons (stage-msl-ptq1-s20-swiglu-16x64)     "kont_msl_ptq1_amx_swiglu_16x64_k64_f32")
-      (cons (stage-msl-ptq1-s20-swiglu-32x64)     "kont_msl_ptq1_amx_swiglu_32x64_k64_f32"))))
+        emit-ptq1-fast-bundle)
 
 (def (emit-ptq1-x3-fast-bundle)
   (assemble-metal-shader-bundle
@@ -127,14 +110,6 @@
       ssm_sigmoid
       ssm_softplus)))
 
-(def (emit-q2t-bm8-fast-bundle)
-  (assemble-metal-shader-bundle
-    (list (cons (stage-msl-q2t-swiglu-bm8-fast) "kont_msl_q2t_fused_swiglu_bm8_tglut_4sg_nr1"))))
-
-(def (emit-q2t-bm8-audit-bundle)
-  (assemble-metal-shader-bundle
-    (list (cons (stage-msl-q2t-swiglu-bm8-audit) "kont_msl_q2t_fused_swiglu_0ulp_b8"))))
-
 (def (emit-ptq1-b1-fast-bundle)
   (assemble-metal-shader-bundle
     (list
@@ -160,13 +135,4 @@
       (cons (stage-msl-ptq1-alg-multi 1 8 "b1")  "kont_msl_ext_fused_multi_ptq1_0_fast_b1")
       (cons (stage-msl-ptq1-alg-multi 4 2 "b4")  "kont_msl_ext_fused_multi_ptq1_0_fast_b4")
       (cons (stage-msl-ptq1-alg-multi 4 2 "b8")  "kont_msl_ext_fused_multi_ptq1_0_fast_b8"))
-    #t))
-
-(def (emit-ptq1-amx-bundle)
-  (assemble-metal-shader-bundle
-    (list
-      (cons (stage-msl-ptq1-amx-half-8x16)       "kont_msl_ptq1_amx_half_8x16")
-      (cons (stage-msl-ptq1-amx-half-16x64)      "kont_msl_ptq1_amx_half_16x64")
-      (cons (stage-msl-ptq1-amx-half-64x64)      "kont_msl_ptq1_amx_half_64x64")
-      (cons (stage-msl-ptq1-amx-half-64x64-dirA) "kont_msl_ptq1_amx_half_64x64_dirA"))
     #t))

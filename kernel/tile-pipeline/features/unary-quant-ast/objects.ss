@@ -17,12 +17,9 @@
          'quant-ext-ast
          'ternary-quant-core-amx-ast
          'ternary-quant-core-ast
-         'ternary-quant-tile-ast
          'unary-quant-alg-ast
          'unary-quant-amx-ast
-         'unary-quant-amx-wide-k-ast
          'unary-quant-fast-ast
-         'unary-quant-pretrans-ast
          'unary-quant-single-batch-fast-ast
          'unary-quant-strict-ast))))
 

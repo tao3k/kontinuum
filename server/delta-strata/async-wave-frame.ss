@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
-        :tao3k/kontinuum/server/delta-strata/subspace-wavefront
+        :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/wavefront
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel)
 
 (export (struct-out async-wave-slot)

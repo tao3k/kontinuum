@@ -245,7 +245,8 @@
       +ensemble-peer-rx
       +semantic-repair-actor
       +crucible-cadence
-      +ascent-policy-cone)
+      +ascent-policy-cone
+      +subspace-wavefront)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

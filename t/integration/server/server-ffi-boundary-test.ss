@@ -137,7 +137,7 @@
         ;; Stage XXIII permanent server modularity guard: ZERO `server/**/*.ss` files >= 800 lines:
         (check (filter (lambda (f) (>= (%count-file-lines f) 800)) srv-files) => '())))
 
-    (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: LITERAL ZERO hand-written Metal MSL & live 31-family AST digest parity"
+    (test-case "REQ-SINGLE-SOURCE-KERNEL-CODEGEN: LITERAL ZERO hand-written Metal MSL & live 27-family AST digest parity"
       ;; PERMANENT FAIL-CLOSED INVARIANT: `csrc/backends/metal/` MUST contain ZERO hand-written `shaders_*.h` files!
       (let ((handwritten
               (filter (lambda (f)
@@ -146,19 +146,15 @@
                              (string=? (substring f (- (string-length f) 2) (string-length f)) ".h")))
                       (directory-files "csrc/backends/metal"))))
         (check handwritten => '()))
-      ;; All 31 generated single-source CST headers match expected kernel counts & live C11 compiled digests bit-for-bit:
+      ;; All 27 generated single-source CST headers match expected kernel counts & live C11 compiled digests bit-for-bit:
       (let ((families
-              '(("ptq1_s20_pretrans" 6)
-                ("ptq1_x3_fast"      12)
+              '(("ptq1_x3_fast"      12)
                 ("ptq1_x3_strict"    10)
                 ("looped_depth"      18)
                 ("hybrid_ssm"        4)
                 ("hybrid_ssm_27b"    5)
-                ("q2t_bm8_fast"      1)
-                ("q2t_bm8_audit"     1)
                 ("ptq1_b1_fast"      9)
                 ("ptq1_fast"         9)
-                ("ptq1_amx"          4)
                 ("gemm"              15)
                 ("f16_gemm"          10)
                 ("decode_fast"       24)
@@ -180,7 +176,7 @@
                 ("moe_fused"         32)
                 ("qwen4_moe"         17)))
             (metal-live? (> (c-kont-metal-generated-shader-digest "gemm") 0)))
-        (check (length families) => 31)
+        (check (length families) => 27)
         (for-each
           (lambda (spec)
             (let* ((name   (car spec))

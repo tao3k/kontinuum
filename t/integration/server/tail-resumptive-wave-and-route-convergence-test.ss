@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/lookahead-http
         :tao3k/kontinuum/server/delta-strata/trap-syscall
-        :tao3k/kontinuum/server/delta-strata/subspace-wavefront
+        :tao3k/kontinuum/runtime/residency/features/subspace-wavefront/wavefront
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
@@ -290,8 +290,8 @@
             (i8mm-head-bank-drain! hbk)))))
 
     (test-case "REQ-TAIL-3: Extracted subspace-head-scorer enforces budget-bytes: & slims core bank < 600L"
-      (let ((bank-loc (count-file-lines "server/delta-strata/subspace-head-bank.ss"))
-            (scr-loc  (count-file-lines "server/delta-strata/subspace-head-scorer.ss")))
+      (let ((bank-loc (count-file-lines "runtime/emmu-kv/features/subspace-head-bank/bank.ss"))
+            (scr-loc  (count-file-lines "runtime/emmu-kv/features/subspace-head-bank/scorer.ss")))
         (check (< bank-loc +head-bank-core-loc-ceiling+) => #t)
         (check (< scr-loc 400) => #t)
         (displayln "PHASE82_SPLIT_LOC bank_loc=" bank-loc " scorer_loc=" scr-loc))
