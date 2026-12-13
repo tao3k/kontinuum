@@ -196,6 +196,8 @@ def main() -> int:
     non_server_imports_server = []
     cross_pkg_rel_imports = []
     yuanxu_requires_invalid = []
+    build_spec_integrity_violations = []
+    build_spec_files_checked = 0
     bare_string_contains = []
     edges = collections.defaultdict(set)
     pkgs = set()
@@ -331,6 +333,97 @@ def main() -> int:
 
     sccs = tarjan_sccs(pkgs, edges)
 
+    # Declarative Yuanxu `build.ss` `spec:` integrity & topological order hard gate
+    def extract_import_blocks_text(src_txt):
+        clean = "\n".join(strip_comments(ln) for ln in src_txt.splitlines())
+        blocks = []
+        i, n = 0, len(clean)
+        while i < n:
+            idx = clean.find("(import", i)
+            if idx == -1:
+                break
+            if idx + 7 < n and not (clean[idx + 7].isspace() or clean[idx + 7] == "("):
+                i = idx + 7
+                continue
+            depth, in_str, esc, j = 0, False, False, idx
+            while j < n:
+                ch = clean[j]
+                if esc:
+                    esc = False
+                elif ch == "\\" and in_str:
+                    esc = True
+                elif ch == '"':
+                    in_str = not in_str
+                elif not in_str:
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0:
+                            blocks.append(clean[idx : j + 1])
+                            j += 1
+                            break
+                j += 1
+            i = j
+        return "\n".join(blocks)
+
+    rx_spec_block = re.compile(r"spec:\s*'\((.*?)\)", re.S)
+    rx_spec_entry = re.compile(r'"([^"]+)"')
+    rx_rel_mod = re.compile(r"(?<=[\s\(])(\.\.?/[A-Za-z0-9_/\-]+)(?=[\s\)])")
+    rx_quoted_mod = re.compile(r'"([A-Za-z0-9_/\.\-]+)(?:\.ss)?"')
+
+    for d in TOP_DIRS:
+        if not os.path.isdir(d):
+            continue
+        for root, _, files in os.walk(d):
+            if "build.ss" not in files:
+                continue
+            bs_path = os.path.join(root, "build.ss")
+            with open(bs_path, encoding="utf-8", errors="replace") as fh:
+                bs_txt = fh.read()
+            sm = rx_spec_block.search(bs_txt)
+            if not sm:
+                continue
+            build_spec_files_checked += 1
+            entries = rx_spec_entry.findall(sm.group(1))
+            seen_entries = set()
+            for e in entries:
+                if e in seen_entries:
+                    build_spec_integrity_violations.append((bs_path, e, "duplicate"))
+                seen_entries.add(e)
+                if not os.path.isfile(os.path.join(root, f"{e}.ss")):
+                    build_spec_integrity_violations.append((bs_path, e, "missing-file"))
+            pos_map = {e: idx for idx, e in enumerate(entries)}
+            pkg_prefix = f":tao3k/kontinuum/{root}/"
+            rx_abs_mod = re.compile(re.escape(pkg_prefix) + r"([A-Za-z0-9_/\-]+)")
+            for idx, e in enumerate(entries):
+                ep = os.path.join(root, f"{e}.ss")
+                if not os.path.isfile(ep):
+                    continue
+                with open(ep, encoding="utf-8", errors="replace") as fh:
+                    imp_txt = extract_import_blocks_text(fh.read())
+                rel_dir = os.path.dirname(e)
+                deps = set()
+                for m in rx_abs_mod.finditer(imp_txt):
+                    dep = m.group(1)
+                    if dep in pos_map and dep != e:
+                        deps.add(dep)
+                for m in rx_rel_mod.finditer(imp_txt):
+                    raw = m.group(1)
+                    if raw.endswith(".ss"):
+                        raw = raw[:-3]
+                    cand = os.path.normpath(os.path.join(rel_dir, raw)) if rel_dir else os.path.normpath(raw)
+                    if cand in pos_map and cand != e:
+                        deps.add(cand)
+                for m in rx_quoted_mod.finditer(imp_txt):
+                    raw = m.group(1)
+                    cand = os.path.normpath(os.path.join(rel_dir, raw)) if rel_dir else os.path.normpath(raw)
+                    if cand in pos_map and cand != e:
+                        deps.add(cand)
+                for dep in sorted(deps):
+                    if pos_map[dep] >= idx:
+                        build_spec_integrity_violations.append((bs_path, e, f"topo-inversion:{dep}"))
+
     # Lean 4 real sorry & < 800 LOC modularity check
     lean_files = 0
     lean_theorems = 0
@@ -379,6 +472,8 @@ def main() -> int:
         f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)} "
         f"CROSS_PKG_REL_IMPORTS={len(cross_pkg_rel_imports)} "
         f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
+        f"BUILD_SPEC_FILES={build_spec_files_checked} "
+        f"BUILD_SPEC_INTEGRITY_VIOLATIONS={len(build_spec_integrity_violations)} "
         f"BARE_STRING_CONTAINS={len(bare_string_contains)}"
     )
     print(
@@ -448,6 +543,10 @@ def main() -> int:
         hard_failures.append(f"CROSS_PKG_REL_IMPORTS={cross_pkg_rel_imports[:10]}")
     if yuanxu_requires_invalid:
         hard_failures.append(f"YUANXU_REQUIRES_INVALID={yuanxu_requires_invalid[:10]}")
+    if build_spec_integrity_violations:
+        hard_failures.append(
+            f"BUILD_SPEC_INTEGRITY_VIOLATIONS={build_spec_integrity_violations[:10]}"
+        )
     if bare_string_contains:
         hard_failures.append(f"BARE_STRING_CONTAINS={bare_string_contains[:10]}")
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:

@@ -9,10 +9,10 @@
   defbuild-script:
   (.o spec:
       '("ascent-lineage-oracle"
+        "causal-lineage-bridge"
+        "declarative-engine"
         "lineage-registry"
         "federated-lineage"
-        "declarative-engine"
         "long-horizon-coordinator"
         "long-horizon-resumable-coordinator"
-        "causal-lineage-bridge"
         "nonlinear-coupling-governor")))

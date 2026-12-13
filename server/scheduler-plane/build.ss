@@ -6,10 +6,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("scheduler-admission"
-        "scheduler-ingress-admit"
-        "scheduler-wave-exec"
-        "scheduler-core"
+      '("cadence-evolution-bootstrap"
         "causal-dispatch"
         "online-profile-tuner"
-        "cadence-evolution-bootstrap")))
+        "scheduler-admission"
+        "scheduler-ingress-admit"
+        "scheduler-wave-exec"
+        "scheduler-core")))

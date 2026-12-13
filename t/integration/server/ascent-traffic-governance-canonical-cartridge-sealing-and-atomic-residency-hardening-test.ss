@@ -13,6 +13,7 @@
         :std/misc/ports
         :std/encoding/json
         (only-in :clan/poo/object .o .@ .ref)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
@@ -61,7 +62,7 @@
                (lp (cdr xs))))))))
 
 (def (%make-mock-traffic-router backends)
-  (.o mtx:                  (make-mutex 'p107-mock-traffic-router)
+  (.o mtx:                  (make-completion-fifo-gate 'p107-mock-traffic-router)
       backends-box:         (box backends)
       draining-map:         (make-hash-table)
       drained-map:          (make-hash-table)

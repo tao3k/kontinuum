@@ -20,6 +20,11 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/contracts/causal-expert-analyzer-capability
+                 make-causal-expert-analyzer-capability
+                 register-causal-expert-analyzer-capability!
+                 unregister-causal-expert-analyzer-capability!
+                 invoke-causal-expert-analyzer-cap!)
         :gerbil-ascent/program/api)
 
 (export
@@ -198,12 +203,13 @@
       expert-ids)
     v))
 
-;; DI hook registered by `runtime/decode/expert-trigger.ss` on load
-;; (breaks `Runtime.decode <-> Reasoning.temporal-causality` cycle under `yuanxu@ba4e0633`).
-(def *causal-expert-analyzer-hook* #f)
-
+;; Tier-1 POO CLOS-MOP docking facade for `CausalExpertAnalyzerCap.`
+;; (registered by `runtime/decode/expert-trigger.ss` on load).
 (def (register-causal-expert-analyzer! fn)
-  (set! *causal-expert-analyzer-hook* fn)
+  (if (procedure? fn)
+    (register-causal-expert-analyzer-capability!
+      (make-causal-expert-analyzer-capability 'expert-trigger-causal-analyzer fn))
+    (unregister-causal-expert-analyzer-capability!))
   (void))
 
 ;; Pure fixed-point stratified fallback (exact Lean 4 Theorem 16 semantics when
@@ -262,13 +268,10 @@
                                    (expert-budget : :fixnum := 0))
   => causal-expert-budget-plan
   (let-values (((c-act m-pin p-t1 s-ev)
-                (if (procedure? *causal-expert-analyzer-hook*)
-                  (*causal-expert-analyzer-hook*
-                    all-experts floor-experts pinned-experts
-                    causal-edges active-seeds retracted-seeds hot-stable)
-                  (%fallback-analyze-causal-experts
-                    all-experts floor-experts pinned-experts
-                    causal-edges active-seeds retracted-seeds hot-stable))))
+                (invoke-causal-expert-analyzer-cap!
+                  all-experts floor-experts pinned-experts
+                  causal-edges active-seeds retracted-seeds hot-stable
+                  %fallback-analyze-causal-experts)))
     (let* ((protected (append m-pin c-act))
            (mask8 (pack-experts->u64-mask8 protected)))
       (make-causal-expert-budget-plan

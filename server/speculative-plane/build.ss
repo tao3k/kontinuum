@@ -9,9 +9,9 @@
       '("draft-provider"
         "runtime-profile"
         "mode-selector"
-        "spec-verify"
         "self-spec-core"
-        "self-spec-coalesced"
         "self-spec"
-        "spec-batch"
-        "spec-wave-cascade")))
+        "spec-verify"
+        "self-spec-coalesced"
+        "spec-wave-cascade"
+        "spec-batch")))

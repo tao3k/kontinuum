@@ -12,7 +12,12 @@
 ;;;   - Lock-free provider registration powering `/metrics` JSON & Prometheus text
 ;;;     exposition for the Open Multi-Cadence Self-Evolution Control Loop (Lean Thm 24).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import (only-in :tao3k/kontinuum/std/contracts/overclock-telemetry-capability
+                 make-overclock-telemetry-capability
+                 register-overclock-telemetry-capability!
+                 unregister-overclock-telemetry-capability!
+                 invoke-overclock-telemetry-snapshot-cap!)
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
 
 (export select-expert-transport
@@ -20,7 +25,7 @@
         current-overclock-telemetry-payload
         render-overclock-prometheus-text)
 
-(def %overclock-telemetry-provider (box #f))
+;; Tier-1 POO CLOS-MOP atomic telemetry capability (`OverclockTelemetryCap.`).
 
 ;; CBMC-verified 3-tier adaptive transport selector (Lean 4 Theorem 23):
 ;; Returns `'same-host-shm`, `'cross-host-raw-slab`, or `'local-nvme-mmap`.
@@ -41,14 +46,17 @@
      (else 'local-nvme-mmap))))
 
 (def (register-overclock-telemetry-provider! fn) => :void
-  (set-box! %overclock-telemetry-provider fn)
+  (if (procedure? fn)
+    (register-overclock-telemetry-capability!
+      (make-overclock-telemetry-capability 'residency-overclock-telemetry fn))
+    (unregister-overclock-telemetry-capability!))
   (void))
 
+(def (%default-overclock-telemetry-disabled)
+  (hash ("enabled" #f)))
+
 (def (current-overclock-telemetry-payload)
-  (let ((fn (unbox %overclock-telemetry-provider)))
-    (if (procedure? fn)
-      (fn)
-      (hash ("enabled" #f)))))
+  (invoke-overclock-telemetry-snapshot-cap! %default-overclock-telemetry-disabled))
 
 (def (%hnum h k (defv 0))
   (let ((v (and (hash-table? h) (hash-get h k))))

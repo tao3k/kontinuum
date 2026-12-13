@@ -6,17 +6,17 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("timeline-binding"
-        "proof-audit"
+      '("cartridge-plane"
         "incremental-witness"
-        "cartridge-plane"
-        "subspace-wavefront"
-        "trap-syscall"
-        "lookahead-plane"
         "lookahead-http"
+        "lookahead-plane"
+        "proof-audit"
+        "rest"
+        "subspace-wavefront"
+        "timeline-binding"
+        "trap-syscall"
         "epistemic-microkernel"
         "async-wave-frame"
         "async-microkernel-wave"
-        "rest"
         "microkernel-serving"
         "unified-http-listener")))

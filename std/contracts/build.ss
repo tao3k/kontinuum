@@ -22,4 +22,8 @@
         "ascent-effect-capability"
         "platform-probe-capability"
         "gpu-prog-staging-capability"
-        "dispatch-cache-flush-capability")))
+        "dispatch-cache-flush-capability"
+        "model-lifecycle-capability"
+        "profile-bundle-kdt-capability"
+        "causal-expert-analyzer-capability"
+        "overclock-telemetry-capability")))

@@ -11,7 +11,12 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate call-with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/std/contracts/profile-bundle-kdt-capability
+                 make-profile-bundle-kdt-installer-capability
+                 register-profile-bundle-kdt-installer-capability!
+                 unregister-profile-bundle-kdt-installer-capability!
+                 invoke-profile-bundle-kdt-install-cap!))
 
 (export register-profile-bundle-kdt-installer!
         profile-bundle-install-atomic-u32!
@@ -37,20 +42,24 @@
 
 (def +u32-max+ +u32-mask+)
 
-;; DI hook registered by `runtime/inference-engine/plan-policy.ss` on load
-;; (breaks `Runtime.emmu-kv <-> Runtime.inference-engine` cycle under `yuanxu@ba4e0633`).
-(def *profile-bundle-kdt-installer* #f)
-
+;; Tier-1 POO CLOS-MOP docking facade for `ProfileBundleKdtInstallerCap.`
+;; (registered by `runtime/inference-engine/plan-policy.ss` on load).
 (def (register-profile-bundle-kdt-installer! fn)
-  (set! *profile-bundle-kdt-installer* fn)
+  (if (procedure? fn)
+    (register-profile-bundle-kdt-installer-capability!
+      (make-profile-bundle-kdt-installer-capability 'plan-policy-kdt-installer fn))
+    (unregister-profile-bundle-kdt-installer-capability!))
   (void))
 
+(def (%pb-standalone-kdt-fallback words rule-count max-sram _req0 _gen _expected-digest)
+  (if (and (u32vector? words) (> rule-count 0) (<= rule-count +kdt-max-rules+)
+           (> max-sram 0) (>= (u32vector-length words) (* rule-count +kdt-words-per-rule+)))
+    1 0))
+
 (def (%pb-invoke-kdt-install! words rule-count max-sram req0 gen expected-digest)
-  (if (procedure? *profile-bundle-kdt-installer*)
-    (*profile-bundle-kdt-installer* words rule-count max-sram req0 gen expected-digest)
-    (if (and (u32vector? words) (> rule-count 0) (<= rule-count +kdt-max-rules+)
-             (> max-sram 0) (>= (u32vector-length words) (* rule-count +kdt-words-per-rule+)))
-      1 0)))
+  (invoke-profile-bundle-kdt-install-cap!
+    words rule-count max-sram req0 gen expected-digest
+    %pb-standalone-kdt-fallback))
 
 (def (%pb-u64-exact? x) => :boolean
   (if (and (integer? x) (exact? x) (>= x 0) (<= x +u64-mask+)) #t #f))

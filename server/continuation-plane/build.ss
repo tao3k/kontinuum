@@ -6,11 +6,11 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("prefill-coalescer"
-        "continuation-vm-branches"
+      '("continuation-vm-spec"
         "continuation-vm-prefill"
-        "continuation-vm-spec"
+        "continuation-vm-branches"
         "continuation-vm"
-        "device-span-wave-actuator"
         "device-graph-span-bridge"
+        "device-span-wave-actuator"
+        "prefill-coalescer"
         "rollback-engine")))

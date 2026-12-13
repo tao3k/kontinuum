@@ -19,6 +19,11 @@
 
 (import :clan/poo/object
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
+        (only-in :tao3k/kontinuum/std/contracts/model-lifecycle-capability
+                 register-model-load-hook-cap!
+                 register-model-destroy-hook-cap!
+                 invoke-model-load-hooks-capability!
+                 invoke-model-destroy-hooks-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
 
 (export BaseModelProto.
@@ -269,22 +274,13 @@
     ;; Eagerly materialize POO slot table before publishing across concurrent worker threads.
     (let ((m (.o (:: @ proto) state-box: st))) (force-object m) m)))
 
-;; ── Hooks & Path Registry ────────────────────────────────────────────────────
-(def *model-load-hooks*    '())
-(def *model-destroy-hooks* '())
-(def (register-model-load-hook! fn) (set! *model-load-hooks* (cons fn *model-load-hooks*)))
-(def (register-model-destroy-hook! fn) (set! *model-destroy-hooks* (cons fn *model-destroy-hooks*)))
+;; ── Hooks & Path Registry (Tier-1 POO CLOS-MOP `ModelLifecycleCap.`) ────────
+(def (register-model-load-hook! fn)    (register-model-load-hook-cap! fn))
+(def (register-model-destroy-hook! fn) (register-model-destroy-hook-cap! fn))
 
 (def (run-model-load-hooks! m path)
   (model-set-prop! m 'loaded-path path)
-  (for-each
-    (lambda (fn)
-      (with-catch
-        (lambda (e)
-          (display "[model-objects] load-hook fault: " (current-error-port))
-          (display-exception e (current-error-port)))
-        (lambda () (fn m path))))
-    *model-load-hooks*))
+  (invoke-model-load-hooks-capability! m path))
 
 (def (model-loaded-path m)
   (model-prop m 'loaded-path #f))
@@ -294,14 +290,7 @@
 
 (def (model-destroy! m)
   (when (model-instance? m)
-    (for-each
-      (lambda (fn)
-        (with-catch
-          (lambda (e)
-            (display "[model-objects] destroy-hook fault: " (current-error-port))
-            (display-exception e (current-error-port)))
-          (lambda () (fn m))))
-      *model-destroy-hooks*)
+    (invoke-model-destroy-hooks-capability! m)
     (model-set-prop! m 'destroyed? #t))
   (void))
 
