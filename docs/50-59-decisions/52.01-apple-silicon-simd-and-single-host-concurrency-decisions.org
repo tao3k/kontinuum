@@ -26,7 +26,7 @@
 
 :RELATIONS:
 - UPSTREAM_RFC :: [[id:kont-rfc-0002][RFC-0002 Unified Tile-IR & Multi-Target Lowering]]
-- SETTLED_SPEC_SECTION :: [[file:../40-49-specs/46.01-single-host-silicon-overlap-and-roofline.org::#jd-46-01-10][46.01.10 Single-Host Silicon Overlap]]
+- SETTLED_SPEC_SECTION :: [[file:../40-49-specs/46.01-single-host-silicon-overlap-and-vsync-serving.org::#jd-46-01-10][46.01.10 Single-Host Silicon Overlap]]
 - CODE_CONTRACT :: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]
 - LEAN_THEOREM :: [[file:../../dev/proofs/lean/SingleHostBarrierAndBatchGraftSafety.lean][SingleHostBarrierAndBatchGraftSafety.lean]]
 :END:

@@ -15,12 +15,13 @@
 ;;;     MoE shared-dense backbones (`Gemma-4-26B-A4B`) whenever eligible dense
 ;;;     `Q4_0` bytes fit within `max-bytes` (`<= 4,608 MiB`), leaving MoE expert
 ;;;     tables and `Q6_K` `LM-Head` tensors untouched.
-;;;   - Measured Silicon Pareto Schedule across `B = 1..16` (112 static fusions):
+;;;   - Measured Silicon Pareto Schedule across `B = 1..64` (112 static fusions):
 ;;;       - `B = 1`: `Q4GpuReg m1` Linear/GLU/LM-Head (`0` SRAM K-loop, `kp+1` prefetch).
 ;;;       - `B in {2..4}`: `Q4GpuReg m2/m4` body + `Q4GpuTile m8` MMA `LM-Head`
 ;;;         (eliminates `Q4GpuRegLmHeadOp. m4` register-spill penalty, `5.1x` faster `LM-Head`!).
-;;;       - `B in {5..16}`: `Q4GpuTileLinearOp` / `Q4GpuTileLmHeadOp` (`5.7 KiB` lean SRAM) +
-;;;         unified `256t` Parallel 2-Barrier `Q4GpuTileGluOp` (halves `bm=8` GLU barriers `4 -> 2`!).
+;;;       - `B in {5..64}`: 2D batch-tiled (`gy = ceil(B / 16)`) `Q4GpuTileLinearOp` /
+;;;         `Q4GpuTileLmHeadOp` (`5.7 KiB` lean SRAM) + unified `256t` Parallel 2-Barrier
+;;;         `Q4GpuTileGluOp` (Lean Theorem 26, zero extra weight DRAM!).
 
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -289,12 +290,13 @@
                        ((and reg? (fx= eff-b 2))  a.p-rlin-m2)
                        ((and reg? (fx<= eff-b 4)) a.p-rlin-m4)
                        ((fx<= eff-b 8)            a.p-lin-m8)
-                       ((fx<= eff-b 16)           a.p-lin-m16)
-                       (else -1))))
+                       ((fx<= eff-b 64)           a.p-lin-m16)
+                       (else -1)))
+           (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
       (if (fx< pso 0)
         #f
         (begin
-          (emit-tg! pso (%cdiv N 32) 1 1 128 1 1
+          (emit-tg! pso (%cdiv N 32) gy 1 128 1 1
                     `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
                     `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
           #t)))))
@@ -303,7 +305,7 @@
 (def (q4gpu-arena-install-rewriter! (arena : q4gpu-weight-arena) tenc
                                     (mode : :symbol := 'pareto-f32)
                                     (min-b : :fixnum := 1)
-                                    (max-b : :fixnum := 16)) => :void
+                                    (max-b : :fixnum := 64)) => :void
   (using (a arena :- q4gpu-weight-arena)
     (let ((rev   (fx+ a.revision 1))
           (wmap  a.wmap)
@@ -368,31 +370,33 @@
                                               ((and reg? (fx= B 2))  a.p-rglu-m2)
                                               ((and reg? (fx<= B 4)) a.p-rglu-m4)
                                               ((fx<= B 8)            a.p-glu-m8)
-                                              ((fx<= B 16)           a.p-glu-m16)
+                                              ((fx<= B 64)           a.p-glu-m16)
                                               (else -1)))
-                                   ;; Unified `256t` parallel `Wg`/`Wu` for BOTH `B = 8` and `B = 16`!
+                                   (gy  (if (fx<= B 16) 1 (%cdiv B 16)))
+                                   ;; Unified `256t` parallel `Wg`/`Wu` for `B = 5..64`!
                                    (bx  (if (and reg? (fx<= B 4)) 128 256)))
                               (if (fx< pso 0) 0
                                 (begin
-                                  (emit-tg! pso nt32 1 1 bx 1 1
+                                  (emit-tg! pso nt32 gy 1 bx 1 1
                                             `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
                                               (2 ,(%h-dev (u32vector-ref op 1))) (3 ,(%h-dev (u32vector-ref op 2))))
                                             `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))
                                   1))))))
-                       ;; `B=1`: `Q4GpuReg m1` (`1.8 ms`); `B=2..16`: MMA `Q4GpuTile m8/m16` (eliminates `m4` reg spill!)
+                       ;; `B=1`: `Q4GpuReg m1`; `B=2..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16`!
                        ((fx= k +mg-op-lm-head-argmax+)
                         (let* ((bid (hash-get wmap (u32vector-ref op 9)))
                                (pso (cond ((and reg? (fx= B 1)) a.p-rlm-m1)
                                           ((fx<= B 8)           a.p-lm-m8)
-                                          ((fx<= B 16)          a.p-lm-m16)
-                                          (else -1))))
+                                          ((fx<= B 64)          a.p-lm-m16)
+                                          (else -1)))
+                               (gy  (if (fx<= B 16) 1 (%cdiv B 16))))
                           (if (not (and bid (fx>= pso 0) (fx>= a.p-argmax-red 0)))
                             0
                             (let* ((V (u32vector-ref op 25)) (K (u32vector-ref op 26)) (f0 (u32vector-ref op 33))
                                    (nb (%cdiv V 32))
                                    (b0 (u32vector-ref op 1)) (b2 (u32vector-ref op 3))
                                    (b3 (u32vector-ref op 4)) (b4 (u32vector-ref op 5)) (b5 (u32vector-ref op 6)))
-                              (emit-tg! pso nb 1 1 128 1 1
+                              (emit-tg! pso nb gy 1 128 1 1
                                         `((0 ,(%h-dev bid)) (1 ,(%h-dev b0)) (2 ,(%h-dev b2)) (3 ,(%h-dev b3)))
                                         `((4 ,V) (5 ,K) (6 ,B) (7 ,f0) (8 ,nb)))
                               (emit-tg! a.p-argmax-red B 1 1 256 1 1

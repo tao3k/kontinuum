@@ -113,7 +113,7 @@
             (fx+ acc (fxbit-count (fxxor (u32vector-ref a w) (u32vector-ref b w)))))))))
 
 ;; -------------------------------------------------------------------------
-;; 2. Continuous Tenant-Regime Law & Bandwidth-Amortized Gain Score
+;; 2. Continuous Tenant-Regime Law & BPAT-Amortized Entropy Gain Score
 ;; -------------------------------------------------------------------------
 
 (def (select-tenant-regime profile (active-tenants : :fixnum) (wave-budget : :fixnum))

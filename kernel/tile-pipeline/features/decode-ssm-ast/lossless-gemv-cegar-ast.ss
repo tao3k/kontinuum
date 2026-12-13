@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0157: Pure Homoiconic `c-ast` Lossless (`0-ULP`) High-Bandwidth Silicon
+;;; ADR-0157: Pure Homoiconic `c-ast` Lossless (`0-ULP`) Coalesced Silicon
 ;;; Foundation (`kernel/tile-pipeline/features/decode-ssm-ast/lossless-gemv-cegar-ast.ss`):
 ;;;   100% Pure-Scheme Metaprogrammed Metal 3 Compute Shaders (ZERO raw MSL strings,
 ;;;   ZERO C-to-AST conversion, ZERO per-component C/FFI — dispatched directly by
@@ -274,9 +274,8 @@
 ;;; =========================================================================
 ;;; 2B. ADR-0159 128B-Coalesced `uint` + `as_type<uchar4>` `Q6_K` SoA (`NSG=8`)
 ;;;     All 32 SIMDgroup lanes read 1 contiguous 128B cache line (`lane*4`) of
-;;;     `ql` with `NR=2` rows/SG (`16` rows/TG @ `256` threads/TG), reaching
-;;;     `~111.8 GB/s` (`81.3%` of measured `137.5 GB/s` M2 Pro GPU raw ceiling)
-;;;     with `0-ULP` batch invariance across `M in {1, 2, 4, 8}`!
+;;;     coalesced `ql` with `NR=2` rows/SG (`16` rows/TG @ `256` threads/TG),
+;;;     preserving `0-ULP` batch invariance across `M in {1, 2, 4, 8}`!
 ;;; =========================================================================
 
 (def (%emit-q6k-soa-coal-kernel (fn-name : :symbol) (M : :fixnum))

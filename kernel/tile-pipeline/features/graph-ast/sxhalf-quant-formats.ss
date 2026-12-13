@@ -133,7 +133,7 @@
             `(+ ,(.call L .dot (%sym "lo_" tag) (%sym "xl_" m))
                 ,(.call L .dot (%sym "hi_" tag) (%sym "xh_" m))))))
 
-;; Q8_0 (tt=8): 32 elems / 34B, 8 blocks/warp = 272B contiguous (`99.5 GB/s`!).
+;; Q8_0 (tt=8): 32 elems / 34B, 8 blocks/warp = 272B contiguous per warp pass.
 (.def (SxQ8Zero. self [SxQuantBase.])
   name:       "q8_0"
   type-id:    8

@@ -10,7 +10,7 @@
 ;;;   `zero-gpu-epistemic-closure > fail-closed-breaker-deny >
 ;;;    replay-only-demotion > pressure-contracted-vm > adaptive-full-vm`
 ;;;
-;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
+;;; Closes 7 zero-legacy concurrency & static-cliff shackles:
 ;;;   - Continuation-VM prefill static 64-tok chunks, static 600s HBM
 ;;;             spine pins, and unguarded coalesced feedback GPU waves.
 ;;;   - Continuation-VM speculative draft width, sub-wave packing, and

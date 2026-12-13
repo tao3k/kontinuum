@@ -13,7 +13,7 @@
 ;;;      blocks, preserving antithetic symbolic guard pairs (`+S: x != 0` vs `-S: x == 0`)
 ;;;      where mean-pooled `VSA-64` / `FG-Attn-8` centroids cancel to `0` (`FN > 0`).
 ;;;   2. `WY-Fold` L1-Spine Residency + `M-Cone` GQA-Folded `UB-Cube` Crossover (`bts6a`):
-;;;      When `WY-Fold` condenses active reasoning KV into `'l1-spine` (`256 GB/s`),
+;;;      When `WY-Fold` condenses active reasoning KV into `'l1-spine` (on-chip L1 spine),
 ;;;      Stage-1 coarse skeleton steps (`B_Q = 1`) stay on `'asymmetric-vector-ub` (`9.5 W`)
 ;;;      to avoid Cube wakeup Joule waste, whereas parallel `M-Cone` waves (`B_Q >= 2`,
 ;;;      `M_eff = G_GQA * B_Q >= 32`) pack surviving `Super32` 32-token blocks into

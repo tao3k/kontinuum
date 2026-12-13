@@ -8,7 +8,7 @@
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency-adaptive
 ;;; dispatch, checkpoint-replay, Tier-3 NVMe hydration, multi-choice fanout,
 ;;; context-shield TTL/pin, and bounded compiled-tape cache governor.
-;;; Eradicates remaining bandwidth-era static cliffs (`3600000/600000 ms`
+;;; Eradicates remaining static cliffs (`3600000/600000 ms`
 ;;; unbounded wall-clock TTLs, pressure-blind cartridge pinning, unguarded
 ;;; checkpoint replay / Tier-3 hydration / multi-choice fanout, unbounded
 ;;; dispatch tape cache, and static wide-batch dispatch constants) behind one

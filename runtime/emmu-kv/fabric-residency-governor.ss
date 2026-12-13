@@ -11,7 +11,7 @@
 ;;;    fail-closed-breaker-deny > pressure-contracted-fabric >
 ;;;    adaptive-full-fabric`
 ;;;
-;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
+;;; Closes 7 zero-legacy concurrency & static-cliff shackles:
 ;;;   - Rollback engine pressure-blind radix-TTL HBM session/spine pins,
 ;;;             stale `r.ckpt-cut-policy` recording after `'keep -> 'replay`
 ;;;             demotion, and unguarded rollback prefix replay under breaker OPEN.

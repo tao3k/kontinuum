@@ -12,7 +12,7 @@
 ;;;    fail-closed-breaker-deny > pressure-contracted-mesh >
 ;;;    adaptive-full-mesh`
 ;;;
-;;; Closes 7 zero-legacy concurrency & bandwidth-era shackles:
+;;; Closes 7 zero-legacy concurrency & static-cliff shackles:
 ;;;   - `branch-steal-mesh.ss` bare non-atomic `race-epoch` data race,
 ;;;             static 5000ms steal lease under pressure, and breaker-blind
 ;;;             thief pulls while keeping cancel/reclaim 100% breaker-immune.

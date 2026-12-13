@@ -7,7 +7,7 @@
 ;;;
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy speculative, prefill,
 ;;; Shadow-DRAM reclamation, and causal-fallback horizon governor.
-;;; Eradicates legacy bandwidth-era static cliffs (`4700/5400 MiB` SSM caps,
+;;; Eradicates static cliffs (`4700/5400 MiB` SSM caps,
 ;;; `2048 MiB` passive DRAM cap, static `16-node / 1500 us` speculative tree
 ;;; ceiling, static `32 MiB` / `cap <= 7` SSM pin heuristics, and pressure-blind
 ;;; causal/spec/prefill amplification) behind one C4-linearized 5-mode dispatch

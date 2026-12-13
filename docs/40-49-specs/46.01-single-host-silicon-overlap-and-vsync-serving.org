@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving
+#+TITLE: 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Micro-Quanta & Entropy-Governed Serving
 #+PROPERTY: ARTIFACT_CLASS design
 #+PROPERTY: header-args :eval never-export
 
-* 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving :design:settled:sdd:
+* 46.01 Single-Host Apple Silicon Triple-Overlap, VSync Micro-Quanta & Entropy-Governed Serving :design:settled:sdd:
 :PROPERTIES:
-:ID: kont-design-46-01-single-host-silicon-overlap-and-roofline
+:ID: kont-design-46-01-single-host-silicon-overlap-and-vsync-serving
 :CUSTOM_ID: jd-46-01
 :JD_AREA: 40-49
 :JD_ID: 46.01
@@ -166,7 +166,7 @@ Cold-expert scalar folding SHALL only admit non-protected tokens into hot
 - WHEN the Kontinuum runtime executes a wave governed by =REQ-OOPP-3=
 - THEN all state transitions MUST preserve =REQ-OOPP-3= and pass mechanized formal and adversarial gates fail-closed.
 
-*** Requirement: REQ-PBEC-1 — Metric Inversion — VCV, NSR & EAS Over Raw Bandwidth
+*** Requirement: REQ-PBEC-1 — Metric Inversion — VCV, NSR, EAS & BPAT Under Shannon Predictive Entropy Law
 :PROPERTIES:
 :ID: kont-design-46-01-req-pbec-1
 :SYSML_REQ: REQ-PBEC-1

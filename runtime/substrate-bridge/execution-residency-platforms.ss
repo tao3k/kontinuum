@@ -6,7 +6,7 @@
 ;;; Feature: ExecutionResidencyPlatforms (`REQ-DELC-57`)
 ;;;
 ;;; Multi-platform `:clan/poo` execution hardware capability prototypes and
-;;; lock-free COW `atomic-box` registries. Eliminates hardcoded bandwidth-era
+;;; lock-free COW `atomic-box` registries. Eliminates hardcoded static-cliff
 ;;; batch/buffer/handle ceilings (`max-batch <= 64`, Metal-only assumptions)
 ;;; and bare mutable global hash tables across Metal, CUDA, ROCm, Vulkan,
 ;;; Ascend, and CPU backends.

@@ -10,7 +10,7 @@
 ;;;   `l0-zero-gpu-relief > fail-closed-deny > offload-reclaim-only >
 ;;;    pressure-contracted > adaptive-pareto`
 ;;;
-;;; Eradicates remaining bandwidth-era static cliffs and pressure-blind paths:
+;;; Eradicates remaining static cliffs and pressure-blind paths:
 ;;;   - Layer-slice continuation `(lambda 0)` pressure blindness &
 ;;;             mid-slice lookahead/Metal execution under breaker OPEN.
 ;;;   - Static 192-slab KV slice cap, static 2000 ms victim horizon,

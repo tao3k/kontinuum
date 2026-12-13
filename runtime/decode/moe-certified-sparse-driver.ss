@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Scheme Router-Mass Certified Sparse MoE & Affinity-Union Budget Driver
-;;; (`runtime/decode/moe-certified-sparse-driver.ss`, ADR-0243 Campaign 2B).
+;;; (`runtime/decode/moe-certified-sparse-driver.ss`, ADR-0246).
 ;;;
 ;;; Formal Feature Name:        `moe-router-mass-certified-sparse`
 ;;; Formal Implementation Name: `router-mass-bound-surgical-reverify-and-union-budget`
@@ -60,7 +60,7 @@
   MoECertifiedSparseDriver.)
 
 (def +moe-sparse-max-batch+            64)
-(def +moe-sparse-default-k+            5)
+(def +moe-sparse-default-k+            6)
 (def +moe-sparse-default-pert-coeff+   0.30)
 (def +moe-sparse-default-min-margin+   2.6)
 (def +moe-sparse-default-margin-slack+ 7.5)
@@ -393,7 +393,7 @@
               (u32vector-set! meta4 2 (u32vector-ref st4 1))
               (u32vector-set! meta4 3 (u32vector-ref st4 2))
               0))))
-      ;; Certified Sparse Path (BT-2B): sparse `ak` + uncapped raw Top-2 margin!
+      ;; Certified Sparse Path: sparse `ak` + uncapped raw Top-2 margin!
       (let* ((t0  (%now-ms))
              (sr  (if (and strict rec?) 1 0))
              (rc0 (gpu-prog-begin-wave! prog tok1 1 sr #f))
@@ -466,8 +466,9 @@
                             (set! (moe-certified-sparse-driver-pert-coeff drv) (fl* 1.25 ratio)))
                           (when (fl> (fl* 1.25 mrg) mm)
                             (set! (moe-certified-sparse-driver-min-raw-margin drv) (fl* 1.25 mrg)))))
-                      ;; Online ROI guard (PSO-warm samples only): include exact-KV refresh
-                      ;; time so cooldown triggers immediately if net > 1.02x full top-K.
+                      ;; Online ROI guard (Lean Theorem 27 exact total-step accounting):
+                      ;; compares total sparse+reverify+refresh time against `(ss + rs) * t_full * 1.02`
+                      ;; so beneficial sparse runs never false-trigger cooldown!
                       (%record-dirty-slot! drv p0 tok 0.0 #f)
                       (let ((ss (moe-certified-sparse-driver-sparse-ms-samples drv))
                             (rs (moe-certified-sparse-driver-reverify-ms-samples drv)))
@@ -475,7 +476,7 @@
                                    (fl> (fl+ (fl+ (moe-certified-sparse-driver-sparse-ms-sum drv)
                                                   (moe-certified-sparse-driver-reverify-ms-sum drv))
                                              (moe-certified-sparse-driver-kv-refresh-ms-sum drv))
-                                        (fl* (exact->inexact ss)
+                                        (fl* (exact->inexact (fx+ ss rs))
                                              (fl* (fl/ (moe-certified-sparse-driver-reverify-ms-sum drv)
                                                        (exact->inexact rs))
                                                   1.02))))

@@ -81,7 +81,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
 - [[file:30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org][31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra]]
 - [[file:30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02 Constitutional Four Laws, Fractal Tile-IR & WaveScheduleSolver Architecture]]
 - [[file:30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org][31.03 Continuation-VM Execution, Lineage Attention & Clause Demand Elimination]]
-- [[file:30-39-architecture/31.04-post-bandwidth-roofline-and-graph-kv-retrieval.org][31.04 Post-Bandwidth Memory Roofline, Graph-KV Retrieval & Regional Profile Placement]]
+- [[file:30-39-architecture/31.04-shannon-entropy-graph-kv-retrieval-and-placement.org][31.04 Shannon Predictive Entropy, Graph-KV Retrieval & Regional Profile Placement]]
 - [[file:30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack]]
 - Foundational Capability RFCs (=docs/00-09-rfcs/=):
   - [[file:00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01 RFC-0001: Continuation-Native Inference Architecture]]
@@ -106,7 +106,7 @@ Consolidated from all 159 historical design drafts with 100% formal conservation
 - [[file:40-49-specs/43.01-idwr-inline-router-and-decision-heads.org][43.01 Inline Decision Wave Router (IDWR), CEGAR Bitplane & UMA Decision Heads]]
 - [[file:40-49-specs/44.01-dynamic-config-poo-profiles-and-boot-plan.org][44.01 Four-Layer DynamicConfig, Live POO Profile Evolution & Deterministic Boot Plan]]
 - [[file:40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org][45.01 Declarative TileCrucible, FunFlow Formal CAS & Shannon Cross-Boundary Open Tuning]]
-- [[file:40-49-specs/46.01-single-host-silicon-overlap-and-roofline.org][46.01 Single-Host Apple Silicon Triple-Overlap, VSync Roofline & Post-Bandwidth Serving]]
+- [[file:40-49-specs/46.01-single-host-silicon-overlap-and-vsync-serving.org][46.01 Single-Host Apple Silicon Triple-Overlap, VSync Micro-Quanta & Entropy-Governed Serving]]
 - [[file:40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org][47.01 ASCENT Monotonic Fixpoint, Bitemporal Lineage & Zombie-Free State Collapse]]
 - [[file:40-49-specs/47.02-causal-ir-frontier-and-adaptive-depth-exit.org][47.02 Causal-IR Serving Bridge, Counterfactual Refutation & Margin-Certified Depth Exit]]
 - [[file:40-49-specs/47.03-delc-epistemic-backbone-and-continuation-folding.org][47.03 DELC Graph-KV Epistemic Backbone, Keyless State Folding & Reversible Continuations]]

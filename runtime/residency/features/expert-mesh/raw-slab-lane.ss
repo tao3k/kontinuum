@@ -5,7 +5,7 @@
 ;;; Cross-Host Bit-31 Zero-Serde Raw-Slab Federated Expert Transport
 ;;; (`runtime/residency/features/expert-mesh/raw-slab-lane.ss`, ADR-0074 ).
 ;;;
-;;; Complements same-host `shm-slab-lane.ss` (`MAP_SHARED`, > 20-100 GB/s) with
+;;; Complements same-host `shm-slab-lane.ss` (zero-copy `MAP_SHARED`) with
 ;;; multi-host Thunderbolt 5 / 10GbE encrypted mTLS Bit-31 raw binary streaming
 ;;; (`ensemble-host-send-raw-slab! zero-copy?: #t`) across physical machines:
 ;;;   - Streams contiguous `(gate|up|down)` expert slabs in bounded `<= 64 KiB`

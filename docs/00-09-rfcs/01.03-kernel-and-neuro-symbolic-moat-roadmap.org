@@ -41,9 +41,9 @@ Every accelerator kernel across Metal, CUDA, ROCm, Ascend, and Vulkan MUST lower
 #+end_invariant
 
 Kontinuum achieves single-workstation =100--400+ tok/s= (0-ULP) and
-=500--1,200+ effective task-tok/s= on Apple M2 Pro (=148.9 GB/s= DRAM,
-=3.56--5.08 TFLOPS= FP16 AMX, =32 GiB= Unified RAM) by unifying three
-asymmetric pillars ([[file:../50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org::#jd-57-01-10][ADR-0073]]):
+=500--1,200+ effective task-tok/s= on Apple M2 Pro (=32 GiB= Unified RAM,
+=3.56--5.08 TFLOPS= FP16 AMX) under the Shannon Predictive Entropy Law (=BPAT=)
+by unifying three asymmetric pillars ([[file:../50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org::#jd-57-01-10][ADR-0073]]):
 
 - *=C4-Tile= (Certifying Tile Algebra) — Single-Source Scheme =c/tree= CST Codegen*:
   Every Metal and CUDA kernel is synthesized from validated Gerbil Scheme CSTs

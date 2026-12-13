@@ -12,7 +12,7 @@
 ;;;
 ;;; Architectural Properties:
 ;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports, ZERO upward runtime imports.
-;;;   - Strictly `0.0 GB/s` external DRAM traffic during drafting: entire RLS state
+;;;   - Strictly `0 B` external DRAM weight traffic during drafting: entire RLS state
 ;;;     (`64 KiB`), active session prototypes (`<= 1 MiB`), flat bigram transition
 ;;;     table (`64 KiB`), and Engram table (`<= 917 KiB`) stay resident in private L2.
 ;;;   - Zero per-step heap allocations on `latent-propagator-propose-into!` and
@@ -664,7 +664,7 @@
 
 ;; Epistemic Tier-2 AST/DFA-Narrowed Closed-Set L2 Ranker (`2 <= |C| <= 16`).
 ;; Scores strictly inside the DFA/AST legal candidate slice `legal-s32[0..n-legal)`
-;; at `0.0 GB/s` external DRAM using Engram + L2 Bigram + Rank-1 Sherman-Morrison RLS.
+;; at `0 B` external DRAM weight traffic using Engram + L2 Bigram + Rank-1 Sherman-Morrison RLS.
 ;; Returns `(values best-tok best-score second-score)` (`best-tok = -1` if `n-legal <= 0`).
 (def (latent-propagator-rank-closed-set (st : latent-propagator-state)
                                         (legal-s32 : :s32vector)

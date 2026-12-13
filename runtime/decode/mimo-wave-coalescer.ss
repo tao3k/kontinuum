@@ -41,7 +41,7 @@
   MimoWaveCoalescer.)
 
 (def +mimo-coalescer-max-streams+ 8)
-(def +mimo-coalescer-max-streams-non-recurrent+ 16) ;; Lean Theorem 25: 0 B bank RAM on pure-attention models!
+(def +mimo-coalescer-max-streams-non-recurrent+ 32) ;; Lean Theorem 26: 0 B bank RAM on pure-attention/MoE models!
 (def +mimo-gdn-max-bank-bytes+ 536870912) ;; 512 MiB (Lean Theorem 23)
 (def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -92,8 +92,8 @@
                           (dk : :fixnum) (n-ch : :fixnum)) => :fixnum
   (* K n-layers (+ (* nv dk dk 4) (* n-ch 4 4))))
 
-;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22, 23 & 25):
-;;   - Pure-attention (`not has-recurrent?`): `1 <= K <= 16` (`0 B` recurrent bank RAM)
+;; Fail-closed capacity & architecture admissibility guard (Lean Theorems 22, 23, 25 & 26):
+;;   - Pure-attention / MoE (`not has-recurrent?`): `1 <= K <= 32` (`0 B` recurrent bank RAM)
 ;;   - Banked hybrid GDN (`gdn-banked?`): `1 <= K <= 8` (`<= 408 MiB < 512 MiB` UMA bank cap)
 ;;   - `P >= 0`, `S >= max-lane-need >= 1`, and `P + K * S <= min-kv-cap`
 (def (mimo-coalesce-plan-admissible? (has-recurrent? : :boolean)

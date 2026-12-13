@@ -254,7 +254,7 @@
         ((decl uint dst ,(.call L .atomic-add-u32 'surv_cnt '(u 1)))
          (if (< dst max_surv) ((set! (ref surv_ids dst) vid))))))))
 
-;; Kernel 3: Full-Bandwidth 128B-Coalesced MSB-3 Coarse Upper-Bound + Block Argmax (`M in {1, 4, 8, 16}`).
+;; Kernel 3: Coalesced 128B MSB-3 Coarse Upper-Bound + Block Argmax (`M in {1, 4, 8, 16}`).
 ;; Writes `ub_out[m*V+vid]` (L2-resident!) and per-TG max coarse `(blk_val, blk_idx)` for self-seeding.
 (def (%emit-msb3-prune L M)
   (let* ((wide? (> M 4))
