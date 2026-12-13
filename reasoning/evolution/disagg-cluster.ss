@@ -582,7 +582,11 @@
                      (when (cdr msg)
                        (completion-post! (cdr msg) #t)))
                     ((evolution-raw-slab-message? msg)
-                     (with-catch void (lambda () (%handle-inbound-raw-slab! w msg)))
+                     (with-catch
+                       (lambda (e)
+                         (display "[disagg-cluster] inbound raw slab handler error: " (current-error-port))
+                         (display-exception e (current-error-port)))
+                       (lambda () (%handle-inbound-raw-slab! w msg)))
                      (loop))
                     (else (loop)))))))))
       (with-completion-fifo-gate (%disagg-worker-mu w)

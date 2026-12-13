@@ -10,7 +10,7 @@
 ;;;   - `dynamic-config-codec.ss` (declarative normalization, POO `$computed` compiler,
 ;;;     `interface.ss` parser, `ModelProfile.` projection)
 ;;;   - `dynamic-config-state.ss` (lock-free `:std/sync/atomic` reads, exception-safe
-;;;     `:std/sync/mutex-guard` writers, CAS shadow promotion, `O(1)` rollback ring,
+;;;     FIFO completion-gate writers, CAS shadow promotion, `O(1)` rollback ring,
 ;;;     and `models` catalog queries)
 ;;;   - `dynamic-config-io.ss`    (free-layout `<config-dir>` sync/load/watch/poll,
 ;;;     `tile-catalog` status introspection, and `/v1/admin/config/*` HTTP dispatch)
@@ -28,6 +28,7 @@
   dynamic-config-interface
   dynamic-config-dir
   dynamic-config-domain-ids
+  dynamic-config-domain-active?
   dynamic-config-parse-dir-interface
   dynamic-config-declared-evolution-path
   dynamic-config-sync-dir!

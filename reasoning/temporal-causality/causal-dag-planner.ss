@@ -204,7 +204,12 @@
     (if (null? feas)
       (make-residual-selection 'empty-feasible-unsat #f '() #t confs)
       (let* ((feas-ids (map causal-action-id feas))
-             (raw-pick (with-catch (lambda (_) #f) (lambda () (oracle-fn w feas))))
+             (oracle-err #f)
+             (raw-pick (with-catch
+                         (lambda (e)
+                           (set! oracle-err (if (error? e) (error-message e) "oracle-exception"))
+                           #f)
+                         (lambda () (oracle-fn w feas))))
              (chosen
               (cond
                 ((and (fixnum? raw-pick) (fx>= raw-pick 0) (fx< raw-pick (length feas)))
@@ -218,7 +223,10 @@
         (if (and (causal-action? chosen)
                  (let-values (((ok? _r) (causal-action-hard-sat? w chosen vt egress-cap))) ok?))
           (make-residual-selection 'selected-feasible chosen feas-ids #f confs)
-          (make-residual-selection 'blocked-unsafe-oracle #f feas-ids #t confs))))))
+          (make-residual-selection 'blocked-unsafe-oracle #f feas-ids #t
+                                   (if (string? oracle-err)
+                                     (cons (cons 'oracle-error oracle-err) confs)
+                                     confs)))))))
 
 ;; ============================================================================
 ;; 3. Resource-Coupled Causal Cone Decomposition (`REQ-BCIR-1` + Red-Team #2)

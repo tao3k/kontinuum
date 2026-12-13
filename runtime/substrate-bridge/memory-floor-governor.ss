@@ -540,7 +540,13 @@
         ((ok) #t)
         ((deny) #f)
         ((run-actuator)
-         (let* ((mounted? (and (with-catch (lambda (_e) #f) rfn) #t))
+         (let* ((mounted? (and (with-catch
+                                 (lambda (e)
+                                   (display "[memory-floor-governor] rehydrate actuator failed: " (current-error-port))
+                                   (display-exception e (current-error-port))
+                                   #f)
+                                 rfn)
+                               #t))
                 (res
                  (%with-floor-lock gov
                    (lambda ()

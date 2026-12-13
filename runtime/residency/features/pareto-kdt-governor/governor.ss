@@ -375,16 +375,17 @@
       (governor-switch-custody! tbl require-0ulp?)
       #f)))
 
-;; architectural contract (`formal contract`): install live Governor-Actor on server startup.
-;; Fixed `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
+;; Install live Governor-Actor on server startup.
+;; Stock baseline segments (143..146) are 0-ULP deterministic kernels (`is-0ulp? = #t`),
+;; while `audit-0ulp?` selects initial custody (`1 = Audit0ULP`, `0 = FastCommodity`).
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
   (let ((prev (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (when (pareto-kdt-table? prev)
       (stop-pareto-kdt-governor! prev)))
-  (let* ((segs (vector (create-kdt-segment 143 12288 audit-0ulp? 1570)
-                       (create-kdt-segment 144 16384 audit-0ulp? 2950)
-                       (create-kdt-segment 145 16384 audit-0ulp? 1610)
-                       (create-kdt-segment 146 16384 audit-0ulp? 3020)))
+  (let* ((segs (vector (create-kdt-segment 143 12288 #t 1570)
+                       (create-kdt-segment 144 16384 #t 2950)
+                       (create-kdt-segment 145 16384 #t 1610)
+                       (create-kdt-segment 146 16384 #t 3020)))
          (tbl  (start-pareto-kdt-governor!
                  (create-pareto-kdt-table backend segs audit-0ulp?))))
     (atomic-box-set! *live-kdt-governor-box* tbl (memory-order release))

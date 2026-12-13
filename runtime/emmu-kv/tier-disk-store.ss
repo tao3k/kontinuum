@@ -291,31 +291,30 @@
             (lp)))))))
 
 (def (%scan-shard-dir-locked! (st : emmu-disk-store) (shard-name : :string) (shard-path : :string))
-  (with-catch void
-    (lambda ()
-      (for-each
-       (lambda (fn)
-         (let ((full (string-append shard-path "/" fn)))
-           (cond
-             ((string-prefix? ".tmp." fn)
-              (%unlink-quiet! full))
-             ((string-suffix? ".kslab" fn)
-              (let ((khex (substring fn 0 (fx- (string-length fn) 6))))
-                (when (and (%valid-hex-str? khex 64)
-                           (fx= (string-length shard-name) 2)
-                           (char=? (string-ref khex 0) (string-ref shard-name 0))
-                           (char=? (string-ref khex 1) (string-ref shard-name 1)))
-                  (let ((fi (%lstat-info full)))
-                    (when (and fi (eq? (file-info-type fi) 'regular))
-                      (let ((sz (file-info-size fi)))
-                        (when (fx= sz (fx+ +hdr-bytes+ (emmu-disk-store-block-bytes-f st)))
-                          (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
-                            (set! (emmu-disk-store-lru-clock st) tk)
-                            (hash-put! (emmu-disk-store-index st) khex
-                                       (make-disk-entry khex sz tk))
-                            (set! (emmu-disk-store-used-bytes-f st)
-                                  (+ (emmu-disk-store-used-bytes-f st) sz)))))))))))))
-       (directory-files shard-path)))))
+  (let ((fns (with-catch (lambda (_) '()) (lambda () (directory-files shard-path)))))
+    (for-each
+     (lambda (fn)
+       (let ((full (string-append shard-path "/" fn)))
+         (cond
+           ((string-prefix? ".tmp." fn)
+            (%unlink-quiet! full))
+           ((string-suffix? ".kslab" fn)
+            (let ((khex (substring fn 0 (fx- (string-length fn) 6))))
+              (when (and (%valid-hex-str? khex 64)
+                         (fx= (string-length shard-name) 2)
+                         (char=? (string-ref khex 0) (string-ref shard-name 0))
+                         (char=? (string-ref khex 1) (string-ref shard-name 1)))
+                (let ((fi (%lstat-info full)))
+                  (when (and fi (eq? (file-info-type fi) 'regular))
+                    (let ((sz (file-info-size fi)))
+                      (when (fx= sz (fx+ +hdr-bytes+ (emmu-disk-store-block-bytes-f st)))
+                        (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                          (set! (emmu-disk-store-lru-clock st) tk)
+                          (hash-put! (emmu-disk-store-index st) khex
+                                     (make-disk-entry khex sz tk))
+                          (set! (emmu-disk-store-used-bytes-f st)
+                                (+ (emmu-disk-store-used-bytes-f st) sz)))))))))))))
+     fns)))
 
 ;; Signature preserves exact 7-arg positional compatibility with callers:
 ;; `(emmu-disk-store-create dir max-bytes [block-bytes] [tokens-per-block] [kv-dtype] [state-kind] [flags])`
@@ -336,19 +335,18 @@
                                       0 0 0 0 0 0 (make-atomic-fxbox 0))))
         ;; Sweep root `.tmp.*`, scan 2-hex-char shard subdirs, and trim to `max-bytes`.
         (with-disk-store-lock (emmu-disk-store-mu st)
-          (with-catch void
-            (lambda ()
-              (for-each
-               (lambda (fn)
-                 (let ((full (string-append dir "/" fn)))
-                   (cond
-                     ((string-prefix? ".tmp." fn)
-                      (%unlink-quiet! full))
-                     ((%valid-hex-str? fn 2)
-                      (let ((fi (%lstat-info full)))
-                        (when (and fi (eq? (file-info-type fi) 'directory))
-                          (%scan-shard-dir-locked! st fn full)))))))
-               (directory-files dir))))
+          (let ((fns (with-catch (lambda (_) '()) (lambda () (directory-files dir)))))
+            (for-each
+             (lambda (fn)
+               (let ((full (string-append dir "/" fn)))
+                 (cond
+                   ((string-prefix? ".tmp." fn)
+                    (%unlink-quiet! full))
+                   ((%valid-hex-str? fn 2)
+                    (let ((fi (%lstat-info full)))
+                      (when (and fi (eq? (file-info-type fi) 'directory))
+                        (%scan-shard-dir-locked! st fn full)))))))
+             fns))
           (%evict-for-bytes-locked! st 0))
         st))))
 

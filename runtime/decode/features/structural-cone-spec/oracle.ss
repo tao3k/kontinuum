@@ -191,7 +191,12 @@
                       (fabric-residency-governor-record-cone-suppression!)
                       (make-subturn-causal-cone h kind text '() 0))
                     (let* ((toks (if (procedure? encode-text-fn-opt)
-                                   (with-catch (lambda (_e) '()) (lambda () (encode-text-fn-opt text)))
+                                   (with-catch
+                                     (lambda (e)
+                                       (display "[structural-cone-oracle] encode-text error: " (current-error-port))
+                                       (display-exception e (current-error-port))
+                                       '())
+                                     (lambda () (encode-text-fn-opt text)))
                                    '()))
                            (c    (make-subturn-causal-cone h kind text (if (list? toks) toks '()) 0)))
                       (let trim ((steps 0))
@@ -387,7 +392,12 @@
                oif)
              #f)))
         ((and (string? rft) (string=? rft "json_object"))
-         (let ((toks (with-catch (lambda (_e) '()) (lambda () (encode-text-fn-opt "{")))))
+         (let ((toks (with-catch
+                       (lambda (e)
+                         (display "[structural-cone-oracle] encode-text error: " (current-error-port))
+                         (display-exception e (current-error-port))
+                         '())
+                       (lambda () (encode-text-fn-opt "{")))))
            (if (pair? toks)
              (let-values (((oif _raw) (make-structural-forced-span-oracle-iface
                                         (vector (cons 'forced (%list->s32 toks)) (cons 'free '())))))
@@ -400,7 +410,12 @@
                 (name (and fn (%jget fn "name"))))
            (if (string? name)
              (let* ((pre  (string-append "{\"name\": \"" name "\", \"arguments\": {"))
-                    (toks (with-catch (lambda (_e) '()) (lambda () (encode-text-fn-opt pre)))))
+                    (toks (with-catch
+                            (lambda (e)
+                              (display "[structural-cone-oracle] encode-text error: " (current-error-port))
+                              (display-exception e (current-error-port))
+                              '())
+                            (lambda () (encode-text-fn-opt pre)))))
                (if (pair? toks)
                  (let-values (((oif _raw) (make-structural-forced-span-oracle-iface
                                             (vector (cons 'forced (%list->s32 toks)) (cons 'free '())))))

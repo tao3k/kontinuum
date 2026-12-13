@@ -265,7 +265,11 @@
                                      (fx>= n3 tree-cap))
                                n3
                                (let* ((t0   (time->seconds (current-time)))
-                                      (toks (with-catch (lambda (_e) '())
+                                      (toks (with-catch
+                                              (lambda (e)
+                                                (display "[structural-cone-spec] neural drafter error: " (current-error-port))
+                                                (display-exception e (current-error-port))
+                                                '())
                                               (lambda () (d.neural-fn root-tok (fxmin 4 (fx- tree-cap n3))))))
                                       (dtus (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
                                  (if (not (pair? toks))

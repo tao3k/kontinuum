@@ -619,9 +619,18 @@
                                       (path : :string)
                                       (apply-fn! #f))
   => :boolean
-  (if (not (and (string? path) (file-exists? path)))
-    #f
-    (let ((loaded (with-catch (lambda (_) #f) (lambda () (self-evolution-load-lineage path)))))
+  (let ((info (and (string? path) (%evo-lstat-info path))))
+    (if (not (and info
+                  (eq? (file-info-type info) 'regular)
+                  (>= (file-info-size info) 0)
+                  (<= (file-info-size info) +evo-lineage-max-file-bytes+)))
+      #f
+      (let ((loaded (with-catch
+                      (lambda (e)
+                        (display "[self-evolution-loop] lineage load failed: " (current-error-port))
+                        (display-exception e (current-error-port))
+                        #f)
+                      (lambda () (self-evolution-load-lineage path)))))
       (if (not (hash-table? loaded))
         #f
         (let ((st (hash-get loaded "active_strategy")))
@@ -691,7 +700,7 @@
                                            (:- v :integer)))))
                           (hash-keys e-map)))))
                   (when (procedure? apply-fn!) (apply-fn! restored))
-                  #t)))))))))
+                  #t))))))))))
 
 ;;; =========================================================================
 ;;; Background Async Self-Evolution Actor Daemon (Channel-Drained Once-Stopped)

@@ -331,7 +331,11 @@
                    (cfn    (i8mm-head-bank-close-fn bk)))
                ;; Execute all C11 closes & open strictly OUTSIDE `bank.mu`.
                (for-each (lambda (h) (%safe-close-handle! cfn h)) old-hs)
-               (let ((new-h (with-catch (lambda (_) 0)
+               (let ((new-h (with-catch
+                              (lambda (e)
+                                (display "[subspace-head-bank] open-fn failed: " (current-error-port))
+                                (display-exception e (current-error-port))
+                                0)
                               (lambda () (ofn vocab-size hidden-dim mr mc)))))
                  (if (or (not (integer? new-h)) (<= new-h 0))
                    (begin

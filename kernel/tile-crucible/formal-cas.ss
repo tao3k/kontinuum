@@ -395,7 +395,12 @@
         (t0  (%now-ms)))
     (cond
       ((procedure? rfn)
-       (let ((ok? (with-catch (lambda (_) #f) (lambda () (and (rfn unit) #t)))))
+       (let ((ok? (with-catch
+                    (lambda (e)
+                      (display "[formal-cas] verification runner failed: " (current-error-port))
+                      (display-exception e (current-error-port))
+                      #f)
+                    (lambda () (and (rfn unit) #t)))))
          (values (if ok? 'ok 'failed)
                  (if ok? (.@ unit expected-rc) 1)
                  (max 0 (- (%now-ms) t0)))))
@@ -601,7 +606,12 @@
                                              'formal-proof-failed)))))))
                           (else
                            (let ((b-ok? (if (procedure? premise-fn)
-                                          (with-catch (lambda (_) #f) (lambda () (and (premise-fn) #t)))
+                                          (with-catch
+                                            (lambda (e)
+                                              (display "[formal-cas] premise bridge failed: " (current-error-port))
+                                              (display-exception e (current-error-port))
+                                              #f)
+                                            (lambda () (and (premise-fn) #t)))
                                           #t)))
                              (.cc FormalGateReceiptBase.
                                admitted?:          b-ok?

@@ -37,6 +37,7 @@
         ShortCircuitEmmu.
         (struct-out short-circuit-emmu-state)
         make-eva
+        eva-key-parts
         make-short-circuit-emmu-instance)
 
 ;; ── 0. Typed `final: #t` Runtime State Struct (REQ-ESDH-5 / M38e: 0 hash probe on hot path) ──
@@ -107,15 +108,31 @@
       (legal-choices      := legal-choices)
       (audit-zero-ulp?    := audit-zero-ulp?)))
 
-(def (%eva-key-parts bisim-hash domain-tag choice-ctx)
-  (bitwise-xor (mask-unboxed-lane bisim-hash)
-               (arithmetic-shift (fxand domain-tag #xFFFFF) 20)
-               (fxand choice-ctx #xFFFFF)))
+;; Zero-allocation 60-bit fixnum avalanche mixer for `(bisim-hash, domain-tag, choice-ctx)`.
+;; Single Source of Truth across `short-circuit-mmu`, `short-circuit-serving`, and
+;; `epistemic-serving-bridge`. Prevents linear XOR cancellation when `bisim-hash` and
+;; `choice-ctx` co-increment (e.g. `(#x1001, 1)` vs `(#x1003, 3)`).
+(def (eva-key-parts bisim-hash domain-tag choice-ctx) => :fixnum
+  (let* ((a  (mask-unboxed-lane bisim-hash))
+         (b  (##fxand domain-tag #xFFFFF))
+         (c  (##fxand choice-ctx #xFFFFF))
+         (a0 (##fxand a #x3FFFFFFF))
+         (a1 (##fxarithmetic-shift-right a 30))
+         (m1 (##fx* a0 #x9E3779B))
+         (m2 (##fx* (##fxand (##fxxor a1 b) #x3FFFFFFF) #x85EBCA7))
+         (m3 (##fx* c #xC2B2AE3))
+         (h  (mask-unboxed-lane
+               (##fxxor m1
+                        (##fxarithmetic-shift-left (##fxand m2 #xFFFFFFF) 17)
+                        (##fxarithmetic-shift-right m2 13)
+                        m3
+                        (##fxarithmetic-shift-left (##fxand m3 #xFFFFF) 29)))))
+    (if (##fx= h 0) 1 h)))
 
 (def (%eva-key eva)
-  (%eva-key-parts (.@ eva split-merkle-spine)
-                  (.@ eva intent-schema)
-                  (.@ eva choice-context)))
+  (eva-key-parts (.@ eva split-merkle-spine)
+                 (.@ eva intent-schema)
+                 (.@ eva choice-context)))
 
 ;; ── 2. Mixin 1: L0/L1/L2 Zero-DRAM Translation & Module-Scoped <= 8 MiB TLB ──
 (.def (EpistemicTlbMixin. self [AlgorithmEngineBase.])
@@ -393,7 +410,7 @@
           ;; Single-pass atomic slab+dir rebuild under ONE `s.mu` + ONE odd `dir-seqlock`.
           (let-values (((restored rebound sentinels _entries)
                         (gambit-emmu-slab-hydrate-atomic-with-dir!
-                          slab disk-words disk-cap resolve-morphism %eva-key-parts)))
+                          slab disk-words disk-cap resolve-morphism eva-key-parts)))
             ;; Clear stale `warm-residuals` & `nvme-evicted` so hot reloads NEVER leak old residuals.
             (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
               (lambda ()

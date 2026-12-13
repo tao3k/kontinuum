@@ -148,7 +148,12 @@ def main() -> int:
         r"send-reply!|write-sse-done!|write-subu8vector|data: \[DONE\]|finish-req!|ensemble-host-cancel-reply-waiter!|"
         r"channel-try-put|channel-put\s+.*'shutdown|'stop|'shutdown|'retire|"
         r"unregister|cleanup|dispose|stop-.*-actor!|unlink|stat|chmod|rename-file|directory-files|"
-        r"socket|connect|accept|tcp-|udp-|http-|curl|tls-|ssl-)"
+        r"socket|connect|accept|tcp-|udp-|http-|curl|tls-|ssl-|"
+        r"-cap-mask\b|metal-eval-is-healthy\b|host-os-telemetry-u64!|BufferedWriter-write-string-utf8)"
+    )
+    rx_domain_digit_stem = re.compile(
+        r"(super32|keg3|e2e|fp8|fp16|bf16|f16|f32|f64|i8|u8|u32|u64|q2|q4|q8|sha256|fnv64|qwen[0-9]+|gemma[0-9]+)",
+        re.IGNORECASE,
     )
 
     prod_files = 0
@@ -160,7 +165,7 @@ def main() -> int:
     getenv_boundary = 0
     getenv_non_boundary = []
     raw_silent_catches = 0
-    silent_non_probe = 0
+    silent_non_probe = []
     legacy_hits = 0
     smp_hits = 0
     milestone_code_hits = 0
@@ -179,7 +184,7 @@ def main() -> int:
                     continue
                 prod_files += 1
                 p = os.path.join(root, f)
-                if re.search(r"[0-9]", f) and f != "build.ss":
+                if re.search(r"[0-9]", rx_domain_digit_stem.sub("", f)) and f != "build.ss":
                     digit_filenames.append(p)
                 pkg = "/".join(p.split("/")[:2]) if p.count("/") >= 2 else p
                 if p.count("/") >= 2:
@@ -210,7 +215,7 @@ def main() -> int:
                             for x in lines[idx - 1 : min(len(lines), idx + 4)]
                         )
                         if not rx_probe_op.search(win):
-                            silent_non_probe += 1
+                            silent_non_probe.append((p, idx))
                     if rx_legacy.search(raw):
                         legacy_hits += 1
                     if rx_smp.search(raw):
@@ -257,7 +262,7 @@ def main() -> int:
     print(f"[2]  LEAN_FILES={lean_files} THEOREMS={lean_theorems} REAL_SORRY={lean_sorry}")
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
-    print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={silent_non_probe}")
+    print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
     print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
     print(f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)}")
     print(
@@ -275,15 +280,17 @@ def main() -> int:
         hard_failures.append(f"HARDCODED_HOST_PATHS={len(host_path_hits)}")
     if getenv_non_boundary:
         hard_failures.append(f"GETENV_NON_BOUNDARY={getenv_non_boundary}")
+    if silent_non_probe:
+        hard_failures.append(f"SILENT_NON_PROBE_CATCHES={silent_non_probe[:10]}")
     if mutex_hits or mutex_guard_imports:
         hard_failures.append(f"RAW_MUTEX={len(mutex_hits)}/{mutex_guard_imports}")
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:
         hard_failures.append(f"OVER_800_LOC={over_800}")
-    if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits:
+    if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(
-            f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}"
+            f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}/{len(digit_filenames)}"
         )
 
     if hard_failures:

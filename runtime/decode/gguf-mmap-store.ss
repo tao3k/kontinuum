@@ -348,6 +348,10 @@
            -4
            (let ((mu (gguf-file-shard-mu sh)))
              (let ((ok (with-completion-fifo-gate mu
-                         (with-catch (lambda (_) #f)
+                         (with-catch
+                           (lambda (e)
+                             (display "[gguf-mmap-store] shard read failed: " (current-error-port))
+                             (display-exception e (current-error-port))
+                             #f)
                            (lambda () (%read-exact! port off dst-u8 n-bytes))))))
                (if ok 0 -5)))))))))

@@ -372,15 +372,17 @@
         ((hit)    (values #t 200 (cadr decision)))
         ((open)
          (let ((sid (list-ref decision 1)) (gen (list-ref decision 2))
-               (old-r (list-ref decision 3)) (old-h (list-ref decision 4))
-               (ofn (DualSiliconBank-open-pair-fn bk))
-               (cfn (DualSiliconBank-close-pair-fn bk)))
+               (old-r (list-ref decision 3)) (old-h (list-ref decision 4)))
            (when (or (> old-r 0) (> old-h 0))
-             (with-catch void (lambda () (cfn old-r old-h))))
+             (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) old-r old-h))))
            (let-values (((new-r new-h)
-                         (with-catch (lambda (_) (values 0 0))
-                           (lambda () (ofn n-layers n-experts hdim sffn shffn
-                                           req-logical top-k vocab-size req-n-reqs req-cands)))))
+                         (with-catch
+                           (lambda (e)
+                             (display "[resumable-silicon-bank] open-pair-fn failed: " (current-error-port))
+                             (display-exception e (current-error-port))
+                             (values 0 0))
+                           (lambda () ((DualSiliconBank-open-pair-fn bk) n-layers n-experts hdim sffn shffn
+                                                                         req-logical top-k vocab-size req-n-reqs req-cands)))))
              (if (not (and (integer? new-r) (> new-r 0) (integer? new-h) (> new-h 0)))
                  (begin
                    (%with-mutex bk.mu
@@ -429,7 +431,7 @@
                                             new-r new-h #f (make-atomic-fxbox 0))))))))))
                    (if (eq? (car post) 'ok)
                        (values #t 200 (cadr post))
-                       (begin (with-catch void (lambda () (cfn new-r new-h)))
+                       (begin (with-catch void (lambda () ((DualSiliconBank-close-pair-fn bk) new-r new-h)))
                               (values #f 503 "silicon-bank-draining")))))))))))))
 
 (def (dual-silicon-bank-release! (bk : DualSiliconBank) (lease : DualSiliconLease))

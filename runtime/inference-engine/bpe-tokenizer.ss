@@ -482,25 +482,28 @@
              (make-bpe-tokenizer (cadr hit) norm
                                  (make-atomic-box (cddr hit))
                                  (car hit))
-             (with-catch (lambda (_e) #f)
-               (lambda ()
-                 (let* ((loader (if (%file-is-gguf? norm) GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.))
-                        (tbl    (tok-load-tables loader norm))
-                        (proto  (if (and tbl (bpe-table-is-spm? tbl)) SpmBpeTokenizerProto. loader)))
-                   (and tbl
-                        (with-completion-fifo-gate *tok-cache-mu*
-                          (let ((ex (hash-get *tok-cache* norm)))
-                            (if ex
-                              (let ((p (unbox ex)))
-                                (set-box! ex (cons (fx+ (car p) 1) (cdr p)))
-                                (make-bpe-tokenizer (cadr p) norm
-                                                    (make-atomic-box (cddr p))
-                                                    ex))
-                              (let ((cell (box (cons 1 (cons proto tbl)))))
-                                (hash-put! *tok-cache* norm cell)
-                                (make-bpe-tokenizer proto norm
-                                                    (make-atomic-box tbl)
-                                                    cell))))))))))))))
+             (let* ((loader (if (%file-is-gguf? norm) GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.))
+                    (tbl    (with-catch
+                              (lambda (e)
+                                (display "[bpe-tokenizer] load failed: " (current-error-port))
+                                (display-exception e (current-error-port))
+                                #f)
+                              (lambda () (tok-load-tables loader norm))))
+                    (proto  (if (and tbl (bpe-table-is-spm? tbl)) SpmBpeTokenizerProto. loader)))
+               (and tbl
+                    (with-completion-fifo-gate *tok-cache-mu*
+                      (let ((ex (hash-get *tok-cache* norm)))
+                        (if ex
+                          (let ((p (unbox ex)))
+                            (set-box! ex (cons (fx+ (car p) 1) (cdr p)))
+                            (make-bpe-tokenizer (cadr p) norm
+                                                (make-atomic-box (cddr p))
+                                                ex))
+                          (let ((cell (box (cons 1 (cons proto tbl)))))
+                            (hash-put! *tok-cache* norm cell)
+                            (make-bpe-tokenizer proto norm
+                                                (make-atomic-box tbl)
+                                                cell))))))))))))
 
 (def (tok-create-synthetic-bpe)
   (make-bpe-tokenizer SyntheticBpeTokenizerProto. ""

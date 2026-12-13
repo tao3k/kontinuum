@@ -362,8 +362,7 @@
                    acc
                    (let ((s (car xs)))
                      (if (and (string? s) (fx> (string-length s) 0))
-                       (let ((enc (with-catch (lambda (_e) '())
-                                              (lambda () (BpeCodecIface-encode-text codec s)))))
+                       (let ((enc (%lso-safe-encode codec s)))
                          (if (and (list? enc) (pair? enc) (fixnum? (car enc)) (fx>= (car enc) 0))
                            (lp (cdr xs) (cons (car enc) acc) (fx+ seen-cnt 1))
                            (lp (cdr xs) acc seen-cnt)))
@@ -372,6 +371,11 @@
              (vec  (%list->s32vector uniq)))
         (hash-put! (lr-structural-oracle-soft-cache o) sid vec)
         vec))))
+
+(def (%lso-safe-encode codec (s : :string))
+  (with-catch
+    (lambda (e) (display "[structural-grammar] BPE encode-text error: " (current-error-port)) (display-exception e (current-error-port)) '())
+    (lambda () (BpeCodecIface-encode-text codec s))))
 
 (def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
   (let ((pn (string-length pfx)) (sn (string-length s)))
@@ -408,7 +412,7 @@
 
 (def (%lso-encode-closed-remainders (o : lr-structural-oracle) (rems : :list) (cap : :fixnum)) => :s32vector
   (let* ((codec (lr-structural-oracle-bpe-codec o))
-         (enc1  (lambda (txt) (with-catch (lambda (_e) '()) (lambda () (BpeCodecIface-encode-text codec txt)))))
+         (enc1  (lambda (txt) (%lso-safe-encode codec txt)))
          (push  (lambda (enc acc) (if (and (list? enc) (pair? enc) (fixnum? (car enc)) (fx>= (car enc) 0)) (cons (car enc) acc) acc)))
          (toks  (let lp ((xs rems) (acc '()))
                   (if (null? xs) acc

@@ -18,7 +18,7 @@
 ;;;     `CadenceOrchestratorProto.` as an open `CadenceStageProto.`
 ;;;     (`make-federated-gossip-stage`) with ZERO edits to core engines!
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import (only-in :clan/poo/object .def .o .@ .call .mix .has?)
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/completion-gate
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
@@ -653,10 +653,10 @@
                                  (rs   (let ((r (and (procedure? regime-fn) (regime-fn))))
                                          (if (string? r) r "")))
                                  (nr   (if (and regime-mem (> (string-length rs) 0))
-                                         (with-catch (lambda (_) "")
-                                           (lambda ()
-                                             (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
-                                               (if (and (string? h) (not (string=? h rs))) h ""))))
+                                         (if (.has? regime-mem .next-gossip-transition-hint)
+                                           (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
+                                             (if (and (string? h) (not (string=? h rs))) h ""))
+                                           "")
                                          ""))
                                  (dig  (compute-proposal-fnv64 local-node-id ep nm lw cd res btok ulp? eu en rs nr))
                                  (prop (make-federated-strategy-proposal
@@ -682,10 +682,10 @@
                                        (cu   (max 101 (min 200 au)))
                                        (en   (let ((raw-e (if (pair? (cdddr ent)) (:- (cadddr ent) :integer) 2)))
                                                (max 1 (min 16 raw-e))))
-                                       (nr   (with-catch (lambda (_) "")
-                                               (lambda ()
-                                                 (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
-                                                   (if (and (string? h) (not (string=? h rs))) h "")))))
+                                       (nr   (if (.has? regime-mem .next-gossip-transition-hint)
+                                               (let ((h (.call regime-mem .next-gossip-transition-hint rs)))
+                                                 (if (and (string? h) (not (string=? h rs))) h ""))
+                                               ""))
                                        (prop (seal-federated-strategy-proposal local-node-id ep st btok cu en rs nr)))
                                   (atomic-fxbox-fetch-add! ae-pub-b 1 (memory-order relaxed))
                                   (atomic-fxbox-fetch-add! pub-cnt-b 1 (memory-order relaxed))

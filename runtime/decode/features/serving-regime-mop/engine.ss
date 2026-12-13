@@ -159,7 +159,12 @@
       0
       (let* ((ltok (s32vector-ref (suffix-automaton-span-drafter-ctx-ring d) (fx- clen 1)))
              (t0   (time->seconds (current-time)))
-             (toks (with-catch (lambda (_e) '()) (lambda () (nfn ltok (fxmin 6 lim)))))
+             (toks (with-catch
+                     (lambda (e)
+                       (display "[serving-regime-mop] neural drafter error: " (current-error-port))
+                       (display-exception e (current-error-port))
+                       '())
+                     (lambda () (nfn ltok (fxmin 6 lim)))))
              (dtus (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0))))
              (cnt  (let lp ((xs toks) (i 0 :- :fixnum)) => :fixnum
                      (if (or (not (pair? xs)) (fx>= i lim)) i

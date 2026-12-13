@@ -168,14 +168,22 @@
                      (and osess (fx<= blen (shm-slab-ring-slot-bytes (offheap-session-src-ring osess))))
                      (and osess (offheap-session-aead? osess)) #t #t blen 1))
              (sent-shm? (and (eq? tier 'shm-batch)
-                             (with-catch (lambda (_) #f)
+                             (with-catch
+                               (lambda (e)
+                                 (display "[pd-delta-stream] shm-ring fast-path failed, falling back: " (current-error-port))
+                                 (display-exception e (current-error-port))
+                                 #f)
                                (lambda ()
                                  (and (shm-ring-publish-and-notify!
                                         (:- ring shm-slab-ring) eh ddid kvan raw-bytes
                                         stream-id: sid block-idx: block-idx audit-0ulp?: aud?)
                                       #t)))))
              (sent-oh?  (and (not sent-shm?) (eq? tier 'offheap-aead) osess
-                             (with-catch (lambda (_) #f)
+                             (with-catch
+                               (lambda (e)
+                                 (display "[pd-delta-stream] offheap-aead send failed, falling back: " (current-error-port))
+                                 (display-exception e (current-error-port))
+                                 #f)
                                (lambda ()
                                  (offheap-session-send-u8!
                                    (:- osess offheap-peer-session) raw-bytes

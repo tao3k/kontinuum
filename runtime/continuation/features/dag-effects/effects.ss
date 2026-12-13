@@ -41,7 +41,11 @@
                  (tip  (list-ref payload 1))
                  (meta (list-ref payload 2))
                  (ok?  (and (procedure? verify-fn)
-                            (with-catch (lambda (_) #f)
+                            (with-catch
+                              (lambda (e)
+                                (display "[dag-effects] branch verifier error: " (current-error-port))
+                                (display-exception e (current-error-port))
+                                #f)
                               (lambda () (if (verify-fn bid tip meta) #t #f))))))
             (if ok?
               (when (box? ver-b) (set-box! ver-b (+ (unbox ver-b) 1)))

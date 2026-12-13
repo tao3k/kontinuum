@@ -535,7 +535,12 @@
              (hit (with-spin-lock lock (lambda () (hash-get pso-cache ck)))))
         (if hit
           hit
-          (let* ((msl (with-catch (lambda (_) #f) (lambda () (stage-tile-op-metal-msl op))))
+          (let* ((msl (with-catch
+                        (lambda (e)
+                          (display "[hardware-timing] MSL staging failed: " (current-error-port))
+                          (display-exception e (current-error-port))
+                          #f)
+                        (lambda () (stage-tile-op-metal-msl op))))
                  (pid (if (string? msl)
                         ((.@ act compile-pso!) msl (.@ op pso-name))
                         -1)))

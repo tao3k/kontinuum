@@ -39,15 +39,14 @@
 (def +default-mincore-floor-bps+      8500)
 (def +async-pin-detach-thresh-ms+       10)
 
-(def (%safe-caps thunk)
-  (let ((v (with-catch (lambda (_) 0) thunk)))
-    (if (integer? v) v 0)))
-
 ;; Live read-only 3-engine upstream capability query (`ADR-0111` + `ADR-0112` + `ADR-0113`).
 (def (probe-all-upstream-emmu-caps)
-  (let ((tpr (%safe-caps (lambda () (tpr-cap-mask))))
-        (czw (%safe-caps (lambda () (czw-cap-mask))))
-        (e2e (%safe-caps (lambda () (e2e-cap-mask)))))
+  (let* ((raw-tpr (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
+         (raw-czw (with-catch (lambda (_) 0) (lambda () (czw-cap-mask))))
+         (raw-e2e (with-catch (lambda (_) 0) (lambda () (e2e-cap-mask))))
+         (tpr     (if (integer? raw-tpr) raw-tpr 0))
+         (czw     (if (integer? raw-czw) raw-czw 0))
+         (e2e     (if (integer? raw-e2e) raw-e2e 0)))
     (hash ("engine_count" 3)
           ("adr0111_tpr_mask" tpr)
           ("adr0111_tpr_available" (> tpr 0))

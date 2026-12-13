@@ -759,7 +759,11 @@
             (let ((coord-did (ensemble-wire-did wn)))
               (for-each
                 (lambda (peer-wn)
-                  (let ((srep (with-catch (lambda (_e) #f)
+                  (let ((srep (with-catch
+                                (lambda (e)
+                                  (display "[failover-migration] peer sync failed: " (current-error-port))
+                                  (display-exception e (current-error-port))
+                                  #f)
                                 (lambda ()
                                   (ensemble-wire-sync-peer! peer-wn coord-did lsubc)))))
                     (when (and srep (.@ srep ok))

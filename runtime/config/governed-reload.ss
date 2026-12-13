@@ -129,8 +129,8 @@
     (if (not rt)
       #t
       (and (dynamic-config-runtime? rt)
-           (let ((tel (with-catch (lambda (_e) #f)
-                        (lambda () (dynamic-config-telemetry rt dom)))))
+           (dynamic-config-domain-active? rt dom)
+           (let ((tel (dynamic-config-telemetry rt dom)))
              (and (list? tel)
                   (let ((gen  (cdr (assq 'active-gen tel)))
                         (hlen (cdr (assq 'history-len tel)))

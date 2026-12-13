@@ -143,7 +143,13 @@
             (set! scp-drop (fx+ scp-drop 1)))
            ((hash-key? den-ht tid)
             (set! den-drop (fx+ den-drop 1)))
-           ((and pred-fn (not (with-catch (lambda (_) #f) (lambda () (and (pred-fn tid) #t)))))
+           ((and pred-fn
+                 (not (with-catch
+                        (lambda (e)
+                          (display "[subspace-vocab-wavefront] predicate error: " (current-error-port))
+                          (display-exception e (current-error-port))
+                          #f)
+                        (lambda () (and (pred-fn tid) #t)))))
             (set! pred-drop (fx+ pred-drop 1)))
            (else
             (set! kept-rev (cons tid kept-rev)))))

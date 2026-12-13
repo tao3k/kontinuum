@@ -670,7 +670,10 @@
                     (values r t)))))
     (when was-run?
       (let ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node))))
-        (with-catch void
+        (with-catch
+          (lambda (e)
+            (display "[ensemble-wire] stop-node actor-call failed: " (current-error-port))
+            (display-exception e (current-error-port)))
           (lambda ()
             (parameterize ((current-actor-host ahost))
               (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)

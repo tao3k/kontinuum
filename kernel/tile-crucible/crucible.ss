@@ -333,8 +333,12 @@
     #t
     (if (let lp ((ls (all-tile-lowerings)))
           (or (null? ls)
-              (let ((sir (with-catch (lambda (_) #f)
-                                     (lambda () (.call op .emit-structured-ir (car ls))))))
+              (let ((sir (with-catch
+                           (lambda (e)
+                             (display "[tile-crucible] structured-ir emit failed: " (current-error-port))
+                             (display-exception e (current-error-port))
+                             #f)
+                           (lambda () (.call op .emit-structured-ir (car ls))))))
                 (and sir (verify-structured-ir-port-bijection sir) (lp (cdr ls))))))
       #t
       #f)))
@@ -347,7 +351,12 @@
   => :boolean
   (let* ((max-sram (.@ hw core-sram-bytes))
          (max-mma  (.@ hw max-live-mma-tiles))
-         (plan     (with-catch (lambda (_) #f) (lambda () (.call op .compile-plan))))
+         (plan     (with-catch
+                     (lambda (e)
+                       (display "[tile-crucible] compile-plan failed: " (current-error-port))
+                       (display-exception e (current-error-port))
+                       #f)
+                     (lambda () (.call op .compile-plan))))
          (iface    (and plan (make-tile-op-plan-iface plan))))
     (if (and (element? TileOpContract op)
              (fx<= (.@ op sram-bytes) max-sram)

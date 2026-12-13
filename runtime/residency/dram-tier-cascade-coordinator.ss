@@ -353,7 +353,11 @@
                  (when (and (pair? xs) (eq? st-res 'ok))
                    (let* ((sid (car xs))
                           (b (fxmodulo bank-idx 2))
-                          (payload (with-catch (lambda (_e) #f)
+                          (payload (with-catch
+                                     (lambda (e)
+                                       (display "[dram-tier-cascade] slab fetch failed: " (current-error-port))
+                                       (display-exception e (current-error-port))
+                                       #f)
                                      (lambda () (fetch-slab-fn seq-id sid ep)))))
                      (if (not (u8vector? payload))
                        (set! st-res 'io-failed)

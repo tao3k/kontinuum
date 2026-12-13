@@ -227,7 +227,12 @@
               (let* ((req-take (fxmin e.layer-slice-mib (fx- need freed)))
                      (take
                       (if (procedure? e.evict-slices-fn)
-                        (let ((r (with-catch (lambda (_e) 0) (lambda () (e.evict-slices-fn req-take)))))
+                        (let ((r (with-catch
+                                   (lambda (e)
+                                     (display "[memory-floor-reclaim] evict-slices actuator failed: " (current-error-port))
+                                     (display-exception e (current-error-port))
+                                     0)
+                                   (lambda () (e.evict-slices-fn req-take)))))
                           (if (and (fixnum? r) (fx> r 0)) (fxmin req-take r) 0))
                         req-take)))
                 (if (fx<= take 0)
@@ -296,7 +301,13 @@
            (map (lambda (p)
                   (let* ((ent (car p))
                          (hfn (cdr p))
-                         (ok? (and (with-catch (lambda (_e) #f) hfn) #t)))
+                         (ok? (and (with-catch
+                                     (lambda (e)
+                                       (display "[memory-floor-reclaim] aux-hibernate actuator failed: " (current-error-port))
+                                       (display-exception e (current-error-port))
+                                       #f)
+                                     hfn)
+                                   #t)))
                     (cons ent ok?)))
                 pending)))
       (%with-floor-lock gov

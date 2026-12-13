@@ -494,35 +494,35 @@
             (sloop))))
       ;; All N choices have drained cleanly; emit final aggregated usage + kontinuum meta + [DONE].
       (unless client-dead?
-        (with-catch void
-          (lambda ()
-            (let* ((total-gen
-                    (let lp ((i 0 :- :fixnum) (acc 0 :- :fixnum))
-                      => :fixnum
-                      (if (fx>= i n) acc
-                        (lp (fx+ i 1) (fx+ acc (cdr (assq 'n-gen (vector-ref infos i))))))))
-                   (lead-info (vector-ref infos 0))
-                   (kont-meta (%attach-multi-choice-meta!
-                                (attach-dfa-meta!
-                                  (build-kont-response-meta lead-info plen c4-receipt sse-ms)
-                                  lead-info rf-spec)
-                                g infos))
-                   (usage-obj (and include-usage?
-                                   (hash ("prompt_tokens" plen)
-                                         ("completion_tokens" total-gen)
-                                         ("total_tokens" (fx+ plen total-gen)))))
-                   (final-chunk
-                    (hash ("id" req-id)
-                          ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
-                          ("created" (now-epoch-s))
-                          ("model" s.model-name)
-                          ("choices" '())
-                          ("kontinuum" kont-meta))))
-              (when usage-obj (hash-put! final-chunk "usage" usage-obj))
-              (BufferedWriter-write-string-utf8
-                writer (string-append "data: " (json->string final-chunk) "\n\n"))
-              (BufferedWriter-flush writer)
-              (write-sse-done! writer))))))))
+        (let* ((total-gen
+                (let lp ((i 0 :- :fixnum) (acc 0 :- :fixnum))
+                  => :fixnum
+                  (if (fx>= i n) acc
+                    (lp (fx+ i 1) (fx+ acc (cdr (assq 'n-gen (vector-ref infos i))))))))
+               (lead-info (vector-ref infos 0))
+               (kont-meta (%attach-multi-choice-meta!
+                            (attach-dfa-meta!
+                              (build-kont-response-meta lead-info plen c4-receipt sse-ms)
+                              lead-info rf-spec)
+                            g infos))
+               (usage-obj (and include-usage?
+                               (hash ("prompt_tokens" plen)
+                                     ("completion_tokens" total-gen)
+                                     ("total_tokens" (fx+ plen total-gen)))))
+               (final-chunk
+                (hash ("id" req-id)
+                      ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
+                      ("created" (now-epoch-s))
+                      ("model" s.model-name)
+                      ("choices" '())
+                      ("kontinuum" kont-meta))))
+          (when usage-obj (hash-put! final-chunk "usage" usage-obj))
+          (let ((payload (string-append "data: " (json->string final-chunk) "\n\n")))
+            (with-catch void
+              (lambda ()
+                (BufferedWriter-write-string-utf8 writer payload)
+                (BufferedWriter-flush writer)
+                (write-sse-done! writer)))))))))
 
 ;; Canonical multi-choice (`n > 1`) submission & serving entrypoint.
 ;; Shares one read-only compiled `cdfa` across all `n` choices and frees it

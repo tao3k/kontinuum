@@ -133,7 +133,10 @@
 
 (def (%serve-conn! conn handler (max-body : :fixnum) rtimeout to408-b trunc400-b
                    (preserve-query? #f))
-  (with-catch void
+  (with-catch
+    (lambda (e)
+      (display "[http-framing] connection error: " (current-error-port))
+      (display-exception e (current-error-port)))
     (lambda ()
       (let ((timed-out? (box #f)))
         (when (and (real? rtimeout) (> rtimeout 0))
@@ -208,7 +211,13 @@
                             (let-values (((c ct b) (make-http-error-response 400 'truncated-body)))
                               (write-http-response! conn c ct b)))
                            (else
-                            (let-values (((code ctype rbody) (handler method target (bytes->string raw))))
+                            (let-values (((code ctype rbody)
+                                          (with-catch
+                                            (lambda (e)
+                                              (display "[http-framing] handler error: " (current-error-port))
+                                              (display-exception e (current-error-port))
+                                              (make-http-error-response 500 'internal-server-error))
+                                            (lambda () (handler method target (bytes->string raw))))))
                               (write-http-response! conn code ctype rbody)))))))))))))))))))
 
 ;; Launch ephemeral `127.0.0.1:0` byte-framed HTTP/1.1 loopback server with

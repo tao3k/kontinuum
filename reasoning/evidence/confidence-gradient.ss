@@ -601,7 +601,12 @@
                                            (reverify-cli-fn : :procedure))
   (if (null? (evidence-confidence-gradient-open-defeaters g))
     (make-cli-reverify-discharge-report #t #f g "no-open-defeaters")
-    (let ((ok? (with-catch (lambda (_) #f) (lambda () (eq? (reverify-cli-fn) #t)))))
+    (let* ((err-msg #f)
+           (ok? (with-catch
+                  (lambda (e)
+                    (set! err-msg (if (error? e) (error-message e) "cli-reverify-exception"))
+                    #f)
+                  (lambda () (eq? (reverify-cli-fn) #t)))))
       (if ok?
         (let ((restored (evidence-update-confidence-gradient
                           g (evidence-confidence-gradient-top-val g)
@@ -609,7 +614,9 @@
           (make-cli-reverify-discharge-report
             #t #f restored "cli-reverify-passed-defeater-discharged-zero-llm"))
         (make-cli-reverify-discharge-report
-          #f #f g "cli-reverify-failed-escalate-to-abduction")))))
+          #f #f g (if (string? err-msg)
+                    (string-append "cli-reverify-error: " err-msg)
+                    "cli-reverify-failed-escalate-to-abduction"))))))
 
 ;; ============================================================================
 ;; Sealed Zero-`Any` `:clan/poo/type` Contract & Composable Prototype

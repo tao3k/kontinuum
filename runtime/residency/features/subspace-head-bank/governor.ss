@@ -85,9 +85,9 @@
 
 ;; Live fixnum capability matrix covering unified EMMU runtime + Mach UMA probe.
 (def (probe-governed-emmu-cap-matrix uma-probe-fn: (uma-fn #f))
-  (let* ((e2e-c (with-catch (lambda (_) 0) (lambda () (unified-e2e-wave-caps))))
-         (gss-c (with-catch (lambda (_) 0) (lambda () (graded-sparse-serving-caps))))
-         (ctx-c (with-catch (lambda (_) 0) (lambda () (ctx-governed-wave-caps))))
+  (let* ((e2e-c (unified-e2e-wave-caps))
+         (gss-c (graded-sparse-serving-caps))
+         (ctx-c (ctx-governed-wave-caps))
          (uma   ((or uma-fn %default-uma-probe)))
          (uok?  (and (%alist-ref-default uma 'ok? #f) #t))
          (umib  (%alist-ref-default uma 'live-avail-mib 0)))

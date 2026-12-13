@@ -41,6 +41,7 @@
   dynamic-config-dir-interface-mtime
   dynamic-config-set-dir-interface-mtime!
   dynamic-config-domain-ids
+  dynamic-config-domain-active?
   dynamic-config-declared-evolution-path
   dynamic-config-set-declared-evolution-path!
   dc-resolve-rt-domain
@@ -481,6 +482,13 @@
                 (values #t ngen dt-us))
               (let ((cgen (vector-ref (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)) 0)))
                 (values #f cgen "no prior generation in rollback ring")))))))))
+
+(def (dynamic-config-domain-active? rt domain-id) => :boolean
+  (let ((table (dc-runtime-domain-table rt)))
+    (if (hash-get table domain-id)
+      #t
+      (let-values (((kind canon _obj _notes) (resolve-config-domain-entry (dc-runtime-iface rt) domain-id)))
+        (and (eq? kind 'active) (hash-key? table canon))))))
 
 (def (dynamic-config-telemetry rt domain-id)
   (let-values (((canon ent _n) (dc-resolve-rt-domain rt domain-id)))

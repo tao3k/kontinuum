@@ -489,7 +489,12 @@
                 (fx- r 1) (reverse traj) (reverse admitted) waves
                 s.speculative-cred dag-ok? (lh-coord-epoch base) s.dead-excisions (reverse rejs)))
             (let* ((_fork (lh-rt-fork-speculative-branches! s.runtime 2))
-                   (prop (with-catch (lambda (_) #f) (lambda () (proposer-fn r cur-w cur-core)))))
+                   (prop (with-catch
+                           (lambda (e)
+                             (display "[causal-lineage-bridge] proposer error: " (current-error-port))
+                             (display-exception e (current-error-port))
+                             #f)
+                           (lambda () (proposer-fn r cur-w cur-core)))))
               (if (not (abduced-proposal? prop))
                 (begin
                   (lh-coord-excise-dead-branch! base)

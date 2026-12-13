@@ -206,7 +206,11 @@
                                           acc.shared-secret ep pdid local-did c-nonce sn)
                                         (make-u8vector 0)))
                                  (old (concurrent-table-ref acc.peer-servers pdid #f))
-                                 (nsrv (with-catch (lambda (_) #f)
+                                 (bind-err #f)
+                                 (nsrv (with-catch
+                                         (lambda (e)
+                                           (set! bind-err (if (error? e) (error-message e) "bind-exception"))
+                                           #f)
                                          (lambda ()
                                            (open-offheap-data-server!
                                              acc.dst-ring bind-ip: acc.bind-ip lanes: nl
@@ -215,7 +219,10 @@
                                              auto-recycle-rx?: acc.auto-recycle?)))))
                             (u8vector-fill! k32 0)
                             (if (not nsrv)
-                              (values #f "server-bind-failed" #f #f)
+                              (values #f (if (string? bind-err)
+                                           (string-append "server-bind-failed: " bind-err)
+                                           "server-bind-failed")
+                                      #f #f)
                               (begin
                                 (when old
                                   (with-catch void (lambda () (close-offheap-data-server! old)))
