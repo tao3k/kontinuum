@@ -12,7 +12,7 @@
 ;;; imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism
         :tao3k/kontinuum/std/algorithms/reversible-epistemic-continuation
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation
@@ -62,7 +62,7 @@
 
 (defrules with-frontier-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu
+   (with-completion-fifo-gate mu
      body ...)))
 
 (defstruct frontier-governance-coord
@@ -156,7 +156,7 @@
     (when (fx= init-fast 1)
       (sev-seed-base-fast-state! sev 0))
     (make-frontier-governance-coord
-      (make-mutex 'frontier-governance)
+      (make-completion-fifo-gate 'frontier-governance)
       (make-atomic-fxbox 0)
       safe-cones
       (make-atomic-fxbox 1)

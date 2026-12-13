@@ -11,7 +11,7 @@
 ;;; COW forks, `vocab-bitset` / `byte-dfa` masks, and injected stateless batch
 ;;; forward callbacks (`spec-exec-ops`)!
 
-(import :std/sync/threads
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
@@ -76,7 +76,7 @@
   final: #t)
 
 ;; --- Spec Policy State (replaces `spec_policy.c`) ---
-(def *spec-policy-mu* (make-mutex 'spec-policy))
+(def *spec-policy-mu* (make-completion-fifo-gate 'spec-policy))
 (def *spec-policy-digest* 0)
 (def *spec-policy-gen* 0)
 (def *spec-policy-words* #f)
@@ -96,7 +96,7 @@
                  (lp (fx+ i 1) (%sp-mix-u32-le acc (u32vector-ref words-u32 i)))))))
     (if (and (not (= expected-digest 0)) (not (= dg expected-digest)))
       0
-      (with-lock *spec-policy-mu*
+      (call-with-completion-fifo-gate *spec-policy-mu*
         (lambda ()
           (set! *spec-policy-words* (u32vector-copy words-u32))
           (set! *spec-policy-digest* (if (= expected-digest 0) dg expected-digest))
@@ -104,13 +104,13 @@
           1)))))
 
 (def (spec-policy-active-digest)
-  (with-lock *spec-policy-mu* (lambda () *spec-policy-digest*)))
+  (call-with-completion-fifo-gate *spec-policy-mu* (lambda () *spec-policy-digest*)))
 
 (def (spec-policy-active-generation)
-  (with-lock *spec-policy-mu* (lambda () *spec-policy-gen*)))
+  (call-with-completion-fifo-gate *spec-policy-mu* (lambda () *spec-policy-gen*)))
 
 (def (spec-policy-reset!)
-  (with-lock *spec-policy-mu*
+  (call-with-completion-fifo-gate *spec-policy-mu*
     (lambda () (set! *spec-policy-words* #f) (set! *spec-policy-digest* 0) (set! *spec-policy-gen* 0))))
 
 ;; --- Pure-Scheme Logit Confidence & Top-K ---

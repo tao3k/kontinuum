@@ -26,7 +26,7 @@
 (import :gerbil/runtime/thread
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer))
@@ -79,7 +79,7 @@
   => serving-singleton-cell
   (let ((r (if (fx>= rank 0) rank 0)))
     (make-serving-singleton-cell
-      name r (make-atomic-box #f) (make-atomic-fxbox 0) (make-mutex name))))
+      name r (make-atomic-box #f) (make-atomic-fxbox 0) (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate)))))
 
 ;; Wait-free O(1) acquire peek of the currently published value (or `#f`).
 (def (serving-cell-peek (cell : serving-singleton-cell))
@@ -111,7 +111,7 @@
          (cur  (atomic-box-ref vbox (memory-order acquire))))
     (if (pred cur)
       cur
-      (with-owned-mutex-wait (serving-singleton-cell-init-mu cell)
+      (with-completion-fifo-gate (serving-singleton-cell-init-mu cell)
         (let ((again (atomic-box-ref vbox (memory-order acquire))))
           (if (pred again)
             again
@@ -135,7 +135,7 @@
       (error "serving-cell-swap!: invalid replacement instance"
              (serving-singleton-cell-name cell) new-val))
     (let ((old-val
-           (with-owned-mutex-wait (serving-singleton-cell-init-mu cell)
+           (with-completion-fifo-gate (serving-singleton-cell-init-mu cell)
              (let* ((vbox (serving-singleton-cell-val-box cell))
                     (prev (atomic-box-ref vbox (memory-order acquire))))
                (atomic-box-set! vbox new-val (memory-order release))
@@ -153,7 +153,7 @@
                                dispose-fn: (dispose-fn #f))
   (let ((pred (if (procedure? valid?) valid? %default-present?)))
     (let-values (((old-val new-val)
-                  (with-owned-mutex-wait (serving-singleton-cell-init-mu cell)
+                  (with-completion-fifo-gate (serving-singleton-cell-init-mu cell)
                     (let* ((vbox  (serving-singleton-cell-val-box cell))
                            (prev  (atomic-box-ref vbox (memory-order acquire)))
                            (fresh (build-fn prev)))
@@ -174,7 +174,7 @@
                           dispose-fn: (dispose-fn #f)) => :void
   (let* ((pred (if (procedure? valid?) valid? %default-present?))
          (old-val
-          (with-owned-mutex-wait (serving-singleton-cell-init-mu cell)
+          (with-completion-fifo-gate (serving-singleton-cell-init-mu cell)
             (let* ((vbox (serving-singleton-cell-val-box cell))
                    (prev (atomic-box-ref vbox (memory-order acquire))))
               (atomic-box-set! vbox #f (memory-order release))
@@ -273,13 +273,13 @@
                    (body-fn)))))
       (if (atomic-box? mu)
         (%serving-call-with-fifo-gate (:- mu AtomicBox) run)
-        (with-owned-mutex-wait mu (run)))))
+        (with-completion-fifo-gate mu (run)))))
   (void))
 
 (def (serving-with-owned-lock mu (thunk : :procedure))
   (if (atomic-box? mu)
     (%serving-call-with-fifo-gate (:- mu AtomicBox) thunk)
-    (with-owned-mutex-wait mu
+    (with-completion-fifo-gate mu
       (thunk))))
 
 ;; ============================================================================

@@ -14,7 +14,7 @@
 ;;; imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/interface
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
@@ -75,7 +75,7 @@
          (es (esa-store-create))
          (ef (efg-store-create)))
     (make-epistemic-execution-backbone
-      (make-mutex 'epistemic-execution-backbone)
+      (make-completion-fifo-gate 'epistemic-execution-backbone)
       (make-atomic-fxbox 0)
       fg mc lm es ef
       (make-atomic-fxbox 1)
@@ -91,11 +91,11 @@
       (make-atomic-fxbox 0))))
 
 ;; Per-runtime live registry (exception-safe locking, zero global leaks).
-(def *epistemic-backbones-mu* (make-mutex 'epistemic-execution-backbones))
+(def *epistemic-backbones-mu* (make-completion-fifo-gate 'epistemic-execution-backbones))
 (def *epistemic-backbones*    (make-hash-table-eq))
 
 (def (epistemic-backbone-for-runtime rt)
-  (with-owned-mutex-wait *epistemic-backbones-mu*
+  (with-completion-fifo-gate *epistemic-backbones-mu*
     (let ((existing (hash-get *epistemic-backbones* rt)))
       (if (epistemic-execution-backbone? existing)
         existing
@@ -104,7 +104,7 @@
           bb)))))
 
 (def (epistemic-backbone-reset! rt) => :void
-  (let ((old (with-owned-mutex-wait *epistemic-backbones-mu*
+  (let ((old (with-completion-fifo-gate *epistemic-backbones-mu*
                (let ((cur (hash-get *epistemic-backbones* rt)))
                  (hash-remove! *epistemic-backbones* rt)
                  cur))))
@@ -125,7 +125,7 @@
                        (epistemic-execution-backbone-closed-b bb) 1 (memory-order acquire-release))
                      0)))
     ;; Serialize sub-engine teardown under `bb.mu` so no in-flight locked op observes half-closed engines.
-    (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+    (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
       (frontier-governance-close! (epistemic-execution-backbone-frontier bb))
       (lowmem-close! (epistemic-execution-backbone-lowmem bb))
       (esa-close! (epistemic-execution-backbone-esa bb))
@@ -166,7 +166,7 @@
 (def (epistemic-backbone-on-supersession! (bb : epistemic-execution-backbone))
   (if (epistemic-backbone-closed? bb)
     (epistemic-backbone-dred-epoch bb)
-    (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+    (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
       (if (epistemic-backbone-closed? bb)
         (epistemic-backbone-dred-epoch bb)
         (let ((next-d (fx+ (atomic-fxbox-ref (epistemic-execution-backbone-dred-epoch-b bb)
@@ -235,7 +235,7 @@
        (lane : :fixnum) (target-state : :fixnum)
        (support? : :boolean := #t) (defeater? : :boolean := #f)
        (delta-bp : :fixnum := 0))
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (if (or (epistemic-backbone-closed? bb)
             (not (epistemic-backbone-all-engines-safe? bb)))
       (begin
@@ -269,7 +269,7 @@
        (req-graph : :fixnum) (req-rewind : :fixnum)
        (req-godelian : :fixnum) (req-dred : :fixnum)
        (req-repair : :fixnum))
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (if (or (epistemic-backbone-closed? bb)
             (not (epistemic-backbone-all-engines-safe? bb)))
       (begin
@@ -317,7 +317,7 @@
 (def (epistemic-backbone-register-fabric-lease!
        (bb : epistemic-execution-backbone) (domain-tag : :fixnum)
        (lease-epoch : :fixnum) (expiry-epoch : :fixnum) (burn-limit : :fixnum)) => :boolean
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (and (not (epistemic-backbone-closed? bb))
          (efg-register-tenant-lease!
            (epistemic-execution-backbone-efg bb) domain-tag lease-epoch expiry-epoch burn-limit))))
@@ -326,7 +326,7 @@
        (bb : epistemic-execution-backbone) frame tenant-key
        (req-domain : :fixnum) (now-epoch : :fixnum)
        (step-cost : :fixnum := 1) (raw-kv-bytes : :fixnum := 65536)) => efg-graft-receipt
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (if (epistemic-backbone-closed? bb)
       (begin
         (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
@@ -347,7 +347,7 @@
        (bb : epistemic-execution-backbone) (total-pages : :fixnum)
        (sink-pages : :fixnum := 4) (tail-pages : :fixnum := 24)
        (bridge-pages : :fixnum := 4) (page-bytes : :fixnum := 4096)) => efg-sink-tail-receipt
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (if (epistemic-backbone-closed? bb)
       (begin
         (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
@@ -375,7 +375,7 @@
                                                (mutates-past-fence? : :boolean := #f))
   (if (epistemic-backbone-closed? bb)
     (values #f 'reject-closed -1 0 0 0 0)
-    (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+    (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
       (if (epistemic-backbone-closed? bb)
         (values #f 'reject-closed -1 0 0 0 0)
         (let-values (((ok? verdict slot gep rep ggep)
@@ -409,7 +409,7 @@
      (vm-residency-governor-record-backbone-block!)
      (values #f 'reject-residency-breaker-open -1 0))
     (else
-     (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+     (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
        (let* ((fg (epistemic-execution-backbone-frontier bb))
               (lm (epistemic-execution-backbone-lowmem bb))
               (gep (frontier-graph-epoch fg))
@@ -506,7 +506,7 @@
        (anchor-hash : :fixnum) (top1-margin : :fixnum) (quant-err : :fixnum)
        (lut-bits : :fixnum) (raw-in : :t) (res-in : :t)
        (req-graph : :fixnum) (req-rewind : :fixnum) (req-dred : :fixnum))
-  (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (with-completion-fifo-gate (epistemic-execution-backbone-mu bb)
     (if (or (epistemic-backbone-closed? bb)
             (not (epistemic-backbone-all-ten-engines-safe? bb)))
       (begin

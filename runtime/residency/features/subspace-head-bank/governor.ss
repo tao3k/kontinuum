@@ -6,7 +6,7 @@
 ;;; and Large-Vocab ARM64 I8MM Cold-vs-Warm Amortization Profiler
 ;;; (`runtime/residency/features/subspace-head-bank/governor.ss`).
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave
@@ -35,7 +35,7 @@
   final: #t)
 
 (def (%with-gov-lock (gov : head-bank-governor) thunk)
-  (with-owned-mutex-wait gov.mu (thunk)))
+  (with-completion-fifo-gate gov.mu (thunk)))
 
 (def (%alist-ref-default al key defv)
   (let ((p (and (list? al) (assq key al))))
@@ -76,7 +76,7 @@
   (let* ((eff-bk (or bk (new-i8mm-head-bank max-slots: max-slots idle-ttl-ms: idle-ttl-ms)))
          (pfn    (or uma-fn %default-uma-probe))
          (gov    (make-head-bank-governor
-                   (make-mutex 'head-bank-governor)
+                   (make-completion-fifo-gate 'head-bank-governor)
                    eff-bk static-max fallback headroom-bps min-reserve pfn
                    #f 0 0 0 (min static-max fallback) 0 #f
                    0 0 0 0 0)))

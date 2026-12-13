@@ -8,7 +8,7 @@
 ;;;
 ;;; Architectural invariants:
 ;;;   1. Strict 2-level writer lock DAG: `pool.mu -> slot.mu` (never reverse),
-;;;      guarded exclusively by unwind-safe `:std/sync/mutex-guard`.
+;;;      guarded exclusively by unwind-safe `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)`.
 ;;;   2. Per-slot SRFI-230 Seqlock (`seq-box`: even=quiescent, odd=writer-active)
 ;;;      bracketed with `try`/`finally` so unwinds always restore even parity.
 ;;;   3. Immutable published slot directory snapshot (`dir-box`) scrubbed before
@@ -19,7 +19,7 @@
 ;;;      transitive quarantine truncation.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export +lp-hash-size+
         +lp-hash-mask+
@@ -145,7 +145,7 @@
 
 (def (%lp-make-slot (ring-cap : :fixnum))
   (make-lp-slot
-    (make-mutex 'lp-slot)
+    (make-completion-fifo-gate 'lp-slot)
     (make-atomic-fxbox 0)
     0 0 0
     (make-s32vector ring-cap 0)
@@ -228,7 +228,7 @@
         (lp (fx+ i 1))))))
 
 (def (%lp-clear-slot-locked! (sl : lp-slot) (ring-cap : :fixnum))
-  (with-owned-mutex-wait (lp-slot-mu sl)
+  (with-completion-fifo-gate (lp-slot-mu sl)
     (%with-slot-seqlock-write! sl
       (lambda ()
         (lp-slot-key-set! sl 0)
@@ -237,7 +237,7 @@
         (%lp-slot-clear-index! sl ring-cap)))))
 
 (def (%lp-bind-slot-locked! (sl : lp-slot) key (clk : :fixnum) (ring-cap : :fixnum))
-  (with-owned-mutex-wait (lp-slot-mu sl)
+  (with-completion-fifo-gate (lp-slot-mu sl)
     (%with-slot-seqlock-write! sl
       (lambda ()
         (lp-slot-key-set! sl key)
@@ -254,7 +254,7 @@
       (when (fx< i ml)
         (vector-set! slots i (%lp-make-slot rc))
         (lp (fx+ i 1))))
-    (make-lineage-pool (make-mutex 'lineage-pool) ml rc
+    (make-lineage-pool (make-completion-fifo-gate 'lineage-pool) ml rc
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0) (%lp-make-hits-stripes)
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                        (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -269,7 +269,7 @@
     (if (not (fx= (atomic-fxbox-compare-and-swap! (lineage-pool-closed-b pool) 0 1 (memory-order acquire-release)) 0))
       #f
       (begin
-        (with-owned-mutex-wait (lineage-pool-mu pool)
+        (with-completion-fifo-gate (lineage-pool-mu pool)
           (%lp-bump-policy-epoch! pool)
           (let ((ml (lineage-pool-max-lineages pool))
                 (rc (lineage-pool-ring-cap pool))
@@ -284,7 +284,7 @@
 
 (def (lineage-pool-clear-all! pool)
   (when (and (lineage-pool? pool) (not (lineage-pool-closed? pool)))
-    (with-owned-mutex-wait (lineage-pool-mu pool)
+    (with-completion-fifo-gate (lineage-pool-mu pool)
       (unless (lineage-pool-closed? pool)
         (%lp-bump-policy-epoch! pool)
         (let ((ml (lineage-pool-max-lineages pool))
@@ -315,7 +315,7 @@
 (def (lineage-pool-evict! pool key)
   (when (and (lineage-pool? pool) (not (lineage-pool-closed? pool))
              (integer? key) (not (= key 0)))
-    (with-owned-mutex-wait (lineage-pool-mu pool)
+    (with-completion-fifo-gate (lineage-pool-mu pool)
       (unless (lineage-pool-closed? pool)
         (let* ((ktbl (lineage-pool-key-tbl pool))
                (sl   (hash-get ktbl key)))
@@ -480,7 +480,7 @@
         (if (or (fx>= attempt +lp-append-retries+) (lineage-pool-closed? pool))
           0
           (let ((sl
-                 (with-owned-mutex-wait (lineage-pool-mu pool)
+                 (with-completion-fifo-gate (lineage-pool-mu pool)
                    (if (or (lineage-pool-closed? pool)
                            (%lp-chain-quarantined-locked? pool key))
                      #f
@@ -488,7 +488,7 @@
             (if (not sl)
               0
               (let ((res
-                     (with-owned-mutex-wait (lp-slot-mu sl)
+                     (with-completion-fifo-gate (lp-slot-mu sl)
                        (cond
                         ((lineage-pool-closed? pool) 'closed)
                         ((not (= (lp-slot-key sl) key)) 'reassigned)
@@ -523,7 +523,7 @@
   (if (or (not (lineage-pool? pool)) (lineage-pool-closed? pool))
     0
     (:-
-      (with-owned-mutex-wait (lineage-pool-mu pool)
+      (with-completion-fifo-gate (lineage-pool-mu pool)
         (if (lineage-pool-closed? pool)
           0
           (let ((ml (lineage-pool-max-lineages pool))
@@ -546,7 +546,7 @@
           (= child-key 0) (= parent-key 0) (= child-key parent-key))
     #f
     (:-
-      (with-owned-mutex-wait (lineage-pool-mu pool)
+      (with-completion-fifo-gate (lineage-pool-mu pool)
         (if (lineage-pool-closed? pool)
           #f
           (let ((cycle? (and (member child-key (%lp-ancestors-full-locked pool parent-key)) #t)))
@@ -562,7 +562,7 @@
 (def (lineage-pool-quarantine! pool key) => :void
   (when (and (lineage-pool? pool) (not (lineage-pool-closed? pool))
              (integer? key) (not (= key 0)))
-    (with-owned-mutex-wait (lineage-pool-mu pool)
+    (with-completion-fifo-gate (lineage-pool-mu pool)
       (unless (lineage-pool-closed? pool)
         (let* ((qtbl (lineage-pool-quarantine-tbl pool))
                (ktbl (lineage-pool-key-tbl pool))
@@ -583,7 +583,7 @@
     (if (fx= (atomic-fxbox-ref (lineage-pool-quarantine-cnt-box pool) (memory-order acquire)) 0)
       #f
       (:-
-        (with-owned-mutex-wait (lineage-pool-mu pool)
+        (with-completion-fifo-gate (lineage-pool-mu pool)
           (%lp-chain-quarantined-locked? pool key))
         :boolean))))
 
@@ -592,13 +592,13 @@
     '()
     (if (fx= (atomic-fxbox-ref (lineage-pool-parent-cnt-box pool) (memory-order acquire)) 0)
       '()
-      (with-owned-mutex-wait (lineage-pool-mu pool)
+      (with-completion-fifo-gate (lineage-pool-mu pool)
         (%lp-ancestors-locked pool key max-depth)))))
 
 (def (lineage-pool-ascent-facts pool)
   (if (not (lineage-pool? pool))
     '((parent_edge) (lineage_slot) (invalidated))
-    (with-owned-mutex-wait (lineage-pool-mu pool)
+    (with-completion-fifo-gate (lineage-pool-mu pool)
       (let ((edges '()) (slots-facts '()) (invals '())
             (ml (lineage-pool-max-lineages pool))
             (slots (lineage-pool-slots pool)))

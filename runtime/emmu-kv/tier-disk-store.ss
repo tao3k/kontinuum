@@ -44,7 +44,7 @@
 
 (import :std/crypto/digest
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode u8-slice=?)
@@ -81,7 +81,7 @@
 
 (defrules with-disk-store-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
 (defstruct disk-entry
   ((key-hex    : :string)
@@ -331,7 +331,7 @@
     (if (not (%ensure-dir! dir))
       #f
       (let ((st (make-emmu-disk-store dir max-bytes block-bytes kv-dtype state-kind
-                                      tokens-per-block flags (make-mutex 'emmu-disk-store)
+                                      tokens-per-block flags (make-completion-fifo-gate 'emmu-disk-store)
                                       (make-hash-table) 0 0 (make-atomic-fxbox 0)
                                       0 0 0 0 0 0 (make-atomic-fxbox 0))))
         ;; Sweep root `.tmp.*`, scan 2-hex-char shard subdirs, and trim to `max-bytes`.

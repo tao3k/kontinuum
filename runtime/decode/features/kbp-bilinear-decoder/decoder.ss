@@ -10,7 +10,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
@@ -186,7 +186,7 @@
 (def (%y0-cache-put! (d : live-kbp-progressive-bitplane-decoder)
                      (req-id : :string) (step-idx : :fixnum) (y0 : :f32vector)) => :void
   (let ((key (cons req-id step-idx)))
-    (with-owned-mutex-wait (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
+    (with-completion-fifo-gate (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
       (let* ((mp    (live-kbp-progressive-bitplane-decoder-y0-cache-map d))
              (cap   (live-kbp-progressive-bitplane-decoder-y0-cache-cap d))
              (ob    (live-kbp-progressive-bitplane-decoder-y0-cache-order-b d))
@@ -208,7 +208,7 @@
 (def (%y0-cache-take! (d : live-kbp-progressive-bitplane-decoder)
                       (req-id : :string) (step-idx : :fixnum))
   (let ((key (cons req-id step-idx)))
-    (with-owned-mutex-wait (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
+    (with-completion-fifo-gate (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
       (let* ((mp  (live-kbp-progressive-bitplane-decoder-y0-cache-map d))
              (ob  (live-kbp-progressive-bitplane-decoder-y0-cache-order-b d))
              (hit (hash-get mp key)))
@@ -226,7 +226,7 @@
   (void))
 
 (def (live-kbp-decoder-cached-count (d : live-kbp-progressive-bitplane-decoder)) => :fixnum
-  (with-owned-mutex-wait (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
+  (with-completion-fifo-gate (live-kbp-progressive-bitplane-decoder-y0-cache-mu d)
     (hash-length (live-kbp-progressive-bitplane-decoder-y0-cache-map d))))
 
 (def (live-kbp-decoder-attach-hybrid-router! (d : live-kbp-progressive-bitplane-decoder)
@@ -410,7 +410,7 @@
   (let ((raw (make-live-kbp-progressive-bitplane-decoder
                kbp-pager x-f32 (make-f32vector 0 0.0) (make-f32vector 0 0.0)
                n-rows n-cols row-start token-vocab plane0-bytes plane1-bytes
-               (box #f) (make-mutex 'kbp-y0-cache) (make-hash-table) (box '())
+               (box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -430,7 +430,7 @@
   (let ((raw (make-live-kbp-progressive-bitplane-decoder
                #f x-f32 w-msb-f32 w-lsb-f32 n-rows n-cols 0 token-vocab
                plane0-bytes plane1-bytes
-               (box #f) (make-mutex 'kbp-y0-cache) (make-hash-table) (box '())
+               (box #f) (make-completion-fifo-gate 'kbp-y0-cache) (make-hash-table) (box '())
                (fxmax 1 cache-cap) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)

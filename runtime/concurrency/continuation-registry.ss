@@ -13,7 +13,7 @@
 ;;;   - `BiTemporalIncrementalLatticeAscent.lean` (DRed cycle-safe `lfp`)
 ;;;   - `ArchitecturalGainBounds.lean` (Thm 5 `2*|A| + c < |E|` DRed crossover)
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         "./atomic.ss"
         "./continuation-core.ss"
         "./continuation-watch-index.ss")
@@ -89,7 +89,7 @@
    (watch-idx         : fact-watch-index)
    next-id
    kt-clock
-   (log-mu            : :mutex)
+   (log-mu            : :t)
    (retract-log-box   : :box)      ;; list of `(kt . retracted-keys-list)` newest-first
    stat-live
    stat-pinned
@@ -113,13 +113,13 @@
         (eps  (make-vector +REGISTRY-SHARDS+ #f)))
     (let lp ((i 0 :- :fixnum))
       (when (fx< i +REGISTRY-SHARDS+)
-        (vector-set! mus i (make-mutex 'kont-cont-reg-shard))
+        (vector-set! mus i (make-completion-fifo-gate 'kont-cont-reg-shard))
         (vector-set! tbls i (make-hash-table-eq))
         (vector-set! eps i (new-shard-epoch-tracker))
         (lp (fx+ i 1))))
     (make-continuation-registry
       mus tbls eps (new-fact-watch-index)
-      (make-fx-counter 1) (make-fx-counter 0) (make-mutex 'kont-cont-reg-log) (box '())
+      (make-fx-counter 1) (make-fx-counter 0) (make-completion-fifo-gate 'kont-cont-reg-log) (box '())
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
       (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
@@ -145,7 +145,7 @@
 (def (%publish-retract-log! (r : continuation-registry) (keys : :list)) => :fixnum
   (using (rg r :- continuation-registry)
     (:-
-      (with-owned-mutex-wait rg.log-mu
+      (with-completion-fifo-gate rg.log-mu
         (let* ((next-kt (fx+ (fx-counter-ref rg.kt-clock) 1))
                (cur     (:- (unbox rg.retract-log-box) :list))
                (upd     (cons (cons next-kt keys) cur)))
@@ -180,7 +180,7 @@
       (if (fx<= fast-kt since-kt)
         (values fast-kt '() #f)
         (let-values (((cur-kt log)
-                      (with-owned-mutex-wait rg.log-mu
+                      (with-completion-fifo-gate rg.log-mu
                         (values (fx-counter-ref rg.kt-clock)
                                 (:- (unbox rg.retract-log-box) :list)))))
           (let* ((log-len    (length log))
@@ -269,7 +269,7 @@
                       (make-fx-counter 0)
                       wake-fn))
            (si      (%shard-idx id))
-           (mu      (:- (vector-ref r.shard-mus si) :mutex))
+           (mu      (:- (vector-ref r.shard-mus si) :t))
            (tbl     (vector-ref r.shard-tbls si))
            (ep-tr   (:- (vector-ref r.shard-epochs si) shard-epoch-tracker)))
       ;; 1. Index watches BEFORE exposing `id` in shard table (zero ghost race).
@@ -277,7 +277,7 @@
                         (%demand-watch-keys demand)
                         (frame-demand-descriptor-opaque-top? demand))
       ;; 2. Publish in shard table + O(1) epoch bucket tracker.
-      (with-owned-mutex-wait mu
+      (with-completion-fifo-gate mu
         (hash-put! tbl id entry)
         (if pin-epoch?
           (begin
@@ -312,11 +312,11 @@
 (def (registry-unregister! (reg : continuation-registry) (id : :fixnum)) => :boolean
   (using (r reg :- continuation-registry)
     (let* ((si    (%shard-idx id))
-           (mu    (:- (vector-ref r.shard-mus si) :mutex))
+           (mu    (:- (vector-ref r.shard-mus si) :t))
            (tbl   (vector-ref r.shard-tbls si))
            (ep-tr (:- (vector-ref r.shard-epochs si) shard-epoch-tracker)))
       (let ((removed
-             (with-owned-mutex-wait mu
+             (with-completion-fifo-gate mu
                (let ((raw (hash-get tbl id)))
                  (if (parked-cont-entry? raw)
                    (let ((pe (:- raw parked-cont-entry)))
@@ -349,11 +349,11 @@
   => :boolean
   (using (rg r :- continuation-registry)
     (let* ((si    (%shard-idx id))
-           (mu    (:- (vector-ref rg.shard-mus si) :mutex))
+           (mu    (:- (vector-ref rg.shard-mus si) :t))
            (tbl   (vector-ref rg.shard-tbls si))
            (ep-tr (:- (vector-ref rg.shard-epochs si) shard-epoch-tracker))
            (want  (if want-pin? 0 1)))
-      (if (with-owned-mutex-wait mu
+      (if (with-completion-fifo-gate mu
             (let ((raw (hash-get tbl id)))
               (if (and (parked-cont-entry? raw)
                        (fx= (fx-counter-ref (parked-cont-entry-pin-state-box (:- raw parked-cont-entry))) want))
@@ -389,9 +389,9 @@
 (def (registry-entry-pin-info (reg : continuation-registry) (id : :fixnum))
   (using (rg reg :- continuation-registry)
     (let* ((si  (%shard-idx id))
-           (mu  (:- (vector-ref rg.shard-mus si) :mutex))
+           (mu  (:- (vector-ref rg.shard-mus si) :t))
            (tbl (vector-ref rg.shard-tbls si)))
-      (with-owned-mutex-wait mu
+      (with-completion-fifo-gate mu
         (let ((raw (hash-get tbl id)))
           (if (parked-cont-entry? raw)
             (let* ((pe (:- raw parked-cont-entry))
@@ -412,11 +412,11 @@
       => :fixnum
       (if (fx>= i +REGISTRY-SHARDS+)
         pruned
-        (let ((mu    (:- (vector-ref r.shard-mus i) :mutex))
+        (let ((mu    (:- (vector-ref r.shard-mus i) :t))
               (tbl   (vector-ref r.shard-tbls i))
               (ep-tr (:- (vector-ref r.shard-epochs i) shard-epoch-tracker))
               (dead  '()))
-          (with-owned-mutex-wait mu
+          (with-completion-fifo-gate mu
             (hash-for-each
               (lambda (_id e)
                 (let ((pe (:- e parked-cont-entry)))
@@ -440,10 +440,10 @@
       => :list
       (if (fx>= i +REGISTRY-SHARDS+)
         acc
-        (let ((mu  (:- (vector-ref r.shard-mus i) :mutex))
+        (let ((mu  (:- (vector-ref r.shard-mus i) :t))
               (tbl (vector-ref r.shard-tbls i))
               (local '()))
-          (with-owned-mutex-wait mu
+          (with-completion-fifo-gate mu
             (hash-for-each
               (lambda (_id e)
                 (let ((pe (:- e parked-cont-entry)))

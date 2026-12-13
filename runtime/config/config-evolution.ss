@@ -8,11 +8,11 @@
 ;;; Closed-loop case-adaptive self-evolution driver over `Runtime.config`:
 ;;;   - Shadow-isolated Pareto candidate evaluation with base-generation CAS promotion
 ;;;   - Enforces verified quality and host jitter <= 15% guard without mutating live traffic
-;;;   - Converged onto native `:std/sync/mutex-guard` (`with-owned-mutex-wait`) and
+;;;   - Converged onto `completion-fifo-gate` (`with-completion-fifo-gate`) and
 ;;;     `:std/sync/atomic` (`atomic-fxbox`) — ZERO raw mutex locking, ZERO C/FFI.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/long-horizon-lineage-ascent-evolution
         "config-guard.ss"
         "dynamic-config.ss")
@@ -59,7 +59,7 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
-    (make-mutex 'config-evolution-driver)))
+    (make-completion-fifo-gate 'config-evolution-driver)))
 
 (def (config-evo-runtime drv)
   (config-evo-driver-rt drv))
@@ -67,12 +67,12 @@
 (def (%case-key domain-id case-id) (cons domain-id case-id))
 
 (def (config-evo-case-winner-json drv domain-id case-id)
-  (let ((rec (with-owned-mutex-wait (config-evo-driver-winners-mutex drv)
+  (let ((rec (with-completion-fifo-gate (config-evo-driver-winners-mutex drv)
                (hash-get (config-evo-driver-winners-ht drv) (%case-key domain-id case-id)))))
     (and rec (vector-ref rec 2))))
 
 (def (config-evo-case-best-score drv domain-id case-id)
-  (let ((rec (with-owned-mutex-wait (config-evo-driver-winners-mutex drv)
+  (let ((rec (with-completion-fifo-gate (config-evo-driver-winners-mutex drv)
                (hash-get (config-evo-driver-winners-ht drv) (%case-key domain-id case-id)))))
     (if rec (vector-ref rec 0) -1)))
 
@@ -165,7 +165,7 @@
                       (atomic-fxbox-fetch-add! (config-evo-driver-goodhart-blocked-af drv) 1 (memory-order relaxed))))
                     (values reject-kind (dynamic-config-active-gen rt domain-id) reject-msg))
                   (let-values (((pareto-ok? gov-ok?)
-                                (with-owned-mutex-wait mu
+                                (with-completion-fifo-gate mu
                                   (let* ((rec       (hash-get ht (%case-key domain-id case-id)))
                                          (prev-best (if rec (vector-ref rec 0) -1))
                                          (p-ok?     (fx> score-milli prev-best)))
@@ -193,7 +193,7 @@
                           (let* ((win-delta (or json-patch-or-f (dynamic-config-export-json-string rt domain-id)))
                                  (win-json  (dynamic-config-export-json-string rt domain-id))
                                  (recorded-best?
-                                   (with-owned-mutex-wait mu
+                                   (with-completion-fifo-gate mu
                                      (let* ((k   (%case-key domain-id case-id))
                                             (cur (hash-get ht k)))
                                        ;; Strictly monotonic winner commit: never regress best score.
@@ -222,7 +222,7 @@
 
 (def (config-evo-summary drv)
   (let* ((evo (config-evo-driver-evo drv))
-         (gh  (with-owned-mutex-wait (config-evo-driver-winners-mutex drv)
+         (gh  (with-completion-fifo-gate (config-evo-driver-winners-mutex drv)
                 (evolution-governor-goodhart-accepted evo))))
     (list (cons 'trials-total (atomic-fxbox-ref (config-evo-driver-trials-af drv) (memory-order acquire)))
           (cons 'promotions (atomic-fxbox-ref (config-evo-driver-promotions-af drv) (memory-order acquire)))

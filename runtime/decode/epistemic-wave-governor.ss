@@ -21,7 +21,7 @@
 ;;;   4. Sealed zero-`Any` POO contract and coordinator prototype.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer)
@@ -197,7 +197,7 @@
                                 +wave-min-lat-us+ +wave-max-lat-us+))))
     (make-epistemic-wave-governor
       name
-      (make-mutex name)
+      (make-completion-fifo-gate name)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 1)
       (clamp-bounded-fixnum init-alpha-bp 0 +wave-bp-scale+)
@@ -219,11 +219,11 @@
 
 (def (epistemic-wave-governor-alpha-bp (gov : epistemic-wave-governor)) => :fixnum
   (using (g gov :- epistemic-wave-governor)
-    (:- (with-owned-mutex-wait g.mu g.alpha-bp-val) :fixnum)))
+    (:- (with-completion-fifo-gate g.mu g.alpha-bp-val) :fixnum)))
 
 (def (epistemic-wave-governor-bucket-lat-us (gov : epistemic-wave-governor) (b : :fixnum)) => :fixnum
   (using (g gov :- epistemic-wave-governor)
-    (:- (with-owned-mutex-wait g.mu
+    (:- (with-completion-fifo-gate g.mu
           (s32vector-ref g.lat-us-vec (canonical-bucket-index b)))
         :fixnum)))
 
@@ -240,7 +240,7 @@
   (using (g gov :- epistemic-wave-governor)
     (let ((cap (effective-wave-batch-cap draft-len max-gamma seq-rem max-batch)))
       (let-values (((chosen ep)
-                    (with-owned-mutex-wait g.mu
+                    (with-completion-fifo-gate g.mu
                       (let ((cur-ep (atomic-fxbox-ref g.epoch-b (memory-order acquire))))
                         (if (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
                           (values 1 cur-ep)
@@ -265,7 +265,7 @@
                                             (accepted-draft : :fixnum)
                                             (obs-us : :fixnum)) => :boolean
   (using (g gov :- epistemic-wave-governor)
-    (:- (with-owned-mutex-wait g.mu
+    (:- (with-completion-fifo-gate g.mu
           (if (or (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
                   (not (fx= captured-epoch (atomic-fxbox-ref g.epoch-b (memory-order acquire)))))
             (begin
@@ -290,7 +290,7 @@
 
 (def (epistemic-wave-governor-begin-turn! (gov : epistemic-wave-governor)) => :fixnum
   (using (g gov :- epistemic-wave-governor)
-    (:- (with-owned-mutex-wait g.mu
+    (:- (with-completion-fifo-gate g.mu
           (when (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0)
             (when (fx< g.alpha-bp-val +wave-default-alpha-bp+)
               (set! g.alpha-bp-val +wave-default-alpha-bp+)))
@@ -299,7 +299,7 @@
 
 (def (epistemic-wave-governor-reset! (gov : epistemic-wave-governor)) => :fixnum
   (using (g gov :- epistemic-wave-governor)
-    (:- (with-owned-mutex-wait g.mu
+    (:- (with-completion-fifo-gate g.mu
           (if (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
             (atomic-fxbox-ref g.epoch-b (memory-order acquire))
             (let ((next-ep (fx+ (atomic-fxbox-fetch-add! g.epoch-b 1 (memory-order acquire-release)) 1))
@@ -317,7 +317,7 @@
 (def (epistemic-wave-governor-telemetry (gov : epistemic-wave-governor))
   (using (g gov :- epistemic-wave-governor)
     (let-values (((alpha l0 l1 l2 l3 l4 l5)
-                  (with-owned-mutex-wait g.mu
+                  (with-completion-fifo-gate g.mu
                     (values g.alpha-bp-val
                             (s32vector-ref g.lat-us-vec 0)
                             (s32vector-ref g.lat-us-vec 1)
@@ -359,7 +359,7 @@
 (def (create-shape-plan-memo (name : :symbol := 'shape-plan-memo)) => shape-plan-memo
   (make-shape-plan-memo
     name
-    (make-mutex name)
+    (make-completion-fifo-gate name)
     (make-atomic-fxbox 1)
     (make-atomic-box (cons 1 (make-hash-table)))
     (make-atomic-fxbox 0)
@@ -372,7 +372,7 @@
 
 (def (shape-plan-memo-bump-rev! (memo : shape-plan-memo)) => :fixnum
   (using (m memo :- shape-plan-memo)
-    (:- (with-owned-mutex-wait m.mu
+    (:- (with-completion-fifo-gate m.mu
           (let ((next-rev (fx+ (atomic-fxbox-fetch-add! m.live-rev-b 1 (memory-order acquire-release)) 1)))
             (atomic-box-set! m.snap-box (cons next-rev (make-hash-table)) (memory-order release))
             (atomic-fxbox-fetch-add! m.invalidates-b 1 (memory-order relaxed))
@@ -396,7 +396,7 @@
 
 (def (%shape-memo-slow-solve! (m : shape-plan-memo) key solve-fn)
   (let ((computed (solve-fn)))
-    (with-owned-mutex-wait m.mu
+    (with-completion-fifo-gate m.mu
       (let* ((rev  (atomic-fxbox-ref m.live-rev-b (memory-order acquire)))
              (snap (atomic-box-ref m.snap-box (memory-order acquire)))
              (base (if (fx= (car snap) rev) (cdr snap) (make-hash-table)))

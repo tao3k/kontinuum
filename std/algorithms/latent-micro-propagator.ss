@@ -24,7 +24,7 @@
 (import :std/error
         :std/sync/channel
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -215,7 +215,7 @@
       (make-s32vector +latent-bigram-slots+ -1)
       (make-u32vector +latent-bigram-slots+ 0)
       ;; Persistent overlap Actor synchronization (`:std/sync/channel` + `:std/sync/completion`)
-      (make-mutex 'latent-overlap-mu)
+      (make-completion-fifo-gate 'latent-overlap-mu)
       #f
       #f
       0 0
@@ -598,7 +598,7 @@
                                 (completion-try-error! comp e))
                               (lambda ()
                                 (let ((xs (latent-propagator-propose st mk tp sd)))
-                                  (with-owned-mutex-wait mu
+                                  (with-completion-fifo-gate mu
                                     (set! (latent-propagator-state-ov-result st) xs)
                                     (set! (latent-propagator-state-ov-done-seq st) req-seq))
                                   (set! settled? #t)
@@ -618,7 +618,7 @@
                                         (temp 0.0) (seed 0))
   (let ((mu (latent-propagator-state-ov-mu st))
         (t0 (%now-ms)))
-    (with-owned-mutex-wait mu
+    (with-completion-fifo-gate mu
       (if (latent-propagator-state-ov-closed? st)
         (let ((comp (make-completion 'latent-overlap-closed)))
           (completion-try-post! comp '())
@@ -640,7 +640,7 @@
       '()
       (let* ((res (completion-wait! (latent-overlap-handle-comp hdl)))
              (dt  (max 0.0 (- (%now-ms) (latent-overlap-handle-t0-ms hdl)))))
-        (with-owned-mutex-wait (latent-propagator-state-ov-mu st)
+        (with-completion-fifo-gate (latent-propagator-state-ov-mu st)
           (set! (latent-propagator-state-total-overlap-ms st)
                 (+ (latent-propagator-state-total-overlap-ms st) dt)))
         res))))
@@ -649,7 +649,7 @@
 ;; `ov-mu` so any already-queued requests drain in FIFO order before worker EOF exit,
 ;; while latching `ov-closed?` monotonically to prevent post-close resurrection.
 (def (latent-propagator-close-overlap! (st : latent-propagator-state))
-  (let ((act (with-owned-mutex-wait (latent-propagator-state-ov-mu st)
+  (let ((act (with-completion-fifo-gate (latent-propagator-state-ov-mu st)
                (let ((a  (latent-propagator-state-ov-actor st))
                      (ch (latent-propagator-state-ov-req-ch st)))
                  (set! (latent-propagator-state-ov-closed? st) #t)

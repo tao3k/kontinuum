@@ -10,7 +10,7 @@
 ;;; immutable parsed indices behind an owned mutex.
 
 (import (only-in :clan/poo/object .ref)
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         "types.ss")
 
@@ -297,15 +297,15 @@
 (def (gguf-index-find (idx : gguf-index) (name : :string))
   (hash-ref (gguf-index-by-name idx) name #f))
 
-(def +gguf-index-cache-mu+ (make-mutex 'gguf-index-cache))
+(def +gguf-index-cache-mu+ (make-completion-fifo-gate 'gguf-index-cache))
 (def +gguf-index-cache+ (make-hash-table))
 
 (def (gguf-parse-header-scheme-cached (path : :string) (taxonomy : :t := +default-gguf-taxonomy+))
-  (let ((hit (with-owned-mutex-wait +gguf-index-cache-mu+
+  (let ((hit (with-completion-fifo-gate +gguf-index-cache-mu+
                (hash-get +gguf-index-cache+ path))))
     (or hit
         (let ((idx (gguf-parse-header-scheme path taxonomy)))
-          (with-owned-mutex-wait +gguf-index-cache-mu+
+          (with-completion-fifo-gate +gguf-index-cache-mu+
             (hash-put! +gguf-index-cache+ path idx))
           idx))))
 

@@ -5,7 +5,7 @@
 ;;; Zero-FFI EMMU Super-32 Attention, FP16/INT8/Q4/Mixed KV & Async FFN Kernels
 ;;; (`runtime/emmu-kv/emmu-attention-kernels.ss`, ADR-0191).
 
-(import :std/sync/threads
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels)
 
 (export
@@ -431,20 +431,20 @@
 
 ;; --- Pure-Scheme Async FFN Pool (replaces `metal_emmu_async_ffn.m`) ---
 (def *emmu-ffn-pools* (make-hash-table))
-(def *emmu-ffn-mu* (make-mutex 'emmu-ffn))
+(def *emmu-ffn-mu* (make-completion-fifo-gate 'emmu-ffn))
 
 (def (emmu-ffn-is-available) 1)
 
 (def (emmu-ffn-init-pool! (n-slots : :fixnum) (h : :fixnum) (ffn : :fixnum)
                                (w-up : :f32vector) (w-down : :f32vector))
-  (with-lock *emmu-ffn-mu*
+  (call-with-completion-fifo-gate *emmu-ffn-mu*
     (lambda ()
       (hash-put! *emmu-ffn-pools* 0 (vector n-slots h ffn w-up w-down (make-vector (fxmax 1 n-slots) #f)))
       1)))
 
 (def (emmu-ffn-submit-async! (slot : :fixnum) (x-f32 : :f32vector) (b : :fixnum)
                                   (h : :fixnum) (ffn : :fixnum) . _rest)
-  (let ((pool (with-lock *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
+  (let ((pool (call-with-completion-fifo-gate *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
     (if (not pool)
       0
       (let* ((out (make-f32vector (fx* b h) 0.0))
@@ -464,7 +464,7 @@
         1))))
 
 (def (emmu-ffn-await! (slot : :fixnum) (y-f32 : :f32vector) (b : :fixnum) (h : :fixnum) . _rest)
-  (let ((pool (with-lock *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
+  (let ((pool (call-with-completion-fifo-gate *emmu-ffn-mu* (lambda () (hash-get *emmu-ffn-pools* 0)))))
     (if (not pool)
       0
       (let* ((slots (vector-ref pool 5))

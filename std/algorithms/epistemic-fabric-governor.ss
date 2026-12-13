@@ -9,7 +9,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/crypto/hmac
         :std/vector/u8vector
         :std/interface
@@ -92,7 +92,7 @@
 (def +efg-t-rejected+      8) (def +efg-t-avoided-bytes+ 9)
 
 (defrules %with-efg-lock ()
-  ((_ mu body ...) (with-owned-mutex-wait mu body ...)))
+  ((_ mu body ...) (with-completion-fifo-gate mu body ...)))
 
 (defrules %with-efg-seqlock-write ()
   ((_ seq-b body ...)
@@ -109,7 +109,7 @@
   (##still-copy (make-u64vector n 0)))
 
 (defstruct efg-store
-  ((mu             : :mutex)
+  ((mu             : :t)
    (seq-b          : :t)          ;; ARM64 acquire-release seqlock version
    (closed-b       : :t)          ;; exact-once atomic shutdown fence (0=open, 1=closed)
    (rewind-epoch-b : :t)          ;; monotonic global rewind-epoch floor
@@ -175,7 +175,7 @@
 (def (efg-store-create (tenant-cap : :fixnum := +efg-default-tenant-slots+)) => efg-store
   (let ((cap (fxmax 4 (fxmin 1024 tenant-cap))))
     (make-efg-store
-      (make-mutex 'epistemic-fabric-governor)
+      (make-completion-fifo-gate 'epistemic-fabric-governor)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 1)

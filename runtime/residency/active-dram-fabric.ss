@@ -11,7 +11,7 @@
 ;;; `RUNTIME_IMPORTS_SERVER=0`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
@@ -96,7 +96,7 @@
   (let* ((eff-floor   (max (* 64 1024) floor-bytes))
          (eff-db-bank (max 4096 (min db-bank-bytes (quotient eff-floor 4))))
          (streamer    (make-dram-double-buffer-streamer eff-db-bank))
-         (mu          (make-mutex 'active-dram-fabric))
+         (mu          (make-completion-fifo-gate 'active-dram-fabric))
          (closed-b    (make-atomic-fxbox 0))
          (arb-box     (make-atomic-box arb))
          (slabs-ht    (make-hash-table))
@@ -214,7 +214,7 @@
                                   ((sketch sk-st) (pack-turboquant-qjl-slab key-vec seed)))
                        (if (not (and (eq? sk-st 'ok) (u8vector? sketch)))
                          (values #f 'sketch-failed 0)
-                         (with-owned-mutex-wait mu
+                         (with-completion-fifo-gate mu
                            (if (%closed?)
                              (values #f 'closed 0)
                              (let* ((old (hash-get slabs-ht slab-id))
@@ -242,7 +242,7 @@
               (lambda (slab-id)
                 (if (%closed?)
                   (values #f 'closed)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((s (hash-get slabs-ht slab-id)))
                       (if (or (not s) (dram-active-slab-pending-reclaim? s) (fx<= (dram-active-slab-cow-refs s) 0))
                         (values #f 'not-found)
@@ -253,7 +253,7 @@
 
             .release-cow!:
               (lambda (slab-id)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (let ((s (hash-get slabs-ht slab-id)))
                     (if (or (not s) (fx<= (dram-active-slab-cow-refs s) 0))
                       'not-found
@@ -273,7 +273,7 @@
               (lambda (slab-id (pressure-level : :fixnum))
                 (if (%closed?)
                   (values 'closed 0)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((s (hash-get slabs-ht slab-id)))
                       (if (or (not s) (dram-active-slab-pending-reclaim? s))
                         (values 'not-found 0)
@@ -284,7 +284,7 @@
                 (if (or (%closed?) (<= target-free-bytes 0))
                   (values 'noop 0)
                   (let ((freed-total
-                         (with-owned-mutex-wait mu
+                         (with-completion-fifo-gate mu
                            (let ((cands '()))
                              (hash-for-each
                                (lambda (_id s)
@@ -313,7 +313,7 @@
 
             .slab-gen-info:
               (lambda (slab-id)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (let ((s (hash-get slabs-ht slab-id)))
                     (if (and s (not (dram-active-slab-pending-reclaim? s)))
                       (cons (dram-active-slab-slab-gen s)
@@ -337,7 +337,7 @@
                    (hash ("status" 'invalid-query)))
                   (else
                    (let-values (((st total-n head-b pinned-snaps)
-                                 (with-owned-mutex-wait mu
+                                 (with-completion-fifo-gate mu
                                    (let ((all-slabs '())
                                          (stale? #f))
                                      (hash-for-each
@@ -487,7 +487,7 @@
                                              ("dram_lse" dram-lse)
                                              ("merged_lse" merged-lse)
                                              ("merged_out" merged-o)))))))))
-                         (with-owned-mutex-wait mu
+                         (with-completion-fifo-gate mu
                            (for-each
                              (lambda (v)
                                (let ((s (vector-ref v 0)))
@@ -502,7 +502,7 @@
                 (atomic-fxbox-set! closed-b 1 (memory-order release))
                 (atomic-box-set! arb-box #f (memory-order release))
                 (.call streamer .close!)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (hash-clear! slabs-ht)
                   (set-box! slab-bytes-b 0)
                   (set-box! idx-bytes-b 0))
@@ -511,7 +511,7 @@
             .snapshot:
               (lambda ()
                 (let ((st-snap (.call streamer .snapshot)))
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (hash ("closed" (%closed?))
                           ("floor_budget_bytes" eff-floor)
                           ("slab_bytes" (unbox slab-bytes-b))

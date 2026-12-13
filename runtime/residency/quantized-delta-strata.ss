@@ -22,7 +22,7 @@
 ;;;       * Atomic shadow VPT bank flip (`W_base` immutable) + GPU QSBR safe reclaim.
 
 (import :clan/poo/object
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export +universal-basis-ops+
         +valid-delta-roles+
@@ -211,7 +211,7 @@
 
 (def (make-delta-stratum-registry (ncap-bps : :integer := 3000)
                                   (require-compressed? : :boolean := #t))
-  (let ((mu         (make-mutex 'delta-stratum-registry))
+  (let ((mu         (make-completion-fifo-gate 'delta-stratum-registry))
         (active-ht  (make-hash-table-eq))  ;; id -> delta
         (retired-ht (make-hash-table-eq))  ;; id -> retire-epoch
         (bank-b     (box 0))
@@ -232,7 +232,7 @@
       (.o norm-cap-bps: ncap-bps
           .hot-load!:
             (lambda (delta)
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (let* ((did   (.@ delta id))
                        (dtag  (.@ delta domain-tag))
                        (old-d (hash-get active-ht did))
@@ -266,7 +266,7 @@
             ;; All-or-nothing transactional batch load under a single lock (`RT-79`):
             ;; ZERO partial deltas leak if ANY entry violates tenant, compression, or norm cap.
             (lambda ((deltas : :list) (req-comp? : :boolean := require-compressed?))
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (if (null? deltas)
                   (values #t (unbox bank-b))
                   (let ((staged-ht (make-hash-table-eq))
@@ -312,7 +312,7 @@
                               (lp (cdr xs))))))))))))
           .resolve-for-tenant:
             (lambda (req-domain-tag (ids : :list := '()))
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (if (<= req-domain-tag 0)
                   (begin
                     (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
@@ -335,7 +335,7 @@
             ;; Atomically replace `old-id` with `new-delta` in one shadow VPT bank flip,
             ;; retiring `old-id` into QSBR pending queue at `current-epoch`.
             (lambda (old-id new-delta current-epoch)
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (let* ((old-d  (hash-get active-ht old-id))
                        (new-id (.@ new-delta id))
                        (coll-d (and (not (eq? new-id old-id)) (hash-get active-ht new-id)))
@@ -373,7 +373,7 @@
                     (values #t (unbox bank-b)))))))
           .retire!:
             (lambda (did current-epoch)
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (if (hash-key? active-ht did)
                   (begin
                     (hash-remove! active-ht did)
@@ -383,7 +383,7 @@
                   #f)))
           .try-reclaim!:
             (lambda (did gpu-fence-epoch)
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (let ((rep (hash-get retired-ht did)))
                   (cond
                    ((not (integer? rep)) (values #f 'not-retired))
@@ -397,7 +397,7 @@
                     (values #t 'reclaimed))))))
           .snapshot:
             (lambda ()
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (hash ("active_bank"            (unbox bank-b))
                       ("base_weight_generation" (unbox base-gen-b))
                       ("active_deltas"          (hash-length active-ht))

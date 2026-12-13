@@ -27,7 +27,7 @@
 ;;;      prototype `BranchStealTableEngine.` inheriting `[AlgorithmEngineBase.]`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -119,7 +119,7 @@
 
 (defstruct bs-table
   ((n-slots        : :fixnum)
-   (mu             : :mutex)
+   (mu             : :t)
    (closed-b       : :t)
    (words          : :u64vector)
    (branch-ids     : :u64vector)
@@ -136,7 +136,7 @@
 ;; Zero-closure exception-safe mutex acquisition macro.
 (defrules with-bs-lock ()
   ((_ t body ...)
-   (with-owned-mutex-wait (bs-table-mu t) body ...)))
+   (with-completion-fifo-gate (bs-table-mu t) body ...)))
 
 (def (%bs-closed-fast? (t : bs-table)) => :boolean
   (not (fx= (atomic-fxbox-ref (bs-table-closed-b t) (memory-order acquire)) 0)))
@@ -154,7 +154,7 @@
     #f
     (make-bs-table
       n-slots
-      (make-mutex 'kont-bs-table)
+      (make-completion-fifo-gate 'kont-bs-table)
       (make-atomic-fxbox 0)
       (make-u64vector n-slots 0)
       (make-u64vector n-slots 0)

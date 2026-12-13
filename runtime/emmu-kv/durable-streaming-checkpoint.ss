@@ -10,7 +10,7 @@
 ;;; static imports outside `runtime/emmu-kv/*`, ZERO server imports, ZERO hardcoded
 ;;; model names, ZERO env-var reads, ZERO OpenSSL linkage on `kontinuum`.
 
-(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric)
@@ -39,7 +39,7 @@
   final: #t)
 
 (def (%with-dsc-lock (store : DurableCheckpointStore) thunk)
-  (with-owned-mutex-wait (DurableCheckpointStore-mu store)
+  (with-completion-fifo-gate (DurableCheckpointStore-mu store)
     (thunk)))
 
 (def (%dsc-put-live-session-monotonic! (store : DurableCheckpointStore)
@@ -60,7 +60,7 @@
 (def (make-durable-checkpoint-store store-dir)
   (dsc-ensure-dir! store-dir)
   (make-DurableCheckpointStore
-    (make-mutex 'durable-checkpoint-store)
+    (make-completion-fifo-gate 'durable-checkpoint-store)
     store-dir 0 (make-hash-table)
     0 0 0 0 0 0 0 0 0 0 0 0))
 

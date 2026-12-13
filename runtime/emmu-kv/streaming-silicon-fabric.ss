@@ -10,7 +10,7 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
 (import (only-in :std/encoding/json json->string)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
@@ -87,7 +87,7 @@
   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
 
 (def (%with-ssf-lock (reg : StreamingSiliconFabricRegistry) thunk)
-  (with-owned-mutex-wait (StreamingSiliconFabricRegistry-mu reg) (thunk)))
+  (with-completion-fifo-gate (StreamingSiliconFabricRegistry-mu reg) (thunk)))
 
 (def (%u32-nonneg x)
   (if (and (integer? x) (exact? x) (>= x 0)) (min x 4294967295) 0))
@@ -250,7 +250,7 @@
                                  max-sessions
                                  +ssf-default-max-sessions+)))))
     (make-StreamingSiliconFabricRegistry
-      (make-mutex 'streaming-silicon-fabric-registry)
+      (make-completion-fifo-gate 'streaming-silicon-fabric-registry)
       cap (%u64-nonneg static-cap) (min 8000 (%u64-nonneg headroom-bps))
       (%u64-nonneg min-reserve) (%u64-nonneg fallback-bytes)
       1 (make-hash-table) 0 0 0 0 0 0 0 0 0 0 0 0)))

@@ -12,7 +12,7 @@
 ;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
@@ -203,7 +203,7 @@
     (if p (cdr p) default)))
 
 (def (%with-mtx mtx thunk)
-  (with-owned-mutex-wait mtx
+  (with-completion-fifo-gate mtx
     (thunk)))
 
 (def (%dedup-peer-alists peer-alists)
@@ -279,7 +279,7 @@
 (def (make-topology-governor-coordinator cluster-id audit-ctrl: (audit-ctrl #f))
   (make-TopologyGovernorCoordinator
     cluster-id
-    (make-mutex 'emmu-topology-governor)
+    (make-completion-fifo-gate 'emmu-topology-governor)
     audit-ctrl
     (box 0)
     (box 0)

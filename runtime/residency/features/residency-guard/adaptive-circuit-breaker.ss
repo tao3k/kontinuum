@@ -36,7 +36,7 @@
 ;;; `ObjectContract.`, ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         "objects.ss"
@@ -289,7 +289,7 @@
   (:- (inexact->exact (floor (* (:- (##current-time-point) :flonum) 1000000.0))) :fixnum))
 
 (defstruct residency-breaker
-  ((mu                   : :mutex)
+  ((mu                   : :t)
    (total-ram-mib        : :fixnum)
    (unified-memory?      : :boolean)
    (pcores               : :fixnum)
@@ -368,7 +368,7 @@
                            ((fx< av0 rw) 'degraded)
                            (else 'closed))))
         (make-residency-breaker
-          (make-mutex 'residency-circuit-breaker)
+          (make-completion-fifo-gate 'residency-circuit-breaker)
           h unified? pc display-hz gcap rt rr rw
           (fxmax 1 base-cool) (fxmax (fxmax 1 base-cool) max-cool)
           (fxmax 1 probe-ok) (fxmax 1 fault-lim) (fxmax 1 slow-lim)
@@ -423,12 +423,12 @@
       (if was-open? '() c.evict-hooks))))
 
 (def (circuit-breaker-state (cb : residency-breaker)) => :symbol
-  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+  (:- (with-completion-fifo-gate (residency-breaker-mu cb)
         (residency-breaker-state cb))
       :symbol))
 
 (def (circuit-breaker-wave-epoch (cb : residency-breaker)) => :fixnum
-  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+  (:- (with-completion-fifo-gate (residency-breaker-mu cb)
         (residency-breaker-wave-epoch cb))
       :fixnum))
 
@@ -437,7 +437,7 @@
     (values c.r-trip-mib c.r-recover-mib c.r-warn-mib c.gpu-cap-mib)))
 
 (def (circuit-breaker-hardware-caps (cb : residency-breaker))
-  (with-owned-mutex-wait (residency-breaker-mu cb)
+  (with-completion-fifo-gate (residency-breaker-mu cb)
     (using (c cb :- residency-breaker)
       (adaptive-derive-hardware-wave-caps
         c.total-ram-mib c.pcores c.display-hz c.ewma-wave-us c.unified-memory? c.baseline-wave-us))))
@@ -445,7 +445,7 @@
 (def (circuit-breaker-register-evict-hook! (cb : residency-breaker)
                                            (hook-id : :symbol)
                                            (fn : :procedure)) => :void
-  (with-owned-mutex-wait (residency-breaker-mu cb)
+  (with-completion-fifo-gate (residency-breaker-mu cb)
     (using (c cb :- residency-breaker)
       (let ((filtered (let lp ((xs c.evict-hooks) (acc '()))
                         (cond ((null? xs) (reverse acc))
@@ -456,7 +456,7 @@
 
 (def (circuit-breaker-unregister-evict-hook! (cb : residency-breaker)
                                              (hook-id : :symbol)) => :void
-  (with-owned-mutex-wait (residency-breaker-mu cb)
+  (with-completion-fifo-gate (residency-breaker-mu cb)
     (using (c cb :- residency-breaker)
       (set! c.evict-hooks
             (let lp ((xs c.evict-hooks) (acc '()))
@@ -494,7 +494,7 @@
                    (fx>= (host-memory-telemetry-kernel-pressure-level sample) 2)
                    kernel-crit?)))
     (let-values (((new-st hooks)
-                  (with-owned-mutex-wait (residency-breaker-mu cb)
+                  (with-completion-fifo-gate (residency-breaker-mu cb)
                     (using (c cb :- residency-breaker)
                       (set! c.last-avail-mib (fxmin c.total-ram-mib av))
                       (set! c.last-zero-swap-mib (fxmin c.total-ram-mib zsw))
@@ -546,7 +546,7 @@
                                       (req-vsync-opt #f)
                                       (now-us-opt #f)) => adaptive-breaker-budget
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
-    (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+    (:- (with-completion-fifo-gate (residency-breaker-mu cb)
           (using (c cb :- residency-breaker)
             (let ((eff-st (if (%cb-recovery-eligible? cb now-us) 'half-open c.state)))
               (let-values (((hw-h hw-g hw-v)
@@ -565,7 +565,7 @@
                                       (req-vsync-opt #f)
                                       (now-us-opt #f))
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
-    (with-owned-mutex-wait (residency-breaker-mu cb)
+    (with-completion-fifo-gate (residency-breaker-mu cb)
       (using (c cb :- residency-breaker)
         (when (%cb-recovery-eligible? cb now-us)
           (set! c.state 'half-open)
@@ -600,7 +600,7 @@
 ;; (e.g. track hibernated/switching) WITHOUT crediting `probe-ok-streak`!
 (def (circuit-breaker-abort-probe! (cb : residency-breaker)
                                    (wave-epoch-opt #f)) => :symbol
-  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+  (:- (with-completion-fifo-gate (residency-breaker-mu cb)
         (using (c cb :- residency-breaker)
           (when (and (fx> c.active-probe-epoch 0)
                      (or (not (fixnum? wave-epoch-opt))
@@ -623,7 +623,7 @@
                                  (wave-epoch-opt #f)) => :symbol
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
     (let-values (((new-st hooks)
-                  (with-owned-mutex-wait (residency-breaker-mu cb)
+                  (with-completion-fifo-gate (residency-breaker-mu cb)
                     (using (c cb :- residency-breaker)
                       (cond
                         ;; RT-118a: Stale probe fence (wrong epoch or post-reset/trip)
@@ -708,7 +708,7 @@
                                   (reason : :symbol := 'manual)
                                   (now-us-opt #f)) => :symbol
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
-    (let ((hooks (with-owned-mutex-wait (residency-breaker-mu cb)
+    (let ((hooks (with-completion-fifo-gate (residency-breaker-mu cb)
                    (%cb-trip-locked! cb reason now-us))))
       (when (pair? hooks)
         (%cb-run-evict-hooks! hooks))
@@ -716,7 +716,7 @@
 
 (def (circuit-breaker-reset! (cb : residency-breaker)
                              (avail-mib-opt #f)) => :void
-  (with-owned-mutex-wait (residency-breaker-mu cb)
+  (with-completion-fifo-gate (residency-breaker-mu cb)
     (using (c cb :- residency-breaker)
       (set! c.wave-epoch (fx+ c.wave-epoch 1))
       (set! c.active-probe-epoch 0)
@@ -740,7 +740,7 @@
   (void))
 
 (def (circuit-breaker-metrics (cb : residency-breaker)) => :list
-  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+  (:- (with-completion-fifo-gate (residency-breaker-mu cb)
         (using (c cb :- residency-breaker)
           (let-values (((hw-h hw-g hw-v)
                         (adaptive-derive-hardware-wave-caps

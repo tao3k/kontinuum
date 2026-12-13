@@ -10,7 +10,7 @@
 ;;; Uses Gambit native `make-hash-table` for O(1) 4-token anchor lookup.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export (struct-out smt-native-index)
         +smt-native-anchor-k+
@@ -63,7 +63,7 @@
   final: #t)
 
 (defrule (%with-smt-lock idx thunk)
-  (with-owned-mutex-wait (smt-native-index-mu idx) (thunk)))
+  (with-completion-fifo-gate (smt-native-index-mu idx) (thunk)))
 
 (def (%smt-u64-exact? x)
   (and (integer? x) (exact? x) (>= x 0) (<= x +u64-max+)))
@@ -100,7 +100,7 @@
           (fx> max-trace-len +smt-native-max-len+))
     #f
     (make-smt-native-index
-     (make-mutex 'smt-native-index)
+     (make-completion-fifo-gate 'smt-native-index)
      cap-traces
      max-trace-len
      #f

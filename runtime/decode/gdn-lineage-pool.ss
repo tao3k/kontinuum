@@ -19,7 +19,7 @@
 ;;;
 ;;; 100% pure Gerbil/Gambit Scheme over `device-program.ss` — ZERO direct C/FFI.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves)
@@ -96,7 +96,7 @@
                          (cons (cons live-h snap-h) acc)
                          acc)))))))
         (vector-set! svec s (vector #f 0 0 0 -1 -1 bank #f #f))))
-    (vector prog cap svec ctrs (make-mutex 'kont-gdn-lineage-pool) cap '())))
+    (vector prog cap svec ctrs (make-completion-fifo-gate 'kont-gdn-lineage-pool) cap '())))
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
 ;; 16-slot hardware ticket ring (`KONT_DEV_MAX_TICKETS`) never overflows.
@@ -114,7 +114,7 @@
     0))
 
 (defrule (%with-pool-lock mu thunk)
-  (with-owned-mutex-wait mu
+  (with-completion-fifo-gate mu
     (thunk)))
 
 ;; Drain all pending async tickets on this pool.

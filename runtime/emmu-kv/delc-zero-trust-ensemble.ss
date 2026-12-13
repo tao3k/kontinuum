@@ -25,7 +25,7 @@
 ;;;      (achieving >= 3.95x compression on long-context KV page tables).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/crypto/digest
         :std/crypto/hmac
         :std/sync/threads
@@ -127,7 +127,7 @@
   final: #t)
 
 (def (%with-lease-lock (lease : delc-burn-lease) thunk)
-  (with-owned-mutex-wait (delc-burn-lease-mu lease) (thunk)))
+  (with-completion-fifo-gate (delc-burn-lease-mu lease) (thunk)))
 
 (def (delc-lease-create (domain-tag : :fixnum)
                         (lease-epoch : :fixnum)
@@ -138,7 +138,7 @@
           (fx< expiry-epoch lease-epoch)
           (fx< burn-limit 0))
     #f
-    (make-delc-burn-lease (make-mutex 'delc-burn-lease) (make-hash-table)
+    (make-delc-burn-lease (make-completion-fifo-gate 'delc-burn-lease) (make-hash-table)
                           domain-tag lease-epoch expiry-epoch burn-limit 0 #f)))
 
 (def (%lease-admissible-locked? lease (req-domain : :fixnum)

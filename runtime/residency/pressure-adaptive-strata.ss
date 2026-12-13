@@ -9,7 +9,7 @@
 ;;; 800 lines while keeping Plane-2 pure Gerbil-POO (zero `csrc/ffi-*` imports).
 
 (import (only-in :clan/poo/object .o .@ .call)
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export compute-pressure-adaptive-stratum-bps
         %mesh-classify-expert-under-pressure
@@ -118,7 +118,7 @@
        native-stratum-id make-cmd-fn validate-cmd!
        vpt-handle epoch-fn base-bps promo-hyst migrate-cd
        max-cd-cap every-n st-name)
-  (let ((stage-mu    (make-mutex 'pressure-adaptive-vpt-stage))
+  (let ((stage-mu    (make-completion-fifo-gate 'pressure-adaptive-vpt-stage))
         (thresh-b    (box (max 0 (min 10000 base-bps))))
         (pressure-b  (box 0))
         (migs-b      (box 0))
@@ -164,13 +164,13 @@
               (and (> every-n 0) (= (modulo event-seq every-n) 0)))
           .update-pressure!:
             (lambda (abps host-pressure)
-              (with-owned-mutex-wait stage-mu
+              (with-completion-fifo-gate stage-mu
                 (set-box! thresh-b (max 0 (min 10000 abps)))
                 (set-box! pressure-b (max 0 host-pressure)))
               (void))
           .on-fire!:
             (lambda (_ctx)
-              (with-owned-mutex-wait stage-mu
+              (with-completion-fifo-gate stage-mu
                 (let ((run-seq (+ (unbox runs-b) 1)))
                   (set-box! runs-b run-seq)
                   (let ((cands    (if (procedure? candidates-fn) (candidates-fn) '()))
@@ -232,7 +232,7 @@
                     staged))))
           .snapshot:
             (lambda ()
-              (with-owned-mutex-wait stage-mu
+              (with-completion-fifo-gate stage-mu
                 (hash ("stage"                      (symbol->string st-name))
                       ("runs_total"                 (unbox runs-b))
                       ("last_threshold_bps"         (unbox thresh-b))

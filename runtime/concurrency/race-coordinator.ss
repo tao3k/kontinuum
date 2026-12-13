@@ -24,7 +24,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         "./atomic.ss")
 
@@ -124,7 +124,7 @@
   (let ((mus  (make-vector +race-fence-shards+ #f))
         (tbls (make-vector +race-fence-shards+ #f)))
     (do ((i 0 (fx+ i 1))) ((fx= i +race-fence-shards+))
-      (vector-set! mus i (make-mutex (list 'kont-race-wake i)))
+      (vector-set! mus i (make-completion-fifo-gate 'kont-race-wake))
       (vector-set! tbls i (make-hash-table)))
     (make-race-cancel-fence
       (%make-rc-ct min-buckets)
@@ -173,7 +173,7 @@
           (fx-counter-max! b eff-ep)
           (%rcf-inc-cancels! f)
           (let ((to-wake
-                 (with-owned-mutex-wait mu
+                 (with-completion-fifo-gate mu
                    (let ((ws (hash-get tbl race-id))
                          (hit '()))
                      (when (pair? ws)
@@ -210,7 +210,7 @@
            (mu  (vector-ref f.wake-mus sh))
            (tbl (vector-ref f.wake-tbls sh))
            (cancelled-ep
-            (with-owned-mutex-wait mu
+            (with-completion-fifo-gate mu
               (let ((mc (fx-counter-ref b)))
                 (if (and (fx> mc 0) (fx<= active-epoch mc))
                   mc
@@ -236,7 +236,7 @@
     (let* ((sh  (%race-fence-shard race-id))
            (mu  (vector-ref f.wake-mus sh))
            (tbl (vector-ref f.wake-tbls sh)))
-      (if (with-owned-mutex-wait mu
+      (if (with-completion-fifo-gate mu
             (let* ((ws (hash-get tbl race-id))
                    (keep (if (pair? ws)
                            (filter (lambda (pr) (fx> (:- (car pr) :fixnum) cleared-epoch)) ws)
@@ -454,7 +454,7 @@
   ((required-k     : :fixnum)
    (total-n        : :fixnum)
    (monotone?      : :boolean)
-   (mu             : :mutex)
+   (mu             : :t)
    (ready-comp     : Completion)
    (ok-tbl         : :object)   ;; equal? hash-table: issuer-id -> result value (dedup)
    (err-tbl        : :object)   ;; equal? hash-table: issuer-id -> error
@@ -483,7 +483,7 @@
     (when rdy? (completion-try-post! rc #t))
     (make-calm-quorum-collector
       rk tn monotone?
-      (make-mutex 'kont-calm-q)
+      (make-completion-fifo-gate 'kont-calm-q)
       rc
       (make-hash-table) (make-hash-table)
       '() 0 #f cancel-fn
@@ -514,7 +514,7 @@
 (def (calm-quorum-submit! (col : calm-quorum-collector) issuer-id val) => :boolean
   (using (q col :- calm-quorum-collector)
     (let-values (((accepted? post-ready? fire-cancel)
-                  (with-owned-mutex-wait q.mu
+                  (with-completion-fifo-gate q.mu
                     (cond
                      ((or (hash-key? q.ok-tbl issuer-id) (hash-key? q.err-tbl issuer-id))
                       (set! q.dup-replays (fx+ q.dup-replays 1))
@@ -534,7 +534,7 @@
 (def (calm-quorum-record-error! (col : calm-quorum-collector) issuer-id err) => :boolean
   (using (q col :- calm-quorum-collector)
     (let-values (((accepted? post-ready? fire-cancel)
-                  (with-owned-mutex-wait q.mu
+                  (with-completion-fifo-gate q.mu
                     (if (or (hash-key? q.ok-tbl issuer-id) (hash-key? q.err-tbl issuer-id))
                       (values #f #f #f)
                       (begin
@@ -560,7 +560,7 @@
           (fl+ (%rc-now-s) (:- (exact->inexact timeout-s) :flonum))
           %race-timeout-sentinel)
         (completion-wait! q.ready-comp)))
-    (with-owned-mutex-wait q.mu
+    (with-completion-fifo-gate q.mu
       (let* ((nok     (hash-length q.ok-tbl))
              (nerr    (hash-length q.err-tbl))
              (settled (fx+ nok nerr))
@@ -619,7 +619,7 @@
 (def (calm-quorum-stats (col : calm-quorum-collector))
   (using (q col :- calm-quorum-collector)
     (let-values (((nok ner dup c?)
-                  (with-owned-mutex-wait q.mu
+                  (with-completion-fifo-gate q.mu
                     (values (hash-length q.ok-tbl)
                             (hash-length q.err-tbl)
                             q.dup-replays

@@ -13,7 +13,7 @@
 ;;;     CBMC-verified C11 overflow-safe admission & federated headroom primitives.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime)
@@ -145,12 +145,12 @@
 
    (limits 2048 16384 65536)))
 
-(def %cluster-ascent-mu (make-mutex 'kont-cluster-offload-ascent))
+(def %cluster-ascent-mu (make-completion-fifo-gate 'kont-cluster-offload-ascent))
 (def %cluster-ascent-prog-b (make-atomic-box #f))
 
 (def (%get-cluster-offload-program)
   (or (atomic-box-ref %cluster-ascent-prog-b 'acquire)
-      (with-owned-mutex-wait %cluster-ascent-mu
+      (with-completion-fifo-gate %cluster-ascent-mu
         (or (atomic-box-ref %cluster-ascent-prog-b 'acquire)
             (let ((prog (%make-cluster-offload-program)))
               (atomic-box-set! %cluster-ascent-prog-b prog 'release)

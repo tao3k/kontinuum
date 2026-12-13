@@ -31,7 +31,7 @@
 (import :std/interface
         :std/iter
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         "../types/objects.ss"
         "../contracts/objects.ss"
         "../protocols/types.ss"
@@ -155,7 +155,7 @@
         (max 0 default-ttl-ms)
         (if auto-evict? #t #f)
         on-evict-fn
-        (make-mutex name)
+        (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate))
         (make-hash-table)
         (make-hash-table-eq)
         (make-cache-stat-slot-slab 1)
@@ -185,7 +185,7 @@
   (void))
 
 (def (%with-cache-lock (s : bounded-cache-store) thunk)
-  (with-owned-mutex-wait (bounded-cache-store-mu s)
+  (with-completion-fifo-gate (bounded-cache-store-mu s)
     (thunk)))
 
 ;; Sync wait-free atomic counters (called strictly under `mu`).

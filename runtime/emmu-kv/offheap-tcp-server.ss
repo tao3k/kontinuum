@@ -21,7 +21,7 @@
         :std/actor
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         :std/crypto/cipher
         :tao3k/kontinuum/std/ops/hash-ops
@@ -38,7 +38,7 @@
 
 (defrules with-srv-mutex ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
 (def (%srv-deadline-from-ms (timeout-ms : :fixnum))
   (let ((eff-ms (fxmax 0 timeout-ms)))
@@ -229,7 +229,7 @@
            (s (make-tcp-data-server
                 dst-ring n-lanes ports req-aead? req-0ulp? auto-rec?
                 ke km listeners active threads
-                (make-mutex 'kont-tcp-srv-sock)
+                (make-completion-fifo-gate 'kont-tcp-srv-sock)
                 (make-atomic-fxbox 0)
                 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
                 0 #f 0 0 0 0 0)))

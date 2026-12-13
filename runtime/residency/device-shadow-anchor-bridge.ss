@@ -30,7 +30,7 @@
 ;;; ZERO raw `mutex-lock!`/`mutex-unlock!` (`RAW_MUTEX_RESIDENCY=0`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
@@ -245,7 +245,7 @@
                             'hbm-only))
                   (sh-b   (if (eq? tier 'dual-shadow) (* n-slabs slab-b) 0)))
              ;; 3. Atomically record session anchor entry (monotonically advancing generation)
-             (with-owned-mutex-wait (.@ self mu)
+             (with-completion-fifo-gate (.@ self mu)
                (let* ((prev (hash-get (.@ self entries) session-id))
                       (was-adv? (and (metal-shadow-anchor-entry? prev)
                                      (fx> n-toks (length (metal-shadow-anchor-entry-anchor-tokens prev)))))
@@ -274,7 +274,7 @@
     (if (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0))
       (values 'closed 0)
       (let-values (((found? c-ep old-tier)
-                    (with-owned-mutex-wait (.@ self mu)
+                    (with-completion-fifo-gate (.@ self mu)
                       (let ((ent (and (string? session-id) (hash-get (.@ self entries) session-id))))
                         (if (metal-shadow-anchor-entry? ent)
                           (begin
@@ -289,7 +289,7 @@
                         (if (or (eq? old-tier 'dual-shadow) (eq? old-tier 'hbm-only))
                           (.call (.@ self tier-cascade) .drop-hbm-to-dram! session-id c-ep)
                           (values 'already-dram 0))))
-            (with-owned-mutex-wait (.@ self mu)
+            (with-completion-fifo-gate (.@ self mu)
               (let ((ent (hash-get (.@ self entries) session-id)))
                 (when (metal-shadow-anchor-entry? ent)
                   (when (or (eq? st 'zero-copy-shadow-redrop) (eq? st 'copied-to-dram) (eq? st 'already-dram))
@@ -306,7 +306,7 @@
            (next-block-specs #f) (seam-defuse-tokens 0))
     (if (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0))
       (make-metal-turn-resume-plan 'cold-full-prefill 'closed 0 -1 0 0 '() '() #f '())
-      (let ((ent (with-owned-mutex-wait (.@ self mu)
+      (let ((ent (with-completion-fifo-gate (.@ self mu)
                    (and (string? session-id) (hash-get (.@ self entries) session-id)))))
         (cond
           ((not (metal-shadow-anchor-entry? ent))
@@ -411,7 +411,7 @@
   ;; Cleanly retire a Metal session's anchor & deferred Pre-RoPE frames on handle close.
   .retire-session!:
   (lambda (session-id)
-    (let ((fids (with-owned-mutex-wait (.@ self mu)
+    (let ((fids (with-completion-fifo-gate (.@ self mu)
                   (let ((ent (and (string? session-id) (hash-get (.@ self entries) session-id))))
                     (if (metal-shadow-anchor-entry? ent)
                       (let ((ids (metal-shadow-anchor-entry-block-ids ent)))
@@ -426,7 +426,7 @@
 
   .session-info:
   (lambda (session-id)
-    (with-owned-mutex-wait (.@ self mu)
+    (with-completion-fifo-gate (.@ self mu)
       (let ((ent (and (string? session-id) (hash-get (.@ self entries) session-id))))
         (if (metal-shadow-anchor-entry? ent)
           `((tier            . ,(metal-shadow-anchor-entry-tier ent))
@@ -441,7 +441,7 @@
 
   .snapshot:
   (lambda ()
-    (let ((n-sess (with-owned-mutex-wait (.@ self mu) (hash-length (.@ self entries)))))
+    (let ((n-sess (with-completion-fifo-gate (.@ self mu) (hash-length (.@ self entries)))))
       `((active-sessions            . ,n-sess)
         (shadow-captures            . ,(atomic-fxbox-ref (.@ self shadow-captures-b) (memory-order acquire)))
         (shadow-demotions           . ,(atomic-fxbox-ref (.@ self shadow-demotions-b) (memory-order acquire)))
@@ -457,7 +457,7 @@
   .close!:
   (lambda ()
     (when (fx= (atomic-fxbox-swap! (.@ self closed-b) 1 (memory-order acquire-release)) 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (hash-clear! (.@ self entries)))
       (when (.@ self owns-children?)
         (with-catch void (lambda () (.call (.@ self tier-cascade) .close!)))
@@ -484,7 +484,7 @@
       comp-fabric: cf
       tier-cascade: tc
       owns-children?: owns?
-      mu: (make-mutex 'metal-shadow-anchor-coord)
+      mu: (make-completion-fifo-gate 'metal-shadow-anchor-coord)
       closed-b: (make-atomic-fxbox 0)
       entries: (make-hash-table)
       advance-gen-b: (make-atomic-fxbox 0)

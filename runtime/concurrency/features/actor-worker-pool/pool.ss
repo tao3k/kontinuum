@@ -16,7 +16,7 @@
 (import :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -136,7 +136,7 @@
          (actors (make-vector bg #f))
          (scratch-bufs (make-vector w #f))
          (work-msgs (make-vector bg #f))
-         (dispatch-mu (make-mutex 'kont-actor-pool-dispatch))
+         (dispatch-mu (make-completion-fifo-gate 'kont-actor-pool-dispatch))
          (epoch-b (make-atomic-fxbox 0))
          (closed-b (make-atomic-fxbox 0))
          (start-hook (if (procedure? on-worker-start)
@@ -187,11 +187,11 @@
     (make-actor-worker-pool w cap req-chs done-ch actors scratch-bufs work-msgs
                             dispatch-mu epoch-b closed-b)))
 
-;; Exact-once idempotent shutdown serialized under `:std/sync/mutex-guard`:
+;; Exact-once idempotent shutdown serialized under `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)`:
 ;; signals every worker actor, joins all actors, and closes every channel.
 (def (actor-worker-pool-close! (pool : actor-worker-pool)) => :void
   (using (p pool :- actor-worker-pool)
-    (with-owned-mutex-wait p.dispatch-mu
+    (with-completion-fifo-gate p.dispatch-mu
       (when (fx= (:- (atomic-fxbox-compare-and-swap!
                        p.closed-b 0 1 (memory-order acquire-release))
                      :fixnum)
@@ -242,7 +242,7 @@
     worker-err))
 
 ;; Execute `(worker-fn tid scratch-buf lo hi)` across static disjoint slices
-;; covering `[0, n)`. Serialized under `:std/sync/mutex-guard` with unwind-safe
+;; covering `[0, n)`. Serialized under `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)` with unwind-safe
 ;; completion draining so partial dispatch or lane-0 faults never leave stale
 ;; epoch tokens in `done-ch`.
 (def (actor-pool-for-each-range! (pool : actor-worker-pool)
@@ -252,7 +252,7 @@
   => :fixnum
   (using (p pool :- actor-worker-pool)
     (:-
-      (with-owned-mutex-wait p.dispatch-mu
+      (with-completion-fifo-gate p.dispatch-mu
         (when (actor-worker-pool-closed? pool)
           (error "actor-worker-pool is closed"))
         (if (fx<= n 0)
@@ -374,8 +374,8 @@
 
 (def (create-actor-pool-lease-slot) => actor-pool-lease-slot
   (make-actor-pool-lease-slot
-    (make-mutex 'kont-actor-lease-lifecycle)
-    (make-mutex 'kont-actor-lease-slot)
+    (make-completion-fifo-gate 'kont-actor-lease-lifecycle)
+    (make-completion-fifo-gate 'kont-actor-lease-slot)
     #f
     0
     (make-atomic-fxbox 0)
@@ -388,7 +388,7 @@
 (def (actor-pool-lease-slot-active-workers (slot : actor-pool-lease-slot)) => :fixnum
   (using (s slot :- actor-pool-lease-slot)
     (:-
-      (with-owned-mutex-wait s.mu
+      (with-completion-fifo-gate s.mu
         (let ((c s.active-cell))
           (if (%actor-pool-lease-cell? c)
             (%actor-pool-lease-cell-workers (:- c %actor-pool-lease-cell))
@@ -398,7 +398,7 @@
 (def (actor-pool-lease-slot-inflight (slot : actor-pool-lease-slot)) => :fixnum
   (using (s slot :- actor-pool-lease-slot)
     (:-
-      (with-owned-mutex-wait s.mu
+      (with-completion-fifo-gate s.mu
         (let ((c s.active-cell))
           (if (%actor-pool-lease-cell? c)
             (%actor-pool-lease-cell-inflight (:- c %actor-pool-lease-cell))
@@ -445,7 +445,7 @@
   (using ((s slot :- actor-pool-lease-slot)
           (c cell :- %actor-pool-lease-cell))
     (let ((wake-comp
-           (with-owned-mutex-wait s.mu
+           (with-completion-fifo-gate s.mu
              (when (fx> c.inflight 0)
                (set! c.inflight (fx- c.inflight 1)))
              (if (and c.retiring? (fx= c.inflight 0) (Completion? c.drain-comp))
@@ -468,7 +468,7 @@
         (cap (fxmax 16 scratch-cap)))
     (using (s slot :- actor-pool-lease-slot)
       (let ((fast
-             (with-owned-mutex-wait s.mu
+             (with-completion-fifo-gate s.mu
                (when (actor-pool-lease-slot-closed? slot)
                  (%lease-metric-inc! slot %lease-metric-rejects)
                  (error "actor-pool-lease-slot is closed"))
@@ -487,9 +487,9 @@
         (if (%actor-pool-lease-cell? fast)
           (:- fast %actor-pool-lease-cell)
           (:-
-            (with-owned-mutex-wait s.lifecycle-mu
+            (with-completion-fifo-gate s.lifecycle-mu
               (let ((existing
-                     (with-owned-mutex-wait s.mu
+                     (with-completion-fifo-gate s.mu
                        (when (actor-pool-lease-slot-closed? slot)
                          (%lease-metric-inc! slot %lease-metric-rejects)
                          (error "actor-pool-lease-slot is closed"))
@@ -516,7 +516,7 @@
                                       (with-catch void (lambda () (actor-worker-pool-close! np)))
                                       (raise e))
                                     (lambda ()
-                                      (with-owned-mutex-wait s.mu
+                                      (with-completion-fifo-gate s.mu
                                         (when (actor-pool-lease-slot-closed? slot)
                                           (%lease-metric-inc! slot %lease-metric-rejects)
                                           (error "actor-pool-lease-slot is closed"))
@@ -565,9 +565,9 @@
 ;; open for subsequent reuse.
 (def (actor-pool-lease-shutdown! (slot : actor-pool-lease-slot)) => :void
   (using (s slot :- actor-pool-lease-slot)
-    (with-owned-mutex-wait s.lifecycle-mu
+    (with-completion-fifo-gate s.lifecycle-mu
       (let-values (((old-cell drain-comp)
-                    (with-owned-mutex-wait s.mu
+                    (with-completion-fifo-gate s.mu
                       (let ((c s.active-cell))
                         (set! s.active-cell #f)
                         (if (%actor-pool-lease-cell? c)
@@ -640,7 +640,7 @@
 
 (def (create-lane-scratch-registry (factory : :procedure)) => lane-scratch-registry
   (make-lane-scratch-registry
-    (make-mutex 'kont-lane-scratch-registry)
+    (make-completion-fifo-gate 'kont-lane-scratch-registry)
     (make-atomic-box '#())
     factory
     (make-atomic-fxbox 0)))
@@ -654,7 +654,7 @@
     (:- (atomic-fxbox-ref r.grow-count-b (memory-order acquire)) :fixnum)))
 
 ;; Wait-free acquire fast path; monotonic prefix-preserving growth under
-;; `:std/sync/mutex-guard` with release publication on growth.
+;; `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)` with release publication on growth.
 (def (lane-scratch-registry-ensure! (reg : lane-scratch-registry) (n-lanes : :fixnum)) => :vector
   (let ((req (fxmax 0 n-lanes)))
     (using (r reg :- lane-scratch-registry)
@@ -662,7 +662,7 @@
         (if (fx>= (vector-length cur) req)
           cur
           (:-
-            (with-owned-mutex-wait r.mu
+            (with-completion-fifo-gate r.mu
               (let ((v (:- (atomic-box-ref r.lanes-box (memory-order acquire)) :vector)))
                 (if (fx>= (vector-length v) req)
                   v

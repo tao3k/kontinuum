@@ -17,7 +17,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         :std/sync/atomic
-        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         (prefix-in :tao3k/kontinuum/std/algorithms/epistemic-governor gov.)
@@ -183,7 +183,7 @@
            guard-ir-digest: guard-ir-digest
            choice-context: (.@ eva choice-context))
           (%sync-active-bytes! rs)
-          (with-lock (short-circuit-emmu-state-mu rs)
+          (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
             (lambda ()
               (let ((wr (short-circuit-emmu-state-warm-residuals rs))
                     (ne (short-circuit-emmu-state-nvme-evicted rs)))
@@ -203,7 +203,7 @@
                     (gambit-emmu-slab-record-clean-hit-ex! slab slot)))
         (when transitioned-now?
           (atomic-fxbox-fetch-add! (short-circuit-emmu-state-graduations rs) 1 (memory-order release))
-          (with-lock (short-circuit-emmu-state-mu rs)
+          (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
             (lambda ()
               ;; Re-verify slot was not concurrently demoted by `record-deopt!`.
               (when (and (gambit-emmu-slab-graduated? slab slot)
@@ -218,7 +218,7 @@
     (let ((rs (.@ self rt-state)))
       (atomic-fxbox-fetch-add! (short-circuit-emmu-state-deopts rs) 1 (memory-order relaxed))
       (let ((new-r (gambit-emmu-slab-record-counterexample! (short-circuit-emmu-state-slab rs) slot delta)))
-        (with-lock (short-circuit-emmu-state-mu rs)
+        (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
           (lambda () (values new-r (hash-get (short-circuit-emmu-state-warm-residuals rs) slot)))))))
 
   ;; Tombstone-free backward-shift revocation (`REQ-ESDH-2`) + exact active-bytes sync (`REQ-ESDH-5`).
@@ -232,7 +232,7 @@
        (lambda (slot)
          (when (and (fixnum? slot) (fx>= slot 0) (fx< slot cap))
            (gambit-emmu-slab-revoke-with-dir! slab slot)
-           (with-lock (short-circuit-emmu-state-mu rs)
+           (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
              (lambda ()
                (hash-remove! (short-circuit-emmu-state-warm-residuals rs) slot)
                (hash-remove! (short-circuit-emmu-state-nvme-evicted rs) slot)
@@ -277,7 +277,7 @@
   elevator-enqueue!:
   (lambda (actor-id eva foreground? now-us (payload #f))
     (let ((rs (.@ self rt-state)))
-      (with-lock (short-circuit-emmu-state-mu rs)
+      (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
         (lambda ()
           (let ((item (.o (actor-id := actor-id) (eva := eva) (foreground? := foreground?)
                           (enqueue-us := now-us) (payload := payload)))
@@ -288,7 +288,7 @@
   elevator-should-dispatch?:
   (lambda (runnable-symbolic now-us)
     (let ((rs (.@ self rt-state)))
-      (with-lock (short-circuit-emmu-state-mu rs)
+      (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
         (lambda ()
           (let* ((q (short-circuit-emmu-state-elevator-queue rs))
                  (depth (length q)))
@@ -308,7 +308,7 @@
   elevator-drain!:
   (lambda ()
     (let ((rs (.@ self rt-state)))
-      (with-lock (short-circuit-emmu-state-mu rs)
+      (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
         (lambda ()
           (let ((items (reverse (short-circuit-emmu-state-elevator-queue rs))))
             (set! (short-circuit-emmu-state-elevator-queue rs) '())
@@ -395,7 +395,7 @@
                         (gambit-emmu-slab-hydrate-atomic-with-dir!
                           slab disk-words disk-cap resolve-morphism %eva-key-parts)))
             ;; Clear stale `warm-residuals` & `nvme-evicted` so hot reloads NEVER leak old residuals.
-            (with-lock (short-circuit-emmu-state-mu rs)
+            (call-with-completion-fifo-gate (short-circuit-emmu-state-mu rs)
               (lambda ()
                 (hash-clear! (short-circuit-emmu-state-warm-residuals rs))
                 (hash-clear! (short-circuit-emmu-state-nvme-evicted rs))))
@@ -484,7 +484,7 @@
          (slab      (gambit-emmu-slab-create cells))
          (rx-ring   (still-byte-ring-create 64 512))
          (tx-ring   (still-byte-ring-create 64 512))
-         (mu        (make-mutex 'short-circuit-emmu))
+         (mu        (make-completion-fifo-gate 'short-circuit-emmu))
          (warm-res  (make-hash-table))
          (nvme-ev   (make-hash-table))
          (b-ready   (make-atomic-fxbox 0))

@@ -19,7 +19,7 @@
 ;;;        EMMU-KV GPU dispatch plans.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api)
 
 (export
@@ -92,13 +92,13 @@
 
    (limits 256 4096 16384)))
 
-(def %spec-tree-ascent-mu (make-mutex 'kont-spec-tree-ascent))
+(def %spec-tree-ascent-mu (make-completion-fifo-gate 'kont-spec-tree-ascent))
 (def %spec-tree-ascent-prog-box (make-atomic-box #f))
 (def %spec-tree-cert-cache (make-hash-table))
 
 (def (%get-spec-tree-ascent-prog)
   (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %spec-tree-ascent-mu
+      (with-completion-fifo-gate %spec-tree-ascent-mu
         (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
             (let ((p (%make-spec-tree-ascent-program)))
               (atomic-box-set! %spec-tree-ascent-prog-box p (memory-order release))
@@ -120,7 +120,7 @@
          (key (and (> n 0) (= (s32vector-ref parents-s32 0) -1)
                    (%spec-tree-topo-key parents-s32 n retracted-list)))
          (hit (and key
-                   (with-owned-mutex-wait %spec-tree-ascent-mu
+                   (with-completion-fifo-gate %spec-tree-ascent-mu
                      (hash-get %spec-tree-cert-cache key)))))
     (if hit
       hit
@@ -176,7 +176,7 @@
                              (and (null? cycles) topo-ok?)
                              n cycles retracted masks depths)))
                 (when (and key (causal-spec-tree-cert-ok? cert))
-                  (with-owned-mutex-wait %spec-tree-ascent-mu
+                  (with-completion-fifo-gate %spec-tree-ascent-mu
                     (when (>= (hash-length %spec-tree-cert-cache) 512)
                       (hash-clear! %spec-tree-cert-cache))
                     (hash-put! %spec-tree-cert-cache key cert)))

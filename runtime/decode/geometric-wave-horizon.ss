@@ -17,7 +17,7 @@
 ;;;   - Quint:    `dev/proofs/quint/geometric_wave_horizon_spec.qnt`
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type define-type Record Bool Exactly)
         (only-in :clan/poo/number Integer))
@@ -322,7 +322,7 @@
    (post-close-rejected-b  : :t)       ;; atomic-fxbox
    (compiled-templates-b   : :t)       ;; atomic-fxbox
    (compiled-replay-psos-b : :t)       ;; atomic-fxbox
-   (mu                     : :t))      ;; owned-mutex from :std/sync/mutex-guard
+   (mu                     : :t))      ;; owned-mutex from (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
   final: #t
   transparent: #t
   id: tao3k/kontinuum#dyadic-prewarm-coordinator)
@@ -340,7 +340,7 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
-    (make-mutex name)))
+    (make-completion-fifo-gate name)))
 
 (def (dyadic-prewarm-closed? (coord : dyadic-prewarm-coordinator)) => :boolean
   (using (c coord :- dyadic-prewarm-coordinator)
@@ -352,7 +352,7 @@
 
 (def (dyadic-prewarm-bump-policy-rev! (coord : dyadic-prewarm-coordinator)) => :fixnum
   (using (c coord :- dyadic-prewarm-coordinator)
-    (:- (with-owned-mutex-wait c.mu
+    (:- (with-completion-fifo-gate c.mu
           (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
             (atomic-fxbox-ref c.policy-rev-b (memory-order acquire))
             (fx+ (atomic-fxbox-fetch-add! c.policy-rev-b 1 (memory-order release)) 1)))
@@ -373,7 +373,7 @@
                 (atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
            'already-warm)
           (else
-           (with-owned-mutex-wait c.mu
+           (with-completion-fifo-gate c.mu
              (let ((closed-v (atomic-fxbox-ref c.closed-b (memory-order acquire)))
                    (pol-rev  (atomic-fxbox-ref c.policy-rev-b (memory-order acquire)))
                    (warm-rev (atomic-fxbox-ref c.prewarm-rev-b (memory-order acquire))))
@@ -399,7 +399,7 @@
 
 (def (dyadic-prewarm-close! (coord : dyadic-prewarm-coordinator)) => :boolean
   (using (c coord :- dyadic-prewarm-coordinator)
-    (:- (with-owned-mutex-wait c.mu
+    (:- (with-completion-fifo-gate c.mu
           (let ((first? (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)))
             (when first?
               (atomic-fxbox-fetch-add! c.close-count-b 1 (memory-order release)))

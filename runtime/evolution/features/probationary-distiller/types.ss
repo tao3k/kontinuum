@@ -36,7 +36,7 @@
 
 ;; Candidate record: #(cone-mask answer-text count seq promoted?)
 (defstruct probationary-distiller
-  ((mu                    : :mutex)
+  ((mu                    : :t)
    (closed-b              : :t) ;; atomic-fxbox: 0=open, 1=closed
    (max-entries           : :fixnum)
    (k-box                 : :t) ;; atomic-fxbox in [1, 16]

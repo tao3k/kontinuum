@@ -17,7 +17,7 @@
 ;;;   - Quint:    `dev/proofs/quint/unified_wave_compiler_spec.qnt`
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def .@)
         (only-in :clan/poo/type define-type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer)
@@ -389,7 +389,7 @@
 (def (create-shared-encoder-cell (name : :symbol := 'shared-wave-encoder)) => shared-encoder-cell
   (make-shared-encoder-cell
     name
-    (make-mutex name)
+    (make-completion-fifo-gate name)
     (make-atomic-box #f)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -420,7 +420,7 @@
           (begin
             (atomic-fxbox-fetch-add! c.bind-hits-b 1 (memory-order relaxed))
             fast)
-          (with-owned-mutex-wait c.mu
+          (with-completion-fifo-gate c.mu
             (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
               #f
               (let ((cur (atomic-box-ref c.encoder-b (memory-order acquire))))
@@ -452,7 +452,7 @@
              (cur (atomic-fxbox-ref c.classes-mask-b (memory-order acquire))))
         (if (not (fx= (fxand cur bit) 0))
           (%popcount-7 cur)
-          (with-owned-mutex-wait c.mu
+          (with-completion-fifo-gate c.mu
             (let* ((now  (atomic-fxbox-ref c.classes-mask-b (memory-order acquire)))
                    (next (fxior now bit)))
               (atomic-fxbox-set! c.classes-mask-b next (memory-order release))
@@ -462,7 +462,7 @@
   (using (c cell :- shared-encoder-cell)
     (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
       (atomic-fxbox-ref c.tape-rev-b (memory-order acquire))
-      (with-owned-mutex-wait c.mu
+      (with-completion-fifo-gate c.mu
         (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
           (atomic-fxbox-ref c.tape-rev-b (memory-order acquire))
           (begin
@@ -474,7 +474,7 @@
   (using (c cell :- shared-encoder-cell)
     (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
       (atomic-fxbox-ref c.tape-rev-b (memory-order acquire))
-      (with-owned-mutex-wait c.mu
+      (with-completion-fifo-gate c.mu
         (if (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0))
           (atomic-fxbox-ref c.tape-rev-b (memory-order acquire))
           (begin
@@ -486,7 +486,7 @@
   (using (c cell :- shared-encoder-cell)
     (let ((first? (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)))
       (when first?
-        (with-owned-mutex-wait c.mu
+        (with-completion-fifo-gate c.mu
           (atomic-box-swap! c.encoder-b #f (memory-order acquire-release))
           (atomic-fxbox-set! c.classes-mask-b 0 (memory-order release))))
       first?)))

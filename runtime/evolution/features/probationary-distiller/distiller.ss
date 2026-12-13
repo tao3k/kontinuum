@@ -12,7 +12,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@ .slot? object?)
         "types.ss")
 
@@ -45,7 +45,7 @@
         (k   (fxmax 1 (fxmin 16 k-threshold)))
         (as  (fxmax 0 (fxmin 1024 auto-seal-every))))
     (make-probationary-distiller
-      (make-mutex 'probationary-distiller)
+      (make-completion-fifo-gate 'probationary-distiller)
       (make-atomic-fxbox 0)
       cap
       (make-atomic-fxbox k)
@@ -68,7 +68,7 @@
 ;; Exact-once quiescent shutdown fence: synchronizes under `d.mu`, flips
 ;; `closed-b` to 1, and clears pending candidates so no post-close promotions fire.
 (def (probationary-distiller-close! (d : probationary-distiller)) => :boolean
-  (:- (with-owned-mutex-wait d.mu
+  (:- (with-completion-fifo-gate d.mu
         (let ((first? (fx= (atomic-fxbox-swap! d.closed-b 1 (memory-order acquire-release)) 0)))
           (when first?
             (atomic-fxbox-fetch-add! d.purge-epoch-box 1 (memory-order release))
@@ -101,7 +101,7 @@
 (def (probationary-distiller-note-promotion-and-check-seal! (d : probationary-distiller)) => :boolean
   (if (probationary-distiller-closed? d)
     #f
-    (:- (with-owned-mutex-wait d.mu
+    (:- (with-completion-fifo-gate d.mu
           (let ((cadence (atomic-fxbox-ref d.auto-seal-every-box (memory-order acquire))))
             (if (or (probationary-distiller-closed? d) (fx<= cadence 0))
               #f
@@ -148,7 +148,7 @@
     (let* ((key (%distiller-key prompt-hash contract-hash cone-mask))
            (seq (fx+ (atomic-fxbox-fetch-add! d.seq-box 1 (memory-order relaxed)) 1))
            (tbl d.table))
-      (with-owned-mutex-wait d.mu
+      (with-completion-fifo-gate d.mu
         (if (probationary-distiller-closed? d)
           (values 'closed 0)
           (let ((k-req  (atomic-fxbox-ref d.k-box (memory-order acquire)))
@@ -209,7 +209,7 @@
   (if (fx= dirty-cone-mask 0)
     0
     (let* ((tbl d.table)
-           (n (:- (with-owned-mutex-wait d.mu
+           (n (:- (with-completion-fifo-gate d.mu
                     (let ((victims '()))
                       (atomic-fxbox-fetch-add! d.purge-epoch-box 1 (memory-order release))
                       (hash-for-each
@@ -228,7 +228,7 @@
 
 (def (probationary-distiller-purge-all! (d : probationary-distiller)) => :fixnum
   (let* ((tbl d.table)
-         (n (:- (with-owned-mutex-wait d.mu
+         (n (:- (with-completion-fifo-gate d.mu
                   (atomic-fxbox-fetch-add! d.purge-epoch-box 1 (memory-order release))
                   (let ((cnt (hash-length tbl)))
                     (when (fx> cnt 0) (hash-clear! tbl))
@@ -239,7 +239,7 @@
     n))
 
 (def (probationary-distiller-candidate-count (d : probationary-distiller)) => :fixnum
-  (:- (with-owned-mutex-wait d.mu
+  (:- (with-completion-fifo-gate d.mu
         (hash-length d.table))
       :fixnum))
 

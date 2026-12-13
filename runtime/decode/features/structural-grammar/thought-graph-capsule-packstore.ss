@@ -24,7 +24,7 @@
 
 (import :std/os/pid
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
@@ -108,12 +108,12 @@
   => thought-capsule-cache
   (let ((c (%norm-pow2-cap capacity-slots)))
     (make-thought-capsule-cache
-      (make-mutex 'thought-capsule-cache)
+      (make-completion-fifo-gate 'thought-capsule-cache)
       c policy-epoch (make-vector c #f) (make-hash-table) 0 0 0)))
 
 (def (thought-capsule-cache-count (cache : thought-capsule-cache)) => :fixnum
   (using (c cache :- thought-capsule-cache)
-    (:- (with-owned-mutex-wait c.mu
+    (:- (with-completion-fifo-gate c.mu
           (let lp ((i 0) (n 0))
             (if (fx>= i c.capacity-slots) n
                 (lp (fx+ i 1) (if (vector-ref c.slots i) (fx+ n 1) n)))))
@@ -140,7 +140,7 @@
         (if (not v.admitted?)
           v.reason
           (let ((k (%capsule-cache-key cp.spec-digest-u60 cp.goal-id)))
-            (with-owned-mutex-wait cc.mu
+            (with-completion-fifo-gate cc.mu
               (let* ((existing (hash-get cc.key->slot k))
                      (sidx     (if (fixnum? existing)
                                  existing
@@ -166,7 +166,7 @@
   (using (cc cache :- thought-capsule-cache)
     (let* ((sdig (compute-ascent-spec-digest-u60 spec))
            (k    (%capsule-cache-key sdig goal-id)))
-      (with-owned-mutex-wait cc.mu
+      (with-completion-fifo-gate cc.mu
         (let* ((sidx (hash-get cc.key->slot k))
                (hit  (and (fixnum? sidx) (vector-ref cc.slots sidx))))
           (if (and (thought-certified-lemma-capsule? hit)
@@ -366,7 +366,7 @@
            (words (make-u64vector (fx* cap +words-per-cell+) 0))
            (pairs '())
            (cnt   0))
-      (with-owned-mutex-wait cc.mu
+      (with-completion-fifo-gate cc.mu
         (do ((s 0 (fx+ s 1))) ((fx>= s cap))
           (let ((item (vector-ref cc.slots s)))
             (when (thought-certified-lemma-capsule? item)

@@ -23,7 +23,7 @@
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, `RUNTIME_IMPORTS_SERVER=0`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor)
@@ -80,7 +80,7 @@
   => track-switch-coordinator
   (make-track-switch-coordinator
     gov policy
-    (make-mutex 'single-active-track-switcher)
+    (make-completion-fifo-gate 'single-active-track-switcher)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-hash-table-eq)
@@ -100,7 +100,7 @@
     (fx= was 0)))
 
 (def (track-switcher-active-track (sw : track-switch-coordinator))
-  (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+  (with-completion-fifo-gate (track-switch-coordinator-mu sw)
     (track-switch-coordinator-active-track sw)))
 
 (def (track-switcher-active-count (sw : track-switch-coordinator)) => :fixnum
@@ -120,7 +120,7 @@
           (not (procedure? hibernate-fn))
           (not (procedure? rehydrate-fn)))
     #f
-    (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+    (with-completion-fifo-gate (track-switch-coordinator-mu sw)
       (cond
         ((track-switcher-closed? sw) #f)
         ;; RT-126c: Refuse mutating track registrations mid-switch (`switching-b == 1`)!
@@ -190,13 +190,13 @@
     (let ((swb (track-switch-coordinator-switching-b sw)))
       (if (not (fx= (atomic-fxbox-compare-and-swap! swb 0 1 (memory-order acquire-release)) 0))
         (begin
-          (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+          (with-completion-fifo-gate (track-switch-coordinator-mu sw)
             (set! (track-switch-coordinator-switches-denied-busy sw)
               (fx+ (track-switch-coordinator-switches-denied-busy sw) 1)))
           (values #f 'switch-in-progress))
         (try
           (let-values (((cur-id cur-ent)
-                        (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                        (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                           (let* ((aid (track-switch-coordinator-active-track sw))
                                  (ent (and aid (hash-get (track-switch-coordinator-tracks sw) aid))))
                             ;; Phase 1 Dekker Fence: block all new waves on `aid` before borrow check!
@@ -208,7 +208,7 @@
               ((not (single-active-track-entry? cur-ent)) (values #f 'unknown-track))
               ((fx> (floor-governor-model-borrows (track-switch-coordinator-gov sw) cur-id) 0)
                ;; Phase 2a: Concurrent wave already holds borrow -> restore active-track & deny!
-               (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+               (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                  (unless (track-switcher-closed? sw)
                    (set! (track-switch-coordinator-active-track sw) cur-id))
                  (set! (track-switch-coordinator-switches-denied-borrow sw)
@@ -219,7 +219,7 @@
                (let* ((rss0 (%rss-mib-safe))
                       (ok?  (%hibernate-entry! (track-switch-coordinator-gov sw) cur-ent))
                       (rss1 (%rss-mib-safe)))
-                 (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                 (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                    (set! (track-switch-coordinator-last-rss-before-mib sw) rss0)
                    (set! (track-switch-coordinator-last-rss-after-hib-mib sw) rss1)
                    (if ok?
@@ -252,13 +252,13 @@
     (let ((swb (track-switch-coordinator-switching-b sw)))
       (if (not (fx= (atomic-fxbox-compare-and-swap! swb 0 1 (memory-order acquire-release)) 0))
         (begin
-          (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+          (with-completion-fifo-gate (track-switch-coordinator-mu sw)
             (set! (track-switch-coordinator-switches-denied-busy sw)
               (fx+ (track-switch-coordinator-switches-denied-busy sw) 1)))
           (values #f 'switch-in-progress))
         (try
           (let-values (((cur-id cur-ent tgt-ent)
-                        (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                        (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                           (let* ((aid (track-switch-coordinator-active-track sw))
                                  (tbl (track-switch-coordinator-tracks sw))
                                  (cen (and aid (hash-get tbl aid)))
@@ -274,7 +274,7 @@
                (values #t 'already-active))
               ((and cur-id
                     (fx> (floor-governor-model-borrows (track-switch-coordinator-gov sw) cur-id) 0))
-               (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+               (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                  (unless (track-switcher-closed? sw)
                    (set! (track-switch-coordinator-active-track sw) cur-id))
                  (set! (track-switch-coordinator-switches-denied-borrow sw)
@@ -290,7 +290,7 @@
                       (rss1  (%rss-mib-safe)))
                  (if (not hib?)
                    (begin
-                     (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                     (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                        (unless (track-switcher-closed? sw)
                          (set! (track-switch-coordinator-active-track sw) cur-id))
                        (set! (track-switch-coordinator-last-rss-before-mib sw) rss0)
@@ -300,7 +300,7 @@
                      (values #f 'outgoing-hibernate-failed))
                    (begin
                      ;; Outgoing track is now physically hibernated (`active_gpu_tracks == 0`)
-                     (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                     (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                        (set! (track-switch-coordinator-active-track sw) #f)
                        (set! (track-switch-coordinator-last-rss-before-mib sw) rss0)
                        (set! (track-switch-coordinator-last-rss-after-hib-mib sw) rss1)
@@ -316,7 +316,7 @@
                                               (or (not req-nom?) (eq? pressure 'nominal)))))
                          (if (or (track-switcher-closed? sw) (not press-ok?))
                            (begin
-                             (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                             (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                                (set! (track-switch-coordinator-switches-denied-press sw)
                                  (fx+ (track-switch-coordinator-switches-denied-press sw) 1)))
                              (values #f 'host-pressure-denied))
@@ -327,7 +327,7 @@
                              ;; hibernate `tgt-ent` off-lock so ZERO zombie GPU models leak!
                              (when (and reh? closed-after?)
                                (%hibernate-entry! gov tgt-ent))
-                             (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                             (with-completion-fifo-gate (track-switch-coordinator-mu sw)
                                (set! (track-switch-coordinator-last-rss-after-reh-mib sw) rss2)
                                (if (and reh? (not closed-after?) (not (track-switcher-closed? sw)))
                                  (begin
@@ -346,7 +346,7 @@
             (atomic-fxbox-set! swb 0 (memory-order release))))))))
 
 (def (track-switcher-telemetry (sw : track-switch-coordinator))
-  (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+  (with-completion-fifo-gate (track-switch-coordinator-mu sw)
     (let ((aid (track-switch-coordinator-active-track sw)))
       (hash ("active_track"           (if aid (symbol->string aid) "none"))
             ("active_gpu_tracks"      (if aid 1 0))

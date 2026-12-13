@@ -13,7 +13,7 @@
 
 (import (only-in :std/crypto/digest sha256)
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le)
         (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
@@ -349,7 +349,7 @@
   (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd c)))
 
 (def (%with-gdc-lock (c : GracefulDrainCoordinator) thunk)
-  (with-owned-mutex-wait (GracefulDrainCoordinator-mu c)
+  (with-completion-fifo-gate (GracefulDrainCoordinator-mu c)
     (thunk)))
 
 (def (%read-committed-epoch epoch-path)
@@ -438,7 +438,7 @@
           (%write-committed-epoch! epath next-epoch)
           (values #t 200
                   (make-GracefulDrainCoordinator
-                    (make-mutex 'emmu-graceful-drain)
+                    (make-completion-fifo-gate 'emmu-graceful-drain)
                     checkpoint-dir lpath epath dev pid next-epoch ddig
                     'active 0 0 0 0 0 0 0 #f))))))))
 

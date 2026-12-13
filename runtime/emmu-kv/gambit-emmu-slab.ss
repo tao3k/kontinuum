@@ -25,7 +25,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/threads)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate))
 
 (declare (not safe) (block))
 
@@ -228,7 +228,7 @@
                            seqs disp (make-atomic-fxbox 1)
                            (make-atomic-fxbox 0) (car sp-pair) (cdr sp-pair)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                           (make-atomic-fxbox 0) (make-mutex 'gambit-emmu-slab))))
+                           (make-atomic-fxbox 0) (make-completion-fifo-gate 'gambit-emmu-slab))))
 
 (def (gambit-emmu-slab-cell-offset (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
   (emmu-slab-cell-base s.pad-slots (##fxand slot s.index-mask)))
@@ -254,7 +254,7 @@
 
 (def (%seqlock-write! (s : gambit-emmu-slab) (idx : :fixnum) body-thunk)
   (let ((box (##vector-ref s.seqlocks idx)))
-    (with-lock s.mu (lambda () (%with-seqlock-locked! box body-thunk)))))
+    (call-with-completion-fifo-gate s.mu (lambda () (%with-seqlock-locked! box body-thunk)))))
 
 ;; ── Knuth Algorithm R Tombstone-Free Backward-Shift Directory Ops (REQ-ESDH-2 / M38b) ──
 ;; All `*-locked!` helpers require caller to hold `s.mu` and an odd `dir-seqlock`.
@@ -358,7 +358,7 @@
   (let ((ekey (%dir-encode-key key))
         (idx  (##fxand slot s.index-mask))
         (added? #f))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (%with-seqlock-locked! s.dir-seqlock
           (lambda () (set! added? (%dir-insert-locked! s ekey idx))))))
@@ -367,7 +367,7 @@
 (def (gambit-emmu-slab-dir-delete! (s : gambit-emmu-slab) key) => :boolean
   (let ((ekey (%dir-encode-key key))
         (removed? #f))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (%with-seqlock-locked! s.dir-seqlock
           (lambda ()
@@ -378,7 +378,7 @@
     removed?))
 
 (def (gambit-emmu-slab-dir-clear! (s : gambit-emmu-slab)) => :void
-  (with-lock s.mu
+  (call-with-completion-fifo-gate s.mu
     (lambda () (%with-seqlock-locked! s.dir-seqlock (lambda () (%dir-clear-locked! s)))))
   (void))
 
@@ -479,7 +479,7 @@
   (let ((idx  (fxand slot s.index-mask))
         (proc (if (procedure? morphism-proc) morphism-proc %emmu-deopt-sentinel))
         (rad  (fxmax 0 (fxmin radius +emmu-default-trust-radius+))))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (%write-cell-locked! s idx bisim-hash inv-mask domain-tag fwht5 proc rad
                              dusa rule-id guard-ir choice-ctx))))
@@ -501,7 +501,7 @@
         (proc  (if (procedure? morphism-proc) morphism-proc %emmu-deopt-sentinel))
         (rad   (fxmax 0 (fxmin radius +emmu-default-trust-radius+)))
         (added? #f))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (%with-seqlock-locked! s.dir-seqlock
           (lambda ()
@@ -520,7 +520,7 @@
 (def (gambit-emmu-slab-revoke-with-dir! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
   (let ((idx (fxand slot s.index-mask))
         (removed? #f))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (let ((ekey (:- (##u64vector-ref s.slot-dir-keys idx) :fixnum)))
           (if (not (##fx= ekey 0))
@@ -649,7 +649,7 @@
     (if (%slot-graduated-fenced? s idx)
       (values #t #f)
       (let ((grad? #f) (trans? #f))
-        (with-lock s.mu
+        (call-with-completion-fifo-gate s.mu
           (lambda ()
             ;; Check `graduated` under `s.mu` BEFORE opening odd seqlock (zero spurious contention!).
             (if (##fx= (:- (##u64vector-ref v (##fx+ off 10)) :fixnum) 1)
@@ -695,7 +695,7 @@
          (v   (gambit-emmu-slab-cells-u64 s))
          (n-w (fx* cap +emmu-slab-cell-words+))
          (out (make-u64vector n-w 0)))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (let lp ((i 0))
           (when (fx< i n-w)
@@ -767,7 +767,7 @@
                                       (src-words : :u64vector)
                                       (src-cap : :fixnum)
                                       (resolve-morphism #f))
-  (with-lock s.mu
+  (call-with-completion-fifo-gate s.mu
     (lambda () (%hydrate-single-pass-locked! s src-words src-cap resolve-morphism #f))))
 
 ;; Atomic single-pass slab + directory hydration under ONE `s.mu` + ONE odd `dir-seqlock` (`REQ-ESDH-3`).
@@ -778,7 +778,7 @@
                                                 (resolve-morphism #f)
                                                 (key-fn #f))
   (let ((r 0) (rb 0) (sn 0) (ent '()))
-    (with-lock s.mu
+    (call-with-completion-fifo-gate s.mu
       (lambda ()
         (%with-seqlock-locked! s.dir-seqlock
           (lambda ()

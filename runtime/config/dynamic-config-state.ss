@@ -5,7 +5,7 @@
 ;;; Namespace: Runtime.Config
 ;;; Feature:   DynamicConfigState
 ;;;
-;;; Native `:std/sync/atomic` + `:std/sync/mutex-guard` runtime state engine for
+;;; Native `:std/sync/atomic` + `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)` runtime state engine for
 ;;; Kontinuum's unified POO Dynamic Configuration interface (`Profiles.Config` +
 ;;; `Runtime.config`).
 ;;;
@@ -13,14 +13,14 @@
 ;;;   - Wait-free / lock-free hot-path reads (`dynamic-config-active-{gen,proto,desc}`,
 ;;;     `dynamic-config-with-pinned`, `dynamic-config-eval-shadow-candidate`) via
 ;;;     `:std/sync/atomic` `atomic-box` acquire loads and `atomic-fxbox` actor pinning.
-;;;   - Exception-safe serialized writers via `:std/sync/mutex-guard`
+;;;   - Exception-safe serialized writers via `(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)`
 ;;;     (`with-owned-mutex-wait`) — ZERO raw mutex locking, zero lock abandonment.
 ;;;   - Atomic base-generation CAS shadow promotion and `O(1)` bounded rollback ring.
 ;;;   - First-class `models` domain catalog queries bridged to `ModelProfileCatalog`.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO C/FFI.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/misc/ports read-file-string)
         (only-in :clan/poo/object .@ .call .slot?)
         :tao3k/kontinuum/profiles/config/types
@@ -149,14 +149,14 @@
                            (make-atomic-box #f)
                            (make-atomic-box 0.0)
                            (make-atomic-box '())
-                           (make-mutex did))))
+                           (make-completion-fifo-gate (if (symbol? did) did 'dc-domain)))))
               (hash-put! table did ent)))))
       (config-interface-domain-ids iface))
     (make-dc-runtime
       iface
       (make-atomic-box config-dir)
       table
-      (make-mutex 'dynamic-config-rt)
+      (make-completion-fifo-gate 'dynamic-config-rt)
       (make-atomic-box -1.0)
       (make-hash-table-eq))))
 
@@ -179,11 +179,11 @@
   (hash-keys (dc-runtime-domain-table rt)))
 
 (def (dynamic-config-declared-evolution-path rt domain-id)
-  (with-owned-mutex-wait (dc-runtime-dir-mutex rt)
+  (with-completion-fifo-gate (dc-runtime-dir-mutex rt)
     (hash-get (dc-runtime-declared-evo-paths rt) domain-id)))
 
 (def (dynamic-config-set-declared-evolution-path! rt domain-id path)
-  (with-owned-mutex-wait (dc-runtime-dir-mutex rt)
+  (with-completion-fifo-gate (dc-runtime-dir-mutex rt)
     (hash-put! (dc-runtime-declared-evo-paths rt) domain-id path)))
 
 ;; Resolve logical domain id through `Profiles.Config` declarative aliases/tombstones.
@@ -244,7 +244,7 @@
           (finally
             (%saturating-fxbox-dec! paf)))))))
 
-;; Exception-safe serialized writer via native `:std/sync/mutex-guard` (`with-owned-mutex-wait`).
+;; Exception-safe serialized writer via `completion-fifo-gate` (`with-completion-fifo-gate`).
 (def (%update-domain-layers! rt domain-id compute-fn (hot-swap? #t))
   (let ((t0 (dc-now-us)))
     (let-values (((_canon ent alias-notes)
@@ -253,7 +253,7 @@
                     (lambda () (dc-resolve-rt-domain rt domain-id)))))
       (if (not ent)
         (values #f 0 (car alias-notes))
-        (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+        (with-completion-fifo-gate (dc-domain-entry-write-mutex ent)
           (let* ((dom   (dc-domain-entry-domain-obj ent))
                  (base  (.@ dom base-proto))
                  (vfn   (dc-domain-entry-validator-fn ent))
@@ -399,7 +399,7 @@
                     (lambda () (dc-resolve-rt-domain rt domain-id)))))
       (if (not ent)
         (values #f 0 (car alias-notes))
-        (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+        (with-completion-fifo-gate (dc-domain-entry-write-mutex ent)
           (let* ((dom  (dc-domain-entry-domain-obj ent))
                  (cur  (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)))
                  (cgen (vector-ref cur 0))
@@ -453,7 +453,7 @@
                     (lambda () (dc-resolve-rt-domain rt domain-id)))))
       (if (not ent)
         (values #f 0 (car alias-notes))
-        (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+        (with-completion-fifo-gate (dc-domain-entry-write-mutex ent)
           (let ((hist (dc-domain-entry-history-ring ent)))
             (if (and (pair? hist) (pair? (cdr hist)))
               (let* ((cur   (car hist))
@@ -477,7 +477,7 @@
 
 (def (dynamic-config-telemetry rt domain-id)
   (let-values (((canon ent _n) (dc-resolve-rt-domain rt domain-id)))
-    (let ((hist-len (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+    (let ((hist-len (with-completion-fifo-gate (dc-domain-entry-write-mutex ent)
                       (length (dc-domain-entry-history-ring ent))))
           (snap     (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)))
           (lerr     (atomic-box-ref (dc-domain-entry-last-error-ab ent) (memory-order acquire)))

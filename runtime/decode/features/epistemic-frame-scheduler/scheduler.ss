@@ -15,7 +15,7 @@
 ;;;   - `+residency-vm`        (`<= 24 MiB` SLC 3-partition quota guard)
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
@@ -45,7 +45,7 @@
 (def (epistemic-frame-scheduler-create (tlb-slots : :fixnum := 1024))
   (let ((bk (frame-quantum-bank-create)))
     (make-epistemic-frame-scheduler
-     (make-mutex 'epistemic-frame-scheduler)
+     (make-completion-fifo-gate 'epistemic-frame-scheduler)
      (make-atomic-fxbox 0)
      (make-atomic-fxbox (frame-bank-ui-headroom-us bk))
      (epistemic-tlb-slab-create tlb-slots)
@@ -80,7 +80,7 @@
 (def (epistemic-scheduler-begin-vsync-frame! (sched : epistemic-frame-scheduler)
                                              (fg-waiting : :fixnum := 0)
                                              (host-pressure : :fixnum := 0))
-  (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+  (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
     (let ((bk (epistemic-frame-scheduler-frame-bank sched)))
       (if (epistemic-scheduler-closed? sched)
         (frame-quantum-bank-frame-epoch bk)
@@ -110,7 +110,7 @@
   (if (or (epistemic-scheduler-closed? sched)
           (not (two-hit-compile-admitted? seen-count thermal-calm?)))
     -1
-    (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+    (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
       (let ((slab (epistemic-frame-scheduler-tlb-slab sched)))
         (if (or (epistemic-scheduler-closed? sched)
                 (not (epistemic-tlb-within-quota? slab)))
@@ -128,7 +128,7 @@
                                            (dirty-write-mask : :fixnum)) => :fixnum
   (if (epistemic-scheduler-closed? sched)
     0
-    (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+    (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
       (if (epistemic-scheduler-closed? sched)
         0
         (epistemic-tlb-invalidate-cone!
@@ -141,7 +141,7 @@
                                                  (observed-delta : :fixnum))
   (if (epistemic-scheduler-closed? sched)
     0
-    (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+    (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
       (if (epistemic-scheduler-closed? sched)
         0
         (epistemic-tlb-record-counterexample!
@@ -256,7 +256,7 @@
          (req-us (clamp-vsync-slice-us (epistemic-request-desc-est-gpu-us req)))
          (no-alloc? (l3-dispatch-no-allocate? (epistemic-request-desc-est-weight-bytes req))))
     (let-values (((grant headroom)
-                  (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+                  (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
                     (if (epistemic-scheduler-closed? sched)
                       (values 0 (%sched-ui-headroom-us sched))
                       (let* ((g (frame-bank-admit-fg! bank req-us))
@@ -284,7 +284,7 @@
       (atomic-fxbox-fetch-add! (epistemic-frame-scheduler-bg-denied sched) 1)
       0)
     (let ((grant
-            (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+            (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
               (if (epistemic-scheduler-closed? sched)
                 0
                 (let* ((bk (epistemic-frame-scheduler-frame-bank sched))
@@ -313,7 +313,7 @@
 ;; Sealed local policy evolution strictly inside `policy-within-envelope?`.
 (def (epistemic-scheduler-evolve-policy! (sched : epistemic-frame-scheduler)
                                          (cand : sealed-epistemic-policy))
-  (with-owned-mutex-wait (epistemic-frame-scheduler-mu sched)
+  (with-completion-fifo-gate (epistemic-frame-scheduler-mu sched)
     (if (epistemic-scheduler-closed? sched)
       (epistemic-frame-scheduler-policy sched)
       (let ((next (evolve-policy-safe (epistemic-frame-scheduler-policy sched) cand)))

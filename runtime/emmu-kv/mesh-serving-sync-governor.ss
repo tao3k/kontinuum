@@ -23,7 +23,7 @@
 ;;;      escape-safe graceful request drain.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer)
@@ -157,7 +157,7 @@
 (def (create-mesh-refcount-cache (name : :symbol := 'mesh-refcount-cache))
   (make-mesh-refcount-cache
     name
-    (make-mutex name)
+    (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate))
     (make-hash-table)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -166,7 +166,7 @@
 (def (mesh-refcount-cache-acquire! (cache : mesh-refcount-cache) key load-fn
                                    after-load-fn: (after-load-fn #f))
   (using (c cache :- mesh-refcount-cache)
-    (let ((hit (with-owned-mutex-wait c.mu
+    (let ((hit (with-completion-fifo-gate c.mu
                  (let ((cell (hash-get c.entries-ht key)))
                    (if cell
                      (let ((p (unbox cell)))
@@ -178,7 +178,7 @@
           (let ((loaded (load-fn)))
             (when (procedure? after-load-fn)
               (after-load-fn))
-            (with-owned-mutex-wait c.mu
+            (with-completion-fifo-gate c.mu
               (let ((existing (hash-get c.entries-ht key)))
                 (if existing
                   (let ((p (unbox existing)))
@@ -196,7 +196,7 @@
                                    on-evict-fn: (on-evict-fn #f)) => :boolean
   (using (c cache :- mesh-refcount-cache)
     (let ((evicted?
-           (with-owned-mutex-wait c.mu
+           (with-completion-fifo-gate c.mu
              (let ((cell (hash-get c.entries-ht key)))
                (if cell
                  (let* ((p (unbox cell))
@@ -238,7 +238,7 @@
 (def (create-mesh-cow-snapshot-cell (name : :symbol) initial-snap (initial-ver : :fixnum := 1))
   (make-mesh-cow-snapshot-cell
     name
-    (make-mutex name)
+    (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate))
     (make-atomic-box initial-snap)
     (make-atomic-fxbox initial-ver)))
 
@@ -256,7 +256,7 @@
 ;; never observe a bumped version paired with a stale snapshot.
 (def (mesh-cow-snapshot-update! (cell : mesh-cow-snapshot-cell) update-fn)
   (using (c cell :- mesh-cow-snapshot-cell)
-    (with-owned-mutex-wait c.write-mu
+    (with-completion-fifo-gate c.write-mu
       (let ((cur-snap (atomic-box-ref c.snap-box (memory-order acquire)))
             (cur-ver  (atomic-fxbox-ref c.version-box (memory-order acquire))))
         (let-values (((commit? next-snap result) (update-fn cur-snap cur-ver)))

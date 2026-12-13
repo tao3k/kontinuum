@@ -13,7 +13,7 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object
                  .@ .ref .slot? .all-slots object? object-slots
                  $computed-slot-spec?)
@@ -228,7 +228,7 @@
   (let-values (((canon ent _n) (dc-resolve-rt-domain rt domain-id)))
     (let* ((dom      (dc-domain-entry-domain-obj ent))
            (contract (.@ dom contract))
-           (ring     (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+           (ring     (with-completion-fifo-gate (dc-domain-entry-write-mutex ent)
                        (dc-domain-entry-history-ring ent)))
            (cur-gen  (if (pair? ring) (vector-ref (car ring) 0) 0))
            (entries
@@ -429,7 +429,7 @@
     (let lp ((xs ents))
       (if (null? xs)
         (thunk)
-        (with-owned-mutex-wait (dc-domain-entry-write-mutex (car xs))
+        (with-completion-fifo-gate (dc-domain-entry-write-mutex (car xs))
           (lp (cdr xs)))))))
 
 ;; 6. Strictly read-only multi-domain bundle planner (validates contracts,

@@ -14,7 +14,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO server imports, ZERO raw mutex locks.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -96,27 +96,27 @@
   => :boolean
   (qsbr-tri-domain-reclaimable? retire-ep cpu-safe-ep gpu-fence-ep min-parked-ep))
 
-(def *strata-hook-mu*         (make-mutex 'emmu-kv-strata-hooks))
+(def *strata-hook-mu*         (make-completion-fifo-gate 'emmu-kv-strata-hooks))
 (def *strata-parked-cont-reg* #f)
 (def *strata-current-reg-probe* #f)
 (def *strata-fiber-ep-probe*  #f)
 
 (def (moe-strata-attach-continuation-registry! reg) => :void
-  (with-owned-mutex-wait *strata-hook-mu*
+  (with-completion-fifo-gate *strata-hook-mu*
     (set! *strata-parked-cont-reg* (if (continuation-registry? reg) reg #f)))
   (void))
 
 (def (moe-strata-attached-continuation-registry)
-  (with-owned-mutex-wait *strata-hook-mu*
+  (with-completion-fifo-gate *strata-hook-mu*
     *strata-parked-cont-reg*))
 
 (def (moe-strata-attach-current-registry-probe! probe) => :void
-  (with-owned-mutex-wait *strata-hook-mu*
+  (with-completion-fifo-gate *strata-hook-mu*
     (set! *strata-current-reg-probe* (if (procedure? probe) probe #f)))
   (void))
 
 (def (moe-strata-attach-fiber-min-epoch-probe! probe) => :void
-  (with-owned-mutex-wait *strata-hook-mu*
+  (with-completion-fifo-gate *strata-hook-mu*
     (set! *strata-fiber-ep-probe* (if (procedure? probe) probe #f)))
   (void))
 
@@ -131,7 +131,7 @@
   (let-values (((attached-reg cur-probe fib-probe)
                 (if reg-override
                   (values #f #f #f)
-                  (with-owned-mutex-wait *strata-hook-mu*
+                  (with-completion-fifo-gate *strata-hook-mu*
                     (values *strata-parked-cont-reg*
                             *strata-current-reg-probe*
                             *strata-fiber-ep-probe*)))))
@@ -246,7 +246,7 @@
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox -1) (make-atomic-fxbox -1)
-      (make-mutex 'emmu-kv-strata-ctl) #f)))
+      (make-completion-fifo-gate 'emmu-kv-strata-ctl) #f)))
 
 (def (moe-strata-closed? (t : moe-strata-table)) => :boolean
   (fx= (atomic-fxbox-ref (moe-strata-table-closed-b t) (memory-order acquire)) 1))
@@ -257,7 +257,7 @@
 
 (def (moe-strata-bind-overclock-ctx! (t : moe-strata-table) ctx) => :void
   (let ((mu (moe-strata-table-ctl-mu t)))
-    (with-owned-mutex-wait mu
+    (with-completion-fifo-gate mu
       (set! (moe-strata-table-overclock-ctx t)
             (if (lazy-overclock-ctx? ctx) ctx #f))))
   (void))
@@ -282,7 +282,7 @@
 
 (def (%bound-gpu-fence-epoch (t : moe-strata-table)) => :fixnum
   (let* ((tbl-gpu (atomic-fxbox-ref (moe-strata-table-gpu-fence-ep t) (memory-order acquire)))
-         (oc-ctx  (with-owned-mutex-wait (moe-strata-table-ctl-mu t)
+         (oc-ctx  (with-completion-fifo-gate (moe-strata-table-ctl-mu t)
                     (moe-strata-table-overclock-ctx t)))
          (oc-gpu  (if oc-ctx (lazy-overclock-gpu-fence-epoch oc-ctx) -1)))
     (cond
@@ -600,7 +600,7 @@
            (min-pk (%resolve-min-parked-epoch reg)) (min-pk-fx (and min-pk (:- min-pk :fixnum)))
            (bound-cpu (atomic-fxbox-ref (moe-strata-table-cpu-safe-ep t) (memory-order acquire)))
            (bound-gpu (%bound-gpu-fence-epoch t))
-           (octx (with-owned-mutex-wait (moe-strata-table-ctl-mu t) (moe-strata-table-overclock-ctx t)))
+           (octx (with-completion-fifo-gate (moe-strata-table-ctl-mu t) (moe-strata-table-overclock-ctx t)))
            (reclaimed 0))
       (let pick-lp ()
         (when (and (fx< reclaimed target-slots) (not (moe-strata-closed? t)))
@@ -718,7 +718,7 @@
          (ph (fxmax 0 (fxmin hc (atomic-fxbox-ref (moe-strata-table-pinned-hot t) (memory-order acquire)))))
          (cp (atomic-fxbox-ref (moe-strata-table-coalesced-pairs t) (memory-order acquire)))
          (cu (atomic-fxbox-ref (moe-strata-table-coalesced-uniq t) (memory-order acquire)))
-         (oc-bound? (with-owned-mutex-wait (moe-strata-table-ctl-mu t)
+         (oc-bound? (with-completion-fifo-gate (moe-strata-table-ctl-mu t)
                       (and (moe-strata-table-overclock-ctx t) #t))))
     (hash ("hot_count" hc)
           ("warm_count" wc)

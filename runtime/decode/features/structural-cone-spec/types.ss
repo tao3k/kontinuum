@@ -59,7 +59,7 @@
   final: #t)
 
 (defstruct subturn-causal-cone-bank
-  ((mu        : :mutex)
+  ((mu        : :t)
    (cap       : :fixnum)
    (tbl       : :t)
    (order-rev : :list)

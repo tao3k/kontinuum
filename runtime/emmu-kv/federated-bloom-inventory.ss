@@ -16,7 +16,7 @@
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
@@ -435,7 +435,7 @@
        cluster-id: (cluster-id "kontinuum-cluster")
        audit-controller: (audit-controller #f))
   (make-FederatedBloomInventoryMesh
-    (make-mutex 'emmu-federated-bloom-mesh)
+    (make-completion-fifo-gate 'emmu-federated-bloom-mesh)
     node-id
     cluster-id
     audit-controller
@@ -455,7 +455,7 @@
   (FederatedBloomInventoryMesh-cluster-id mesh))
 
 (def (%with-fbi-lock mesh thunk)
-  (with-owned-mutex-wait (FederatedBloomInventoryMesh-mtx mesh)
+  (with-completion-fifo-gate (FederatedBloomInventoryMesh-mtx mesh)
     (thunk)))
 
 (def (%fbi-audit! mesh tenant-domain event-kind http-status payload-str)

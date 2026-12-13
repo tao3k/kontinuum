@@ -9,7 +9,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
@@ -321,7 +321,7 @@
              (telemetry-sink-record-slot! default-bitplane-mop-telemetry-sink 7 1)
              (cons #f 'rejected-empty-cone))
             (else
-             (with-owned-mutex-wait st.write-mu
+             (with-completion-fifo-gate st.write-mu
                (let* ((sid (let ((raw (symbolic-fast-weight-rule-sev-state-id rule)))
                              (if (and (fx>= raw 0) (fx< raw +SEV-DEFAULT-STATE-CAP+))
                                raw
@@ -387,5 +387,5 @@
          (m   (or mcde (mcde-store-create 32 16 50 45 65536)))
          (raw (make-live-symbolic-fastweight-store
                 s m (make-atomic-box (vector)) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
-                (make-atomic-fxbox 1) (make-mutex 'live-fw-store))))
+                (make-atomic-fxbox 1) (make-completion-fifo-gate 'live-fw-store))))
     (values (SymbolicFastWeightStoreIface raw) raw)))

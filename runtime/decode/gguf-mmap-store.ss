@@ -9,7 +9,7 @@
 ;;; is handled lazily on demand inside the GPU hardware actuator via
 ;;; `c-kont-gpu-dev-bind-file-range`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  +gguf-magic+ gguf-scalar-bytes
                  u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
@@ -255,7 +255,7 @@
           #f
           (if (not (%parse-shard! port fsize si parse-meta? metas tensors))
             (begin (close-input-port port) #f)
-            (make-gguf-file-shard path fsize port (make-mutex 'gguf-shard))))))))
+            (make-gguf-file-shard path fsize port (make-completion-fifo-gate 'gguf-shard))))))))
 
 (def (gguf-mmap-store-open (primary-path : :string))
   (let* ((metas   (make-hash-table))
@@ -347,7 +347,7 @@
          (if (or (not port) (> (+ off n-bytes) (gguf-file-shard-fsize sh)))
            -4
            (let ((mu (gguf-file-shard-mu sh)))
-             (let ((ok (with-owned-mutex-wait mu
+             (let ((ok (with-completion-fifo-gate mu
                          (with-catch (lambda (_) #f)
                            (lambda () (%read-exact! port off dst-u8 n-bytes))))))
                (if ok 0 -5)))))))))

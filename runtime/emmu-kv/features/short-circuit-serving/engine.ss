@@ -21,7 +21,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .call .ref)
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
@@ -123,7 +123,7 @@
       (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)
       (make-atomic-box #f)
       (make-atomic-fxbox 0)
-      (make-mutex 'epistemic-serving-elevator)
+      (make-completion-fifo-gate 'epistemic-serving-elevator)
       (%make-sp-telemetry-boxes)
       (car fh-pair)
       (cdr fh-pair)
@@ -139,7 +139,7 @@
     (begin
       (atomic-fxbox-set! (epistemic-serving-plane-online-flag sp) 0 (memory-order release))
       (let ((stranded
-              (with-owned-mutex-wait (epistemic-serving-plane-elevator-mu sp)
+              (with-completion-fifo-gate (epistemic-serving-plane-elevator-mu sp)
                 (.call (epistemic-serving-plane-emmu sp) elevator-drain!))))
         (for-each
           (lambda (it)
@@ -193,7 +193,7 @@
                                                  (host-pressure : :fixnum := 0))
   => :void
   (unless (epistemic-serving-plane-closed? sp)
-    (with-owned-mutex-wait sp.elevator-mu
+    (with-completion-fifo-gate sp.elevator-mu
       (unless (epistemic-serving-plane-closed? sp)
         (frame-bank-reset-tick! sp.frame-bank fg-waiting host-pressure)
         (when (fx>= frame-epoch 0)
@@ -228,7 +228,7 @@
                  (let-values (((v new-proc rid gid) (rfn (.@ it eva) pay)))
                    (when (and (fx>= tslot 0) (procedure? new-proc)
                               (not (epistemic-serving-plane-closed? sp)))
-                     (with-owned-mutex-wait (epistemic-serving-plane-elevator-mu sp)
+                     (with-completion-fifo-gate (epistemic-serving-plane-elevator-mu sp)
                        (unless (epistemic-serving-plane-closed? sp)
                          (.call sp.emmu install-l0! tslot (.@ it eva)
                                 new-proc #f +emmu-default-trust-radius+ rid gid))))
@@ -245,7 +245,7 @@
                                               (slice-us : :fixnum)
                                               (l2-batch-resolve-fn #f))
   (let-values (((dispatched? trigger items)
-                (with-owned-mutex-wait sp.elevator-mu
+                (with-completion-fifo-gate sp.elevator-mu
                   (if (epistemic-serving-plane-closed? sp)
                     (values #f 'plane-closed '())
                     (let ((trig (.call sp.emmu elevator-should-dispatch? runnable-symbolic now-us)))
@@ -392,7 +392,7 @@
                                      ctx l2-resolve-fn target-slot
                                      (make-atomic-fxbox 0)
                                      (make-completion 'sp-l2-item)))
-                          (enq-ok? (with-owned-mutex-wait sp.elevator-mu
+                          (enq-ok? (with-completion-fifo-gate sp.elevator-mu
                                      (if (epistemic-serving-plane-closed? sp)
                                        #f
                                        (begin
@@ -626,7 +626,7 @@
                  (%sp-tel-inc! sp.telemetry-u64 4)
                  ;; Serialize `frame-bank` admission under `elevator-mu`.
                  (let ((admitted?
-                        (with-owned-mutex-wait sp.elevator-mu
+                        (with-completion-fifo-gate sp.elevator-mu
                           (if (epistemic-serving-plane-closed? sp)
                             #f
                             (fx> (if foreground?

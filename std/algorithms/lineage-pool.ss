@@ -14,7 +14,7 @@
 ;;;   - Tracked CLOS-MOP serving-regime specialization on `LineagePoolDrafter.`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -367,7 +367,7 @@
                (last1 (s32vector-ref history (fx- hist-len 1)))
                (h     (%lp-bigram-hash last0 last1))
                (probe-pairs
-                 (with-owned-mutex-wait (lineage-pool-mu pool)
+                 (with-completion-fifo-gate (lineage-pool-mu pool)
                    (cond
                     ((lineage-pool-closed? pool)
                      (set! quarantined? #t)
@@ -385,7 +385,7 @@
           (for-each
             (lambda (pair)
               (let ((pk (car pair)) (sl (cdr pair)))
-                (with-owned-mutex-wait (lp-slot-mu sl)
+                (with-completion-fifo-gate (lp-slot-mu sl)
                   (when (and (not (lineage-pool-closed? pool))
                              (= (lp-slot-key sl) pk)
                              (fx>= (lp-slot-len sl) 3))

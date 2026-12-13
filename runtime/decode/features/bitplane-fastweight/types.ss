@@ -148,7 +148,7 @@
   final: #t)
 
 (defstruct bitplane-trace-recorder
-  ((mu          : :mutex)
+  ((mu          : :t)
    (event-count : :fixnum)
    (events-b    : :t))
   final: #t)

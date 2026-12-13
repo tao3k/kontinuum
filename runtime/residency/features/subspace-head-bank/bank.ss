@@ -17,7 +17,7 @@
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -70,7 +70,7 @@
     (e2e-head-close! h)))
 
 (def (%with-bank-lock (bk : i8mm-head-bank) thunk)
-  (with-owned-mutex-wait bk.mu (thunk)))
+  (with-completion-fifo-gate bk.mu (thunk)))
 
 (def (%safe-close-handle! close-fn h)
   (when (and (integer? h) (> h 0))
@@ -104,7 +104,7 @@
         (vector-set! vec i (make-i8mm-head-slot i 'empty 0 0 0 0 0 0 0 0 0))
         (lp (fx+ i 1))))
     (make-i8mm-head-bank
-      (make-mutex 'i8mm-head-bank)
+      (make-completion-fifo-gate 'i8mm-head-bank)
       max-slots idle-ttl-ms vec
       (or open-fn %default-open-fn)
       (or close-fn %default-close-fn)

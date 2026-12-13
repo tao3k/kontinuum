@@ -10,7 +10,7 @@
 ;;; arena sketch hooks (-20 FFI in `csrc/ffi-emmu.ss`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
@@ -97,7 +97,7 @@
 
 (defrules %with-arena-lock-fast ()
   ((_ a body ...)
-   (with-owned-mutex-wait (emmu-native-arena-mu a) body ...)))
+   (with-completion-fifo-gate (emmu-native-arena-mu a) body ...)))
 
 (defrule (%with-arena-lock a thunk)
   (%with-arena-lock-fast a (thunk)))
@@ -146,7 +146,7 @@
           (vector-set! sboxes i (make-atomic-fxbox 2))
           (lp (fx+ i 1))))
       (make-emmu-native-arena
-       (make-mutex 'emmu-native-arena)
+       (make-completion-fifo-gate 'emmu-native-arena)
        capacity
        #f
        (make-atomic-fxbox 0)

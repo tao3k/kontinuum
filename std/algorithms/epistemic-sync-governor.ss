@@ -15,7 +15,6 @@
 ;;; dependencies.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol Bool List Object Exactly element?)

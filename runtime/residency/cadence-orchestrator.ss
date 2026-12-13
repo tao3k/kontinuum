@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
         :std/sync/channel
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
@@ -88,7 +88,7 @@
         #f
         (let ((m (.@ self mu))
               (sn (:- (.@ stage name) :symbol)))
-          (with-owned-mutex-wait m
+          (with-completion-fifo-gate m
             (if (.call self .closed?)
               #f
               (let ((kept (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) sn)))
@@ -99,7 +99,7 @@
   .unregister-stage!:
     (lambda ((stage-name : :symbol))
       (let ((m (.@ self mu)))
-        (with-owned-mutex-wait m
+        (with-completion-fifo-gate m
           (set-box! (.@ self stages-b)
                     (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
                             (unbox (.@ self stages-b))))
@@ -107,12 +107,12 @@
 
   .stage-names:
     (lambda ()
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (map (lambda (st) (:- (.@ st name) :symbol)) (unbox (.@ self stages-b)))))
 
   .find-stage:
     (lambda ((stage-name : :symbol))
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let lp ((xs (unbox (.@ self stages-b))))
           (cond
            ((null? xs) #f)
@@ -126,7 +126,7 @@
       (if (.call self .closed?)
         '()
         (let* ((seq    (fx+ 1 (atomic-fxbox-fetch-add! (.@ self event-seq-b) 1 (memory-order acquire-release))))
-               (stages (with-owned-mutex-wait (.@ self mu) (unbox (.@ self stages-b))))
+               (stages (with-completion-fifo-gate (.@ self mu) (unbox (.@ self stages-b))))
                (fired  '()))
           (for-each
             (lambda (st)
@@ -209,7 +209,7 @@
     (lambda ()
       (when (fx= (atomic-fxbox-compare-and-swap! (.@ self closed-b) 0 1 (memory-order acquire-release)) 0)
         (register-overclock-telemetry-provider! #f)
-        (let ((stages (with-owned-mutex-wait (.@ self mu) (unbox (.@ self stages-b)))))
+        (let ((stages (with-completion-fifo-gate (.@ self mu) (unbox (.@ self stages-b)))))
           (for-each (lambda (st) (with-catch void (lambda () (.call st .shutdown!))))
                     (reverse stages))))
       (void)))
@@ -225,7 +225,7 @@
          (sb  (box deduped))
          (eb  (make-atomic-fxbox 0))
          (cb  (make-atomic-fxbox 0))
-         (m   (make-mutex 'kont-cadence-orch))
+         (m   (make-completion-fifo-gate 'kont-cadence-orch))
          (rt  (.mix (.o governor: gov
                         stages-b: sb
                         event-seq-b: eb
@@ -555,7 +555,7 @@
 ;;; 4. Idempotent Process-Wide Lifecycle Hosting (`FederatedEvolutionShadowSafety.lean` Thm 4)
 ;;; =========================================================================
 
-(def *live-cadence-lifecycle-mu* (make-mutex 'kont-cadence-lifecycle))
+(def *live-cadence-lifecycle-mu* (make-completion-fifo-gate 'kont-cadence-lifecycle))
 (def *live-cadence-orchestrator* (make-atomic-box #f))
 (def *live-cadence-unregister-obs!* (box #f))
 (def *live-cadence-stop-async!* (box #f))
@@ -597,7 +597,7 @@
 ;; `register-live-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
 (def (install-live-cadence-orchestrator! orch (register-wave-obs! #f)
                                          async?: (async? : :boolean := #f))
-  (with-owned-mutex-wait *live-cadence-lifecycle-mu*
+  (with-completion-fifo-gate *live-cadence-lifecycle-mu*
     (%shutdown-live-cadence-locked!)
     (atomic-box-set! *live-cadence-orchestrator* orch (memory-order release))
     (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
@@ -628,5 +628,5 @@
 ;; observer, stops async control-plane fiber, shuts down all stages in reverse
 ;; order, and clears `/metrics` provider.
 (def (shutdown-live-cadence-orchestrator!) => :void
-  (with-owned-mutex-wait *live-cadence-lifecycle-mu*
+  (with-completion-fifo-gate *live-cadence-lifecycle-mu*
     (%shutdown-live-cadence-locked!)))

@@ -18,7 +18,7 @@
 
 (import (only-in :clan/poo/object .@ .call)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
@@ -355,14 +355,14 @@
     (vector-set! v 0 (%make-idle-slot-entry 0))
     (vector-set! v 1 (%make-idle-slot-entry 0))
     (make-metal-async-slot-lease-rec
-      (make-mutex 'metal-async-slot-lease) v
+      (make-completion-fifo-gate 'metal-async-slot-lease) v
       (box 0) (box 0) (box 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (%lease-table-closed? (tbl : metal-async-slot-lease-rec)) => :boolean
   (not (fx= (atomic-fxbox-ref (metal-async-slot-lease-rec-closed-b tbl) 'acquire) 0)))
 
 (def (%with-lease-lock tbl thunk)
-  (with-owned-mutex-wait (metal-async-slot-lease-rec-mtx tbl)
+  (with-completion-fifo-gate (metal-async-slot-lease-rec-mtx tbl)
     (thunk)))
 
 (def (close-metal-async-slot-lease-table! (tbl : metal-async-slot-lease-rec)) => :boolean

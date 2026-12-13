@@ -13,7 +13,7 @@
 ;;; run in pure Gerbil-Scheme.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
@@ -344,7 +344,7 @@
   (%ensure-dir! audit-dir)
   (let ((gen (%genesis-hash32)))
     (make-AuditChainPolicyController
-      (make-mutex 'emmu-audit-chain-policy-controller)
+      (make-completion-fifo-gate 'emmu-audit-chain-policy-controller)
       audit-dir
       policy-epoch
       max-sessions
@@ -410,7 +410,7 @@
                                    (max-bytes : :integer)
                                    (max-tokens : :integer)
                                    (max-audit-bytes : :integer))
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       (set! (AuditChainPolicyController-pending-policy ctrl)
             (list max-sessions max-bytes max-tokens max-audit-bytes))
@@ -491,12 +491,12 @@
                                (event-kind : :symbol)
                                (http-status : :integer)
                                (detail : :string))
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       (%append-unlocked! ctrl tenant-domain event-kind http-status detail)))
 
 (def (verify-emmu-audit-chain (ctrl : AuditChainPolicyController))
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       (let* ((dir      (AuditChainPolicyController-audit-dir ctrl))
              (rot-p    (%rotated-audit-path dir))
@@ -666,7 +666,7 @@
                                 quota-ctrl: (quota-ctrl #f)
                                 event-kind: (event-kind 'policy-reload)
                                 detail: (detail "policy-hot-reload"))
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       (%apply-policy-reload-unlocked!
         ctrl tenant-domain new-epoch
@@ -677,7 +677,7 @@
                                            (tenant-domain : :integer)
                                            quota-ctrl: (quota-ctrl #f))
   ;; Single atomic lock acquisition closes SIGHUP TOCTOU stale-epoch policy loss.
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       (let* ((cur-sig   (poll-emmu-sighup-count))
              (prev-seen (AuditChainPolicyController-sighup-seen-count ctrl)))
@@ -706,7 +706,7 @@
                               (cons (cons 'sighup-count cur-sig) res)))))))))))
 
 (def (audit-chain-policy-telemetry (ctrl : AuditChainPolicyController))
-  (with-owned-mutex-wait (AuditChainPolicyController-mu ctrl)
+  (with-completion-fifo-gate (AuditChainPolicyController-mu ctrl)
     
       `((hardware-acpr-caps . ,(audit-chain-policy-reload-caps))
         (policy-epoch . ,(AuditChainPolicyController-policy-epoch ctrl))

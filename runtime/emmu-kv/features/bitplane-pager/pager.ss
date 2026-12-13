@@ -12,7 +12,7 @@
 
 (import :std/vector/u8vector
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/types
@@ -106,7 +106,7 @@
             handle-box:    (box #t)
             closed-box:    (make-atomic-fxbox 0)
             inflight-box:  (make-atomic-fxbox 0)
-            upgrade-mu:    (make-mutex 'kont-bitplane-upgrade-masks)
+            upgrade-mu:    (make-completion-fifo-gate 'kont-bitplane-upgrade-masks)
             upgrade-masks: (make-hash-table-eq)
             hdr-u64:       (u64vector n-rows n-cols p0-off p0-b p1-off p1-b)
             kbp-path:      p-kbp-path)))))
@@ -148,7 +148,7 @@
             (thread-yield!)
             (lp (fx+ spins 1)))))
       (when (and mu ht)
-        (with-owned-mutex-wait mu
+        (with-completion-fifo-gate mu
           (hash-clear! ht))))))
 
 (def (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count
@@ -179,7 +179,7 @@
                (t0      (%now-ms)))
           ;; Fresh Plane-0 overwrite resets any prior Plane-1 idempotency bitmask on `y0`.
           (when (and (.@ bp upgrade-mu) (.@ bp upgrade-masks))
-            (with-owned-mutex-wait (.@ bp upgrade-mu)
+            (with-completion-fifo-gate (.@ bp upgrade-mu)
               (hash-remove! (.@ bp upgrade-masks) y0)))
           (unless (= 1 (idwr-neon-bitplane-op!
                          +neon-bp-plane0+ "" kbp hdr x-f32 wave-tokens row-start row-count
@@ -241,7 +241,7 @@
                (req-mask  (bitwise-and dirty-mask-u32 wave-mask))
                (eff-mask
                  (if (and (.@ bp upgrade-mu) (.@ bp upgrade-masks))
-                   (with-owned-mutex-wait (.@ bp upgrade-mu)
+                   (with-completion-fifo-gate (.@ bp upgrade-mu)
                      (let* ((ht   (.@ bp upgrade-masks))
                             (prev (or (hash-get ht io-y-f32) 0))
                             (todo (bitwise-and req-mask (bitwise-not prev))))
@@ -260,7 +260,7 @@
                            eff-mask dummy-c n-threads io-y-f32 dummy-o))
               ;; Roll back claimed bits on FFI error so caller may retry cleanly.
               (when (and (.@ bp upgrade-mu) (.@ bp upgrade-masks))
-                (with-owned-mutex-wait (.@ bp upgrade-mu)
+                (with-completion-fifo-gate (.@ bp upgrade-mu)
                   (let* ((ht   (.@ bp upgrade-masks))
                          (prev (or (hash-get ht io-y-f32) 0)))
                     (hash-put! ht io-y-f32 (bitwise-and prev (bitwise-not eff-mask))))))

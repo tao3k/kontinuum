@@ -27,7 +27,8 @@
 ;;;   - Hygienic `define-poo-engine` & `define-yuanxu-feature-spec` macros.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :std/sync/completion
+        :gerbil/runtime/thread
         (only-in :clan/poo/object .def .o .@ .call .ref .slot? object?)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type element?)
@@ -307,21 +308,49 @@
       causal-cone-affected?: %cone?)))
 
 (def %activated-bundle-snapshot-box (make-atomic-box '()))
-(def %bundle-registry-mu (make-mutex 'std-contract-bundle-registry))
+(def %bundle-registry-gate (make-atomic-box #f))
+
+(def (%call-with-bundle-registry-gate (thunk : :procedure))
+  (let* ((my-done (make-completion 'std-contract-bundle-registry))
+         (entered? #f)
+         (released? #f)
+         (release-now!
+          (lambda ()
+            (unless released?
+              (set! released? #t)
+              (completion-post! my-done #t)
+              (atomic-box-compare-and-swap!
+                %bundle-registry-gate my-done #f (memory-order acquire-release))))))
+    (dynamic-wind
+      (lambda ()
+        (unless entered?
+          (set! entered? #t)
+          (let ((prev (atomic-box-swap! %bundle-registry-gate my-done (memory-order acquire-release))))
+            (when prev
+              (let ((wait-ok? #f))
+                (unwind-protect
+                  (begin
+                    (completion-wait! (:- prev Completion))
+                    (set! wait-ok? #t))
+                  (unless wait-ok?
+                    (release-now!))))))))
+      thunk
+      release-now!)))
 
 (def (activate-contract-bundle-once! (bundle-id : :symbol) generic-binding bundle) => :boolean
   (if (memq bundle-id (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))
     #f
-    (with-owned-mutex-wait %bundle-registry-mu
-      (let ((cur (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire))))
-        (if (memq bundle-id cur)
-          #f
-          (begin
-            (clos-compose-method-bundle (clos-generic-binding-current generic-binding) bundle)
-            (atomic-box-set! %activated-bundle-snapshot-box
-                             (cons bundle-id cur)
-                             (memory-order release))
-            #t))))))
+    (%call-with-bundle-registry-gate
+      (lambda ()
+        (let ((cur (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire))))
+          (if (memq bundle-id cur)
+            #f
+            (begin
+              (clos-compose-method-bundle (clos-generic-binding-current generic-binding) bundle)
+              (atomic-box-set! %activated-bundle-snapshot-box
+                               (cons bundle-id cur)
+                               (memory-order release))
+              #t)))))))
 
 (def (contract-bundle-activated? (bundle-id : :symbol)) => :boolean
   (if (memq bundle-id (atomic-box-ref %activated-bundle-snapshot-box (memory-order acquire)))

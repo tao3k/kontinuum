@@ -10,7 +10,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .@ .call object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -447,7 +447,7 @@
   (%admit-mcone-batch-core (.@ pol max-vsync-wave-us) ledger (:- req mcone-batch-admission-req)))
 
 ;; Lock-free atomic CLOS epoch fast paths preserving open extensibility on overrides.
-(def %mcone-clos-fallback-mu (make-mutex 'mcone-clos-fallback))
+(def %mcone-clos-fallback-mu (make-completion-fifo-gate 'mcone-clos-fallback))
 (def %verify-hole-epoch-box  (clos-epoch-box-for 'verify-hole-type-contract))
 (def %verify-hole-base-epoch (atomic-fxbox-ref %verify-hole-epoch-box (memory-order acquire)))
 (def %admit-mcone-epoch-box  (clos-epoch-box-for 'admit-mcone-parallel-batch?))
@@ -464,7 +464,7 @@
            (or (eq? regime MConeToolCallRegime.) (eq? regime ToolCallRegime.)))
       (%verify-hole-contract-tool hspec txt))
      (else
-      (and (with-owned-mutex-wait %mcone-clos-fallback-mu
+      (and (with-completion-fifo-gate %mcone-clos-fallback-mu
              (verify-hole-type-contract regime hspec txt))
            #t)))))
 
@@ -473,7 +473,7 @@
     (if (and (fx= cur-ep %admit-mcone-base-epoch)
              (eq? policy MConeBatchAdmissionPolicy.))
       (%admit-mcone-batch-core %mcone-default-max-vsync-us ledger req)
-      (and (with-owned-mutex-wait %mcone-clos-fallback-mu
+      (and (with-completion-fifo-gate %mcone-clos-fallback-mu
              (admit-mcone-parallel-batch? policy ledger req))
            #t))))
 
@@ -506,7 +506,7 @@
 (def +mcone-trace-max-events+ 4096)
 
 (def (make-mcone-trace-recorder-empty) => mcone-trace-recorder
-  (make-mcone-trace-recorder (make-mutex 'mcone-trace-rec) 0 '()))
+  (make-mcone-trace-recorder (make-completion-fifo-gate 'mcone-trace-rec) 0 '()))
 
 (def (record-mcone-trace-event! (rec : mcone-trace-recorder)
                                 (kind : :symbol)
@@ -514,7 +514,7 @@
                                 (arg-b : :fixnum := 0)
                                 (flag-ok? : :boolean := #t)) => :void
   (using (r rec :- mcone-trace-recorder)
-    (with-owned-mutex-wait r.mu
+    (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +mcone-trace-max-events+)
         (set! r.events-rev
               (cons (make-mcone-trace-event kind arg-a arg-b flag-ok?) r.events-rev))
@@ -523,7 +523,7 @@
 
 (def (mcone-trace-recorder-events (rec : mcone-trace-recorder)) => :list
   (using (r rec :- mcone-trace-recorder)
-    (:- (with-owned-mutex-wait r.mu
+    (:- (with-completion-fifo-gate r.mu
           (reverse r.events-rev))
         :list)))
 

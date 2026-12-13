@@ -11,7 +11,7 @@
 ;;; power-of-2 bitmasking.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export
   epoch-ring
@@ -37,7 +37,7 @@
   (and (exact-integer? x) (>= x 0) (<= x +u64-max+)))
 
 (def (%with-ring-lock (r : epoch-ring) thunk)
-  (with-owned-mutex-wait (epoch-ring-mu r) (thunk)))
+  (with-completion-fifo-gate (epoch-ring-mu r) (thunk)))
 
 (def (%pow2? (n : :fixnum)) => :boolean
   (and (fx> n 0) (fx= (fxand n (fx- n 1)) 0)))
@@ -49,7 +49,7 @@
     (make-epoch-ring
       capacity-pow2
       (fx- capacity-pow2 1)
-      (make-mutex 'kont-epoch-ring)
+      (make-completion-fifo-gate 'kont-epoch-ring)
       0
       0
       1

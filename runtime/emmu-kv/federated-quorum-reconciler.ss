@@ -13,7 +13,7 @@
 ;;;   - Thread-safe mutex-protected state for Gambit-Multicore multi-core serving
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload)
@@ -223,7 +223,7 @@
        audit-controller: (audit-ctrl #f))
   (make-FederatedQuorumReconciler
    node-id
-   (make-mutex 'emmu-federated-quorum-reconciler)
+   (make-completion-fifo-gate 'emmu-federated-quorum-reconciler)
    audit-ctrl
    (make-hash-table)
    (make-hash-table)
@@ -232,7 +232,7 @@
    0 0 0 0 0 0 0))
 
 (def (%fqr-with-lock rec thunk)
-  (with-owned-mutex-wait (FederatedQuorumReconciler-mtx rec)
+  (with-completion-fifo-gate (FederatedQuorumReconciler-mtx rec)
     (thunk)))
 
 (def (%fqr-dedup-peer-ids xs)

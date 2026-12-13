@@ -9,7 +9,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .@ .call object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -592,7 +592,7 @@
   (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire)))
 (def %default-max-vsync-wave-us
   (:- (.@ SpanServingAdmissionPolicyBase. max-vsync-wave-us) :fixnum))
-(def %serving-regime-clos-mu (make-mutex 'serving-regime-clos-fallback))
+(def %serving-regime-clos-mu (make-completion-fifo-gate 'serving-regime-clos-fallback))
 
 (def (classify-serving-regime-fast engine (summary : request-signal-summary))
   (let ((cur-ep (atomic-fxbox-ref %classify-epoch-box (memory-order acquire))))
@@ -604,7 +604,7 @@
          ((or s.has-diff-markers? (fx>= s.code-fence-count 1)) CodingEditRegime.)
          ((or s.enable-thinking? (fx>= s.message-count 3))     OpenReasoningRegime.)
          (else                                                 ColdNoveltyRegime.)))
-      (with-owned-mutex-wait %serving-regime-clos-mu
+      (with-completion-fifo-gate %serving-regime-clos-mu
         (classify-serving-regime engine summary)))))
 
 ;; Lock-free concurrent-actor safe wave admission fast path eliminating POO
@@ -623,7 +623,7 @@
                                (lease-ledger-conserved-fast? lease-ledger))))))
         (telemetry-sink-record-slot! default-serving-regime-telemetry-sink (if ok? 6 7) 1)
         ok?))
-    (:- (with-owned-mutex-wait %serving-regime-clos-mu
+    (:- (with-completion-fifo-gate %serving-regime-clos-mu
           (admit-serving-wave? pol lease-ledger wave-req))
         :boolean)))
 

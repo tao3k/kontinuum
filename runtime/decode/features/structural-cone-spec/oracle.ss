@@ -8,7 +8,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
@@ -128,7 +128,7 @@
 ;; ============================================================================
 
 (def (create-subturn-causal-cone-bank (cap : :fixnum := 64)) => subturn-causal-cone-bank
-  (make-subturn-causal-cone-bank (make-mutex 'subturn-causal-cone-bank)
+  (make-subturn-causal-cone-bank (make-completion-fifo-gate 'subturn-causal-cone-bank)
                                  (fxmax 8 cap) (make-hash-table-eqv) '() 0 0))
 
 (def default-subturn-causal-cone-bank (create-subturn-causal-cone-bank 64))
@@ -140,7 +140,7 @@
 
 (def (reset-subturn-causal-cone-bank! (bank : subturn-causal-cone-bank := default-subturn-causal-cone-bank)) => :void
   (using (b bank :- subturn-causal-cone-bank)
-    (with-owned-mutex-wait b.mu
+    (with-completion-fifo-gate b.mu
       (hash-clear! b.tbl)
       (set! b.order-rev '())
       (set! b.inserts 0)
@@ -150,7 +150,7 @@
 
 (def (subturn-causal-cone-bank-stats (bank : subturn-causal-cone-bank := default-subturn-causal-cone-bank)) => :list
   (using (b bank :- subturn-causal-cone-bank)
-    (:- (with-owned-mutex-wait b.mu
+    (:- (with-completion-fifo-gate b.mu
           `((entries . ,(hash-length b.tbl))
             (inserts . ,b.inserts)
             (reuses  . ,b.reuses)
@@ -164,7 +164,7 @@
       (let ((h       (%str-fnv1a text))
             (eff-cap (fabric-residency-effective-cone-cap b.cap adm? madm? plvl))
             (ins-ok? (fabric-residency-cone-insert-admissible? adm? madm? plvl)))
-        (:- (with-owned-mutex-wait b.mu
+        (:- (with-completion-fifo-gate b.mu
               (let ((hit (hash-get b.tbl h)))
                 (if (and (subturn-causal-cone? hit)
                          (string=? (subturn-causal-cone-text (:- hit subturn-causal-cone)) text))

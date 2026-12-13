@@ -7,7 +7,7 @@
 ;;; (`runtime/emmu-kv/features/gguf-tensor-index/wire.ss`).
 
 (import (only-in :clan/poo/object .ref)
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         "types.ss"
         "parser.ss")
@@ -57,22 +57,22 @@
         (lp (fx+ i 1))))
     (values w nt)))
 
-(def +gguf-pager-meta-mu+ (make-mutex 'gguf-pager-meta))
+(def +gguf-pager-meta-mu+ (make-completion-fifo-gate 'gguf-pager-meta))
 (def +gguf-pager-meta+ (make-hash-table-eq))
 
 (def (%register-pager-meta! pg idx-or-path)
   (when pg
-    (with-owned-mutex-wait +gguf-pager-meta-mu+
+    (with-completion-fifo-gate +gguf-pager-meta-mu+
       (hash-put! +gguf-pager-meta+ pg idx-or-path)))
   pg)
 
 (def (gguf-sparse-pager-unregister! pg)
   (when pg
-    (with-owned-mutex-wait +gguf-pager-meta-mu+
+    (with-completion-fifo-gate +gguf-pager-meta-mu+
       (hash-remove! +gguf-pager-meta+ pg))))
 
 (def (gguf-sparse-pager-stats pg)
-  (let* ((meta (and pg (with-owned-mutex-wait +gguf-pager-meta-mu+
+  (let* ((meta (and pg (with-completion-fifo-gate +gguf-pager-meta-mu+
                          (hash-get +gguf-pager-meta+ pg))))
          (idx  (cond
                 ((gguf-index? meta) meta)

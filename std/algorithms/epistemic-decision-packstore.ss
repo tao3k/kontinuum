@@ -29,7 +29,7 @@
 
 (import :std/os/pid
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/mop .defmethod)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
@@ -104,7 +104,7 @@
   (let ((v (make-vector +packstore-dir-lock-stripes+ #f)))
     (let lp ((i 0))
       (when (fx< i +packstore-dir-lock-stripes+)
-        (vector-set! v i (make-mutex 'decision-packstore-stripe))
+        (vector-set! v i (make-completion-fifo-gate 'decision-packstore-stripe))
         (lp (fx+ i 1))))
     v))
 
@@ -115,7 +115,7 @@
     (vector-ref *packstore-dir-lock-stripes* idx)))
 
 (def (%with-store-dir-lock (store-dir : :string) thunk)
-  (with-owned-mutex-wait (%store-dir-mutex store-dir) (thunk)))
+  (with-completion-fifo-gate (%store-dir-mutex store-dir) (thunk)))
 
 (def (%next-paired-disk-gen (store-dir : :string)) => :fixnum
   (let lp ((g (epistemic-slab-store-next-disk-gen store-dir)))

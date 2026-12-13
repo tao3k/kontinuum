@@ -13,7 +13,7 @@
 
 (import (only-in :std/crypto/digest sha256)
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  +fnv32-offset+ +fnv32-prime+ hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
@@ -344,7 +344,7 @@
       ttl
       ft
       cd
-      (make-mutex 'cluster-quorum-failover)
+      (make-completion-fifo-gate 'cluster-quorum-failover)
       (make-atomic-fxbox 0)
       (make-hash-table)
       (make-hash-table)
@@ -352,7 +352,7 @@
       0 0 0 0 0 0 0 0 0)))
 
 (def (%with-cqf-lock coord thunk)
-  (with-owned-mutex-wait (ClusterQuorumFailoverCoordinator-mu coord)
+  (with-completion-fifo-gate (ClusterQuorumFailoverCoordinator-mu coord)
     (thunk)))
 
 (def (cluster-quorum-closed? coord)

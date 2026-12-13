@@ -14,7 +14,7 @@
 ;;; ZERO raw mutex locks.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :clan/poo/object
         (only-in :gerbil-parser/src/compiler/parser-ir compile-parser)
         (only-in :gerbil-parser/src/runtime/lr-parser
@@ -174,7 +174,7 @@
   final: #t)
 
 (defstruct grammar-catalog-registry
-  ((mu             : :mutex)
+  ((mu             : :t)
    (entries-ab     : :t)
    (epoch-af       : :t)
    (format-hits    : :t))
@@ -430,7 +430,7 @@
 
 (def (create-grammar-catalog-registry) => grammar-catalog-registry
   (make-grammar-catalog-registry
-    (make-mutex 'grammar-catalog-registry)
+    (make-completion-fifo-gate 'grammar-catalog-registry)
     (make-atomic-box (%make-initial-entries-table))
     (make-atomic-fxbox 1)
     (make-hash-table)))
@@ -440,7 +440,7 @@
 (def (reset-grammar-catalog-registry!
        (reg : grammar-catalog-registry := default-grammar-catalog-registry)) => :void
   (using (r reg :- grammar-catalog-registry)
-    (with-owned-mutex-wait r.mu
+    (with-completion-fifo-gate r.mu
       (atomic-box-set! r.entries-ab (%make-initial-entries-table) (memory-order release))
       (atomic-fxbox-set! r.epoch-af 1 (memory-order release))
       (hash-clear! r.format-hits)))
@@ -489,7 +489,7 @@
                                          (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   => :fixnum
   (using (r reg :- grammar-catalog-registry)
-    (:- (with-owned-mutex-wait r.mu
+    (:- (with-completion-fifo-gate r.mu
           (let* ((prev (or (hash-get r.format-hits fingerprint) 0))
                  (next (fx+ prev 1)))
             (hash-put! r.format-hits fingerprint next)
@@ -498,7 +498,7 @@
 
 (def (%publish-entry-immutable! (reg : grammar-catalog-registry) (entry : compiled-grammar-entry)) => :fixnum
   (using (r reg :- grammar-catalog-registry)
-    (:- (with-owned-mutex-wait r.mu
+    (:- (with-completion-fifo-gate r.mu
           (let* ((old-tbl (atomic-box-ref r.entries-ab (memory-order acquire)))
                  (new-tbl (%clone-hash-table-eq old-tbl)))
             (hash-put! new-tbl (compiled-grammar-entry-grammar-id entry) entry)
@@ -521,7 +521,7 @@
   (if (not (active-grammar-meta-synthesis-enabled? #t))
     (values #f 'synthesis-disabled #f)
     (let ((seen (using (r reg :- grammar-catalog-registry)
-                  (:- (with-owned-mutex-wait r.mu
+                  (:- (with-completion-fifo-gate r.mu
                         (or (hash-get r.format-hits format-fingerprint) 0))
                       :fixnum))))
       (if (not (grammar-synthesis-roi-admissible? seen expected-saved-tokens synthesis-cost-tokens min-seen))

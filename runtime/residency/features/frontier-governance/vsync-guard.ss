@@ -16,7 +16,7 @@
 (import :std/interface
         :std/sync/atomic
         :std/sync/threads
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
@@ -47,7 +47,7 @@
 
 (defrules with-vsync-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
 ;; Shared 128B-isolated `Std.Telemetry` sink wired into VSync & Stratum hooks.
 ;; Slot indices: 0=vsync-admitted, 1=vsync-yielded, 2=vsync-deferred,
@@ -61,7 +61,7 @@
       forced-span-tokens closed-set-l2-ranks)))
 
 (defstruct vsync-pre-wave-guard
-  ((mu              : :mutex)
+  ((mu              : :t)
    (bank            : frame-quantum-bank)
    (closed-b        : :t)       ;; atomic-fxbox: 0=open, 1=closed
    (frame-epoch-b   : :t)       ;; wait-free mirror of bank frame-epoch
@@ -76,7 +76,7 @@
 (def (vsync-pre-wave-guard-create) => vsync-pre-wave-guard
   (let ((bk (frame-quantum-bank-create)))
     (make-vsync-pre-wave-guard
-      (make-mutex 'vsync-pre-wave-guard)
+      (make-completion-fifo-gate 'vsync-pre-wave-guard)
       bk
       (make-atomic-fxbox 0)
       (make-atomic-fxbox (frame-quantum-bank-frame-epoch bk))

@@ -39,7 +39,7 @@
         make-mailbox-wake-fn)
 
 (import :std/sync/concurrent
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (def (%make-ct (buckets : :fixnum))
   (make-concurrent-table buckets equal? equal?-hash))
@@ -54,9 +54,9 @@
 
 (def +WATCH-STRIPE-COUNT+ 64)
 
-(def (%watch-stripe-mu (stripes : :vector) key) => :mutex
+(def (%watch-stripe-mu (stripes : :vector) key) => :t
   (let ((h (equal?-hash key)))
-    (:- (vector-ref stripes (fxand h (fx- +WATCH-STRIPE-COUNT+ 1))) :mutex)))
+    (:- (vector-ref stripes (fxand h (fx- +WATCH-STRIPE-COUNT+ 1))) :t)))
 
 ;; Per-fact-key watcher bucket with logical deletion (`closed?`) plus striped
 ;; create/unlink serialization (`key-mus` ALWAYS acquired BEFORE `bk.mu`).
@@ -67,19 +67,19 @@
 ;;   - Slow-path bucket install & `concurrent-table-delete!` hold the key's stripe
 ;;     mutex so an old remover can NEVER delete a freshly installed replacement bucket!
 (defstruct watch-bucket
-  ((mu      : :mutex)
+  ((mu      : :t)
    (tbl     : :object)   ;; eq? hash-table: entry-id (fixnum) -> parked-cont-entry
    (closed? :- :boolean))
   final: #t
   id: tao3k/kontinuum#watch-bucket)
 
 (def (%new-watch-bucket) => watch-bucket
-  (make-watch-bucket (make-mutex 'kont-watch-bkt) (make-hash-table-eq) #f))
+  (make-watch-bucket (make-completion-fifo-gate 'kont-watch-bkt) (make-hash-table-eq) #f))
 
 (defstruct fact-watch-index
   ((key-ct     : :object)   ;; ConcurrentTable[fact-key -> watch-bucket]
    (key-mus    : :vector)   ;; 64 striped mutexes serializing create vs delete per key
-   (opaque-mu  : :mutex)
+   (opaque-mu  : :t)
    (opaque-tbl : :object)   ;; eq? hash-table: entry-id -> parked-cont-entry
    opaque-count)            ;; atomic fx-counter for O(1) opaque check
   final: #t
@@ -89,12 +89,12 @@
   (let ((stripes (make-vector +WATCH-STRIPE-COUNT+ #f)))
     (let lp ((i 0 :- :fixnum))
       (when (fx< i +WATCH-STRIPE-COUNT+)
-        (vector-set! stripes i (make-mutex 'kont-watch-stripe))
+        (vector-set! stripes i (make-completion-fifo-gate 'kont-watch-stripe))
         (lp (fx+ i 1))))
     (make-fact-watch-index
       (%make-ct min-buckets)
       stripes
-      (make-mutex 'kont-watch-opaque)
+      (make-completion-fifo-gate 'kont-watch-opaque)
       (make-hash-table-eq)
       (make-fx-counter 0))))
 
@@ -104,19 +104,19 @@
         (done? #f))
     (when (watch-bucket? raw)
       (using (bk (:- raw watch-bucket) :- watch-bucket)
-        (with-owned-mutex-wait bk.mu
+        (with-completion-fifo-gate bk.mu
           (unless bk.closed?
             (hash-put! bk.tbl id entry)
             (set! done? #t)))))
     (unless done?
       ;; Slow path: strict unwind-safe lock ordering `stripe-mu -> bk.mu`.
       (let ((smu (%watch-stripe-mu stripes key)))
-        (with-owned-mutex-wait smu
+        (with-completion-fifo-gate smu
           (let ((cur (%ct-ref ct key)))
             (if (watch-bucket? cur)
               (using (bk (:- cur watch-bucket) :- watch-bucket)
                 (let ((was-closed?
-                       (with-owned-mutex-wait bk.mu
+                       (with-completion-fifo-gate bk.mu
                          (if bk.closed?
                            #t
                            (begin
@@ -136,17 +136,17 @@
     (when (watch-bucket? raw)
       (let ((maybe-empty?
              (using (bk (:- raw watch-bucket) :- watch-bucket)
-               (with-owned-mutex-wait bk.mu
+               (with-completion-fifo-gate bk.mu
                  (hash-remove! bk.tbl id)
                  (and (not bk.closed?) (fx= (hash-length bk.tbl) 0))))))
         (when maybe-empty?
           ;; Re-verify emptiness under strict unwind-safe lock order `stripe-mu -> bk.mu`
           ;; before logically closing AND physically deleting `raw`.
           (let ((smu (%watch-stripe-mu stripes key)))
-            (with-owned-mutex-wait smu
+            (with-completion-fifo-gate smu
               (when (eq? (%ct-ref ct key) raw)
                 (using (bk (:- raw watch-bucket) :- watch-bucket)
-                  (with-owned-mutex-wait bk.mu
+                  (with-completion-fifo-gate bk.mu
                     (when (and (not bk.closed?) (fx= (hash-length bk.tbl) 0))
                       (set! bk.closed? #t)
                       (%ct-delete! ct key)))))))))))
@@ -160,7 +160,7 @@
   => :void
   (using (ix idx :- fact-watch-index)
     (if opaque?
-      (with-owned-mutex-wait ix.opaque-mu
+      (with-completion-fifo-gate ix.opaque-mu
         (unless (hash-key? ix.opaque-tbl id)
           (hash-put! ix.opaque-tbl id entry)
           (fx-counter-add! ix.opaque-count 1)))
@@ -176,7 +176,7 @@
   => :void
   (using (ix idx :- fact-watch-index)
     (if opaque?
-      (with-owned-mutex-wait ix.opaque-mu
+      (with-completion-fifo-gate ix.opaque-mu
         (when (hash-key? ix.opaque-tbl id)
           (hash-remove! ix.opaque-tbl id)
           (fx-counter-add! ix.opaque-count -1)))
@@ -196,7 +196,7 @@
           (let ((raw (%ct-ref ix.key-ct k)))
             (when (watch-bucket? raw)
               (using (bk (:- raw watch-bucket) :- watch-bucket)
-                (with-owned-mutex-wait bk.mu
+                (with-completion-fifo-gate bk.mu
                   (hash-for-each
                     (lambda (id e)
                       (unless (hash-key? seen id)
@@ -206,7 +206,7 @@
         lost-keys)
       ;; Single atomic acquire check skips `opaque-mu` completely when no opaque actors exist!
       (when (fx> (fx-counter-ref ix.opaque-count) 0)
-        (with-owned-mutex-wait ix.opaque-mu
+        (with-completion-fifo-gate ix.opaque-mu
           (hash-for-each
             (lambda (id e)
               (unless (hash-key? seen id)

@@ -14,7 +14,7 @@
 ;;;     Lever E compliant (zero `server/` or `csrc/` FFI), zero `thread-sleep!`.
 
 (import :std/sync/concurrent
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         "./atomic.ss"
         "./continuation-registry.ss")
 
@@ -128,7 +128,7 @@
   (fx-counter-ref (credit-lease-state-b l)))
 
 (defstruct node-credit-slot
-  ((node-id : :string) (mu : :mutex)
+  ((node-id : :string) (mu : :t)
    (total : stock-4d) (free : stock-4d) (leased : stock-4d)
    (warm-leases :~ hash-table?)
    (stat-acquires : :object) (stat-rejects : :object)
@@ -138,7 +138,7 @@
   final: #t)
 
 (defstruct credit-ledger
-  ((slots-ct : :object) (reg-mu : :mutex) (node-ids : :list)
+  ((slots-ct : :object) (reg-mu : :t) (node-ids : :list)
    (next-ticket-b : :object) (total-acquires-b : :object)
    (total-hibernations-b : :object) (total-rejects-b : :object))
   final: #t)
@@ -146,7 +146,7 @@
 (def (new-credit-ledger (min-buckets : :fixnum := 64)) => credit-ledger
   (make-credit-ledger
     (make-concurrent-table (fxmax 16 min-buckets) equal? equal?-hash)
-    (make-mutex 'kont-credit-reg) '()
+    (make-completion-fifo-gate 'kont-credit-reg) '()
     (make-fx-counter 1) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)))
 
 (def (credit-ledger-set-capacity! (ledger : credit-ledger) (node-id : :string) (cap : stock-4d))
@@ -156,20 +156,20 @@
     (let ((existing (concurrent-table-ref lg.slots-ct node-id #f)))
       (if existing
         (using (sl (:- existing node-credit-slot) :- node-credit-slot)
-          (if (with-owned-mutex-wait sl.mu
+          (if (with-completion-fifo-gate sl.mu
                 (let ((ok? (stock-4d-fits? sl.leased cap)))
                   (when ok? (set! sl.total cap) (set! sl.free (stock-4d-debit cap sl.leased)))
                   ok?))
             #t #f))
         (let* ((fresh (make-node-credit-slot
-                        node-id (make-mutex (list 'kont-credit node-id))
+                        node-id (make-completion-fifo-gate 'kont-credit)
                         cap cap stock-4d-zero (make-hash-table-eq)
                         (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)
                         (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0) (make-fx-counter 0)))
                (slot (%ct-get-or-create! lg.slots-ct node-id (lambda () fresh))))
           (if (eq? slot fresh)
             (begin
-              (with-owned-mutex-wait lg.reg-mu
+              (with-completion-fifo-gate lg.reg-mu
                 (unless (member node-id lg.node-ids) (set! lg.node-ids (cons node-id lg.node-ids))))
               #t)
             (credit-ledger-set-capacity! ledger node-id cap)))))))
@@ -180,24 +180,24 @@
 (def (credit-ledger-node-free (ledger : credit-ledger) (node-id : :string))
   (let ((raw (concurrent-table-ref (credit-ledger-slots-ct ledger) node-id #f)))
     (and raw (using (sl (:- raw node-credit-slot) :- node-credit-slot)
-               (with-owned-mutex-wait sl.mu sl.free)))))
+               (with-completion-fifo-gate sl.mu sl.free)))))
 
 (def (credit-ledger-node-leased (ledger : credit-ledger) (node-id : :string))
   (let ((raw (concurrent-table-ref (credit-ledger-slots-ct ledger) node-id #f)))
     (and raw (using (sl (:- raw node-credit-slot) :- node-credit-slot)
-               (with-owned-mutex-wait sl.mu sl.leased)))))
+               (with-completion-fifo-gate sl.mu sl.leased)))))
 
 (def (credit-ledger-node-conserved? (ledger : credit-ledger) (node-id : :string)) => :boolean
   (let ((raw (concurrent-table-ref (credit-ledger-slots-ct ledger) node-id #f)))
     (if (not raw) #t
       (using (sl (:- raw node-credit-slot) :- node-credit-slot)
-        (if (with-owned-mutex-wait sl.mu
+        (if (with-completion-fifo-gate sl.mu
               (stock-4d-conserved? sl.total sl.free sl.leased))
           #t #f)))))
 
 (def (credit-ledger-all-conserved? (ledger : credit-ledger)) => :boolean
   (using (lg ledger :- credit-ledger)
-    (let ((nids (:- (with-owned-mutex-wait lg.reg-mu lg.node-ids) :list)))
+    (let ((nids (:- (with-completion-fifo-gate lg.reg-mu lg.node-ids) :list)))
       (let lp ((xs nids)) => :boolean
         (cond ((null? xs) #t)
               ((not (credit-ledger-node-conserved? ledger (car xs))) #f)
@@ -266,7 +266,7 @@
     (if (not raw) (values #f '())
       (using (sl (:- raw node-credit-slot) :- node-credit-slot)
         (let-values (((ok? tids detaches)
-                      (with-owned-mutex-wait sl.mu
+                      (with-completion-fifo-gate sl.mu
                         (let-values (((feas? victims) (%select-hibernation-victims-locked sl need incoming-prio)))
                           (if feas?
                             (let-values (((ids dts) (%apply-hibernations-locked! ledger sl victims)))
@@ -289,7 +289,7 @@
         (begin (fx-counter-add! lg.total-rejects-b 1) (values #f '()))
         (using (sl (:- raw node-credit-slot) :- node-credit-slot)
           (let-values (((lease tids detaches)
-                        (with-owned-mutex-wait sl.mu
+                        (with-completion-fifo-gate sl.mu
                           (let-values (((ok? victims)
                                         (cond ((stock-4d-fits? need sl.free) (values #t '()))
                                               (auto-hibernate? (%select-hibernation-victims-locked sl need priority))
@@ -320,7 +320,7 @@
     (let ((raw (concurrent-table-ref lg.slots-ct ls.node-id #f)))
       (if (not raw) #f
         (using (sl (:- raw node-credit-slot) :- node-credit-slot)
-          (if (with-owned-mutex-wait sl.mu
+          (if (with-completion-fifo-gate sl.mu
                 (let ((st (fx-counter-ref ls.state-b)))
                   (cond
                    ((and (fx= st +LEASE-ACTIVE+) (%cas-eq! ls.state-b +LEASE-ACTIVE+ +LEASE-RELEASED+))
@@ -350,7 +350,7 @@
       (if (not raw) #f
         (using (sl (:- raw node-credit-slot) :- node-credit-slot)
           (let* ((rec (%reclaim-on-hibernate ls.amount))
-                 (ok? (with-owned-mutex-wait sl.mu
+                 (ok? (with-completion-fifo-gate sl.mu
                         (if (and (fx= (fx-counter-ref ls.state-b) +LEASE-HIBERNATED+)
                                  (stock-4d-fits? rec sl.free)
                                  (%cas-eq! ls.state-b +LEASE-HIBERNATED+ +LEASE-ACTIVE+))
@@ -374,7 +374,7 @@
     (and raw
          (using (sl (:- raw node-credit-slot) :- node-credit-slot)
            (let-values (((tot fr ld wn)
-                         (with-owned-mutex-wait sl.mu
+                         (with-completion-fifo-gate sl.mu
                            (values sl.total sl.free sl.leased (hash-length sl.warm-leases)))))
              `((node-id . ,node-id) (conserved . ,(stock-4d-conserved? tot fr ld))
                (total . ,(stock-4d->alist tot)) (free . ,(stock-4d->alist fr))
@@ -390,7 +390,7 @@
 
 (def (credit-ledger-stats (ledger : credit-ledger)) => :list
   (using (lg ledger :- credit-ledger)
-    (let ((nids (:- (with-owned-mutex-wait lg.reg-mu (reverse lg.node-ids)) :list)))
+    (let ((nids (:- (with-completion-fifo-gate lg.reg-mu (reverse lg.node-ids)) :list)))
       `((native-concurrent-table . ,+NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+)
         (all-conserved . ,(credit-ledger-all-conserved? ledger))
         (node-count . ,(length nids))
@@ -444,11 +444,11 @@
 
 (defstruct flight-record
   ((flight-id : :string) (home-node-id : :string) (epoch : :fixnum)
-   (state-b : :object) (mu : :mutex) (owner-node : :string)
+   (state-b : :object) (mu : :t) (owner-node : :string)
    descriptor (wake-threads : :list))
   final: #t)
 
-(defstruct %node-flight-bucket ((mu : :mutex) (tbl :~ hash-table?)) final: #t)
+(defstruct %node-flight-bucket ((mu : :t) (tbl :~ hash-table?)) final: #t)
 
 (defstruct takeover-tracker
   ((flights-ct : :object) (by-node-ct : :object)
@@ -467,7 +467,7 @@
   (let ((raw (concurrent-table-ref (takeover-tracker-by-node-ct tr) node-id #f)))
     (when raw
       (using (bk (:- raw %node-flight-bucket) :- %node-flight-bucket)
-        (with-owned-mutex-wait bk.mu
+        (with-completion-fifo-gate bk.mu
           (hash-remove! bk.tbl fid))))))
 
 (def (flight-state (tr : takeover-tracker) (flight-id : :string)) => :fixnum
@@ -477,7 +477,7 @@
 (def (flight-owner (tr : takeover-tracker) (flight-id : :string))
   (let ((raw (concurrent-table-ref (takeover-tracker-flights-ct tr) flight-id #f)))
     (and raw (using (fr (:- raw flight-record) :- flight-record)
-               (with-owned-mutex-wait fr.mu fr.owner-node)))))
+               (with-completion-fifo-gate fr.mu fr.owner-node)))))
 
 (def (flight-register! (tr : takeover-tracker) (flight-id : :string)
                        (home-node-id : :string) (epoch : :fixnum)
@@ -485,9 +485,9 @@
   => flight-record
   (using (t tr :- takeover-tracker)
     (let ((fr (make-flight-record flight-id home-node-id epoch (make-fx-counter +FLIGHT-ACTIVE+)
-                                  (make-mutex 'kont-flight) home-node-id descriptor '()))
+                                  (make-completion-fifo-gate 'kont-flight) home-node-id descriptor '()))
           (bk (:- (%ct-get-or-create! t.by-node-ct home-node-id
-                    (lambda () (make-%node-flight-bucket (make-mutex 'kont-nf-bk) (make-hash-table))))
+                    (lambda () (make-%node-flight-bucket (make-completion-fifo-gate 'kont-nf-bk) (make-hash-table))))
                   %node-flight-bucket))
           (prev-rec #f))
       (concurrent-table-update! t.flights-ct flight-id
@@ -498,7 +498,7 @@
         (let ((old-home (flight-record-home-node-id (:- prev-rec flight-record))))
           (unless (equal? old-home home-node-id)
             (%unlink-node-flight! t old-home flight-id))))
-      (with-owned-mutex-wait (%node-flight-bucket-mu bk)
+      (with-completion-fifo-gate (%node-flight-bucket-mu bk)
         (hash-put! (%node-flight-bucket-tbl bk) flight-id fr))
       (fx-counter-add! t.stat-registered-b 1)
       fr)))
@@ -514,7 +514,7 @@
     (if (not raw) #f
       (using (fr (:- raw flight-record) :- flight-record)
         (let-values (((immediate? msg)
-                      (with-owned-mutex-wait fr.mu
+                      (with-completion-fifo-gate fr.mu
                         (let ((st (fx-counter-ref fr.state-b)) (owner fr.owner-node) (ep fr.epoch))
                           (if (fx= st +FLIGHT-ACTIVE+)
                             (begin
@@ -540,7 +540,7 @@
           (if (not (equal? fr.home-node-id expected-home))
             (begin (fx-counter-add! t.stat-late-blocked-b 1) #f)
             (let-values (((won? waiters)
-                          (with-owned-mutex-wait fr.mu
+                          (with-completion-fifo-gate fr.mu
                             (if (%cas-eq! fr.state-b +FLIGHT-ACTIVE+ target-state)
                               (let ((ws fr.wake-threads))
                                 (set! fr.owner-node new-owner)
@@ -575,7 +575,7 @@
     (if (not raw) (values '() 0)
       (let ((snapshot
              (using (bk (:- raw %node-flight-bucket) :- %node-flight-bucket)
-               (with-owned-mutex-wait bk.mu
+               (with-completion-fifo-gate bk.mu
                  (let ((acc '()))
                    (hash-for-each (lambda (_k v) (set! acc (cons v acc))) bk.tbl)
                    acc)))))

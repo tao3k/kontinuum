@@ -20,7 +20,7 @@
 
 (import :std/error
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .cc)
         (only-in :clan/poo/type Record Bool Exactly String Symbol)
         (only-in :clan/poo/number Integer))
@@ -93,7 +93,7 @@
 
 (defstruct oracle-session-cache
   ((name       : :symbol)
-   (mu         : :mutex)
+   (mu         : :t)
    (prog-box   : :t)
    (builder-fn : :procedure))
   final: #t
@@ -101,7 +101,7 @@
 
 (def (create-oracle-session-cache (name : :symbol) (builder-fn : :procedure))
   => oracle-session-cache
-  (make-oracle-session-cache name (make-mutex name) (make-atomic-box #f) builder-fn))
+  (make-oracle-session-cache name (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate)) (make-atomic-box #f) builder-fn))
 
 (def (oracle-cache-compiled? (cache : oracle-session-cache)) => :boolean
   (and (atomic-box-ref (oracle-session-cache-prog-box cache) (memory-order acquire)) #t))
@@ -109,7 +109,7 @@
 (def (oracle-cache-get-program (cache : oracle-session-cache))
   (using (c cache :- oracle-session-cache)
     (or (atomic-box-ref c.prog-box (memory-order acquire))
-        (with-owned-mutex-wait c.mu
+        (with-completion-fifo-gate c.mu
           (or (atomic-box-ref c.prog-box (memory-order acquire))
               (let ((built (c.builder-fn)))
                 (atomic-box-set! c.prog-box built (memory-order release))
@@ -120,7 +120,7 @@
 ;; to execute transactions and fixpoint runs in full parallel off-lock.
 (def (oracle-cache-open-session! (cache : oracle-session-cache) (open-session-fn : :procedure))
   (using (c cache :- oracle-session-cache)
-    (with-owned-mutex-wait c.mu
+    (with-completion-fifo-gate c.mu
       (let ((prog (or (atomic-box-ref c.prog-box (memory-order acquire))
                       (let ((built (c.builder-fn)))
                         (atomic-box-set! c.prog-box built (memory-order release))
@@ -133,7 +133,7 @@
 
 (defstruct cow-bounded-cache
   ((name     : :symbol)
-   (mu       : :mutex)
+   (mu       : :t)
    (snap-box : :t)
    (max-cap  : :fixnum))
   final: #t
@@ -141,7 +141,7 @@
 
 (def (create-cow-bounded-cache (name : :symbol) (max-cap : :fixnum)) => cow-bounded-cache
   (let ((cap (fxmax 0 max-cap)))
-    (make-cow-bounded-cache name (make-mutex name) (make-atomic-box (make-hash-table)) cap)))
+    (make-cow-bounded-cache name (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate)) (make-atomic-box (make-hash-table)) cap)))
 
 (def (cow-cache-ref (cache : cow-bounded-cache) key)
   (let ((snap (atomic-box-ref (cow-bounded-cache-snap-box cache) (memory-order acquire))))
@@ -176,7 +176,7 @@
               (dup-existing #f)
               (overflow? #f))
           (try
-            (with-owned-mutex-wait c.mu
+            (with-completion-fifo-gate c.mu
               (let* ((cur   (atomic-box-ref c.snap-box (memory-order acquire)))
                      (again (hash-get cur key)))
                 (cond

@@ -11,7 +11,7 @@
 ;;; ZERO C/FFI, ZERO raw mutexes, `RUNTIME_IMPORTS_SERVER=0`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .mix))
 
 (export AdaKvHeadBudgetPolicy.
@@ -141,7 +141,7 @@
 
 (def (make-dram-double-buffer-streamer (bank-bytes : :integer))
   (let* ((eff-bank-b (max 4096 bank-bytes))
-         (mu         (make-mutex 'dram-double-buffer-streamer))
+         (mu         (make-completion-fifo-gate 'dram-double-buffer-streamer))
          (closed-b   (make-atomic-fxbox 0))
          (banks      (vector (make-dram-pingpong-bank 'empty 0 0 #f #f)
                              (make-dram-pingpong-bank 'empty 0 0 #f #f)))
@@ -164,7 +164,7 @@
                       0))
           'already-released
           (let ((idx (dram-bank-borrow-lease-bank-idx lease)))
-            (with-owned-mutex-wait mu
+            (with-completion-fifo-gate mu
               (let ((b (vector-ref banks idx)))
                 (set! (dram-pingpong-bank-readers b)
                       (fxmax 0 (fx- (dram-pingpong-bank-readers b) 1)))
@@ -175,7 +175,7 @@
         ((%closed?) (values #f 0 #f 'closed))
         ((not (%valid-idx? bank-idx)) (values #f 0 #f 'invalid-bank))
         (else
-         (with-owned-mutex-wait mu
+         (with-completion-fifo-gate mu
            (if (%closed?)
              (values #f 0 #f 'closed)
              (let ((b (vector-ref banks bank-idx)))
@@ -201,7 +201,7 @@
                   ((%closed?) (values #f 'closed 0))
                   ((not (%valid-idx? bank-idx)) (values #f 'invalid-bank 0))
                   (else
-                   (with-owned-mutex-wait mu
+                   (with-completion-fifo-gate mu
                      (if (%closed?)
                        (values #f 'closed 0)
                        (let ((b (vector-ref banks bank-idx)))
@@ -224,7 +224,7 @@
               (lambda (bank-idx expected-gen payload)
                 (if (not (%valid-idx? bank-idx))
                   'invalid-bank
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((b (vector-ref banks bank-idx)))
                       (cond
                         ((not (eq? (dram-pingpong-bank-state b) 'staging)) 'not-staging)
@@ -239,7 +239,7 @@
               (lambda (bank-idx expected-gen)
                 (if (not (%valid-idx? bank-idx))
                   'invalid-bank
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((b (vector-ref banks bank-idx)))
                       (if (and (eq? (dram-pingpong-bank-state b) 'staging)
                                (fx= (dram-pingpong-bank-gen b) expected-gen))
@@ -262,7 +262,7 @@
             .close!:
               (lambda ()
                 (atomic-fxbox-set! closed-b 1 (memory-order release))
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (if (fx= (%total-readers-locked) 0)
                     (begin
                       (let lp ((i 0))
@@ -275,7 +275,7 @@
                     'draining)))
             .snapshot:
               (lambda ()
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (let ((b0 (vector-ref banks 0))
                         (b1 (vector-ref banks 1)))
                     (hash ("closed" (%closed?))

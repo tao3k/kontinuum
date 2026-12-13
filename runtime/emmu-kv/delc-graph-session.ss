@@ -7,7 +7,7 @@
 
 (import :std/format
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :std/crypto/hmac hmac-sha256)
         (only-in :clan/poo/object .@ .def .mix)
@@ -186,7 +186,7 @@
    (session                : delc-graph-session))
   final: #t)
 
-(def *delc-sessions-mu*   (make-mutex 'delc-graph-sessions))
+(def *delc-sessions-mu*   (make-completion-fifo-gate 'delc-graph-sessions))
 (def *delc-sessions*      (make-hash-table-eq)) ;; rt -> (hash-table-eqv: domain-tag -> session)
 ;; RT-25b: Optional MemoryFloorGovernor + slab-id pair for live wave-borrow fencing.
 (def *delc-floor-gov-box* (make-atomic-box #f))
@@ -199,13 +199,13 @@
     (else #f)))
 
 (defrules %with-delc-sessions-lock ()
-  ((_ body ...) (with-owned-mutex-wait *delc-sessions-mu* body ...)))
+  ((_ body ...) (with-completion-fifo-gate *delc-sessions-mu* body ...)))
 
 (def (delc-session-make-custom-capacity (capacity : :fixnum)
                                         (domain-tag : :fixnum := +delc-default-domain+))
   (let ((cap (fxmax 4 capacity)))
     (make-delc-graph-session
-      (make-mutex 'delc-session) (emmu-arena-create-native cap) cap domain-tag 1 0
+      (make-completion-fifo-gate 'delc-session) (emmu-arena-create-native cap) cap domain-tag 1 0
       (make-hash-table) (make-hash-table-eqv) '() 0
       (semantic-open-ledger-create) (delc-jtms-store-create) 0 0 0 0 0 0 0 0 0 0)))
 
@@ -669,7 +669,7 @@
                                 (sem-gate-mode : :symbol)
                                 (sem-margin-bp : :fixnum))
   (using (s sess :- delc-graph-session)
-    (with-owned-mutex-wait s.mu
+    (with-completion-fifo-gate s.mu
       (%delc-compile-with-frame-locked! sess msgs policy frame ref-context-opt sem-gate-mode sem-margin-bp))))
 
 (def (delc-compile-with-frame! (sess : delc-graph-session)
@@ -716,7 +716,7 @@
       (let* ((rev     (reverse msgs))
              (last-tx (if (pair? rev) (context-ledger-msg-content (car rev)) "")))
         (using (s sess :- delc-graph-session)
-          (with-owned-mutex-wait s.mu
+          (with-completion-fifo-gate s.mu
             (let-values (((frame route)
                           (semantic-build-certified-frame-live!
                             s.open-ledger head model-sess last-tx ep-delts hy-delts)))
@@ -732,7 +732,7 @@
   (using ((pr p :- delc-turn-projection)
           (s pr.session :- delc-graph-session))
     (let-values (((disj? n-nodes tot-st dred-tot ghits grecalls sev evfc qblk tc-len tc-ev sil-st j-pres j-inv j-conf j-drf)
-                  (with-owned-mutex-wait s.mu
+                  (with-completion-fifo-gate s.mu
                     (values (fx= (emmu-planes-disjoint-native s.arena) 1) (hash-length s.nodes)
                             s.total-steps s.dred-invalidations s.ghost-hits s.ghost-recalls
                             s.shadow-evictions s.eviction-fail-closed s.quarantine-blocked-escapes

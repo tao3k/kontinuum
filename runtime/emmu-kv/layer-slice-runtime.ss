@@ -10,7 +10,7 @@
 ;;; extents at `c-kont-model-load` time (before callers can unlink temp files)
 ;;; and executing page-aligned cold-tail queries & eviction via Scheme + OS hooks.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-extents)
 
@@ -19,7 +19,7 @@
         engine-prefetch-layer-range
         engine-evict-layer-range)
 
-(def *layer-extents-mu*  (make-mutex 'layer-extents-registry))
+(def *layer-extents-mu*  (make-completion-fifo-gate 'layer-extents-registry))
 (def *layer-extents-map* (make-hash-table-eq))
 
 (def (%index-model-on-load! model path)
@@ -27,25 +27,25 @@
     (let* ((nl  (with-catch (lambda (_e) 0) (lambda () (c-kont-model-n-layers model))))
            (tbl (and (fx> nl 0) (build-layer-slice-extents path nl))))
       (when tbl
-        (with-owned-mutex-wait *layer-extents-mu*
+        (with-completion-fifo-gate *layer-extents-mu*
           (hash-put! *layer-extents-map* model tbl))))))
 
 (def (%evict-model-on-destroy! model)
   (when model
-    (with-owned-mutex-wait *layer-extents-mu*
+    (with-completion-fifo-gate *layer-extents-mu*
       (hash-remove! *layer-extents-map* model))))
 
 (def (%lookup-layer-extents model)
   (if (not model)
     #f
-    (let ((tbl (with-owned-mutex-wait *layer-extents-mu*
+    (let ((tbl (with-completion-fifo-gate *layer-extents-mu*
                  (hash-ref *layer-extents-map* model #f))))
       (or tbl
           (let ((path (c-kont-model-loaded-path model)))
             (and path
                  (begin
                    (%index-model-on-load! model path)
-                   (with-owned-mutex-wait *layer-extents-mu*
+                   (with-completion-fifo-gate *layer-extents-mu*
                      (hash-ref *layer-extents-map* model #f)))))))))
 
 (register-model-load-hook! %index-model-on-load!)

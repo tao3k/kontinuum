@@ -28,7 +28,7 @@
 ;;; ZERO C/FFI, ZERO raw mutexes, `RUNTIME_IMPORTS_SERVER=0`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
@@ -76,7 +76,7 @@
        arbitrator: (arb #f)
        sink-count: (default-sinks 4)
        max-slabs: (max-cap 4096))
-  (let ((mu                 (make-mutex 'cold-kv-subbit-compactor))
+  (let ((mu                 (make-completion-fifo-gate 'cold-kv-subbit-compactor))
         (closed-b           (make-atomic-fxbox 0))
         (arb-box            (make-atomic-box arb))
         (entries-ht         (make-hash-table))
@@ -111,7 +111,7 @@
             .close!:
               (lambda ()
                 (when (fx= (atomic-fxbox-swap! closed-b 1 (memory-order acquire-release)) 0)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (for-each (lambda (k) (hash-remove! entries-ht k)) (hash-keys entries-ht))
                     (set-box! orig-bytes-total-b 0)
                     (set-box! comp-bytes-total-b 0)))
@@ -164,7 +164,7 @@
                              (.o compressed?: #f reason: 'non-shrinking-pack mode: v-mode
                                  orig-bytes: orig-b comp-bytes: comp-b freed-bytes: 0 ratio-bps: 10000)
                              (let ((admitted?
-                                    (with-owned-mutex-wait mu
+                                    (with-completion-fifo-gate mu
                                       (cond
                                         ((closed?) #f)
                                         ((and (not (hash-key? entries-ht slab-id))
@@ -204,7 +204,7 @@
             ;; Rejects stale epochs, mismatched seeds, corrupt headers, or dimension mismatch!
             .rehydrate-inner-product:
               (lambda (slab-id q-f32 expected-epoch expected-seed)
-                (let ((ent (with-owned-mutex-wait mu
+                (let ((ent (with-completion-fifo-gate mu
                              (and (not (closed?)) (hash-get entries-ht slab-id)))))
                   (cond
                     ((not (cold-kv-compressed-entry? ent))
@@ -246,7 +246,7 @@
             ;; Corrupt/tamper test helper or eviction path: remove a compressed slab cleanly.
             .evict-slab!:
               (lambda (slab-id)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (let ((prev (hash-get entries-ht slab-id)))
                     (if (cold-kv-compressed-entry? prev)
                       (begin
@@ -278,13 +278,13 @@
                                              fold-result: fold-res)))))
                       (atomic-fxbox-fetch-add! arb-runs-b 1 (memory-order relaxed))
                       (when (and (integer? freed) (> freed 0))
-                        (with-owned-mutex-wait mu
+                        (with-completion-fifo-gate mu
                           (set-box! arb-freed-cum-b (+ (unbox arb-freed-cum-b) freed))))
                       (values st (if (integer? freed) freed 0))))))
             .snapshot:
               (lambda ()
                 (let-values (((cnt ob cb fc af)
-                              (with-owned-mutex-wait mu
+                              (with-completion-fifo-gate mu
                                 (values (hash-length entries-ht)
                                         (unbox orig-bytes-total-b)
                                         (unbox comp-bytes-total-b)

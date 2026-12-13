@@ -10,7 +10,7 @@
 ;;; ZERO C FFI imports!
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export lazy-overclock-ctx
         lazy-overclock-ctx?
@@ -152,7 +152,7 @@
 
 (def (with-ctx-lock (ctx : lazy-overclock-ctx) thunk)
   (let ((m (lazy-overclock-ctx-mtx ctx)))
-    (with-owned-mutex-wait m
+    (with-completion-fifo-gate m
       (thunk))))
 
 (def (lazy-overclock-gpu-fence-epoch ctx) => :fixnum
@@ -282,7 +282,7 @@
              (entries   (make-u64vector total init-word))
              (lanes     (make-u64vector +oc-max-lanes+ 0)))
         (make-lazy-overclock-ctx
-          (make-mutex 'lazy-overclock)
+          (make-completion-fifo-gate 'lazy-overclock)
           n-layers n-experts expert-bytes usable-bytes floor-bytes
           (- usable-bytes floor-bytes) cooldown-epochs
           entries 0 +oc-default-lanes+ lanes

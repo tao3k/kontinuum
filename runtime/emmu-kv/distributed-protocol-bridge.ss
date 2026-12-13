@@ -11,7 +11,7 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
@@ -224,7 +224,7 @@
           (loop (+ i 1)))))))
 
 (def (%with-bridge-lock br thunk)
-  (with-owned-mutex-wait (DistributedProtocolBridge-mu br)
+  (with-completion-fifo-gate (DistributedProtocolBridge-mu br)
     (thunk)))
 
 (defstruct DistributedSessionAffinity
@@ -248,7 +248,7 @@
        spectral-bridge-weight-milli: (spec-w +dpb-default-spectral-bridge-milli+)
        inflight-penalty-milli: (pen-w +dpb-default-inflight-penalty-milli+))
   (make-DistributedProtocolBridge
-    (make-mutex 'distributed-protocol-bridge)
+    (make-completion-fifo-gate 'distributed-protocol-bridge)
     (if (> (string-length node-id) 0) node-id "kontinuum-emmu-node")
     (if (and (integer? max-protocols) (> max-protocols 0)) max-protocols +dpb-default-max-protocols+)
     (if (and (integer? same-w) (>= same-w 0)) same-w +dpb-default-same-model-milli+)

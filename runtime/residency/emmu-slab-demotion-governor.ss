@@ -22,7 +22,7 @@
 ;;;     `qsbr_slab_strict_reclaim` and `quantized-delta-strata.ss`).
 
 (import :clan/poo/object
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs)
 
@@ -145,9 +145,9 @@
           (max-safe-b   (box -1))
           (max-ret-b    (box -1))
           (rej-ep-b     (box 0))
-          (mtx          (make-mutex 'emmu-slab-demotion)))
+          (mtx          (make-completion-fifo-gate 'emmu-slab-demotion)))
       (def (with-lock thunk)
-        (with-owned-mutex-wait mtx (thunk)))
+        (with-completion-fifo-gate mtx (thunk)))
       (def (f32vec-all-finite? (v : :f32vector)) => :boolean
         (let ((n (f32vector-length v)))
           (let lp ((i 0))

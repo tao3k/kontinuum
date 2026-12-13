@@ -19,7 +19,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/interface
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
@@ -99,7 +99,7 @@
 (def +ESA-MIN-SAFE-S64+           -4611686018427387904)
 
 (defrules %with-esa-lock ()
-  ((_ lk body ...) (with-owned-mutex-wait lk body ...)))
+  ((_ lk body ...) (with-completion-fifo-gate lk body ...)))
 
 ;; ============================================================================
 ;; 1. Pure Exact Algebraic & Lattice Predicates (Zero-ULP Exact)
@@ -140,7 +140,7 @@
 ;; ============================================================================
 
 (defstruct esa-store
-  ((write-lock           : :mutex)
+  ((write-lock           : :t)
    (seq-box              : :t)          ;; ARM64 acquire-release seqlock version
    (closed-b             : :t)          ;; atomic-fxbox: 0=open, 1=closed exact-once
    (lane-cap             : :fixnum)
@@ -196,7 +196,7 @@
     (s64vector-set! audit 1 0)
     (s64vector-set! audit 2 tau)
     (make-esa-store
-      (make-mutex 'esa-store)
+      (make-completion-fifo-gate 'esa-store)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       lcap lwords wwords ocap tau bpt

@@ -85,7 +85,7 @@
   final: #t)
 
 (defstruct mcone-trace-recorder
-  ((mu          : :mutex)
+  ((mu          : :t)
    (event-count : :fixnum)
    (events-rev  : :list))
   final: #t)

@@ -10,7 +10,7 @@
 ;;; ZERO `Any`/`:t` types.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-u64 fnv64-mix-string)
         "./lineage-pool-core.ss")
 
@@ -75,7 +75,7 @@
                              (stream-stride : :fixnum := +lp-default-stream-stride+))
   (let ((stride (if (fx> stream-stride 0) stream-stride +lp-default-stream-stride+)))
     (make-lineage-session-ledger
-      (make-mutex 'lineage-session-ledger)
+      (make-completion-fifo-gate 'lineage-session-ledger)
       (lineage-pool-create max-lineages ring-cap)
       (make-hash-table)
       (make-hash-table)
@@ -102,7 +102,7 @@
     (if (not (fx= (atomic-fxbox-compare-and-swap! (lineage-session-ledger-closed-b ledger) 0 1 (memory-order acquire-release)) 0))
       #f
       (begin
-        (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+        (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
           (lineage-session-ledger-spec-ctrl-tbl-set! ledger (make-hash-table))
           (lineage-session-ledger-no-draft-tbl-set! ledger (make-hash-table))
           (lineage-session-ledger-req-hist-tbl-set! ledger (make-hash-table))
@@ -113,7 +113,7 @@
 
 (def (lineage-session-clear-all! ledger) => :void
   (when (and (lineage-session-ledger? ledger) (not (lineage-session-closed? ledger)))
-    (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+    (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
       (unless (lineage-session-closed? ledger)
         (lineage-session-ledger-pub-cursor-tbl-set! ledger (make-hash-table))
         (lineage-session-ledger-pub-lkey-tbl-set! ledger (make-hash-table))
@@ -141,7 +141,7 @@
   (if (not (lineage-session-ledger? ledger))
     0
     (:-
-      (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+      (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
         (fx+ (hash-length (lineage-session-ledger-pub-cursor-tbl ledger))
              (fx+ (hash-length (lineage-session-ledger-pub-lkey-tbl ledger))
                   (fx+ (hash-length (lineage-session-ledger-req-hist-tbl ledger))
@@ -153,7 +153,7 @@
                                              (rid : :string) (init-w : :fixnum))
   => spec-phase-ctrl
   (:-
-    (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+    (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
       (let* ((tbl (lineage-session-ledger-spec-ctrl-tbl ledger))
              (existing (hash-get tbl rid)))
         (if existing
@@ -167,7 +167,7 @@
 (def (lineage-session-take-spec-ctrl! (ledger : lineage-session-ledger) (rid : :string))
   => (Maybe spec-phase-ctrl)
   (let ((res
-         (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+         (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
            (let* ((tbl (lineage-session-ledger-spec-ctrl-tbl ledger))
                   (existing (hash-get tbl rid)))
              (when existing
@@ -178,7 +178,7 @@
 (def (lineage-session-mark-disable-draft! (ledger : lineage-session-ledger) (rid : :string))
   => :void
   (unless (lineage-session-closed? ledger)
-    (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+    (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
       (unless (lineage-session-closed? ledger)
         (hash-put! (lineage-session-ledger-no-draft-tbl ledger) rid #t))))
   (void))
@@ -186,25 +186,25 @@
 (def (lineage-session-draft-disabled? (ledger : lineage-session-ledger) (rid : :string))
   => :boolean
   (:-
-    (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+    (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
       (if (hash-get (lineage-session-ledger-no-draft-tbl ledger) rid) #t #f))
     :boolean))
 
 (def (lineage-session-cleanup-draft-flag! (ledger : lineage-session-ledger) (rid : :string))
   => :void
-  (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+  (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
     (hash-remove! (lineage-session-ledger-no-draft-tbl ledger) rid))
   (void))
 
 (def (lineage-session-cleanup-hist! (ledger : lineage-session-ledger) (rid : :string))
   => :void
-  (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+  (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
     (hash-remove! (lineage-session-ledger-req-hist-tbl ledger) rid))
   (void))
 
 (def (lineage-session-cleanup-request! (ledger : lineage-session-ledger) (rid : :string))
   => :void
-  (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+  (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
     (hash-remove! (lineage-session-ledger-pub-cursor-tbl ledger) rid)
     (hash-remove! (lineage-session-ledger-pub-lkey-tbl ledger) rid)
     (hash-remove! (lineage-session-ledger-no-draft-tbl ledger) rid)
@@ -221,7 +221,7 @@
   (let* ((plen (vector-length pvec))
          (glen (length gen-ids))
          (tot  (fx+ plen glen)))
-    (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+    (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
       (let* ((tbl (lineage-session-ledger-req-hist-tbl ledger))
              (hb  (hash-get tbl rid)))
         (if (and hb
@@ -266,7 +266,7 @@
     (let ((stride (lineage-session-ledger-stream-stride ledger))
           (avail  (length gen-ids)))
       (:-
-        (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+        (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
           (if (lineage-session-closed? ledger)
             0
             (let* ((ctbl     (lineage-session-ledger-pub-cursor-tbl ledger))
@@ -304,7 +304,7 @@
                                           (allow-publish? : :boolean)
                                           (aborted? : :boolean := #f)) => :fixnum
   (let ((streamed-lkey
-         (with-owned-mutex-wait (lineage-session-ledger-mu ledger)
+         (with-completion-fifo-gate (lineage-session-ledger-mu ledger)
            (let ((sk (hash-get (lineage-session-ledger-pub-lkey-tbl ledger) rid)))
              (hash-remove! (lineage-session-ledger-pub-cursor-tbl ledger) rid)
              (hash-remove! (lineage-session-ledger-pub-lkey-tbl ledger) rid)

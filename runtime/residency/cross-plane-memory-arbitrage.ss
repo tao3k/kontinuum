@@ -32,7 +32,7 @@
 ;;; ZERO raw unguarded mutexes (`:std/sync/mutex-guard` + SRFI-230 atomic latch).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .mix .call)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
@@ -155,12 +155,12 @@
 
    (limits 1024 8192 32768)))
 
-(def %xplane-ascent-mu     (make-mutex 'kont-cross-plane-voi-ascent))
+(def %xplane-ascent-mu     (make-completion-fifo-gate 'kont-cross-plane-voi-ascent))
 (def %xplane-ascent-prog-b (make-atomic-box #f))
 
 (def (%get-cross-plane-voi-program)
   (or (atomic-box-ref %xplane-ascent-prog-b 'acquire)
-      (with-owned-mutex-wait %xplane-ascent-mu
+      (with-completion-fifo-gate %xplane-ascent-mu
         (or (atomic-box-ref %xplane-ascent-prog-b 'acquire)
             (let ((prog (%make-cross-plane-voi-program)))
               (atomic-box-set! %xplane-ascent-prog-b prog 'release)
@@ -281,7 +281,7 @@
                (<= (+ b-floor init-kv-quota init-expert-quota) fl-cap))
     (error "make-cross-plane-memory-arbitrator: initial quotas exceed unified floor cap"
            fl-cap b-floor init-kv-quota init-expert-quota))
-  (let ((mu               (make-mutex 'cross-plane-memory-arbitrator))
+  (let ((mu               (make-completion-fifo-gate 'cross-plane-memory-arbitrator))
         (closed-b         (make-atomic-fxbox 0))
         (kv-quota-b       (box init-kv-quota))
         (exp-quota-b      (box init-expert-quota))
@@ -314,7 +314,7 @@
                 (void))
             .register-kv-span!:
               (lambda (sp)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (cond
                    ((closed?) 'closed)
                    ((not (kv-span-descriptor? sp)) 'bad-span)
@@ -334,7 +334,7 @@
               (lambda (req-bytes expert-voi-us-per-mib
                        hysteresis-us-per-mib: (hyst-us 500)
                        fold-result: (fold-res #f))
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (if (or (closed?) (<= req-bytes 0))
                     (values 'rejected 0)
                     (let ((freed 0))
@@ -396,7 +396,7 @@
             ;;   Phase 2: Credit `kv_quota += actual_freed` ONLY after Phase 1 commits!
             .arbitrage-experts-to-kv!:
               (lambda (req-bytes)
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (if (or (closed?) (<= req-bytes 0))
                     (values 'rejected 0)
                     (let* ((from-res (min req-bytes (unbox free-res-b)))
@@ -419,7 +419,7 @@
                             (values 'transferred total))))))))
             .snapshot:
               (lambda ()
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (let* ((kvq  (unbox kv-quota-b))
                          (expq (unbox exp-quota-b))
                          (fres (unbox free-res-b))

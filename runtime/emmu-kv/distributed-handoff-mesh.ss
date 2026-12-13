@@ -19,7 +19,7 @@
 ;;;     fencing ledger and cluster handoff counters.
 
 (import (only-in :std/crypto/digest sha256)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-be u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
@@ -246,7 +246,7 @@
          (nh  (distributed-handoff-mesh-node-hash nid))
          (mh  (%clamp-max-hops max-hops)))
     (make-DistributedHandoffMesh
-      nid nh mh (make-mutex 'emmu-distributed-handoff-mesh)
+      nid nh mh (make-completion-fifo-gate 'emmu-distributed-handoff-mesh)
       (make-hash-table) 0 0 0 0 0 0)))
 
 (def (distributed-handoff-mesh-register-owned!
@@ -260,7 +260,7 @@
   (let ((td (%clamp-u32 tenant-domain)))
     (when (= td 0)
       (error "distributed-handoff-mesh-register-owned!: invalid zero tenant-domain" session-id))
-    (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+    (with-completion-fifo-gate (DistributedHandoffMesh-mu mesh)
       
         (let* ((tbl (DistributedHandoffMesh-sessions-tbl mesh))
                (existing (hash-get tbl session-id)))
@@ -282,7 +282,7 @@
 (def (distributed-handoff-mesh-session-epoch
        (mesh : DistributedHandoffMesh)
        (session-id : :string))
-  (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+  (with-completion-fifo-gate (DistributedHandoffMesh-mu mesh)
     
       (let ((rec (hash-get (DistributedHandoffMesh-sessions-tbl mesh) session-id)))
         (if rec (%DhmSessionRecord-epoch rec) 0))))
@@ -305,7 +305,7 @@
        audit-ctrl: (audit-ctrl #f)
        override-hop-count: (override-hop-count #f))
   (let-values (((admitted? status reason env audit-kind audit-msg)
-                (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+                (with-completion-fifo-gate (DistributedHandoffMesh-mu mesh)
                   
                     (let* ((src-id   (DistributedHandoffMesh-node-id mesh))
                            (src-h    (DistributedHandoffMesh-node-hash mesh))
@@ -386,7 +386,7 @@
        audit-ctrl: (audit-ctrl #f)
        ticket-seal-valid?: (ticket-seal-valid? #t))
   (let-values (((admitted? status reason out-ep audit-kind audit-msg)
-                (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+                (with-completion-fifo-gate (DistributedHandoffMesh-mu mesh)
                   
                     (let* ((dst-h    (DistributedHandoffMesh-node-hash mesh))
                            (src-h    (distributed-handoff-mesh-node-hash source-node-id))
@@ -485,7 +485,7 @@
                  (eligible 0))
           (if (null? rest)
             (begin
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 
                   (set! (DistributedHandoffMesh-selections-total mesh)
                         (+ (DistributedHandoffMesh-selections-total mesh) 1)))
@@ -528,7 +528,7 @@
                     (lp (cdr rest) (+ idx 1) best best-score best-hash (+ eligible 1))))))))))))
 
 (def (distributed-handoff-mesh-telemetry (mesh : DistributedHandoffMesh))
-  (with-owned-mutex-wait (DistributedHandoffMesh-mu mesh)
+  (with-completion-fifo-gate (DistributedHandoffMesh-mu mesh)
     
       (let* ((tbl   (DistributedHandoffMesh-sessions-tbl mesh))
              (owned 0)

@@ -11,7 +11,7 @@
 ;;; natively in Gerbil/Gambit Scheme (100% SRFI-226 continuation-capturable).
 
 (import :std/sync/atomic
-        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/vocab-bitset)
 
 (export (struct-out dfa-tok-ops)
@@ -60,12 +60,12 @@
    (pieces      : :vector))    ;; vector of u8vector pieces (indexed identically to tok-ids)
   final: #t)
 
-(def %csr-mu (make-mutex 'byte-dfa-csr))
+(def %csr-mu (make-completion-fifo-gate 'byte-dfa-csr))
 (def %csr-cache (make-hash-table-eq))
 
 (def (%get-or-build-csr (ops : dfa-tok-ops) tok)
   (and tok
-       (let ((hit (with-lock %csr-mu (lambda () (hash-get %csr-cache tok)))))
+       (let ((hit (call-with-completion-fifo-gate %csr-mu (lambda () (hash-get %csr-cache tok)))))
          (or hit
              (let* ((ntok (:- ((dfa-tok-ops-vocab-size-fn ops) tok) :fixnum))
                     (eos  (:- ((dfa-tok-ops-eos-id-fn ops) tok) :fixnum)))
@@ -123,7 +123,7 @@
                                  (vector-set! pcs pos pc))))
                            (flp (fx+ id 1))))
                        (let ((csr (make-dfa-vocab-csr ntok eos sp-u8 offs tids pcs)))
-                         (with-lock %csr-mu
+                         (call-with-completion-fifo-gate %csr-mu
                            (lambda ()
                              (let ((prev (hash-get %csr-cache tok)))
                                (if prev
@@ -153,7 +153,7 @@
                    (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0)
-                   (make-mutex 'byte-dfa))))
+                   (make-completion-fifo-gate 'byte-dfa))))
 
 (def (byte-dfa-destroy! dfa)
   (void))
@@ -314,7 +314,7 @@
                     (let ((cand (%compile-state-mask dfa csr vocab-size state)))
                       (if (not cand)
                         #f
-                        (with-lock (byte-dfa-mu dfa)
+                        (call-with-completion-fifo-gate (byte-dfa-mu dfa)
                           (lambda ()
                             (let ((prev (vector-ref (byte-dfa-state-masks dfa) state)))
                               (if prev

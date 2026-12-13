@@ -14,7 +14,7 @@
 ;;;     and GGUF 3-segment `(gate, up, down)` physical extent index.
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
@@ -142,22 +142,22 @@
   (if (symbol? id) (symbol->string id) (object->string id)))
 
 ;; Model -> attached pure-Scheme `lazy-overclock-ctx` table for live wave hooks
-(def *attached-lazy-mu*  (make-mutex 'attached-lazy-ctx))
+(def *attached-lazy-mu*  (make-completion-fifo-gate 'attached-lazy-ctx))
 (def *attached-lazy-map* (make-hash-table-eq))
 
 (def (%register-attached-ctx! model ctx)
   (when model
-    (with-owned-mutex-wait *attached-lazy-mu*
+    (with-completion-fifo-gate *attached-lazy-mu*
       (hash-put! *attached-lazy-map* model ctx))))
 
 (def (%unregister-attached-ctx! model)
   (when model
-    (with-owned-mutex-wait *attached-lazy-mu*
+    (with-completion-fifo-gate *attached-lazy-mu*
       (hash-remove! *attached-lazy-map* model))))
 
 (register-lazy-wave-hook!
   (lambda (model backend-name)
-    (let ((ctx (with-owned-mutex-wait *attached-lazy-mu*
+    (let ((ctx (with-completion-fifo-gate *attached-lazy-mu*
                  (hash-ref *attached-lazy-map* model #f))))
       (when ctx
         (lazy-model-record-wave! ctx backend-name)))))

@@ -18,7 +18,7 @@
 ;;;   - Exposes ADR-0203 `defmethod/tracked` `StillArenaEngine.` CLOS-MOP.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/os/file
                  open-file-device file-device-seek
                  O_RDWR SEEK_SET SEEK_END)
@@ -71,7 +71,7 @@
   (let ((v (make-vector 8 #f)))
     (let lp ((i 0))
       (when (fx< i 8)
-        (vector-set! v i (make-mutex 'still-arena-stripe))
+        (vector-set! v i (make-completion-fifo-gate 'still-arena-stripe))
         (lp (fx+ i 1))))
     v))
 
@@ -79,11 +79,11 @@
 (def %arena-dir (create-arena-directory))
 
 (defrule (with-mutex-lock mu body ...)
-  (with-owned-mutex-wait mu body ...))
+  (with-completion-fifo-gate mu body ...))
 
 (defrule (with-two-mutex-locks mu-a mu-b body ...)
-  (with-owned-mutex-wait mu-a
-    (with-owned-mutex-wait mu-b
+  (with-completion-fifo-gate mu-a
+    (with-completion-fifo-gate mu-b
       body ...)))
 
 (defrule (with-flock-guard dev lock-flag body ...)
@@ -161,7 +161,7 @@
                   (id  (arena-dir-alloc-id! %arena-dir))
                   (base (arithmetic-shift id +arena-id-shift+))
                   (sl  (make-arena-slot id 'mem sz buf #f ""
-                                        (make-mutex 'still-arena-mem)
+                                        (make-completion-fifo-gate 'still-arena-mem)
                                         (make-atomic-fxbox 0)
                                         (make-atomic-fxbox 0)
                                         (%make-arena-stripes))))
@@ -193,7 +193,7 @@
                      (let* ((id   (arena-dir-alloc-id! %arena-dir))
                             (base (arithmetic-shift id +arena-id-shift+))
                             (sl   (make-arena-slot id 'file sz #f dev path
-                                                   (make-mutex 'still-arena-file)
+                                                   (make-completion-fifo-gate 'still-arena-file)
                                                    (make-atomic-fxbox 0)
                                                    (make-atomic-fxbox 0)
                                                    #f)))

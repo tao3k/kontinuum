@@ -22,7 +22,7 @@
 ;;;      (`0` orphan DRAM slabs leaked, `RT-116`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer
@@ -158,7 +158,7 @@
            (not (fixnum? sink-count)) (fx< sink-count 0))
        'invalid-args)
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let* ((lm-b (* n-slabs (.@ (.@ self policy) landmark-overhead-bytes-per-slab)))
                 (existing (hash-get (.@ self entries) seq-id))
                 (old-lm (if (cascade-seq-entry? existing) (cascade-seq-entry-landmark-bytes existing) 0))
@@ -198,7 +198,7 @@
   (lambda (seq-id)
     (if (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0))
       'closed
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let ((ent (and (string? seq-id) (hash-get (.@ self entries) seq-id))))
           (cond
             ((not (cascade-seq-entry? ent)) 'missing-seq)
@@ -223,7 +223,7 @@
   (lambda (seq-id expected-epoch)
     (if (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0))
       (values 'closed 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let ((ent (and (string? seq-id) (hash-get (.@ self entries) seq-id))))
           (cond
             ((not (cascade-seq-entry? ent)) (values 'missing-seq 0))
@@ -266,7 +266,7 @@
        (values 'invalid-args 0))
       (else
        (let-values (((st freed)
-                     (with-owned-mutex-wait (.@ self mu)
+                     (with-completion-fifo-gate (.@ self mu)
                        (let ((ent (hash-get (.@ self entries) seq-id)))
                          (cond
                            ((not (cascade-seq-entry? ent)) (values 'missing-seq 0))
@@ -320,7 +320,7 @@
       (else
        ;; Step 1: Select `{sinks} U Top-K`, pin reader, and check unified DRAM floor budget.
        (let-values (((pre-st picked ep sb digests)
-                     (with-owned-mutex-wait (.@ self mu)
+                     (with-completion-fifo-gate (.@ self mu)
                        (let ((ent (hash-get (.@ self entries) seq-id)))
                          (cond
                            ((not (cascade-seq-entry? ent)) (values 'missing-seq '() 0 0 #f))
@@ -379,7 +379,7 @@
                                          (lp (cdr xs) (fx+ bank-idx 1)))
                                        (set! st-res 'borrow-failed)))))))))))))
                ;; Step 3: Commit atomically on full verification, OR rollback with `0` orphan DRAM slabs!
-               (with-owned-mutex-wait (.@ self mu)
+               (with-completion-fifo-gate (.@ self mu)
                  (let ((ent (hash-get (.@ self entries) seq-id)))
                    (when (cascade-seq-entry? ent)
                      (set! (cascade-seq-entry-active-readers ent)
@@ -426,7 +426,7 @@
             (not (integer? target-bytes)) (<= target-bytes 0))
       (values 'noop 0)
       (let ((freed
-             (with-owned-mutex-wait (.@ self mu)
+             (with-completion-fifo-gate (.@ self mu)
                (let ((acc 0)
                      (shadows '()))
                  (hash-for-each
@@ -451,7 +451,7 @@
 
   .snapshot:
   (lambda ()
-    (with-owned-mutex-wait (.@ self mu)
+    (with-completion-fifo-gate (.@ self mu)
       (let ((sh-b (unbox (.@ self shadow-bytes-box)))
             (do-b (unbox (.@ self dram-only-bytes-box)))
             (lm-b (unbox (.@ self landmark-bytes-box)))
@@ -475,7 +475,7 @@
   (lambda ()
     (when (fx= (atomic-fxbox-swap! (.@ self closed-b) 1 (memory-order acquire-release)) 0)
       (with-catch void (lambda () (.call (.@ self streamer) .close!)))
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (hash-clear! (.@ self entries))
         (set-box! (.@ self shadow-bytes-box) 0)
         (set-box! (.@ self dram-only-bytes-box) 0)
@@ -492,7 +492,7 @@
          (st        (make-dram-double-buffer-streamer eff-bank)))
     (.o (:: @ DramTierCascadeCoordinatorProto.)
         policy: pol
-        mu: (make-mutex 'dram-tier-cascade-coordinator)
+        mu: (make-completion-fifo-gate 'dram-tier-cascade-coordinator)
         closed-b: (make-atomic-fxbox 0)
         floor-budget-bytes: eff-floor
         bank-bytes: eff-bank

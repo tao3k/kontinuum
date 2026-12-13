@@ -24,7 +24,7 @@
         :std/sync/channel
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads)
 
 (export (struct-out ws-steal-pool)
@@ -60,7 +60,7 @@
    overflow-q
    (threads        : :vector)
    (scratch-bufs   : :vector)
-   (dispatch-mu    : :mutex)
+   (dispatch-mu    : :t)
    (done-ch        : :object)   ;; native `:std/sync/channel` completion barrier
    (epoch          :- :fixnum)
    (closed?        :- :boolean)
@@ -187,7 +187,7 @@
          (dch  (make-channel (fxmax 1 bg)))
          (pool (make-ws-steal-pool
                  w dqs (make-lf-queue) ths sbs
-                 (make-mutex 'kont-ws-dispatch)
+                 (make-completion-fifo-gate 'kont-ws-dispatch)
                  dch
                  0 #f
                  0 0 0 0 0 0 0 0
@@ -230,7 +230,7 @@
 
 (def (ws-steal-pool-close! (pool : ws-steal-pool)) => :void
   (using (p pool :- ws-steal-pool)
-    (with-owned-mutex-wait p.dispatch-mu
+    (with-completion-fifo-gate p.dispatch-mu
       (when (fx= (:- (struct-atomic-cas! ws-steal-pool p closed-slot 0 1 acquire-release) :fixnum) 0)
         (set! p.closed? #t)
         (let ((bg (vector-length p.threads)))
@@ -253,7 +253,7 @@
   => :fixnum
   (using (p pool :- ws-steal-pool)
     (:-
-      (with-owned-mutex-wait p.dispatch-mu
+      (with-completion-fifo-gate p.dispatch-mu
         (when (or p.closed? (fx= (:- (struct-atomic-ref ws-steal-pool p closed-slot acquire) :fixnum) 1))
           (error "ws-steal-pool is closed"))
         (if (fx<= n 0)
@@ -382,14 +382,14 @@
       (ws-steal-pool-close! e.pool)))
   (void))
 
-(def %default-ws-pool-mu (make-mutex 'kont-default-ws-pool))
+(def %default-ws-pool-mu (make-completion-fifo-gate 'kont-default-ws-pool))
 (def %default-ws-entry-box (make-atomic-box #f))
 
 (def (%acquire-default-ws-entry! (workers : :fixnum) (borrow? : :boolean))
   (let ((w (fxmax 1 workers))
         (retired #f))
     (let ((entry
-           (with-owned-mutex-wait %default-ws-pool-mu
+           (with-completion-fifo-gate %default-ws-pool-mu
              (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
                (if (and (%ws-lease-entry? cur)
                         (fx= (:- (struct-atomic-ref %ws-lease-entry (:- cur %ws-lease-entry) closing-slot acquire) :fixnum) 0)
@@ -460,7 +460,7 @@
 
 (def (shutdown-default-ws-pool!) => :void
   (let ((retired
-         (with-owned-mutex-wait %default-ws-pool-mu
+         (with-completion-fifo-gate %default-ws-pool-mu
            (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))
              (atomic-box-set! %default-ws-entry-box #f (memory-order release))
              (when (%ws-lease-entry? cur)

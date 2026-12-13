@@ -18,7 +18,7 @@
 ;;;      records the authoritative FNV-64 digest for 0-ULP pool verification.
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, `RUNTIME_IMPORTS_SERVER=0`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock)
@@ -30,11 +30,11 @@
 
 ;; Weak-keyed side metadata table `ctx -> (cons gen-u64vec digest-vec)` keeping
 ;; `lazy-overclock-ctx` struct ABI 100% invariant.
-(def %hr-meta-mu  (make-mutex 'lazy-expert-hot-reload-meta))
+(def %hr-meta-mu  (make-completion-fifo-gate 'lazy-expert-hot-reload-meta))
 (def %hr-meta-tbl (make-table weak-keys: #t test: eq?))
 
 (def (%hr-meta-get-or-create! (ctx : lazy-overclock-ctx))
-  (with-owned-mutex-wait %hr-meta-mu
+  (with-completion-fifo-gate %hr-meta-mu
     (let ((cur (table-ref %hr-meta-tbl ctx #f)))
       (or cur
           (let* ((tot  (fxmax 1 (fx* (lazy-overclock-ctx-n-layers ctx)
@@ -44,7 +44,7 @@
             pair)))))
 
 (def (%hr-meta-get (ctx : lazy-overclock-ctx))
-  (with-owned-mutex-wait %hr-meta-mu
+  (with-completion-fifo-gate %hr-meta-mu
     (table-ref %hr-meta-tbl ctx #f)))
 
 (def (lazy-model-expert-reload-gen ctx (layer : :fixnum) (expert : :fixnum)) => :integer

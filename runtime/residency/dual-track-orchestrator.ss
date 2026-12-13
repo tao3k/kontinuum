@@ -25,7 +25,7 @@
 ;;; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :clan/poo/object
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
@@ -103,7 +103,7 @@
   .fabrics-aligned?:
     (lambda ()
       (let ((cur-g (atomic-fxbox-ref (.@ self arb-gen-b) (memory-order acquire))))
-        (with-owned-mutex-wait (.@ self mu)
+        (with-completion-fifo-gate (.@ self mu)
           (let ((tbl (.@ self fabric-gens)))
             (let lp ((fs +dto-default-fabrics+))
               (cond
@@ -117,7 +117,7 @@
     (lambda ((next-gen : :fixnum) (fabrics-opt #f))
       (if (.call self .closed?)
         (values #f 'closed)
-        (with-owned-mutex-wait (.@ self mu)
+        (with-completion-fifo-gate (.@ self mu)
           (let ((cur-g (atomic-fxbox-ref (.@ self arb-gen-b) (memory-order acquire))))
             (if (fx<= next-gen cur-g)
               (values #f 'non-monotonic-arb-gen)
@@ -223,7 +223,7 @@
         (g0  (fxmax 1 (if (fixnum? init-gen) init-gen 1))))
     (for-each (lambda (f) (hash-put! tbl f g0)) +dto-default-fabrics+)
     (.cc DualTrackHeadroomOrchestratorProto.
-         mu:                  (make-mutex 'dual-track-headroom-orchestrator)
+         mu:                  (make-completion-fifo-gate 'dual-track-headroom-orchestrator)
          closed-b:            (make-atomic-fxbox 0)
          floor-gov:           fg
          track-switcher:      sw

@@ -26,7 +26,7 @@
 ;;;     private tail bytes with `0` leak).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
@@ -275,7 +275,7 @@
            (not (%f64vec-finite? landmark-f64)))
        (values 'invalid-args -1))
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let ((existing (hash-get (.@ self prerope-tbl) frame-id)))
            (cond
              ((and (dram-prerope-frame? existing)
@@ -312,7 +312,7 @@
            (not (fixnum? seam-defuse-tokens)) (fx< seam-defuse-tokens 0))
        (values 'invalid-args '() '() 0))
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let lp ((xs descriptors) (specs '()) (frames '()) (tot-toks 0))
            (if (null? xs)
              (let* ((specs-ord (reverse specs))
@@ -435,7 +435,7 @@
                                                           (gdn-cartridge-domain-tag cartridge)
                                                           (gdn-cartridge-policy-seal cartridge))))
               ok?))
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (set-box! (.@ self seal-rejects-box)
                    (fx+ (unbox (.@ self seal-rejects-box)) 1)))
        (values 'seal-mismatch -1))
@@ -459,7 +459,7 @@
                         (gdn-cartridge-f32-bytes (gdn-cartridge-n-heads cartridge)
                                                  (gdn-cartridge-dk cartridge)
                                                  (gdn-cartridge-dv cartridge)))))
-             (with-owned-mutex-wait (.@ self mu)
+             (with-completion-fifo-gate (.@ self mu)
                (let* ((existing (hash-get (.@ self gdn-tbl) cid))
                       (old-b (if (dram-gdn-slot? existing) (dram-gdn-slot-byte-size existing) 0))
                       (proj (+ (- (%fab-used-bytes-locked self) old-b) bs)))
@@ -484,7 +484,7 @@
        (values 'invalid-args #f))
       (else
        (let-values (((st carts)
-                     (with-owned-mutex-wait (.@ self mu)
+                     (with-completion-fifo-gate (.@ self mu)
                        (let lp ((xs cartridge-ids) (acc '()))
                          (if (null? xs)
                            (values 'ok (reverse acc))
@@ -525,7 +525,7 @@
              (if (and cok? (gdn-algebraic-cartridge? res)
                       (%gdn-cartridge-f32-spectral-ok? res))
                (begin
-                 (with-owned-mutex-wait (.@ self mu)
+                 (with-completion-fifo-gate (.@ self mu)
                    (set-box! (.@ self gdn-composes-box)
                              (fx+ (:- (unbox (.@ self gdn-composes-box)) :fixnum) 1)))
                  (values 'ok res))
@@ -540,7 +540,7 @@
       ((or (not (string? frame-id)) (not (memq role '(draft target))))
        (values 'invalid-args #f))
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
            (cond
              ((not (dram-prerope-frame? fr)) (values 'missing-frame #f))
@@ -557,7 +557,7 @@
   (lambda (lease)
     (if (not (dram-spec-share-lease? lease))
       0
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (%fab-release-lease-locked! self lease))))
 
   ;; RT-115: Fork a zero-copy speculative branch pinned to an immutable shared DRAM frame.
@@ -571,7 +571,7 @@
            (not (integer? initial-tail-bytes)) (< initial-tail-bytes 0))
        (values 'invalid-args #f))
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let ((fr (hash-get (.@ self prerope-tbl) base-frame-id)))
            (cond
              ((hash-get (.@ self spec-branch-tbl) branch-id)
@@ -606,7 +606,7 @@
            (not (fixnum? delta-tokens)) (fx< delta-tokens 0))
        'invalid-args)
       (else
-       (with-owned-mutex-wait (.@ self mu)
+       (with-completion-fifo-gate (.@ self mu)
          (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
            (cond
              ((not (dram-spec-branch? br)) 'missing-branch)
@@ -629,7 +629,7 @@
   (lambda (branch-id)
     (if (not (string? branch-id))
       (values 'invalid-args 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
           (if (not (dram-spec-branch? br))
             (values 'missing-branch 0)
@@ -650,7 +650,7 @@
   (lambda (branch-id)
     (if (not (string? branch-id))
       (values 'invalid-args 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let ((br (hash-get (.@ self spec-branch-tbl) branch-id)))
           (if (not (dram-spec-branch? br))
             (values 'missing-branch 0)
@@ -679,7 +679,7 @@
   (lambda (frame-id)
     (if (not (string? frame-id))
       (values 'invalid-args 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (let ((fr (hash-get (.@ self prerope-tbl) frame-id)))
           (cond
             ((not (dram-prerope-frame? fr)) (values 'missing-frame 0))
@@ -696,7 +696,7 @@
             (not (integer? target-bytes)) (<= target-bytes 0))
       (values 'noop 0)
       (let ((freed
-             (with-owned-mutex-wait (.@ self mu)
+             (with-completion-fifo-gate (.@ self mu)
                (let ((acc 0)
                      (drop-gdn '())
                      (drop-pr '()))
@@ -739,7 +739,7 @@
 
   .snapshot:
   (lambda ()
-    (with-owned-mutex-wait (.@ self mu)
+    (with-completion-fifo-gate (.@ self mu)
       (let ((pr-b (:- (unbox (.@ self prerope-bytes-box)) :integer))
             (gd-b (:- (unbox (.@ self gdn-bytes-box)) :integer))
             (st-b (:- (unbox (.@ self spec-tail-bytes-box)) :integer)))
@@ -757,7 +757,7 @@
   .close!:
   (lambda ()
     (when (fx= (atomic-fxbox-swap! (.@ self closed-b) 1 (memory-order acquire-release)) 0)
-      (with-owned-mutex-wait (.@ self mu)
+      (with-completion-fifo-gate (.@ self mu)
         (hash-clear! (.@ self spec-branch-tbl)) (hash-clear! (.@ self prerope-tbl)) (hash-clear! (.@ self gdn-tbl))
         (set-box! (.@ self prerope-bytes-box) 0) (set-box! (.@ self gdn-bytes-box) 0) (set-box! (.@ self spec-tail-bytes-box) 0)))
     (void)))
@@ -767,7 +767,7 @@
        policy: (pol DramCompositionalFramePolicy.)
        arbitrator: (arb #f))
   (.o (:: @ DramCompositionalFrameFabricProto.)
-      policy: pol mu: (make-mutex 'dram-compositional-frame-fabric)
+      policy: pol mu: (make-completion-fifo-gate 'dram-compositional-frame-fabric)
       closed-b: (make-atomic-fxbox 0) floor-budget-bytes: (max 65536 budget)
       prerope-tbl: (make-hash-table) gdn-tbl: (make-hash-table) spec-branch-tbl: (make-hash-table)
       prerope-bytes-box: (box 0) gdn-bytes-box: (box 0) spec-tail-bytes-box: (box 0)

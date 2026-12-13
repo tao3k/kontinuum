@@ -17,7 +17,7 @@
 ;;;     synchronizing the C4 precedence ranks straight into `lazy-overclock-ctx`.
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, `RUNTIME_IMPORTS_SERVER=0`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .call .mix)
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
@@ -150,12 +150,12 @@
                    (dg (list-ref sp 4)))
                (list id l e (make-dynamic-expert-mixin id l e dg))))
            unload-specs))
-    (let ((ch (make-expert-mixin-chain (make-mutex 'expert-mixin-chain) base ents initial-proto fl-tbl)))
+    (let ((ch (make-expert-mixin-chain (make-completion-fifo-gate 'expert-mixin-chain) base ents initial-proto fl-tbl)))
       (%recompute-composed! ch)
       ch)))
 
 (def (expert-mixin-chain-proto (ch : expert-mixin-chain))
-  (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+  (with-completion-fifo-gate (expert-mixin-chain-mu ch)
     (expert-mixin-chain-composed-proto ch)))
 
 (def (expert-mixin-chain-unload-ids (ch : expert-mixin-chain)) => :list
@@ -182,7 +182,7 @@
                   (fx>= expert (lazy-overclock-ctx-n-experts ctx)))))
      (values 'out-of-bounds (expert-mixin-chain-proto ch)))
     (else
-     (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+     (with-completion-fifo-gate (expert-mixin-chain-mu ch)
        (cond
          ((hash-key? (expert-mixin-chain-floor-ids ch) id)
           (values 'floor-protected (expert-mixin-chain-composed-proto ch)))
@@ -238,7 +238,7 @@
                                      (ctx #f))
   (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
     (values 'closed #f (expert-mixin-chain-proto ch))
-    (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+    (with-completion-fifo-gate (expert-mixin-chain-mu ch)
       (%remove-mix-locked! ch id ctx))))
 
 ;; Pop & `remove-mix` the C4-head weakest unpinned dynamic leaf expert from the chain
@@ -247,7 +247,7 @@
 (def (expert-mixin-chain-pop-weakest-unpinned! (ch : expert-mixin-chain) (ctx #f))
   (if (and (lazy-overclock-ctx? ctx) (lazy-overclock-closed? ctx))
     (values 'closed #f (expert-mixin-chain-proto ch))
-    (with-owned-mutex-wait (expert-mixin-chain-mu ch)
+    (with-completion-fifo-gate (expert-mixin-chain-mu ch)
       (let ((cand (let lp ((xs (expert-mixin-chain-entries ch)))
                     (if (null? xs)
                       #f
@@ -265,15 +265,15 @@
           (values 'none-eligible #f (expert-mixin-chain-composed-proto ch)))))))
 
 ;; Weak-keyed handle -> `expert-mixin-chain` registry keeping `c4-lazy-handle` ABI intact.
-(def *expert-chain-reg-mu*  (make-mutex 'expert-mixin-chain-registry))
+(def *expert-chain-reg-mu*  (make-completion-fifo-gate 'expert-mixin-chain-registry))
 (def *expert-chain-reg-tbl* (make-table weak-keys: #t test: eq?))
 
 (def (expert-mixin-chain-attach! handle proto)
   (let ((ch (expert-mixin-chain-from-proto proto)))
-    (with-owned-mutex-wait *expert-chain-reg-mu*
+    (with-completion-fifo-gate *expert-chain-reg-mu*
       (table-set! *expert-chain-reg-tbl* handle ch))
     handle))
 
 (def (expert-mixin-chain-lookup handle)
-  (with-owned-mutex-wait *expert-chain-reg-mu*
+  (with-completion-fifo-gate *expert-chain-reg-mu*
     (table-ref *expert-chain-reg-tbl* handle #f)))

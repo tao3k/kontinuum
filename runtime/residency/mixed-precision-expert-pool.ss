@@ -34,7 +34,7 @@
 ;;; ZERO raw unguarded mutexes (`:std/sync/mutex-guard` + SRFI-230 atomic latch).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
         :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath)
@@ -187,7 +187,7 @@
                  (eora-compressed-admissible? q4b q2b eorab))
       (error "make-mixed-precision-expert-pool: invalid dimensions or non-shrinking Q2+EoRA bytes"
              nl ne q4b q2b eorab budget-bytes))
-    (let ((mu              (make-mutex 'mixed-precision-expert-pool))
+    (let ((mu              (make-completion-fifo-gate 'mixed-precision-expert-pool))
           (closed-b        (make-atomic-fxbox 0))
           (budget-b        (box budget-bytes))
           (floor-bytes-b   (box 0))
@@ -370,7 +370,7 @@
               .close!:
                 (lambda ()
                   (when (fx= (atomic-fxbox-swap! closed-b 1 (memory-order acquire-release)) 0)
-                    (with-owned-mutex-wait mu
+                    (with-completion-fifo-gate mu
                       (for-each (lambda (k) (hash-remove! slots-ht k)) (hash-keys slots-ht))
                       (set-box! floor-bytes-b 0)
                       (set-box! q4-dyn-bytes-b 0)
@@ -380,13 +380,13 @@
                   (void))
               .set-phase!:
                 (lambda (phase)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (when (or (eq? phase 'prefill) (eq? phase 'decode))
                       (set-box! phase-b phase))
                     (unbox phase-b)))
               .set-pressure!:
                 (lambda (pr)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((p (max 0 pr)))
                       (set-box! pressure-b p)
                       (when (>= p 1) (set-box! horizon-b 0))
@@ -394,7 +394,7 @@
               ;; Register a C4 floor anchor (`rank == 0`, always `'q4-hot`, NEVER demoted/evicted).
               .install-floor-anchor!:
                 (lambda (layer expert)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (cond
                      ((closed?) 'closed)
                      ((not (valid-coord? layer expert)) 'out-of-bounds)
@@ -425,7 +425,7 @@
                          use-eora?: (use-eora? #f)
                          exfold-tbl: (exfold-tbl #f)
                          tau-fold-bps: (tau-bps 0))
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (cond
                      ((closed?) (values 'closed +expert-tier-cold+ 0))
                      ((or (not (valid-coord? layer expert))
@@ -495,14 +495,14 @@
               ;; Pin/unpin active GPU wave expert (pinned experts are NEVER demoted or evicted!).
               .pin!:
                 (lambda (layer expert)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((s (and (not (closed?)) (hash-get slots-ht (cons layer expert)))))
                       (if (not s)
                         #f
                         (begin (%slot-pins-set! s (+ (%slot-pins s) 1)) #t)))))
               .unpin!:
                 (lambda (layer expert)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((s (and (not (closed?)) (hash-get slots-ht (cons layer expert)))))
                       (if (or (not s) (<= (%slot-pins s) 0))
                         #f
@@ -511,7 +511,7 @@
               ;; rejecting floor (`rank == 0`) or GPU-pinned (`pins > 0`) experts (`RT-87`)!
               .demote-in-place!:
                 (lambda (layer expert target-tier)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((s (and (not (closed?)) (hash-get slots-ht (cons layer expert)))))
                       (cond
                        ((closed?) (values 'closed 0))
@@ -535,7 +535,7 @@
               ;; Record cross-layer co-activation edge `(L, src-e) -> (L+1, dst-e)`.
               .record-coactivation!:
                 (lambda (src-layer src-expert dst-expert)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (when (and (not (closed?))
                                (valid-coord? src-layer src-expert)
                                (valid-coord? (+ src-layer 1) dst-expert))
@@ -551,7 +551,7 @@
               ;; and `free-bytes >= need` (NEVER evicts any resident expert for speculation!).
               .speculative-prefetch!:
                 (lambda (src-layer src-expert max-cands: (max-c 2) c4-rank: (rank 200))
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (cond
                      ((or (closed?)
                           (not (eq? (unbox phase-b) 'decode))
@@ -583,13 +583,13 @@
                                     (lp (cdr xs) (+ taken 1) (cons (list tgt-l dst-e +expert-tier-q2-warm+) out)))))))))))))
               .record-prefetch-miss!:
                 (lambda ()
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (set-box! pref-wasted-b (+ (unbox pref-wasted-b) 1))
                     (update-ema! 0)
                     (unbox horizon-b)))
               .release-prefill-layer!:
                 (lambda (layer)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let ((freed (release-layer-locked! layer)))
                       (hash-remove! prefill-layers layer)
                       freed)))
@@ -598,7 +598,7 @@
               ;; THEN reduces `budget-b` by exact `actual-freed` and returns `actual-freed`.
               .shrink-budget-for-arbitrage!:
                 (lambda (req-bytes)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (if (or (closed?) (<= req-bytes 0))
                       0
                       (let* ((fb0 (free-bytes))
@@ -611,7 +611,7 @@
                         give))))
               .grow-budget-from-arbitrage!:
                 (lambda (grant-bytes)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (if (or (closed?) (<= grant-bytes 0))
                       (unbox budget-b)
                       (begin
@@ -619,7 +619,7 @@
                         (unbox budget-b)))))
               .snapshot:
                 (lambda ()
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (hash ("closed"            (closed?))
                           ("phase"             (unbox phase-b))
                           ("pressure"          (unbox pressure-b))

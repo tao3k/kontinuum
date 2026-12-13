@@ -16,7 +16,7 @@
 
 (import :std/os/pid
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         (only-in "../ops/hash-ops.ss" crc32c-subu8vector crc32c-u8vector)
         "../contracts/objects.ss"
@@ -325,7 +325,7 @@
 
 (defstruct content-packstore
   ((path              : :string)
-   (mtx               : :mutex)
+   (mtx               : :t)
    (dir-cap           : :fixnum)
    (blob-cap          : :fixnum)
    (arena-cap-bytes   : :fixnum)
@@ -340,7 +340,7 @@
   final: #t)
 
 (defrule (%with-ps-lock ps body ...)
-  (with-owned-mutex-wait (content-packstore-mtx ps) body ...))
+  (with-completion-fifo-gate (content-packstore-mtx ps) body ...))
 
 (def (%align8 (n : :fixnum)) => :fixnum
   (fxand (fx+ n 7) (fxnot 7)))
@@ -460,7 +460,7 @@
              (acap     (%get-u64-le buf 24))
              (n-ents   (%get-u32-le buf 32))
              (ps       (make-content-packstore
-                        path (make-mutex 'packstore) dcap bcap acap
+                        path (make-completion-fifo-gate 'packstore) dcap bcap acap
                         gen 0 0 0 n (make-hash-table) (make-hash-table) #f)))
         (let lp-e ((idx 0) (pos 40))
           (if (fx>= idx n-ents)
@@ -525,7 +525,7 @@
            (and buf (%pack-hydrate-from-bytes path buf))))
         (else
          (let ((ps (make-content-packstore
-                    path (make-mutex 'packstore) (%next-pow2 dir-cap) (%next-pow2 blob-cap)
+                    path (make-completion-fifo-gate 'packstore) (%next-pow2 dir-cap) (%next-pow2 blob-cap)
                     arena-cap-bytes 1 0 0 0 0 (make-hash-table) (make-hash-table) #f)))
            (and (%pack-persist-locked! ps) ps)))))))
 

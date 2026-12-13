@@ -6,7 +6,7 @@
 ;;; (`runtime/residency/features/subspace-head-bank/scorer.ss`).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -22,7 +22,7 @@
         make-resident-wavefront-scorer)
 
 (def (%with-scorer-bank-lock (bk : i8mm-head-bank) thunk)
-  (with-owned-mutex-wait (i8mm-head-bank-mu bk) (thunk)))
+  (with-completion-fifo-gate (i8mm-head-bank-mu bk) (thunk)))
 
 (def (run-resident-sparse-q6k-cegar-step!
        (bk : i8mm-head-bank)
@@ -184,7 +184,7 @@
         (values #f 400 "invalid-head-bank-budget-bytes"))
        (else
         (let* ((eff-k    (fxmax 1 (fxmin k-top cc)))
-               (mu       (make-mutex 'resident-subspace-head-scorer))
+               (mu       (make-completion-fifo-gate 'resident-subspace-head-scorer))
                (doms     (u32vector tenant-u32))
                (cached   (make-atomic-box #f))
                (c11-cnt  (make-atomic-fxbox 0))
@@ -192,7 +192,7 @@
                (last-err (make-atomic-box #f)))
           (def (%ensure-eval! (staged-h : :f32vector))
             (or (atomic-box-ref cached (memory-order acquire))
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (or (atomic-box-ref cached (memory-order acquire))
                       (let-values (((eok? y-f32) (%bank-embed-hidden-f32 staged-h hidden-dim)))
                         (if (not eok?)

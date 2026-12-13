@@ -12,7 +12,7 @@
 
 (import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe czw-cap-mask e2e-cap-mask tpr-cap-mask erw-cap-mask)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
         (only-in :std/os/pid getpid)
@@ -594,7 +594,7 @@
 ;; ---------------------------------------------------------------------------
 
 (def +epoch-ledger-magic+ (string->utf8 "KONTEP01"))
-(def %epoch-ledger-mu     (make-mutex 'kont-epoch-ledger))
+(def %epoch-ledger-mu     (make-completion-fifo-gate 'kont-epoch-ledger))
 (def %epoch-tmp-seq-b     (make-atomic-fxbox 0))
 
 (def (%next-epoch-tmp-seq!)
@@ -637,7 +637,7 @@
   (if (or (not (string? path)) (= (string-length path) 0)
           (not (integer? new-epoch)) (<= new-epoch 0) (> new-epoch +i64-max+))
     -1
-    (with-owned-mutex-wait %epoch-ledger-mu
+    (with-completion-fifo-gate %epoch-ledger-mu
       (let ((cur (epoch-ledger-read path)))
         (cond
          ((< cur 0) -1)

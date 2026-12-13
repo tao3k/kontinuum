@@ -12,7 +12,7 @@
 
 (import :std/crypto/digest
         :std/sync/atomic
-        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!))
@@ -24,7 +24,7 @@
 
 (def +page-size+ 16384)
 (def *flock-fds* (make-hash-table))
-(def *flock-mu* (make-mutex 'idwr-flock))
+(def *flock-mu* (make-completion-fifo-gate 'idwr-flock))
 (def *flock-seq* (make-atomic-fxbox 100))
 (def *idwr-stop-sig* (make-atomic-fxbox 0))
 (def *idwr-reload-flag* (make-atomic-fxbox 0))
@@ -118,7 +118,7 @@
       (u64vector-set! out-u64-8 2 1)
       1)
      ((and (fx= dom 2) (fx= op 5)) ;; release flock fd
-      (with-lock *flock-mu*
+      (call-with-completion-fifo-gate *flock-mu*
         (lambda ()
           (let ((drop-k #f))
             (hash-for-each (lambda (k v) (when (equal? v arg0) (set! drop-k k))) *flock-fds*)
@@ -153,7 +153,7 @@
 (def (idwr-os-flock-acquire! (path : :string))
   (if (fx= (string-length path) 0)
     -1
-    (with-lock *flock-mu*
+    (call-with-completion-fifo-gate *flock-mu*
       (lambda ()
         (if (hash-get *flock-fds* path)
           -1

@@ -9,7 +9,7 @@
 ;;;
 ;;; Architectural invariants:
 ;;;   - Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`), ZERO C/FFI
-;;;     imports, ZERO raw unguarded mutexes (`:std/sync/mutex-guard` only),
+;;;     imports, ZERO raw unguarded mutexes (`(only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)` only),
 ;;;     ZERO `Any`/`:t` types.
 ;;;   - Borrow-fenced `spec-lease-slot`: every swap, clear, or close drains all
 ;;;     inflight borrows to zero via Completion barrier before exact-once
@@ -22,7 +22,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -112,8 +112,8 @@
 (def (create-spec-lease-slot (label : :symbol := 'spec-lease-slot))
   => spec-lease-slot
   (make-spec-lease-slot
-    (make-mutex label)
-    (make-mutex 'spec-lease-slot-init)
+    (make-completion-fifo-gate label)
+    (make-completion-fifo-gate 'spec-lease-slot-init)
     #f
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -144,7 +144,7 @@
   (void))
 
 (def (%spec-lease-release-borrow! (slot : spec-lease-slot) (ent : %spec-lease-entry)) => :void
-  (with-owned-mutex-wait (spec-lease-slot-mu slot)
+  (with-completion-fifo-gate (spec-lease-slot-mu slot)
     (using (e ent :- %spec-lease-entry)
       (let ((rem (fxmax 0 (fx- e.inflight 1))))
         (set! e.inflight rem)
@@ -177,7 +177,7 @@
                                   (fallback-fn : :procedure))
   (if (or (spec-lease-slot-closed? slot) (not (spec-lease-slot-active? slot)))
     (fallback-fn)
-    (let ((ent (with-owned-mutex-wait (spec-lease-slot-mu slot)
+    (let ((ent (with-completion-fifo-gate (spec-lease-slot-mu slot)
                  (%spec-lease-try-borrow-locked! slot))))
       (if ent
         (%spec-lease-run-borrowed slot (:- ent %spec-lease-entry) proc)
@@ -193,13 +193,13 @@
                                      (fallback-fn : :procedure))
   (if (spec-lease-slot-closed? slot)
     (fallback-fn)
-    (let ((fast-ent (with-owned-mutex-wait (spec-lease-slot-mu slot)
+    (let ((fast-ent (with-completion-fifo-gate (spec-lease-slot-mu slot)
                       (%spec-lease-try-borrow-locked! slot))))
       (if fast-ent
         (%spec-lease-run-borrowed slot (:- fast-ent %spec-lease-entry) proc)
         (let ((ent
-               (with-owned-mutex-wait (spec-lease-slot-init-mu slot)
-                 (let ((retry (with-owned-mutex-wait (spec-lease-slot-mu slot)
+               (with-completion-fifo-gate (spec-lease-slot-init-mu slot)
+                 (let ((retry (with-completion-fifo-gate (spec-lease-slot-mu slot)
                                 (%spec-lease-try-borrow-locked! slot))))
                    (cond
                      (retry retry)
@@ -209,7 +209,7 @@
                         (if (not fresh)
                           #f
                           (let ((installed
-                                 (with-owned-mutex-wait (spec-lease-slot-mu slot)
+                                 (with-completion-fifo-gate (spec-lease-slot-mu slot)
                                    (if (spec-lease-slot-closed? slot)
                                      #f
                                      (let ((cur (%spec-lease-try-borrow-locked! slot)))
@@ -253,7 +253,7 @@
                             (new-destroy-fn : :procedure))
   => :fixnum
   (let-values (((gen old-ent reject?)
-                (with-owned-mutex-wait (spec-lease-slot-mu slot)
+                (with-completion-fifo-gate (spec-lease-slot-mu slot)
                   (if (spec-lease-slot-closed? slot)
                     (values 0 #f #t)
                     (let* ((old (spec-lease-slot-current slot))
@@ -287,7 +287,7 @@
 ;; exact-once. Returns the cleared generation (or `0` if slot was empty).
 (def (spec-lease-slot-clear! (slot : spec-lease-slot)) => :fixnum
   (let-values (((old-gen old-ent)
-                (with-owned-mutex-wait (spec-lease-slot-mu slot)
+                (with-completion-fifo-gate (spec-lease-slot-mu slot)
                   (let ((old (spec-lease-slot-current slot)))
                     (if (not (%spec-lease-entry? old))
                       (begin
@@ -464,11 +464,11 @@
 
 (def (create-speculative-draft-coordinator) => speculative-draft-coordinator
   (make-speculative-draft-coordinator
-    (make-mutex 'spec-draft-coordinator-reg)
+    (make-completion-fifo-gate 'spec-draft-coordinator-reg)
     (make-atomic-box #f)
     (make-atomic-fxbox 0)
     (make-atomic-box #f)
-    (make-mutex 'spec-draft-l2-ranker)
+    (make-completion-fifo-gate 'spec-draft-l2-ranker)
     (make-latent-propagator-core 32 512 #f)
     (%make-scratch-slot-pool)
     (make-atomic-fxbox 0)
@@ -485,7 +485,7 @@
                 0))
     #f
     (begin
-      (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
+      (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
         (atomic-box-set! (speculative-draft-coordinator-ext-provider-box coord) #f (memory-order release))
         (atomic-box-set! (speculative-draft-coordinator-lookahead-hook-box coord) #f (memory-order release))
         (atomic-fxbox-fetch-add! (speculative-draft-coordinator-ext-provider-gen-box coord)
@@ -503,7 +503,7 @@
   (if (spec-draft-coordinator-closed? coord)
     0
     (:-
-      (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
+      (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
         (if (spec-draft-coordinator-closed? coord)
           0
           (let ((ng (fx+ (atomic-fxbox-fetch-add!
@@ -521,7 +521,7 @@
                                                  (expected-gen : :fixnum := -1))
   => :boolean
   (:-
-    (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
+    (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
       (let ((cur-gen (atomic-fxbox-ref (speculative-draft-coordinator-ext-provider-gen-box coord)
                                        (memory-order acquire)))
             (cur-p   (atomic-box-ref (speculative-draft-coordinator-ext-provider-box coord)
@@ -546,7 +546,7 @@
   (if (spec-draft-coordinator-closed? coord)
     #f
     (:-
-      (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
+      (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
         (if (spec-draft-coordinator-closed? coord)
           #f
           (begin
@@ -556,7 +556,7 @@
       :boolean)))
 
 (def (spec-draft-unregister-lookahead-hook! (coord : speculative-draft-coordinator)) => :void
-  (with-owned-mutex-wait (speculative-draft-coordinator-reg-mu coord)
+  (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
     (atomic-box-set! (speculative-draft-coordinator-lookahead-hook-box coord)
                      #f (memory-order release)))
   (void))
@@ -584,7 +584,7 @@
       (when proposed-hit?
         (%metric-add! coord +m-l2-hits+ 1)))
     (when (fx>= tok-id 0)
-      (with-owned-mutex-wait (speculative-draft-coordinator-ranker-mu coord)
+      (with-completion-fifo-gate (speculative-draft-coordinator-ranker-mu coord)
         (unless (spec-draft-coordinator-closed? coord)
           (latent-propagator-observe-verified!
             (speculative-draft-coordinator-l2-ranker coord) tok-id #f 0)))))
@@ -603,7 +603,7 @@
                (or (fx< tries 4) (closed-set-ranker-admitted? hits tries 16000 15)))
         (let ((best-tok
                (:-
-                 (with-owned-mutex-wait (speculative-draft-coordinator-ranker-mu coord)
+                 (with-completion-fifo-gate (speculative-draft-coordinator-ranker-mu coord)
                    (if (spec-draft-coordinator-closed? coord)
                      -1
                      (let-values (((bt _top _sec)

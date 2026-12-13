@@ -9,7 +9,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -254,7 +254,7 @@
 (def %admit-fw-epoch-box (clos-epoch-box-for 'admit-symbolic-fastweight-rule?))
 (def %admit-fw-base-epoch
   (atomic-fxbox-ref %admit-fw-epoch-box (memory-order acquire)))
-(def %bitplane-clos-fallback-mu (make-mutex 'bitplane-clos-fallback))
+(def %bitplane-clos-fallback-mu (make-completion-fifo-gate 'bitplane-clos-fallback))
 
 (def (select-bitplane-precision-fast engine regime (probe : msb-plane-probe)) => :symbol
   (if (and (eq? engine BitPlaneFastWeightEngine.)
@@ -266,7 +266,7 @@
           (msb-plane-probe-msb-err-bound probe))
       'msb-only
       'lazy-lsb-upgrade)
-    (:- (with-owned-mutex-wait %bitplane-clos-fallback-mu
+    (:- (with-completion-fifo-gate %bitplane-clos-fallback-mu
           (select-bitplane-precision engine regime probe))
         :symbol)))
 
@@ -278,7 +278,7 @@
          (fx> (moe-prune-decision-pruned-experts decision) 0)
          (fx> (moe-prune-decision-margin decision)
               (fx* 2 (moe-prune-decision-rem-bound decision))))
-    (:- (with-owned-mutex-wait %bitplane-clos-fallback-mu
+    (:- (with-completion-fifo-gate %bitplane-clos-fallback-mu
           (admit-moe-expert-prune? engine regime decision))
         :boolean)))
 
@@ -296,7 +296,7 @@
          (fx= (fxand (symbolic-fast-weight-rule-cone-mask rule) inv-cone) 0)
          (eq? (sev-fast-decide-state sev (symbolic-fast-weight-rule-sev-state-id rule))
               'fast-verified))
-    (:- (with-owned-mutex-wait %bitplane-clos-fallback-mu
+    (:- (with-completion-fifo-gate %bitplane-clos-fallback-mu
           (admit-symbolic-fastweight-rule?
             engine regime (vector rule cur-ep inv-cone sev)))
         :boolean)))
@@ -328,12 +328,12 @@
 (def +bitplane-trace-max-events+ 4096)
 
 (def (make-bitplane-trace-recorder-empty) => bitplane-trace-recorder
-  (make-bitplane-trace-recorder (make-mutex 'bitplane-trace) 0 (box '())))
+  (make-bitplane-trace-recorder (make-completion-fifo-gate 'bitplane-trace) 0 (box '())))
 
 (def (record-bitplane-trace-event! (rec : bitplane-trace-recorder)
                                    (ev : bitplane-trace-event)) => :void
   (using (r rec :- bitplane-trace-recorder)
-    (with-owned-mutex-wait r.mu
+    (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +bitplane-trace-max-events+)
         (set-box! r.events-b (cons ev (unbox r.events-b)))
         (set! r.event-count (fx+ r.event-count 1)))))
@@ -341,7 +341,7 @@
 
 (def (bitplane-trace-recorder-events (rec : bitplane-trace-recorder)) => :list
   (using (r rec :- bitplane-trace-recorder)
-    (:- (with-owned-mutex-wait r.mu
+    (:- (with-completion-fifo-gate r.mu
           (reverse (unbox r.events-b)))
         :list)))
 

@@ -29,7 +29,7 @@
 
 (import :std/interface
         :std/iter
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "../types/objects.ss"
@@ -110,14 +110,14 @@
            (slab (make-metric-slot-slab cap))
            (t2s  (make-hash-table-eq))
            (s2t  (make-vector cap #f)))
-      (struct-instance-init! self slab t2s s2t 0 (make-mutex 'still-telemetry-reg))
+      (struct-instance-init! self slab t2s s2t 0 (make-completion-fifo-gate 'still-telemetry-reg))
       (for-each (lambda (tag) (telemetry-sink-register-slot! self tag)) initial-tags))))
 
 (def (telemetry-sink-register-slot! (sink : still-telemetry-sink) (tag : :symbol)) => :fixnum
   (let ((existing (hash-get (still-telemetry-sink-tag->slot sink) tag)))
     (if existing
       existing
-      (with-owned-mutex-wait (still-telemetry-sink-reg-mu sink)
+      (with-completion-fifo-gate (still-telemetry-sink-reg-mu sink)
         (let ((again (hash-get (still-telemetry-sink-tag->slot sink) tag)))
           (if again
             again

@@ -14,7 +14,7 @@
 
 (import (only-in :clan/poo/object .@ .call)
         :std/sync/atomic
-        :std/sync/threads
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu)
 
@@ -46,19 +46,19 @@
         tpr-execute-ring!)
 
 (def *wave-handles* (make-hash-table))
-(def *wave-mu* (make-mutex 'wave-engine))
+(def *wave-mu* (make-completion-fifo-gate 'wave-engine))
 (def *wave-next-id* (make-atomic-fxbox 1))
 
 (def (%alloc-handle obj)
   (let ((id (atomic-fxbox-fetch-add! *wave-next-id* 1)))
-    (with-lock *wave-mu* (lambda () (hash-put! *wave-handles* id obj)))
+    (call-with-completion-fifo-gate *wave-mu* (lambda () (hash-put! *wave-handles* id obj)))
     id))
 
 (def (%get-handle h)
-  (with-lock *wave-mu* (lambda () (hash-get *wave-handles* h))))
+  (call-with-completion-fifo-gate *wave-mu* (lambda () (hash-get *wave-handles* h))))
 
 (def (%free-handle! h)
-  (with-lock *wave-mu* (lambda () (hash-remove! *wave-handles* h))))
+  (call-with-completion-fifo-gate *wave-mu* (lambda () (hash-remove! *wave-handles* h))))
 
 (def (%now-ms)
   (fl* (time->seconds (current-time)) 1000.0))

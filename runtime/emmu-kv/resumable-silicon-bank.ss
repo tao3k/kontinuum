@@ -10,7 +10,7 @@
 ;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
 (import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox-compare-and-swap! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/emmu-kv/features/silicon-bank-governor/objects
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
@@ -108,7 +108,7 @@
 (def (%mono-ms) (* (time->seconds (current-time)) 1000.0))
 
 (def (%with-mutex mu thunk)
-  (with-owned-mutex-wait mu (thunk)))
+  (with-completion-fifo-gate mu (thunk)))
 
 (def (%probe-live-uma-headroom ov-uma? ov-avail ov-press)
   (if ov-uma?
@@ -276,7 +276,7 @@
         (vector-set! vec i (make-DualSiliconSlot i 'empty 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))
         (lp (fx+ i 1))))
     (make-DualSiliconBank
-      (make-mutex 'dual-silicon-bank) max-slots vec
+      (make-completion-fifo-gate 'dual-silicon-bank) max-slots vec
       (or open-fn %default-open-pair) (or close-fn %default-close-pair) (or clock-fn %now-ms)
       0 0 0 0 0 0 0 0 0 #f
       (create-silicon-bank-atomic-metrics))))
@@ -512,7 +512,7 @@
 (def (make-resumable-wave-registry max-parked: (max-parked +rsb-default-max-parked+))
   (unless (and (integer? max-parked) (exact? max-parked) (>= max-parked 1) (<= max-parked +rsb-max-parked-waves+))
     (error "make-resumable-wave-registry: max-parked out of bounds" max-parked))
-  (make-ResumableWaveRegistry (make-mutex 'resumable-wave-registry) max-parked 1 (make-hash-table) 0 0 0 0 0 0))
+  (make-ResumableWaveRegistry (make-completion-fifo-gate 'resumable-wave-registry) max-parked 1 (make-hash-table) 0 0 0 0 0 0))
 
 (def (%count-parked-checkpoints (reg : ResumableWaveRegistry))
   (let ((cnt 0))

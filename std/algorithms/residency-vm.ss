@@ -16,7 +16,7 @@
 ;;;   - Tri-domain QSBR fence guard (`cpu_safe > retire_epoch && gpu_fence > retire_epoch`)
 ;;;   - Zero C FFI; optional host telemetry thunks injected via POO / constructor.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         "../contracts/objects.ss")
 
@@ -89,7 +89,7 @@
   final: #t)
 
 (defstruct residency-vm
-  ((mtx                     : :mutex)
+  ((mtx                     : :t)
    (shards                  : :vector)
    (n-shards                : :fixnum)
    (slots                   : :vector)
@@ -112,7 +112,7 @@
   final: #t)
 
 (defrule (%with-vm-lock vm body ...)
-  (with-owned-mutex-wait (residency-vm-mtx vm) body ...))
+  (with-completion-fifo-gate (residency-vm-mtx vm) body ...))
 
 (def (%vm-lstat-info (path : :string))
   (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
@@ -191,7 +191,7 @@
   (if (or (fx<= max-slots 0) (<= max-expert-budget-bytes 0))
     #f
     (make-residency-vm
-     (make-mutex 'residency-vm)
+     (make-completion-fifo-gate 'residency-vm)
      (make-vector +vm-max-shards+ #f)
      0
      (make-vector max-slots #f)

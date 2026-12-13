@@ -12,7 +12,7 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
 (import (only-in :std/vector/u8vector u8vector-u32-ref u8vector-u64-ref little)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
         :std/sync/completion
         (only-in :std/os/signal SIGTERM SIGINT kill)
@@ -189,7 +189,7 @@
        max-bytes: (max-bytes +oqd-default-max-bytes+)
        max-tokens: (max-tokens +oqd-default-max-tokens+))
   (make-ObservabilityQuotaController
-    (make-mutex 'emmu-observability-quota-drain)
+    (make-completion-fifo-gate 'emmu-observability-quota-drain)
     (if (and (integer? max-sessions) (> max-sessions 0)) max-sessions +oqd-default-max-sessions+)
     (if (and (integer? max-bytes) (> max-bytes 0)) max-bytes +oqd-default-max-bytes+)
     (if (and (integer? max-tokens) (> max-tokens 0)) max-tokens +oqd-default-max-tokens+)
@@ -197,7 +197,7 @@
     0 0 0 0 0 0 0 0 0 0 0 #f))
 
 (def (%with-oqd-lock (ctrl : ObservabilityQuotaController) thunk)
-  (with-owned-mutex-wait (ObservabilityQuotaController-mu ctrl)
+  (with-completion-fifo-gate (ObservabilityQuotaController-mu ctrl)
     (thunk)))
 
 (def (%get-or-init-tenant-usage! (ctrl : ObservabilityQuotaController) tenant)
