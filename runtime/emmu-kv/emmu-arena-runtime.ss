@@ -21,7 +21,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
         :tao3k/kontinuum/std/algorithms/vocab-bitset
-        :tao3k/kontinuum/std/algorithms/byte-dfa)
+        :tao3k/kontinuum/std/algorithms/byte-dfa
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 make-substrate-arena-capability
+                 register-substrate-arena-capability!))
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab)
         (import: :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu)
@@ -152,5 +155,32 @@
 (def emmu-bitset-popcount vocab-bitset-popcount)
 (def emmu-bitset-allows? vocab-bitset-allows?)
 (def emmu-bitset-apply-and-argmax-f32 vocab-bitset-apply-and-argmax-f32)
+
+;; Register arena/slab/seq slice into Tier-1 blind substrate registry (Theorem 61).
+(register-substrate-arena-capability!
+  (make-substrate-arena-capability
+    'runtime-emmu-kv-emmu-arena-runtime
+    emmu-slab-arena?
+    emmu-seq?
+    emmu-arena-create
+    emmu-arena-destroy!
+    emmu-slab-alloc!
+    emmu-slab-retain!
+    emmu-slab-release!
+    emmu-slab-set-tier!
+    emmu-slab-get-tier
+    emmu-slab-set-state-kind!
+    emmu-slab-get-state-kind
+    emmu-arena-live-blocks
+    emmu-arena-peak-live-blocks
+    emmu-arena-cow-copy-blocks
+    emmu-arena-cow-copy-bytes
+    emmu-seq-create
+    emmu-seq-fork
+    emmu-seq-block-count
+    emmu-seq-release-all!
+    emmu-seq-append-new-block!
+    emmu-seq-ensure-writable-block!
+    emmu-arena-bench-cow-ops))
 
 

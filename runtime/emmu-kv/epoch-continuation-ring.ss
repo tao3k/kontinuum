@@ -11,7 +11,10 @@
 ;;; power-of-2 bitmasking.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 make-substrate-ring-capability
+                 register-substrate-ring-capability!))
 
 (export
   epoch-ring
@@ -194,3 +197,16 @@
             (begin
               (epoch-ring-enqueue! r 1 i (fx+ i 7))
               (lp (fx+ i 1) (+ acc (epoch-ring-dequeue-checksum! r))))))))))
+
+;; Register epoch-ring slice into Tier-1 blind substrate registry (Theorem 61).
+(register-substrate-ring-capability!
+  (make-substrate-ring-capability
+    'runtime-emmu-kv-epoch-continuation-ring
+    epoch-ring?
+    epoch-ring-create
+    epoch-ring-destroy!
+    epoch-ring-enqueue!
+    epoch-ring-dequeue-checksum!
+    epoch-ring-fence-epoch!
+    epoch-ring-current-epoch
+    epoch-ring-bench))

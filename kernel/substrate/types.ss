@@ -5,8 +5,10 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly String)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring epoch-ring?)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena emmu-slab-arena? emmu-seq?))
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 substrate-cap-arena?
+                 substrate-cap-seq?
+                 substrate-cap-ring?))
 (export BackendSymbol
         ForeignHandleValue
         EpochRingValue
@@ -24,10 +26,10 @@
       (Exactly 'ascend)))
 
 (define-type (ForeignHandleValue @ Type.)
-  .element?: (lambda (x) (or (foreign? x) (emmu-slab-arena? x) (emmu-seq? x))))
+  .element?: (lambda (x) (or (foreign? x) (substrate-cap-arena? x) (substrate-cap-seq? x))))
 
 (define-type (EpochRingValue @ Type.)
-  .element?: epoch-ring?)
+  .element?: substrate-cap-ring?)
 
 (define-type (SubstrateBenchAlist @ Type.)
   .element?: (lambda (v)

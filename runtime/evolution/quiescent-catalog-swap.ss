@@ -31,6 +31,7 @@
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/profiles/platforms/objects
@@ -61,19 +62,9 @@
 (def +quiescent-catalog-max-history+ 8)
 
 ;; ---------------------------------------------------------------------------
-;; 1. Canonical Symbolic Outcomes & Composable `Record` Contracts (ZERO `Any`)
+;; 1. Canonical Symbolic Outcomes (SSOT from Tier-1 `std/contracts`) &
+;;    Composable `Record` Contracts (ZERO `Any`)
 ;; ---------------------------------------------------------------------------
-
-(define-type QuiescentSwapOutcomeSymbol
-  (Or (Exactly 'committed-quiescent)
-      (Exactly 'staged-for-quiescent-boundary)
-      (Exactly 'committed-at-turn-boundary)
-      (Exactly 'rolled-back-monotonic)
-      (Exactly 'quiescent-busy-cannot-rollback)
-      (Exactly 'stale-base-gen-conflict)
-      (Exactly 'rejected-unsafe)
-      (Exactly 'evolution-declined)
-      (Exactly 'rollback-history-empty)))
 
 (define-type CatalogEpochSnapshotContract
   (.cc (Record epoch-id:          [PositiveInt]
@@ -656,3 +647,32 @@
   stage-or-commit!:    quiescent-coord-stage-or-commit!
   rollback!:           quiescent-coord-rollback!
   telemetry:           quiescent-coord-telemetry)
+
+;; Auto-register live quiescent-catalog backend into Tier-1 blind registry
+;; (`std/contracts/quiescent-catalog-capability.ss`, Lean 4 Theorems 59 & 60).
+(register-quiescent-catalog-capability!
+  (make-quiescent-catalog-capability
+    'runtime-evolution-quiescent-catalog-swap
+    quiescent-catalog-coordinator?
+    (lambda (init-mach pub?)
+      (make-quiescent-catalog-coordinator
+        initial-machine:       init-mach
+        publish-process-wide?: pub?))
+    quiescent-coord-active-snapshot
+    quiescent-coord-active-machine
+    quiescent-coord-open-turn!
+    quiescent-coord-stage-tool!
+    quiescent-coord-close-think!
+    quiescent-coord-close-turn!
+    (lambda (coord mach dig promoted-n ver-ok? gain-ok? jitter-pct exp-gen-opt weights-id kv-toks)
+      (quiescent-coord-stage-or-commit!
+        coord mach
+        artifact-digest:     dig
+        promoted-op-count:   promoted-n
+        verified?:           ver-ok?
+        pareto-gain?:        gain-ok?
+        host-jitter-pct:     jitter-pct
+        expected-base-gen:   exp-gen-opt
+        producer-weights-id: weights-id
+        kv-token-count:      kv-toks))
+    quiescent-coord-telemetry))

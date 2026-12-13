@@ -17,7 +17,10 @@
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-prefix-blocks-s32!)
-        (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector))
+        (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 make-substrate-plas-capability
+                 register-substrate-plas-capability!))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -674,3 +677,9 @@
   (cond-expand (darwin 31) (else 24)))
 
 (def (gss-cap-mask) 31)
+
+;; Register PLAS benchmark slice into Tier-1 blind substrate registry (Theorem 61).
+(register-substrate-plas-capability!
+  (make-substrate-plas-capability
+    'runtime-emmu-kv-container-lineage-ops
+    plas-bench-vs-fifo-x100))

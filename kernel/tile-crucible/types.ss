@@ -19,8 +19,8 @@
                  MachineProfileContract)
         (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
                  AcceleratorProfileContract)
-        (only-in :tao3k/kontinuum/runtime/evolution/types
-                 QuiescentCatalogCoordinatorType)
+        (only-in :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
+                 QuiescentCatalogCoordinatorHandleType)
         "./formal-cas.ss"
         "./crucible.ss"
         "./crystallize.ss"
@@ -310,12 +310,12 @@
                                rest: (Or Keyword DomainValueType)
                                outputs: [PlatformAdaptationReceiptContract])]
                hotswap-crucible-adaptation-at-quiescent-epoch!:
-               [(.cc Function. inputs: [QuiescentCatalogCoordinatorType
+               [(.cc Function. inputs: [QuiescentCatalogCoordinatorHandleType
                                         PlatformAdaptationReceiptContract]
                                rest: (Or Keyword DomainValueType)
                                outputs: [CrucibleQuiescentHotswapReceiptContract])]
                run-and-hotswap-crucible-platform!:
-               [(.cc Function. inputs: [QuiescentCatalogCoordinatorType Object]
+               [(.cc Function. inputs: [QuiescentCatalogCoordinatorHandleType Object]
                                rest: (Or Keyword DomainValueType)
                                outputs: [CrucibleQuiescentHotswapReceiptContract])]
                capture-hardware-wave-and-tier-calibration!:
@@ -350,7 +350,7 @@
                [(.cc Function. inputs: [Object Object]
                                outputs: [Bool])]
                hot-recover-quiescent-coordinator-from-bundle!:
-               [(.cc Function. inputs: [QuiescentCatalogCoordinatorType String]
+               [(.cc Function. inputs: [QuiescentCatalogCoordinatorHandleType String]
                                rest: (Or Keyword DomainValueType)
                                outputs: [DomainValueType])]
                run-crystallized-cold-and-hot-recovery-drill!:

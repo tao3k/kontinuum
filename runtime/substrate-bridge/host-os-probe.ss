@@ -20,7 +20,10 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :std/misc/process run-process)
         (only-in :std/os/pid getpid)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?))
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 make-substrate-host-capability
+                 register-substrate-host-capability!))
 
 (export (struct-out host-memory-telemetry)
         host-os-telemetry-u64!
@@ -570,3 +573,16 @@
 (def (e2e-cap-mask) (cond-expand (darwin 15) (else 13)))
 (def (tpr-cap-mask) (cond-expand (darwin 15) (else 10)))
 (def (erw-cap-mask) (cond-expand (darwin 31) (else 13)))
+
+;; Register host telemetry slice into Tier-1 blind substrate registry (Theorem 61).
+(register-substrate-host-capability!
+  (make-substrate-host-capability
+    'runtime-substrate-bridge-host-os-probe
+    host-backend-kind
+    host-hw-pcore-count
+    host-hw-ecore-count
+    host-hw-total-cores
+    host-hw-ram-mb
+    host-hw-cacheline-bytes
+    host-hw-l2-cache-kb
+    host-process-rss-kb))

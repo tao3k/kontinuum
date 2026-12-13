@@ -177,6 +177,8 @@ def main() -> int:
     milestone_comment_hits = 0
     stale_mutex_comment_hits = 0
     digit_filenames = []
+    kernel_imports_higher = []
+    non_server_imports_server = []
     edges = collections.defaultdict(set)
     pkgs = set()
 
@@ -237,6 +239,11 @@ def main() -> int:
                             stale_mutex_comment_hits += 1
                     for m in rx_imp.finditer(code):
                         tgt = m.group(1)
+                        tgt_top = tgt.split("/")[0]
+                        if d == "kernel" and tgt_top in ("runtime", "models", "reasoning", "server"):
+                            kernel_imports_higher.append((p, idx, tgt))
+                        if d != "server" and tgt_top == "server":
+                            non_server_imports_server.append((p, idx, tgt))
                         if p.count("/") >= 2 and tgt != pkg:
                             edges[pkg].add(tgt)
                     for m in rx_rel_imp.finditer(code):
@@ -276,7 +283,11 @@ def main() -> int:
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
     print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
-    print(f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)}")
+    print(
+        f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
+        f"KERNEL_IMPORTS_HIGHER={len(kernel_imports_higher)} "
+        f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)}"
+    )
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
         f"MILESTONE_CODE={milestone_code_hits} MILESTONE_COMMENTS={milestone_comment_hits} "
@@ -300,6 +311,10 @@ def main() -> int:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:
         hard_failures.append(f"OVER_800_LOC={over_800}")
+    if kernel_imports_higher:
+        hard_failures.append(f"KERNEL_IMPORTS_HIGHER={kernel_imports_higher[:10]}")
+    if non_server_imports_server:
+        hard_failures.append(f"NON_SERVER_IMPORTS_SERVER={non_server_imports_server[:10]}")
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(
             f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}/{len(digit_filenames)}"

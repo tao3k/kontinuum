@@ -18,7 +18,10 @@
         :tao3k/kontinuum/runtime/inference-engine/model-formats
         :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/runtime/inference-engine/execution-engine
-        :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer)
+        :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
+        (only-in :tao3k/kontinuum/std/contracts/substrate-capability
+                 make-substrate-engine-capability
+                 register-substrate-engine-capability!))
 
 (export (import: :tao3k/kontinuum/runtime/inference-engine/model-objects)
         (import: :tao3k/kontinuum/runtime/inference-engine/model-formats)
@@ -405,3 +408,15 @@
 (def c-kont-tok-filter-bitset-ban-substr           tok-filter-bitset-ban-substr!)
 (def c-kont-utf8-complete-prefix-len               utf8-complete-prefix-len)
 (def c-kont-utf8-decode-slice                      utf8-decode-slice)
+
+;; Register inference-engine slice into Tier-1 blind substrate registry (Theorem 61).
+(register-substrate-engine-capability!
+  (make-substrate-engine-capability
+    'runtime-inference-engine-engine-runtime
+    c-kont-backend-available
+    c-kont-model-create
+    c-kont-model-destroy
+    c-kont-model-kv-block-bytes
+    c-kont-decode-ctx-create
+    c-kont-decode-ctx-destroy
+    c-kont-model-decode-step))

@@ -27,10 +27,10 @@
         (only-in :clan/poo/object .o .@ .cc object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         "./crystallize.ss"
         "./hardware-timing.ss"
         "./hardware-calibration.ss"
@@ -368,18 +368,21 @@
 ;; ---------------------------------------------------------------------------
 
 (def (hot-recover-quiescent-coordinator-from-bundle!
-       (coord : quiescent-catalog-coordinator)
+       coord
        (bundle-dir : :string)
        host-jitter-pct:     (jitter-pct 0)
        expected-base-gen:   (exp-gen-opt #f)
        producer-weights-id: (weights-id 1)
        kv-token-count:      (kv-toks 4096))
+  (unless (quiescent-cap-coordinator? coord)
+    (error "hot-recover-quiescent-coordinator-from-bundle!: invalid quiescent coordinator handle"
+           coord))
   (let-values (((ok? mach-or-err bundle)
                 (try-load-persisted-catalog->machine-profile
                   bundle-dir
-                  base-platform: (.@ (quiescent-coord-active-machine coord) platform-id))))
+                  base-platform: (.@ (quiescent-cap-active-machine coord) platform-id))))
     (if (not ok?)
-      (let ((cur-snap (quiescent-coord-active-snapshot coord)))
+      (let ((cur-snap (quiescent-cap-active-snapshot coord)))
         (.o admitted?:       #f
             outcome:         'rejected-unsafe
             selected-route:  'decline
@@ -391,7 +394,7 @@
             torn-reads:      0
             pending?:        #f
             snapshot:        cur-snap))
-      (quiescent-coord-stage-or-commit!
+      (quiescent-cap-stage-or-commit!
         coord mach-or-err
         artifact-digest:     (string-append "persisted-bundle:" (.@ bundle bundle-digest))
         promoted-op-count:   (.@ bundle unique-op-count)
@@ -420,25 +423,25 @@
                        req-act
                        (make-deterministic-mock-tape-actuator)))
          ;; Stage 1: Drive 4-Epoch Promotion (Epoch 1 -> 2 -> 3 -> 4) & Persist Bundle
-         (live-coord (make-quiescent-catalog-coordinator
+         (live-coord (quiescent-cap-make-coordinator
                        initial-machine:       base-mach
                        publish-process-wide?: #f))
          (adpt-sup   (run-crucible-platform-adaptation!
                        EpistemicSuperAttentionCrucible.
-                       platform-spec: (quiescent-coord-active-machine live-coord)
+                       platform-spec: (quiescent-cap-active-machine live-coord)
                        actuator: eff-act warmup-iters: warmup timed-iters: iters))
          (_swp-2     (hotswap-crucible-adaptation-at-quiescent-epoch! live-coord adpt-sup))
          (adpt-gdn   (run-crucible-platform-adaptation!
                        RecurrentGdnCowStateCrucible.
-                       platform-spec: (quiescent-coord-active-machine live-coord)
+                       platform-spec: (quiescent-cap-active-machine live-coord)
                        actuator: eff-act warmup-iters: warmup timed-iters: iters))
          (_swp-3     (hotswap-crucible-adaptation-at-quiescent-epoch! live-coord adpt-gdn))
          (adpt-moe   (run-crucible-platform-adaptation!
                        FusedSparseMoeGateUpCrucible.
-                       platform-spec: (quiescent-coord-active-machine live-coord)
+                       platform-spec: (quiescent-cap-active-machine live-coord)
                        actuator: eff-act warmup-iters: warmup timed-iters: iters))
          (_swp-4     (hotswap-crucible-adaptation-at-quiescent-epoch! live-coord adpt-moe))
-         (live-ep4   (.@ (quiescent-coord-active-snapshot live-coord) epoch-id))
+         (live-ep4   (.@ (quiescent-cap-active-snapshot live-coord) epoch-id))
          (bundle     (persist-crystallized-catalog-bundle!
                        (list adpt-sup adpt-gdn adpt-moe)
                        bundle-dir
@@ -449,23 +452,23 @@
                        ai-op-specs:     (.@ bundle promoted-op-specs)))
          ;; Stage 2: Cold-Boot Path (Fresh coordinator booting straight into persisted bundle)
          (cold-mach  (load-persisted-catalog->machine-profile bundle-dir base-platform: plat-spec))
-         (cold-coord (make-quiescent-catalog-coordinator
+         (cold-coord (quiescent-cap-make-coordinator
                        initial-machine:       cold-mach
                        publish-process-wide?: #f))
-         (cold-snap  (quiescent-coord-active-snapshot cold-coord))
+         (cold-snap  (quiescent-cap-active-snapshot cold-coord))
          (cold-ok?   (verify-machine-catalog-parity? ref-mach (.@ cold-snap machine-profile)))
          ;; Stage 3: Hot-Recovery Path (Mid-turn active `<think>` deferral + quiescent boundary commit)
-         (hot-coord  (make-quiescent-catalog-coordinator
+         (hot-coord  (quiescent-cap-make-coordinator
                        initial-machine:       base-mach
                        publish-process-wide?: #f))
-         (pinned-h   (quiescent-coord-open-turn! hot-coord))
-         (_tool-h    (quiescent-coord-stage-tool! hot-coord 1))
+         (pinned-h   (quiescent-cap-open-turn! hot-coord))
+         (_tool-h    (quiescent-cap-stage-tool! hot-coord 1))
          (hot-rcpt   (hot-recover-quiescent-coordinator-from-bundle! hot-coord bundle-dir))
          (staged-ok? (eq? (.@ hot-rcpt outcome) 'staged-for-quiescent-boundary))
-         (zero-tear? (eq? (quiescent-coord-active-machine hot-coord) (.@ pinned-h machine-profile)))
-         (_cth-h     (quiescent-coord-close-think! hot-coord))
-         (hot-snap   (quiescent-coord-close-turn! hot-coord))
-         (hot-tel    (quiescent-coord-telemetry hot-coord))
+         (zero-tear? (eq? (quiescent-cap-active-machine hot-coord) (.@ pinned-h machine-profile)))
+         (_cth-h     (quiescent-cap-close-think! hot-coord))
+         (hot-snap   (quiescent-cap-close-turn! hot-coord))
+         (hot-tel    (quiescent-cap-telemetry hot-coord))
          (hot-ok?    (and (verify-machine-catalog-parity? cold-mach (.@ hot-snap machine-profile))
                           (verify-machine-catalog-parity? ref-mach (.@ hot-snap machine-profile))))
          (cal-ok?    (let ((ca (.@ (.@ cold-mach ops) calibration))

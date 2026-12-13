@@ -26,9 +26,9 @@
         (only-in :clan/poo/object .o .@ .call .cc object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         "./formal-cas.ss"
         "./crucible.ss"
         "./crystallize.ss"
@@ -71,7 +71,7 @@
                outcome:             [QuiescentSwapOutcomeSymbol]
                artifact-digest:     [String]
                adaptation-receipt:  [PlatformAdaptationReceiptContract]
-               swap-receipt:        [QuiescentSwapReceiptContract])
+               swap-receipt:        [QuiescentSwapReceiptBaseContract])
        identity: 'kontinuum.kernel.tile-crucible.quiescent-hotswap-receipt))
 
 ;; ---------------------------------------------------------------------------
@@ -275,12 +275,15 @@
 ;;     block is active (`'staged-for-quiescent-boundary`), auto-promoting at the
 ;;     next quiescent turn close!
 (def (hotswap-crucible-adaptation-at-quiescent-epoch!
-       (coord : quiescent-catalog-coordinator)
+       coord
        adaptation
        host-jitter-pct:     (jitter-pct 0)
        expected-base-gen:   (exp-gen-opt #f)
        producer-weights-id: (weights-id 1)
        kv-token-count:      (kv-toks 4096))
+  (unless (quiescent-cap-coordinator? coord)
+    (error "hotswap-crucible-adaptation-at-quiescent-epoch!: invalid quiescent coordinator handle"
+           coord))
   (unless (element? PlatformAdaptationReceiptContract adaptation)
     (error "hotswap-crucible-adaptation-at-quiescent-epoch!: invalid PlatformAdaptationReceiptContract"
            adaptation))
@@ -292,7 +295,7 @@
                          (.@ rep all-invariants-ok?)))
          (gain-ok?  (pair? (.@ rep pareto-winners)))
          (dig       (%adaptation-artifact-digest adaptation))
-         (swap-rcpt (quiescent-coord-stage-or-commit!
+         (swap-rcpt (quiescent-cap-stage-or-commit!
                       coord mach
                       artifact-digest:     dig
                       promoted-op-count:   (.@ art unique-op-count)
@@ -314,7 +317,7 @@
 ;; live dispatch while sweeping or timing), then hands `adapted-machine` to
 ;; `hotswap-crucible-adaptation-at-quiescent-epoch!`.
 (def (run-and-hotswap-crucible-platform!
-       (coord : quiescent-catalog-coordinator)
+       coord
        crucible-spec
        actuator:            (act LiveMetalTapeActuator.)
        warmup-iters:        (warmup 1)
@@ -325,7 +328,10 @@
        expected-base-gen:   (exp-gen-opt #f)
        producer-weights-id: (weights-id 1)
        kv-token-count:      (kv-toks 4096))
-  (let* ((base-mach  (quiescent-coord-active-machine coord))
+  (unless (quiescent-cap-coordinator? coord)
+    (error "run-and-hotswap-crucible-platform!: invalid quiescent coordinator handle"
+           coord))
+  (let* ((base-mach  (quiescent-cap-active-machine coord))
          (adaptation (run-crucible-platform-adaptation!
                        crucible-spec
                        platform-spec:    base-mach
