@@ -11,4 +11,5 @@
         "multi-choice"
         "program-verifiers"
         "substrate-wave-actuator"
-        "thought-graph-transducer-plane")))
+        "thought-graph-transducer-plane"
+        "byzantine-gossip-plane")))

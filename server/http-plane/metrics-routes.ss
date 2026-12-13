@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/server/epistemic-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
+        :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -128,6 +129,7 @@
           (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
           (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)
           (telemetry-prometheus-lines ThoughtGraphServingCollector.)
+          (telemetry-prometheus-lines ByzantineGossipServingCollector.)
           (telemetry-prometheus-lines MconeStratumTelemetryCollector.)
           (telemetry-prometheus-lines EpistemicBackboneTelemetryCollector.)
           (telemetry-prometheus-lines QuiescentCatalogSwapTelemetryCollector.)))
@@ -230,6 +232,8 @@
              (think-trap-metrics-hash))
             ("thought_graph_epistemic"
              (thought-graph-serving-telemetry-hash))
+            ("byzantine_gossip_mesh"
+             (byzantine-gossip-serving-telemetry-hash))
             ("mcone_stratum"
              (mcone-stratum-metrics-hash))
             ("structured_outputs_dfa" #t)
@@ -404,6 +408,8 @@
             ("http_five_tier" (http-five-tier-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
             ("think_trap" (think-trap-metrics-hash))
+            ("thought_graph_epistemic" (thought-graph-serving-telemetry-hash))
+            ("byzantine_gossip_mesh" (byzantine-gossip-serving-telemetry-hash))
             ("mcone_stratum" (mcone-stratum-metrics-hash))
             ("quiescent_tile_crucible" (server-quiescent-crucible-telemetry-hash))
             ("std_telemetry_prometheus_lines"
@@ -434,7 +440,9 @@
                  (when ci
                    (hash-put! resp "continuation_invalidation" ci)))
                (epistemic-on-fact-mutation!
-                 (default-epistemic-bridge) fid valid?))
+                 (default-epistemic-bridge) fid valid?)
+               (unless valid?
+                 (revoke-server-byzantine-gossip-epoch! #b1111 purge-bitset?: #t)))
              resp)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))

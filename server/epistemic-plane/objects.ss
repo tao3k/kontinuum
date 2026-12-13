@@ -6,4 +6,4 @@
 
 (def module-name 'epistemic-plane)
 (def module-runtime-plane 'actor-plane)
-(def library-roots '("dag-compiler" "dfa-tools" "multi-choice" "program-verifiers" "substrate-wave-actuator" "thought-graph-transducer-plane"))
+(def library-roots '("dag-compiler" "dfa-tools" "multi-choice" "program-verifiers" "substrate-wave-actuator" "thought-graph-transducer-plane" "byzantine-gossip-plane"))

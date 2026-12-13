@@ -67,7 +67,8 @@
   ;; 4. Platform-Agnostic `<think>` Continuation-Trap & `ThoughtGraphAST` Turn Governance
   epistemic-extract-think-trap-policy
   serve-openai-governed-think-turn!
-  serve-openai-thought-graph-turn!)
+  serve-openai-thought-graph-turn!
+  try-serve-openai-thought-graph-request!)
 
 ;; ============================================================================
 ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
@@ -728,3 +729,40 @@
         (when warm-l0?
           (record-http-five-tier-metrics! 0 toks 0 0 20000000 wm #f))
         (values rcpt payload meta-h)))))
+
+;; Unified OpenAI request-object dispatcher for `"thinking_grammar": "thought-graph-ast"`:
+;; parses `"thought_graph"` fail-closed; when `zero-gpu-only?` is `#t` (pressure rescue),
+;; verifies an active warm L0 / Byzantine-gossip-seeded FWHT capsule hit BEFORE serving.
+;; Returns `#t` iff the response was emitted directly.
+(def (try-serve-openai-thought-graph-request!
+       resp req-obj (is-chat? : :boolean) (stream? : :boolean)
+       (req-id : :string) (model-name : :string)
+       (make-sse-emitter-fn : :procedure) (watermark-fn : :procedure)
+       zero-gpu-only?: (zero-gpu-only? : :boolean := #f)
+       fwht-pool-opt:  (fwht-pool-opt  #f)
+       mesh-node-opt:  (mesh-node-opt  #f)
+       begin-sse-fn:   (begin-sse-fn   : :procedure := begin-sse-stream!)
+       write-json-fn:  (write-json-fn  : :procedure := write-json-response!))
+  => :boolean
+  (let ((pl-opt (parse-thought-graph-turn-payload req-obj)))
+    (if (not (thought-graph-turn-payload? pl-opt))
+      #f
+      (using (pl pl-opt :- thought-graph-turn-payload)
+        (if (and zero-gpu-only?
+                 (not (probe-server-thought-graph-l0-warm?
+                        req-obj pl pool-opt: fwht-pool-opt)))
+          #f
+          (begin
+            (serve-openai-thought-graph-turn!
+              resp req-obj is-chat? stream? req-id model-name
+              pl.spec pl.goal-id pl.initial-skeleton pl.thought-source pl.final-answer-text
+              make-sse-emitter-fn watermark-fn
+              meta-holes: pl.meta-holes
+              feature-tokens: pl.feature-tokens
+              clause-dirty-tokens: pl.clause-dirty-tokens
+              fwht-pool-opt: fwht-pool-opt
+              mesh-node-opt: mesh-node-opt
+              min-logit-margin: pl.min-logit-margin
+              begin-sse-fn: begin-sse-fn
+              write-json-fn: write-json-fn)
+            #t))))))

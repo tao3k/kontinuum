@@ -58,6 +58,8 @@
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/epistemic-plane/thought-graph-transducer-plane
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/continuation-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
@@ -183,6 +185,13 @@
                  (rid     (string-append "kont-0gpu-" (number->string (now-ms)))))
             (cond
               ((try-serve-openai-zero-gpu-under-pressure! req resp is-chat? s.model-name obj)
+               (.call arb record-zero-gpu-rescue!)
+               #t)
+              ((and (thought-graph-request-enabled? obj)
+                    (try-serve-openai-thought-graph-request!
+                      resp obj is-chat? stream? rid s.model-name
+                      make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                      zero-gpu-only?: #t))
                (.call arb record-zero-gpu-rescue!)
                #t)
               ((and (hash-table? (json-get obj "decision_request"))
@@ -370,6 +379,12 @@
                                      ((hash-table? (json-get eff-obj "decision_request"))
                                       (try-serve-decision-head-request!
                                         resp is-chat? stream? req-id s.model-name eff-obj eff-sid)
+                                      (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                      (destroy-owned-dfa! cdfa dfa-owned?))
+                                     ((and (thought-graph-request-enabled? eff-obj)
+                                           (try-serve-openai-thought-graph-request!
+                                             resp eff-obj is-chat? stream? req-id s.model-name
+                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark))
                                       (when enable-thinking? (detach-req-ascent-think-stream! req-id))
                                       (destroy-owned-dfa! cdfa dfa-owned?))
                                      ((or (hash-table? inf-prog-obj) (hash-table? rlvr-obj))

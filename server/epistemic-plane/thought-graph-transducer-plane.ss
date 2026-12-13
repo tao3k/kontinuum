@@ -34,8 +34,11 @@
 
   ;; 2. OpenAI Request Envelope Detection & Fail-Closed Normalization
   (struct-out thought-graph-request-envelope)
+  (struct-out thought-graph-turn-payload)
   thought-graph-request-enabled?
   extract-thought-graph-request-envelope
+  parse-thought-graph-turn-payload
+  probe-server-thought-graph-l0-warm?
 
   ;; 3. Lock-Free Shared 5-Lane FWHT Capsule Pool & Epoch/Cone Revocation
   default-thought-graph-fwht-pool
@@ -185,6 +188,117 @@
          (sc    (if (and (fixnum? sc-r) (fx>= sc-r 1) (fx<= sc-r 64)) (:- sc-r :fixnum) 8)))
     (make-thought-graph-request-envelope
       en? (if en? "thought-graph-ast" "") cmode ftoks ep sp sc)))
+
+(defstruct thought-graph-turn-payload
+  ((spec                : ascent-think-spec)
+   (goal-id             : :symbol)
+   (initial-skeleton    : :string)
+   (thought-source      : :string)
+   (final-answer-text   : :string)
+   (meta-holes          : :list)
+   (feature-tokens      : :list)
+   (clause-dirty-tokens : :fixnum)
+   (min-logit-margin    : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#thought-graph-turn-payload)
+
+(def (%sym-atom x)
+  (cond ((symbol? x) x)
+        ((string? x) (string->symbol x))
+        (else #f)))
+
+(def (%parse-sym-pairs raw) => :list
+  (if (not (list? raw))
+    '()
+    (let lp ((xs raw) (acc '()))
+      (if (null? xs)
+        (reverse acc)
+        (let ((it (car xs)))
+          (if (and (list? it) (fx= (length it) 2) (%sym-atom (car it)) (%sym-atom (cadr it)))
+            (lp (cdr xs) (cons (list (%sym-atom (car it)) (%sym-atom (cadr it))) acc))
+            (lp (cdr xs) acc)))))))
+
+(def (%parse-sym-triples raw) => :list
+  (if (not (list? raw))
+    '()
+    (let lp ((xs raw) (acc '()))
+      (if (null? xs)
+        (reverse acc)
+        (let ((it (car xs)))
+          (if (and (list? it) (fx= (length it) 3)
+                   (%sym-atom (car it)) (%sym-atom (cadr it)) (%sym-atom (caddr it)))
+            (lp (cdr xs) (cons (list (%sym-atom (car it)) (%sym-atom (cadr it)) (%sym-atom (caddr it))) acc))
+            (lp (cdr xs) acc)))))))
+
+;; Fail-closed parser for `"thought_graph"` request objects carried alongside
+;; `"thinking_grammar": "thought-graph-ast"` on `/v1/chat/completions`.
+;; Returns `thought-graph-turn-payload` or `#f` when malformed/incomplete.
+(def (parse-thought-graph-turn-payload req-obj)
+  (let ((tg (%req-get req-obj "thought_graph")))
+    (and (thought-graph-request-enabled? req-obj)
+         (or (hash-table? tg) (pair? tg))
+         (let* ((goal-sym  (%sym-atom (%req-get tg "goal_id")))
+                (skel      (%req-get tg "initial_skeleton"))
+                (src       (%req-get tg "thought_source"))
+                (ans       (%req-get tg "final_answer"))
+                (spec-raw  (%req-get tg "spec"))
+                (spec-obj  (cond
+                             ((ascent-think-spec? spec-raw) spec-raw)
+                             ((or (hash-table? spec-raw) (pair? spec-raw))
+                              (make-ascent-think-spec
+                                (%parse-sym-pairs (%req-get spec-raw "subsumes"))
+                                (%parse-sym-pairs (%req-get spec-raw "implies"))
+                                (%parse-sym-pairs (%req-get spec-raw "contradicts"))
+                                (%parse-sym-triples (%req-get spec-raw "ground_facts"))))
+                             (else #f)))
+                (mh-raw    (%req-get tg "meta_holes"))
+                (mh        (if (list? mh-raw) mh-raw '()))
+                (ft-tg     (%normalize-feature-tokens (%req-get tg "feature_tokens")))
+                (ft        (if (pair? ft-tg)
+                             ft-tg
+                             (%normalize-feature-tokens (%req-get req-obj "feature_tokens"))))
+                (dirty-r   (%req-get tg "clause_dirty_tokens"))
+                (dirty     (if (and (fixnum? dirty-r) (fx>= dirty-r 0)) (:- dirty-r :fixnum) 24))
+                (margin-r  (%req-get tg "min_logit_margin"))
+                (margin    (if (and (fixnum? margin-r) (fx>= margin-r 0)) (:- margin-r :fixnum) 52)))
+           (and goal-sym
+                (ascent-think-spec? spec-obj)
+                (string? skel)
+                (string? src)
+                (string? ans)
+                (make-thought-graph-turn-payload
+                  (:- spec-obj ascent-think-spec)
+                  (:- goal-sym :symbol)
+                  (:- skel :string)
+                  (:- src :string)
+                  (:- ans :string)
+                  mh ft dirty margin))))))
+
+;; Lock-free zero-GPU L0 probe: returns `#t` iff a certified clear-margin
+;; capsule (locally distilled or admitted via Super-Byzantine Gossip) is active
+;; in the shared FWHT pool for `(spec, goal-id, feature-tokens, lineage-epoch)`
+;; AND the request is NOT `'intent-open` (Autonomy Firewall R2).
+(def (probe-server-thought-graph-l0-warm? req-obj
+                                          (payload : thought-graph-turn-payload)
+                                          pool-opt: (pool-opt #f))
+  => :boolean
+  (using (pl payload :- thought-graph-turn-payload)
+    (let* ((env (extract-thought-graph-request-envelope req-obj))
+           (cm  (thought-graph-request-envelope-completeness-mode env)))
+      (if (not (eq? cm 'spec-complete))
+        #f
+        (let* ((pool (if (thought-fwht-shared-capsule-pool? pool-opt)
+                       (:- pool-opt thought-fwht-shared-capsule-pool)
+                       (default-thought-graph-fwht-pool)))
+               (ft   (if (pair? pl.feature-tokens)
+                       pl.feature-tokens
+                       (thought-graph-request-envelope-feature-tokens env)))
+               (pv   (fwht-capsule-pool-probe!
+                       pool pl.spec pl.goal-id
+                       feature-tokens: ft
+                       lineage-epoch: (thought-graph-request-envelope-lineage-epoch env))))
+          (eq? (thought-fwht-pool-probe-verdict-status pv) 'hit-zero-rereason))))))
 
 ;; ============================================================================
 ;; 3. Lock-Free Shared 5-Lane FWHT Capsule Pool & Epoch/Cone Revocation
