@@ -11,7 +11,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json

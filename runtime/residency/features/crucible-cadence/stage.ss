@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Autonomous Roofline-Drift Cadence Stage, Declarative `tile-catalog`
+;;; Autonomous Pareto-Drift Cadence Stage, Declarative `tile-catalog`
 ;;; Config-Domain Sync & Auto-Persistence Bridge
 ;;; (`runtime/residency/features/crucible-cadence/stage.ss`).
 ;;;
@@ -16,7 +16,7 @@
 ;;;        - `'recurrent-register-stream` (`B <= 4` -> `RecurrentGdnCowStateCrucible.`)
 ;;;        - `'sparse-moe-verify`         (`5 <= B <= 32` -> `FusedSparseMoeGateUpCrucible.`)
 ;;;        - `'mega-moe-prefill`          (`B >= 33` -> `FusedMoeMegaPrefillCrucible.`)
-;;;   3. Tracks per-regime EWMA wave latency vs expected Roofline baseline in
+;;;   3. Tracks per-regime EWMA wave latency vs expected Pareto baseline in
 ;;;      frequency/power-envelope-normalized basis points (`10000` = `1.00x`),
 ;;;      enforcing hysteresis streak, cooldown windows, and `host_pressure_level == 0`.
 ;;;   4. Auto-persists newly promoted crystallized operator bundles to disk via
@@ -45,7 +45,7 @@
   sync-quiescent-crucible-from-config-runtime!
   classify-wave-crucible-regime
   default-regime-crucible-preset
-  make-crucible-roofline-cadence-stage
+  make-crucible-pareto-cadence-stage
   bind-evolution-rollback-to-crucible!)
 
 ;; ---------------------------------------------------------------------------
@@ -170,12 +170,12 @@
         (if (fx<= drop-n 0) cur (lp (cdr cur) (fx- drop-n 1)))))))
 
 ;; ---------------------------------------------------------------------------
-;; 3. Composable `CadenceStageProto.` Factory (`make-crucible-roofline-cadence-stage`)
+;; 3. Composable `CadenceStageProto.` Factory (`make-crucible-pareto-cadence-stage`)
 ;; ---------------------------------------------------------------------------
 
-(def (make-crucible-roofline-cadence-stage
+(def (make-crucible-pareto-cadence-stage
        coordinator:            (coord-opt #f)
-       stage-name:             (stage-name 'crucible-roofline-calibration)
+       stage-name:             (stage-name 'crucible-pareto-calibration)
        cadence-events:         (cadence-events 4)
        drift-threshold-bps:    (drift-bps 11500)
        hysteresis-windows:     (hyst-req 2)
@@ -395,7 +395,7 @@
                                      ((fx< dbps eff-drift)
                                       (set! drift-streak 0)
                                       (set! unconfirmed-adapt #f)
-                                      (set! last-outcome 'within-roofline-envelope)
+                                      (set! last-outcome 'within-pareto-envelope)
                                       #f)
                                      ((fx> cooldown-rem 0)
                                       (set! last-outcome 'cooldown-active)

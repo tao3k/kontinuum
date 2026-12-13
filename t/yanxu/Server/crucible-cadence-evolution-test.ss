@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Verification Suite for Autonomous Cadence Roofline-Drift Self-Evolution &
+;;; Verification Suite for Autonomous Cadence Pareto-Drift Self-Evolution &
 ;;; Turn-Quiescent Tile-Crucible Hot-Swap Coupling
 ;;; (`t/yanxu/Server/crucible-cadence-evolution-test.ss`).
 
@@ -17,7 +17,7 @@
 (export crucible-cadence-evolution-test)
 
 (def crucible-cadence-evolution-test
-  (test-suite "Cadence Roofline-Drift Self-Evolution & Turn-Quiescent Crucible Coupling"
+  (test-suite "Cadence Pareto-Drift Self-Evolution & Turn-Quiescent Crucible Coupling"
 
     (test-case "1. Batch-regime classification & steady-state zero false-positive triggers"
       (check (classify-wave-crucible-regime 1)  => 'recurrent-register-stream)
@@ -28,7 +28,7 @@
       (let* ((coord (make-quiescent-catalog-coordinator
                       initial-machine:       AppleSiliconProMachine.
                       publish-process-wide?: #f))
-             (stage (make-crucible-roofline-cadence-stage
+             (stage (make-crucible-pareto-cadence-stage
                       coordinator:         coord
                       cadence-events:      1
                       drift-threshold-bps: 11500
@@ -44,15 +44,15 @@
         (let ((snap (.call stage .snapshot)))
           (check (hash-get snap "windows_observed") => 3)
           (check (hash-get snap "adaptations_triggered") => 0)
-          (check (hash-get snap "last_outcome") => "within-roofline-envelope"))
+          (check (hash-get snap "last_outcome") => "within-pareto-envelope"))
         (.call orch .shutdown!)))
 
-    (test-case "2. Hysteresis + sustained Roofline drift triggers shadow adaptation with mid-turn deferral"
+    (test-case "2. Hysteresis + sustained Pareto drift triggers shadow adaptation with mid-turn deferral"
       (let* ((coord    (make-quiescent-catalog-coordinator
                          initial-machine:       AppleSiliconProMachine.
                          publish-process-wide?: #f))
              (press-v  0)
-             (stage    (make-crucible-roofline-cadence-stage
+             (stage    (make-crucible-pareto-cadence-stage
                          coordinator:         coord
                          cadence-events:      1
                          drift-threshold-bps: 11500
@@ -98,7 +98,7 @@
                           initial-machine:       AppleSiliconProMachine.
                           publish-process-wide?: #f))
              (base-ep   (.@ (quiescent-coord-active-snapshot coord) epoch-id))
-             (stage     (make-crucible-roofline-cadence-stage
+             (stage     (make-crucible-pareto-cadence-stage
                           coordinator:         coord
                           cadence-events:      1
                           drift-threshold-bps: 11500
@@ -130,7 +130,7 @@
       (let* ((coord (make-quiescent-catalog-coordinator
                       initial-machine:       AppleSiliconProMachine.
                       publish-process-wide?: #f))
-             (stage (make-crucible-roofline-cadence-stage
+             (stage (make-crucible-pareto-cadence-stage
                       coordinator:         coord
                       cadence-events:      1
                       drift-threshold-bps: 11500
@@ -146,7 +146,7 @@
         (let ((s-therm (.call stage .snapshot)))
           (check (hash-get s-therm "last_drift_bps") => 9450)
           (check (hash-get s-therm "adaptations_triggered") => 0)
-          (check (hash-get s-therm "last_outcome") => "within-roofline-envelope"))
+          (check (hash-get s-therm "last_outcome") => "within-pareto-envelope"))
         ;; Explicit candidate rank inversion overrides thermal masking and triggers re-crystallization
         (.call stage .on-fire!
           (hash ("tokens_decoded" 8)

@@ -84,7 +84,7 @@
 ;;   2. fail-closed-deny     (GPU admission denied or critical pressure >= 3)
 ;;   3. conservative-replay  (high pressure == 2: 0 spec, 0 disk hydrate, 0 pin, narrowed tape)
 ;;   4. pressure-contracted  (warn pressure == 1: half spec/fanout/prefetch/batch ceilings)
-;;   5. adaptive-roofline    (healthy headroom: full hardware-paced dispatch)
+;;   5. adaptive-pareto      (healthy headroom: full hardware-paced dispatch)
 (.def (DispatchResidencyBase. self)
   policy-family:      'dispatch-residency-adaptive
   min-shield-ttl-ms:  +drg-min-shield-ttl-ms+
@@ -101,7 +101,7 @@
     fail-closed-deny
     conservative-replay
     pressure-contracted
-    adaptive-roofline))
+    adaptive-pareto))
 
 (.defgeneric classify-dispatch-residency-mode
   (policy zero-gpu-bypass? gpu-admit? pressure-level))
@@ -117,7 +117,7 @@
       ((or (not gpu-admit?) (fx>= pl 3)) 'fail-closed-deny)
       ((fx= pl 2) 'conservative-replay)
       ((fx= pl 1) 'pressure-contracted)
-      (else 'adaptive-roofline))))
+      (else 'adaptive-pareto))))
 
 ;; RT-153: Checkpoint prefix replay GPU admission (fail-closed under breaker OPEN / critical).
 (def (dispatch-residency-replay-admissible? (admitted? : :boolean)

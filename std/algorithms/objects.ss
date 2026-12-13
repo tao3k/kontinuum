@@ -4,7 +4,7 @@
 ;;;
 ;;; Core exports aggregator for `Std.Algorithms`.
 
-(import "smooth-roofline.ss"
+(import "pareto-overlap-model.ss"
         "csr-graph.ss"
         "spherical-cone-gumbel.ss"
         "sherman-morrison-rls.ss"
@@ -50,7 +50,7 @@
         (only-in "epistemic-sync-governor.ss" EpistemicSyncGovernorCoordinator.))
 
 (export
-  SmoothRooflineOptimizer.
+  ParetoOverlapOptimizer.
   CsrGraphAnalyzerBase.
   SphericalConeGumbelPruner.
   ShermanMorrisonRlsProjector.

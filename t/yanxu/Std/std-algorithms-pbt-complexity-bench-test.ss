@@ -9,7 +9,7 @@
 (import :std/test
         (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/csr-graph
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
@@ -33,9 +33,9 @@
 ;; 1. Declarative POO Verification Specifications for All 12 Std.Algorithms
 ;; =========================================================================
 
-(define-algorithm-spec SmoothRooflineSpec. [AlgorithmVerificationSpec.]
-  (engine: SmoothRooflineOptimizer.)
-  (feature: 'smooth-roofline-optimizer)
+(define-algorithm-spec ParetoOverlapSpec. [AlgorithmVerificationSpec.]
+  (engine: ParetoOverlapOptimizer.)
+  (feature: 'pareto-overlap-optimizer)
   (zero-ulp?: #t)
   (properties
     (property "step-us-monotone-in-bytes-and-strictly-positive" (spec)
@@ -690,7 +690,7 @@
 
 (define-algorithm-test-suite std-algorithms-pbt-complexity-bench-test
   "Std.Algorithms 12-Engine POO PBT, Asymptotic Complexity & Benchmark Suite"
-  SmoothRooflineSpec.
+  ParetoOverlapSpec.
   CsrGraphSpec.
   SphericalConeGumbelSpec.
   ShermanMorrisonRlsSpec.

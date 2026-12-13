@@ -18,7 +18,7 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        (only-in :tao3k/kontinuum/std/algorithms/smooth-roofline vsync-tree-width-clamp)
+        (only-in :tao3k/kontinuum/std/algorithms/pareto-overlap-model vsync-tree-width-clamp)
         "./lineage-pool-core.ss"
         "./lineage-pool-session.ss")
 

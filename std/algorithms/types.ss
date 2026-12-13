@@ -18,7 +18,7 @@
   StdAlgorithmsScopeType)
 
 (define-type StdAlgorithmsPrototypesType
-  (.cc (Record smooth-roofline: [AlgorithmContract]
+  (.cc (Record pareto-overlap-model: [AlgorithmContract]
                csr-graph: [AlgorithmContract]
                spherical-cone-gumbel: [AlgorithmContract]
                sherman-morrison-rls: [AlgorithmContract]
@@ -67,7 +67,7 @@
 
 (define-type StdAlgorithmsScopeType
   (.cc (Record prototypes: [StdAlgorithmsPrototypesType]
-               smooth-roofline: [Object optional: #t]
+               pareto-overlap-model: [Object optional: #t]
                csr-graph: [Object optional: #t]
                spherical-cone-gumbel: [Object optional: #t]
                sherman-morrison-rls: [Object optional: #t]

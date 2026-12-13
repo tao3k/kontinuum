@@ -86,7 +86,7 @@
         (check (classify-slice-residency-mode #t 3 #t #f) => 'fail-closed-deny)
         (check (classify-slice-residency-mode #t 2 #t #f) => 'offload-reclaim-only)
         (check (classify-slice-residency-mode #t 1 #t #f) => 'pressure-contracted)
-        (check (classify-slice-residency-mode #t 0 #t #f) => 'adaptive-roofline)
+        (check (classify-slice-residency-mode #t 0 #t #f) => 'adaptive-pareto)
         (.call gov record-slice-deny!)
         (.call gov record-kv-restore-deny!)
         (.call gov record-l0-relief-hit!)

@@ -16,8 +16,8 @@
 ;;;   3. Open `host-lane-actuators` stage (`make-host-lane-actuator-stage`) wired
 ;;;      to live C11 KV Arena (`make-kv-dram-lane-actuator`) scaling DRAM KV block
 ;;;      caps dynamically from evolved `'kv-paged` weights & host-safe headroom.
-;;;   4. Optional `crucible-roofline-calibration` stage (`make-crucible-roofline-cadence-stage`)
-;;;      observing batch-regime Roofline drift, running shadow `Kernel.tile-crucible`
+;;;   4. Optional `crucible-pareto-calibration` stage (`make-crucible-pareto-cadence-stage`)
+;;;      observing batch-regime Pareto drift, running shadow `Kernel.tile-crucible`
 ;;;      adaptation off the GPU hot path, promoting strictly at turn-quiescent
 ;;;      boundaries, and coupling `.set-on-rollback!` with `quiescent-coord-rollback!`.
 ;;;   5. Optional encrypted mTLS federated strategy shadow-eval + gossip stage AND
@@ -418,7 +418,7 @@
                                  coordinator:  crucible-coordinator
                                  override-dir: crucible-persist-bundle-dir)))))
            (cruc-stage   (and eff-cr-en?
-                              (make-crucible-roofline-cadence-stage
+                              (make-crucible-pareto-cadence-stage
                                 coordinator:            crucible-coordinator
                                 cadence-events:         eff-cr-cad
                                 drift-threshold-bps:    crucible-drift-bps

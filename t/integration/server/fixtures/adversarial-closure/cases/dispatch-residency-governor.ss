@@ -108,7 +108,7 @@
         (check (.call gov classify-mode #f #t 3) => 'fail-closed-deny)
         (check (.call gov classify-mode #f #t 2) => 'conservative-replay)
         (check (.call gov classify-mode #f #t 1) => 'pressure-contracted)
-        (check (.call gov classify-mode #f #t 0) => 'adaptive-roofline)
+        (check (.call gov classify-mode #f #t 0) => 'adaptive-pareto)
         ;; Monotonic pure residency bounds.
         (check (dispatch-residency-disk-prefetch-limit #t 0) => 2)
         (check (dispatch-residency-disk-prefetch-limit #t 1) => 1)

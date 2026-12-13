@@ -13,5 +13,5 @@
     'decode/epistemic-wave-governor-feature
     'epistemic-wave-governor
     'decode-epistemic-wave-governor
-    'canonical-pareto-roofline-wave-governor
+    'canonical-pareto-wave-governor
     required-export-slot: 'coordinator))

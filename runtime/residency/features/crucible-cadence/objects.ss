@@ -31,7 +31,7 @@
       (library := 'tao3k/kontinuum/runtime/residency/features/crucible-cadence/interface)
       (crucible-cadence-iface := (make-crucible-cadence-iface))
       (classify-wave-crucible-regime := classify-wave-crucible-regime)
-      (make-crucible-roofline-cadence-stage := make-crucible-roofline-cadence-stage)
+      (make-crucible-pareto-cadence-stage := make-crucible-pareto-cadence-stage)
       (make-crucible-federated-gossip-stage := make-crucible-federated-gossip-stage)))
 
 (def (EnableResidencyCrucibleCadence (inherited :~ object?))

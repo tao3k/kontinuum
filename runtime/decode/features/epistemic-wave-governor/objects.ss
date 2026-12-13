@@ -12,7 +12,7 @@
 
 (def DecodeEpistemicWaveGovernorExports
   (.o (feature := 'decode-epistemic-wave-governor)
-      (implementation := 'canonical-pareto-roofline-wave-governor)
+      (implementation := 'canonical-pareto-wave-governor)
       (library := 'tao3k/kontinuum/runtime/decode/features/epistemic-wave-governor/interface)
       (coordinator := EpistemicWaveGovernorCoordinator.)
       (contract := DecodeEpistemicWaveGovernorContract)

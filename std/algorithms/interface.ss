@@ -14,7 +14,7 @@
   identity: 'algorithms
   tags: '(kontinuum
           kontinuum.layer.std
-          kontinuum.cap.smooth-roofline
+          kontinuum.cap.pareto-overlap-model
           kontinuum.cap.csr-graph
           kontinuum.cap.spherical-cone-gumbel
           kontinuum.cap.sherman-morrison-rls
@@ -55,7 +55,7 @@
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
       exports:
-      (.o prototypes: (.o smooth-roofline: impl.SmoothRooflineOptimizer.
+      (.o prototypes: (.o pareto-overlap-model: impl.ParetoOverlapOptimizer.
                           csr-graph: impl.CsrGraphAnalyzerBase.
                           spherical-cone-gumbel: impl.SphericalConeGumbelPruner.
                           sherman-morrison-rls: impl.ShermanMorrisonRlsProjector.
@@ -99,7 +99,7 @@
                           epistemic-state-algebra: impl.EpistemicStateAlgebraEngine.
                           epistemic-fabric-governor: impl.EpistemicFabricGovernorEngine.
                           epistemic-sync-governor: impl.EpistemicSyncGovernorCoordinator.)))
-  features: '(smooth-roofline
+  features: '(pareto-overlap-model
               csr-graph
               spherical-cone-gumbel
               sherman-morrison-rls

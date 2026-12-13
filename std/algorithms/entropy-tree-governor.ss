@@ -6,7 +6,7 @@
 ;;; Observer Cost Guard, and Entropy-Gated Dynamic Tree Width Optimizer
 ;;; (`std/algorithms/entropy-tree-governor.ss`, ADR-0246).
 ;;;
-;;; Mathematical Core (Zero Legacy Roofline Mental Model):
+;;; Mathematical Core (Shannon Predictive Entropy & Pareto Micro-Quantum Law):
 ;;;   - Exact Linearity-of-Expectation Tree Gain:
 ;;;       pi_0 = 1.0,  pi_v = pi_{parent(v)} * clip(kappa * p(v | parent), 0, 1)
 ;;;       E[L(T)] = 1 + sum_{v in T \ {0}} pi_v

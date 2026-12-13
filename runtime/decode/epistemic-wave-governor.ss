@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Roofline
+;;; Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Wave
 ;;; Batch Governor (`runtime/decode/epistemic-wave-governor.ss`).
 ;;;
 ;;; Mounted under Yuanxu Feature `(decode +epistemic-wave-governor)`.
@@ -428,7 +428,7 @@
 (def DecodeEpistemicWaveGovernorContract
   (.cc (Record
          feature-name:                  [(Exactly 'epistemic-wave-governor)]
-         implementation-name:           [(Exactly 'canonical-pareto-roofline-wave-governor)]
+         implementation-name:           [(Exactly 'canonical-pareto-wave-governor)]
          complexity-class:              [(Exactly 'O-const-canonical-wave-governance)]
          zero-ffi?:                     [(Exactly #t)]
          zero-ulp-exact?:               [(Exactly #t)]
@@ -460,7 +460,7 @@
 
 (.def EpistemicWaveGovernorCoordinator.
   feature-name: 'epistemic-wave-governor
-  implementation-name: 'canonical-pareto-roofline-wave-governor
+  implementation-name: 'canonical-pareto-wave-governor
   complexity-class: 'O-const-canonical-wave-governance
   zero-ffi?: #t
   zero-ulp-exact?: #t

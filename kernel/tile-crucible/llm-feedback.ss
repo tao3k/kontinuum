@@ -10,7 +10,7 @@
 ;;; (`schema: "crucible/llm-feedback"`) consumable by external tuners (Weaver / Marlin):
 ;;;   1. Stage-A/B Formal Gate Status & L1/L2 CAS Tier (`l1-std-cache`,
 ;;;      `l2-disk-cas`, `cold-executed`, `mixed-cas`, `gate-blocked`, `empty-gate`)
-;;;   2. Horizon-1 Intra-Kernel Roofline Residual Summary & Calibrated Multipliers
+;;;   2. Horizon-1 Intra-Kernel Pareto Residual Summary & Calibrated Multipliers
 ;;;   3. Horizon-2 Inter-Kernel Shannon Boundary Ledger (`entropy_expansion_ratio`,
 ;;;      `fused_zero_bit_edges`, `silent_cross_tier_edges == 0`, `saved_boundary_us`)
 ;;;   4. Horizon-3 Cross-Layer Epistemic Throughput Ledger (`vcv_bits_per_ms`,

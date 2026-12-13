@@ -9,7 +9,7 @@
 ;;;   Audit-Exact Escalation), and `ADR-0115` (13-Lever Graded-K + K64 Block-Sparse
 ;;;   DN + Online Fixed-Point Integer EMA Self-Calibrating Multi-Session Telemetry)
 ;;;   into composable IoC HTTP/SSE endpoints:
-;;;     - `POST /v1/emmu/unified-wave`        (JSON plan, roofline & dispatch receipt)
+;;;     - `POST /v1/emmu/unified-wave`        (JSON plan, Pareto & dispatch receipt)
 ;;;     - `POST /v1/emmu/unified-wave/stream` (text/event-stream SSE verified tokens)
 ;;;     - `POST /v1/emmu/sessions/wave`       (13-Lever calibrated multi-session wave)
 ;;;     - `GET  /v1/emmu/sessions/telemetry`  (per-tenant calibrated EMA + CEGAR state)

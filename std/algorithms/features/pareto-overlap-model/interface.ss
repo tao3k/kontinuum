@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" StdSmoothRooflineFeatureContract)
-        (only-in "./objects.ss" EnableStdSmoothRoofline))
+        (only-in "./types.ss" StdParetoOverlapFeatureContract)
+        (only-in "./objects.ss" EnableStdParetoOverlap))
 (export Feature)
 
 (.def Feature
   requires: '()
   implied-modules: '()
-  refine: EnableStdSmoothRoofline
-  contract: StdSmoothRooflineFeatureContract)
+  refine: EnableStdParetoOverlap
+  contract: StdParetoOverlapFeatureContract)

@@ -20,7 +20,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call)
         :std/sync/spinlock
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
@@ -297,11 +297,11 @@
 
 ;; -------------------------------------------------------------------------
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
-;;    Inherits `SmoothRooflineOptimizer.` & `SpinlockMemoizedMixin.` from `Std`.
+;;    Inherits `ParetoOverlapOptimizer.` & `SpinlockMemoizedMixin.` from `Std`.
 ;; -------------------------------------------------------------------------
 
 (def +tile-engine-lock+ (SpinLock))
-(def +tile-engine-cache+ (.call SmoothRooflineOptimizer. make-memo-cache))
+(def +tile-engine-cache+ (.call ParetoOverlapOptimizer. make-memo-cache))
 (def +tile-engine-extra-descs+ '())
 (def +tile-engine-index-table+ #f)
 (def +tile-engine-catalog-indexes+ (make-hash-table))
@@ -343,14 +343,14 @@
     (lambda ()
       (set! +tile-engine-index-table+ #f)
       (set! +tile-engine-catalog-indexes+ (make-hash-table))))
-  (.call SmoothRooflineOptimizer. memo-clear! +tile-engine-cache+))
+  (.call ParetoOverlapOptimizer. memo-clear! +tile-engine-cache+))
 
 ;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys
 (def (%dim-bucket (d : :fixnum)) => :fixnum
   (let ((clamped (fxmax 64 d)))
     (fxarithmetic-shift-left 1 (fx- (integer-length clamped) 1))))
 
-(.def (UnifiedTileEngine. self [SmoothRooflineOptimizer.])
+(.def (UnifiedTileEngine. self [ParetoOverlapOptimizer.])
   feature-name:        'pareto-tile-engine
   implementation-name: 'pareto-sram-occupancy-dispatch-solver
   dag-algorithm:       'csr-tarjan-scc-critical-path

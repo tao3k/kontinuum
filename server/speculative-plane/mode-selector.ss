@@ -234,7 +234,7 @@
 ;; Sub-10 us Phase I2 Zero-Waste Match-Length-Guided Joint Wave Cost Selector.
 ;; Pre-stages O(1) lineage+prompt drafts ONCE per `+mode-auto+` request (w_r in [0..15]),
 ;; minimizes context-aware `J(w) = (T_gemm(sum(1+w_r)) + extra_kv) / sum(E[tau_r])`,
-;; enforces `invZeroWasteOnZeroMatch`, `invMatchConfidenceCapped`, and `invSlaRooflineProtected`.
+;; enforces `invZeroWasteOnZeroMatch`, `invMatchConfidenceCapped`, and SLA envelope invariants.
 (def (select-wave-plan! (st : server-state) (ready-reqs : :list))
   => wave-plan
   (using ((s st :- server-state)

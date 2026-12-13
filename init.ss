@@ -25,7 +25,7 @@
     (pipelines)
     (testing)
     (algorithms
-      +smooth-roofline
+      +pareto-overlap-model
       +csr-graph
       +spherical-cone-gumbel
       +sherman-morrison-rls

@@ -27,7 +27,7 @@
 
 (import (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/std/algorithms/suffix-automaton
@@ -454,6 +454,6 @@
   depth-exit-admissible?: margin-certified-depth-exit-admissible?
   governor:            EpistemicGovernor.
   tlb-slab:            EpistemicTlbSlab.
-  roofline:            SmoothRooflineOptimizer.
+  pareto-overlap:      ParetoOverlapOptimizer.
   residency:           DemandPagedResidencyGovernor.
   interval-pruner:     IntervalBoundPruner.)

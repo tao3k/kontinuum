@@ -657,6 +657,10 @@ package 'Kontinuum' {
         doc /* Pure-Scheme GPU wave staging, KV tree compaction, and recurrent snapshot/replay split cleanly out of `runtime/decode/device-program.ss` into `runtime/decode/device-program-waves.ss` so both modules remain strictly under 800 lines with zero forwarding shims; and the atomic FNV-64 policy-bound session timeline and adapted model-spec parser converge into `Runtime.residency` `(residency +policy-timeline)` (`PolicyTimelineIface`, requiring `emmu-kv/dag-sealing`) with zero `server/` imports while `server/delta-strata/timeline-binding.ss` retains only the thin HTTP route adapter (`dispatch-policy-timeline-route`). */
     }
 
+    requirement <'REQ-ZERO-LEGACY-PARETO-OVERLAP-CONVERGENCE'> 'singleAuthorityZeroLegacyParetoOverlapContract' : 'KontinuumInvariant' {
+        doc /* Legacy `std/algorithms/smooth-roofline.ss` and `std/algorithms/features/smooth-roofline/` are physically deleted and replaced by `std/algorithms/pareto-overlap-model.ss` (`ParetoOverlapOptimizer.`, `pareto-overlap-step-us`) and `(algorithms +pareto-overlap-model)` across `Std.Algorithms`, `Kernel.tile-schedule`, `Runtime.decode`, `Runtime.residency`, and `Server`; `Runtime.residency` crucible cadence and residency governors converge onto `make-crucible-pareto-cadence-stage`, `crucible-pareto-calibration`, `within-pareto-envelope`, and `adaptive-pareto`, achieving zero legacy bandwidth-envelope terminology across `std/`, `kernel/`, `runtime/`, `server/`, `profiles/`, and `init.ss`. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

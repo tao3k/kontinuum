@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         "types.ss")
 
 (export
@@ -128,7 +128,7 @@
                   ep))))
           :fixnum))))
 
-;; Materialize immutable No-Allocate SLC bypass flag from `smooth-roofline`.
+;; Materialize immutable No-Allocate SLC bypass flag from `pareto-overlap-model`.
 (def %vsync-no-allocate-slc?
   (l3-dispatch-no-allocate? 1))
 

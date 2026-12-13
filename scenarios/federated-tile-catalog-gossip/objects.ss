@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/kernel/tile-crucible/objects
-        :tao3k/kontinuum/server/scheduler-plane/crucible-federated-gossip
+        :tao3k/kontinuum/runtime/residency/features/crucible-cadence/gossip
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving
         "types.ss")
 
@@ -381,4 +381,4 @@
         ("torn_reads"                       (.@ r torn-reads))))
 
 (def (federated-catalog-gossip-report->json r) => :string
-  (json->string (federated-catalog-gossip-report->hash r)))
+  (:- (json->string (federated-catalog-gossip-report->hash r)) :string))

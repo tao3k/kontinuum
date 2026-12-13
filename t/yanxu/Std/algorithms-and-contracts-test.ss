@@ -4,7 +4,7 @@
 ;;;
 ;;; Unit & mathematical exactness tests for top-level Yuanxu `Std` plane:
 ;;;   - `Std.Contracts` (`AlgorithmContract`, `AlgorithmEngineBase.`, `SpinlockMemoizedMixin.`)
-;;;   - `Std.Algorithms` (`+smooth-roofline`, `+csr-graph`, `+spherical-cone-gumbel`,
+;;;   - `Std.Algorithms` (`+pareto-overlap-model`, `+csr-graph`, `+spherical-cone-gumbel`,
 ;;;     `+sherman-morrison-rls`)
 ;;;   - POO inheritance into `UnifiedTileEngine.` & `CsrSccGraphAnalyzer.`
 
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/csr-graph
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/std/algorithms/sherman-morrison-rls
@@ -94,7 +94,7 @@
 (def std-algorithms-and-contracts-test
   (test-suite "Std.Contracts & Std.Algorithms (POO + 0-ULP Spherical-Cone Gumbel + RLS)"
     (test-case "POO AlgorithmContract & inheritance chain across Std -> Kernel"
-      (check (element? AlgorithmContract SmoothRooflineOptimizer.) => #t)
+      (check (element? AlgorithmContract ParetoOverlapOptimizer.) => #t)
       (check (element? AlgorithmContract CsrGraphAnalyzerBase.) => #t)
       (check (element? AlgorithmContract SphericalConeGumbelPruner.) => #t)
       (check (element? AlgorithmContract ShermanMorrisonRlsProjector.) => #t)
@@ -139,13 +139,13 @@
       (check (pair? (.call UnifiedTileEngine. describe)) => #t)
       (check (pair? (.call CsrSccGraphAnalyzer. describe)) => #t))
 
-    (test-case "SmoothRooflineOptimizer strict tie-break and Little's Law occupancy"
-      (let ((t1 (.call SmoothRooflineOptimizer. step-us 1e6 1e9 200.0 10.0 0.85 1.0))
-            (t2 (.call SmoothRooflineOptimizer. step-us 2e6 1e9 200.0 10.0 0.85 1.0)))
+    (test-case "ParetoOverlapOptimizer strict tie-break and Little's Law occupancy"
+      (let ((t1 (.call ParetoOverlapOptimizer. step-us 1e6 1e9 200.0 10.0 0.85 1.0))
+            (t2 (.call ParetoOverlapOptimizer. step-us 2e6 1e9 200.0 10.0 0.85 1.0)))
         (check (< t1 t2) => #t))
-      (check (.call SmoothRooflineOptimizer. occupancy 32768 6912 8) => 4)
-      (check (.call SmoothRooflineOptimizer. bw-scale 4 4) => 1.0)
-      (check (< (.call SmoothRooflineOptimizer. bw-scale 2 4) 1.0) => #t))
+      (check (.call ParetoOverlapOptimizer. occupancy 32768 6912 8) => 4)
+      (check (.call ParetoOverlapOptimizer. bw-scale 4 4) => 1.0)
+      (check (< (.call ParetoOverlapOptimizer. bw-scale 2 4) 1.0) => #t))
 
     (test-case "SphericalConeGumbelPruner T=0 exact 0-ULP bit-match with >70% cone skip"
       (let* ((V 1024) (H 32) (C 32))

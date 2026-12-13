@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator)
 
@@ -382,7 +382,7 @@
       (:- (+ (* (- 1.0 alpha) base) (* alpha obs-ms)) :flonum)
       base)))
 
-;; Dual-constraint VSync tree-width clamp delegating to `std/algorithms/smooth-roofline`.
+;; Dual-constraint VSync tree-width clamp delegating to `std/algorithms/pareto-overlap-model`.
 (def (spec-draft-vsync-width-cap (req-w : :fixnum) (per-tok-us : :fixnum := 90)) => :fixnum
   (if (fx<= req-w 0)
     0

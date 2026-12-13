@@ -10,7 +10,7 @@
 ;;;   - `+epistemic-governor`  (VCV/NSR, Symbolic-First P-core routing,
 ;;;                             120Hz FrameQuantumBank, 3-Trigger Fault Elevator,
 ;;;                             Cold-Novelty Fast-Bypass, Sealed Policy Evolution)
-;;;   - `+smooth-roofline`     (Two-sided `[800, 1500] us` Pareto slice clamp,
+;;;   - `+pareto-overlap-model` (Two-sided `[800, 1500] us` Pareto slice clamp,
 ;;;                             VSync tree-width clamp, `No-Allocate` SLC bypass)
 ;;;   - `+residency-vm`        (`<= 24 MiB` SLC 3-partition quota guard)
 
@@ -18,7 +18,7 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/residency-vm
         "types.ss")
 

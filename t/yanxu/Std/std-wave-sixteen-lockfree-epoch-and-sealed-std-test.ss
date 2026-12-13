@@ -85,7 +85,7 @@
 
       ;; Native Record VerificationSpecContract & sealed VerificationSpecSealedRecordType
       (let ((spec (.o spec-name: 'w16-check
-                      engine: (.@ Algorithms core exports prototypes smooth-roofline)
+                      engine: (.@ Algorithms core exports prototypes pareto-overlap-model)
                       zero-ffi-required?: #t
                       zero-ulp-required?: #t
                       properties: '()

@@ -127,7 +127,7 @@
           (check ok-bad => #f)
           (check (string? (hash-get plan-bad "error")) => #t))))
 
-    (test-case "Cadence Roofline-drift promotion auto-persists bundle & writes back evolution layer"
+    (test-case "Cadence Pareto-drift promotion auto-persists bundle & writes back evolution layer"
       (let* ((pdir  "/tmp/kont-cadence-autopersist-bundle")
              (rt    (make-dynamic-config-runtime DefaultConfigInterface.))
              (coord (make-quiescent-catalog-coordinator
@@ -138,7 +138,7 @@
                       rt 'tile-catalog
                       (json->string (hash ("catalog-bundle-dir" pdir)
                                           ("coalesced-narrow-factor" 0.9111)))))
-             (stage (make-crucible-roofline-cadence-stage
+             (stage (make-crucible-pareto-cadence-stage
                       coordinator:         coord
                       cadence-events:      1
                       drift-threshold-bps: 11500

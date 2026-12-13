@@ -84,7 +84,7 @@
     (values max-reqs eff-row-cap)))
 
 ;;; Stage XVIII-1 (ADR-0069): Adaptive 0-ms Lineage Window Escalation
-;;; (Lean 4 `RooflineAmxDispatchAndTailSkipSafety.lean` Theorem 5):
+;;; (Formal AMX Dispatch & Tail-Skip Safety Theorem 5):
 ;;;   - Cold requests (`T=1` drafting) strictly remain at `base-w` (zero extra draft cost).
 ;;;   - 0-ms Lineage proposals escalate up to `min(7, rem-cap, tile-w-cap)` so each GPU
 ;;;     verify pass saturates the hardware `8x64` / `16x32` / `32x32` AMX tile.

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Compositional POO Tile Crucible Engine, Port-Ledger Canary Verifier,
-;;; Multi-Tier MoE / CoW GDN State-Evolution Oracle, White-Box Roofline
+;;; Multi-Tier MoE / CoW GDN State-Evolution Oracle, White-Box Pareto
 ;;; Bottleneck Attribution & `Std.Testing` Bridge (`kernel/tile-crucible/crucible.ss`).
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO raw mutex.

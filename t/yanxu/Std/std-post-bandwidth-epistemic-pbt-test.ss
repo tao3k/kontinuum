@@ -7,14 +7,14 @@
 ;;; Post-Bandwidth Epistemic Convergence `Std.Algorithms` Engines:
 ;;;   - Engine #17: `+epistemic-tlb-slab` (`EpistemicTlbSlab.`)
 ;;;   - Engine #18: `+epistemic-governor` (`EpistemicGovernor.`)
-;;;   - Post-Bandwidth upgrades to `+smooth-roofline`, `+residency-vm`, `+interval-pruner`.
+;;;   - Upgrades to `+pareto-overlap-model`, `+residency-vm`, `+interval-pruner`.
 
 (import :std/test
         (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/std/algorithms/interval-pruner)
 
@@ -344,13 +344,13 @@
 
 ;; =========================================================================
 ;; 3. Declarative POO Spec: PostBandwidthUpgradedEnginesSpec.
-;;    Verifies in-place post-bandwidth upgrades on SmoothRooflineOptimizer.,
+;;    Verifies in-place upgrades on ParetoOverlapOptimizer.,
 ;;    DemandPagedResidencyGovernor., and IntervalBoundPruner.
 ;; =========================================================================
 
 (define-algorithm-spec PostBandwidthUpgradedEnginesSpec. [AlgorithmVerificationSpec.]
-  (engine: SmoothRooflineOptimizer.)
-  (feature: 'smooth-roofline-optimizer)
+  (engine: ParetoOverlapOptimizer.)
+  (feature: 'pareto-overlap-optimizer)
   (zero-ulp?: #t)
   (properties
     (property "vsync-pareto-clamp-and-no-allocate-bypass" (spec)

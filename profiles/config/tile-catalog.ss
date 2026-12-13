@@ -9,7 +9,7 @@
 ;;; Calibration Dynamic Configuration Domain (`tile-catalog:` in `Profiles.Config`).
 ;;;
 ;;; Governs crystallized Pareto operator bundles, three-factor tile solver
-;;; calibrations, and autonomous Cadence Roofline-drift persistence strictly
+;;; calibrations, and autonomous Cadence Pareto-drift persistence strictly
 ;;; through Kontinuum's unified declarative configuration interface and
 ;;; four-layer boot precedence (`cli-env > config-dir > workload-preset > base-defaults`),
 ;;; eliminating bespoke entrypoint cold-mounts while enforcing cold-slot silicon
@@ -100,7 +100,7 @@
     (unless (%valid-cal-factor? fp-fac)
       (error "TileCatalog: fp32-epilogue-factor violates [0.25, 4.0] calibration envelope" fp-fac))
     (unless (and (fixnum? dbps) (fx>= dbps 10100) (fx<= dbps 30000))
-      (error "TileCatalog: drift-threshold-bps violates [10100, 30000] normalized Roofline drift bound" dbps))
+      (error "TileCatalog: drift-threshold-bps violates [10100, 30000] normalized Pareto drift bound" dbps))
     (unless (boolean? apers?)
       (error "TileCatalog: auto-persist-cadence-promotions must be boolean" apers?))
     (unless (eq? seal? #t)

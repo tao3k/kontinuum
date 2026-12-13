@@ -8,7 +8,7 @@
 ;;; Pure-Scheme `:clan/poo` + tracked CLOS-MOP zero-legacy residency governor
 ;;; unifying six serving planes under a single C4-linearized 5-mode hierarchy:
 ;;;   `l0-zero-gpu-relief > fail-closed-deny > offload-reclaim-only >
-;;;    pressure-contracted > adaptive-roofline`
+;;;    pressure-contracted > adaptive-pareto`
 ;;;
 ;;; Eradicates remaining bandwidth-era static cliffs and pressure-blind paths:
 ;;;   - RT-160: Layer-slice continuation `(lambda () 0)` pressure blindness &
@@ -133,7 +133,7 @@
                      fail-closed-deny
                      offload-reclaim-only
                      pressure-contracted
-                     adaptive-roofline)
+                     adaptive-pareto)
   kv-slice-warn-cap: +srg-kv-slice-warn-cap+
   kv-slice-hard-cap: +srg-kv-slice-hard-cap+
   kv-offload-reclaim-cap: +srg-kv-offload-reclaim-cap+
@@ -165,7 +165,7 @@
      ((or (not admit-gpu?) (not mem-admit?) (fx>= lvl 3)) 'fail-closed-deny)
      ((fx>= lvl 2) 'offload-reclaim-only)
      ((fx= lvl 1)  'pressure-contracted)
-     (else         'adaptive-roofline))))
+     (else         'adaptive-pareto))))
 
 (defmethod/tracked (slice-residency-project-kv-slice
                      (pol (prototype SliceResidencyBase.))

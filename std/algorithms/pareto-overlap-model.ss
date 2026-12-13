@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Generic Smooth Williams-Waterman-Patterson Roofline & Little's Law
-;;; Occupancy Pareto Optimizer (`std/algorithms/smooth-roofline.ss`).
+;;; Generic Latency-Hiding Overlap & Little's Law SRAM Occupancy Pareto
+;;; Optimizer (`std/algorithms/pareto-overlap-model.ss`).
 ;;;
-;;; Formal Feature Name:        'smooth-roofline-optimizer
-;;; Formal Implementation Name: 'williams-waterman-patterson-smooth-roofline-pareto-solver
+;;; Formal Feature Name:        'pareto-overlap-optimizer
+;;; Formal Implementation Name: 'latency-hiding-sram-occupancy-pareto-solver
 ;;;
 ;;; Inherited via POO by `kernel/tile-schedule/tile-dispatch-solver.ss`
 ;;; (`UnifiedTileEngine.`) and reusable across any operator or accelerator.
@@ -15,7 +15,7 @@
         "../contracts/objects.ss")
 
 (export
-  smooth-roofline-step-us
+  pareto-overlap-step-us
   little-law-sram-occupancy
   occupancy-effective-bw-scale
   select-pareto-min-cost
@@ -23,17 +23,15 @@
   vsync-microquantum-admissible?
   vsync-tree-width-clamp
   l3-dispatch-no-allocate?
-  SmoothRooflineOptimizer.)
+  ParetoOverlapOptimizer.)
 
-;; Smooth Roofline execution time (microseconds) with partial memory/compute
-;; latency hiding:
+;; Latency-hiding execution time (microseconds) with partial transfer/compute overlap:
 ;;   t_step = max(t_mem, t_comp) + (1 - overlap) * min(t_mem, t_comp) + stage_us
-;; Strictly breaks compute-bound ties in favor of single-pass weight reuse
-;; (`overlap = 1.0` recovers classic flat Williams-Waterman-Patterson max).
-(def (smooth-roofline-step-us bytes flops peak-bw-gbps peak-tflops
-                              overlap-frac stage-overhead-us)
+;; Strictly breaks compute-bound ties in favor of single-pass weight reuse.
+(def (pareto-overlap-step-us bytes flops peak-gbps peak-tflops
+                             overlap-frac stage-overhead-us)
   (let* ((t-mem  (/ (exact->inexact bytes)
-                    (* (max 1.0 (exact->inexact peak-bw-gbps)) 1000.0)))
+                    (* (max 1.0 (exact->inexact peak-gbps)) 1000.0)))
          (t-comp (/ (exact->inexact flops)
                     (* (max 0.05 (exact->inexact peak-tflops)) 1000000.0)))
          (ov     (max 0.0 (min 1.0 (exact->inexact overlap-frac))))
@@ -47,7 +45,7 @@
     max-tgs-per-core
     (min max-tgs-per-core (quotient (max 1 core-sram-bytes) sram-bytes))))
 
-;; Effective DRAM bandwidth utilization factor when active threadgroups/core
+;; Effective DRAM transfer utilization factor when active threadgroups/core
 ;; fall below the memory-latency hiding threshold `min-tgs-per-core`.
 (def (occupancy-effective-bw-scale tgs-per-core min-tgs-per-core)
   (if (>= tgs-per-core (max 1 min-tgs-per-core))
@@ -68,7 +66,7 @@
           (lp (cdr cs) cand c)
           (lp (cdr cs) best best-cost))))))
 
-;; Post-Bandwidth Two-Sided VSync Pareto Micro-Quantum Clamp (`[800, 1500] us`).
+;; Two-sided VSync Pareto micro-quantum clamp (`[800, 1500] us`).
 ;; Guarantees `<= 10%` fixed dispatch overhead (`80 us / 800 us`) and
 ;; `>= 5333 us` host UI margin (`8333 - 2 * 1500`) inside 120Hz VSync frames.
 (def (clamp-vsync-slice-us (req-us : :fixnum)) => :fixnum
@@ -100,12 +98,12 @@
 (def (l3-dispatch-no-allocate? (dram-weight-bytes : :fixnum)) => :boolean
   (fx> dram-weight-bytes 0))
 
-(.def (SmoothRooflineOptimizer. self [SpinlockMemoizedMixin.])
-  feature-name: 'smooth-roofline-optimizer
-  implementation-name: 'williams-waterman-patterson-smooth-roofline-pareto-solver
+(.def (ParetoOverlapOptimizer. self [SpinlockMemoizedMixin.])
+  feature-name: 'pareto-overlap-optimizer
+  implementation-name: 'latency-hiding-sram-occupancy-pareto-solver
   zero-ulp-exact?: #t
-  step-us: (lambda (bytes flops bw-gbps tflops overlap-frac stage-us)
-             (smooth-roofline-step-us bytes flops bw-gbps tflops overlap-frac stage-us))
+  step-us: (lambda (bytes flops gbps tflops overlap-frac stage-us)
+             (pareto-overlap-step-us bytes flops gbps tflops overlap-frac stage-us))
   occupancy: (lambda (core-sram sram-bytes max-tgs)
                (little-law-sram-occupancy core-sram sram-bytes max-tgs))
   bw-scale: (lambda (tgs min-tgs)

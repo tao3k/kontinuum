@@ -9,7 +9,7 @@
 ;;; Formal Feature Name:        `compact-hyperconnection-mma`
 ;;; Formal Implementation Name: `zero-stot-compact-sram-hc-and-shexp-mma`
 ;;;
-;;; Roofline + Occupancy Certified (`kernel/tile-schedule/tile-dispatch-solver.ss`
+;;; Pareto + Occupancy Certified (`kernel/tile-schedule/tile-dispatch-solver.ss`
 ;;; & `dev/proofs/lean/CompactMoeAndRecurrentChainSafety.lean`):
 ;;;   - `stride = 36` halfs (`72B`: 8B-aligned, zero 32-bank conflict!)
 ;;;   - ALL 3 kernels use `BM=32, BN=64, BK=32, nt=4` (`4x` `sA` reuse!) and
