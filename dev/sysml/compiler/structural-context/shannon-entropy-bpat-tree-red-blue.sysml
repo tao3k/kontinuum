@@ -63,6 +63,25 @@ package KontinuumShannonEntropyBpatRedBlue {
              * total extra RAM <= 110 MB (no co-resident 0.8B external model). */
     }
 
+    requirement <'REQ-SEB-9'> CrossBoundaryTileLamportAndRegisterFusionConservation {
+        doc /* Cross-boundary Tile-Lamport and register-fused wave schedules MUST
+             * conserve Shannon sufficient statistics with zero epistemic bit loss
+             * and strictly forbid CoW x CoW destructive register fusion. */
+    }
+
+    requirement <'REQ-SEB-10'> Fnv1aSealedCatalogRecovery {
+        doc /* Tile catalog snapshots and persistent evolution metadata MUST
+             * enforce FNV-1a integrity sealing on every write and fail-closed
+             * verification on recovery with zero silent corruption acceptance. */
+    }
+
+    requirement <'REQ-SEB-11'> FourLayerTileCatalogGovernanceAndFederatedGossip {
+        doc /* Online tile-catalog reloads, coupled quiescent admin publication,
+             * and homogeneous-silicon federated capsule gossip MUST be governed
+             * through four-layer declarative tile-catalog configuration without
+             * bespoke entrypoint cold-mounts. */
+    }
+
     part def EntropyTreeGovernor {
         attribute yuanxuNamespace : String = "Std.Algorithms";
         attribute primaryMetric : String = "BPAT";

@@ -196,8 +196,10 @@
 
 ;; ---------------------------------------------------------------------------
 ;; 3. Phase-C Strict Expert-Subset MoE Gate (`mg_mimo_moe_subset_gate_b`)
-;;    Enforces `(row_mask & ~primary_spine_mask) == 0` for dark rows `[B_pri .. B_tot - 1]`
-;;    so `extra_off_spine_moe_bytes = 0` while primary rows `[0 .. B_pri - 1]` stay `0-ULP`!
+;;    Enforces all-or-nothing whole-row eviction for dark rows `[B_pri .. B_tot - 1]`
+;;    against the primary rows' 512-bit spine expert mask (`extra_off_spine_moe_bytes = 0`,
+;;    zero partial-expert dark-row corruption), while primary rows `[0 .. B_pri - 1]`
+;;    and fully-on-spine dark rows remain `0-ULP` exact (Lean 4 Theorem 43).
 ;; ---------------------------------------------------------------------------
 
 (.def (MimoSpineSubsetMoeGateOp. self [TileOpBase.])
@@ -205,54 +207,68 @@
   feature-name: 'phase-split-masked-mimo
   impl-name: 'strict-primary-spine-expert-subset-gate
   op-kind: 'moe-mimo-gate dtype-sym: 'u32 qname: "u32" pso-prefix: "mg_mimo"
-  bm: 8 bn: 8 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 8
-  sram-bytes: 1056 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  bm: 8 bn: 8 bk: 512 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 8
+  sram-bytes: 1120 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
   pso-name: "mg_mimo_moe_subset_gate_b"
   .emit-ast:
     (lambda (L)
       (tile-kernel-1d-tid L 'mg_mimo_moe_subset_gate_b
         ((rw uint top_idx 0) (rw float top_w 1) (rw uint dropped_out 2)
          (const uint B_pri 3) (const uint B_tot 4) (const uint K_top 5))
-        (local-array uint smask 8)
-        (local-array uint sdrop 256)
-        (if (< tid (u 8)) ((set! (ref smask tid) (u 0))))
-        (if (< tid (u 256)) ((set! (ref sdrop tid) (u 0))))
+        (local-array uint smask 16)
+        (local-array uint srow_evict 8)
+        (if (< tid (u 16)) ((set! (ref smask tid) (u 0))))
+        (if (< tid (u 8))  ((set! (ref srow_evict tid) (u 0))))
         (barrier)
-        ;; Stage 1: build exact 256-bit primary spine expert mask (rows `0 .. B_pri - 1`)
+        ;; Stage 1: build exact 512-bit primary spine expert mask (rows `0 .. B_pri - 1`)
         (if (== tid (u 0))
           ((set! (ref dropped_out (int 0)) (u 0))
            (decl uint p_tot (* B_pri K_top))
            (for (decl uint i (u 0)) (< i p_tot) (++ i)
              (decl uint e (ref top_idx i))
-             (if (< e (u 256))
+             (if (< e (u 512))
                ((decl uint w (shr e (u 5)))
                 (set! (ref smask w) (bit-or (ref smask w) (shl (u 1) (bit-and e (u 31))))))))))
         (barrier)
-        ;; Stage 2: mask off-spine experts strictly on dark rows `[B_pri .. B_tot - 1]`
+        ;; Stage 2: detect per dark row `r in [B_pri .. B_tot - 1]` whether ANY expert
+        ;; lies outside the primary spine (or >= 512, fail-closed) -> mark whole row evicted.
         (decl uint p0 (* B_pri K_top))
         (decl uint tot (* B_tot K_top))
         (decl uint hot_e (ref top_idx (int 0)))
-        (decl uint idx (+ p0 tid))
-        (if (< idx tot)
-          ((decl uint e (ref top_idx idx))
-           (decl bool in_spine (and (< e (u 256))
-                                    (!= (bit-and (ref smask (shr e (u 5))) (shl (u 1) (bit-and e (u 31)))) (u 0))))
-           (if (not in_spine)
-             ((set! (ref top_w idx) (f 0.0))
-              (set! (ref top_idx idx) hot_e)
-              (if (< tid (u 256)) ((set! (ref sdrop tid) (u 1))))))))
+        (if (== tid (u 0))
+          ((for (decl uint r B_pri) (and (< r B_tot) (< r (u 8))) (++ r)
+             (decl uint off_cnt (u 0))
+             (decl uint r_base (* r K_top))
+             (for (decl uint k (u 0)) (< k K_top) (++ k)
+               (decl uint e (ref top_idx (+ r_base k)))
+               (decl bool in_spine
+                 (and (< e (u 512))
+                      (!= (bit-and (ref smask (shr e (u 5))) (shl (u 1) (bit-and e (u 31)))) (u 0))))
+               (if (not in_spine) ((+= off_cnt (u 1)))))
+             (if (> off_cnt (u 0))
+               ((set! (ref srow_evict r) (u 1)))))))
+        (barrier)
+        ;; Stage 3: all-or-nothing whole-row eviction — zero ALL `K_top` weights of any
+        ;; contaminated dark row so no partial-expert hidden state is ever produced.
+        (for (decl uint idx (+ p0 tid)) (< idx tot) (+= idx (u 256))
+          (decl uint r (/ idx K_top))
+          (if (and (< r (u 8)) (!= (ref srow_evict r) (u 0)))
+            ((set! (ref top_w idx) (f 0.0))
+             (set! (ref top_idx idx) hot_e))))
         (barrier)
         (if (== tid (u 0))
-          ((decl uint nd (?: (> tot p0) (- tot p0) (u 0)))
-           (decl uint cnt (u 0))
-           (for (decl uint j (u 0)) (and (< j nd) (< j (u 256))) (++ j)
-             (+= cnt (ref sdrop j)))
-           (set! (ref dropped_out (int 0)) cnt))))))
+          ((decl uint evicted_slots (u 0))
+           (for (decl uint r B_pri) (and (< r B_tot) (< r (u 8))) (++ r)
+             (if (!= (ref srow_evict r) (u 0))
+               ((+= evicted_slots K_top))))
+           (set! (ref dropped_out (int 0)) evicted_slots))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. Dim-II Coherent Ticketed Epoch Super-Stage Handoff (`mg_coherent_ticket_handoff_b`)
-;;    Executes portable device-scope memory fence + monotonic ticket `epoch * deps + count`
-;;    publication (`0` stale AGX L1 reads, `0` ring ABA).
+;;    Executes portable device-scope memory fence + wait-free two-step hardware atomics
+;;    (`atomicMax(base_tau)` then `atomicAdd(done_inc)`) so concurrent multi-workgroup
+;;    completions never lose increments and strictly preserve cross-epoch monotonicity
+;;    (Lean 4 Theorem 44; zero stale L1 reads, zero ring ABA).
 ;; ---------------------------------------------------------------------------
 
 (.def (CoherentTicketSuperStageSyncOp. self [TileOpBase.])
@@ -266,15 +282,14 @@
   .emit-ast:
     (lambda (L)
       (tile-kernel-1d-tid L 'mg_coherent_ticket_handoff_b
-        ((rw uint ticket_ring 0)
+        ((atomic-u32 ticket_ring 0)
          (const uint stage_slot 1) (const uint epoch_id 2)
          (const uint deps_per_stage 3) (const uint done_inc 4))
         (device-fence)
         (if (== tid (u 0))
           ((decl uint base_tau (* epoch_id deps_per_stage))
-           (decl uint cur (ref ticket_ring stage_slot))
-           (decl uint next_tau (?: (< cur base_tau) (+ base_tau done_inc) (+ cur done_inc)))
-           (set! (ref ticket_ring stage_slot) next_tau)))
+           (expr-stmt (atomic-max-u32 (addr (ref ticket_ring stage_slot)) base_tau))
+           (expr-stmt (atomic-add-u32 (addr (ref ticket_ring stage_slot)) done_inc))))
         (device-fence))))
 
 (def +mimo-dark-slot-op-catalog+

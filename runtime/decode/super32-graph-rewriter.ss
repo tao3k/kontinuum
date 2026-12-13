@@ -46,7 +46,7 @@
   with-super32-graph-rewriter
   super32-layer-bank-stats)
 
-(def +super32-max-head-dim+ 128)
+(def +super32-max-head-dim+ 256)
 
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))

@@ -153,7 +153,7 @@
                   (let* ((r (crucible-xorshift32! rng))
                          (u (- (* (/ (exact->inexact (bitwise-and r #xFFFF)) 65535.0) 2.0) 1.0))
                          (val (if sink?
-                                (if (fx< d 16) 3.0 (* 0.05 u))
+                                (if (fx< d 16) 4.0 (* 0.05 u))
                                 (* 0.02 u))))
                     (f32vector-set! k-v (fx+ base (fx+ (fx* t D) d)) val)))))))
         (unwind-protect
@@ -268,7 +268,7 @@
                   (let* ((r (crucible-xorshift32! rng))
                          (u (- (* (/ (exact->inexact (bitwise-and r #xFFFF)) 65535.0) 2.0) 1.0))
                          (val (if sink?
-                                (if (fx< d 16) 3.0 (* 0.05 u))
+                                (if (fx< d 16) 4.0 (* 0.05 u))
                                 (* 0.02 u))))
                     (f32vector-set! k-v (fx+ base (fx+ (fx* t D) d)) val)))))))
         (unwind-protect
@@ -390,4 +390,57 @@
             (let ((st-end (device-gqa-super32-stats drv)))
               (check (cdr (assq 'full-rebuilds st-end)) => 2)
               (check (cdr (assq 'incremental-rebuilds st-end)) => 4)))
-          (gpu-prog-close! prog))))))
+          (gpu-prog-close! prog)))
+
+    (test-case "4. Adversarial Live Metal 3 Sign-Cancelled o_d == 0 Floor Guard (Theorem 41)"
+      (let* ((prog  (gpu-prog-create #f 2048))
+             (H-q 4) (H-kv 1) (N-kv 512) (D 64)
+             (N-blk (fxquotient N-kv 32))
+             (q-v   (make-f32vector (fx* H-q D) 0.0))
+             (k-v   (make-f32vector (fx* H-kv N-kv D) 0.0))
+             (v-v   (make-f32vector (fx* H-kv N-kv D) 0.5))
+             (drv   (device-gqa-super32-create! prog))
+             (b-q   (gpu-prog-alloc-raw-buf! prog (fx* H-q D 4) 0))
+             (b-k   (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-kv D 4) 0))
+             (b-v   (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-kv D 4) 0))
+             (b-kmn (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-blk D 4) 0))
+             (b-kmx (gpu-prog-alloc-raw-buf! prog (fx* H-kv N-blk D 4) 0))
+             (b-o   (gpu-prog-alloc-raw-buf! prog (fx* H-q D 4) 0))
+             (o-ref (make-f32vector (fx* H-q D) 0.0))
+             (o-ann (make-f32vector (fx* H-q D) 0.0)))
+        ;; Strong sink tokens t=0..3 (`m_run = 32.0`) with EXACT sign cancellation on channel d=0:
+        ;; `V[0,0]=+1.0, V[1,0]=-1.0, V[2,0]=+1.0, V[3,0]=-1.0` -> `o_d[0] == 0.0f`!
+        (do ((h 0 (fx+ h 1))) ((fx>= h H-q))
+          (do ((d 0 (fx+ d 1))) ((fx>= d 16))
+            (f32vector-set! q-v (fx+ (fx* h D) d) 4.0)))
+        (do ((t 0 (fx+ t 1))) ((fx>= t 4))
+          (do ((d 0 (fx+ d 1))) ((fx>= d 16))
+            (f32vector-set! k-v (fx+ (fx* t D) d) 4.0))
+          (f32vector-set! v-v (fx* t D) (if (even? t) 1.0 -1.0)))
+        ;; Middle blocks have zero K (`s_ub = 0 <= 32 - 18`) and non-zero V=0.5 on d=0:
+        ;; without the adaptive `|o_d|` floor guard, skipping would corrupt `o_d[0]` away from ref!
+        (unwind-protect
+          (begin
+            (gpu-prog-write-f32! prog b-q 0 q-v (fx* H-q D))
+            (gpu-prog-write-f32! prog b-k 0 k-v (fx* H-kv N-kv D))
+            (gpu-prog-write-f32! prog b-v 0 v-v (fx* H-kv N-kv D))
+            (check (device-gqa-super32-rebuild-envelopes!
+                     drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D) => #t)
+            (let-values (((mr _skr _evr okr)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D
+                            force-reference?: #t)))
+              (check mr => 'full-reference-fallback)
+              (check okr => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-ref (fx* H-q D)))
+            (let-values (((ma ska eva oka)
+                          (device-gqa-super32-exec!
+                            drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D)))
+              (check ma => 'super32-annihilation)
+              (check oka => #t)
+              ;; Exact sign cancellation on d=0 (`o_d[0] == 0.0`) MUST block false skips fail-closed!
+              (check ska => 0)
+              (check (> eva 0) => #t)
+              (gpu-prog-read-f32! prog b-o 0 o-ann (fx* H-q D))
+              (check (crucible-f32-range-bit-equal? o-ref o-ann 0 (fx* H-q D)) => #t)))
+          (gpu-prog-close! prog)))))))

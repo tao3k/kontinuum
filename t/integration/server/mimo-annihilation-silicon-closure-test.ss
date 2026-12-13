@@ -78,4 +78,18 @@
         (check (hash-ref res 'ok? #f) => #t)
         (check (hash-ref res 'zero-ulp? #f) => #t)
         (check (hash-ref res 'max-abs-diff 1.0) => 0.0)
-        (check (> (hash-ref res 'skip-pct 0.0) 90.0) => #t)))))
+        (check (> (hash-ref res 'skip-pct 0.0) 90.0) => #t)))
+
+    (test-case "Multi-lane D=256 GQA Super32 IEEE-754 annihilation (H_q=8, H_kv=2, N_kv=2048, D=256)"
+      (let ((res (run-gqa-super-affine-annihilation-live-metal-eval
+                   H-q: 8 H-kv: 2 N-kv: 2048 D: 256 iters: 3)))
+        (displayln "GQA_D256_SUPER_ANNIHILATION ok=" (hash-ref res 'ok? #f)
+                   " zero_ulp=" (hash-ref res 'zero-ulp? #f)
+                   " max_diff=" (hash-ref res 'max-abs-diff -1.0)
+                   " skipped=" (hash-ref res 'skipped-blocks -1)
+                   " evaluated=" (hash-ref res 'evaluated-blocks -1)
+                   " skip_pct=" (hash-ref res 'skip-pct -1.0) "%")
+        (check (hash-ref res 'ok? #f) => #t)
+        (check (hash-ref res 'zero-ulp? #f) => #t)
+        (check (hash-ref res 'max-abs-diff 1.0) => 0.0)
+        (check (> (hash-ref res 'skip-pct 0.0) 80.0) => #t)))))

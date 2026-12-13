@@ -127,6 +127,7 @@
    (strict-accepts       : :fixnum)
    (quotient-accepts     : :fixnum)
    (non-idempotent-rej   : :fixnum)
+   (kl-budget-rej        : :fixnum)
    (projected-draft-toks : :fixnum)
    (byzantine-digest     : :integer))
   transparent: #t
@@ -135,7 +136,7 @@
 
 (def (make-strict-quotient-session (vocab-size : :fixnum := 0)) => canonical-quotient-session
   (make-canonical-quotient-session
-    'strict-bit-zero-ulp 'strict (fxmax 0 vocab-size) '#s32() 0 0 0 0 0 0 +fnv1a-offset-basis+))
+    'strict-bit-zero-ulp 'strict (fxmax 0 vocab-size) '#s32() 0 0 0 0 0 0 0 +fnv1a-offset-basis+))
 
 ;; Build an O(1) strictly idempotent BPE quotient table from any live tokenizer's
 ;; `decode-tok-fn : (tok-id) -> string`.
@@ -143,7 +144,7 @@
 ;; representative, guaranteeing `N(N(t)) == N(t)` across ALL `t in [0 .. vocab-size - 1]`.
 (def (make-bpe-quotient-session (vocab-size : :fixnum)
                                 decode-tok-fn
-                                policy:         (policy : :symbol := 'prose-lexical)
+                                policy:         (policy : :symbol := 'whitespace-punct)
                                 kl-limit-milli: (kl-limit-milli : :fixnum := 50)
                                 max-scan:       (max-scan : :fixnum := 0))
   => canonical-quotient-session
@@ -175,7 +176,7 @@
         (unless (fx= r1 r2) (s32vector-set! tbl t r2))))
     (make-canonical-quotient-session
       'canonical-quotient-zero-ulp policy V tbl coll
-      (fxmax 0 kl-limit-milli) 0 0 0 0 +fnv1a-offset-basis+)))
+      (fxmax 0 kl-limit-milli) 0 0 0 0 0 +fnv1a-offset-basis+)))
 
 (def (quotient-session-active? (qs : canonical-quotient-session)) => :boolean
   (using (q qs :- canonical-quotient-session)
@@ -230,30 +231,44 @@
                   (set! proj (fx+ proj 1))
                   (set! q.projected-draft-toks (fx+ q.projected-draft-toks 1)))))))))))
 
-;; Live commit-time quotient match predicate for `emmu-kv-commit-greedy-path!`.
-;; Rejects non-idempotent drafts (`N(d_tok) != d_tok`) fail-closed; admits canonical
-;; quotient matches (`N(d_tok) == d_tok == N(t_tok)`) so KV slot == transcript token!
+;; Live commit-time quotient match predicate for `emmu-kv-commit-greedy-path!`
+;; (Lean 4 Theorem 42).
+;; In `canonical-quotient-zero-ulp` mode, checks idempotence (`N(d_tok) == d_tok`)
+;; FIRST so non-canonical drafts left by sibling collisions NEVER slip through even
+;; on exact equality (`d_tok == t_tok`), preserving canonical sub-alphabet closure
+;; `V_N` and Byzantine digest convergence; enforces `kl-limit-milli` on quotient
+;; substitutions whenever `kl-limit-milli > 0`.
 (def (quotient-admit-token-match! (qs : canonical-quotient-session)
                                   (draft-tok : :fixnum)
-                                  (target-tok : :fixnum)) => :boolean
+                                  (target-tok : :fixnum)
+                                  logprob-delta-milli: (kl-delta-milli : :fixnum := 0)) => :boolean
   (using (q qs :- canonical-quotient-session)
-    (cond
-      ((fx= draft-tok target-tok)
-       (set! q.strict-accepts (fx+ q.strict-accepts 1))
-       #t)
-      ((not (quotient-session-active? q)) #f)
-      (else
-       (let ((nd (quotient-normalize-token q draft-tok)))
-         (if (not (fx= nd draft-tok))
-           (begin
-             (set! q.non-idempotent-rej (fx+ q.non-idempotent-rej 1))
-             #f)
+    (if (not (quotient-session-active? q))
+      (if (fx= draft-tok target-tok)
+        (begin
+          (set! q.strict-accepts (fx+ q.strict-accepts 1))
+          #t)
+        #f)
+      (let ((nd (quotient-normalize-token q draft-tok)))
+        (cond
+          ((not (fx= nd draft-tok))
+           (set! q.non-idempotent-rej (fx+ q.non-idempotent-rej 1))
+           #f)
+          ((fx= draft-tok target-tok)
+           (set! q.strict-accepts (fx+ q.strict-accepts 1))
+           #t)
+          (else
            (let ((nt (quotient-normalize-token q target-tok)))
-             (if (fx= nd nt)
-               (begin
-                 (set! q.quotient-accepts (fx+ q.quotient-accepts 1))
-                 #t)
-               #f))))))))
+             (if (not (fx= nd nt))
+               #f
+               (if (and (fx> q.kl-limit-milli 0)
+                        (fx> kl-delta-milli q.kl-limit-milli))
+                 (begin
+                   (set! q.kl-budget-rej (fx+ q.kl-budget-rej 1))
+                   #f)
+                 (begin
+                   (set! q.quotient-accepts (fx+ q.quotient-accepts 1))
+                   #t))))))))))
 
 (def (quotient-session-observe-tokens! (qs : canonical-quotient-session)
                                        (toks : :s32vector)
@@ -270,6 +285,7 @@
     (set! q.strict-accepts 0)
     (set! q.quotient-accepts 0)
     (set! q.non-idempotent-rej 0)
+    (set! q.kl-budget-rej 0)
     (set! q.projected-draft-toks 0)
     (set! q.byzantine-digest +fnv1a-offset-basis+))
   (void))
@@ -284,6 +300,7 @@
       (strict-accepts         . ,q.strict-accepts)
       (quotient-accepts       . ,q.quotient-accepts)
       (non-idempotent-rejects . ,q.non-idempotent-rej)
+      (kl-budget-rejects      . ,q.kl-budget-rej)
       (projected-draft-toks   . ,q.projected-draft-toks)
       (byzantine-digest       . ,q.byzantine-digest))))
 

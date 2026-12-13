@@ -274,7 +274,7 @@
        (fx>= h-q h-kv)
        (fx= (fxmodulo h-q h-kv) 0)
        (fx>= head-dim 1)
-       (fx<= head-dim 128)
+       (fx<= head-dim 256)
        (fx>= n-blocks 1)))
 
 ;; Incremental O(1) tail-block envelope admissibility matching Lean 4

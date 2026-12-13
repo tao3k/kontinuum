@@ -415,8 +415,18 @@
         ;; "  " (1) collapses to " " (0); " however" (2) and " but" (3) share canonical rep 2!
         (check (= (quotient-normalize-token qs 1) 0) => #t)
         (check (= (quotient-normalize-token qs 3) 2) => #t)
-        ;; Non-idempotent raw draft `3` (`N(3) = 2 != 3`) MUST be rejected fail-closed!
+        ;; Non-idempotent raw draft `3` (`N(3) = 2 != 3`) MUST be rejected fail-closed
+        ;; EVEN on exact match `3 == 3` (Theorem 42: closes sibling-collision Byzantine divergence)!
         (check (quotient-admit-token-match! qs 3 2) => #f)
+        (check (quotient-admit-token-match! qs 3 3) => #f)
+        ;; KL budget gate (`kl-limit-milli = 50`): reject over-budget substitution, admit within budget
+        (check (quotient-admit-token-match! qs 2 3 logprob-delta-milli: 80) => #f)
+        (check (quotient-admit-token-match! qs 2 3 logprob-delta-milli: 20) => #t)
+        ;; Default policy tightens to `'whitespace-punct` (prevents unintended lexical drift)
+        (let ((qs-def (make-bpe-quotient-session 8 (lambda (t) (vector-ref pieces t)))))
+          (check (eq? (canonical-quotient-session-policy qs-def) 'whitespace-punct) => #t)
+          (check (= (quotient-normalize-token qs-def 1) 0) => #t)
+          (check (= (quotient-normalize-token qs-def 3) 3) => #t))
         ;; Canonical draft `2` (`N(2) = 2 == N(3)`) is admitted & committed identically to KV & transcript!
         (let* ((st   (make-emmu-kv-tree 64))
                (toks (s32vector 6 2 4))

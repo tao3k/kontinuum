@@ -1162,4 +1162,207 @@ theorem unified_plane_anti_entropy_lifecycle_and_quarantine_isolation
     · simp [hG, hCleanSt]
     · simp [hG, hCleanSt, hMesh.1]
 
+/-! ## Section 18: Multi-Lane `D > 128` + Adaptive `|o_d|` Floor Super32, Idempotent Quotient
+    Sub-Alphabet Closure, All-or-Nothing Dark-Row MoE Eviction & Atomic Ticket Handoff -/
+
+/-- Multi-lane strided channel assignment for a 128-thread threadgroup covering `D` channels:
+    every channel `d < D` maps to a unique `(tid, lane)` with `tid = d % 128 < 128`
+    and `lane = d / 128 < (D + 127) / 128`, reconstructing `tid + lane * 128 = d`. -/
+def super32ChannelTid (d : Nat) : Nat := d % 128
+def super32ChannelLane (d : Nat) : Nat := d / 128
+def super32LaneCount (headDim : Nat) : Nat := (headDim + 127) / 128
+
+/-- Adaptive `|o_d|` floor + outward-rounding Super32 block skip predicate (scaled milli-units):
+    forbids skipping unconditionally when `oMinScaled = 0` (exact sign cancellation) and
+    requires `sUbScaled + outwardMarginScaled + cutoffScaled + floorPenaltyScaled ≤ mRunScaled`. -/
+def super32AdaptiveFloorSkipAdmitted
+    (mRunScaled sUbScaled cutoffScaled outwardMarginScaled oMinScaled floorPenaltyScaled : Nat) : Bool :=
+  decide (oMinScaled > 0) &&
+  decide (sUbScaled + outwardMarginScaled + cutoffScaled + floorPenaltyScaled ≤ mRunScaled)
+
+/-- Theorem 43: Multi-lane Super32 channel coverage (`D` arbitrary, including `D = 256`)
+    and adaptive `|o_d|` floor soundness:
+    (a) Every channel `d < headDim` is covered by a unique `(tid < 128, lane < super32LaneCount headDim)`
+        with `tid + lane * 128 = d` (zero silently dropped high dimensions);
+    (b) Exact sign cancellation (`oMinScaled = 0`) strictly forbids skipping (`false`);
+    (c) Tightening `floorPenaltyScaled` (when `|o_d|` shrinks) is fail-closed monotonic:
+        any block skipped under a larger penalty is also skipped under a smaller penalty. -/
+theorem super32_strided_d256_coverage_and_o_floor_safety
+    (headDim d mRunScaled sUbScaled cutoffScaled outwardMarginScaled oMinScaled pSmall pLarge : Nat)
+    (hd : d < headDim)
+    (hp : pSmall ≤ pLarge) :
+    (super32ChannelTid d < 128 ∧
+     super32ChannelLane d < super32LaneCount headDim ∧
+     super32ChannelTid d + super32ChannelLane d * 128 = d) ∧
+    super32AdaptiveFloorSkipAdmitted mRunScaled sUbScaled cutoffScaled outwardMarginScaled 0 pLarge = false ∧
+    (super32AdaptiveFloorSkipAdmitted mRunScaled sUbScaled cutoffScaled outwardMarginScaled oMinScaled pLarge = true →
+     super32AdaptiveFloorSkipAdmitted mRunScaled sUbScaled cutoffScaled outwardMarginScaled oMinScaled pSmall = true) := by
+  refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_⟩
+  · unfold super32ChannelTid; omega
+  · unfold super32ChannelLane super32LaneCount; omega
+  · unfold super32ChannelTid super32ChannelLane; omega
+  · unfold super32AdaptiveFloorSkipAdmitted; simp
+  · unfold super32AdaptiveFloorSkipAdmitted
+    intro h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+    omega
+
+/-- Idempotent-first canonical quotient admission predicate with KL budget enforcement:
+    - In strict mode (`quotientActive = false`), admits iff `draftTok = targetTok`.
+    - In quotient mode (`quotientActive = true`), checks `norm draftTok == draftTok`
+      BEFORE checking `draftTok == targetTok` so non-canonical sibling-collision tokens
+      are NEVER admitted even on exact match, and enforces `klDeltaMilli ≤ klLimitMilli`
+      whenever `klLimitMilli > 0` and `draftTok ≠ targetTok`. -/
+def quotientAdmitIdempotentFirst
+    (quotientActive : Bool)
+    (norm : Nat → Nat)
+    (draftTok targetTok klLimitMilli klDeltaMilli : Nat) : Bool :=
+  if !quotientActive then
+    decide (draftTok = targetTok)
+  else if norm draftTok != draftTok then
+    false
+  else if draftTok == targetTok then
+    true
+  else
+    decide (norm draftTok = norm targetTok) &&
+    (decide (klLimitMilli = 0) || decide (klDeltaMilli ≤ klLimitMilli))
+
+/-- Theorem 44: Idempotent-first canonical quotient admission guarantees:
+    (a) In quotient mode, EVERY admitted draft token belongs to the canonical sub-alphabet
+        `norm draftTok = draftTok` (even when `draftTok = targetTok`), closing sibling-collision
+        Byzantine hash divergence;
+    (b) Every non-canonical draft (`norm draftTok ≠ draftTok`) is rejected fail-closed even
+        if `draftTok = targetTok`;
+    (c) Whenever `klLimitMilli > 0` and `draftTok ≠ targetTok`, admission strictly enforces
+        `klDeltaMilli ≤ klLimitMilli`. -/
+theorem quotient_idempotence_first_subalphabet_closure_and_kl_gate
+    (norm : Nat → Nat)
+    (draftTok targetTok klLimitMilli klDeltaMilli : Nat) :
+    (quotientAdmitIdempotentFirst true norm draftTok targetTok klLimitMilli klDeltaMilli = true →
+      norm draftTok = draftTok ∧ norm draftTok = norm targetTok) ∧
+    (norm draftTok ≠ draftTok →
+      quotientAdmitIdempotentFirst true norm draftTok draftTok klLimitMilli klDeltaMilli = false) ∧
+    (klLimitMilli > 0 → draftTok ≠ targetTok →
+      quotientAdmitIdempotentFirst true norm draftTok targetTok klLimitMilli klDeltaMilli = true →
+      klDeltaMilli ≤ klLimitMilli) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hAdmit
+    unfold quotientAdmitIdempotentFirst at hAdmit
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hAdmit
+    by_cases hIdem : norm draftTok = draftTok
+    · have hNeFalse : (norm draftTok != draftTok) = false := by
+        simp [hIdem]
+      simp only [hNeFalse, Bool.false_eq_true, ↓reduceIte] at hAdmit
+      by_cases hEq : draftTok = targetTok
+      · subst hEq; exact ⟨hIdem, rfl⟩
+      · have hEqFalse : (draftTok == targetTok) = false := by
+          simp [hEq]
+        simp only [hEqFalse, Bool.false_eq_true, ↓reduceIte,
+                   Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+        exact ⟨hIdem, hAdmit.1⟩
+    · have hNeTrue : (norm draftTok != draftTok) = true := by
+        simp [hIdem]
+      simp [hNeTrue] at hAdmit
+  · intro hNotIdem
+    unfold quotientAdmitIdempotentFirst
+    have hNeTrue : (norm draftTok != draftTok) = true := by
+      simp [hNotIdem]
+    simp [hNeTrue]
+  · intro hKlPos hNe hAdmit
+    unfold quotientAdmitIdempotentFirst at hAdmit
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hAdmit
+    by_cases hIdem : norm draftTok = draftTok
+    · have hNeFalse : (norm draftTok != draftTok) = false := by
+        simp [hIdem]
+      have hEqFalse : (draftTok == targetTok) = false := by
+        simp [hNe]
+      simp only [hNeFalse, hEqFalse, Bool.false_eq_true, ↓reduceIte,
+                 Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hAdmit
+      omega
+    · have hNeTrue : (norm draftTok != draftTok) = true := by
+        simp [hIdem]
+      simp [hNeTrue] at hAdmit
+
+/-- Whole-row dark-slot MoE gate outcome for one dark row with `kTop` experts where
+    `offSpineCount` experts lie outside the primary spine (or exceed `expertCap`).
+    Enforces strict all-or-nothing semantics: either all `kTop` experts are on-spine
+    (`survivingExperts = kTop, evicted = false`) or the entire dark row is evicted
+    (`survivingExperts = 0, evicted = true`, zero partial-expert corruption). -/
+structure MoeDarkRowGateResult where
+  evicted          : Bool
+  survivingExperts : Nat
+  zeroedSlots      : Nat
+
+def gateMoeDarkRowWholeRow (kTop offSpineCount : Nat) : MoeDarkRowGateResult :=
+  if offSpineCount == 0 then
+    { evicted := false, survivingExperts := kTop, zeroedSlots := 0 }
+  else
+    { evicted := true, survivingExperts := 0, zeroedSlots := kTop }
+
+/-- Theorem 45: All-or-nothing whole-row dark-slot MoE subset gating guarantees:
+    (a) Zero partial-expert corruption: `survivingExperts` is ALWAYS either `kTop` (exact 0-ULP)
+        or `0` (clean full-row eviction), never strictly between `0` and `kTop`;
+    (b) Whenever ANY expert is off-spine (`offSpineCount > 0`), the entire dark row is evicted
+        with all `kTop` slots zeroed (`zeroedSlots = kTop`) and zero off-spine weight bytes;
+    (c) Whenever all experts are on-spine (`offSpineCount = 0`), the dark row stays fully
+        intact (`survivingExperts = kTop, zeroedSlots = 0`). -/
+theorem mimo_moe_whole_row_eviction_zero_partial_corruption
+    (kTop offSpineCount : Nat) :
+    let r := gateMoeDarkRowWholeRow kTop offSpineCount
+    (r.survivingExperts = kTop ∨ r.survivingExperts = 0) ∧
+    (offSpineCount > 0 → r.evicted = true ∧ r.survivingExperts = 0 ∧ r.zeroedSlots = kTop) ∧
+    (offSpineCount = 0 → r.evicted = false ∧ r.survivingExperts = kTop ∧ r.zeroedSlots = 0) := by
+  dsimp only
+  unfold gateMoeDarkRowWholeRow
+  by_cases hOff : offSpineCount = 0
+  · subst hOff
+    simp
+  · have hBeqFalse : (offSpineCount == 0) = false := by simp [hOff]
+    simp [hBeqFalse, hOff]
+
+/-- Atomic two-step coherent ticket handoff (`atomicMax(slot, baseTau)` then
+    `atomicAdd(slot, doneInc)`) modeled across all 6 possible causal interleavings
+    of two concurrent workgroups `(WG1, WG2)` sharing epoch floor `baseTau`. -/
+def atomicMaxStep (v baseTau : Nat) : Nat := Nat.max v baseTau
+def atomicAddStep (v inc : Nat) : Nat := v + inc
+
+/-- Theorem 46: For ANY interleaving of two concurrent workgroups executing
+    `atomicMax(baseTau)` followed by `atomicAdd(inc_i)` on `ticket_ring[slot]`,
+    the final ticket value is ALWAYS identically `Nat.max initVal baseTau + inc1 + inc2`
+    (zero lost workgroup completions, strict monotonicity `≥ baseTau + inc1 + inc2`,
+    and exact confluence across all 6 interleavings). -/
+theorem coherent_ticket_atomic_max_add_zero_lost_increments
+    (initVal baseTau inc1 inc2 : Nat) :
+    let target := Nat.max initVal baseTau + inc1 + inc2
+    -- Interleaving 1: M1, A1, M2, A2
+    atomicAddStep (atomicMaxStep (atomicAddStep (atomicMaxStep initVal baseTau) inc1) baseTau) inc2 = target ∧
+    -- Interleaving 2: M1, M2, A1, A2
+    atomicAddStep (atomicAddStep (atomicMaxStep (atomicMaxStep initVal baseTau) baseTau) inc1) inc2 = target ∧
+    -- Interleaving 3: M1, M2, A2, A1
+    atomicAddStep (atomicAddStep (atomicMaxStep (atomicMaxStep initVal baseTau) baseTau) inc2) inc1 = target ∧
+    -- Interleaving 4: M2, A2, M1, A1
+    atomicAddStep (atomicMaxStep (atomicAddStep (atomicMaxStep initVal baseTau) inc2) baseTau) inc1 = target ∧
+    -- Interleaving 5: M2, M1, A1, A2
+    atomicAddStep (atomicAddStep (atomicMaxStep (atomicMaxStep initVal baseTau) baseTau) inc1) inc2 = target ∧
+    -- Interleaving 6: M2, M1, A2, A1
+    atomicAddStep (atomicAddStep (atomicMaxStep (atomicMaxStep initVal baseTau) baseTau) inc2) inc1 = target := by
+  dsimp only
+  unfold atomicMaxStep atomicAddStep
+  have hIdem : ∀ x y : Nat, Nat.max (Nat.max x y) y = Nat.max x y := by
+    intro x y; by_cases h : x ≤ y <;> simp [Nat.max_def, h]
+  have hAddMax : ∀ x y k : Nat, Nat.max (Nat.max x y + k) y = Nat.max x y + k := by
+    intro x y k
+    by_cases h : x ≤ y
+    · simp only [Nat.max_def, h, ↓reduceIte]
+      split <;> omega
+    · simp only [Nat.max_def, h, ↓reduceIte]
+      split <;> omega
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hAddMax]
+  · rw [hIdem]
+  · rw [hIdem]; omega
+  · rw [hAddMax]; omega
+  · rw [hIdem]
+  · rw [hIdem]; omega
+
 end Kontinuum.PersistentCpsMimoAnnihilation
