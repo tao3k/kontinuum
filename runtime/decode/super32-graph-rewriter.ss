@@ -348,7 +348,7 @@
            (values 'fresh #t))
           ((super32-layer-incremental-admit? s cur-cep seq-len)
            (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
-                  (start-blk (fxarithmetic-shift-right s.indexed-n-kv 5))
+                  (start-blk (fxarithmetic-shift-right (fxmax 0 (fx- s.indexed-n-kv 1)) 5))
                   (dirty-cnt (fx- n-blocks start-blk))
                   (tape      (make-u8vector +dev-disp-bytes+ 0))
                   (bufs      (%layer-bufs s d.stats-buf-id))
@@ -404,7 +404,8 @@
 (def (super32-layer-bank-prepare-wave!
        (bank : super32-layer-bank)
        (seq-len : :fixnum)
-       (batch : :fixnum)) => :list
+       (batch : :fixnum)
+       tenc: (tenc-opt #f)) => :list
   (using (b bank :- super32-layer-bank)
     (if (fx> batch 1)
       (begin
@@ -413,6 +414,8 @@
           (batch . ,batch)
           (seq-len . ,seq-len)))
       (let ((actions (super32-layer-bank-sync-all! bank seq-len)))
+        (when (graph-tape-encoder? tenc-opt)
+          (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))
         `((wave-mode . decode-super32-synced)
           (batch . ,batch)
           (seq-len . ,seq-len)

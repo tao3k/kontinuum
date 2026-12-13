@@ -45,6 +45,7 @@
   device-gqa-super32-incremental-admit?
   (struct-out device-gqa-super32-driver)
   device-gqa-super32-create!
+  device-gqa-super32-free!
   device-gqa-super32-rebuild-envelopes!
   device-gqa-super32-update-tail-envelopes!
   device-gqa-super32-sync-envelopes!
@@ -348,6 +349,21 @@
         (make-u32vector 4 0) (make-u32vector 4 0)
         0 0 0 0 0 0
         0 0 0 0 0 0 0))))
+
+;; Idempotent GPU resource teardown for a GQA Super32 driver (frees owned
+;; device-side stats buffer and resets epoch/index state).
+(def (device-gqa-super32-free! (drv : device-gqa-super32-driver)) => :void
+  (using (d drv :- device-gqa-super32-driver)
+    (when (and (fx>= d.stats-buf-id 0) (gpu-program-dev d.prog))
+      (gpu-prog-free-buf! d.prog d.stats-buf-id))
+    (set! d.stats-buf-id -1)
+    (set! d.bounds-epoch 0)
+    (set! d.bounds-compaction-epoch 0)
+    (set! d.indexed-n-kv 0)
+    (set! d.indexed-h-kv 0)
+    (set! d.indexed-head-dim 0)
+    (set! d.indexed-kv-cap 0)
+    (void)))
 
 (def (%gqa-super32-pack-imms h-q h-kv n-kv head-dim n-blocks scale-u32 cutoff-u32
                              kv-cap env-cap-blocks start-blk sink-blks local-blks)

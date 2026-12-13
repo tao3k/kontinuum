@@ -42,6 +42,9 @@
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         (only-in :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client
                  byzantine-gossip-peer-reconcile-trace-jit-ring!)
+        (only-in :tao3k/kontinuum/server/http-plane/trace-jit-anti-entropy-supervisor
+                 dispatch-trace-jit-anti-entropy-route
+                 reset-default-trace-jit-anti-entropy-supervisor!)
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
@@ -71,7 +74,8 @@
   (reset-emmu-federated-reconciler-serving!)
   (reset-emmu-topology-governor-serving!)
   (reset-emmu-federated-bloom-serving!)
-  (reset-byzantine-gossip-wire-serving!))
+  (reset-byzantine-gossip-wire-serving!)
+  (reset-default-trace-jit-anti-entropy-supervisor!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (with-completion-fifo-gate *emmu-session-ema-mutex*
@@ -709,6 +713,13 @@
         (string=? path "/v1/emmu/gossip/revoke")
         (string=? path "/v1/emmu/gossip/metrics"))
     (dispatch-byzantine-gossip-wire-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; Managed adaptive anti-entropy Trace-JIT mesh routes (`peers` / `tick` / `status`)
+   ((or (string=? path "/v1/emmu/gossip/trace-jit/reconcile/peers")
+        (string=? path "/v1/emmu/gossip/trace-jit/reconcile/tick")
+        (string=? path "/v1/emmu/gossip/trace-jit/reconcile/status"))
+    (dispatch-trace-jit-anti-entropy-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; Relocatable Epistemic Trace-JIT Gossip wire routes (`<= 256 B`, CRC32C + replay guard)

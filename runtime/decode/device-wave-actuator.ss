@@ -23,11 +23,19 @@
         "graph-dispatch-encoder.ss"
         "geometric-wave-horizon.ss"
         "exact-lmhead-pruner.ss"
-        "moe-certified-sparse-driver.ss")
+        "moe-certified-sparse-driver.ss"
+        (only-in "device-cps-annihilation-driver.ss"
+                 +default-super32-cutoff-f32+
+                 +default-super32-value-margin-f32+
+                 device-gqa-super32-driver?
+                 device-gqa-super32-create!
+                 device-gqa-super32-free!)
+        "super32-graph-rewriter.ss")
 
 (export
   make-metal-tape-encoder
   make-metal-wave-actuator
+  with-actuator-super32-annihilation
   make-metal-draft-shortlist-toggle
   make-metal-continuation-forward-fn
   metal-process-major-page-faults
@@ -75,7 +83,8 @@
 ;; optional adaptive Pillar 1 `ExactBitplaneLmHeadPruner.`; `temp > 0.0`: exact
 ;; Gumbel-Max over logits read from UMA buffer).
 (def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f)
-                         (tok1-opt #f) (out1-opt #f) (st4-opt #f))
+                         (tok1-opt #f) (out1-opt #f) (st4-opt #f)
+                         (super32-bank #f))
   (if (not (exec-residency-live-decode-wave-admit?))
     -1
     (let* ((nops (gpu-prog-op-count prog))
@@ -87,6 +96,9 @@
            (use-p? (and pruner (exact-lmhead-pruner-q6k? pruner) (fl<= t-fl 0.0)
                         (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                         (exact-lmhead-pruner-should-use? pruner)))
+           (_s32 (when (super32-layer-bank? super32-bank)
+                   (super32-layer-bank-prepare-wave!
+                     (:- super32-bank super32-layer-bank) (fx+ p0 1) 1 tenc: tenc)))
            (rc0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
            (tkt  (cond
                    ((not (= rc0 0)) -1)
@@ -190,6 +202,11 @@
         (roi-prn-s  (box 0.0))
         (moe-drv    (box #f))
         (moe-on?    (box #f))
+        (s32-drv    (box #f))
+        (s32-bank   (box #f))
+        (s32-on?    (box #f))
+        (s32-inst?  (box #f))
+        (s32-prev   (box #f))
         (step-tok1  (make-s32vector 1 0))
         (step-out1  (make-s32vector 1 -1))
         (step-st4   (make-u32vector 4 0)))
@@ -253,6 +270,65 @@
             (let ((d (unbox moe-drv)))
               (and d (cons (cons 'enabled? (unbox moe-on?))
                            (moe-sparse-driver-stats d)))))
+        ;; Optional multi-layer Super32 IEEE-754 annihilation hook (Lean 4 Theorem 41):
+        ;; bypasses B > 1 prefill/spec-verify waves, syncs B == 1 envelopes with
+        ;; SWA-wrap & rollback fail-closed guards, and restores prior op-rewriter on disable.
+        .enable-super32-annihilation!:
+          (lambda ((cutoff +default-super32-cutoff-f32+)
+                   (cumulative? #t)
+                   (value-margin +default-super32-value-margin-f32+))
+            (let* ((d (or (unbox s32-drv)
+                          (let ((nd (device-gqa-super32-create! prog)))
+                            (set-box! s32-drv nd)
+                            nd)))
+                   (b (or (unbox s32-bank)
+                          (super32-layer-bank-discover!
+                            prog d
+                            cutoff: (exact->inexact cutoff)
+                            cumulative-cutoff?: (and cumulative? #t)
+                            value-margin: (exact->inexact value-margin)))))
+              (if (or (not (super32-layer-bank? b))
+                      (fx<= (vector-length (super32-layer-bank-layers (:- b super32-layer-bank))) 0))
+                #f
+                (begin
+                  (set-box! s32-bank b)
+                  (unless (unbox s32-inst?)
+                    (set-box! s32-prev (super32-layer-bank-install-rewriter! tenc (:- b super32-layer-bank)))
+                    (set-box! s32-inst? #t))
+                  (set-box! s32-on? #t)
+                  #t))))
+        .disable-super32-annihilation!:
+          (lambda ()
+            (set-box! s32-on? #f)
+            (when (unbox s32-inst?)
+              (super32-layer-bank-restore-rewriter! tenc (unbox s32-prev))
+              (set-box! s32-prev #f)
+              (set-box! s32-inst? #f))
+            (void))
+        .free-super32-annihilation!:
+          (lambda ()
+            (set-box! s32-on? #f)
+            (when (unbox s32-inst?)
+              (super32-layer-bank-restore-rewriter! tenc (unbox s32-prev))
+              (set-box! s32-prev #f)
+              (set-box! s32-inst? #f))
+            (let ((b (unbox s32-bank)))
+              (when (super32-layer-bank? b)
+                (super32-layer-bank-free! (:- b super32-layer-bank))
+                (set-box! s32-bank #f)))
+            (let ((d (unbox s32-drv)))
+              (when (device-gqa-super32-driver? d)
+                (device-gqa-super32-free! d)
+                (set-box! s32-drv #f)))
+            (void))
+        .super32-stats:
+          (lambda ()
+            (let ((b (unbox s32-bank)))
+              (and (super32-layer-bank? b)
+                   `((enabled? . ,(unbox s32-on?))
+                     (rewriter-installed? . ,(unbox s32-inst?))
+                     (spec-verify-bypasses . ,(super32-layer-bank-spec-verify-bypasses (:- b super32-layer-bank)))
+                     (layers . ,(super32-layer-bank-stats (:- b super32-layer-bank)))))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
@@ -276,6 +352,10 @@
                              (let ((v (ticket-matches-actuator? dma-tk bid expected-epoch)))
                                (if (= v +ticket-completed+) 0 v)))
         .submit-op-range!: (lambda (lo hi bn bp lm akb epoch)
+                             (let ((s32 (and (unbox s32-on?) (unbox s32-bank))))
+                               (when (super32-layer-bank? s32)
+                                 (super32-layer-bank-prepare-wave!
+                                   (:- s32 super32-layer-bank) (fx+ bp 1) bn tenc: tenc)))
                              (let ((p (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
                                (if (and p (= lm 1) (= hi nops) (>= bn 1) (<= bn 8)
                                         (< (graph-tape-encoder-shortlist-buf-id tenc) 0))
@@ -336,7 +416,8 @@
                                                   (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                                                   (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
                                         (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
-                                        (r   (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
+                                        (s32 (and (unbox s32-on?) (unbox s32-bank)))
+                                        (r   (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4 s32)))
                                    (when (and (= r 0) (unbox prn-on?) (< rs 8))
                                      (when (>= rs 2)
                                        (let ((dt (- (time->seconds (current-time)) t0)))
@@ -353,6 +434,18 @@
                                        (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
                                        (set-box! prn-seeded? #t)))
                                    r))))))))
+
+(def (with-actuator-super32-annihilation
+       actuator thunk
+       cutoff: (cutoff +default-super32-cutoff-f32+)
+       cumulative?: (cumulative? #t)
+       value-margin: (value-margin +default-super32-value-margin-f32+))
+  (let ((enabled? (.call actuator .enable-super32-annihilation! cutoff cumulative? value-margin)))
+    (try
+      (thunk enabled?)
+      (finally
+        (when enabled?
+          (.call actuator .disable-super32-annihilation!))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist.

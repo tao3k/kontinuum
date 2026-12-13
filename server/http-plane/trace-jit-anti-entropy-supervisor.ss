@@ -24,6 +24,10 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+                 tl-parse-json tl-to-json)
+        (only-in :tao3k/kontinuum/server/wire/route-contract
+                 +rc-max-u32+ rc-opt-exact-int)
         "trace-jit-gossip-wire.ss"
         "byzantine-gossip-peer-client.ss")
 
@@ -34,10 +38,14 @@
   (struct-out anti-entropy-peer-slot)
   (struct-out trace-jit-anti-entropy-supervisor)
   create-trace-jit-anti-entropy-supervisor
+  default-trace-jit-anti-entropy-supervisor
+  reset-default-trace-jit-anti-entropy-supervisor!
   trace-jit-anti-entropy-add-peer!
+  trace-jit-anti-entropy-register-peers!
   trace-jit-anti-entropy-remove-peer!
   trace-jit-anti-entropy-tick!
-  trace-jit-anti-entropy-status)
+  trace-jit-anti-entropy-status
+  dispatch-trace-jit-anti-entropy-route)
 
 (def +anti-entropy-default-base-backoff-ms+ 250)
 (def +anti-entropy-default-max-backoff-ms+  8000)
@@ -330,3 +338,191 @@
               ("total_skipped_backoff" s.total-skipped-backoff)
               ("last_tick_ms"          s.last-tick-ms)
               ("peers"                 peers-out))))))
+
+;; ============================================================================
+;; Managed Default Supervisor & Unified-Plane HTTP Route Dispatcher
+;; (Lean 4 Theorem 42; Quint `actuator_unified_plane.qnt` [NEG 17..18])
+;; ============================================================================
+
+(def *default-anti-entropy-gate* (make-completion-fifo-gate 'default-trace-jit-anti-entropy))
+(def *default-anti-entropy-sup*  #f)
+
+(def (default-trace-jit-anti-entropy-supervisor) => trace-jit-anti-entropy-supervisor
+  (:- (with-completion-fifo-gate *default-anti-entropy-gate*
+        (or *default-anti-entropy-sup*
+            (let ((sup (create-trace-jit-anti-entropy-supervisor)))
+              (set! *default-anti-entropy-sup* sup)
+              sup)))
+      trace-jit-anti-entropy-supervisor))
+
+(def (reset-default-trace-jit-anti-entropy-supervisor!) => :void
+  (with-completion-fifo-gate *default-anti-entropy-gate*
+    (set! *default-anti-entropy-sup* #f))
+  (void))
+
+;; Atomic all-or-nothing peer-ring batch registration under `s.gate`.
+;; Enforces `+trace-jit-reconcile-max-peers+` strictly BEFORE mutating state
+;; (zero partial admission on cap overflow).
+;; Returns `(values ok? error-string-or-#f)`.
+(def (trace-jit-anti-entropy-register-peers!
+       (sup : trace-jit-anti-entropy-supervisor)
+       (peer-pairs : :list)
+       replace?: (replace? : :boolean := #f)
+       base-backoff-ms: (base-ms-opt #f)
+       max-backoff-ms: (max-ms-opt #f)
+       timeout-sec: (to-sec-opt #f))
+  (for-each
+    (lambda (p)
+      (%validate-peer-endpoint! (:- (car p) :string) (:- (cdr p) :fixnum)))
+    peer-pairs)
+  (using (s sup :- trace-jit-anti-entropy-supervisor)
+    (with-completion-fifo-gate s.gate
+      (let* ((eff-base (if (fixnum? base-ms-opt) base-ms-opt s.base-backoff-ms))
+             (eff-max  (if (fixnum? max-ms-opt) max-ms-opt s.max-backoff-ms))
+             (eff-to   (if (real? to-sec-opt) (exact->inexact to-sec-opt) s.timeout-sec)))
+        (cond
+          ((or (fx<= eff-base 0) (fx< eff-max eff-base))
+           (values #f "invalid-backoff-bounds"))
+          ((or (<= eff-to 0.0) (> eff-to +trace-jit-reconcile-max-timeout-sec+))
+           (values #f "invalid-timeout-sec"))
+          (else
+           ;; Deduplicate incoming keys and compute resulting ring size before mutation
+           (let* ((seen-in (make-hash-table))
+                  (uniq-in
+                    (let lp ((xs peer-pairs) (acc '()))
+                      (if (null? xs)
+                        (reverse acc)
+                        (let* ((h (:- (caar xs) :string))
+                               (p (:- (cdar xs) :fixnum))
+                               (k (%peer-key h p)))
+                          (if (hash-key? seen-in k)
+                            (lp (cdr xs) acc)
+                            (begin
+                              (hash-put! seen-in k #t)
+                              (lp (cdr xs) (cons (list k h p) acc))))))))
+                  (new-cnt
+                    (if replace?
+                      (length uniq-in)
+                      (let lp ((xs uniq-in) (add 0))
+                        (if (null? xs)
+                          (fx+ (length s.peer-order) add)
+                          (lp (cdr xs)
+                              (if (hash-key? s.peers-ht (caar xs)) add (fx+ add 1))))))))
+             (if (fx> new-cnt +trace-jit-reconcile-max-peers+)
+               (values #f "peers-ring-capacity-exceeded")
+               (begin
+                 (when replace?
+                   (set! s.peers-ht (make-hash-table))
+                   (set! s.peer-order '()))
+                 (set! s.base-backoff-ms eff-base)
+                 (set! s.max-backoff-ms eff-max)
+                 (set! s.timeout-sec eff-to)
+                 (for-each
+                   (lambda (ent)
+                     (let ((k (car ent)) (h (cadr ent)) (p (caddr ent)))
+                       (unless (hash-key? s.peers-ht k)
+                         (hash-put! s.peers-ht k
+                                    (make-anti-entropy-peer-slot h p 0 0 0 0 0 0 0 0 ""))
+                         (set! s.peer-order (append s.peer-order (list k))))))
+                   uniq-in)
+                 (values #t #f))))))))))
+
+(def (%ae-json-resp (ok? : :boolean) (code : :fixnum) ht)
+  (let ((cp (hash-copy ht)))
+    (hash-put! cp "ok" ok?)
+    (values code "application/json" (tl-to-json cp))))
+
+(def (%ae-parse-json (body : :string))
+  (let ((v (tl-parse-json body)))
+    (and (hash-table? v) v)))
+
+;; Composable HTTP dispatcher for managed anti-entropy Trace-JIT mesh routes:
+;;   - `POST /v1/emmu/gossip/trace-jit/reconcile/peers`
+;;   - `POST /v1/emmu/gossip/trace-jit/reconcile/tick`
+;;   - `GET  /v1/emmu/gossip/trace-jit/reconcile/status`
+(def (dispatch-trace-jit-anti-entropy-route
+       (method : :string)
+       (path   : :string)
+       (body   : :string)
+       firewall-quarantined?-fn: (fw-quarantined? #f)
+       supervisor-opt:           (sup-opt #f))
+  (let ((sup (if (trace-jit-anti-entropy-supervisor? sup-opt)
+               (:- sup-opt trace-jit-anti-entropy-supervisor)
+               (default-trace-jit-anti-entropy-supervisor))))
+    (cond
+      ;; 1. Register / update supervised peer ring (`<= 16`, firewall-guarded)
+      ((and (string=? method "POST")
+            (string=? path "/v1/emmu/gossip/trace-jit/reconcile/peers"))
+       (let ((j (%ae-parse-json body)))
+         (if (not j)
+           (%ae-json-resp #f 400 (hash ("error" "invalid-json-body")))
+           (let ((tenant (rc-opt-exact-int j "tenant_domain" 1 0 +rc-max-u32+)))
+             (cond
+               ((or (eq? tenant 'invalid) (<= tenant 0))
+                (%ae-json-resp #f 403 (hash ("error" "invalid-tenant-domain"))))
+               ((and (procedure? fw-quarantined?) (fw-quarantined? tenant))
+                (%ae-json-resp #f 403 (hash ("error" "tenant-firewall-quarantined"))))
+               (else
+                (let-values (((peers perr) (parse-trace-jit-reconcile-peers (hash-get j "peers"))))
+                  (if perr
+                    (%ae-json-resp #f 400 (hash ("error" perr)))
+                    (let* ((has-rep? (hash-key? j "replace"))
+                           (raw-rep  (and has-rep? (hash-get j "replace")))
+                           (rep-ok?  (or (not has-rep?) (boolean? raw-rep)))
+                           (has-bbo? (hash-key? j "base_backoff_ms"))
+                           (raw-bbo  (and has-bbo? (hash-get j "base_backoff_ms")))
+                           (bbo-ok?  (or (not has-bbo?) (and (fixnum? raw-bbo) (fx> raw-bbo 0))))
+                           (has-mbo? (hash-key? j "max_backoff_ms"))
+                           (raw-mbo  (and has-mbo? (hash-get j "max_backoff_ms")))
+                           (mbo-ok?  (or (not has-mbo?) (and (fixnum? raw-mbo) (fx> raw-mbo 0))))
+                           (has-to?  (hash-key? j "timeout_sec"))
+                           (raw-to   (and has-to? (hash-get j "timeout_sec")))
+                           (to-ok?   (or (not has-to?)
+                                         (and (real? raw-to) (> raw-to 0.0)
+                                              (<= raw-to +trace-jit-reconcile-max-timeout-sec+)))))
+                      (cond
+                        ((not rep-ok?) (%ae-json-resp #f 400 (hash ("error" "invalid-replace-flag"))))
+                        ((or (not bbo-ok?) (not mbo-ok?))
+                         (%ae-json-resp #f 400 (hash ("error" "invalid-backoff-bounds"))))
+                        ((not to-ok?) (%ae-json-resp #f 400 (hash ("error" "invalid-timeout-sec"))))
+                        (else
+                         (let-values (((ok? rerr)
+                                       (trace-jit-anti-entropy-register-peers!
+                                         sup peers
+                                         replace?: (and has-rep? raw-rep)
+                                         base-backoff-ms: (and has-bbo? raw-bbo)
+                                         max-backoff-ms:  (and has-mbo? raw-mbo)
+                                         timeout-sec:     (and has-to? raw-to))))
+                           (if ok?
+                             (%ae-json-resp #t 200 (trace-jit-anti-entropy-status sup))
+                             (%ae-json-resp #f 400 (hash ("error" rerr))))))))))))))))
+
+      ;; 2. Trigger one adaptive anti-entropy tick over live TCP peers (firewall-guarded)
+      ((and (string=? method "POST")
+            (string=? path "/v1/emmu/gossip/trace-jit/reconcile/tick"))
+       (let ((j (if (fx= (string-length body) 0) (make-hash-table) (%ae-parse-json body))))
+         (if (not j)
+           (%ae-json-resp #f 400 (hash ("error" "invalid-json-body")))
+           (let ((tenant (rc-opt-exact-int j "tenant_domain" 1 0 +rc-max-u32+)))
+             (cond
+               ((or (eq? tenant 'invalid) (<= tenant 0))
+                (%ae-json-resp #f 403 (hash ("error" "invalid-tenant-domain"))))
+               ((and (procedure? fw-quarantined?) (fw-quarantined? tenant))
+                (%ae-json-resp #f 403 (hash ("error" "tenant-firewall-quarantined"))))
+               (else
+                (let* ((has-now? (hash-key? j "now_ms"))
+                       (raw-now  (and has-now? (hash-get j "now_ms")))
+                       (now-ok?  (or (not has-now?) (and (exact-integer? raw-now) (>= raw-now 0)))))
+                  (if (not now-ok?)
+                    (%ae-json-resp #f 400 (hash ("error" "invalid-now-ms")))
+                    (let-values (((all-ok? rep)
+                                  (trace-jit-anti-entropy-tick!
+                                    sup now-ms: (and has-now? raw-now))))
+                      (%ae-json-resp (and all-ok? #t) 200 rep))))))))))
+
+      ;; 3. Read-only anti-entropy supervisor status & bounded-backoff telemetry
+      ((and (string=? method "GET")
+            (string=? path "/v1/emmu/gossip/trace-jit/reconcile/status"))
+       (%ae-json-resp #t 200 (trace-jit-anti-entropy-status sup)))
+
+      (else #f))))

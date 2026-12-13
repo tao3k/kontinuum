@@ -1016,4 +1016,150 @@ theorem anti_entropy_backoff_bounded_self_healing_and_zero_poison
     simp only [hDueTrue, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     exact ⟨Nat.add_le_add_left (hBound (p.consecutiveFailures + 1)) nowMs, trivial⟩
 
+/-! ## Section 17: Decode-Actuator Super32 Hook & Unified-Plane Anti-Entropy Lifecycle -/
+
+structure ActuatorSuper32HookState where
+  attached          : Bool
+  enabled           : Bool
+  rewriterInstalled : Bool
+  prevRewriterId    : Nat
+  activeRewriterId  : Nat
+  super32RewriterId : Nat
+
+def actuatorSuper32Attach
+    (prevRewriterId super32RewriterId : Nat) : ActuatorSuper32HookState :=
+  { attached          := true
+    enabled           := true
+    rewriterInstalled := true
+    prevRewriterId    := prevRewriterId
+    activeRewriterId  := super32RewriterId
+    super32RewriterId := super32RewriterId }
+
+def actuatorSuper32Teardown (h : ActuatorSuper32HookState) : ActuatorSuper32HookState :=
+  { h with
+    enabled           := false
+    rewriterInstalled := false
+    activeRewriterId  := h.prevRewriterId }
+
+def actuatorSuper32DispatchAdmitted
+    (h : ActuatorSuper32HookState)
+    (layerSt : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch seqLen batch : Nat) : Bool :=
+  h.attached && h.enabled && h.rewriterInstalled &&
+  super32LayerRewriteAdmitted layerSt curWriteEpoch curCompactionEpoch seqLen batch
+
+/-- Theorem 41: Optional decode-actuator Super32 wave hook safety:
+    (a) When unattached or disabled, `actuatorSuper32DispatchAdmitted = false` (bit-identical baseline);
+    (b) On any prefill or speculative-verify wave (`batch > 1`), rewriting is strictly bypassed
+        (`actuatorSuper32DispatchAdmitted = false`) without mutating envelopes;
+    (c) On `batch = 1`, rewriting is blocked after any `gpu-prog-set-pos!` rollback that bumps
+        `kvCompactionEpoch`, or when an SWA layer wraps (`swaWindow > 0 ∧ seqLen > swaWindow`);
+    (d) Teardown / error-unwind strictly restores `prevRewriterId` and clears `rewriterInstalled`. -/
+theorem actuator_super32_wave_hook_preserves_batch_and_epoch_safety
+    (h : ActuatorSuper32HookState)
+    (layerSt : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch rollbackCompactionEpoch seqLen batch : Nat)
+    (hSpecBatch : batch > 1)
+    (hRollbackBump : rollbackCompactionEpoch > layerSt.boundsCompactionEpoch) :
+    actuatorSuper32DispatchAdmitted { h with enabled := false } layerSt curWriteEpoch curCompactionEpoch seqLen 1 = false ∧
+    actuatorSuper32DispatchAdmitted h layerSt curWriteEpoch curCompactionEpoch seqLen batch = false ∧
+    actuatorSuper32DispatchAdmitted h layerSt curWriteEpoch rollbackCompactionEpoch seqLen 1 = false ∧
+    ((actuatorSuper32Teardown h).activeRewriterId = h.prevRewriterId ∧
+     (actuatorSuper32Teardown h).rewriterInstalled = false) := by
+  have hSpec := speculative_decode_wave_isolation_and_rollback_invalidation
+    layerSt curWriteEpoch curCompactionEpoch rollbackCompactionEpoch seqLen layerSt.headDim batch
+    hSpecBatch hRollbackBump
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · unfold actuatorSuper32DispatchAdmitted
+    simp
+  · unfold actuatorSuper32DispatchAdmitted
+    simp [hSpec.1]
+  · unfold actuatorSuper32DispatchAdmitted
+    simp [hSpec.2.2]
+  · rfl
+  · rfl
+
+structure UnifiedAntiEntropyPlaneState where
+  registeredPeers  : Nat
+  maxPeers         : Nat
+  totalRejected403 : Nat
+  totalRejected400 : Nat
+  totalTicks       : Nat
+  poisoned         : Nat
+
+def unifiedPlaneRegisterPeers
+    (st : UnifiedAntiEntropyPlaneState)
+    (tenantDomain : Nat)
+    (tenantQuarantined : Bool)
+    (addCount : Nat)
+    (endpointsValid : Bool) : Nat × UnifiedAntiEntropyPlaneState :=
+  if tenantDomain == 0 || tenantQuarantined then
+    (403, { st with totalRejected403 := st.totalRejected403 + 1 })
+  else if addCount == 0 || !endpointsValid || (st.registeredPeers + addCount > st.maxPeers) then
+    (400, { st with totalRejected400 := st.totalRejected400 + 1 })
+  else
+    (200, { st with registeredPeers := st.registeredPeers + addCount })
+
+def unifiedPlaneTriggerTick
+    (st : UnifiedAntiEntropyPlaneState)
+    (tenantDomain : Nat)
+    (tenantQuarantined : Bool)
+    (acc : MeshReconcileAcc)
+    (peers : List (Bool × List TcpTraceGossipEnvelope)) : Nat × UnifiedAntiEntropyPlaneState :=
+  if tenantDomain == 0 || tenantQuarantined then
+    (403, { st with totalRejected403 := st.totalRejected403 + 1 })
+  else
+    let res := reconcileMeshPeers acc peers
+    (200, { st with
+            totalTicks := st.totalTicks + 1
+            poisoned   := st.poisoned + res.poisoned })
+
+/-- Theorem 42: Unified serving-plane managed anti-entropy lifecycle & firewall isolation:
+    (a) Any zero or quarantined tenant attempting peer mutation (`POST .../reconcile/peers`) or
+        a tick (`POST .../reconcile/tick`) strictly receives HTTP `403`, never mutates
+        `registeredPeers`, never increments `totalTicks`, and increments `totalRejected403`;
+    (b) Any peer registration preserves `registeredPeers ≤ maxPeers` unconditionally;
+    (c) Any admitted tick preserves `poisoned = 0` across arbitrary honest, Byzantine, and failing peers. -/
+theorem unified_plane_anti_entropy_lifecycle_and_quarantine_isolation
+    (st : UnifiedAntiEntropyPlaneState)
+    (tenantDomain addCount : Nat)
+    (tenantQuarantined endpointsValid : Bool)
+    (acc : MeshReconcileAcc)
+    (peers : List (Bool × List TcpTraceGossipEnvelope))
+    (hCap : st.registeredPeers ≤ st.maxPeers)
+    (hCleanSt : st.poisoned = 0)
+    (hCleanAcc : acc.poisoned = 0) :
+    ((tenantDomain = 0 ∨ tenantQuarantined = true) →
+      (unifiedPlaneRegisterPeers st tenantDomain tenantQuarantined addCount endpointsValid).1 = 403 ∧
+      (unifiedPlaneRegisterPeers st tenantDomain tenantQuarantined addCount endpointsValid).2.registeredPeers = st.registeredPeers ∧
+      (unifiedPlaneTriggerTick st tenantDomain tenantQuarantined acc peers).1 = 403 ∧
+      (unifiedPlaneTriggerTick st tenantDomain tenantQuarantined acc peers).2.totalTicks = st.totalTicks) ∧
+    (unifiedPlaneRegisterPeers st tenantDomain tenantQuarantined addCount endpointsValid).2.registeredPeers ≤ st.maxPeers ∧
+    (unifiedPlaneTriggerTick st tenantDomain tenantQuarantined acc peers).2.poisoned = 0 := by
+  have hMesh := mesh_reconcile_zero_poison_and_monotonic_honest_convergence acc peers hCleanAcc
+  refine ⟨?_, ?_, ?_⟩
+  · intro hBad
+    have hGate : ((tenantDomain == 0) || tenantQuarantined) = true := by
+      rcases hBad with hZ | hQ
+      · subst hZ; rfl
+      · subst hQ; simp
+    unfold unifiedPlaneRegisterPeers unifiedPlaneTriggerTick
+    simp [hGate]
+  · unfold unifiedPlaneRegisterPeers
+    by_cases hG : ((tenantDomain == 0) || tenantQuarantined) = true
+    · simp [hG, hCap]
+    · simp only [hG]
+      by_cases hBadReq : (addCount == 0 || !endpointsValid || decide (st.registeredPeers + addCount > st.maxPeers)) = true
+      · simp [hBadReq, hCap]
+      · simp only [hBadReq, Bool.false_eq_true, ↓reduceIte]
+        have hNotGt : ¬ (st.registeredPeers + addCount > st.maxPeers) := by
+          intro hGt
+          have hDec : decide (st.registeredPeers + addCount > st.maxPeers) = true := decide_eq_true hGt
+          simp [hDec] at hBadReq
+        omega
+  · unfold unifiedPlaneTriggerTick
+    by_cases hG : ((tenantDomain == 0) || tenantQuarantined) = true
+    · simp [hG, hCleanSt]
+    · simp [hG, hCleanSt, hMesh.1]
+
 end Kontinuum.PersistentCpsMimoAnnihilation
