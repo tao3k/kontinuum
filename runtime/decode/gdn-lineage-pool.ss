@@ -21,6 +21,9 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
+                 make-decision-head-gdn-pool-capability
+                 register-decision-head-gdn-pool-capability!)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves)
 
@@ -451,3 +454,14 @@
               (cons 'live-slot-overwrites (s64vector-ref ctrs 4))
               (cons 'floor-violations (s64vector-ref ctrs 5))
               (cons 'epoch-mismatches (s64vector-ref ctrs 7)))))))
+
+;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadGdnPoolCap.` downward into `Std.Contracts`.
+(register-decision-head-gdn-pool-capability!
+  (make-decision-head-gdn-pool-capability
+    'runtime-gdn-lineage-pool
+    gdn-pool-release-slot!
+    gdn-pool-slot-info
+    gdn-pool-soft-slot-limit
+    gdn-pool-restore-slot-async!
+    gdn-pool-drain-tickets!
+    gdn-pool-alloc-and-snapshot-async!))

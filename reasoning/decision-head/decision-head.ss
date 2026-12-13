@@ -14,7 +14,13 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
+                 dh-gdn-pool-release-slot!
+                 dh-gdn-pool-slot-info
+                 dh-gdn-pool-soft-slot-limit
+                 dh-gdn-pool-restore-slot-async!
+                 dh-gdn-pool-drain-tickets!
+                 dh-gdn-pool-alloc-and-snapshot-async!)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head-core.ss"
@@ -133,7 +139,7 @@
 (def (decision-head-prefix-cache-release! cache)
   (let ((sid (decision-head-prefix-cache-slot-id cache)))
     (when (fx>= sid 0)
-      (gdn-pool-release-slot! (decision-head-prefix-cache-pool cache) sid)
+      (dh-gdn-pool-release-slot! (decision-head-prefix-cache-pool cache) sid)
       (set! (decision-head-prefix-cache-slot-id cache) -1)
       (set! (decision-head-prefix-cache-prefix-toks cache) '())
       (set! (decision-head-prefix-cache-bound-slot-epoch cache) 0)
@@ -141,7 +147,7 @@
       (set! (decision-head-prefix-cache-bound-policy-epoch cache) 0))))
 
 (def (%dh-bind-anchor! cache pool sid toks world-epoch policy-epoch)
-  (let* ((sinfo (gdn-pool-slot-info pool sid))
+  (let* ((sinfo (dh-gdn-pool-slot-info pool sid))
          (sep   (if (pair? sinfo) (cdr (assq 'epoch sinfo)) 1)))
     (set! (decision-head-prefix-cache-slot-id cache) sid)
     (set! (decision-head-prefix-cache-prefix-toks cache) toks)
@@ -158,8 +164,8 @@
   (let* ((pool  (decision-head-prefix-cache-pool cache))
          (sid   (decision-head-prefix-cache-slot-id cache))
          (ls    (decision-head-prefix-cache-lease-slab cache))
-         (slim  (gdn-pool-soft-slot-limit pool))
-         (sinfo (if (fx>= sid 0) (gdn-pool-slot-info pool sid) #f))
+         (slim  (dh-gdn-pool-soft-slot-limit pool))
+         (sinfo (if (fx>= sid 0) (dh-gdn-pool-slot-info pool sid) #f))
          (alloc? (and (pair? sinfo) (cdr (assq 'allocated? sinfo)) #t))
          (cur-ep (if (pair? sinfo) (cdr (assq 'epoch sinfo)) 0))
          (v     (uma-lease-check-prefix-anchor!
@@ -222,12 +228,12 @@
          (sid  (decision-head-prefix-cache-slot-id cache))
          (ptoks (decision-head-prefix-cache-prefix-toks cache)))
     (if (and (fx>= sid 0) (pair? ptoks))
-      (let-values (((rc _rpos _rep _rtok) (gdn-pool-restore-slot-async! pool sid 0)))
+      (let-values (((rc _rpos _rep _rtok) (dh-gdn-pool-restore-slot-async! pool sid 0)))
         (if (= rc 0)
           (let-values (((tot saved)
                         (model-session-begin-chat-with-prefix!
                           sess ptoks turns-wire enable-thinking?)))
-            (gdn-pool-drain-tickets! pool)
+            (dh-gdn-pool-drain-tickets! pool)
             (when (fx> saved 0)
               (set! (decision-head-prefix-cache-hits cache)
                     (fx+ (decision-head-prefix-cache-hits cache) 1))
@@ -278,7 +284,7 @@
         (if (and (fx>= sid 0) (fx> clen 0) (fx< clen (length q-toks))
                  (%toks-prefix? ctoks q-toks))
           ;; Cache HIT: restore asynchronously onto serial Metal queue (M30: 0 CPU wait!)
-          (let-values (((rc _rpos _rep _rtok) (gdn-pool-restore-slot-async! pool sid 0)))
+          (let-values (((rc _rpos _rep _rtok) (dh-gdn-pool-restore-slot-async! pool sid 0)))
             (unless (= rc 0)
               (error "decision-head-score-session!: prefix-anchor restore failed" rc sid))
             (set! (decision-head-prefix-cache-hits prefix-cache)
@@ -290,13 +296,13 @@
               (let ((delta-toks (%toks-take (%toks-drop q-toks clen) (fx- slen clen)))
                     (quest-toks (%toks-drop q-toks slen)))
                 (model-session-forward-hidden! sess delta-toks)
-                (let ((new-sid (gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
+                (let ((new-sid (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                   (when (fx>= new-sid 0)
                     (%dh-bind-anchor! prefix-cache pool new-sid (%toks-take q-toks slen)
                                       world-epoch policy-epoch)
                     (set! (decision-head-prefix-cache-promotions prefix-cache)
                           (fx+ (decision-head-prefix-cache-promotions prefix-cache) 1))
-                    (gdn-pool-release-slot! pool sid)))
+                    (dh-gdn-pool-release-slot! pool sid)))
                 (let-values (((_hb r _hd) (model-session-forward-hidden! sess quest-toks)))
                   (set! q-row r)))
               (let-values (((_hb r _hd) (model-session-forward-hidden! sess (%toks-drop q-toks clen))))
@@ -311,7 +317,7 @@
               (let ((atoks (%toks-take q-toks slen))
                     (dtoks (%toks-drop q-toks slen)))
                 (model-session-forward-hidden! sess atoks)
-                (let ((nsid (gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
+                (let ((nsid (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                   (when (fx>= nsid 0)
                     (%dh-bind-anchor! prefix-cache pool nsid atoks world-epoch policy-epoch)))
                 (let-values (((_hb r _hd) (model-session-forward-hidden! sess dtoks)))
@@ -341,7 +347,7 @@
                     (fx-counter-add! *dh-zero-copy-handoffs* 1)
                     (fx-counter-add! *dh-async-handoffs* 1))
                   (begin
-                    (gdn-pool-drain-tickets! pool)
+                    (dh-gdn-pool-drain-tickets! pool)
                     (model-session-read-hidden-f32! sess q-buf q-row)
                     (fx-counter-add! *dh-host-roundtrips* 1)))
                 (let* ((opt-toks-list (map (lambda (ot) (mg-tok-encode-list tok (string-append "\nOption: " ot))) option-texts))
@@ -349,7 +355,7 @@
                   (when (fx> opt-lcp-len 0)
                     (model-session-forward-hidden! sess (%toks-take (car opt-toks-list) opt-lcp-len))
                     (fx-counter-add! *dh-opt-lcp-saved* (fx* (fx- K 1) opt-lcp-len)))
-                  (let ((opt-slot (gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
+                  (let ((opt-slot (dh-gdn-pool-alloc-and-snapshot-async! pool -1 1 (vector-ref sess 7))))
                     (when (< opt-slot 0)
                       (error "decision-head-score-session!: failed to allocate M15 GDN option-fork slot"))
                     (unwind-protect
@@ -357,7 +363,7 @@
                         (let lp ((otoks-xs opt-toks-list) (idx 0))
                           (when (pair? otoks-xs)
                             (when (fx> idx 0)
-                              (let-values (((rc _rpos _rep _rtok) (gdn-pool-restore-slot-async! pool opt-slot 0)))
+                              (let-values (((rc _rpos _rep _rtok) (dh-gdn-pool-restore-slot-async! pool opt-slot 0)))
                                 (unless (= rc 0)
                                   (error "decision-head-score-session!: async GDN restore failed" rc idx))))
                             (let-values (((_hb o-row _hd)
@@ -371,7 +377,7 @@
                                   (fx-counter-add! *dh-zero-copy-handoffs* 1)
                                   (fx-counter-add! *dh-async-handoffs* 1))
                                 (let ((o-buf (make-f32vector H 0.0)))
-                                  (gdn-pool-drain-tickets! pool)
+                                  (dh-gdn-pool-drain-tickets! pool)
                                   (model-session-read-hidden-f32! sess o-buf o-row)
                                   (fx-counter-add! *dh-host-roundtrips* 1)
                                   (set! opt-hs (cons o-buf opt-hs)))))
@@ -380,16 +386,16 @@
                           (begin
                             (fx-counter-add! *dh-resident-evals* 1)
                             (let-values (((best-idx probs logits head-ms) (rfn head K #f aid lgen)))
-                              (gdn-pool-drain-tickets! pool)
+                              (dh-gdn-pool-drain-tickets! pool)
                               (values best-idx probs logits head-ms (- (%now-ms) t0))))
                           (begin
-                            (gdn-pool-drain-tickets! pool)
+                            (dh-gdn-pool-drain-tickets! pool)
                             (let-values (((best-idx probs logits head-ms)
                                           (decision-head-eval head q-buf (reverse opt-hs))))
                               (values best-idx probs logits head-ms (- (%now-ms) t0))))))
                       (begin
-                        (gdn-pool-drain-tickets! pool)
-                        (gdn-pool-release-slot! pool opt-slot)))))))))
+                        (dh-gdn-pool-drain-tickets! pool)
+                        (dh-gdn-pool-release-slot! pool opt-slot)))))))))
       (if (and m-info (procedure? lfn))
         (lfn run-body)
         (run-body #f #f)))))

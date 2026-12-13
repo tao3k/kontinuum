@@ -46,7 +46,7 @@
   gguf-scalar-bytes gguf-skip-value gguf-read-string gguf-scan-kv!
   gguf-control-token-bytes?
   ;; IEEE-754 float parity, string & homogeneous-vector utilities
-  f32-bit-equal? f32-within-tol?
+  f32->u32-bits f32-bit-equal? f32-within-tol?
   str-trim str-strip-cr str-find-sub str-prefix? str-suffix?
   f32vector-copy u8vector-copy)
 
@@ -184,6 +184,9 @@
           (if (fx= ch 0)
             (fnv64-mix-u8 acc 0)
             (lp (fx+ i 1) (fnv64-mix-u8 acc ch))))))))
+
+(def (f32->u32-bits x)
+  (##flonum->ieee754-32 (exact->inexact x)))
 
 (def (fnv64-f32vector (fv : :f32vector) (n #f))
   (let ((lim (or n (f32vector-length fv))))

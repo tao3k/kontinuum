@@ -21,6 +21,11 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call .cc)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/platform-probe-capability
+                 make-process-majflt-probe-capability
+                 register-process-majflt-probe-capability!
+                 unregister-process-majflt-probe-capability!
+                 sample-process-majflt)
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
@@ -330,13 +335,23 @@
     +ticket-stale-epoch+)
    (else +ticket-completed+)))
 
-;; Pluggable OS page-fault counter probe (`ru_majflt`). Portable default returns 0;
-;; native backend adapters (e.g., `metal-wave-actuator.ss`, Linux POSIX `getrusage`)
-;; register their hook via `register-process-majflt-probe!`.
-(def current-process-majflt-probe (make-parameter (lambda () 0)))
-
+;; Pluggable OS page-fault counter probe (`ru_majflt`) backed by wait-free
+;; `:clan/poo/mop` `ProcessMajfltProbeCap.` (globally visible across ALL actor
+;; threads; portable `DefaultZeroProcessMajfltProbe.` returns 0).
 (def (register-process-majflt-probe! probe-fn)
-  (current-process-majflt-probe probe-fn))
+  (cond
+    ((not probe-fn)
+     (unregister-process-majflt-probe-capability!))
+    ((procedure? probe-fn)
+     (register-process-majflt-probe-capability!
+       (make-process-majflt-probe-capability 'runtime-os-majflt-probe probe-fn)))
+    (else
+     (error "register-process-majflt-probe!: expected #f or procedure" probe-fn))))
+
+(def (current-process-majflt-probe . args)
+  (if (null? args)
+    sample-process-majflt
+    (register-process-majflt-probe! (car args))))
 
 ;; Base POO protocol implemented by every thin backend adapter:
 ;; Metal (`metal-wave-actuator.ss`), CUDA, ROCm, Ascend CANN, Vulkan, CPU SIMD,

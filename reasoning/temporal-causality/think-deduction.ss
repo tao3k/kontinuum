@@ -13,6 +13,11 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/atomic-cell-ops
+        (only-in :tao3k/kontinuum/std/contracts/ascent-effect-capability
+                 make-ascent-effect-dispatcher-capability
+                 register-ascent-effect-dispatcher-capability!
+                 unregister-ascent-effect-dispatcher-capability!
+                 ascent-effect-cap-dispatch!)
         :gerbil-ascent/program/api
         "./think-risk-semiring.ss")
 
@@ -89,20 +94,22 @@
 (def *at-conformal-risk-blocks*   (make-fx-counter 0))
 (def *at-culprit-rewinds*         (make-fx-counter 0))
 
-;; Dependency-inverted wait-free atomic effect dispatcher: `(fn tag payload default-thunk)`.
-(def *at-effect-dispatcher-box* (make-atomic-box #f))
-
+;; Authentic `:clan/poo/mop` wait-free effect dispatcher (`AscentEffectDispatcherCap.`):
+;; `(fn tag payload default-thunk)` or `#f` to revert to `DefaultPassthroughAscentEffectDispatcher.`.
 (def (set-ascent-think-effect-dispatcher! fn) => :void
-  (unless (or (not fn) (procedure? fn))
-    (error "set-ascent-think-effect-dispatcher!: expected #f or procedure" fn))
-  (atomic-box-set! *at-effect-dispatcher-box* fn (memory-order release))
-  (void))
+  (cond
+    ((not fn)
+     (unregister-ascent-effect-dispatcher-capability!)
+     (void))
+    ((procedure? fn)
+     (register-ascent-effect-dispatcher-capability!
+       (make-ascent-effect-dispatcher-capability 'ascent-think-runtime-effect-dispatcher fn))
+     (void))
+    (else
+     (error "set-ascent-think-effect-dispatcher!: expected #f or procedure" fn))))
 
 (def (ascent-think-dispatch-effect! (tag : :symbol) payload (default-thunk : :procedure))
-  (let ((fn (atomic-box-ref *at-effect-dispatcher-box* (memory-order acquire))))
-    (if (procedure? fn)
-      (fn tag payload default-thunk)
-      (default-thunk))))
+  (ascent-effect-cap-dispatch! tag payload default-thunk))
 
 (def (reset-ascent-think-deduction-metrics!) => :void
   (fx-counter-set! *at-probes* 0)

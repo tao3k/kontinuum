@@ -365,7 +365,7 @@
                 (else (lp (fx+ i 1)))))))))
 
 (def (fnv32-mix-u8 (h : :fixnum) (b : :fixnum) (mask : :fixnum := #xffffffff)) => :fixnum
-  (fxand (fx* (fxxor h (fxand b #xFF)) +fnv32-prime+) mask))
+  (fxand (##fxwrap* (fxxor h (fxand b #xFF)) +fnv32-prime+) mask))
 
 (def (fnv32-mix-u32 h v (mask #xffffffff))
   (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +fnv32-prime+) mask))
@@ -374,7 +374,7 @@
   (let ((n (string-length s)))
     (let lp ((i 0 :- :fixnum) (h (fxand seed mask) :- :fixnum)) => :fixnum
       (if (fx>= i n) h
-        (lp (fx+ i 1) (fxand (fx* (fxxor h (char->integer (string-ref s i))) +fnv32-prime+) mask))))))
+        (lp (fx+ i 1) (fxand (##fxwrap* (fxxor h (char->integer (string-ref s i))) +fnv32-prime+) mask))))))
 
 (def (fnv32-string (s : :string) (seed : :fixnum := +fnv32-offset+) (mask : :fixnum := #xffffffff)) => :fixnum
   (fnv32-mix-string seed s mask))
@@ -383,7 +383,7 @@
   (let ((n (##u8vector-length bv)))
     (let lp ((i 0 :- :fixnum) (h (fxand seed mask) :- :fixnum)) => :fixnum
       (if (fx>= i n) h
-        (lp (fx+ i 1) (fxand (fx* (fxxor h (##u8vector-ref bv i)) +fnv32-prime+) mask))))))
+        (lp (fx+ i 1) (fxand (##fxwrap* (fxxor h (##u8vector-ref bv i)) +fnv32-prime+) mask))))))
 
 (def (fnv32-u8-slice (u8 : :u8vector) (off : :fixnum) (len : :fixnum)) => :fixnum
   (let ((end (fx+ off len)))

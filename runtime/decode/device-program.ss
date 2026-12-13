@@ -22,6 +22,9 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
+                 make-decision-head-device-program-capability
+                 register-decision-head-device-program-capability!)
         :tao3k/kontinuum/csrc/ffi-gpu-device
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  register-gpu-prog-staging-hooks!)
@@ -741,3 +744,15 @@
         (if (< tk 0) -2 (begin (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) 0))))))
 
 (register-gpu-prog-staging-hooks! gpu-prog-load-library! gpu-prog-register-amx-pso!)
+
+;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadDeviceProgramCap.` downward into `Std.Contracts`.
+(register-decision-head-device-program-capability!
+  (make-decision-head-device-program-capability
+    'runtime-blind-device-program
+    gpu-program?
+    gpu-prog-compile-pso!
+    gpu-prog-alloc-raw-buf!
+    gpu-prog-write-f32!
+    gpu-prog-submit-tape!
+    gpu-prog-wait-ticket!
+    gpu-prog-read-f32!))

@@ -190,6 +190,7 @@ def main() -> int:
     evidence_imports_runtime = []
     evolution_imports_runtime = []
     lineage_imports_runtime = []
+    reasoning_imports_runtime = []
     non_server_imports_server = []
     cross_pkg_rel_imports = []
     yuanxu_requires_invalid = []
@@ -225,6 +226,8 @@ def main() -> int:
             evolution_imports_runtime.append((path, lineno, tgt))
         if path.startswith("reasoning/lineage/") and tgt_top in ("runtime", "server"):
             lineage_imports_runtime.append((path, lineno, tgt))
+        if src_top == "reasoning" and tgt_top in ("runtime", "server"):
+            reasoning_imports_runtime.append((path, lineno, tgt))
         if src_top != "server" and tgt_top == "server":
             non_server_imports_server.append((path, lineno, tgt))
 
@@ -360,6 +363,7 @@ def main() -> int:
         f"EVIDENCE_IMPORTS_RUNTIME={len(evidence_imports_runtime)} "
         f"EVOLUTION_IMPORTS_RUNTIME={len(evolution_imports_runtime)} "
         f"LINEAGE_IMPORTS_RUNTIME={len(lineage_imports_runtime)} "
+        f"REASONING_IMPORTS_RUNTIME={len(reasoning_imports_runtime)} "
         f"NON_SERVER_IMPORTS_SERVER={len(non_server_imports_server)} "
         f"CROSS_PKG_REL_IMPORTS={len(cross_pkg_rel_imports)} "
         f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
@@ -413,6 +417,10 @@ def main() -> int:
     if lineage_imports_runtime:
         hard_failures.append(
             f"LINEAGE_IMPORTS_RUNTIME={lineage_imports_runtime[:10]}"
+        )
+    if reasoning_imports_runtime:
+        hard_failures.append(
+            f"REASONING_IMPORTS_RUNTIME={reasoning_imports_runtime[:10]}"
         )
     if non_server_imports_server:
         hard_failures.append(f"NON_SERVER_IMPORTS_SERVER={non_server_imports_server[:10]}")

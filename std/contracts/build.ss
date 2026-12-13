@@ -16,4 +16,7 @@
         "quiescent-catalog-capability"
         "substrate-capability"
         "evolution-hw-capability"
-        "semantic-scorer-capability")))
+        "semantic-scorer-capability"
+        "decision-head-device-capability"
+        "ascent-effect-capability"
+        "platform-probe-capability")))

@@ -18,11 +18,23 @@
 ;;;     over reset-immune `storage-kind = 0` device buffers, with clean automatic
 ;;;     CPU fallback when the resolved profile is `'portable-cpu` or no compiled
 ;;;     device kernel source is attached.
-;;;   - Strictly ZERO direct C/FFI imports (uses only `runtime/decode/device-program.ss`).
+;;;   - Strictly ZERO direct C/FFI or `runtime/` imports (dispatches via Tier-1
+;;;     `:clan/poo/mop` `DecisionHeadDeviceProgramCap.` & `Std.Ops` 256B tape packer).
 
 (import :tao3k/kontinuum/std/ops/completion-gate
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 +gpu-dispatch-record-bytes+
+                 pack-gpu-dispatch-256b!
+                 f32->u32-bits)
+        (only-in :tao3k/kontinuum/std/contracts/decision-head-device-capability
+                 dh-gpu-program?
+                 dh-gpu-prog-compile-pso!
+                 dh-gpu-prog-alloc-raw-buf!
+                 dh-gpu-prog-write-f32!
+                 dh-gpu-prog-submit-tape!
+                 dh-gpu-prog-wait-ticket!
+                 dh-gpu-prog-read-f32!)
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head.ss"
         "decision-head-backend-profiles.ss")
@@ -51,48 +63,11 @@
     (else   1)))
 
 ;; ============================================================================
-;; Pure-Scheme Blind Tape Record Helpers (Match `kont_gpu_dispatch_t` 1:1)
+;; Pure-Scheme Blind Tape Record Helper (Delegates to Tier-1 `Std.Ops` SSOT)
 ;; ============================================================================
 
-(def (%put-u32! u off val)
-  (let ((v (bitwise-and val #xFFFFFFFF)))
-    (u8vector-set! u off          (bitwise-and v #xFF))
-    (u8vector-set! u (fx+ off 1)  (bitwise-and (arithmetic-shift v -8) #xFF))
-    (u8vector-set! u (fx+ off 2)  (bitwise-and (arithmetic-shift v -16) #xFF))
-    (u8vector-set! u (fx+ off 3)  (bitwise-and (arithmetic-shift v -24) #xFF))))
-
 (def (%encode-tg! tape idx pso gx gy gz bx by bz bufs imms)
-  (let ((base (fx* idx +dev-disp-bytes+)))
-    (do ((i 0 (fx+ i 1))) ((fx>= i +dev-disp-bytes+))
-      (u8vector-set! tape (fx+ base i) 0))
-    (%put-u32! tape base          +dev-disp-tg+)
-    (%put-u32! tape (fx+ base 4)  pso)
-    (%put-u32! tape (fx+ base 8)  gx)
-    (%put-u32! tape (fx+ base 12) gy)
-    (%put-u32! tape (fx+ base 16) gz)
-    (%put-u32! tape (fx+ base 20) bx)
-    (%put-u32! tape (fx+ base 24) by)
-    (%put-u32! tape (fx+ base 28) bz)
-    (let lp ((bs bufs) (j 0))
-      (if (null? bs)
-        (u8vector-set! tape (fx+ base 40) j)
-        (let* ((e  (car bs))
-               (sl (car e))
-               (bh (cadr e))
-               (bo (caddr e)))
-          (%put-u32! tape (fx+ base 44 (fx* j 4)) bh)
-          (%put-u32! tape (fx+ base 92 (fx* j 4)) bo)
-          (u8vector-set! tape (fx+ base 140 j) sl)
-          (lp (cdr bs) (fx+ j 1)))))
-    (let lp ((is imms) (j 0) (io 0))
-      (if (null? is)
-        (u8vector-set! tape (fx+ base 41) j)
-        (let ((sl (caar is)) (val (cadar is)))
-          (u8vector-set! tape (fx+ base 152 j) sl)
-          (u8vector-set! tape (fx+ base 160 j) io)
-          (u8vector-set! tape (fx+ base 168 j) 4)
-          (%put-u32! tape (fx+ base 176 io) val)
-          (lp (cdr is) (fx+ j 1) (fx+ io 4)))))))
+  (pack-gpu-dispatch-256b! tape idx 0 pso gx gy gz bx by bz bufs imms))
 
 ;; ============================================================================
 ;; Persistent Hardware-Agnostic Device Mount Descriptor (Multi-Kind)
@@ -142,9 +117,9 @@
 
 (def (%try-resolve-gpu-prog prog-or-sess)
   (cond
-    ((gpu-program? prog-or-sess) prog-or-sess)
+    ((dh-gpu-program? prog-or-sess) prog-or-sess)
     ((and (vector? prog-or-sess) (> (vector-length prog-or-sess) 2)
-          (gpu-program? (vector-ref prog-or-sess 2)))
+          (dh-gpu-program? (vector-ref prog-or-sess 2)))
      (vector-ref prog-or-sess 2))
     (else #f)))
 
@@ -188,13 +163,13 @@
              (L     (decision-head-set-layers head))
              (F     (decision-head-ffn-dim head))
              (cq?   (decision-head-concat-query? head))
-             (p-lin (gpu-prog-compile-pso! prog ksrc (.@ knames linear)))
-             (p-add (gpu-prog-compile-pso! prog ksrc (.@ knames add-broadcast)))
-             (p-ln  (gpu-prog-compile-pso! prog ksrc (.@ knames layernorm)))
-             (p-att (gpu-prog-compile-pso! prog ksrc (.@ knames set-attn)))
-             (p-bil (gpu-prog-compile-pso! prog ksrc (.@ knames bilinear)))
-             (p-cat (gpu-prog-compile-pso! prog ksrc (.@ knames concat-qo)))
-             (p-scl (gpu-prog-compile-pso! prog ksrc (.@ knames scale-logits))))
+             (p-lin (dh-gpu-prog-compile-pso! prog ksrc (.@ knames linear)))
+             (p-add (dh-gpu-prog-compile-pso! prog ksrc (.@ knames add-broadcast)))
+             (p-ln  (dh-gpu-prog-compile-pso! prog ksrc (.@ knames layernorm)))
+             (p-att (dh-gpu-prog-compile-pso! prog ksrc (.@ knames set-attn)))
+             (p-bil (dh-gpu-prog-compile-pso! prog ksrc (.@ knames bilinear)))
+             (p-cat (dh-gpu-prog-compile-pso! prog ksrc (.@ knames concat-qo)))
+             (p-scl (dh-gpu-prog-compile-pso! prog ksrc (.@ knames scale-logits))))
         (when (or (< p-lin 0) (< p-add 0) (< p-ln 0) (< p-att 0) (< p-bil 0) (< p-cat 0) (< p-scl 0))
           (error "decision-head-mount-backend!: device kernel compile failed"
                  bid p-lin p-add p-ln p-att p-bil p-cat p-scl))
@@ -259,10 +234,10 @@
                        (add-w! (decision-head-block-ffn2-w b))
                        (add-w! (decision-head-block-ffn2-b b)))))))
              (set! n-disps (fx+ 6 (fx* 7 L)))))
-          (let ((w-buf (gpu-prog-alloc-raw-buf! prog (fxmax align cur-off) 0)))
+          (let ((w-buf (dh-gpu-prog-alloc-raw-buf! prog (fxmax align cur-off) 0)))
             (for-each
               (lambda (e)
-                (gpu-prog-write-f32! prog w-buf (car e) (cdr e) (f32vector-length (cdr e))))
+                (dh-gpu-prog-write-f32! prog w-buf (car e) (cdr e) (f32vector-length (cdr e))))
               (reverse plan))
             (let* ((a-cur 0)
                    (alloc-a! (lambda (nfloats)
@@ -283,7 +258,7 @@
                    (a-qc     (if (eq? kind 'option-set-interactor-bilinear) (alloc-a! D) 0))
                    (a-oc     (if (eq? kind 'option-set-interactor-bilinear) (alloc-a! (fx* mk D)) 0))
                    (a-logits (alloc-a! mk))
-                   (act-buf  (gpu-prog-alloc-raw-buf! prog (fxmax align a-cur) 0))
+                   (act-buf  (dh-gpu-prog-alloc-raw-buf! prog (fxmax align a-cur) 0))
                    (mnt
                     (make-decision-head-device-mount
                       bprof bid prog kind w-buf act-buf mk max-hd
@@ -294,7 +269,7 @@
                       off-m0w off-m0b has-m0b?
                       off-m2w off-m2b has-m2b?
                       a-qh a-oh a-concat a-qemb a-opts a-norm a-qkv a-attn a-ffn a-qc a-oc a-logits
-                      (make-u8vector (fx* n-disps +dev-disp-bytes+) 0)
+                      (make-u8vector (fx* n-disps +gpu-dispatch-record-bytes+) 0)
                       (make-f32vector mk 0.0)
                       (- (%now-ms) t0)
                       (make-completion-fifo-gate 'decision-head-device-mount)
@@ -441,12 +416,12 @@
          (%encode-tg! tape (next!) p-bil K 1 1 256 1 1
                       (list (list 0 ab a-qc) (list 1 ab a-oc) (list 2 ab a-lg))
                       (list (list 3 D) (list 4 scale-u32))))))
-    (let ((tk (gpu-prog-submit-tape! prog tape didx 0)))
+    (let ((tk (dh-gpu-prog-submit-tape! prog tape didx 0)))
       (when (< tk 0)
         (error "decision-head-eval-device: submit-tape failed" tk))
-      (gpu-prog-wait-ticket! prog tk))
+      (dh-gpu-prog-wait-ticket! prog tk))
     (let* ((lg-f32   (decision-head-device-mount-logits-f32 mnt))
-           (_rd      (gpu-prog-read-f32! prog ab a-lg lg-f32 K))
+           (_rd      (dh-gpu-prog-read-f32! prog ab a-lg lg-f32 K))
            (logits   (make-f64vector K 0.0))
            (probs    (make-f64vector K 0.0))
            (max-l    -1e300)
@@ -509,13 +484,13 @@
                  (ab   (decision-head-device-mount-act-buf mnt))
                  (a-qh (decision-head-device-mount-a-qh mnt))
                  (a-oh (decision-head-device-mount-a-oh mnt)))
-             (gpu-prog-write-f32! prog ab a-qh q-hidden H)
+             (dh-gpu-prog-write-f32! prog ab a-qh q-hidden H)
              (if (list? opt-hiddens)
                (let lp ((xs opt-hiddens) (i 0))
                  (when (pair? xs)
-                   (gpu-prog-write-f32! prog ab (fx+ a-oh (fx* i (fx* H 4))) (car xs) H)
+                   (dh-gpu-prog-write-f32! prog ab (fx+ a-oh (fx* i (fx* H 4))) (car xs) H)
                    (lp (cdr xs) (fx+ i 1))))
-               (gpu-prog-write-f32! prog ab a-oh opt-hiddens (fx* K H)))
+               (dh-gpu-prog-write-f32! prog ab a-oh opt-hiddens (fx* K H)))
              (%eval-device-core! mnt head K temp-override t0))))))))
 
 ;; Backend Parity Verifier: runs mounted device backend vs Pure-Scheme CPU reference.

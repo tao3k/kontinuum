@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/decision-head/decision-head)
 
 (export decision-head-uma-lease-pbt-test

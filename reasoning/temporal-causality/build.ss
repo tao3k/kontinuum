@@ -1,0 +1,20 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Reasoning.temporal-causality`.
+(import (only-in :clan/poo/object .def .o))
+
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("store"
+        "bitemporal-cone-eval"
+        "causal-ir-kernel"
+        "causal-dag-planner"
+        "causal-abduction-loop"
+        "causal-cert-verifier"
+        "context-ledger"
+        "think-risk-semiring"
+        "think-deduction"
+        "think-stream")))
