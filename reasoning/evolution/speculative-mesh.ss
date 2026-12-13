@@ -59,8 +59,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/string/utf8
-        :std/sync/mutex-guard
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -275,7 +275,7 @@
 
 (def (evolution-evolve-speculative-mesh-policy!
        base-policy:         (base-pol EvolvableSpeculativeMeshPolicy.)
-       snapshot-path:       (snap-path "/tmp/rt9_speculative_mesh_policy.json")
+       snapshot-path:       (snap-path (runtime-scratch-path "speculative_mesh_policy.json"))
        accepted-tokens:     (acc-toks 16)
        avg-accept-rate-pct: (avg-acc 85)
        byzantine-drops:     (byz-drops 1)
@@ -315,14 +315,14 @@
                             local-subcluster: (local-subc "cluster-alpha")
                             policy:           (pol EvolvableSpeculativeMeshPolicy.))
   (make-%speculative-mesh
-    (make-mutex 'speculative-mesh)
+    (make-completion-fifo-gate 'speculative-mesh)
     host wire-node overlay ledger local-subc pol
     (make-hash-table) '() 0 0 0 0))
 
 (def (speculative-mesh? x) (%speculative-mesh? x))
 
 (def (%with-mesh-lock mesh thunk)
-  (with-owned-mutex-wait (%speculative-mesh-mtx mesh) (thunk)))
+  (with-completion-fifo-gate (%speculative-mesh-mtx mesh) (thunk)))
 
 (def (%bump-mesh-counter! mesh setter getter)
   (%with-mesh-lock mesh (lambda () (setter mesh (+ (getter mesh) 1)))))
@@ -571,7 +571,7 @@
                 0 0 0 #t #t (ensemble-wire-did-revoked? (%speculative-mesh-wire-node mesh) draft-did)
                 #f 0 "drafter-quarantined-or-revoked"))))
         (let-values (((kind dsubc prop-n acc-n rate next-d msg)
-                      (with-owned-mutex-wait (%speculative-mesh-mtx mesh)
+                      (with-completion-fifo-gate (%speculative-mesh-mtx mesh)
                         (let* ((pol    (%speculative-mesh-policy mesh))
                                (dnode  (hash-get (%speculative-mesh-nodes mesh) draft-did))
                                (lsubc  (%speculative-mesh-local-subcluster mesh))
@@ -655,7 +655,7 @@
 
 (def (speculative-mesh-evolve-from-telemetry! mesh mesh-registry
                                               target-id:       (tid "speculative-mesh-default")
-                                              snapshot-path:   (snap-path "/tmp/rt9_speculative_mesh_live.json")
+                                              snapshot-path:   (snap-path (runtime-scratch-path "speculative_mesh_live.json"))
                                               sync-wire-nodes: (sync-nodes '()))
   (let* ((reps    (speculative-mesh-verify-reports mesh))
          (acc-tok (speculative-mesh-accepted-tokens mesh))

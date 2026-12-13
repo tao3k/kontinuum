@@ -61,8 +61,8 @@
         prefix-directory-evolve-from-telemetry!)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -300,7 +300,7 @@
           extra_reason:  (if safe? "ok" "sealed-directory-invariant-violated")))))
 
 (def (evolution-evolve-prefix-directory-policy!
-       snapshot-path: (snap-path "/tmp/rt8_prefix_directory_policy.json")
+       snapshot-path: (snap-path (runtime-scratch-path "prefix_directory_policy.json"))
        lookup-hits:   (hits 0)
        stale-evicts:  (evicts 0)
        slabs-staged:  (staged 0)
@@ -338,7 +338,7 @@
                             local-subcluster: (lsubc #f))
   (let ((subc (or lsubc (.@ (ensemble-overlay-status overlay) subcluster_id))))
     (make-%prefix-directory
-      (make-mutex 'prefix-directory)
+      (make-completion-fifo-gate 'prefix-directory)
       host worker wire-node overlay ledger dpol dispol subc
       (make-hash-table)
       (make-hash-table)
@@ -347,7 +347,7 @@
       0 0 0 0 0)))
 
 (def (%with-dir-lock dir thunk)
-  (with-owned-mutex-wait (%prefix-directory-mtx dir) (thunk)))
+  (with-completion-fifo-gate (%prefix-directory-mtx dir) (thunk)))
 
 (def (prefix-directory-policy dir)
   (%with-dir-lock dir (lambda () (%prefix-directory-dir-pol dir))))
@@ -522,7 +522,7 @@
     (call-with-control-prompt lkp-tag
       (lambda ()
         (let-values (((abort? out)
-                      (with-owned-mutex-wait (%prefix-directory-mtx dir)
+                      (with-completion-fifo-gate (%prefix-directory-mtx dir)
                         (let* ((pol       (%prefix-directory-dir-pol dir))
                                (fanout    (.@ pol directory_fanout_limit))
                                (ttl       (.@ pol prefix_ttl_ms))
@@ -680,7 +680,7 @@
             (%make-stage-report #f prefix-key tenant-id source-did "" "" #f
                                 0 0 0 0 #t 0 "source-quarantined-or-revoked")))
         (let-values (((owned? other?)
-                      (with-owned-mutex-wait (%prefix-directory-mtx dir)
+                      (with-completion-fifo-gate (%prefix-directory-mtx dir)
                         (let ((own? (%owner-hosts-prefix? dir prefix-key tenant-id source-did))
                               (oth? (%prefix-owned-by-other-tenant? dir prefix-key tenant-id)))
                           (when (and (not own?) oth?)
@@ -741,7 +741,7 @@
 
 (def (prefix-directory-evolve-from-telemetry! dir dir-registry
                                               target-id:       (tid "prefix-directory-default")
-                                              snapshot-path:   (snap-path "/tmp/rt8_prefix_directory_live.json")
+                                              snapshot-path:   (snap-path (runtime-scratch-path "prefix_directory_live.json"))
                                               sync-wire-nodes: (sync-nodes '()))
   (let* ((reps       (prefix-directory-stage-reports dir))
          (hits       (prefix-directory-lookup-hits dir))

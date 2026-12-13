@@ -171,7 +171,7 @@
             (values #f #f)
             (values prev-r to-r)))))))
 
-;; Caller holds the enclosing regime-memory mutex when mutating/reading this table.
+;; Caller holds the enclosing regime-memory completion gate when mutating/reading this table.
 (defstruct regime-markov-table
   (tx1 tx2 tx1-touch tx2-touch peer-quota drifting-rows row-cap fed-peer-cap max-tx1-rows max-tx2-rows
    local-auth-min-obs drift-ttl touch-seq-b sybil-blocks-b conflict-blocks-b shield-thaws-b

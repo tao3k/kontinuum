@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Live Self-Evolution Closed-Loop Engine
-;;; (`runtime/evolution/self-evolution-loop.ss`, ADR-0074 Phases 24–26).
+;;; (`reasoning/evolution/self-evolution-loop.ss`, ADR-0074).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP coupling):
 ;;;   Open, extensible closed-loop strategy evolution with zero hardcoded
@@ -28,7 +28,7 @@
         :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-governor
                  evolve-policy-safe
@@ -176,7 +176,7 @@
 ;;; =========================================================================
 
 (defstruct self-evolution-controller
-  ((mu                 : :mutex)
+  ((mu                 : :object)
    (incumbent-b        :~ box?)
    (prev-incumbent-b   :~ box?)
    (pending-verify-b   :~ box?)
@@ -211,7 +211,7 @@
                                     (content-addressed? : :boolean := #f))
   => self-evolution-controller
   (make-self-evolution-controller
-    (make-mutex 'kont-self-evo-ctrl)
+    (make-completion-fifo-gate 'kont-self-evo-ctrl)
     (box initial-strat)
     (box initial-strat)
     (box #f)
@@ -235,13 +235,13 @@
     (and content-addressed? #t)))
 
 (def (self-evolution-register-mutator! (ctrl : self-evolution-controller) mutator) => :void
-  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+  (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
     (set-box! (self-evolution-controller-mutators-b ctrl)
               (append (unbox (self-evolution-controller-mutators-b ctrl)) (list mutator))))
   (void))
 
 (def (self-evolution-register-guard! (ctrl : self-evolution-controller) guard) => :void
-  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+  (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
     (set-box! (self-evolution-controller-guards-b ctrl)
               (append (unbox (self-evolution-controller-guards-b ctrl)) (list guard))))
   (void))
@@ -421,7 +421,7 @@
   => self-evolution-step-result
   ;; Hoist user apply-fn! strictly outside ctrl.mu (flat depth-one locking).
   (let-values (((res apply-target)
-                (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+                (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
                   (let* ((inc      (unbox (self-evolution-controller-incumbent-b ctrl)))
                          (prev     (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
                          (pending? (unbox (self-evolution-controller-pending-verify-b ctrl)))
@@ -541,7 +541,7 @@
   (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
 
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
-  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+  (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
     (let* ((gen   (atomic-fxbox-ref (self-evolution-controller-generation-b ctrl) (memory-order acquire)))
            (inc   (unbox (self-evolution-controller-incumbent-b ctrl)))
            (prev  (unbox (self-evolution-controller-prev-incumbent-b ctrl)))
@@ -654,7 +654,7 @@
                                            predicted-host-avail-bytes: (max res min-r)
                                            ulp0-clean?: #t)
                                        OverclockStrategyCandidate.)))
-                  (with-owned-mutex-wait (self-evolution-controller-mu ctrl)
+                  (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
                     (set-box! (self-evolution-controller-incumbent-b ctrl) restored)
                     (set-box! (self-evolution-controller-prev-incumbent-b ctrl) restored)
                     (set-box! (self-evolution-controller-pending-verify-b ctrl) #f)
@@ -699,7 +699,7 @@
 
 (defstruct self-evolution-daemon
   ((ctrl : self-evolution-controller)
-   (mu   : :mutex)
+   (mu   : :object)
    req-ch
    thread
    stop-b)
@@ -707,7 +707,7 @@
 
 (def (start-self-evolution-daemon! (ctrl : self-evolution-controller) (apply-fn! #f))
   => self-evolution-daemon
-  (let* ((mu     (make-mutex 'kont-self-evo-daemon-mu))
+  (let* ((mu     (make-completion-fifo-gate 'kont-self-evo-daemon-mu))
          (ch     (make-channel))
          (stop-b (make-atomic-fxbox 0))
          (th     (thread-start!
@@ -745,7 +745,7 @@
                                    (extra-metrics #f))
   => self-evolution-step-result
   (let ((comp (make-completion 'evo-tick-reply)))
-    (with-owned-mutex-wait (self-evolution-daemon-mu d)
+    (with-completion-fifo-gate (self-evolution-daemon-mu d)
       (let ((ch (self-evolution-daemon-req-ch d)))
         (when (or (fx= (atomic-fxbox-ref (self-evolution-daemon-stop-b d) (memory-order acquire)) 1)
                   (not ch))
@@ -757,7 +757,7 @@
         (:- out self-evolution-step-result)))))
 
 (def (stop-self-evolution-daemon! (d : self-evolution-daemon)) => :void
-  (let ((th (with-owned-mutex-wait (self-evolution-daemon-mu d)
+  (let ((th (with-completion-fifo-gate (self-evolution-daemon-mu d)
               (let ((ch (self-evolution-daemon-req-ch d))
                     (t  (self-evolution-daemon-thread d)))
                 (atomic-fxbox-set! (self-evolution-daemon-stop-b d) 1 (memory-order release))
@@ -769,7 +769,7 @@
       (with-catch void (lambda () (thread-join! th)))))
   (void))
 
-;; Sealed local post-bandwidth epistemic policy evolution (`+epistemic-governor`).
+;; Sealed local entropy-driven epistemic policy evolution (`+epistemic-governor`).
 ;; Enforces `kMin >= 3`, shrink-only `trustRadius <= 16`, `1 <= treeWidth <= 16`,
 ;; `800 <= sliceUs <= 1500`, and `distributedActive == #f` (single-machine sealed).
 (def (self-evolution-evolve-epistemic-policy cur-policy prop-policy)

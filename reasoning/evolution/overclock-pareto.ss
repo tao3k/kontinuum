@@ -202,7 +202,7 @@
             #f (:- (.@ current-strat name) :symbol) current-strat unsafe (length front) 'keep-incumbent))))))
 
 ;;; =========================================================================
-;;; Closed-Loop Empirical Utility & Exponential-Backoff Taboo Math (Phase 35)
+;;; Closed-Loop Empirical Utility & Exponential-Backoff Taboo Math
 ;;; =========================================================================
 
 ;; Bounded exponential-backoff taboo cooldown in generations (`FederatedEvolutionShadowSafety.lean` Thm 15):
@@ -280,7 +280,7 @@
     peer-obs-tok))
 
 ;;; =========================================================================
-;;; Multi-Peer Sybil-Capped Pooled Consensus, Adaptive Cadence & SLA Guard (Phase 37)
+;;; Multi-Peer Sybil-Capped Pooled Consensus, Adaptive Cadence & SLA Guard
 ;;; =========================================================================
 
 ;; Deterministic order-independent content key for any N-lane weight alist:

@@ -8,7 +8,7 @@
 ;;; ADR-0184, REQ-JPROTO-111).
 ;;;
 ;;; Strictly ZERO `:tao3k/kontinuum/server/` imports (`rt_srv == 0`) and ZERO
-;;; C/FFI imports (`C == 0`). Compiles and mutex-caches two strictly stratified
+;;; C/FFI imports (`C == 0`). Compiles and gate-caches two strictly stratified
 ;;; `:gerbil-ascent/program/api` Datalog fixpoint kernels shared across all four
 ;;; disaggregated evolution controllers (`failover-migration.ss`,
 ;;; `capacity-rebalance.ss`, `prefix-directory.ss`, and `speculative-mesh.ss`):
@@ -25,7 +25,7 @@
 ;;;        burst/slab-byte backpressure quotas in strict priority order.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :gerbil-ascent/program/api)
 
 (export ascent-verify-federation-peer-eligibility
@@ -161,14 +161,14 @@
 
     (limits 4096 32768 131072)))
 
-(def %fed-peer-mu (make-mutex 'ascent-federation-peer-oracle))
+(def %fed-peer-mu (make-completion-fifo-gate 'ascent-federation-peer-oracle))
 (def %fed-peer-box (make-atomic-box #f))
-(def %fed-quota-mu (make-mutex 'ascent-federation-quota-oracle))
+(def %fed-quota-mu (make-completion-fifo-gate 'ascent-federation-quota-oracle))
 (def %fed-quota-box (make-atomic-box #f))
 
 (def (%get-fed-peer-prog!)
   (or (atomic-box-ref %fed-peer-box (memory-order acquire))
-      (with-owned-mutex-wait %fed-peer-mu
+      (with-completion-fifo-gate %fed-peer-mu
         (or (atomic-box-ref %fed-peer-box (memory-order acquire))
             (let ((p (%make-federation-peer-program)))
               (atomic-box-set! %fed-peer-box p (memory-order release))
@@ -176,7 +176,7 @@
 
 (def (%get-fed-quota-prog!)
   (or (atomic-box-ref %fed-quota-box (memory-order acquire))
-      (with-owned-mutex-wait %fed-quota-mu
+      (with-completion-fifo-gate %fed-quota-mu
         (or (atomic-box-ref %fed-quota-box (memory-order acquire))
             (let ((p (%make-tenant-quota-program)))
               (atomic-box-set! %fed-quota-box p (memory-order release))

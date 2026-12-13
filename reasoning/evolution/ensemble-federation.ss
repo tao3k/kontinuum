@@ -57,7 +57,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/declarative-engine
@@ -169,7 +170,7 @@
 ;; Domain 5 Self-Contained Evolution Runner (`EvolvableEnsembleOverlayPolicy.`)
 ;; ============================================================================
 (def (ensemble-run-overlay-policy-evolution!
-       snapshot-path: (snap-path "/tmp/runtime_evolved_ensemble_overlay_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "runtime_evolved_ensemble_overlay_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((d    (.@ cand mesh_degree_d))
@@ -334,22 +335,22 @@
          (dhi    (.@ vpol mesh_degree_high))
          (plinks (%normalize-peer-links peers cluster-id dhi)))
     (make-ensemble-overlay-state
-      node-id registry (make-mutex 'ensemble-overlay)
+      node-id registry (make-completion-fifo-gate 'ensemble-overlay)
       init-state cluster-id 1 '() plinks vpol 0 0 0 0)))
 
 (def (ensemble-overlay-policy ov)
-  (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+  (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
     (ensemble-overlay-state-overlay-policy ov)))
 
 (def (ensemble-overlay-set-policy! ov new-pol)
   (let ((vpol (%assert-sealed-overlay-policy! new-pol)))
-    (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+    (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
       (set! (ensemble-overlay-state-overlay-policy ov) vpol)
       vpol)))
 
 (def (ensemble-overlay-status ov)
   (let-values (((nid st cid ep br peers pol ibp ibd osc tt reg)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (values (ensemble-overlay-state-node-id ov)
                           (ensemble-overlay-state-lifecycle-state ov)
                           (ensemble-overlay-state-subcluster-id ov)
@@ -385,7 +386,7 @@
 ;; ============================================================================
 (def (ensemble-join-subcluster! ov cluster-id (peers '()))
   (let-values (((ok? nid prev next cid ep tr-reason)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (let* ((nid  (ensemble-overlay-state-node-id ov))
                          (prev (ensemble-overlay-state-lifecycle-state ov))
                          (cid0 (ensemble-overlay-state-subcluster-id ov))
@@ -422,7 +423,7 @@
 
 (def (ensemble-bridge-subclusters! ov remote-cluster-id (enable? #t))
   (let-values (((status nid prev next cid ep tr-reason)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (let* ((nid  (ensemble-overlay-state-node-id ov))
                          (prev (ensemble-overlay-state-lifecycle-state ov))
                          (cid  (ensemble-overlay-state-subcluster-id ov))
@@ -469,7 +470,7 @@
 
 (def (ensemble-defederate! ov (defed-reason "sovereign-detachment"))
   (let-values (((nid prev cid ep1)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (let* ((nid  (ensemble-overlay-state-node-id ov))
                          (prev (ensemble-overlay-state-lifecycle-state ov))
                          (cid  (ensemble-overlay-state-subcluster-id ov))
@@ -493,7 +494,7 @@
 
 (def (ensemble-refederate! ov cluster-id (peers '()))
   (let-values (((ok? nid prev next cid ep1 tr-reason)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (let* ((nid  (ensemble-overlay-state-node-id ov))
                          (prev (ensemble-overlay-state-lifecycle-state ov))
                          (cid0 (ensemble-overlay-state-subcluster-id ov))
@@ -527,7 +528,7 @@
 ;; ============================================================================
 (def (ensemble-export-gossip ov)
   (let-values (((silenced? nid reg)
-                (with-owned-mutex-wait (ensemble-overlay-state-state-mtx ov)
+                (with-completion-fifo-gate (ensemble-overlay-state-state-mtx ov)
                   (let ((nid (ensemble-overlay-state-node-id ov))
                         (st  (ensemble-overlay-state-lifecycle-state ov))
                         (reg (ensemble-overlay-state-registry ov)))
@@ -559,7 +560,7 @@
         (spid (%extract-source-peer bundle-or-json))
         (tag  (make-prompt-token 'ensemble-overlay-stage-zero)))
     (let-values (((nid st lcid br pol reg)
-                  (with-owned-mutex-wait mtx
+                  (with-completion-fifo-gate mtx
                     (values (ensemble-overlay-state-node-id ov)
                             (ensemble-overlay-state-lifecycle-state ov)
                             (ensemble-overlay-state-subcluster-id ov)
@@ -582,20 +583,20 @@
                              (cdr (assq 'partition-blocked? gov)))))
             ;; Stage 0a: Sovereign De-Federation Fail-Closed Gate (SRFI-226 0 B)
             (when sov-b?
-              (with-owned-mutex-wait mtx
+              (with-completion-fifo-gate mtx
                 (set! (ensemble-overlay-state-inbound-blocked-defederated ov)
                       (+ (ensemble-overlay-state-inbound-blocked-defederated ov) 1)))
               (abort-to-control-prompt tag "defederated-sovereign"))
             ;; Stage 0b: Sub-Cluster Partition / 1-Hop Bridge Isolation Gate (SRFI-226 0 B)
             (when (or prt-b? (not (cdr (assq 'admitted? gov))))
-              (with-owned-mutex-wait mtx
+              (with-completion-fifo-gate mtx
                 (set! (ensemble-overlay-state-inbound-blocked-partition ov)
                       (+ (ensemble-overlay-state-inbound-blocked-partition ov) 1)))
               (abort-to-control-prompt tag
                 (if prt-b? "subcluster-partition-blocked" (cdr (assq 'reason gov)))))
             ;; Re-verify sovereign state under lock right before commit (closes TOCTOU race)
             (let ((defed-now?
-                   (with-owned-mutex-wait mtx
+                   (with-completion-fifo-gate mtx
                      (if (string=? (ensemble-overlay-state-lifecycle-state ov) "defederated-sovereign")
                        (begin
                          (set! (ensemble-overlay-state-inbound-blocked-defederated ov)

@@ -70,7 +70,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/string/utf8
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -272,7 +273,7 @@
 ;; ============================================================================
 
 (def (evolution-evolve-epoch-quorum-consensus-policy!
-       snapshot-path:         (snap-path "/tmp/epoch_quorum_consensus_policy.json")
+       snapshot-path:         (snap-path (runtime-scratch-path "epoch_quorum_consensus_policy.json"))
        equivocations-blocked: (equiv-n 1)
        sub-quorum-blocked:    (subq-n 1)
        seals-finalized:       (fin-n 2)
@@ -344,7 +345,7 @@
                                     local-subcluster: (subc "cluster-alpha")
                                     policy: (pol EvolvableEpochQuorumConsensusPolicy.))
   (make-%epoch-quorum-coordinator
-    (make-mutex 'epoch-quorum-coordinator) host overlay ledger wire-node subc (box pol)
+    (make-completion-fifo-gate 'epoch-quorum-coordinator) host overlay ledger wire-node subc (box pol)
     (make-hash-table) (make-hash-table) (make-hash-table)
     (make-hash-table) (make-hash-table) (make-hash-table)
     (box 0) (box 0) (box 0) (box 0) (box 0) (box 0)
@@ -354,8 +355,8 @@
   (unbox (%epoch-quorum-coordinator-policy-box c)))
 
 (def (quorum-coordinator-set-policy! c pol)
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda () (set-box! (%epoch-quorum-coordinator-policy-box c) pol))))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (set-box! (%epoch-quorum-coordinator-policy-box c) pol)))
 
 (def (quorum-attestations-accepted c)  (unbox (%epoch-quorum-coordinator-attestations-acc-box c)))
 (def (quorum-seals-finalized c)        (unbox (%epoch-quorum-coordinator-seals-finalized-box c)))
@@ -370,26 +371,23 @@
 (def (quorum-tamper-drops c)           (unbox (%epoch-quorum-coordinator-tamper-drops-box c)))
 
 (def (quorum-tenant-last-seal-digest c tid)
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda ()
-      (or (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
-          %quorum-genesis-seal))))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (or (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
+        %quorum-genesis-seal)))
 
 (def (quorum-tenant-last-epoch c tid)
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda ()
-      (or (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid) 0))))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (or (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid) 0)))
 
 (def (quorum-register-tenant-validators! c tid validator-dids)
   (let ((clean (%dedup-strings validator-dids)))
-    (with-lock (%epoch-quorum-coordinator-mu c)
-      (lambda ()
-        (hash-put! (%epoch-quorum-coordinator-tenant-validators c) tid clean)
-        (unless (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid)
-          (hash-put! (%epoch-quorum-coordinator-tenant-last-epoch c) tid 0))
-        (unless (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
-          (hash-put! (%epoch-quorum-coordinator-tenant-last-seal c) tid %quorum-genesis-seal))
-        (length clean)))))
+    (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+      (hash-put! (%epoch-quorum-coordinator-tenant-validators c) tid clean)
+      (unless (hash-get (%epoch-quorum-coordinator-tenant-last-epoch c) tid)
+        (hash-put! (%epoch-quorum-coordinator-tenant-last-epoch c) tid 0))
+      (unless (hash-get (%epoch-quorum-coordinator-tenant-last-seal c) tid)
+        (hash-put! (%epoch-quorum-coordinator-tenant-last-seal c) tid %quorum-genesis-seal))
+      (length clean))))
 
 (def (%inc-box! b) (set-box! b (+ (unbox b) 1)))
 
@@ -440,9 +438,8 @@
 ;; ============================================================================
 
 (def (quorum-submit-attestation! c tid ep vdid vsubc ckpt-dig prev-dig)
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda ()
-      (let ((tag (make-prompt-token 'quorum-attestation)))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (let ((tag (make-prompt-token 'quorum-attestation)))
         (call-with-control-prompt tag
           (lambda ()
             (let ((reject!
@@ -562,7 +559,7 @@
                                     reason:                 (if q-ok?
                                                               "attestation-admitted-quorum-ready"
                                                               "attestation-admitted-awaiting-quorum")))))))))
-          (lambda (aborted) aborted))))))
+          (lambda (aborted) aborted)))))
 
 ;; ============================================================================
 ;; 7. Quorum Epoch Seal Finalization & Independent Cold/Standby Verification
@@ -570,9 +567,8 @@
 
 (def (quorum-finalize-epoch-seal! c tid ep ckpt-dig
                                   seal-id: (sid #f))
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda ()
-      (let ((tag (make-prompt-token 'quorum-finalize)))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (let ((tag (make-prompt-token 'quorum-finalize)))
         (call-with-control-prompt tag
           (lambda ()
             (let ((fail!
@@ -637,13 +633,12 @@
                       (hash-put! (%epoch-quorum-coordinator-finalized-seals c) ekey seal)
                       (%inc-box! (%epoch-quorum-coordinator-seals-finalized-box c))
                       seal))))))
-          (lambda (aborted) aborted))))))
+          (lambda (aborted) aborted)))))
 
 (def (quorum-verify-epoch-seal! c seal expected-tid
                                 expected-prev-seal: (exp-prev #f))
-  (with-lock (%epoch-quorum-coordinator-mu c)
-    (lambda ()
-      (let ((tag (make-prompt-token 'quorum-verify)))
+  (with-completion-fifo-gate (%epoch-quorum-coordinator-mu c)
+    (let ((tag (make-prompt-token 'quorum-verify)))
         (call-with-control-prompt tag
           (lambda ()
             (let* ((sid  (if seal (.@ seal seal_id) ""))
@@ -726,7 +721,7 @@
                                   quorum_pct:      qpct
                                   rollback_bytes:  0
                                   reason:          "quorum-epoch-seal-verified")))))))
-          (lambda (aborted) aborted))))))
+          (lambda (aborted) aborted)))))
 
 ;; ============================================================================
 ;; 8. Closed-Loop Domain 15 Telemetry Evolution + Live mTLS Wire Sync
@@ -734,7 +729,7 @@
 
 (def (quorum-consensus-evolve-from-telemetry! c quorum-registry
                                               target-id:       (tid "epoch-quorum-consensus-default")
-                                              snapshot-path:   (snap-path "/tmp/epoch_quorum_consensus_live.json")
+                                              snapshot-path:   (snap-path (runtime-scratch-path "epoch_quorum_consensus_live.json"))
                                               sync-wire-nodes: (sync-nodes '()))
   (let-values (((qsum qchamp _qhist)
                 (evolution-evolve-epoch-quorum-consensus-policy!

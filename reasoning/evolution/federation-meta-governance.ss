@@ -62,8 +62,8 @@
         meta-governor-co-evolve!)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -262,7 +262,7 @@
 
 (def (evolution-evolve-federation-meta-governance-policy!
        base-policy:        (base-pol EvolvableFederationMetaGovernancePolicy.)
-       snapshot-path:      (snap-path "/tmp/meta_governance_policy.json")
+       snapshot-path:      (snap-path (runtime-scratch-path "meta_governance_policy.json"))
        incidents-handled:  (incidents 2)
        byzantine-contained:(byz-contained 2)
        slabs-healed:       (slabs-healed 2)
@@ -322,10 +322,10 @@
     host wire-node overlay ledger lsubc pol dir mesh worker dpol
     (make-hash-table) (make-hash-table) '()
     0 0 0 0 0 0 0
-    (make-mutex 'federation-meta-governor)))
+    (make-completion-fifo-gate 'federation-meta-governor)))
 
 (def (%with-gov-lock gov thunk)
-  (with-owned-mutex-wait (%meta-governor-mtx gov) (thunk)))
+  (with-completion-fifo-gate (%meta-governor-mtx gov) (thunk)))
 
 (def (meta-governor-policy gov)
   (%with-gov-lock gov (lambda () (%meta-governor-policy gov))))
@@ -507,7 +507,7 @@
                   #f incident-id tenant-id severity 0 0 0 0 #f #f #t 0
                   "defederated-sla-export-forbidden"))))
 
-          ;; Phase 1: Immediate Byzantine Peer Containment (GossipSub + UCAN + mTLS)
+          ;; Step 1: Immediate Byzantine Peer Containment (GossipSub + UCAN + mTLS)
           (let ((byz-n
                   (let lp ((xs byz-specs) (cnt 0))
                     (if (null? xs)
@@ -518,7 +518,7 @@
                              (preas (caddr spec)))
                         (%contain-byzantine-peer! gov pdid psubc preas)
                         (lp (cdr xs) (+ cnt 1)))))))
-            ;; Phase 2: Autonomous Sovereign Detachment Trip on Byzantine Threshold
+            ;; Step 2: Autonomous Sovereign Detachment Trip on Byzantine Threshold
             (let* ((cum-byz  (meta-governor-byzantine-contained gov))
                    (st-now   (ensemble-overlay-status (%meta-governor-overlay gov)))
                    (life-now (.@ st-now lifecycle_state))
@@ -533,7 +533,7 @@
                     (set! (%meta-governor-defederated-trips gov)
                           (+ (%meta-governor-defederated-trips gov) 1)))))
 
-              ;; Phase 3: Lossless Bit-31 Delta Hotspot Pre-Staging / Standby Healing
+              ;; Step 3: Lossless Bit-31 Delta Hotspot Pre-Staging / Standby Healing
               (let-values (((healed-n skipped-n heal-ok? zloss?)
                             (cond
                              ((and (%non-empty-str? hot-key)
@@ -575,7 +575,7 @@
                         (+ byz-n (if trip-def? 1 0))
                         byz-n healed-n skipped-n trip-def? #f #f 0
                         "healing-slab-loss-detected"))))
-                ;; Phase 4: Summarize Self-Healing Playbook Execution
+                ;; Step 4: Summarize Self-Healing Playbook Execution
                 (let* ((actions  (+ byz-n
                                     (if trip-def? 1 0)
                                     (if (> (+ healed-n skipped-n) 0) 1 0)))
@@ -653,11 +653,11 @@
 
 (def (meta-governor-co-evolve! gov meta-registry
                                target-id:         (tid "federation-meta-governance-default")
-                               snapshot-path:     (snap-path "/tmp/meta_governance_live.json")
+                               snapshot-path:     (snap-path (runtime-scratch-path "meta_governance_live.json"))
                                dir-registry:      (dir-reg #f)
-                               dir-snapshot-path: (dir-snap "/tmp/meta_gov_dir_live.json")
+                               dir-snapshot-path: (dir-snap (runtime-scratch-path "meta_gov_dir_live.json"))
                                mesh-registry:     (mesh-reg #f)
-                               mesh-snapshot-path:(mesh-snap "/tmp/meta_gov_mesh_live.json")
+                               mesh-snapshot-path:(mesh-snap (runtime-scratch-path "meta_gov_mesh_live.json"))
                                sync-wire-nodes:   (sync-nodes '())
                                force:             (force? #f))
   (let* ((pol     (meta-governor-policy gov))

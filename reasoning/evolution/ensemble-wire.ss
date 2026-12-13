@@ -80,7 +80,8 @@
         :std/encoding/json
         :std/net/address
         :std/sync/completion
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -199,7 +200,7 @@
 ;; Domain 7 Evolution Driver (`EvolvableWireTransportPolicy.`)
 ;; ============================================================================
 (def (evolution-evolve-wire-policy!
-       snapshot-path: (snap-path "/tmp/evolution_wire_transport_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "evolution_wire_transport_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((tmo  (.@ cand rpc_timeout_ms))
@@ -373,49 +374,49 @@
       #f
       #f
       #f
-      (make-mutex 'evolution-wire-node)
+      (make-completion-fifo-gate 'evolution-wire-node)
       0 0 0
       (create-evolution-wire-guard))))
 
 (def (ensemble-wire-did node) (%wire-node-did node))
 (def (ensemble-wire-listen-addr node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-listen-addr node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-listen-addr node)))
 (def (ensemble-wire-overlay node) (%wire-node-overlay node))
 (def (ensemble-wire-ledger node) (%wire-node-ledger node))
 (def (ensemble-wire-policy node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-wire-pol node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-wire-pol node)))
 (def (ensemble-wire-local-lease node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-local-lease node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-local-lease node)))
 (def (ensemble-wire-ucan-rejects node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-ucan-rejects node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-ucan-rejects node)))
 (def (ensemble-wire-spoof-rejects node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-spoof-rejects node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-spoof-rejects node)))
 (def (ensemble-wire-disconnects-triggered node)
-  (with-owned-mutex-wait (%wire-node-mtx node) (%wire-node-disconnects-triggered node)))
+  (with-completion-fifo-gate (%wire-node-mtx node) (%wire-node-disconnects-triggered node)))
 
 (def (ensemble-wire-set-policy! node new-pol)
   (let ((v (%assert-sealed-wire-policy! new-pol)))
-    (with-owned-mutex-wait (%wire-node-mtx node)
+    (with-completion-fifo-gate (%wire-node-mtx node)
       (set! (%wire-node-wire-pol node) v)
       v)))
 
 (def (ensemble-wire-install-local-lease! node lease)
   (let ((v (validate UcanGossipLease lease)))
-    (with-owned-mutex-wait (%wire-node-mtx node)
+    (with-completion-fifo-gate (%wire-node-mtx node)
       (set! (%wire-node-local-lease node) v)
       v)))
 
 (def (ensemble-wire-revoke-did! node peer-did reason: (reason "quarantined"))
-  (with-owned-mutex-wait (%wire-node-mtx node)
+  (with-completion-fifo-gate (%wire-node-mtx node)
     (hash-put! (%wire-node-revoked-dids node) peer-did reason)
     #t))
 
 (def (ensemble-wire-did-revoked? node peer-did)
-  (with-owned-mutex-wait (%wire-node-mtx node)
+  (with-completion-fifo-gate (%wire-node-mtx node)
     (if (hash-get (%wire-node-revoked-dids node) peer-did) #t #f)))
 
 (def (ensemble-wire-revoked-dids node)
-  (with-owned-mutex-wait (%wire-node-mtx node)
+  (with-completion-fifo-gate (%wire-node-mtx node)
     (hash-keys (%wire-node-revoked-dids node))))
 
 ;; ============================================================================
@@ -465,7 +466,7 @@
                 (abort-to-control-prompt tag (cons #f "ucan-lease-expired"))))
             (cons #t lease))))
       (lambda (fail)
-        (with-owned-mutex-wait (%wire-node-mtx node)
+        (with-completion-fifo-gate (%wire-node-mtx node)
           (set! (%wire-node-ucan-rejects node) (+ (%wire-node-ucan-rejects node) 1)))
         fail))))
 
@@ -523,7 +524,7 @@
          ;; Cryptographic sender-DID binding: prevent Peer M from spoofing Alice's
          ;; `source_peer_id` inside a payload to frame Alice's GossipSub score!
          ((not (string=? (.@ bundle source_peer_id) src-did))
-          (with-owned-mutex-wait (%wire-node-mtx node)
+          (with-completion-fifo-gate (%wire-node-mtx node)
             (set! (%wire-node-spoof-rejects node) (+ (%wire-node-spoof-rejects node) 1)))
           (let* ((spol  (%wire-node-scoring-pol node))
                  (pen   (.@ spol invalid_digest_penalty))
@@ -534,7 +535,7 @@
             (when rev?
               (ensemble-wire-revoke-did! node src-did reason: "sender-did-spoof")
               (set! disc? #t)
-              (with-owned-mutex-wait (%wire-node-mtx node)
+              (with-completion-fifo-gate (%wire-node-mtx node)
                 (set! (%wire-node-disconnects-triggered node)
                       (+ (%wire-node-disconnects-triggered node) 1))))
             (values
@@ -564,7 +565,7 @@
             (when rev?
               (ensemble-wire-revoke-did! node src-did reason: "peer-quarantined")
               (set! disc? #t)
-              (with-owned-mutex-wait (%wire-node-mtx node)
+              (with-completion-fifo-gate (%wire-node-mtx node)
                 (set! (%wire-node-disconnects-triggered node)
                       (+ (%wire-node-disconnects-triggered node) 1))))
             (values
@@ -607,7 +608,7 @@
 ;; Live mTLS `:std/actor` Server Loop & Peer Dialing
 ;; ============================================================================
 (def (ensemble-wire-start! node listen-addr: (addr (InetAddress localhost4 0)))
-  (let ((existing (with-owned-mutex-wait (%wire-node-mtx node)
+  (let ((existing (with-completion-fifo-gate (%wire-node-mtx node)
                     (if (%wire-node-running? node) (%wire-node-listen-addr node) #f))))
     (if existing
       existing
@@ -615,7 +616,7 @@
              (ahost (EnsembleWireTransport-actor-host host))
              (bound (EnsembleWireTransport-listen! host addr))
              (ready (make-completion 'evo-wire-ready)))
-        (with-owned-mutex-wait (%wire-node-mtx node)
+        (with-completion-fifo-gate (%wire-node-mtx node)
           (set! (%wire-node-listen-addr node) bound)
           (set! (%wire-node-running? node) #t))
         (let ((th
@@ -654,14 +655,14 @@
                            ('wire-stop
                             (--> 'stopped)))))))))
           (completion-wait! ready)
-          (with-owned-mutex-wait (%wire-node-mtx node)
+          (with-completion-fifo-gate (%wire-node-mtx node)
             (set! (%wire-node-actor-thread node) th))
           bound)))))
 
 (def (ensemble-wire-stop! node)
   (wire-guard-stop! (%wire-node-wire-guard node))
   (let-values (((was-run? th)
-                (with-owned-mutex-wait (%wire-node-mtx node)
+                (with-completion-fifo-gate (%wire-node-mtx node)
                   (let ((r (%wire-node-running? node))
                         (t (%wire-node-actor-thread node)))
                     (set! (%wire-node-running? node) #f)
@@ -763,7 +764,7 @@
                                        "wire-ucan-gate" "malformed-gossip-bundle" 0))
                      ;; Pull-path cryptographic sender-DID binding: block remote-did from framing another peer!
                      ((not (string=? (.@ bndl source_peer_id) remote-did))
-                      (with-owned-mutex-wait (%wire-node-mtx node)
+                      (with-completion-fifo-gate (%wire-node-mtx node)
                         (set! (%wire-node-spoof-rejects node) (+ (%wire-node-spoof-rejects node) 1)))
                       (let* ((pen (let ((sp (%wire-node-scoring-pol node))) (.@ sp invalid_digest_penalty)))
                              (ent (gossip-ledger-apply-penalty! ledger remote-did remote-subcluster pen)))

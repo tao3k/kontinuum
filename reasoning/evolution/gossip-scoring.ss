@@ -13,7 +13,7 @@
 ;;;     - `declarative-engine.ss`  (generic `Evolvable.` + SRFI-226 frozen seal)
 ;;;     - `federated-lineage.ss`   (3-stage SRFI-226 digest + frozen + oracle gate)
 ;;;     - `ensemble-federation.ss` (Stage 0 sovereignty + sub-cluster / bridge gate)
-;;;   and closes Red-Team findings RT-1, RT-2, and RT-3:
+;;;   and enforces Byzantine peer-scoring & anti-entropy invariants:
 ;;;     1. 6th Independent Declarative `Evolvable.` Domain:
 ;;;          `EvolvablePeerScoringPolicy.` (`:: @ [PeerScoringPolicy. Evolvable.]`)
 ;;;          exposes GossipSub v1.1 scoring genes (`valid_delivery_bonus`,
@@ -56,7 +56,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         (only-in :tao3k/kontinuum/std/ops/hash-ops +sm64-gamma+ fnv64-dual-lane-128)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/concurrency/control
@@ -184,7 +185,7 @@
 ;; Domain 6 Driver: Evolve `EvolvablePeerScoringPolicy.`
 ;; ============================================================================
 (def (gossip-run-scoring-policy-evolution!
-       snapshot-path: (snap-path "/tmp/runtime_evolved_peer_scoring_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "runtime_evolved_peer_scoring_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((bon  (.@ cand valid_delivery_bonus))
@@ -329,18 +330,18 @@
   (let ((vpol (%assert-sealed-scoring-policy! sc-pol)))
     (make-peer-score-ledger-state
       lpid
-      (make-mutex 'gossip-peer-score-ledger)
+      (make-completion-fifo-gate 'gossip-peer-score-ledger)
       vpol
       (make-hash-table)
       0 0 0)))
 
 (def (gossip-ledger-policy ledger)
-  (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+  (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
     (peer-score-ledger-state-scoring-policy ledger)))
 
 (def (gossip-ledger-set-policy! ledger pol)
   (let ((vpol (%assert-sealed-scoring-policy! pol)))
-    (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+    (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
       (set! (peer-score-ledger-state-scoring-policy ledger) vpol)
       vpol)))
 
@@ -391,12 +392,12 @@
           nrec)))))
 
 (def (gossip-ledger-peer-entry ledger peer-id)
-  (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+  (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
     (let ((rec (hash-get (peer-score-ledger-state-peer-table ledger) peer-id)))
       (and rec (%peer-rec->proto rec)))))
 
 (def (gossip-ledger-apply-penalty! ledger peer-id subcluster-id penalty-points)
-  (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+  (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
     (let* ((pol   (peer-score-ledger-state-scoring-policy ledger))
            (prec  (%ensure-peer-rec! ledger peer-id subcluster-id))
            (sc1   (- (peer-rep-rec-score prec) (abs penalty-points)))
@@ -411,7 +412,7 @@
       (%peer-rec->proto prec))))
 
 (def (gossip-peer-admitted? ledger peer-id)
-  (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+  (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
     (let* ((pol (peer-score-ledger-state-scoring-policy ledger))
            (rec (hash-get (peer-score-ledger-state-peer-table ledger) peer-id)))
       (or (not rec)
@@ -420,7 +421,7 @@
 
 (def (gossip-ledger-snapshot ledger)
   (let-values (((lpid pol ent drp gft prn)
-                (with-owned-mutex-wait (peer-score-ledger-state-state-mtx ledger)
+                (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
                   (let* ((tbl (peer-score-ledger-state-peer-table ledger))
                          (ent (map %peer-rec->proto (hash-values tbl))))
                     (values (peer-score-ledger-state-local-peer-id ledger)
@@ -623,7 +624,7 @@
          (tag    (make-prompt-token 'gossip-stage-minus-one)))
     ;; Inspect pre-gate peer state + Ascent Stage -1 quarantine cross-oracle under lock
     (let-values (((pol prec st-before sc-before q-peers q-enforc? q-block?)
-                  (with-owned-mutex-wait mtx
+                  (with-completion-fifo-gate mtx
                     (let* ((pol       (peer-score-ledger-state-scoring-policy ledger))
                            (prec      (%ensure-peer-rec! ledger spid source-cluster-id))
                            (st-before (peer-rep-rec-state prec))
@@ -652,7 +653,7 @@
             ;; STAGE -1: SRFI-226 `0 B` fail-closed pre-parse quarantine drop
             ;; (outer transport peer OR inner smuggled bundle/envelope peer)!
             (when (or outer-q? inner-q?)
-              (with-owned-mutex-wait mtx
+              (with-completion-fifo-gate mtx
                 (set! (peer-rep-rec-stage-minus-one-drops prec)
                       (+ (peer-rep-rec-stage-minus-one-drops prec) 1))
                 (for-each
@@ -685,7 +686,7 @@
             ;; Update GossipSub v1.1 peer reputation with additive penalties, capped positive score,
             ;; and monotone quarantine latch!
             (let-values (((sc-after st-after m-act stg out-rsn)
-                          (with-owned-mutex-wait mtx
+                          (with-completion-fifo-gate mtx
                             (let* ((bon       (.@ pol valid_delivery_bonus))
                                    (dpen      (.@ pol invalid_digest_penalty))
                                    (spen      (max (.@ pol frozen_smuggle_penalty) (.@ pol min_smuggle_penalty)))

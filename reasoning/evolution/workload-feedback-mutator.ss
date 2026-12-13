@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Evolution Domain Module: Open Workload-Adaptive Multi-Subsystem
-;;; Feedback Mutator (`runtime/evolution/workload-feedback-mutator.ss`,
-;;; ADR-0074 Phase 32).
+;;; Feedback Mutator (`reasoning/evolution/workload-feedback-mutator.ss`,
+;;; ADR-0074).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO hardcoded fixed rules):
 ;;;   - `shift-lane-weight-conserving` performs exact sum-preserving, floor-preserving
@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/regime-champion-memory)
@@ -54,13 +54,13 @@
 (def (compute-monotonic-delta (prev : :integer) (cur : :integer)) => :integer
   (if (> cur prev) (- cur prev) 0))
 
-;; Wrap ANY raw telemetry thunk `(raw-fn) -> hash-table` into a mutex-guarded
+;; Wrap ANY raw telemetry thunk `(raw-fn) -> hash-table` into a gate-guarded
 ;; sliding-window delta sampler: keys listed in `cumulative-keys` emit exact
 ;; per-window increments (eliminating historical dilution during sudden workload
 ;; regime shifts), while all other keys pass through untouched as live gauges.
 (def (make-delta-metrics-sampler (raw-fn : :procedure)
                                  (cumulative-keys : :list))
-  (let ((mu      (make-mutex 'kont-delta-metrics))
+  (let ((mu      (make-completion-fifo-gate 'kont-delta-metrics))
         (prev-h  (make-hash-table))
         (cum-set (let ((s (make-hash-table)))
                    (for-each (lambda (k) (hash-put! s k #t)) cumulative-keys)
@@ -69,7 +69,7 @@
       (let ((raw (raw-fn)))
         (if (not (hash-table? raw))
           raw
-          (with-owned-mutex-wait mu
+          (with-completion-fifo-gate mu
             (let ((out (make-hash-table)))
               (for-each
                 (lambda (k)
@@ -97,7 +97,7 @@
 (def (make-ema-metrics-filter (src-fn : :procedure)
                               (alpha-x100 : :integer)
                               (smooth-keys : :list))
-  (let ((mu      (make-mutex 'kont-ema-metrics))
+  (let ((mu      (make-completion-fifo-gate 'kont-ema-metrics))
         (ema-h   (make-hash-table))
         (sm-set  (let ((s (make-hash-table)))
                    (for-each (lambda (k) (hash-put! s k #t)) smooth-keys)
@@ -106,7 +106,7 @@
       (let ((raw (src-fn)))
         (if (not (hash-table? raw))
           raw
-          (with-owned-mutex-wait mu
+          (with-completion-fifo-gate mu
             (let ((out (make-hash-table)))
               (for-each
                 (lambda (k)
@@ -483,7 +483,7 @@
                           (ph (%metric-int m "emmu_vm_prefetch_hits")))
                       (and (> ev 0) (> ev ph)))))
             WorkloadRuleProto.)
-      ;; 9. Bidirectional VPT compact-Q2 demotion / hysteresis precision-loss feedback (Phase 57,
+      ;; 9. Bidirectional VPT compact-Q2 demotion / hysteresis precision-loss feedback (
       ;;    `AdaptiveStrataVptAndWeightedWaterfill.lean` Thm #109): when GPU VPT is actively
       ;;    demoting experts into compact strata (or stalling in promotion deadband) faster than
       ;;    it recovers Native Q4, allocate weighted 80/20 waterfill (`emmu-vm` +8 / `lookahead-ring` +2)

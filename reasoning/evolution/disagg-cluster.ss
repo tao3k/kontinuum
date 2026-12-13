@@ -7,7 +7,7 @@
 ;;; (`runtime/evolution/disagg-cluster.ss`).
 ;;;
 ;;; Architecture:
-;;;   Closes RT-5 in 100% Gerbil Scheme (ZERO C ABI, ZERO FFI, ZERO HTTP):
+;;;   Pure Gerbil Scheme disaggregated P/D slab handoff (ZERO C ABI, ZERO FFI, ZERO HTTP):
 ;;;     1. Domain 8 (`EvolvableDisaggClusterPolicy.`):
 ;;;          Declares `(:: @ [DisaggClusterPolicy. Evolvable.])` exposing
 ;;;          tunable disaggregated prefill/decode & continuous-batching genes
@@ -75,6 +75,8 @@
         :std/net/address
         :std/sync/completion
         :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -232,7 +234,7 @@
 
 (def (evolution-evolve-disagg-policy!
        warm-hit-pct: (warm-pct 50)
-       snapshot-path: (snap-path "/tmp/evolution_disagg_cluster_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "evolution_disagg_cluster_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((pcap    (.@ cand prefill_batch_cap))
@@ -438,20 +440,20 @@
 (def (disagg-worker-policy (w : %disagg-worker))
   (%disagg-worker-policy w))
 (def (disagg-worker-set-policy! (w : %disagg-worker) pol)
-  (do-with-lock (%disagg-worker-mu w)
+  (with-completion-fifo-gate (%disagg-worker-mu w)
     (set! (%disagg-worker-policy w) pol)))
 (def (disagg-worker-rx-slabs (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-rx-slabs w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-rx-slabs w)))
 (def (disagg-worker-rx-bytes (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-rx-bytes w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-rx-bytes w)))
 (def (disagg-worker-tx-slabs (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-tx-slabs w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-tx-slabs w)))
 (def (disagg-worker-tx-bytes (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-tx-bytes w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-tx-bytes w)))
 (def (disagg-worker-slab-rejects (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-slab-rejects w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-slab-rejects w)))
 (def (disagg-worker-digest-rejects (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w) (%disagg-worker-digest-rejects w)))
+  (with-completion-fifo-gate (%disagg-worker-mu w) (%disagg-worker-digest-rejects w)))
 
 (def (make-disagg-slab-worker host
                               wire-node: (wire-node #f)
@@ -464,24 +466,24 @@
          (daddrs  (EnsembleWireTransport-listen-data! tx bind-addr stripes)))
     (make-%disagg-worker
       tx wire-node ledger pol daddrs
-      (make-hash-table) '() (make-mutex 'disagg-slab-worker)
+      (make-hash-table) '() (make-completion-fifo-gate 'disagg-slab-worker)
       #f 0 0 0 0 0 0 #f)))
 
 (def (disagg-worker-install-prefix! (w : %disagg-worker) (key : :string) (bytes : :u8vector))
-  (do-with-lock (%disagg-worker-mu w)
+  (with-completion-fifo-gate (%disagg-worker-mu w)
     (hash-put! (%disagg-worker-prefix-store w) key (%copy-u8vector bytes))))
 
 (def (disagg-worker-has-prefix? (w : %disagg-worker) (key : :string))
-  (do-with-lock (%disagg-worker-mu w)
+  (with-completion-fifo-gate (%disagg-worker-mu w)
     (and (hash-get (%disagg-worker-prefix-store w) key) #t)))
 
 (def (disagg-worker-prefix-bytes (w : %disagg-worker) (key : :string))
-  (do-with-lock (%disagg-worker-mu w)
+  (with-completion-fifo-gate (%disagg-worker-mu w)
     (let ((bv (hash-get (%disagg-worker-prefix-store w) key)))
       (and bv (%copy-u8vector bv)))))
 
 (def (disagg-worker-warm-keys (w : %disagg-worker))
-  (do-with-lock (%disagg-worker-mu w)
+  (with-completion-fifo-gate (%disagg-worker-mu w)
     (hash-keys (%disagg-worker-prefix-store w))))
 
 (def (%check-waiters-locked! (w : %disagg-worker))
@@ -506,7 +508,7 @@
 (def (disagg-worker-wait-prefixes! (w : %disagg-worker) expected-keys)
   (let ((comp (make-completion 'disagg-prefix-wait)))
     (let ((already?
-           (do-with-lock (%disagg-worker-mu w)
+           (with-completion-fifo-gate (%disagg-worker-mu w)
              (let ((store (%disagg-worker-prefix-store w)))
                (if (let lp ((ks expected-keys))
                      (cond
@@ -537,7 +539,7 @@
          (peer-ok?  (or (not ledger) qallow? (gossip-peer-admitted? ledger src-did))))
     (cond
      ((or revoked? (not peer-ok?) (> blen max-sb))
-      (do-with-lock (%disagg-worker-mu w)
+      (with-completion-fifo-gate (%disagg-worker-mu w)
         (set! (%disagg-worker-slab-rejects w)
           (fx+ (%disagg-worker-slab-rejects w) 1)))
       (EnsembleWireTransport-recycle-rx-slab! host raw-bytes))
@@ -546,13 +548,13 @@
         (let ((actual-dig (if dig? (disagg-u8vector-digest raw-bytes) "")))
           (if (and dig? (not (equal? actual-dig expected-dig)))
             (begin
-              (do-with-lock (%disagg-worker-mu w)
+              (with-completion-fifo-gate (%disagg-worker-mu w)
                 (set! (%disagg-worker-digest-rejects w)
                   (fx+ (%disagg-worker-digest-rejects w) 1)))
               (EnsembleWireTransport-recycle-rx-slab! host raw-bytes))
             (let ((copy (%copy-u8vector raw-bytes)))
               (EnsembleWireTransport-recycle-rx-slab! host raw-bytes)
-              (do-with-lock (%disagg-worker-mu w)
+              (with-completion-fifo-gate (%disagg-worker-mu w)
                 (hash-put! (%disagg-worker-prefix-store w) pkey copy)
                 (set! (%disagg-worker-rx-slabs w)
                   (fx+ (%disagg-worker-rx-slabs w) 1))
@@ -568,14 +570,14 @@
                (ActorHost-register!
                  (EnsembleWireTransport-actor-host (%disagg-worker-host w))
                  +disagg-slab-actor-name+)
-               (do-with-lock (%disagg-worker-mu w)
+               (with-completion-fifo-gate (%disagg-worker-mu w)
                  (set! (%disagg-worker-running? w) #t))
                (completion-post! ready #t)
                (let loop ()
                  (let ((msg (thread-receive)))
                    (cond
                     ((and (pair? msg) (eq? (car msg) 'stop))
-                     (do-with-lock (%disagg-worker-mu w)
+                     (with-completion-fifo-gate (%disagg-worker-mu w)
                        (set! (%disagg-worker-running? w) #f))
                      (when (cdr msg)
                        (completion-post! (cdr msg) #t)))
@@ -583,13 +585,13 @@
                      (with-catch void (lambda () (%handle-inbound-raw-slab! w msg)))
                      (loop))
                     (else (loop)))))))))
-      (do-with-lock (%disagg-worker-mu w)
+      (with-completion-fifo-gate (%disagg-worker-mu w)
         (set! (%disagg-worker-actor-thread w) th))
       (completion-wait! ready)
       th)))
 
 (def (disagg-worker-stop! (w : %disagg-worker))
-  (let ((th (do-with-lock (%disagg-worker-mu w)
+  (let ((th (with-completion-fifo-gate (%disagg-worker-mu w)
               (let ((cur (%disagg-worker-actor-thread w)))
                 (set! (%disagg-worker-actor-thread w) #f)
                 cur))))
@@ -647,7 +649,7 @@
           (if (null? xs)
             (begin
               (when (fx> sent 0)
-                (do-with-lock (%disagg-worker-mu sender)
+                (with-completion-fifo-gate (%disagg-worker-mu sender)
                   (set! (%disagg-worker-tx-slabs sender)
                     (fx+ (%disagg-worker-tx-slabs sender) sent))
                   (set! (%disagg-worker-tx-bytes sender)
@@ -682,7 +684,7 @@
 (def (disagg-evolve-from-handoffs! handoff-reports
                                    registry: (registry #f)
                                    target-id: (target-id "disagg-cluster-default")
-                                   snapshot-path: (snap-path "/tmp/evolution_disagg_closed_loop.json"))
+                                   snapshot-path: (snap-path (runtime-scratch-path "evolution_disagg_closed_loop.json")))
   (let-values (((total-skipped total-sent)
                 (let lp ((rs handoff-reports) (sk 0) (sn 0))
                   (if (null? rs)

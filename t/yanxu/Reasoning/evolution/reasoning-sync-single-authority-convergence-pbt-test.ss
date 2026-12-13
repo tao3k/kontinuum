@@ -29,7 +29,7 @@
 (import :std/test
         :std/sync/atomic
         :std/sync/threads
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :clan/poo/object .@ .o .mix)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/types
@@ -382,7 +382,7 @@
         (check (unbox err-box) => #f)))
 
     (test-case "Closure 6: Device-mount lease unwind & non-resident rejection + concurrent causal-world clone"
-      (let* ((mu    (make-mutex 'test-dev-lease))
+      (let* ((mu    (make-completion-fifo-gate 'test-dev-lease))
              (ul    (uma-lease-create))
              (mnt   (make-decision-head-device-mount
                       #f 'portable-cpu #f 'linear-probe #f #f 8 64

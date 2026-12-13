@@ -11,12 +11,12 @@
 ;;; Single-authority governance coordinator unifying all synchronized reasoning
 ;;; planes (`reasoning/evolution/`, `reasoning/lineage/`, and
 ;;; `reasoning/temporal-causality/`) directly on native Gerbil Actor and
-;;; `:std/sync` (`atomic`, `channel`, `completion`, `mutex-guard`, `threads`)
+;;; `:std/sync` (`atomic`, `channel`, `completion`, `threads`) and
+;;; `completion-fifo-gate`
 ;;; with zero raw unguarded locks, zero C/FFI imports, zero `Any` types, and
 ;;; zero upward `server/` dependencies.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def .mix .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol Bool List Object Exactly element?)

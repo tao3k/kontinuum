@@ -59,7 +59,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/sync/completion
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -212,7 +213,7 @@
 (def (evolution-evolve-failover-policy!
        prewarm-hit-pct: (prewarm-pct 50)
        cross-bridge-pct: (bridge-pct 20)
-       snapshot-path: (snap-path "/tmp/evolution_failover_migration_policy.json"))
+       snapshot-path: (snap-path (runtime-scratch-path "evolution_failover_migration_policy.json")))
   (let ((oracle!
          (lambda (cand)
            (let* ((probe   (.@ cand health_probe_ms))
@@ -315,7 +316,7 @@
     local-subcluster
     (validate DisaggClusterPolicySpec dpol)
     (validate FailoverMigrationPolicySpec fpol)
-    (make-mutex 'failover-coordinator)
+    (make-completion-fifo-gate 'failover-coordinator)
     (make-hash-table)
     (make-hash-table)
     0
@@ -323,12 +324,12 @@
     '()))
 
 (def (failover-coordinator-policy coord)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (%failover-coord-failover-policy coord)))
 
 (def (failover-coordinator-set-policy! coord new-pol)
   (let ((v (validate FailoverMigrationPolicySpec new-pol)))
-    (do-with-lock (%failover-coord-mu coord)
+    (with-completion-fifo-gate (%failover-coord-mu coord)
       (set! (%failover-coord-failover-policy coord) v))
     v))
 
@@ -378,14 +379,14 @@
                 (.@ d data_lane_count)
                 0
                 0)))
-    (do-with-lock (%failover-coord-mu coord)
+    (with-completion-fifo-gate (%failover-coord-mu coord)
       (hash-put! (%failover-coord-peers-ht coord) did st)
       (when (.@ d healthy)
         (hash-remove! (%failover-coord-fenced-ht coord) did)))
     st))
 
 (def (failover-update-peer-warm-keys! coord peer-did new-keys)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (let ((cur (hash-get (%failover-coord-peers-ht coord) peer-did)))
       (if (not cur)
         #f
@@ -433,7 +434,7 @@
 (def (failover-fence-peer! coord peer-did
                            status: (new-status "fenced")
                            reason: (reason "manual-fence"))
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (%fence-peer-locked! coord peer-did new-status reason #f))
   #t)
 
@@ -441,12 +442,12 @@
   (EnsembleWireTransport-set-disconnect-hook!
     (%failover-coord-host coord)
     (lambda (peer-did)
-      (do-with-lock (%failover-coord-mu coord)
+      (with-completion-fifo-gate (%failover-coord-mu coord)
         (%fence-peer-locked! coord peer-did "disconnected" "mtls-peer-disconnected" #t))))
   #t)
 
 (def (failover-peer-state coord peer-did)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (hash-get (%failover-coord-peers-ht coord) peer-did)))
 
 (def (failover-peer-status coord peer-did)
@@ -454,21 +455,21 @@
     (if st (.@ st status) "unknown")))
 
 (def (failover-disconnect-events coord)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (%failover-coord-disconnect-events coord)))
 
 (def (failover-fenced-dids coord)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (hash-keys (%failover-coord-fenced-ht coord))))
 
 (def (failover-migration-reports coord)
-  (do-with-lock (%failover-coord-mu coord)
+  (with-completion-fifo-gate (%failover-coord-mu coord)
     (reverse (%failover-coord-reports coord))))
 
 (def (failover-wait-disconnect! coord peer-did timeout-sec: (timeout-sec 3.0))
   (let ((waiter #f)
         (already? #f))
-    (do-with-lock (%failover-coord-mu coord)
+    (with-completion-fifo-gate (%failover-coord-mu coord)
       (let ((cur (hash-get (%failover-coord-peers-ht coord) peer-did)))
         (if (and cur (string=? (.@ cur status) "disconnected"))
           (set! already? #t)
@@ -481,7 +482,7 @@
       (unwind-protect
         (latch-waiter-await! waiter timeout-sec)
         ;; REQ-DELC-70: Unwind-protected zero-leak waiter removal on timeout/error/wake!
-        (do-with-lock (%failover-coord-mu coord)
+        (with-completion-fifo-gate (%failover-coord-mu coord)
           (let ((ws (hash-get (%failover-coord-disc-waiters-ht coord) peer-did)))
             (when ws
               (let ((rem (let lp ((xs ws) (acc '()))
@@ -497,7 +498,7 @@
 (def (failover-snapshot-descriptors coord exclude-did: (exclude-did #f))
   (let* ((ledger (%failover-coord-ledger coord))
          (wn     (%failover-coord-wire-node coord))
-         (snap   (do-with-lock (%failover-coord-mu coord)
+         (snap   (with-completion-fifo-gate (%failover-coord-mu coord)
                    (map (lambda (st)
                           (cons st (and (hash-get (%failover-coord-fenced-ht coord) (.@ st node_did)) #t)))
                         (hash-values (%failover-coord-peers-ht coord)))))
@@ -560,7 +561,7 @@
        trigger-reason: (trigger-reason "peer-disconnect")
        federation-policy: (fed-pol EvolvableFederationPolicy.))
   (let* ((fpol   (failover-coordinator-policy coord))
-         (dpol   (do-with-lock (%failover-coord-mu coord)
+         (dpol   (with-completion-fifo-gate (%failover-coord-mu coord)
                    (%failover-coord-disagg-policy coord)))
          (ov     (%failover-coord-overlay coord))
          (ledger (%failover-coord-ledger coord))
@@ -602,7 +603,7 @@
                    (rep (%make-migration-report
                           #f stream-id failed-did "" "" #f
                           trigger-reason 0 0 0 0 #t r)))
-              (do-with-lock (%failover-coord-mu coord)
+              (with-completion-fifo-gate (%failover-coord-mu coord)
                 (set! (%failover-coord-reports coord)
                   (cons rep (%failover-coord-reports coord))))
               (abort-to-control-prompt pt rep)))
@@ -616,7 +617,7 @@
                            #f stream-id failed-did standby-did standby-subc #t
                            trigger-reason 0 0 0 0 #t
                            "defederated-sovereign-spillover-blocked")))
-                (do-with-lock (%failover-coord-mu coord)
+                (with-completion-fifo-gate (%failover-coord-mu coord)
                   (set! (%failover-coord-reports coord)
                     (cons rep (%failover-coord-reports coord))))
                 (abort-to-control-prompt pt rep)))
@@ -636,7 +637,7 @@
                    (zloss?  (and (.@ handoff ok)
                                  (fx= (fx+ sent skipped) total))))
               (when (.@ handoff ok)
-                (do-with-lock (%failover-coord-mu coord)
+                (with-completion-fifo-gate (%failover-coord-mu coord)
                   (let ((cur (hash-get (%failover-coord-peers-ht coord) standby-did)))
                     (when cur
                       (hash-put! (%failover-coord-peers-ht coord)
@@ -670,7 +671,7 @@
                                "cross-bridge-bit31-failover-migration-ok"
                                "local-bit31-failover-migration-ok")
                              (.@ handoff reason)))))
-                (do-with-lock (%failover-coord-mu coord)
+                (with-completion-fifo-gate (%failover-coord-mu coord)
                   (set! (%failover-coord-reports coord)
                     (cons rep (%failover-coord-reports coord))))
                 rep)))))
@@ -688,8 +689,8 @@
        sync-wire-nodes: (sync-wire-nodes '())
        disagg-target-id: (d-tid "disagg-cluster-coordinated")
        failover-target-id: (f-tid "failover-migration-coordinated")
-       disagg-snapshot-path: (d-snap "/tmp/evolution_coord_disagg.json")
-       failover-snapshot-path: (f-snap "/tmp/evolution_coord_failover.json"))
+       disagg-snapshot-path: (d-snap (runtime-scratch-path "evolution_coord_disagg.json"))
+       failover-snapshot-path: (f-snap (runtime-scratch-path "evolution_coord_failover.json")))
   (let* ((m-reps (failover-migration-reports coord))
          ;; Aggregate telemetry across failover migrations + regular handoffs
          (agg-m
@@ -728,7 +729,7 @@
                       snapshot-path: f-snap)))
         ;; Apply both winning champions live
         (disagg-worker-set-policy! (%failover-coord-worker coord) d-champ)
-        (do-with-lock (%failover-coord-mu coord)
+        (with-completion-fifo-gate (%failover-coord-mu coord)
           (set! (%failover-coord-disagg-policy coord) d-champ)
           (set! (%failover-coord-failover-policy coord) f-champ))
         ;; Record champions into their strongly-typed LineageRegistries

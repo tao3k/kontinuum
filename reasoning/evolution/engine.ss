@@ -16,7 +16,7 @@
 ;;;   - `dev/proofs/lean/EvolutionActorHandoffSafety.lean`
 ;;;   - `dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean`
 
-(import :std/sync/mutex-guard
+(import :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime (only-in :clan/poo/object .ref)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
                  agentic-ai-lab-evidence-calibration-spec
@@ -198,7 +198,7 @@
       (fxmax 0 (fx- total-cells 1))
       init-h
       #f
-      (make-mutex 'kont-evolution-engine)
+      (make-completion-fifo-gate 'kont-evolution-engine)
       hw-actuator)))
 
 (def (evolution-engine-epoch-snapshot (eng : evolution-engine))
@@ -220,7 +220,7 @@
 (def (evolution-engine-reset-worker! (eng : evolution-engine))
   (using (s eng :- evolution-engine)
     (let ((hw s.hw-actuator))
-      (with-owned-mutex-wait s.publish-mutex
+      (with-completion-fifo-gate s.publish-mutex
         (set! s.eval-active-sha #f)
         ((evolution-hw-actuator-rollback-reset-fn hw))
         (fx-counter-cas! s.health-flag 0 1))
@@ -262,7 +262,7 @@
       (when pre-unhealthy?
         (fx-counter-cas! s.health-flag 1 0))
       (let-values (((chosen routes final-ep kv-ok? budget-ok? pso-promoted? cal-receipt status-sym)
-                    (with-owned-mutex-wait s.publish-mutex
+                    (with-completion-fifo-gate s.publish-mutex
                       (let* ((cur-ep      (fx-counter-ref s.epoch-counter))
                              (expected-ep (%as-fx (%hget obj "expected_epoch") cur-ep))
                              (healthy?    (fx= (fx-counter-ref s.health-flag) 1))

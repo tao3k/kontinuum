@@ -61,8 +61,8 @@
         capacity-evolve-from-telemetry!)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
-        :std/sync/threads
+        :tao3k/kontinuum/std/ops/completion-gate
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/evolution/transport-interface
@@ -333,7 +333,7 @@
           extra_reason:  (if safe? "ok" "sealed-rebalance-invariant-violated")))))
 
 (def (evolution-evolve-capacity-rebalance-policy!
-       snapshot-path:    (snap-path "/tmp/rt7_capacity_rebalance_policy.json")
+       snapshot-path:    (snap-path (runtime-scratch-path "capacity_rebalance_policy.json"))
        bp-drops:         (bp-drops 0)
        slabs-migrated:   (slabs-mig 0)
        bytes-saved:      (bytes-saved 0))
@@ -385,7 +385,7 @@
   (let ((subc (or lsubc (.@ (ensemble-overlay-status overlay) subcluster_id)))
         (vrpol (%assert-sealed-capacity-policy! rpol)))
     (make-%capacity-coordinator
-      (make-mutex 'capacity-rebalance-coord)
+      (make-completion-fifo-gate 'capacity-rebalance-coord)
       host worker wire-node overlay ledger vrpol dpol subc
       (make-hash-table)
       (make-hash-table)
@@ -394,33 +394,33 @@
       0 0 0 0)))
 
 (def (capacity-coordinator-policy coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (%capacity-coordinator-rebalance-pol coord)))
 
 (def (capacity-coordinator-set-policy! coord pol)
   (let ((vpol (%assert-sealed-capacity-policy! pol)))
-    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
       (set! (%capacity-coordinator-rebalance-pol coord) vpol)
       vpol)))
 
 (def (capacity-rebalance-reports coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (reverse (%capacity-coordinator-reports coord))))
 
 (def (capacity-backpressure-drops coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (%capacity-coordinator-backpressure-drops coord)))
 
 (def (capacity-revoked-drops coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (%capacity-coordinator-revoked-drops coord)))
 
 (def (capacity-cross-tenant-drops coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (%capacity-coordinator-cross-tenant-drops coord)))
 
 (def (capacity-defederated-drops coord)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (%capacity-coordinator-defederated-drops coord)))
 
 ;; ============================================================================
@@ -435,16 +435,16 @@
     (error "capacity-rebalance: invalid tenant quota contract" tenant-id))
   (let ((tc (%make-tenant-contract tenant-id issuer-did subject-did subcluster-id
                                    max-active-streams max-slab-bytes prio 0 0 #f)))
-    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
       (hash-put! (%capacity-coordinator-tenants coord) tenant-id tc)
       tc)))
 
 (def (capacity-tenant-contract coord tenant-id)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
 
 (def (capacity-revoke-tenant! coord tenant-id)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (let ((cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
       (if (not cur)
         #f
@@ -464,7 +464,7 @@
     (call-with-control-prompt gate-tag
       (lambda ()
         (let ((dec
-               (with-owned-mutex-wait mu
+               (with-completion-fifo-gate mu
                  (let* ((tc   (hash-get (%capacity-coordinator-tenants coord) tenant-id))
                         (ex   (hash-get (%capacity-coordinator-active-streams coord) stream-id))
                         (pol  (%capacity-coordinator-rebalance-pol coord))
@@ -531,7 +531,7 @@
       (lambda (aborted-decision) aborted-decision))))
 
 (def (capacity-release-tenant-stream! coord tenant-id stream-id _slab-bytes)
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (let* ((ast (capacity-active-streams-tbl coord))
            (rec (hash-get ast stream-id))
            (cur (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
@@ -563,12 +563,12 @@
                               warm-keys:     (p-warm '())
                               rtt-ms:        (p-rtt 1))
   (let ((pl (make-%peer-load peer-did subcluster-id p-role (max 0 p-load) (max 1 p-cap) p-warm (max 0 p-rtt))))
-    (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+    (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
       (hash-put! (%capacity-coordinator-peers coord) peer-did pl)
       pl)))
 
 (def (capacity-update-peer-load! coord peer-did new-load warm-keys: (new-warm #f))
-  (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
     (let ((pl (hash-get (%capacity-coordinator-peers coord) peer-did)))
       (when pl
         (set! (%peer-load-load pl) (max 0 new-load))
@@ -577,13 +577,13 @@
       pl)))
 
 (def (capacity-peer-utilization-pct coord peer-did)
-  (let ((pl (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+  (let ((pl (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
               (hash-get (%capacity-coordinator-peers coord) peer-did))))
     (if pl (%util-pct (%peer-load-load pl) (%peer-load-max-batch-cap pl)) 0)))
 
 (def (capacity-select-rebalance-target coord source-did required-prefix-keys)
   (let-values (((pol ov ledger wn lsubc ov-st brs defed? cool-w peers)
-                (with-owned-mutex-wait (%capacity-coordinator-mtx coord)
+                (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
                   (let* ((pol    (%capacity-coordinator-rebalance-pol coord))
                          (ov     (%capacity-coordinator-overlay coord))
                          (ledger (%capacity-coordinator-ledger coord))
@@ -639,7 +639,7 @@
     (call-with-control-prompt reb-tag
       (lambda ()
         (let-values (((tc owner src-pl hot-w)
-                      (with-owned-mutex-wait mu
+                      (with-completion-fifo-gate mu
                         (let* ((tc     (hash-get (%capacity-coordinator-tenants coord) tenant-id))
                                (rec    (hash-get (%capacity-coordinator-active-streams coord) stream-id))
                                (owner  (and (pair? rec) (car rec)))
@@ -649,14 +649,14 @@
           (cond
            ((or (not tc) (.@ tc revoked))
             (when (and tc (.@ tc revoked))
-              (with-owned-mutex-wait mu
+              (with-completion-fifo-gate mu
                 (set! (%capacity-coordinator-revoked-drops coord)
                       (+ (%capacity-coordinator-revoked-drops coord) 1))))
             (abort-to-control-prompt reb-tag
               (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
                                       0 0 0 0 0 0 #t 0 "tenant-revoked-or-unknown")))
            ((and owner (not (string=? owner tenant-id)))
-            (with-owned-mutex-wait mu
+            (with-completion-fifo-gate mu
               (set! (%capacity-coordinator-cross-tenant-drops coord)
                     (+ (%capacity-coordinator-cross-tenant-drops coord) 1)))
             (abort-to-control-prompt reb-tag
@@ -678,7 +678,7 @@
                               (capacity-select-rebalance-target coord source-did req-keys)))
                   (when (not dst-pl)
                     (when (string=? sel-reason "defederated-sovereign-rebalance-blocked")
-                      (with-owned-mutex-wait mu
+                      (with-completion-fifo-gate mu
                         (set! (%capacity-coordinator-defederated-drops coord)
                               (+ (%capacity-coordinator-defederated-drops coord) 1))))
                     (abort-to-control-prompt reb-tag
@@ -702,7 +702,7 @@
                          (sent-b    (.@ handoff bytes_sent))
                          (saved-b   (.@ handoff bytes_saved))
                          (zloss?    (and ok? (= (+ mig-n skip-n) (length prefix-slabs)))))
-                    (with-owned-mutex-wait mu
+                    (with-completion-fifo-gate mu
                       (let ((tc2 (hash-get (%capacity-coordinator-tenants coord) tenant-id)))
                         (when (and ok? tc2 (not (.@ tc2 revoked)))
                           (set! (%peer-load-load src-pl)
@@ -716,7 +716,7 @@
                                  ok? tenant-id stream-id source-did dst-did dst-subc cross-br?
                                  src-util dst-util mig-n skip-n sent-b saved-b
                                  zloss? 0 (if ok? "rebalanced" (.@ handoff reason)))))
-                      (with-owned-mutex-wait mu
+                      (with-completion-fifo-gate mu
                         (set! (%capacity-coordinator-reports coord)
                               (cons rep (%capacity-coordinator-reports coord))))
                       rep)))))))))
@@ -728,7 +728,7 @@
 
 (def (capacity-evolve-from-telemetry! coord rebalance-registry
                                       target-id:       (tid "capacity-rebalance-default")
-                                      snapshot-path:   (snap-path "/tmp/rt7_capacity_rebalance_live.json")
+                                      snapshot-path:   (snap-path (runtime-scratch-path "capacity_rebalance_live.json"))
                                       sync-wire-nodes: (sync-nodes '()))
   (let* ((reps       (capacity-rebalance-reports coord))
          (bp-drops   (capacity-backpressure-drops coord))

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Evolution Domain Module: Open Contextual Regime Champion Memory
-;;; (`runtime/evolution/regime-champion-memory.ss`, ADR-0074 Phases 41–44).
+;;; (`reasoning/evolution/regime-champion-memory.ss`, ADR-0074).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO hardcoded regime enums):
 ;;;   - `classify-workload-regime`: derives a canonical, order-independent regime
@@ -19,7 +19,7 @@
 (import (only-in :clan/poo/object .o .@ .call .mix)
         :std/encoding/json
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/regime-markov-predictor
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
@@ -125,7 +125,7 @@
                                   (max-champions : :integer := 64)
                                   (local-auth-min-obs : :integer := 6)
                                   (drift-ttl-transitions : :integer := 16))
-  (let* ((mu           (make-mutex 'kont-regime-champ))
+  (let* ((mu           (make-completion-fifo-gate 'kont-regime-champ))
          (champs       (make-hash-table))
          (supp-until   (make-hash-table))
          (markov-tbl   (new-regime-markov-table markov-row-cap fed-tx-peer-cap
@@ -230,7 +230,7 @@
                                (smap (make-hash-table))
                                (nowg (cur-gen)))
                            (let-values (((tmap1 tmap2)
-                                         (with-owned-mutex-wait mu
+                                         (with-completion-fifo-gate mu
                                            (for-each
                                              (lambda (reg)
                                                (let ((ent (hash-get champs reg)))
@@ -269,7 +269,7 @@
                              (atomic-fxbox-set! eff-pa-b (:- (min max-pa epa) :fixnum) (memory-order release)))
                            (let ((nowg (cur-gen)))
                              (when (and (hash-table? smap) (> eff-cd 0))
-                               (with-owned-mutex-wait mu
+                               (with-completion-fifo-gate mu
                                  (for-each
                                    (lambda (sk)
                                      (let ((exp (hash-get smap sk)))
@@ -282,7 +282,7 @@
                                              (hash-put! supp-until sk clamped))))))
                                    (hash-keys smap))))
                              (when (or (hash-table? tmap1) (hash-table? tmap2))
-                               (with-owned-mutex-wait mu
+                               (with-completion-fifo-gate mu
                                  (markov-restore-json! markov-tbl tmap1 tmap2)))
                              (when (hash-table? cmap)
                                (for-each
@@ -304,7 +304,7 @@
                                                (skey (%suppression-key reg st)))
                                            (when (and ulp? (>= res min-res) (fx>= cd min-cd))
                                              (let ((blocked?
-                                                    (with-owned-mutex-wait mu
+                                                    (with-completion-fifo-gate mu
                                                       (let ((sexp (hash-get supp-until skey)))
                                                         (if (and (integer? sexp) (< nowg sexp))
                                                           #t
@@ -328,7 +328,7 @@
                   (classify-workload-regime rule-list extra-metrics))
               .record-transition!:
                 (lambda ((from-reg : :string) (to-reg : :string) (prev-reg : :string := ""))
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (markov-record-local! markov-tbl prev-reg from-reg to-reg))
                   (void))
               ;; Anti-Sybil bounded federated Markov transition hint seeding (1st-order `"to"` OR
@@ -338,7 +338,7 @@
               .seed-federated-transition!:
                 (lambda ((from-reg : :string) (hint : :string)
                          (weight : :integer := 1) (origin-id : :string := ""))
-                  (let ((granted (with-owned-mutex-wait mu
+                  (let ((granted (with-completion-fifo-gate mu
                                    (markov-seed-federated-hint! markov-tbl from-reg hint weight origin-id #f))))
                     (if granted
                       (begin
@@ -350,7 +350,7 @@
                 (lambda ((from-reg : :string)
                          (min-obs : :integer := eff-pobs)
                          (min-conf-x100 : :integer := eff-pconf))
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (markov-next-gossip-hint! markov-tbl from-reg min-obs min-conf-x100)))
               .predict-next-regime:
                 (lambda ((from-reg : :string)
@@ -358,7 +358,7 @@
                          (min-conf-x100 : :integer := eff-pconf)
                          (prev-reg : :string := ""))
                   (let-values (((pred conf tot _ord)
-                                (with-owned-mutex-wait mu
+                                (with-completion-fifo-gate mu
                                   (markov-predict-backoff markov-tbl prev-reg from-reg min-obs min-conf-x100))))
                     (values pred conf tot)))
               .advance-gen!:
@@ -377,7 +377,7 @@
                          (u    (max 50 (min 200 utility-x100)))
                          (incn (max 1 (min 64 ev-count)))
                          (nowg (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release)))))
-                    (with-owned-mutex-wait mu
+                    (with-completion-fifo-gate mu
                       (let ((prev (unbox last-reg-b)))
                         (when (not (string=? prev reg))
                           (set-box! prev2-reg-b prev)
@@ -405,7 +405,7 @@
                   (let* ((nowg      (fx+ 1 (atomic-fxbox-fetch-add! gen-b 1 (memory-order acquire-release))))
                          (prestage? (eq? (:- (.@ failed-strat name) :symbol) 'predictive-regime-prestage))
                          (evicted
-                          (with-owned-mutex-wait mu
+                          (with-completion-fifo-gate mu
                             (when prestage?
                               (let ((pr (unbox pend-row-b)))
                                 (set-box! pend-pred-b #f)
@@ -461,7 +461,7 @@
                       #f
                       (let ((skey (%suppression-key regime-sig strat)))
                         (let-values (((blocked? keep?)
-                                      (with-owned-mutex-wait mu
+                                      (with-completion-fifo-gate mu
                                         (let ((exp (hash-get supp-until skey)))
                                           (cond
                                            ((and (integer? exp) (< nowg exp))
@@ -519,7 +519,7 @@
                          (ha   (overclock-telemetry-window-host-avail-bytes win))
                          (ilw  (strategy-lane-weights inc)))
                     (let-values (((hit cur-a pred-reg pred-conf next-hit act-row fb-hit)
-                                  (with-owned-mutex-wait mu
+                                  (with-completion-fifo-gate mu
                                     (let* ((prev     (unbox last-reg-b))
                                            (prev2    (unbox prev2-reg-b))
                                            (cur-prev prev2)
@@ -589,7 +589,7 @@
                                      (lane-weights-valid? blw)
                                      (not (string=? (canonical-lane-weights-key blw)
                                                     (canonical-lane-weights-key ilw))))
-                                (with-owned-mutex-wait mu
+                                (with-completion-fifo-gate mu
                                   (set-box! pend-pred-b pred-reg)
                                   (set-box! pend-row-b act-row))
                                 (atomic-fxbox-fetch-add! prestage-b 1 (memory-order relaxed))
@@ -601,7 +601,7 @@
                                ((and culp nulp (>= nres min-res) (>= ncd min-cd)
                                      (string? pred-reg))
                                 (let ((armed?
-                                       (with-owned-mutex-wait mu
+                                       (with-completion-fifo-gate mu
                                          (if (not (equal? (unbox pend-pred-b) pred-reg))
                                            (begin
                                              (set-box! pend-pred-b pred-reg)
@@ -613,7 +613,7 @@
                            ;; 3. Zero-overhead shadow prediction probe when `cur-a == 0`
                            ((and same? (= cur-a 0) (> max-pa 0) (vector? next-hit) (string? pred-reg))
                             (let ((armed?
-                                   (with-owned-mutex-wait mu
+                                   (with-completion-fifo-gate mu
                                      (if (not (equal? (unbox pend-pred-b) pred-reg))
                                        (begin
                                          (set-box! pend-pred-b pred-reg)
@@ -627,7 +627,7 @@
               .list-champions:
                 (lambda ()
                   (let ((nowg (cur-gen)))
-                    (with-owned-mutex-wait mu
+                    (with-completion-fifo-gate mu
                       (let ((sorted (%sort-strings (hash-keys champs))))
                         (map (lambda (r)
                                (let ((ent (hash-get champs r)))
@@ -645,7 +645,7 @@
                       #f
                       (let* ((nowg (cur-gen))
                              (evicted?
-                              (with-owned-mutex-wait mu
+                              (with-completion-fifo-gate mu
                                 (when (> eff-cd 0)
                                   (let ((sk (%suppression-key regime-sig strat)))
                                     (bound-supp! sk nowg)
@@ -661,7 +661,7 @@
                 (lambda ()
                   (let ((nowg (cur-gen)))
                     (let-values (((cnt regs syb confb thaws drows dtexp t1r t1ev t2r t2ev act-cd last-reg)
-                                  (with-owned-mutex-wait mu
+                                  (with-completion-fifo-gate mu
                                     (let ((act 0))
                                       (for-each
                                         (lambda (sk)

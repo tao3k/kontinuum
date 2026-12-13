@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Evolution Domain Module: Federated Strategy Gossip &
-;;; Shadow-Evaluation Admission (`runtime/evolution/federated-strategy-gossip.ss`,
-;;; ADR-0074 Phase 27).
+;;; Shadow-Evaluation Admission (`reasoning/evolution/federated-strategy-gossip.ss`,
+;;; ADR-0074).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO transport coupling):
 ;;;   - Canonical FNV-64 sealing & verification for arbitrary N-lane remote peer
@@ -20,7 +20,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-u8vector)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -237,7 +237,7 @@
 ;;; =========================================================================
 
 (defstruct federated-strategy-inbox
-  ((mu              : :mutex)
+  ((mu              : :object)
    (local-node-id   : :string)
    (max-stale       : :integer)
    (pending-b       :~ box?)
@@ -251,7 +251,7 @@
 (def (new-federated-strategy-inbox (local-node-id : :string) (max-stale-epochs : :integer := 5))
   => federated-strategy-inbox
   (make-federated-strategy-inbox
-    (make-mutex 'kont-fed-strat-inbox)
+    (make-completion-fifo-gate 'kont-fed-strat-inbox)
     local-node-id
     (if (> max-stale-epochs 0) max-stale-epochs 0)
     (box '())
@@ -270,7 +270,7 @@
     (:- (list-ref sorted (quotient (- n 1) 2)) :integer)))
 
 (def (inbox-quarantine-strategy! (box-in : federated-strategy-inbox) (strat-name : :symbol)) => :void
-  (with-owned-mutex-wait (federated-strategy-inbox-mu box-in)
+  (with-completion-fifo-gate (federated-strategy-inbox-mu box-in)
     (hash-put! (federated-strategy-inbox-quarantine-tbl box-in) strat-name #t))
   (void))
 
@@ -290,7 +290,7 @@
       #f)
      (else
       (let ((status
-             (:- (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+             (:- (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
                    (let ((pend (unbox (federated-strategy-inbox-pending-b inb))))
                      (cond
                       ((hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm) 'quarantined)
@@ -313,7 +313,7 @@
                               (min-reserve : :integer)
                               (min-cooldown : :fixnum))
   => :list
-  (:- (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+  (:- (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
         (let* ((raw   (reverse (unbox (federated-strategy-inbox-pending-b inb))))
                (q-tbl (federated-strategy-inbox-quarantine-tbl inb))
                (max-s (federated-strategy-inbox-max-stale inb))
@@ -455,7 +455,7 @@
 
 (def (inbox-stats (inb : federated-strategy-inbox))
   (let-values (((pend qcnt)
-                (with-owned-mutex-wait (federated-strategy-inbox-mu inb)
+                (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
                   (values (length (unbox (federated-strategy-inbox-pending-b inb)))
                           (hash-length (federated-strategy-inbox-quarantine-tbl inb))))))
     (hash ("local_node_id"    (federated-strategy-inbox-local-node-id inb))
@@ -576,7 +576,7 @@
         (last-pub-gen-b (make-atomic-fxbox 0))
         (ae-cursor-b    (make-atomic-fxbox 0))
         (neg-q-b        (box '()))
-        (neg-mu         (make-mutex 'kont-fed-neg-q))
+        (neg-mu         (make-completion-fifo-gate 'kont-fed-neg-q))
         (ae-cap         (if (fx> anti-entropy-budget 0) anti-entropy-budget 0))
         (cad            (if (fx> every-events 1) every-events 1)))
     (.mix (.o name: stage-name
@@ -588,7 +588,7 @@
                                     (if (string? regime-sig) regime-sig "")
                                     (max 50 (min 99 neg-u-x100))
                                     (max 1 ev-n))))
-                    (with-owned-mutex-wait neg-mu
+                    (with-completion-fifo-gate neg-mu
                       (let ((q (unbox neg-q-b)))
                         (if (>= (length q) +max-neg-evidence-queue+)
                           #f
@@ -606,7 +606,7 @@
                          (last-prop #f))
                     ;; 1. Drain queued negative-evidence rollback alerts (bounded by max(1, ae-cap))
                     (let* ((neg-lim   (if (fx> ae-cap 0) ae-cap 1))
-                           (neg-batch (with-owned-mutex-wait neg-mu
+                           (neg-batch (with-completion-fifo-gate neg-mu
                                         (let lp ((xs (reverse (unbox neg-q-b))) (k 0) (take '()))
                                           (if (or (null? xs) (fx>= k neg-lim))
                                             (begin

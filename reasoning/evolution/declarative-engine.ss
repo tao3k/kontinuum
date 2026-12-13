@@ -57,6 +57,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
         :std/encoding/json
         :std/sync/atomic
+        :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
@@ -537,7 +538,7 @@
 (def (run-evolution-engine! target-proto fitness-oracle!
                             engine-cfg: (eng-arg #f)
                             tag-prefix: (tag-prefix "evo")
-                            snapshot-path: (snap-path "/tmp/evolution_champion.json")
+                            snapshot-path: (snap-path (runtime-scratch-path "evolution_champion.json"))
                             promote-fn: (promote-fn! #f))
   (let* ((contract   (.@ target-proto evolvable_contract))
          (domain     (.@ target-proto evolvable_domain))

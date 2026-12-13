@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Evolution Domain Module: Lock-Free Sliding-Window Wave Meter
-;;; (`runtime/evolution/wave-window-meter.ss`, ADR-0074 Phase 25).
+;;; (`reasoning/evolution/wave-window-meter.ss`, ADR-0074).
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP coupling):
 ;;;   - Accumulates real decoded token counts and real microsecond latencies
@@ -14,7 +14,7 @@
 ;;;     `overclock-telemetry-window` (Lean 4 Theorem 27).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
 
 (export wave-window-meter
@@ -26,7 +26,7 @@
         wave-meter-stats)
 
 (defstruct wave-window-meter
-  ((mu                  : :mutex)   ;; protects prev-counter snapshot on rare slow-cadence harvest
+  ((mu                  : :object)  ;; protects prev-counter snapshot on rare slow-cadence harvest
    (window-waves-b      : :t)       ;; atomic-fxbox: waves in current window
    (window-tokens-b     : :t)       ;; atomic-fxbox: decoded tokens in current window
    (window-us-b         : :t)       ;; atomic-fxbox: elapsed microseconds in current window
@@ -42,7 +42,7 @@
 
 (def (new-wave-window-meter) => wave-window-meter
   (make-wave-window-meter
-    (make-mutex 'kont-wave-meter)
+    (make-completion-fifo-gate 'kont-wave-meter)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -89,7 +89,7 @@
                                  (host-pressure-level : :fixnum)
                                  (ulp0-clean? : :boolean))
   => overclock-telemetry-window
-  (with-owned-mutex-wait m.mu
+  (with-completion-fifo-gate m.mu
     (let* ((_waves  (atomic-fxbox-swap! m.window-waves-b 0 (memory-order acquire-release)))
            (tokens  (atomic-fxbox-swap! m.window-tokens-b 0 (memory-order acquire-release)))
            (el-us   (atomic-fxbox-swap! m.window-us-b 0 (memory-order acquire-release)))
