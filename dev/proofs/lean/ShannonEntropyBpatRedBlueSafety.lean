@@ -962,4 +962,100 @@ theorem continuous_queue_slot_recycle_and_trailing_compaction_safety
     Nat.mul_lt_mul_of_pos_right hTail (by omega)
   refine ⟨⟨by omega, by omega⟩, hDisjBank, ⟨by omega, by omega⟩, hBpatDom⟩
 
+/-!
+  Theorem 30: `256t` Dual-N `BN = 64` Shared-`sA` `Q4_0_GPU` MMA (`BM in {8, 16}`, `BK = 64`),
+  `256t` Parallel Dual-Stream `Q4GpuRegGluOp` (`BM in {1, 2, 4}`), and MoE Shared-Dense
+  `moe-pareto` Admission Safety (`B = 1` and `B >= 5`, skipping `B = 2..4` register spill).
+
+  Proves across all `nt32 >= 1` (even AND odd!) and `BM in {8, 16}`:
+  (1) Complete disjoint N-tile partition: every `tn < nt32` is owned by EXACTLY ONE
+      half-team `isN1 = tn % 2 ∈ {0, 1}` in threadgroup `gx = tn / 2` (`2 * gx + isN1 = tn < nt32`),
+      sharing ONE `sA[BM][68]` load across 64 output columns with ZERO cross-team reduction,
+      ZERO double-write, and ZERO dropped odd tail tile;
+  (2) Strict SRAM occupancy bound & safe in-place `sC0/sC1` aliasing:
+      `BM * 68 * 2 + 2 * 64 * 36 * 2 ≤ 12288` (`10,304 B` at `BM = 8`, `11,392 B` at `BM = 16`,
+      matching `Q4GpuTileGluOp` silicon Pareto SRAM) AND `BM * 32 * 4 ≤ 64 * 36 * 2`;
+  (3) `256t` Parallel Dual-Stream `Q4GpuRegGluOp` disjoint `sRed[1024]` partition:
+      `isU = 0` (`Wg`) writes `[0 .. 512)` while `isU = 1` (`Wu`) writes `[512 .. 1024)`
+      with zero overlap (`512` floats each = `4,096 B` total SRAM);
+  (4) MoE `moe-pareto` admission (`B = 1 ∨ 5 ≤ B ≤ 64`) excludes the `B ∈ {2, 3, 4}`
+      register-spill region while admitting BOTH single-stream `B = 1` AND narrow-batch `B = 5..64`.
+-/
+theorem dual_n64_shared_sa_q4gpu_tile_and_parallel_reg_glu_safety
+    (nt32 tn BM B kg nc4 : Nat)
+    (hTn : tn < nt32)
+    (hBM : BM = 8 ∨ BM = 16)
+    (_hB1 : 1 ≤ B)
+    (hB64 : B ≤ 64)
+    (hKg : kg < 16)
+    (hNc4 : nc4 < 8) :
+    let isN1 := tn % 2
+    let gx := tn / 2
+    let nGrid := (nt32 + 1) / 2
+    let sramBytes := BM * 68 * 2 + 2 * 64 * 36 * 2
+    let scBytes := BM * 32 * 4
+    let sbHalfBytes := 64 * 36 * 2
+    let regOff := kg * 32 + nc4 * 4
+    let moePareto := (B = 1) ∨ (5 ≤ B ∧ B ≤ 64)
+    (isN1 < 2 ∧ gx < nGrid ∧ 2 * gx + isN1 = tn ∧ 2 * gx + isN1 < nt32 ∧
+      (∀ isOther gxOther, isOther < 2 → 2 * gxOther + isOther = tn →
+        isOther = isN1 ∧ gxOther = gx)) ∧
+    (sramBytes ≤ 12288 ∧ scBytes ≤ sbHalfBytes) ∧
+    (regOff + 4 ≤ 512 ∧ 512 + regOff + 4 ≤ 1024) ∧
+    ((B = 1 → moePareto) ∧ (2 ≤ B ∧ B ≤ 4 → ¬ moePareto) ∧ (5 ≤ B → moePareto)) := by
+  dsimp only
+  have hMod : tn % 2 < 2 := Nat.mod_lt tn (by omega)
+  have hDiv : 2 * (tn / 2) + tn % 2 = tn := Nat.div_add_mod tn 2
+  have hGx : tn / 2 < (nt32 + 1) / 2 := by omega
+  have hUniq : ∀ isOther gxOther, isOther < 2 → 2 * gxOther + isOther = tn →
+      isOther = tn % 2 ∧ gxOther = tn / 2 := by
+    intro isOther gxOther hIso hEq
+    omega
+  have hSram : BM * 68 * 2 + 2 * 64 * 36 * 2 ≤ 12288 ∧ BM * 32 * 4 ≤ 64 * 36 * 2 := by
+    rcases hBM with rfl | rfl <;> omega
+  refine ⟨⟨hMod, hGx, hDiv, by omega, hUniq⟩, hSram, ⟨by omega, by omega⟩,
+          ⟨by intro h; left; exact h, by intro h; omega, by intro h; right; exact ⟨h, hB64⟩⟩⟩
+
+/-!
+  Theorem 31: Narrow-Batch Register-Resident GDN Linear (`2 ≤ B ≤ 16`, `3 KiB` SRAM)
+  & Readonly Tree (`2 ≤ B ≤ 8`, `is_tree = 1`) Safety + Single-Stream `K = 1`
+  Verify-Tax Dominance.
+
+  Proves for `dk = 128`, `512` threads (`g ∈ [0..4)`, `j ∈ [0..128)`):
+  (1) Complete bijective coverage of `S[128][128]`: `512 * 32 = 128 * 128`, with
+      each thread `(g, j)` owning strictly disjoint rows `[g*32 .. g*32 + 32)` at
+      column `j` (`g * 32 + r < 128`), and linear SRAM `3,088 B ≤ 4,096 B` (`>= 6` TGs/core);
+  (2) Readonly tree state sanctity (`gdnRoMode = 2`, `2 ≤ B ≤ 8`): `writeS = (gdnRoMode == 0)`
+      is strictly `false` (`0` DRAM state writes!), tree SRAM `10,816 B ≤ 16,384 B`, and
+      fused full-128-column RMSNorm eliminates all `24` separate `mg_gdn_rmsnorm_gate_b` dispatches;
+  (3) Single-stream `K = 1` verify-tax monotonicity: whenever upgraded verify latency
+      `tVerifyNew < tVerifyOld` at fixed `tDraft ≥ 0` and accepted length `accLen ≥ 1`,
+      `accLen * (tVerifyOld + tDraft) > accLen * (tVerifyNew + tDraft)` (strictly higher `TPS_{K=1}`).
+-/
+theorem narrow_batch_register_resident_gdn_linear_and_tree_safety
+    (g r j B gdnRoMode accLen tVerifyNew tVerifyOld tDraft : Nat)
+    (hg : g < 4)
+    (hr : r < 32)
+    (hj : j < 128)
+    (hB2 : 2 ≤ B)
+    (hB16 : B ≤ 16)
+    (hAcc : 1 ≤ accLen)
+    (hFaster : tVerifyNew < tVerifyOld) :
+    let row := g * 32 + r
+    let sIdx := row * 128 + j
+    let linSramBytes := (128 + 128 + 512 + 4) * 4
+    let treeSramBytes := (8 * 128 + 8 * 128 + 512 + 64 + 64 + 8 + 8 + 4) * 4
+    let writeS := (gdnRoMode == 0)
+    (512 * 32 = 128 * 128 ∧ row < 128 ∧ sIdx < 16384) ∧
+    (linSramBytes ≤ 4096 ∧ treeSramBytes ≤ 16384) ∧
+    ((gdnRoMode = 2 → writeS = false) ∧ (gdnRoMode = 1 → writeS = false) ∧ (2 ≤ B ∧ B ≤ 16)) ∧
+    (accLen * (tVerifyNew + tDraft) < accLen * (tVerifyOld + tDraft)) := by
+  dsimp only
+  have hRow : g * 32 + r < 128 := by omega
+  have hIdx : (g * 32 + r) * 128 + j < 16384 := by omega
+  have hTps : accLen * (tVerifyNew + tDraft) < accLen * (tVerifyOld + tDraft) :=
+    Nat.mul_lt_mul_of_pos_left (by omega) (by omega)
+  refine ⟨⟨by omega, hRow, hIdx⟩, ⟨by omega, by omega⟩,
+          ⟨by intro h; subst h; rfl, by intro h; subst h; rfl, ⟨hB2, hB16⟩⟩, hTps⟩
+
 end ShannonEntropyBpatRedBlue

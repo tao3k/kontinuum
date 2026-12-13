@@ -22,6 +22,8 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -126,7 +128,8 @@
                   "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b" "mg_gqa_vgrp_d512_b")
                 (if (gpu-prog-has-recurrent? prog)
                   '("mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
-                    "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1")
+                    "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1"
+                    "mg_gdn_recurrence_narrow_b" "mg_gdn_recurrence_tree_narrow_b")
                   '())
                 (if (gpu-program-has-moe? prog)
                   '("mg_router_sel_mass_b")
@@ -144,14 +147,30 @@
       (lambda ()
         (let ((m4 (make-u32vector 4 0)) (nops (gpu-prog-op-count prog)))
           (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
-          ;; Warm narrow-batch `B=8` GPU residency & verify-GQA PSOs once before Turn 1
+          ;; Warm narrow-batch `B=4` (linear + snapshot/replay) and `B=8` (readonly tree `ro=2`)
+          ;; so live speculative waves never stall on Metal PSO JIT or snapshot buffer allocation.
           (gpu-prog-ensure-batch-capacity! prog 8)
-          (let ((tok8 (make-s32vector 8 0)) (out8 (make-s32vector 8 -1)) (st4 (make-u32vector 4 0)))
-            (when (fx= (gpu-prog-begin-wave! prog tok8 8 0 #f) 0)
+          (let* ((tok4 (make-s32vector 4 0)) (out4 (make-s32vector 4 -1))
+                 (tok8 (make-s32vector 8 0)) (out8 (make-s32vector 8 -1))
+                 (st4  (make-u32vector 4 0))
+                 (par8 (s32vector -1 0 1 2 0 1 2 3))
+                 (kst  (make-emmu-kv-tree 64)))
+            (when (fx= (gpu-prog-begin-wave! prog tok4 4 1 #f) 0)
+              (let ((tk (graph-tape-submit-range! tenc 0 nops 4 0 1 0)))
+                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                (gpu-prog-release-tickets! prog)
+                (gpu-prog-end-wave! prog 4 1 0 out4 st4)
+                (when (gpu-prog-has-recurrent? prog)
+                  (gpu-prog-recur-restore-and-replay! prog 2))))
+            (emmu-kv-stage-tree! kst 0 tok8 par8 8 #f #f 8)
+            (emmu-kv-pack-plan-u8! kst 0 1)
+            (when (fx= (gpu-prog-begin-wave! prog tok8 8 1 (emmu-kv-tree-state-plan-u8 kst)) 0)
               (let ((tk (graph-tape-submit-range! tenc 0 nops 8 0 1 0)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                 (gpu-prog-release-tickets! prog)
-                (gpu-prog-end-wave! prog 8 1 1 out8 st4))))))
+                (gpu-prog-end-wave! prog 8 1 0 out8 st4)
+                (when (gpu-prog-has-recurrent? prog)
+                  (gpu-prog-recur-restore-and-replay! prog 2)))))))
       (lambda ()
         (model-session-reset! sess))))
   (void))
@@ -175,7 +194,7 @@
                        (else (not (not enable-q4gpu?)))))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
          (_q4rw  (when q4ar (q4gpu-arena-install-rewriter!
-                              q4ar tenc 'pareto-f32 (if (gpu-program-has-moe? g) 4 1) 64)))
+                              q4ar tenc (if (gpu-program-has-moe? g) 'moe-pareto 'pareto-f32) 1 64)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))

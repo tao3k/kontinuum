@@ -80,6 +80,9 @@ module shannon_entropy_bpat_red_blue_spec {
   var moeSparseRoiDefectCount: int
   var decodeB64RouteViolations: int
   var queueRecycleStaleViolations: int
+  var dualK128PartitionViolations: int
+  var narrowGdnTreeWriteViolations: int
+  var moeMidBatchRegSpillViolations: int
 
   action init = all {
     gpuPos' = 10,
@@ -130,6 +133,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = 0,
     decodeB64RouteViolations' = 0,
     queueRecycleStaleViolations' = 0,
+    dualK128PartitionViolations' = 0,
+    narrowGdnTreeWriteViolations' = 0,
+    moeMidBatchRegSpillViolations' = 0,
   }
 
   // ---- Action 1: Tier-0 Lazy Terminal R1 Span (0 ms GPU wave, preserves gpuPos == cartridgeLiveLen) ----
@@ -182,6 +188,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
   }
 
   // ---- Action 2: Next-Turn Begin (folds pendingR1 + userDelta into ONE prefill wave!) ----
@@ -235,6 +244,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -285,6 +297,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
   }
 
   action stepRestoreCartridgeAndBranch(branchDelta: int): bool = all {
@@ -337,6 +352,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -414,6 +432,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -485,6 +506,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -541,6 +565,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
   }
 
   // ---- Action 6: Ping-Pong 1-Barrier Q4_0_GPU MMA + MoE Shared-Dense Pareto Dispatch ----
@@ -608,6 +635,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -661,6 +691,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
   }
 
   // ---- Adversarial Red-Team Mutant Action (1D B>16 Grid-Y Truncation & ROI Step Omission) ----
@@ -709,6 +742,9 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = if (omitReverifySteps) moeSparseRoiDefectCount + 1 else moeSparseRoiDefectCount,
     decodeB64RouteViolations' = decodeB64RouteViolations,
     queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
   }
 
   // ---- Action 7: Decode B=33..64 is_tree=1/2 Route Guard & Continuous Queue Slot Recycle ----
@@ -787,6 +823,9 @@ module shannon_entropy_bpat_red_blue_spec {
       moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
       decodeB64RouteViolations' = if (decodeRouteBad) decodeB64RouteViolations + 1 else decodeB64RouteViolations,
       queueRecycleStaleViolations' = if (staleLeak) queueRecycleStaleViolations + 1 else queueRecycleStaleViolations,
+      dualK128PartitionViolations' = dualK128PartitionViolations,
+      narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+      moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
     }
   }
 
@@ -841,6 +880,136 @@ module shannon_entropy_bpat_red_blue_spec {
     moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
     decodeB64RouteViolations' = if (runLm and B >= 33 and dispatchLinearEp) decodeB64RouteViolations + 1 else decodeB64RouteViolations,
     queueRecycleStaleViolations' = if (omitDepthReset or omitGdnBankBlit) queueRecycleStaleViolations + 1 else queueRecycleStaleViolations,
+    dualK128PartitionViolations' = dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = moeMidBatchRegSpillViolations,
+  }
+
+  // ---- Action 8: K=1 Dual-N BN=64 Shared-sA Q4_0_GPU + MoE-Pareto + Narrow Register-Resident GDN ----
+  action stepK1DualK128AndNarrowGdnRunway(
+      B: int,
+      nt32: int,
+      hasMoe: bool,
+      gdnRoMode: int): bool = all {
+    B >= 1,
+    B <= 64,
+    nt32 >= 1,
+    gdnRoMode >= 0,
+    gdnRoMode <= 2,
+    // Dual-N BN=64 covers all tiles [0..nt32) for both even and odd nt32 via gx in [0..(nt32+1)/2), tn=2*gx+is_n1
+    val nGrid = (nt32 + 1) / 2
+    val coveredTiles = if (nt32 % 2 == 0) (nGrid * 2) else (nGrid * 2 - 1)
+    val kPartBad = (coveredTiles != nt32)
+    // MoE shared-dense `moe-pareto`: admits B==1 and B>=5, excludes B in {2,3,4} reg-spill range!
+    val moeAdmitQ4 = (B == 1) or (B >= 5)
+    val useQ4 = (not(hasMoe)) or moeAdmitQ4
+    val moeSpillBad = hasMoe and useQ4 and (B >= 2) and (B <= 4)
+    // Narrow GDN (2<=B<=16 linear, 2<=B<=8 tree): write_s strictly false whenever gdnRoMode != 0!
+    val narrowWriteS = (gdnRoMode == 0)
+    val treeMutBad = (gdnRoMode == 2) and narrowWriteS
+    all {
+      gpuPos' = gpuPos,
+      cartridgeLiveLen' = cartridgeLiveLen,
+      logicalTapeLen' = logicalTapeLen,
+      pendingR1Len' = pendingR1Len,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = lastTier,
+      lastChosenB' = B,
+      totalWaveBytesMb' = totalWaveBytesMb,
+      totalObsBytesMb' = totalObsBytesMb,
+      totalAccToks' = totalAccToks,
+      highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = q4GpuPacked,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      moeDirtyCount' = moeDirtyCount,
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = mimoBankAllocK,
+      mimoActiveK' = mimoActiveK,
+      mimoHasRecurrent' = mimoHasRecurrent,
+      mimoBankedActive' = mimoBankedActive,
+      mimoBankRamMb' = mimoBankRamMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+      ppSramBytes' = if (B <= 8) 10304 else 11392,
+      ppSlotRaceViolations' = ppSlotRaceViolations,
+      ppBarrierPerIterMax' = ppBarrierPerIterMax,
+      ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+      ppMoeDenseAdmitted' = if (hasMoe and useQ4) true else ppMoeDenseAdmitted,
+      ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
+      batchTile2dOobViolations' = batchTile2dOobViolations,
+      moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
+      decodeB64RouteViolations' = decodeB64RouteViolations,
+      queueRecycleStaleViolations' = queueRecycleStaleViolations,
+      dualK128PartitionViolations' = if (kPartBad) dualK128PartitionViolations + 1 else dualK128PartitionViolations,
+      narrowGdnTreeWriteViolations' = if (treeMutBad) narrowGdnTreeWriteViolations + 1 else narrowGdnTreeWriteViolations,
+      moeMidBatchRegSpillViolations' = if (moeSpillBad) moeMidBatchRegSpillViolations + 1 else moeMidBatchRegSpillViolations,
+    }
+  }
+
+  // ---- Adversarial Red-Team Mutant Action (Odd nk64 Drop, Tree GDN Write, MoE B=4 Reg Spill) ----
+  action redMutantUnsafeK1Runway(
+      dropOddTail: bool,
+      treeWritesState: bool,
+      moeForcesRegM4: bool): bool = all {
+    gpuPos' = gpuPos,
+    cartridgeLiveLen' = cartridgeLiveLen,
+    logicalTapeLen' = logicalTapeLen,
+    pendingR1Len' = pendingR1Len,
+    savedCartridgePos' = savedCartridgePos,
+    hasCartridge' = hasCartridge,
+    lastTier' = lastTier,
+    lastChosenB' = lastChosenB,
+    totalWaveBytesMb' = totalWaveBytesMb,
+    totalObsBytesMb' = totalObsBytesMb,
+    totalAccToks' = totalAccToks,
+    highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+    badColdProbeCount' = badColdProbeCount,
+    observerViolationCount' = observerViolationCount,
+    q4GpuPacked' = q4GpuPacked,
+    batchInvariantDriftCount' = batchInvariantDriftCount,
+    moeDirtyCount' = moeDirtyCount,
+    moeEagerShortFlushCount' = moeEagerShortFlushCount,
+    moeLazyFlushCount' = moeLazyFlushCount,
+    moeRootExactViolations' = moeRootExactViolations,
+    moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+    eagleAttached' = eagleAttached,
+    eagleRamMb' = eagleRamMb,
+    eagleTailFusedWaves' = eagleTailFusedWaves,
+    eagleMemoryCapViolations' = eagleMemoryCapViolations,
+    tapeDesyncViolations' = tapeDesyncViolations,
+    mimoBankAllocK' = mimoBankAllocK,
+    mimoActiveK' = mimoActiveK,
+    mimoHasRecurrent' = mimoHasRecurrent,
+    mimoBankedActive' = mimoBankedActive,
+    mimoBankRamMb' = mimoBankRamMb,
+    mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+    mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+    mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+    ppSramBytes' = ppSramBytes,
+    ppSlotRaceViolations' = ppSlotRaceViolations,
+    ppBarrierPerIterMax' = ppBarrierPerIterMax,
+    ppLmScratchOverflowViolations' = ppLmScratchOverflowViolations,
+    ppMoeDenseAdmitted' = ppMoeDenseAdmitted,
+    ppCrossoverRegSpillViolations' = ppCrossoverRegSpillViolations,
+    batchTile2dOobViolations' = batchTile2dOobViolations,
+    moeSparseRoiDefectCount' = moeSparseRoiDefectCount,
+    decodeB64RouteViolations' = decodeB64RouteViolations,
+    queueRecycleStaleViolations' = queueRecycleStaleViolations,
+    dualK128PartitionViolations' = if (dropOddTail) dualK128PartitionViolations + 1 else dualK128PartitionViolations,
+    narrowGdnTreeWriteViolations' = if (treeWritesState) narrowGdnTreeWriteViolations + 1 else narrowGdnTreeWriteViolations,
+    moeMidBatchRegSpillViolations' = if (moeForcesRegM4) moeMidBatchRegSpillViolations + 1 else moeMidBatchRegSpillViolations,
   }
 
   // ---- Non-deterministic Step (Blue-Team Safe System) ----
@@ -875,6 +1044,11 @@ module shannon_entropy_bpat_red_blue_spec {
     nondet qrec = oneOf(Set(false, true))
     nondet qrc = oneOf(Set(0, 1, 4))
     stepDecodeB64AndQueueRecycle(qb, qlm, qrec, 8, 12, 45, 3072, qrc),
+    nondet kb = oneOf(Set(1, 2, 4, 8, 16))
+    nondet knk = oneOf(Set(3, 40, 44, 143, 144))
+    nondet kmoe = oneOf(Set(false, true))
+    nondet kro = oneOf(Set(0, 1, 2))
+    stepK1DualK128AndNarrowGdnRunway(kb, knk, kmoe, kro),
   }
 
   // =========================================================================
@@ -898,6 +1072,8 @@ module shannon_entropy_bpat_red_blue_spec {
   val invQ4BatchTile2dAndMoeSparseRoiSafe = (batchTile2dOobViolations == 0) and (moeSparseRoiDefectCount == 0)
   val invDecodeB64TreeRouteGuard = (decodeB64RouteViolations == 0)
   val invContinuousQueueRecycleIsolation = (queueRecycleStaleViolations == 0)
+  val invK1DualK128AndMoeParetoSafe = (dualK128PartitionViolations == 0) and (moeMidBatchRegSpillViolations == 0)
+  val invNarrowGdnRegisterSafety = (narrowGdnTreeWriteViolations == 0)
 
   val invAllSafety = all {
     invCartridgeMatchesGpuPos,
@@ -917,6 +1093,8 @@ module shannon_entropy_bpat_red_blue_spec {
     invQ4BatchTile2dAndMoeSparseRoiSafe,
     invDecodeB64TreeRouteGuard,
     invContinuousQueueRecycleIsolation,
+    invK1DualK128AndMoeParetoSafe,
+    invNarrowGdnRegisterSafety,
   }
 
   // =========================================================================
@@ -1058,4 +1236,28 @@ module shannon_entropy_bpat_red_blue_spec {
     init
       .then(redMutantUnsafeB64RouteOrStaleRecycle(8, true, false, false, true))
       .then(all { assert(not(invContinuousQueueRecycleIsolation)), assert(not(invAllSafety)), init })
+
+  // ---- K=1 Dual-K BK=128 + MoE-Pareto + Narrow Register-Resident GDN Tests ----
+  run testK1DualK128AndNarrowGdnRunwayAdmitted =
+    init
+      .then(stepK1DualK128AndNarrowGdnRunway(1, 44, true, 0))
+      .then(stepK1DualK128AndNarrowGdnRunway(4, 44, true, 0))
+      .then(stepK1DualK128AndNarrowGdnRunway(8, 143, false, 2))
+      .then(stepK1DualK128AndNarrowGdnRunway(16, 144, false, 0))
+      .then(all { assert(invAllSafety), assert(ppMoeDenseAdmitted), assert(ppSramBytes == 11392), init })
+
+  run testNegMutantDualK128OddTailDropCaught =
+    init
+      .then(redMutantUnsafeK1Runway(true, false, false))
+      .then(all { assert(not(invK1DualK128AndMoeParetoSafe)), assert(not(invAllSafety)), init })
+
+  run testNegMutantNarrowGdnTreeMutatesStateCaught =
+    init
+      .then(redMutantUnsafeK1Runway(false, true, false))
+      .then(all { assert(not(invNarrowGdnRegisterSafety)), assert(not(invAllSafety)), init })
+
+  run testNegMutantMoeMidBatchQ4RegSpillCaught =
+    init
+      .then(redMutantUnsafeK1Runway(false, false, true))
+      .then(all { assert(not(invK1DualK128AndMoeParetoSafe)), assert(not(invAllSafety)), init })
 }

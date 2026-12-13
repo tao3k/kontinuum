@@ -84,7 +84,7 @@
    (n-tensors         : :fixnum)
    (pack-bytes        : :fixnum)
    (pack-ms           : :flonum)
-   ;; K-Major `Q4_0_GPU` Reg (`m1`, `m2`, `m4`) + Lean MMA (`m8`, `m16`) + `256t` Parallel GLU
+   ;; K-Major `Q4_0_GPU` Reg (`m1`, `m2`, `m4`) + Dual-N `BN=64` Shared-`sA` MMA (`m8`, `m16`) + `256t` Parallel GLU
    (p-rlin-m1         : :fixnum) (p-rlin-m2         : :fixnum) (p-rlin-m4         : :fixnum)
    (p-lin-m8          : :fixnum) (p-lin-m16         : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
@@ -292,11 +292,13 @@
                        ((fx<= eff-b 8)            a.p-lin-m8)
                        ((fx<= eff-b 64)           a.p-lin-m16)
                        (else -1)))
+           (bx   (if (and reg? (fx<= eff-b 4)) 128 256))
+           (gx   (if (and reg? (fx<= eff-b 4)) (%cdiv N 32) (%cdiv N 64)))
            (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
       (if (fx< pso 0)
         #f
         (begin
-          (emit-tg! pso (%cdiv N 32) gy 1 128 1 1
+          (emit-tg! pso gx gy 1 bx 1 1
                     `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
                     `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
           #t)))))
@@ -316,7 +318,10 @@
       (graph-tape-set-op-rewriter!
         tenc (list 'q4gpu-pareto mode min-b max-b rev)
         (lambda (i op B emit-tg! rem)
-          (if (or (fx> B max-b) (fx< B min-b))
+          (if (or (fx> B max-b) (fx< B min-b)
+                  ;; Lean Theorem 30 (`moe-pareto`): accelerate `B = 1` AND `B >= 5`,
+                  ;; bypassing the `B in {2..4}` MoE dense `Q4GpuReg m4` spill region.
+                  (and (eq? mode 'moe-pareto) (fx>= B 2) (fx<= B 4)))
             0
             (let ((fp (and (fx>= i 0) (fx< i flen) (vector-ref fplan i))))
               (cond
@@ -372,12 +377,10 @@
                                               ((fx<= B 8)            a.p-glu-m8)
                                               ((fx<= B 64)           a.p-glu-m16)
                                               (else -1)))
-                                   (gy  (if (fx<= B 16) 1 (%cdiv B 16)))
-                                   ;; Unified `256t` parallel `Wg`/`Wu` for `B = 5..64`!
-                                   (bx  (if (and reg? (fx<= B 4)) 128 256)))
+                                   (gy  (if (fx<= B 16) 1 (%cdiv B 16))))
                               (if (fx< pso 0) 0
                                 (begin
-                                  (emit-tg! pso nt32 gy 1 bx 1 1
+                                  (emit-tg! pso nt32 gy 1 256 1 1
                                             `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
                                               (2 ,(%h-dev (u32vector-ref op 1))) (3 ,(%h-dev (u32vector-ref op 2))))
                                             `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))
@@ -389,14 +392,15 @@
                                           ((fx<= B 8)           a.p-lm-m8)
                                           ((fx<= B 64)          a.p-lm-m16)
                                           (else -1)))
-                               (gy  (if (fx<= B 16) 1 (%cdiv B 16))))
+                               (gy  (if (fx<= B 16) 1 (%cdiv B 16)))
+                               (bx  (if (and reg? (fx= B 1)) 128 256)))
                           (if (not (and bid (fx>= pso 0) (fx>= a.p-argmax-red 0)))
                             0
                             (let* ((V (u32vector-ref op 25)) (K (u32vector-ref op 26)) (f0 (u32vector-ref op 33))
-                                   (nb (%cdiv V 32))
+                                   (nb (if (and reg? (fx= B 1)) (%cdiv V 32) (%cdiv V 64)))
                                    (b0 (u32vector-ref op 1)) (b2 (u32vector-ref op 3))
                                    (b3 (u32vector-ref op 4)) (b4 (u32vector-ref op 5)) (b5 (u32vector-ref op 6)))
-                              (emit-tg! pso nb gy 1 128 1 1
+                              (emit-tg! pso nb gy 1 bx 1 1
                                         `((0 ,(%h-dev bid)) (1 ,(%h-dev b0)) (2 ,(%h-dev b2)) (3 ,(%h-dev b3)))
                                         `((4 ,V) (5 ,K) (6 ,B) (7 ,f0) (8 ,nb)))
                               (emit-tg! a.p-argmax-red B 1 1 256 1 1

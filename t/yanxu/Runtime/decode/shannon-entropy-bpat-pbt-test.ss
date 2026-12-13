@@ -14,6 +14,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/banked-gdn-mimo-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
@@ -593,4 +594,62 @@
         (set! seen '())
         (hash-clear! (graph-tape-encoder-pso-cache enc))
         (graph-tape-encode-range! enc 0 1 64 0 #f 0)
-        (check (and (member "mg_epistemic_super32_attn_d256_b" seen) #t) => #t)))))
+        (check (and (member "mg_epistemic_super32_attn_d256_b" seen) #t) => #t)))
+
+    (test-case "24. Lean Theorems 30-31: 5-Backend Dual-K BK=128 Q4_0_GPU, 256t Parallel RegGlu & Narrow GDN"
+      ;; 1. Verify all 5 GPU backends lower `moe-gdn-decode-tiles` (5 kernels incl. narrow linear & tree GDN)
+      ;;    and upgraded Dual-N `BN=64` Shared-`sA` `Q4_0_GPU` tiles with ZERO raw vendor GPU tokens!
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-moe-gdn-decode-tiles-ast L)) 5) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-moe-gdn-decode-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (let* ((gdn-ast (emit-moe-gdn-decode-tiles-ast MetalTileLowering.))
+             (gnames  (map cadr gdn-ast))
+             (q4-ast  (emit-gpu-native-quant-tiles-ast MetalTileLowering.))
+             (qnames  (map cadr q4-ast)))
+        (check (and (memq 'mg_gdn_recurrence_narrow_b gnames) #t) => #t)
+        (check (and (memq 'mg_gdn_recurrence_tree_narrow_b gnames) #t) => #t)
+        (check (and (memq 'mg_qmm_q4gpu_m8 qnames) #t) => #t)
+        (check (and (memq 'mg_lmhead_q4gpu_m16 qnames) #t) => #t)
+        (check (= (.@ Q4GpuTileLinearOp. bn) 64) => #t)
+        (check (= (.@ Q4GpuTileLinearOp. warps) 8) => #t)
+        (check (= (.@ Q4GpuTileLmHeadOp. bn) 64) => #t)
+        (check (= (.@ Q4GpuRegGluOp. warps) 8) => #t)))
+
+    (test-case "25. Lean Theorem 31: Narrow GDN Linear/Tree Single-Dispatch Routing vs Prefill WY"
+      (let* ((op (make-u32vector 40 0))
+             (seen '())
+             (ro-mode 0)
+             (next-id 10)
+             (read-op (lambda (_idx dst)
+                        (do ((k 0 (fx+ k 1))) ((fx>= k 40))
+                          (u32vector-set! dst k (u32vector-ref op k)))))
+             (resolve (lambda (_slot name _sk _ht _tt _hb _b64)
+                        (set! seen (cons name seen))
+                        (let ((id next-id)) (set! next-id (fx+ next-id 1)) id)))
+             (enc (new-graph-tape-encoder 1 read-op resolve (lambda (_t _n _s) 0)
+                                          (lambda (ws) (u32vector-fill! ws 0) (u32vector-set! ws 1 ro-mode)))))
+        ;; Synthetic Op 19 (`GDN_RECURRENCE`): `nk=16, nv=32, dk=128, act=1`
+        (u32vector-set! op 0 19)
+        (u32vector-set! op 25 16) (u32vector-set! op 26 32) (u32vector-set! op 27 128) (u32vector-set! op 28 1)
+        ;; 1. Linear `B = 8, ro = 0`: SINGLE dispatch `mg_gdn_recurrence_narrow_b`, ZERO `mg_gdn_rmsnorm_gate_b`!
+        (set! ro-mode 0) (set! seen '()) (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (check (= (graph-tape-encode-range! enc 0 1 8 16 #t 0) 1) => #t)
+        (check (and (member "mg_gdn_recurrence_narrow_b" seen) #t) => #t)
+        (check (member "mg_gdn_rmsnorm_gate_b" seen) => #f)
+        ;; 2. Linear `B = 16, ro = 0`: SINGLE dispatch `mg_gdn_recurrence_narrow_b`!
+        (set! ro-mode 0) (set! seen '()) (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (check (= (graph-tape-encode-range! enc 0 1 16 16 #t 0) 1) => #t)
+        (check (and (member "mg_gdn_recurrence_narrow_b" seen) #t) => #t)
+        ;; 3. Readonly Tree `B = 8, ro = 2`: SINGLE dispatch `mg_gdn_recurrence_tree_narrow_b`, ZERO `mg_gdn_rmsnorm_gate_b`!
+        (set! ro-mode 2) (set! seen '()) (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (check (= (graph-tape-encode-range! enc 0 1 8 16 #t 0) 1) => #t)
+        (check (and (member "mg_gdn_recurrence_tree_narrow_b" seen) #t) => #t)
+        (check (member "mg_gdn_rmsnorm_gate_b" seen) => #f)
+        ;; 4. Prefill `B = 32, ro = 0`: MUST still route to WY `mg_gdn_recurrence_b` + `mg_gdn_rmsnorm_gate_b` (`2` dispatches)!
+        (set! ro-mode 0) (set! seen '()) (hash-clear! (graph-tape-encoder-pso-cache enc))
+        (check (= (graph-tape-encode-range! enc 0 1 32 0 #f 0) 2) => #t)
+        (check (and (member "mg_gdn_recurrence_b" seen) #t) => #t)
+        (check (and (member "mg_gdn_rmsnorm_gate_b" seen) #t) => #t)))))
