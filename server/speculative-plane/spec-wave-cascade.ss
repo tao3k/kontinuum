@@ -83,13 +83,14 @@
 (def (%live-trace-jit-allowed?) => :boolean
   (let ((d (active-serve-epistemic-annihilation-desc)))
     (if (epistemic-annihilation-desc? d)
-      (epistemic-annihilation-desc-trace-jit-enabled d)
+      (and (epistemic-annihilation-desc-trace-jit-enabled d) #t)
       #t)))
 
 (def (%live-trace-jit-anchor-window) => :fixnum
   (let ((d (active-serve-epistemic-annihilation-desc)))
     (if (epistemic-annihilation-desc? d)
-      (epistemic-annihilation-desc-trace-jit-anchor-window d)
+      (let ((w (epistemic-annihilation-desc-trace-jit-anchor-window d)))
+        (if (fixnum? w) w 6))
       6)))
 
 (def (spec-cascade-active-epistemic-policy)

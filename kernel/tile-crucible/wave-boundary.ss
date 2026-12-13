@@ -128,14 +128,16 @@
 (def (%obj? v) => :boolean
   (or (hash-table? v) (WAList? v) (list? v)))
 
+(def %wb-not-found (gensym 'wb-not-found))
+
 (def (%get tbl (kstr : :string) (ksym : :symbol) default)
   (cond
     ((WAList? tbl)
      (let* ((al (json->alist tbl)) (p1 (assoc kstr al)))
        (if p1 (cdr p1) (let ((p2 (assq ksym al))) (if p2 (cdr p2) default)))))
     ((hash-table? tbl)
-     (let ((v1 (hash-ref tbl kstr #f)))
-       (if (not (eq? v1 #f)) v1 (hash-ref tbl ksym default))))
+     (let ((v1 (hash-ref tbl kstr %wb-not-found)))
+       (if (not (eq? v1 %wb-not-found)) v1 (hash-ref tbl ksym default))))
     ((list? tbl)
      (let ((p1 (assoc kstr tbl)))
        (if p1 (cdr p1) (let ((p2 (assq ksym tbl))) (if p2 (cdr p2) default)))))

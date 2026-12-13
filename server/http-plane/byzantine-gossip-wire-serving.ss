@@ -122,7 +122,7 @@
 
 (def (%valid-symbol-list? xs (max-len : :fixnum)) => :boolean
   (and (list? xs)
-       (let lp ((cur xs) (n 0))
+       (let lp ((cur xs) (n 0)) => :boolean
          (cond
            ((null? cur) #t)
            ((fx>= n max-len) #f)
@@ -131,7 +131,7 @@
 
 (def (%valid-solved-lemmas? xs) => :boolean
   (and (list? xs)
-       (let lp ((cur xs) (n 0))
+       (let lp ((cur xs) (n 0)) => :boolean
          (cond
            ((null? cur) #t)
            ((fx>= n +byzantine-gossip-wire-max-lemmas+) #f)
@@ -306,7 +306,7 @@
 (def (%sparse-bitset-words (mesh : byzantine-epistemic-mesh)) => :list
   (let* ((bs (byzantine-epistemic-mesh-bitset-u32 mesh))
          (wc (byzantine-epistemic-mesh-word-count mesh)))
-    (let lp ((i 0) (acc '()))
+    (let lp ((i 0) (acc '())) => :list
       (if (fx>= i wc)
         (reverse acc)
         (let ((w (u32vector-ref bs i)))
@@ -318,7 +318,7 @@
   (if (not (list? peer-words))
     0
     (let ((slot-cap (byzantine-epistemic-mesh-slot-cap mesh)))
-      (let lp ((xs peer-words) (tot 0))
+      (let lp ((xs peer-words) (tot 0 :- :fixnum)) => :fixnum
         (if (null? xs)
           tot
           (let ((item (car xs)))
@@ -328,7 +328,7 @@
                 (if (and (fixnum? wi) (fx>= wi 0) (fx< (fx* wi 32) slot-cap)
                          (exact-integer? wb) (>= wb 0) (<= wb #xFFFFFFFF))
                   (let ((base (fx* wi 32)))
-                    (let blp ((k 0) (cnt 0))
+                    (let blp ((k 0 :- :fixnum) (cnt 0 :- :fixnum)) => :fixnum
                       (if (fx>= k 32)
                         (lp (cdr xs) (fx+ tot cnt))
                         (let ((slot (fx+ base k)))

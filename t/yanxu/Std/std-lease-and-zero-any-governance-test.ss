@@ -83,15 +83,15 @@
         (only-in :tao3k/kontinuum/std/algorithms/interface Algorithms)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/types
                  PlatformHeadroomPolicyRecord
-                 ResidencyGuardScopeType)
+                 ResidencyGuardFeatureContract)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
                  PlatformHeadroomPolicyContract
                  DesktopUnifiedMemoryPolicy.
                  DedicatedVramServerPolicy.
                  EdgeConstrainedMemoryPolicy.
                  make-residency-lease-ledger
-                 make-residency-telemetry-collector)
-        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/interface ResidencyGuard)
+                 make-residency-telemetry-collector
+                 EnableResidencyGuard)
         (only-in :tao3k/kontinuum/runtime/inference-engine/types InferenceEngineScopeType)
         (only-in :tao3k/kontinuum/runtime/inference-engine/interface InferenceEngine)
         (only-in :tao3k/kontinuum/runtime/decode/types DecodeEngineScopeType)
@@ -265,8 +265,8 @@
       (check (element? StdPipelinesScopeType  (.@ Pipelines core exports))  => #t)
       (check (element? StdTestingScopeType    (.@ Testing core exports))    => #t)
       (check (element? StdAlgorithmsScopeType (.@ Algorithms core exports)) => #t)
-      ;; Live Runtime Zero-Any sealed scopes
-      (check (element? ResidencyGuardScopeType  (.@ ResidencyGuard core exports))  => #t)
+      ;; Live Runtime Zero-Any sealed scopes & converged residency-guard feature contract
+      (check (element? ResidencyGuardFeatureContract (EnableResidencyGuard (.o)))  => #t)
       (check (element? InferenceEngineScopeType (.@ InferenceEngine core exports)) => #t)
       (check (element? DecodeEngineScopeType    (.@ DecodeEngine core exports))    => #t)
       (check (element? EmmuKvScopeType          (.@ EmmuKv core exports))          => #t)
@@ -274,7 +274,7 @@
       (check (element? StdLeaseScopeType (.cc (.@ Lease core exports) rogue: 1)) => #f)
       (check (element? StdProtocolsScopeType (.cc (.@ Protocols core exports) rogue: 1)) => #f)
       (check (element? StdCodecScopeType (.cc (.@ Codec core exports) rogue: 1)) => #f)
-      (check (element? ResidencyGuardScopeType (.cc (.@ ResidencyGuard core exports) rogue: 1)) => #f))
+      (check (element? EmmuKvScopeType (.cc (.@ EmmuKv core exports) rogue: 1)) => #f))
 
     (test-case "Std.Lease Tri-State Lifecycle, Interface Vtable, Iterable, Telemetry & Macro"
       (let* ((cb-cnt (box 0))

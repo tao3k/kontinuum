@@ -204,7 +204,7 @@
                             implementation: [(Exactly expected-impl)]))
          (feat-rec  (if required-export-slot
                       (.mix (apply Record (list (string->keyword (symbol->string required-export-slot))
-                                                [Object]))
+                                                [(Or Object ProcedureType)]))
                             base-feat)
                       base-feat)))
     (.cc (apply Record (list (string->keyword (symbol->string slot-name)) [feat-rec]))

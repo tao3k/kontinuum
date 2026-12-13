@@ -255,6 +255,7 @@
         (next-pso  10)
         (next-buf  100)
         (pso-meta  (make-hash-table-eq))
+        (pso-dedup (make-hash-table))
         (buf-store (make-hash-table-eq)))
     (def (%fill-f32-slab! slab (seed : :integer))
       (when (u8vector? slab)
@@ -316,10 +317,15 @@
               -1
               (with-spin-lock lock
                 (lambda ()
-                  (let ((pid next-pso))
-                    (set! next-pso (fx+ next-pso 1))
-                    (hash-put! pso-meta pid (cons fn-name (string-length msl-src)))
-                    pid)))))
+                  (let* ((ck  (cons fn-name msl-src))
+                         (hit (hash-get pso-dedup ck)))
+                    (if (fixnum? hit)
+                      hit
+                      (let ((pid next-pso))
+                        (set! next-pso (fx+ next-pso 1))
+                        (hash-put! pso-dedup ck pid)
+                        (hash-put! pso-meta pid (cons fn-name (string-length msl-src)))
+                        pid)))))))
         buf-alloc!:
           (lambda (nbytes)
             (if (<= nbytes 0)

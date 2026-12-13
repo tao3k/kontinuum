@@ -211,7 +211,7 @@
 (def (%parse-sym-pairs raw) => :list
   (if (not (list? raw))
     '()
-    (let lp ((xs raw) (acc '()))
+    (let lp ((xs raw) (acc '())) => :list
       (if (null? xs)
         (reverse acc)
         (let ((it (car xs)))
@@ -222,7 +222,7 @@
 (def (%parse-sym-triples raw) => :list
   (if (not (list? raw))
     '()
-    (let lp ((xs raw) (acc '()))
+    (let lp ((xs raw) (acc '())) => :list
       (if (null? xs)
         (reverse acc)
         (let ((it (car xs)))

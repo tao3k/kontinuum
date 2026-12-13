@@ -554,7 +554,19 @@
           (splice (emit-coop-row-passes! L ep-copy p2p-pass))
           (barrier)
           (if (== tid (u 0))
-            ((expr-stmt (atomic-add-u32 (+ peer_sig (gid-x)) (u 1)))))))))
+            ((expr-stmt (atomic-add-u32 (+ peer_sig (gid-x)) (u 1))))))))
+  .eval-epilogue-row:
+    (lambda (vals add-y? n out-row env)
+      (let* ((p-ent (and (list? env) (assq 'peer-dst env)))
+             (peer  (and p-ent (cdr p-ent))))
+        (let lp ((xs vals) (i 0))
+          (when (and (pair? xs) (fx< i n))
+            (let* ((v0 (car xs))
+                   (v  (if add-y? (+ (vector-ref out-row i) v0) v0)))
+              (vector-set! out-row i v)
+              (when (and (vector? peer) (fx< i (vector-length peer)))
+                (vector-set! peer i v)))
+            (lp (cdr xs) (fx+ i 1)))))))
 
 (def (resolve-epilogue-proto (id : :symbol))
   (case id

@@ -102,7 +102,7 @@
                         warmup-iters: 0
                         timed-iters:  1)))
         (check (.@ moe-hs admitted?) => #t)
-        (check (.@ moe-hs outcome) => 'staged-awaiting-quiescence)
+        (check (.@ moe-hs outcome) => 'staged-for-quiescent-boundary)
         (check (eq? (quiescent-coord-active-machine coord) (.@ pinned machine-profile)) => #t)
         (quiescent-coord-close-think! coord)
         (let ((after-moe (quiescent-coord-close-turn! coord)))
@@ -114,7 +114,7 @@
                           warmup-iters: 0
                           timed-iters:  1)))
             (check (.@ gdn-hs admitted?) => #t)
-            (check (.@ gdn-hs outcome) => 'committed-immediately)
+            (check (.@ gdn-hs outcome) => 'committed-quiescent)
             (let ((tel (quiescent-coord-telemetry coord)))
               (check (.@ tel weight-reloads) => 0)
               (check (.@ tel torn-reads) => 0)

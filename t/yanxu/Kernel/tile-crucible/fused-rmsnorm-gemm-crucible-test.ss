@@ -78,6 +78,7 @@
                (lambda (_op desc hw B N K _rot)
                  (* 1.18 (tile-descriptor-predict-us desc hw B N K +default-tile-solver-calibration+))))
              (uncal-crucible (.cc FusedRmsNormSwiGluFfnCrucible.
+                               precisions:    (list Fp32ZeroUlp.)
                                measure-us-fn: hw-timer))
              (rep-uncal      (.call uncal-crucible .run!))
              (fb-uncal       (build-crucible-llm-feedback rep-uncal))

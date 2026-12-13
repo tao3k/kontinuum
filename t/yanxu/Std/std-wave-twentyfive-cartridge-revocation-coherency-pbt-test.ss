@@ -14,6 +14,7 @@
         (only-in :clan/poo/object .o)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/types/objects
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/std/protocols/types
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/codec/types
@@ -172,7 +173,7 @@
     (test-case "REQ-LCRC-3: PostBandwidthLiveBridge mutated reverify & semantic policy reload propagate to dc"
       (let* ((br    (epistemic-bridge-create))
              (dc    (epistemic-decision-collapse-create 64 0.75))
-             (mu    (make-mutex 'w18-br-obs))
+             (mu    (make-completion-fifo-gate 'w18-br-obs))
              (obsid (gensym 'w18-obs))
              (evts  '())
              (mA    (decision-collapse-fact-labels->cone-mask '("node_alpha")))
