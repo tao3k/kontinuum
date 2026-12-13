@@ -43,7 +43,7 @@ module shannon_entropy_bpat_red_blue_spec {
   var badColdProbeCount: int
   var observerViolationCount: int
 
-  // ---- Campaign 2: Q4_0_GPU Batch-Invariant 0-ULP & MoE Root-Exact Branch-Cap ----
+  // ---- Batch-Invariant Q4_0_GPU 0-ULP & MoE Root-Exact Branch-Cap ----
   var q4GpuPacked: bool
   var batchInvariantDriftCount: int
   var moeDirtyCount: int
@@ -52,12 +52,22 @@ module shannon_entropy_bpat_red_blue_spec {
   var moeRootExactViolations: int
   var moeBranchUnionOverflowCount: int
 
-  // ---- Campaign 3: Single-CB Tail-Fused EAGLE-3 + 18K FR-Spec ----
+  // ---- Single-CB Tail-Fused EAGLE-3 + 18K FR-Spec ----
   var eagleAttached: bool
   var eagleRamMb: int
   var eagleTailFusedWaves: int
   var eagleMemoryCapViolations: int
   var tapeDesyncViolations: int
+
+  // ---- Banked Hybrid GDN+GQA Multi-Session MIMO (is_tree = 2, K in 1..8) ----
+  var mimoBankAllocK: int
+  var mimoActiveK: int
+  var mimoHasRecurrent: bool
+  var mimoBankedActive: bool
+  var mimoBankRamMb: int
+  var mimoCrossStreamAliasViolations: int
+  var mimoOutOfBoundsViolations: int
+  var mimoUnbankedRecurrentViolations: int
 
   action init = all {
     gpuPos' = 10,
@@ -89,6 +99,15 @@ module shannon_entropy_bpat_red_blue_spec {
     eagleTailFusedWaves' = 0,
     eagleMemoryCapViolations' = 0,
     tapeDesyncViolations' = 0,
+
+    mimoBankAllocK' = 0,
+    mimoActiveK' = 0,
+    mimoHasRecurrent' = false,
+    mimoBankedActive' = false,
+    mimoBankRamMb' = 0,
+    mimoCrossStreamAliasViolations' = 0,
+    mimoOutOfBoundsViolations' = 0,
+    mimoUnbankedRecurrentViolations' = 0,
   }
 
   // ---- Action 1: Tier-0 Lazy Terminal R1 Span (0 ms GPU wave, preserves gpuPos == cartridgeLiveLen) ----
@@ -123,6 +142,14 @@ module shannon_entropy_bpat_red_blue_spec {
     eagleTailFusedWaves' = eagleTailFusedWaves,
     eagleMemoryCapViolations' = eagleMemoryCapViolations,
     tapeDesyncViolations' = tapeDesyncViolations,
+    mimoBankAllocK' = mimoBankAllocK,
+    mimoActiveK' = mimoActiveK,
+    mimoHasRecurrent' = mimoHasRecurrent,
+    mimoBankedActive' = mimoBankedActive,
+    mimoBankRamMb' = mimoBankRamMb,
+    mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+    mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+    mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
   }
 
   // ---- Action 2: Next-Turn Begin (folds pendingR1 + userDelta into ONE prefill wave!) ----
@@ -158,6 +185,14 @@ module shannon_entropy_bpat_red_blue_spec {
       eagleTailFusedWaves' = eagleTailFusedWaves,
       eagleMemoryCapViolations' = eagleMemoryCapViolations,
       tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = mimoBankAllocK,
+      mimoActiveK' = mimoActiveK,
+      mimoHasRecurrent' = mimoHasRecurrent,
+      mimoBankedActive' = mimoBankedActive,
+      mimoBankRamMb' = mimoBankRamMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
     }
   }
 
@@ -190,6 +225,14 @@ module shannon_entropy_bpat_red_blue_spec {
     eagleTailFusedWaves' = eagleTailFusedWaves,
     eagleMemoryCapViolations' = eagleMemoryCapViolations,
     tapeDesyncViolations' = tapeDesyncViolations,
+    mimoBankAllocK' = mimoBankAllocK,
+    mimoActiveK' = mimoActiveK,
+    mimoHasRecurrent' = mimoHasRecurrent,
+    mimoBankedActive' = mimoBankedActive,
+    mimoBankRamMb' = mimoBankRamMb,
+    mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+    mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+    mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
   }
 
   action stepRestoreCartridgeAndBranch(branchDelta: int): bool = all {
@@ -224,6 +267,14 @@ module shannon_entropy_bpat_red_blue_spec {
       eagleTailFusedWaves' = eagleTailFusedWaves,
       eagleMemoryCapViolations' = eagleMemoryCapViolations,
       tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = mimoBankAllocK,
+      mimoActiveK' = mimoActiveK,
+      mimoHasRecurrent' = mimoHasRecurrent,
+      mimoBankedActive' = mimoBankedActive,
+      mimoBankRamMb' = mimoBankRamMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
     }
   }
 
@@ -283,7 +334,119 @@ module shannon_entropy_bpat_red_blue_spec {
       eagleTailFusedWaves' = if (admitSpec and eagleAttached) eagleTailFusedWaves + 1 else eagleTailFusedWaves,
       eagleMemoryCapViolations' = eagleMemoryCapViolations,
       tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = mimoBankAllocK,
+      mimoActiveK' = mimoActiveK,
+      mimoHasRecurrent' = mimoHasRecurrent,
+      mimoBankedActive' = mimoBankedActive,
+      mimoBankRamMb' = mimoBankRamMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
     }
+  }
+
+  // ---- Action 5: Banked Hybrid GDN+GQA Multi-Session MIMO Wave (Fail-Closed Blue Gate) ----
+  action stepMimoBankedGdnWave(
+      K: int,
+      prefixLen: int,
+      laneNeed: int,
+      minKvCap: int,
+      hasRecurrent: bool,
+      bankAllocK: int): bool = all {
+    K >= 1,
+    K <= 10,
+    prefixLen >= 0,
+    laneNeed >= 1,
+    minKvCap >= 64,
+    bankAllocK >= 0,
+    bankAllocK <= 8,
+    val kvOk = (K <= 8) and (prefixLen + K * laneNeed <= minKvCap)
+    val bankOk = (not(hasRecurrent)) or (bankAllocK >= K)
+    val admitMimo = kvOk and bankOk
+    val effK = if (admitMimo) K else 1
+    val effBanked = admitMimo and hasRecurrent
+    val bankMb = if (effBanked) (bankAllocK * 51) else 0
+    all {
+      gpuPos' = gpuPos,
+      cartridgeLiveLen' = cartridgeLiveLen,
+      logicalTapeLen' = logicalTapeLen,
+      pendingR1Len' = pendingR1Len,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = lastTier,
+      lastChosenB' = effK,
+      totalWaveBytesMb' = totalWaveBytesMb + B1_BYTES_MB,
+      totalObsBytesMb' = totalObsBytesMb,
+      totalAccToks' = totalAccToks + effK,
+      highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = q4GpuPacked,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      moeDirtyCount' = moeDirtyCount,
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+      mimoBankAllocK' = if (effBanked) bankAllocK else 0,
+      mimoActiveK' = effK,
+      mimoHasRecurrent' = hasRecurrent,
+      mimoBankedActive' = effBanked,
+      mimoBankRamMb' = bankMb,
+      mimoCrossStreamAliasViolations' = mimoCrossStreamAliasViolations,
+      mimoOutOfBoundsViolations' = mimoOutOfBoundsViolations,
+      mimoUnbankedRecurrentViolations' = mimoUnbankedRecurrentViolations,
+    }
+  }
+
+  // ---- Adversarial Red-Team Mutant Action (Unprotected Banked MIMO Injection) ----
+  action redMutantUnsafeMimo(
+      K: int,
+      prefixLen: int,
+      laneNeed: int,
+      minKvCap: int,
+      hasRecurrent: bool,
+      bankAllocK: int,
+      aliasSameBank: bool): bool = all {
+    gpuPos' = gpuPos,
+    cartridgeLiveLen' = cartridgeLiveLen,
+    logicalTapeLen' = logicalTapeLen,
+    pendingR1Len' = pendingR1Len,
+    savedCartridgePos' = savedCartridgePos,
+    hasCartridge' = hasCartridge,
+    lastTier' = lastTier,
+    lastChosenB' = K,
+    totalWaveBytesMb' = totalWaveBytesMb,
+    totalObsBytesMb' = totalObsBytesMb,
+    totalAccToks' = totalAccToks,
+    highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+    badColdProbeCount' = badColdProbeCount,
+    observerViolationCount' = observerViolationCount,
+    q4GpuPacked' = q4GpuPacked,
+    batchInvariantDriftCount' = batchInvariantDriftCount,
+    moeDirtyCount' = moeDirtyCount,
+    moeEagerShortFlushCount' = moeEagerShortFlushCount,
+    moeLazyFlushCount' = moeLazyFlushCount,
+    moeRootExactViolations' = moeRootExactViolations,
+    moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+    eagleAttached' = eagleAttached,
+    eagleRamMb' = eagleRamMb,
+    eagleTailFusedWaves' = eagleTailFusedWaves,
+    eagleMemoryCapViolations' = eagleMemoryCapViolations,
+    tapeDesyncViolations' = tapeDesyncViolations,
+    mimoBankAllocK' = bankAllocK,
+    mimoActiveK' = K,
+    mimoHasRecurrent' = hasRecurrent,
+    mimoBankedActive' = (bankAllocK > 0),
+    mimoBankRamMb' = bankAllocK * 51,
+    mimoCrossStreamAliasViolations' = if (aliasSameBank and K > 1) mimoCrossStreamAliasViolations + 1 else mimoCrossStreamAliasViolations,
+    mimoOutOfBoundsViolations' = if ((prefixLen + K * laneNeed > minKvCap) or (hasRecurrent and bankAllocK > 0 and K > bankAllocK) or (K > 8)) mimoOutOfBoundsViolations + 1 else mimoOutOfBoundsViolations,
+    mimoUnbankedRecurrentViolations' = if (hasRecurrent and K > 1 and bankAllocK == 0) mimoUnbankedRecurrentViolations + 1 else mimoUnbankedRecurrentViolations,
   }
 
   // ---- Non-deterministic Step (Blue-Team Safe System) ----
@@ -302,6 +465,12 @@ module shannon_entropy_bpat_red_blue_spec {
     nondet bu = oneOf(Set(8, 14, 24))
     nondet dr = oneOf(Set(0, 1))
     stepEntropyGatedWave(el, tau, obs, cb, MOE_SPINE_EXPERTS, bu, dr),
+    nondet mk = oneOf(Set(1, 2, 4, 8, 9))
+    nondet mp = oneOf(Set(0, 24))
+    nondet ml = oneOf(Set(80, 140))
+    nondet mr = oneOf(Set(false, true))
+    nondet mb = oneOf(Set(0, 4, 8))
+    stepMimoBankedGdnWave(mk, mp, ml, 1024, mr, mb),
   }
 
   // =========================================================================
@@ -318,6 +487,9 @@ module shannon_entropy_bpat_red_blue_spec {
   val invNoMoeRootExactViolation = (moeRootExactViolations == 0)
   val invNoMoeBranchUnionOverflow = (moeBranchUnionOverflowCount == 0)
   val invEagleUnifiedMemorySafe = (eagleRamMb <= MAX_EAGLE_RAM_MB) and (eagleMemoryCapViolations == 0)
+  val invMimoNoCrossStreamAlias = (mimoCrossStreamAliasViolations == 0)
+  val invMimoNoOutOfBoundsWrite = (mimoOutOfBoundsViolations == 0) and (mimoActiveK <= 8)
+  val invMimoRecurrentMustBeBanked = (mimoUnbankedRecurrentViolations == 0) and (mimoBankRamMb <= 512) and ((not(mimoHasRecurrent) or mimoActiveK <= 1) or (mimoBankedActive and mimoBankAllocK >= mimoActiveK))
 
   val invAllSafety = all {
     invCartridgeMatchesGpuPos,
@@ -330,6 +502,9 @@ module shannon_entropy_bpat_red_blue_spec {
     invNoMoeRootExactViolation,
     invNoMoeBranchUnionOverflow,
     invEagleUnifiedMemorySafe,
+    invMimoNoCrossStreamAlias,
+    invMimoNoOutOfBoundsWrite,
+    invMimoRecurrentMustBeBanked,
   }
 
   // =========================================================================
@@ -368,4 +543,35 @@ module shannon_entropy_bpat_red_blue_spec {
     init
       .then(stepEntropyGatedWave(520, 180, 10, 8, 8, 12, 1))
       .then(all { assert(invAllSafety), assert(lastChosenB == 1), init })
+
+  run testBankedHybridGdnMimoAdmitted =
+    init
+      .then(stepMimoBankedGdnWave(8, 24, 120, 4096, true, 8))
+      .then(all { assert(invAllSafety), assert(mimoActiveK == 8), assert(mimoBankedActive), assert(mimoBankRamMb == 408), init })
+
+  run testUnbankedRecurrentMimoFailClosedToB1 =
+    init
+      .then(stepMimoBankedGdnWave(4, 24, 120, 4096, true, 0))
+      .then(all { assert(invAllSafety), assert(mimoActiveK == 1), assert(not(mimoBankedActive)), init })
+
+  // ---- Explicit Negative Mutation Tests ([NEG-CAUGHT]: prove invariants detect defects!) ----
+  run testNegMutantUnbankedRecurrentMimoCaught =
+    init
+      .then(redMutantUnsafeMimo(4, 24, 120, 4096, true, 0, false))
+      .then(all { assert(not(invMimoRecurrentMustBeBanked)), assert(not(invAllSafety)), init })
+
+  run testNegMutantSwaKvWrapAliasingCaught =
+    init
+      .then(redMutantUnsafeMimo(8, 24, 130, 1024, false, 0, false))
+      .then(all { assert(not(invMimoNoOutOfBoundsWrite)), assert(not(invAllSafety)), init })
+
+  run testNegMutantBankUnderAllocCaught =
+    init
+      .then(redMutantUnsafeMimo(8, 24, 120, 4096, true, 4, false))
+      .then(all { assert(not(invMimoNoOutOfBoundsWrite)), assert(not(invMimoRecurrentMustBeBanked)), init })
+
+  run testNegMutantCrossStreamBankAliasCaught =
+    init
+      .then(redMutantUnsafeMimo(4, 24, 120, 4096, true, 4, true))
+      .then(all { assert(not(invMimoNoCrossStreamAlias)), assert(not(invAllSafety)), init })
 }

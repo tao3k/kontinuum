@@ -77,6 +77,7 @@
         "features/graph-ast/moe-amx-and-lmhead"
         "features/graph-ast/moe-buckets-and-small"
         "features/graph-ast/moe-gdn-decode-tiles"
+        "features/graph-ast/banked-gdn-mimo-tiles"
         "features/graph-ast/narrow-quant-decode-tiles"
         "features/graph-ast/paired-k-amx-tiles"
         "features/graph-ast/ptq-tglut-tiles"

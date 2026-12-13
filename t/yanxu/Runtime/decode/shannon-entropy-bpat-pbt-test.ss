@@ -13,6 +13,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/banked-gdn-mimo-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
@@ -478,4 +479,23 @@
       ;; Fail-closed on SWA overflow (`24 + 8 * 130 = 1064 > 1024`), `K=9 > 8`, or recurrent GDN!
       (check (mimo-coalesce-plan-admissible? #f 8 24 130 1024) => #f)
       (check (mimo-coalesce-plan-admissible? #f 9 24 80  1024) => #f)
-      (check (mimo-coalesce-plan-admissible? #t 4 24 120 1024) => #f))))
+      (check (mimo-coalesce-plan-admissible? #t 4 24 120 1024) => #f))
+
+    (test-case "19. Banked-State Hybrid GDN+GQA Multi-Session MIMO 5-Backend Lowering & Bounds (Theorem 23)"
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-banked-gdn-mimo-tiles-ast L)) 2) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-banked-gdn-mimo-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      ;; Both banked GDN MIMO kernels registered in `emit-graph-batch-core-ast`
+      (let* ((all-ast (emit-graph-batch-core-ast))
+             (knames  (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) all-ast)))
+        (check (and (memq 'mg_gdn_conv1d_silu_mimo_b knames) #t) => #t)
+        (check (and (memq 'mg_gdn_recurrence_mimo_b knames) #t) => #t))
+      ;; Recurrent hybrid GDN model admitted ONLY when `gdn-banked?: #t` & within KV/stream caps!
+      (check (mimo-coalesce-plan-admissible? #t 8 24 120 4096 gdn-banked?: #t) => #t)
+      (check (mimo-coalesce-plan-admissible? #t 8 24 120 4096 gdn-banked?: #f) => #f)
+      (check (mimo-coalesce-plan-admissible? #t 9 24 120 4096 gdn-banked?: #t) => #f)
+      ;; OpenJEV-4B (`24` GDN layers, `nv=32, dk=128, n_ch=8192`) `K=8` bank RAM < 512 MiB!
+      (check (< (mimo-gdn-bank-bytes 8 24 32 128 8192) +mimo-gdn-max-bank-bytes+) => #t))))
