@@ -5,12 +5,34 @@
 #+TITLE: Kontinuum
 #+OPTIONS: toc:2
 
-Kontinuum is a pure-Scheme (Gerbil / Gambit) continuation-first LLM inference
-runtime that unifies *SRFI-226 delimited continuations*, *Epistemic MMU (EMMU)*
-content-addressed state residency, *single-source POO Tile-IR* lowering across
-five accelerator targets (=Metal=, =CUDA=, =ROCm=, =Ascend=, =Vulkan= plus
-=CPU=), and a *zero-mutex actor serving spine*—isolated from policy-free
-hardware actuators behind a sealed 13-binding FFI wall.
+Kontinuum is a clean-slate, pure-Scheme (Gerbil / Gambit) LLM inference engine
+built on *information-theoretic decoding (=BPAT=)*, *first-class =SRFI-226=
+continuations*, *content-addressed Epistemic MMU (=EMMU=) state*, and a
+*single-source 5-backend POO =Tile-IR= compiler*—designed from first principles
+rather than extending mainstream bandwidth-bound token-streaming engines.
+
+* Why Not Mainstream Inference Engines
+
+Kontinuum intentionally departs from the architecture of mainstream inference
+engines (=vLLM=, =SGLang=, =llama.cpp=, =MLX=) and standalone kernel DSLs
+(=TileLang=, =Triton=):
+
+| Dimension | Mainstream Inference Engines | Kontinuum | References |
+|-----------+------------------------------+-----------+------------|
+| *Decode Objective* | Maximize serial memory-bandwidth utilization (=GB/s=) over flat token streams | Minimize *Bytes-per-Accepted-Token* (=BPAT=, Shannon Predictive Entropy Law) + Quotient Rate-Distortion at strict =0-ULP= | [[file:docs/50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02]], [[file:docs/30-39-architecture/31.04-post-bandwidth-roofline-and-graph-kv-retrieval.org][31.04]], [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]] |
+| *Reasoning & Memory* | 1D append-only =<think>= monologue over monolithic flat KV-cache buffers | *Beyond-Transformer inside the engine* (zero weight retraining): =ThoughtGraphAST=, ternary =WY-Fold=, 60-bit conformal =ASCENT=, and content-addressed =EMMU= (=PackStore= + exact =Super32= intervals) | [[file:docs/00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04]], [[file:docs/30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org][31.03]], [[file:docs/40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org][41.01]], [[file:docs/40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org][41.05]], [[file:docs/50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01]], [[file:docs/50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01]] |
+| *Kernel Compiler* | Isolated single-operator Python/C++ kernel DSLs (=TileLang= / =Triton=), blind to control flow and =0-ULP= proofs | *Homoiconic pure-Scheme POO =Tile-IR=* -> 5 backends (=Metal / CUDA / ROCm / Ascend / Vulkan=) via validated =c-node= CST, continuation-aware joint compilation, ordered-spine =0-ULP= E-Graph, CPS megakernels, and phase-split MIMO | [[file:docs/00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02]], [[file:docs/00-09-rfcs/01.03-kernel-and-neuro-symbolic-moat-roadmap.org][01.03]], [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]], [[file:docs/20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01]], [[file:docs/30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]], [[file:docs/40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org][45.01]], [[file:docs/50-59-decisions/51.01-pure-scheme-poo-and-tile-ir-foundation-decisions.org][51.01]] |
+| *Runtime & Federation* | Multi-runtime Python/C++/RPC stacks, lock-heavy schedulers, and GiB-scale raw KV transfers | Single pure-Scheme zero-mutex actor runtime with transactional =SRFI-226= continuations, a sealed 13-binding blind hardware actuator wall, and =<= 2 KiB= proof-carrying Lemma Capsules | [[file:docs/00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01]], [[file:docs/20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org][25.01]], [[file:docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org][31.01]], [[file:docs/40-49-specs/42.01-actor-data-plane-and-waitfree-sync.org][42.01]], [[file:docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01]], [[file:docs/50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01]], [[file:docs/50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org][58.01]] |
+
+- *Engine-level Beyond-Transformer*: Frozen weights act as a local hypothesis
+  oracle while search stacks, subgoal folding, culprit rewind, and exact
+  interval memory run algebraically in Scheme ([[file:docs/00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04]], [[file:docs/50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01]]).
+- *A layer above kernel-only DSLs*: Compiler, continuation runtime, hardware
+  envelope solver, and 4-layer formal verification share one homoiconic Scheme
+  representation across all 5 GPU targets ([[file:docs/00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02]], [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]], [[file:docs/30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]]).
+- *Clean-slate runtime, not a mainstream fork*: Replaces bandwidth ceilings,
+  Python/C++ glue, and heuristic prefix caches with =BPAT=, transactional
+  continuations, zero-mutex actors, and mechanized =0-ULP= proofs ([[file:docs/50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02]], [[file:docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05]]).
 
 * Core Architectural Laws
 
@@ -92,108 +114,6 @@ enforced in CI:
    unbounded algebraic proofs, Quint bounded randomized state-machine
    simulations, CBMC bit-precise C11/IEEE-754 harnesses, and 100% Red-Blue
    adversarial mutant kill rate.
-
-* Paradigm Comparison: Why Kontinuum Is a Generational Shift
-
-Kontinuum does not iterate incrementally within legacy inference assumptions;
-it replaces the execution paradigm across three orthogonal axes simultaneously:
-
-| Axis | Legacy Paradigm | Kontinuum Generational Shift | References |
-|------+-----------------+------------------------------+------------|
-| *Model & Memory Execution* | 1D append-only =<think>= monologue over flat KV-cache buffers; mean-pooled sparse attention | *Engine-level Beyond-Transformer* over frozen weights: =ThoughtGraphAST= + =ASCENT= conformal risk + ternary =WY-Fold= + content-addressed EMMU (=PackStore= & exact =Super32= intervals) | [[file:docs/00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04]], [[file:docs/30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org][31.03]], [[file:docs/40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org][41.01]], [[file:docs/40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org][41.05]], [[file:docs/50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01]], [[file:docs/50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01]] |
-| *Kernel & Compiler Stack* | Isolated single-operator kernel DSLs (=TileLang= / =Triton= / =MLIR=) hosted in Python/C++, blind to continuations, KV custody, and bit-exactness | *Homoiconic pure-Scheme POO Tile-IR* lowering to 5 backends via validated =c-node= CST + =< 1 ms= static resource gates, joint continuation compilation, ordered-spine =0-ULP= E-Graph, CPS megakernel VM, and phase-split masked MIMO | [[file:docs/00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02]], [[file:docs/00-09-rfcs/01.03-kernel-and-neuro-symbolic-moat-roadmap.org][01.03]], [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]], [[file:docs/20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01]], [[file:docs/30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]], [[file:docs/40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org][45.01]], [[file:docs/50-59-decisions/51.01-pure-scheme-poo-and-tile-ir-foundation-decisions.org][51.01]] |
-| *Serving Runtime & Objective* | Mainstream token-streaming engines (=vLLM= / =SGLang= / =llama.cpp= / =MLX=) optimizing raw =GB/s= bandwidth across multi-runtime Python/C++/RPC boundaries | *Shannon Predictive Entropy Law (=BPAT=)* + Quotient Rate-Distortion over a single pure-Scheme address space: =SRFI-226= continuations, zero-mutex actors, strict =0-ULP= custody, and =<= 2 KiB= Byzantine Lemma Capsules | [[file:docs/00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01]], [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]], [[file:docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org][31.01]], [[file:docs/30-39-architecture/31.04-post-bandwidth-roofline-and-graph-kv-retrieval.org][31.04]], [[file:docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05]], [[file:docs/40-49-specs/42.01-actor-data-plane-and-waitfree-sync.org][42.01]], [[file:docs/50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02]], [[file:docs/50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01]], [[file:docs/50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org][58.01]] |
-
-** Why Beyond-Transformer Lives Inside the Inference Engine
-
-Conventional stacks wait for new model architectures to cure overthinking,
-dead-branch KV contamination, and quadratic attention cost—while running frozen
-weights as an unsupervised 1D token tape. Kontinuum breaks the 1D Transformer
-ceiling at runtime with zero weight mutation:
-
-- *Neural Backbone Demoted to Local Oracle*: Frozen weights serve strictly as
-  a local hypothesis generator and non-autoregressive =DecisionHead= predicate
-  projector; search stacks, subgoal folding, contradiction backtracking, and
-  fixpoint halting execute algebraically in pure Scheme
-  ([[file:docs/00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04]],
-  [[file:docs/50-59-decisions/57.01-beyond-transformer-ascent-and-continuation-decisions.org][57.01]]).
-- *Reversible Epistemic MVCC Over Hybrid Recurrent State*: Complete ternary
-  cut-sets $\Sigma_c = (S_c^{\mathrm{rec}}, R_c^{\mathrm{conv}}, \mathcal{T}_c^{\mathrm{emuu}})$
-  and =WY-Fold= erase exploratory =<think>= branches cleanly without
-  =Short-Conv1D= seam shock, while 60-bit conformal risk =ASCENT= proves when
-  to short-circuit =</think>= or rewind to the culprit cut
-  ([[file:docs/00-09-rfcs/01.04-beyond-transformer-epistemic-mvcc-axioms.org][01.04]],
-  [[file:docs/40-49-specs/47.01-ascent-long-horizon-and-bitemporal-lineage.org][47.01]]).
-- *De-KV-ification via EMMU & Exact Interval Attention*: Flat KV buffers are
-  replaced by content-addressed =PackStore= extents, GPU VPT residency,
-  =Super32= outward-interval pruning (=0%= symbolic false negatives vs
-  mean-pooled sparse attention), and post-softcap Boltzmann log-mass
-  conservation
-  ([[file:docs/40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org][41.01]],
-  [[file:docs/40-49-specs/41.05-emmu-super32-attention-gdn-and-compaction.org][41.05]],
-  [[file:docs/50-59-decisions/53.01-epistemic-mmu-packstore-and-residency-strata-decisions.org][53.01]]).
-
-** Why Kontinuum Operates a Layer Above TileLang and Kernel-Only DSLs
-
-=TileLang=, =Triton=, and standalone =MLIR= pipelines optimize isolated
-operators inside a Python/C++ host stack, blind to control flow, recovery
-semantics, and bit-accurate proof obligations. Kontinuum unifies compiler,
-runtime, and formal verifier inside one homoiconic Scheme plane:
-
-- *Single-Source 5-Backend POO Tile-IR & Linear DPS*: Declarative Scheme
-  =:clan/poo/object= tile prototypes lower through validated =c-node= CST to
-  =Metal=, =CUDA=, =ROCm=, =Ascend=, and =Vulkan= (=0= handwritten Metal
-  shaders, =0= hidden allocations) gated by =< 1 ms= static SRAM, GPR,
-  barrier, and occupancy verification
-  ([[file:docs/00-09-rfcs/01.03-kernel-and-neuro-symbolic-moat-roadmap.org][01.03]],
-  [[file:docs/20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01]],
-  [[file:docs/30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]],
-  [[file:docs/50-59-decisions/51.01-pure-scheme-poo-and-tile-ir-foundation-decisions.org][51.01]]).
-- *Continuation-Aware Joint Compilation*: Fusion, recovery-cut retention
-  (=keep= vs =replay=), COW lineage row packing, and branch width are solved
-  jointly with Shannon cross-boundary statistic conservation rather than as
-  disconnected kernel templates
-  ([[file:docs/00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02]],
-  [[file:docs/40-49-specs/45.01-tile-crucible-shannon-boundary-and-open-tuning.org][45.01]]).
-- *Four-Dimensional Zero-ULP Superoptimization*: Ordered-spine =0-ULP= E-Graph
-  saturation (forbidding non-associative FP32/FMA drift), occupancy-locked CPS
-  persistent megakernel stages, directed-affine IEEE-754 attention skipping,
-  and phase-split masked MIMO =8x8= dark-slot multiplexing are all
-  mechanically proved across Lean 4, Quint, CBMC, and SysML v2
-  ([[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]],
-  [[file:docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05]]).
-
-** Why Kontinuum Disrupts Mainstream Inference Engines
-
-Mainstream serving engines (=vLLM=, =SGLang=, =llama.cpp=, =MLX=) treat
-inference as bandwidth-bound serial token streaming layered across separate
-host, scheduler, and RPC runtimes. Kontinuum is a clean-slate redesign of the
-objective function, execution primitive, and distributed contract:
-
-- *Post-Bandwidth Objective (=BPAT= over =GB/s=)*: Rather than maximizing raw
-  bytes moved per serial token, Kontinuum minimizes *Bytes-per-Accepted-Token*
-  via four-tier entropy-cascaded decoding, =EntropyTreeGovernor.=, and
-  idempotent quotient-space verification $H(Y / {\sim})$ under strict =0-ULP=
-  distribution sanctity
-  ([[file:docs/50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02]],
-  [[file:docs/30-39-architecture/31.04-post-bandwidth-roofline-and-graph-kv-retrieval.org][31.04]],
-  [[file:docs/00-09-rfcs/01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][01.05]]).
-- *Unified Transactional Execution Primitive*: One-shot/multi-shot =SRFI-226=
-  continuations bind control position, =O(1)= COW KV/GDN prefixes, Byte-DFA
-  grammar state, RNG, fact revision, and monotonic output cursors inside one
-  pure-Scheme zero-mutex actor runtime—eliminating Python/Rust middleware
-  boundaries and ad-hoc external retry loops
-  ([[file:docs/00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01]],
-  [[file:docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org][31.01]],
-  [[file:docs/40-49-specs/42.01-actor-data-plane-and-waitfree-sync.org][42.01]],
-  [[file:docs/50-59-decisions/55.01-zero-copy-actor-fabric-and-zero-mutex-server-decisions.org][55.01]]).
-- *Proof-Carrying Federation & Blind Hardware Actuators*: Heterogeneous
-  clusters exchange =<= 2 KiB= Byzantine-verified Lemma Capsules and
-  content-addressed extents instead of GiB-scale raw KV blobs, while a sealed
-  13-binding actuator wall guarantees non-downgradable =Audit0ULP= custody
-  ([[file:docs/20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org][25.01]],
-  [[file:docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01]],
-  [[file:docs/50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org][58.01]]).
 
 * Repository Architecture
 
