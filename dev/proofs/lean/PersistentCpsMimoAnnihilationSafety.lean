@@ -662,4 +662,191 @@ theorem mesh_reconcile_partition_recovery_bounded_replay_and_monotonic_active
     min (replayUsed + newlyAdmitted) cap ≤ cap := by
   exact ⟨Nat.le_add_right activeBefore newlyAdmitted, Nat.min_le_right _ _⟩
 
+/-! ## Section 13: Multi-Layer Mixed SWA/Global Super32 Bank & Ring-Wrap Fail-Closed Guard -/
+
+structure Super32LayerEnvelopeState where
+  kvCap                 : Nat
+  swaWindow             : Nat
+  boundsEpoch           : Nat
+  boundsCompactionEpoch : Nat
+  indexedNKv            : Nat
+  headDim               : Nat
+
+def super32LayerLinearUnwrapped (seqLen kvCap swaWindow : Nat) : Bool :=
+  (seqLen ≥ 1) && (seqLen ≤ kvCap) && ((swaWindow == 0) || (seqLen ≤ swaWindow))
+
+def super32LayerIncrementalAdmitted
+    (st : Super32LayerEnvelopeState)
+    (curCompactionEpoch newSeqLen newHeadDim : Nat) : Bool :=
+  (st.boundsCompactionEpoch == curCompactionEpoch) &&
+  (st.boundsEpoch ≥ 1) &&
+  (st.indexedNKv ≥ 1) &&
+  (st.indexedNKv < newSeqLen) &&
+  super32LayerLinearUnwrapped newSeqLen st.kvCap st.swaWindow &&
+  (st.headDim == newHeadDim) &&
+  (st.headDim ≤ 128)
+
+def super32LayerRewriteAdmitted
+    (st : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch seqLen batch : Nat) : Bool :=
+  (batch == 1) &&
+  (st.boundsEpoch == curWriteEpoch) &&
+  (st.boundsCompactionEpoch == curCompactionEpoch) &&
+  (st.indexedNKv == seqLen) &&
+  super32LayerLinearUnwrapped seqLen st.kvCap st.swaWindow &&
+  (st.headDim ≥ 1) &&
+  (st.headDim ≤ 128)
+
+/-- Theorem 35: Any Sliding-Window Attention (SWA) ring wrap (`seqLen > kvCap` or
+    `swaWindow > 0 ∧ seqLen > swaWindow`) strictly blocks BOTH incremental Super32
+    tail-block updates and Super32 graph-tape op rewriting, failing closed to native
+    exact attention and preventing silent modulo-ring stale-envelope aliasing. -/
+theorem super32_swa_ring_wrap_strictly_blocks_incremental_and_rewrite
+    (st : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch seqLen newHeadDim batch : Nat)
+    (hWrap : seqLen > st.kvCap ∨ (st.swaWindow > 0 ∧ seqLen > st.swaWindow)) :
+    super32LayerIncrementalAdmitted st curCompactionEpoch seqLen newHeadDim = false ∧
+    super32LayerRewriteAdmitted st curWriteEpoch curCompactionEpoch seqLen batch = false := by
+  have hUnwrapFalse : super32LayerLinearUnwrapped seqLen st.kvCap st.swaWindow = false := by
+    unfold super32LayerLinearUnwrapped
+    rcases hWrap with hCap | ⟨hSwPos, hSwOver⟩
+    · have hLe : decide (seqLen ≤ st.kvCap) = false := by
+        simp [Nat.not_le.mpr hCap]
+      simp [hLe]
+    · have hNe : (st.swaWindow == 0) = false := by
+        cases hW : st.swaWindow with
+        | zero => omega
+        | succ k => rfl
+      have hLe : decide (seqLen ≤ st.swaWindow) = false := by
+        simp [Nat.not_le.mpr hSwOver]
+      simp [hNe, hLe]
+  constructor
+  · unfold super32LayerIncrementalAdmitted
+    simp [hUnwrapFalse]
+  · unfold super32LayerRewriteAdmitted
+    simp [hUnwrapFalse]
+
+/-- Theorem 36: Per-layer Super32 bank independence across mixed SWA + Global architectures:
+    when a sliding-window layer wraps (`seqLen > swaLayer.swaWindow`), it fails closed
+    (`false`) while a sibling global layer (`globalLayer.swaWindow = 0`, fresh epochs,
+    `seqLen ≤ globalLayer.kvCap`) remains independently admitted (`true`). -/
+theorem super32_multilayer_bank_independent_admission_global_unaffected_by_swa_wrap
+    (swaLayer globalLayer : Super32LayerEnvelopeState)
+    (curWriteEpoch curCompactionEpoch seqLen : Nat)
+    (hSwaWrap : swaLayer.swaWindow > 0 ∧ seqLen > swaLayer.swaWindow)
+    (hGlobalFreshW : globalLayer.boundsEpoch = curWriteEpoch)
+    (hGlobalFreshC : globalLayer.boundsCompactionEpoch = curCompactionEpoch)
+    (hGlobalLen : globalLayer.indexedNKv = seqLen)
+    (hSeqPos : seqLen ≥ 1)
+    (hGlobalCap : seqLen ≤ globalLayer.kvCap)
+    (hGlobalKind : globalLayer.swaWindow = 0)
+    (hGlobalDimLo : globalLayer.headDim ≥ 1)
+    (hGlobalDimHi : globalLayer.headDim ≤ 128) :
+    super32LayerRewriteAdmitted swaLayer curWriteEpoch curCompactionEpoch seqLen 1 = false ∧
+    super32LayerRewriteAdmitted globalLayer curWriteEpoch curCompactionEpoch seqLen 1 = true := by
+  constructor
+  · exact (super32_swa_ring_wrap_strictly_blocks_incremental_and_rewrite
+      swaLayer curWriteEpoch curCompactionEpoch seqLen swaLayer.headDim 1 (Or.inr hSwaWrap)).2
+  · unfold super32LayerRewriteAdmitted super32LayerLinearUnwrapped
+    simp [hGlobalFreshW, hGlobalFreshC, hGlobalLen, hSeqPos, hGlobalCap, hGlobalKind,
+          hGlobalDimLo, hGlobalDimHi]
+
+/-! ## Section 14: HTTP Trace-JIT Reconcile Endpoint Firewall, Peer-Cap & Zero-Poison Safety -/
+
+structure HttpTraceJitReconcileRequest where
+  tenantDomain        : Nat
+  tenantQuarantined   : Bool
+  peerCount           : Nat
+  allPeerEntriesValid : Bool
+  timeoutValid        : Bool
+  maxPeers            : Nat
+
+def httpTraceJitReconcileStatus (req : HttpTraceJitReconcileRequest) : Nat :=
+  if (req.tenantDomain == 0) || req.tenantQuarantined then
+    403
+  else if (req.peerCount == 0) || (req.peerCount > req.maxPeers) ||
+          (!req.allPeerEntriesValid) || (!req.timeoutValid) then
+    400
+  else
+    200
+
+/-- Theorem 37: The unified-plane `POST /v1/emmu/gossip/trace-jit/reconcile` gate
+    (a) strictly returns `403` for zero or quarantined tenants,
+    (b) strictly returns `400` for empty/oversized peer lists or malformed peer/timeout fields,
+    (c) whenever admitted (`200`), guarantees bounded peer fan-out (`1 ≤ peerCount ≤ maxPeers`)
+        and preserves `poisoned = 0` + explicit failed-peer accounting across any mix of
+        honest, Byzantine, and failing peers. -/
+theorem http_trace_jit_reconcile_gate_rejects_quarantined_or_invalid_and_bounds_fanout
+    (req : HttpTraceJitReconcileRequest)
+    (acc : MeshReconcileAcc)
+    (peers : List (Bool × List TcpTraceGossipEnvelope))
+    (hClean : acc.poisoned = 0) :
+    ((req.tenantDomain = 0 ∨ req.tenantQuarantined = true) →
+      httpTraceJitReconcileStatus req = 403) ∧
+    ((req.tenantDomain ≥ 1 ∧ req.tenantQuarantined = false ∧
+      (req.peerCount = 0 ∨ req.peerCount > req.maxPeers ∨
+       req.allPeerEntriesValid = false ∨ req.timeoutValid = false)) →
+      httpTraceJitReconcileStatus req = 400) ∧
+    (httpTraceJitReconcileStatus req = 200 →
+      req.tenantDomain ≥ 1 ∧
+      req.tenantQuarantined = false ∧
+      1 ≤ req.peerCount ∧
+      req.peerCount ≤ req.maxPeers ∧
+      req.allPeerEntriesValid = true ∧
+      req.timeoutValid = true ∧
+      (reconcileMeshPeers acc peers).poisoned = 0 ∧
+      (reconcileMeshPeers acc peers).peerErrors = acc.peerErrors + countFailedPeers peers) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hForb
+    unfold httpTraceJitReconcileStatus
+    rcases hForb with hZero | hQ
+    · simp [hZero]
+    · simp [hQ]
+  · intro hBad
+    rcases hBad with ⟨hTenPos, hNotQ, hFail⟩
+    unfold httpTraceJitReconcileStatus
+    have hTenNe : (req.tenantDomain == 0) = false := by
+      cases hT : req.tenantDomain with
+      | zero => omega
+      | succ k => rfl
+    rcases hFail with hZeroP | hOverP | hBadE | hBadTo
+    · simp [hTenNe, hNotQ, hZeroP]
+    · have hGt : decide (req.peerCount > req.maxPeers) = true := by simp [hOverP]
+      simp [hTenNe, hNotQ, hGt]
+    · simp [hTenNe, hNotQ, hBadE]
+    · simp [hTenNe, hNotQ, hBadTo]
+  · intro h200
+    unfold httpTraceJitReconcileStatus at h200
+    by_cases h1 : (req.tenantDomain == 0) || req.tenantQuarantined
+    · simp [h1] at h200
+    · by_cases h2 : (req.peerCount == 0) || (req.peerCount > req.maxPeers) ||
+                    (!req.allPeerEntriesValid) || (!req.timeoutValid)
+      · simp [h1, h2] at h200
+      · have hMesh := mesh_reconcile_zero_poison_and_monotonic_honest_convergence acc peers hClean
+        have hTenNe : (req.tenantDomain == 0) = false := by
+          cases hT : (req.tenantDomain == 0) <;> simp_all
+        have hTenPos : req.tenantDomain ≥ 1 := by
+          cases hD : req.tenantDomain with
+          | zero => simp [hD] at hTenNe
+          | succ k => omega
+        have hNotQ : req.tenantQuarantined = false := by
+          cases hQ : req.tenantQuarantined <;> simp_all
+        have hPNe : (req.peerCount == 0) = false := by
+          cases hP : (req.peerCount == 0) <;> simp_all
+        have hPPos : 1 ≤ req.peerCount := by
+          cases hC : req.peerCount with
+          | zero => simp [hC] at hPNe
+          | succ k => omega
+        have hPLe : req.peerCount ≤ req.maxPeers := by
+          cases hDec : decide (req.peerCount > req.maxPeers) with
+          | true => simp [hDec] at h2
+          | false =>
+            have hNotGt : ¬ (req.peerCount > req.maxPeers) := of_decide_eq_false hDec
+            omega
+        have hEntriesOk : req.allPeerEntriesValid = true := by
+          cases hE : req.allPeerEntriesValid <;> simp_all
+        have hTimeoutOk : req.timeoutValid = true := by
+          cases hTo : req.timeoutValid <;> simp_all
+        exact ⟨hTenPos, hNotQ, hPPos, hPLe, hEntriesOk, hTimeoutOk, hMesh.1, hMesh.2.2⟩
+
 end Kontinuum.PersistentCpsMimoAnnihilation

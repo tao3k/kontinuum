@@ -51,6 +51,8 @@ module persistent_cps_mimo_trace_jit {
   var totalVerifiedSteps: int
   var tcpReplayRejectedCount: int
   var meshPeerErrorCount: int
+  var swaWrapFallbackCount: int
+  var httpReconcileRejectedCount: int
 
   // Safety violation counters (all must remain 0 in every reachable state)
   var occupancyViolations: int
@@ -63,6 +65,8 @@ module persistent_cps_mimo_trace_jit {
   var tcpWirePoisonViolations: int
   var incrementalStaleViolations: int
   var meshPoisonAdmittedViolations: int
+  var swaWrapViolations: int
+  var httpReconcileViolations: int
 
   pure def canonicalClass(tok: int): int = (tok / 2) * 2
 
@@ -101,6 +105,8 @@ module persistent_cps_mimo_trace_jit {
     totalVerifiedSteps' = 0,
     tcpReplayRejectedCount' = 0,
     meshPeerErrorCount' = 0,
+    swaWrapFallbackCount' = 0,
+    httpReconcileRejectedCount' = 0,
     occupancyViolations' = 0,
     sramOverflowViolations' = 0,
     epochAbaViolations' = 0,
@@ -111,6 +117,8 @@ module persistent_cps_mimo_trace_jit {
     tcpWirePoisonViolations' = 0,
     incrementalStaleViolations' = 0,
     meshPoisonAdmittedViolations' = 0,
+    swaWrapViolations' = 0,
+    httpReconcileViolations' = 0,
   }
 
   action stepConfigureHardwareEnvelope(cores: int, kRes: int, maxRegs: int, sramBudget: int): bool = all {
@@ -160,6 +168,10 @@ module persistent_cps_mimo_trace_jit {
     tcpWirePoisonViolations' = tcpWirePoisonViolations,
     incrementalStaleViolations' = incrementalStaleViolations,
     meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+    swaWrapFallbackCount' = swaWrapFallbackCount,
+    httpReconcileRejectedCount' = httpReconcileRejectedCount,
+    swaWrapViolations' = swaWrapViolations,
+    httpReconcileViolations' = httpReconcileViolations,
   }
 
   action stepScheduleChunkedCpsWave(reqWgs: int, regs: int, h: int, cf: int, prodEpoch: int): bool = {
@@ -211,6 +223,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -263,6 +279,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -311,6 +331,10 @@ module persistent_cps_mimo_trace_jit {
     tcpWirePoisonViolations' = tcpWirePoisonViolations,
     incrementalStaleViolations' = incrementalStaleViolations,
     meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+    swaWrapFallbackCount' = swaWrapFallbackCount,
+    httpReconcileRejectedCount' = httpReconcileRejectedCount,
+    swaWrapViolations' = swaWrapViolations,
+    httpReconcileViolations' = httpReconcileViolations,
   }
 
   // Legacy alias for single-token append
@@ -366,6 +390,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -412,6 +440,10 @@ module persistent_cps_mimo_trace_jit {
     tcpWirePoisonViolations' = tcpWirePoisonViolations,
     incrementalStaleViolations' = incrementalStaleViolations,
     meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+    swaWrapFallbackCount' = swaWrapFallbackCount,
+    httpReconcileRejectedCount' = httpReconcileRejectedCount,
+    swaWrapViolations' = swaWrapViolations,
+    httpReconcileViolations' = httpReconcileViolations,
   }
 
   // Blue-Team Super32 GQA dispatch: only uses annihilation when BOTH write & compaction epochs match;
@@ -469,6 +501,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -516,6 +552,10 @@ module persistent_cps_mimo_trace_jit {
     tcpWirePoisonViolations' = tcpWirePoisonViolations,
     incrementalStaleViolations' = incrementalStaleViolations,
     meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+    swaWrapFallbackCount' = swaWrapFallbackCount,
+    httpReconcileRejectedCount' = httpReconcileRejectedCount,
+    swaWrapViolations' = swaWrapViolations,
+    httpReconcileViolations' = httpReconcileViolations,
   }
 
   action stepIngestGossipCartridge(pktBytes: int, sealOk: bool, frameFp: int, hitCount: int, minK: int, payloadLen: int): bool = {
@@ -568,6 +608,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -627,6 +671,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -688,6 +736,10 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -743,6 +795,130 @@ module persistent_cps_mimo_trace_jit {
       tcpWirePoisonViolations' = tcpWirePoisonViolations,
       incrementalStaleViolations' = incrementalStaleViolations,
       meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
+    }
+  }
+
+  // Multi-layer mixed SWA/Global Super32 dispatch: SWA layers past ring capacity fail closed.
+  action stepDispatchMultiLayerSuper32(layerIsSwa: bool, layerCap: int, layerSwaWin: int): bool = {
+    val linearUnwrapped =
+      (kvLen >= 1) and (kvLen <= layerCap) and
+      (not(layerIsSwa) or (kvLen <= layerSwaWin))
+    val fresh =
+      (super32BoundsEpoch == kvWriteEpoch) and
+      (super32BoundsCompactionEpoch == kvCompactionEpoch) and
+      (super32IndexedNKv == kvLen)
+    val canAnn = linearUnwrapped and fresh
+    all {
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      kvCompactionEpoch' = kvCompactionEpoch,
+      kvLen' = kvLen,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32BoundsCompactionEpoch' = super32BoundsCompactionEpoch,
+      super32IndexedNKv' = super32IndexedNKv,
+      super32IncrementalUpdates' = super32IncrementalUpdates,
+      super32FullRebuilds' = super32FullRebuilds,
+      super32AnnihilatedWaves' = if (canAnn) super32AnnihilatedWaves + 1 else super32AnnihilatedWaves,
+      super32FallbackWaves' = if (canAnn) super32FallbackWaves else super32FallbackWaves + 1,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = cartridgeCount,
+      cartridgeConfidence' = cartridgeConfidence,
+      lastGossipPktBytes' = lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
+      meshPeerErrorCount' = meshPeerErrorCount,
+      swaWrapFallbackCount' = if (not(linearUnwrapped)) swaWrapFallbackCount + 1 else swaWrapFallbackCount,
+      httpReconcileRejectedCount' = httpReconcileRejectedCount,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+      incrementalStaleViolations' = incrementalStaleViolations,
+      meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
+    }
+  }
+
+  // Unified-plane HTTP POST /v1/emmu/gossip/trace-jit/reconcile firewall & peer-cap gate.
+  action stepHttpTraceJitReconcile(
+      tenantDomain: int, tenantQuarantined: bool, peerCount: int,
+      entriesValid: bool, timeoutValid: bool, failedPeers: int, honestNew: int): bool = {
+    val forbidden = (tenantDomain <= 0) or tenantQuarantined
+    val badRequest = (peerCount <= 0) or (peerCount > 16) or not(entriesValid) or not(timeoutValid)
+    val admitted = not(forbidden) and not(badRequest)
+    all {
+      failedPeers >= 0,
+      failedPeers <= peerCount,
+      honestNew >= 0,
+      hwCores' = hwCores,
+      hwKRes' = hwKRes,
+      hwMaxRegs' = hwMaxRegs,
+      hwSramBudget' = hwSramBudget,
+      launchedWgs' = launchedWgs,
+      kernelRegs' = kernelRegs,
+      reqSramBytes' = reqSramBytes,
+      hiddenDim' = hiddenDim,
+      chunkF' = chunkF,
+      ticketEpoch' = ticketEpoch,
+      mimoExtraDramBytes' = mimoExtraDramBytes,
+      mimoPhaseSplit' = mimoPhaseSplit,
+      kvWriteEpoch' = kvWriteEpoch,
+      kvCompactionEpoch' = kvCompactionEpoch,
+      kvLen' = kvLen,
+      super32BoundsEpoch' = super32BoundsEpoch,
+      super32BoundsCompactionEpoch' = super32BoundsCompactionEpoch,
+      super32IndexedNKv' = super32IndexedNKv,
+      super32IncrementalUpdates' = super32IncrementalUpdates,
+      super32FullRebuilds' = super32FullRebuilds,
+      super32AnnihilatedWaves' = super32AnnihilatedWaves,
+      super32FallbackWaves' = super32FallbackWaves,
+      localModelFp' = localModelFp,
+      prefixPos' = prefixPos,
+      cartridgeCount' = if (admitted) cartridgeCount + honestNew else cartridgeCount,
+      cartridgeConfidence' = cartridgeConfidence,
+      lastGossipPktBytes' = lastGossipPktBytes,
+      directKvSpliceCount' = directKvSpliceCount,
+      strictDriftCount' = strictDriftCount,
+      totalVerifiedSteps' = totalVerifiedSteps,
+      tcpReplayRejectedCount' = tcpReplayRejectedCount,
+      meshPeerErrorCount' = if (admitted) meshPeerErrorCount + failedPeers else meshPeerErrorCount,
+      swaWrapFallbackCount' = swaWrapFallbackCount,
+      httpReconcileRejectedCount' = if (admitted) httpReconcileRejectedCount else httpReconcileRejectedCount + 1,
+      occupancyViolations' = occupancyViolations,
+      sramOverflowViolations' = sramOverflowViolations,
+      epochAbaViolations' = epochAbaViolations,
+      mimoDramBlowupViolations' = mimoDramBlowupViolations,
+      gossipAdmissionViolations' = gossipAdmissionViolations,
+      traceDriftOrSpliceViolations' = traceDriftOrSpliceViolations,
+      staleBoundsSkipViolations' = staleBoundsSkipViolations,
+      tcpWirePoisonViolations' = tcpWirePoisonViolations,
+      incrementalStaleViolations' = incrementalStaleViolations,
+      meshPoisonAdmittedViolations' = meshPoisonAdmittedViolations,
+      swaWrapViolations' = swaWrapViolations,
+      httpReconcileViolations' = httpReconcileViolations,
     }
   }
 
@@ -787,6 +963,14 @@ module persistent_cps_mimo_trace_jit {
     nondet d = oneOf(Set(10, 11, 14))
     nondet t = oneOf(Set(10, 12))
     stepSingleWaveVerifyTrace(qm, d, t),
+    nondet isSwa = oneOf(Set(true, false))
+    nondet lCap = oneOf(Set(128, 512, 4096))
+    stepDispatchMultiLayerSuper32(isSwa, lCap, if (isSwa) 128 else 0),
+    nondet tDom = oneOf(Set(0, 1))
+    nondet tQuar = oneOf(Set(true, false))
+    nondet pCnt = oneOf(Set(0, 3, 20))
+    nondet eVal = oneOf(Set(true, false))
+    stepHttpTraceJitReconcile(tDom, tQuar, pCnt, eVal, true, if (pCnt >= 1) 1 else 0, 1),
   }
 
   // ---- Safety Invariants ----
@@ -827,6 +1011,12 @@ module persistent_cps_mimo_trace_jit {
   val invMeshReconcileSafe: bool =
     (meshPoisonAdmittedViolations == 0)
 
+  val invSwaWrapSafe: bool =
+    (swaWrapViolations == 0)
+
+  val invHttpReconcileSafe: bool =
+    (httpReconcileViolations == 0)
+
   val invAll: bool =
     invOccupancySafe and
     invSramBudgetSafe and
@@ -837,5 +1027,7 @@ module persistent_cps_mimo_trace_jit {
     invSuper32EpochFresh and
     invTcpTraceWireSafe and
     invSuper32IncrementalSafe and
-    invMeshReconcileSafe
+    invMeshReconcileSafe and
+    invSwaWrapSafe and
+    invHttpReconcileSafe
 }

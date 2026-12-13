@@ -1,0 +1,494 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Multi-Layer Per-Layer Super32 Attention Envelope Bank & `graph-tape-encoder`
+;;; Op-Rewriter with Sliding-Window Attention (SWA) Ring-Wrap Fail-Closed Guard.
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
+;;;
+;;; Grounded in:
+;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Section 13, Theorems 35 & 36)
+;;;   - Quint:  `dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt`
+;;;
+;;; Architectural Properties:
+;;;   - Model-blind discovery across arbitrary mixed SWA + Global `gpu-program` graphs
+;;;     (ZERO hardcoded layer counts, head dimensions, or model names).
+;;;   - Each attention layer maintains its own `(bounds-epoch, bounds-compaction-epoch,
+;;;     indexed-n-kv, kv-cap, swa-window)` and `[K_min, K_max]` device envelope buffers.
+;;;   - Any SWA ring wrap (`seq-len > kv-cap` or `swa-window > 0 && seq-len > swa-window`)
+;;;     strictly fails closed to exact native attention without disturbing sibling Global layers.
+;;;   - Strictly ZERO C/FFI imports, ZERO raw OS mutexes, ZERO new CLI flags or env vars.
+
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 u32s->u8v-le pack-gpu-dispatch-256b!)
+        "device-program.ss"
+        "graph-dispatch-encoder.ss"
+        "device-cps-annihilation-driver.ss")
+
+(export
+  +super32-max-head-dim+
+  super32-layer-linear-unwrapped?
+  super32-layer-incremental-admit?
+  super32-layer-rewrite-admit?
+  (struct-out super32-layer-slot)
+  (struct-out super32-layer-bank)
+  super32-layer-bank-create!
+  super32-layer-bank-discover!
+  super32-layer-bank-free!
+  super32-layer-bank-sync-layer!
+  super32-layer-bank-sync-all!
+  super32-layer-bank-exec-layer!
+  super32-layer-bank-install-rewriter!
+  super32-layer-bank-restore-rewriter!
+  super32-layer-bank-stats)
+
+(def +super32-max-head-dim+ 128)
+
+(def (%h-dev (bid : :fixnum)) => :fixnum
+  (bitwise-ior +dev-buf-device+ bid))
+
+(def (%u32-le (n : :integer)) => :u8vector
+  (u32s->u8v-le (list (bitwise-and n #xFFFFFFFF))))
+
+(def (%pack-tg! tape ci pso gx gy bx bufs imms)
+  (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ pso gx gy 1 bx 1 1 bufs imms))
+
+(def (%submit-and-wait! prog tape cnt) => :boolean
+  (let ((tk (gpu-prog-submit-tape! prog tape cnt)))
+    (if (< tk 0)
+      #f
+      (let ((rc (gpu-prog-wait-ticket! prog tk)))
+        (gpu-prog-release-tickets! prog)
+        (= rc 0)))))
+
+;; ============================================================================
+;; 1. Per-Layer SWA Ring-Wrap & Admission Predicates (Lean 4 Theorems 35 & 36)
+;; ============================================================================
+
+;; True iff layer KV storage `[0 .. seq-len)` is strictly linear (no SWA ring wrap).
+(def (super32-layer-linear-unwrapped?
+       (seq-len : :fixnum)
+       (kv-cap : :fixnum)
+       (swa-window : :fixnum)) => :boolean
+  (and (fx>= seq-len 1)
+       (fx<= seq-len kv-cap)
+       (or (fx= swa-window 0)
+           (fx<= seq-len swa-window))))
+
+(defstruct super32-layer-slot
+  ((layer-idx     : :fixnum)
+   (op-idx        : :fixnum)
+   (q-bid         : :fixnum)
+   (k-bid         : :fixnum)
+   (v-bid         : :fixnum)
+   (o-bid         : :fixnum)
+   (kmin-bid      : :fixnum)
+   (kmax-bid      : :fixnum)
+   (h-q           : :fixnum)
+   (h-kv          : :fixnum)
+   (head-dim      : :fixnum)
+   (kv-cap        : :fixnum)
+   (swa-window    : :fixnum)
+   (scale-u32     : :integer)
+   (bounds-epoch            : :fixnum)
+   (bounds-compaction-epoch : :fixnum)
+   (indexed-n-kv            : :fixnum)
+   (full-rebuilds           : :fixnum)
+   (incremental-rebuilds    : :fixnum)
+   (blocks-rebuilt          : :fixnum)
+   (swa-wrap-skips          : :fixnum)
+   (annihilated-waves       : :fixnum)
+   (rewritten-waves         : :fixnum)
+   (fallback-waves          : :fixnum)
+   (total-blocks-skipped    : :fixnum)
+   (total-blocks-eval       : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#super32-layer-slot)
+
+;; Matches Lean 4 `super32LayerIncrementalAdmitted` (Theorem 35).
+(def (super32-layer-incremental-admit?
+       (slot : super32-layer-slot)
+       (cur-compaction-epoch : :fixnum)
+       (new-seq-len : :fixnum)) => :boolean
+  (using (s slot :- super32-layer-slot)
+    (and (super32-layer-linear-unwrapped? new-seq-len s.kv-cap s.swa-window)
+         (fx<= s.head-dim +super32-max-head-dim+)
+         (device-gqa-super32-incremental-admit?
+           s.bounds-compaction-epoch cur-compaction-epoch s.bounds-epoch
+           s.indexed-n-kv new-seq-len
+           s.h-kv s.h-kv
+           s.head-dim s.head-dim
+           s.kv-cap s.kv-cap))))
+
+;; Matches Lean 4 `super32LayerRewriteAdmitted` (Theorems 35 & 36).
+(def (super32-layer-rewrite-admit?
+       (slot : super32-layer-slot)
+       (cur-write-epoch : :fixnum)
+       (cur-compaction-epoch : :fixnum)
+       (seq-len : :fixnum)
+       (batch : :fixnum)) => :boolean
+  (using (s slot :- super32-layer-slot)
+    (let ((n-blocks (fxquotient (fx+ seq-len 31) 32)))
+      (and (fx= batch 1)
+           (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window)
+           (fx>= s.head-dim 1)
+           (fx<= s.head-dim +super32-max-head-dim+)
+           (fx= s.indexed-n-kv seq-len)
+           (device-gqa-super32-admit?
+             cur-write-epoch s.bounds-epoch s.h-q s.h-kv s.head-dim n-blocks
+             kv-compaction-epoch: cur-compaction-epoch
+             bounds-compaction-epoch: s.bounds-compaction-epoch)))))
+
+;; ============================================================================
+;; 2. Multi-Layer Super32 Bank Struct, Model-Blind Discovery & Teardown
+;; ============================================================================
+
+(defstruct super32-layer-bank
+  (prog
+   driver
+   (layers        : :vector)
+   layers-by-op
+   (cutoff-f32    : :flonum)
+   (sink-blocks   : :fixnum)
+   (local-blocks  : :fixnum)
+   (active-seq-len : :fixnum)
+   (freed?        : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#super32-layer-bank)
+
+(def (%alloc-layer-slot! prog (lidx : :fixnum) spec)
+  ;; `spec` = (vector op-idx q-bid k-bid v-bid o-bid h-q h-kv head-dim kv-cap swa-window scale-u32)
+  (let* ((op-idx   (:- (vector-ref spec 0) :fixnum))
+         (q-bid    (:- (vector-ref spec 1) :fixnum))
+         (k-bid    (:- (vector-ref spec 2) :fixnum))
+         (v-bid    (:- (vector-ref spec 3) :fixnum))
+         (o-bid    (:- (vector-ref spec 4) :fixnum))
+         (h-q      (:- (vector-ref spec 5) :fixnum))
+         (h-kv     (:- (vector-ref spec 6) :fixnum))
+         (head-dim (:- (vector-ref spec 7) :fixnum))
+         (kv-cap   (:- (vector-ref spec 8) :fixnum))
+         (swa-win  (:- (vector-ref spec 9) :fixnum))
+         (sc-u32   (vector-ref spec 10))
+         (cap-blks (fxquotient (fx+ kv-cap 31) 32))
+         (env-bytes (fx* h-kv cap-blks head-dim 4)))
+    (when (or (fx<= h-q 0) (fx<= h-kv 0) (fx<= head-dim 0) (fx<= kv-cap 0))
+      (error "super32-layer-bank: invalid layer dimensions" lidx h-q h-kv head-dim kv-cap))
+    (let ((kmin-bid (gpu-prog-alloc-raw-buf! prog env-bytes 0))
+          (kmax-bid (gpu-prog-alloc-raw-buf! prog env-bytes 0)))
+      (when (or (< kmin-bid 0) (< kmax-bid 0))
+        (when (>= kmin-bid 0) (gpu-prog-free-buf! prog kmin-bid))
+        (when (>= kmax-bid 0) (gpu-prog-free-buf! prog kmax-bid))
+        (error "super32-layer-bank: failed to allocate per-layer envelope buffers"
+               lidx env-bytes kmin-bid kmax-bid))
+      (make-super32-layer-slot
+        lidx op-idx q-bid k-bid v-bid o-bid kmin-bid kmax-bid
+        h-q h-kv head-dim kv-cap swa-win sc-u32
+        0 0 0 0 0 0 0 0 0 0 0 0))))
+
+;; Create a multi-layer Super32 bank from explicit layer descriptor vectors:
+;;   `#(op-idx q-bid k-bid v-bid o-bid h-q h-kv head-dim kv-cap swa-window scale-u32)`
+(def (super32-layer-bank-create!
+       prog
+       (drv : device-gqa-super32-driver)
+       (layer-specs : :list)
+       cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
+       sink-blocks: (sink-blks : :fixnum := 2)
+       local-blocks: (local-blks : :fixnum := 2)) => super32-layer-bank
+  (let* ((n (length layer-specs))
+         (vec (make-vector n #f))
+         (by-op (make-hash-table)))
+    (let lp ((xs layer-specs) (i 0))
+      (if (null? xs)
+        (make-super32-layer-bank prog drv vec by-op cutoff sink-blks local-blks 0 #f)
+        (let ((slot (%alloc-layer-slot! prog i (car xs))))
+          (vector-set! vec i slot)
+          (hash-put! by-op (super32-layer-slot-op-idx slot) slot)
+          (lp (cdr xs) (fx+ i 1)))))))
+
+;; Model-blind scan of any compiled `gpu-program` to build a per-layer Super32 bank
+;; across all `+mg-op-gqa-attn+` ops with `head-dim <= 128` and valid KV capacities.
+(def (super32-layer-bank-discover!
+       prog
+       (drv : device-gqa-super32-driver)
+       cutoff: (cutoff : :flonum := +default-super32-cutoff-f32+)
+       sink-blocks: (sink-blks : :fixnum := 2)
+       local-blocks: (local-blks : :fixnum := 2)) => super32-layer-bank
+  (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
+         (meta (make-u32vector +gpu-op-meta-u32s+ 0))
+         (specs
+           (let lp ((i 0) (acc '()))
+             (if (fx>= i nops)
+               (reverse acc)
+               (begin
+                 (gpu-prog-read-op prog i meta)
+                 (if (fx= (u32vector-ref meta 0) +mg-op-gqa-attn+)
+                   (let* ((q-b   (u32vector-ref meta 1))
+                          (k-b   (u32vector-ref meta 2))
+                          (v-b   (u32vector-ref meta 3))
+                          (o-b   (u32vector-ref meta 4))
+                          (h-q   (u32vector-ref meta 25))
+                          (h-kv  (u32vector-ref meta 26))
+                          (d     (u32vector-ref meta 27))
+                          (kcap  (u32vector-ref meta 28))
+                          (swa   (u32vector-ref meta 30))
+                          (sc32  (u32vector-ref meta 33)))
+                     (if (and (fx> h-q 0) (fx> h-kv 0)
+                              (fx> d 0) (fx<= d +super32-max-head-dim+)
+                              (fx> kcap 0)
+                              (fx= (fxmodulo h-q h-kv) 0))
+                       (lp (fx+ i 1)
+                           (cons (vector i q-b k-b v-b o-b h-q h-kv d kcap swa sc32) acc))
+                       (lp (fx+ i 1) acc)))
+                   (lp (fx+ i 1) acc)))))))
+    (super32-layer-bank-create!
+      prog drv specs
+      cutoff: cutoff sink-blocks: sink-blks local-blocks: local-blks)))
+
+(def (super32-layer-bank-free! (bank : super32-layer-bank)) => :void
+  (using (b bank :- super32-layer-bank)
+    (unless b.freed?
+      (set! b.freed? #t)
+      (let ((n (vector-length b.layers)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i n))
+          (let ((slot (vector-ref b.layers i)))
+            (when (super32-layer-slot? slot)
+              (using (s slot :- super32-layer-slot)
+                (when (fx>= s.kmin-bid 0) (gpu-prog-free-buf! b.prog s.kmin-bid))
+                (when (fx>= s.kmax-bid 0) (gpu-prog-free-buf! b.prog s.kmax-bid)))))))))
+  (void))
+
+;; ============================================================================
+;; 3. Per-Layer Envelope Synchronization (O(1) Incremental vs Full vs SWA-Wrap)
+;; ============================================================================
+
+(def (%layer-bufs (s : super32-layer-slot) (stats-bid : :fixnum))
+  `((0 ,(%h-dev s.q-bid))
+    (1 ,(%h-dev s.k-bid))
+    (2 ,(%h-dev s.v-bid))
+    (3 ,(%h-dev s.kmin-bid))
+    (4 ,(%h-dev s.kmax-bid))
+    (5 ,(%h-dev s.o-bid))
+    (6 ,(%h-dev stats-bid))))
+
+(def (%layer-pack-imms (s : super32-layer-slot) (seq-len : :fixnum) (n-blocks : :fixnum)
+                       (cutoff-u32 : :integer) (start-blk : :fixnum)
+                       (sink-blks : :fixnum) (local-blks : :fixnum))
+  (let* ((cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
+         (pack     (fxior (fxarithmetic-shift-left (fxand sink-blks #xFFFF) 16)
+                          (fxand local-blks #xFFFF)))
+         (meta     (u32s->u8v-le (list (bitwise-and s.kv-cap #xFFFFFFFF)
+                                       (bitwise-and cap-blks #xFFFFFFFF)
+                                       (bitwise-and start-blk #xFFFFFFFF)
+                                       (bitwise-and pack #xFFFFFFFF)))))
+    `((7  ,(%u32-le s.h-q))
+      (8  ,(%u32-le s.h-kv))
+      (9  ,(%u32-le seq-len))
+      (10 ,(%u32-le s.head-dim))
+      (11 ,(%u32-le n-blocks))
+      (12 ,(%u32-le s.scale-u32))
+      (13 ,(%u32-le cutoff-u32))
+      (14 ,meta))))
+
+;; Synchronize a single layer's Super32 envelopes at `seq-len`.
+;; Returns `(values action ok?)` where `action` is:
+;;   `'swa-wrapped` (fail-closed, zero GPU rebuild, zero stale skip),
+;;   `'fresh`       (already exact for current epochs & `seq-len`),
+;;   `'incremental` (O(1) tail-block update `[floor(indexed/32) .. ceil(seq-len/32))`), or
+;;   `'full`        (full `[0 .. ceil(seq-len/32))` rebuild).
+(def (super32-layer-bank-sync-layer!
+       (bank : super32-layer-bank)
+       (layer-idx : :fixnum)
+       (seq-len : :fixnum))
+  (using (b bank :- super32-layer-bank)
+    (let* ((slot    (:- (vector-ref b.layers layer-idx) super32-layer-slot))
+           (drv     (:- b.driver device-gqa-super32-driver))
+           (cur-ep  (gpu-prog-kv-write-epoch b.prog))
+           (cur-cep (gpu-prog-kv-compaction-epoch b.prog)))
+      (using ((s slot :- super32-layer-slot)
+              (d drv  :- device-gqa-super32-driver))
+        (cond
+          ((not (super32-layer-linear-unwrapped? seq-len s.kv-cap s.swa-window))
+           (set! s.swa-wrap-skips (fx+ s.swa-wrap-skips 1))
+           (values 'swa-wrapped #t))
+          ((and (fx= s.bounds-epoch cur-ep)
+                (fx= s.bounds-compaction-epoch cur-cep)
+                (fx= s.indexed-n-kv seq-len))
+           (values 'fresh #t))
+          ((super32-layer-incremental-admit? s cur-cep seq-len)
+           (let* ((n-blocks  (fxquotient (fx+ seq-len 31) 32))
+                  (start-blk (fxarithmetic-shift-right s.indexed-n-kv 5))
+                  (dirty-cnt (fx- n-blocks start-blk))
+                  (tape      (make-u8vector +dev-disp-bytes+ 0))
+                  (bufs      (%layer-bufs s d.stats-buf-id))
+                  (imms      (%layer-pack-imms s seq-len n-blocks (f32->u32-bits b.cutoff-f32)
+                                               start-blk b.sink-blocks b.local-blocks)))
+             (%pack-tg! tape 0 d.p-env-strided dirty-cnt s.h-kv 128 bufs imms)
+             (let ((ok? (%submit-and-wait! b.prog tape 1)))
+               (when ok?
+                 (set! s.bounds-epoch cur-ep)
+                 (set! s.indexed-n-kv seq-len)
+                 (set! s.incremental-rebuilds (fx+ s.incremental-rebuilds 1))
+                 (set! s.blocks-rebuilt (fx+ s.blocks-rebuilt (fx* dirty-cnt s.h-kv))))
+               (values 'incremental ok?))))
+          (else
+           (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
+                  (tape     (make-u8vector +dev-disp-bytes+ 0))
+                  (bufs     (%layer-bufs s d.stats-buf-id))
+                  (imms     (%layer-pack-imms s seq-len n-blocks (f32->u32-bits b.cutoff-f32)
+                                              0 b.sink-blocks b.local-blocks)))
+             (%pack-tg! tape 0 d.p-env-strided n-blocks s.h-kv 128 bufs imms)
+             (let ((ok? (%submit-and-wait! b.prog tape 1)))
+               (when ok?
+                 (set! s.bounds-epoch cur-ep)
+                 (set! s.bounds-compaction-epoch cur-cep)
+                 (set! s.indexed-n-kv seq-len)
+                 (set! s.full-rebuilds (fx+ s.full-rebuilds 1))
+                 (set! s.blocks-rebuilt (fx+ s.blocks-rebuilt (fx* n-blocks s.h-kv))))
+               (values 'full ok?)))))))))
+
+;; Synchronize every layer in the bank independently at `seq-len`.
+;; Returns an alist of `(layer-idx . action)`.
+(def (super32-layer-bank-sync-all! (bank : super32-layer-bank) (seq-len : :fixnum)) => :list
+  (using (b bank :- super32-layer-bank)
+    (set! b.active-seq-len seq-len)
+    (let ((n (vector-length b.layers)))
+      (let lp ((i 0) (acc '()))
+        (if (fx>= i n)
+          (reverse acc)
+          (let-values (((act ok?) (super32-layer-bank-sync-layer! bank i seq-len)))
+            (unless ok?
+              (error "super32-layer-bank-sync-all!: GPU envelope sync failed" i act seq-len))
+            (lp (fx+ i 1) (cons (cons i act) acc))))))))
+
+;; Execute a single layer directly on GPU with strict SWA-wrap & epoch gates.
+;; Returns `(values mode skipped eval ok?)`.
+(def (super32-layer-bank-exec-layer!
+       (bank : super32-layer-bank)
+       (layer-idx : :fixnum)
+       (seq-len : :fixnum)
+       force-reference?: (force-ref? : :boolean := #f))
+  (using (b bank :- super32-layer-bank)
+    (let* ((slot     (:- (vector-ref b.layers layer-idx) super32-layer-slot))
+           (drv      (:- b.driver device-gqa-super32-driver))
+           (cur-ep   (gpu-prog-kv-write-epoch b.prog))
+           (cur-cep  (gpu-prog-kv-compaction-epoch b.prog)))
+      (using ((s slot :- super32-layer-slot)
+              (d drv  :- device-gqa-super32-driver))
+        (let* ((eff-len  (fxmin seq-len s.kv-cap))
+               (n-blocks (fxquotient (fx+ eff-len 31) 32))
+               (use-ann? (and (not force-ref?)
+                              (super32-layer-rewrite-admit? s cur-ep cur-cep seq-len 1)))
+               (pso      (if use-ann? d.p-ann-strided d.p-ref-strided))
+               (tape     (make-u8vector +dev-disp-bytes+ 0))
+               (bufs     (%layer-bufs s d.stats-buf-id))
+               (imms     (%layer-pack-imms s eff-len n-blocks (f32->u32-bits b.cutoff-f32)
+                                           0 b.sink-blocks b.local-blocks)))
+          (gpu-prog-write-u32! b.prog d.stats-buf-id 0 d.zero-u32 4)
+          (%pack-tg! tape 0 pso s.h-q 1 128 bufs imms)
+          (let ((ok? (%submit-and-wait! b.prog tape 1)))
+            (if (not ok?)
+              (values (if use-ann? 'super32-annihilation 'full-reference-fallback) 0 0 #f)
+              (begin
+                (gpu-prog-read-u32! b.prog d.stats-buf-id 0 d.stats-u32 2)
+                (let ((sk (u32vector-ref d.stats-u32 0))
+                      (ev (u32vector-ref d.stats-u32 1)))
+                  (if use-ann?
+                    (set! s.annihilated-waves (fx+ s.annihilated-waves 1))
+                    (set! s.fallback-waves (fx+ s.fallback-waves 1)))
+                  (set! s.total-blocks-skipped (fx+ s.total-blocks-skipped sk))
+                  (set! s.total-blocks-eval (fx+ s.total-blocks-eval ev))
+                  (values (if use-ann? 'super32-annihilation 'full-reference-fallback)
+                          sk ev #t))))))))))
+
+;; ============================================================================
+;; 4. Composable `graph-tape-encoder` Op-Rewriter Integration
+;; ============================================================================
+
+;; Install a composable `op-rewriter` on `tenc` that intercepts `B == 1`
+;; `+mg-op-gqa-attn+` ops for any admitted linear unwrapped fresh layer and emits
+;; `kont_gqa_super_annihilation_attn_strided` directly into the 256B blind POD tape.
+;; SWA-wrapped, stale, or `B > 1` layers return `0` and fall through to native exact GQA.
+;; Returns the previous `op-rewriter` handle for deterministic restoration.
+(def (super32-layer-bank-install-rewriter!
+       (tenc : graph-tape-encoder)
+       (bank : super32-layer-bank))
+  (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
+         (prev-fn (and prev (cdr prev))))
+    (using (b bank :- super32-layer-bank)
+      (let ((drv (:- b.driver device-gqa-super32-driver)))
+        (using (d drv :- device-gqa-super32-driver)
+          (graph-tape-set-op-rewriter!
+            tenc
+            (list 'super32-layer-bank (vector-length b.layers) (and prev (car prev)))
+            (lambda (i op B emit-tg! rem)
+              (let ((kind (u32vector-ref op 0)))
+                (cond
+                  ((fx= kind +mg-op-gqa-attn+)
+                   (let ((slot (hash-get b.layers-by-op i)))
+                     (if (not (super32-layer-slot? slot))
+                       (if prev-fn (prev-fn i op B emit-tg! rem) 0)
+                       (using (s slot :- super32-layer-slot)
+                         (let ((cur-ep  (gpu-prog-kv-write-epoch b.prog))
+                               (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+                               (seq-len b.active-seq-len))
+                           (if (super32-layer-rewrite-admit? s cur-ep cur-cep seq-len B)
+                             (let* ((n-blocks (fxquotient (fx+ seq-len 31) 32))
+                                    (cap-blks (fxquotient (fx+ s.kv-cap 31) 32))
+                                    (pack     (fxior (fxarithmetic-shift-left (fxand b.sink-blocks #xFFFF) 16)
+                                                     (fxand b.local-blocks #xFFFF))))
+                               (emit-tg!
+                                 d.p-ann-strided s.h-q 1 1 128 1 1
+                                 (%layer-bufs s d.stats-buf-id)
+                                 `((7  ,s.h-q)
+                                   (8  ,s.h-kv)
+                                   (9  ,seq-len)
+                                   (10 ,s.head-dim)
+                                   (11 ,n-blocks)
+                                   (12 ,s.scale-u32)
+                                   (13 ,(f32->u32-bits b.cutoff-f32))
+                                   (14 ,s.kv-cap ,cap-blks 0 ,pack)))
+                               (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
+                               1)
+                             (begin
+                               (set! s.fallback-waves (fx+ s.fallback-waves 1))
+                               (if prev-fn (prev-fn i op B emit-tg! rem) 0))))))))
+                  (prev-fn (prev-fn i op B emit-tg! rem))
+                  (else 0))))))))
+    (graph-tape-invalidate-tapes! tenc)
+    prev))
+
+(def (super32-layer-bank-restore-rewriter! (tenc : graph-tape-encoder) prev) => :void
+  (if prev
+    (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
+    (graph-tape-clear-op-rewriter! tenc))
+  (graph-tape-invalidate-tapes! tenc)
+  (void))
+
+(def (super32-layer-bank-stats (bank : super32-layer-bank)) => :list
+  (using (b bank :- super32-layer-bank)
+    (let ((n (vector-length b.layers)))
+      (let lp ((i 0) (acc '()))
+        (if (fx>= i n)
+          (reverse acc)
+          (using (s (vector-ref b.layers i) :- super32-layer-slot)
+            (lp (fx+ i 1)
+                (cons `((layer-idx            . ,s.layer-idx)
+                        (op-idx               . ,s.op-idx)
+                        (kv-cap               . ,s.kv-cap)
+                        (swa-window           . ,s.swa-window)
+                        (indexed-n-kv         . ,s.indexed-n-kv)
+                        (bounds-epoch         . ,s.bounds-epoch)
+                        (bounds-compaction-ep . ,s.bounds-compaction-epoch)
+                        (full-rebuilds        . ,s.full-rebuilds)
+                        (incremental-rebuilds . ,s.incremental-rebuilds)
+                        (blocks-rebuilt       . ,s.blocks-rebuilt)
+                        (swa-wrap-skips       . ,s.swa-wrap-skips)
+                        (annihilated-waves    . ,s.annihilated-waves)
+                        (rewritten-waves      . ,s.rewritten-waves)
+                        (fallback-waves       . ,s.fallback-waves)
+                        (total-blocks-skipped . ,s.total-blocks-skipped)
+                        (total-blocks-eval    . ,s.total-blocks-eval))
+                      acc))))))))

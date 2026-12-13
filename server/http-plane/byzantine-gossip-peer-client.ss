@@ -104,7 +104,14 @@
                                       method path body
                                       firewall-quarantined?-fn: fw-quarantined?
                                       trace-jit-opt: trace-jit-opt
-                                      replay-window-opt: trace-jit-rw-opt))
+                                      replay-window-opt: trace-jit-rw-opt
+                                      reconcile-peers-fn:
+                                        (lambda (peers timeout-sec)
+                                          (byzantine-gossip-peer-reconcile-trace-jit-ring!
+                                            peers
+                                            trace-jit-opt: trace-jit-opt
+                                            replay-window-opt: trace-jit-rw-opt
+                                            timeout-sec: timeout-sec))))
                                   list)))
                    (if (and (pair? tj-vals) (eq? (car tj-vals) #f) (null? (cdr tj-vals)))
                      (make-http-error-response 404 'gossip-route-not-found)

@@ -40,6 +40,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
+        (only-in :tao3k/kontinuum/server/http-plane/byzantine-gossip-peer-client
+                 byzantine-gossip-peer-reconcile-trace-jit-ring!)
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
@@ -712,10 +714,15 @@
    ;; Relocatable Epistemic Trace-JIT Gossip wire routes (`<= 256 B`, CRC32C + replay guard)
    ((or (string=? path "/v1/emmu/gossip/trace-jit/admit")
         (string=? path "/v1/emmu/gossip/trace-jit/export")
-        (string=? path "/v1/emmu/gossip/trace-jit/sync"))
+        (string=? path "/v1/emmu/gossip/trace-jit/sync")
+        (string=? path "/v1/emmu/gossip/trace-jit/reconcile"))
     (dispatch-trace-jit-gossip-wire-route
       method path body
-      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?
+      reconcile-peers-fn:
+        (lambda (peers timeout-sec)
+          (byzantine-gossip-peer-reconcile-trace-jit-ring!
+            peers timeout-sec: timeout-sec))))
    ;; ADR-0139..0155: Single-probe zero-allocation O(1) role-bucket dispatch
    ;; driven by L1 json-proto `DistributedProtocolBridgeProfile.bridge-role-buckets`
    ;; (incl. 4-hop `topology` + 5-hop `inventory` child overlays; strict single-segment

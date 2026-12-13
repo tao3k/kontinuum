@@ -9,9 +9,10 @@
 ;;; Exposes 3 composable zero-mutex HTTP endpoints mounted on both the unified
 ;;; serving plane (`emmu-unified-serving-plane.ss`) and the independent loopback
 ;;; TCP Byzantine peer listener (`byzantine-gossip-peer-client.ss`):
-;;;   - `POST /v1/emmu/gossip/trace-jit/admit`  (admit one CRC32C-framed <= 256B cartridge)
-;;;   - `GET  /v1/emmu/gossip/trace-jit/export` (export promoted local cartridges)
-;;;   - `POST /v1/emmu/gossip/trace-jit/sync`   (batch zero-authority peer sync)
+;;;   - `POST /v1/emmu/gossip/trace-jit/admit`     (admit one CRC32C-framed <= 256B cartridge)
+;;;   - `GET  /v1/emmu/gossip/trace-jit/export`    (export promoted local cartridges)
+;;;   - `POST /v1/emmu/gossip/trace-jit/sync`      (batch zero-authority peer sync)
+;;;   - `POST /v1/emmu/gossip/trace-jit/reconcile` (concurrent multi-peer partition recovery)
 ;;;
 ;;; Grounded in:
 ;;;   - Lean 4: `dev/proofs/lean/PersistentCpsMimoAnnihilationSafety.lean` (Section 10)
@@ -39,6 +40,8 @@
   +trace-jit-wire-max-bytes+
   +trace-jit-wire-max-batch+
   +trace-jit-replay-window-cap+
+  +trace-jit-reconcile-max-peers+
+  +trace-jit-reconcile-max-timeout-sec+
   (struct-out trace-jit-replay-window)
   create-trace-jit-replay-window
   trace-jit-replay-window-seen?
@@ -46,16 +49,19 @@
   trace-jit-replay-window-check-and-record!
   trace-jit-gossip-frame->wire-hash
   wire-hash->trace-jit-gossip-frame
+  parse-trace-jit-reconcile-peers
   export-trace-jit-gossip-wire-state
   admit-trace-jit-gossip-wire-envelope!
   sync-trace-jit-gossip-wire-batch!
   dispatch-trace-jit-gossip-wire-route
   reset-trace-jit-gossip-wire-default-replay!)
 
-(def +trace-jit-wire-version+      1)
-(def +trace-jit-wire-max-bytes+    256)
-(def +trace-jit-wire-max-batch+    64)
-(def +trace-jit-replay-window-cap+ 1024)
+(def +trace-jit-wire-version+            1)
+(def +trace-jit-wire-max-bytes+          256)
+(def +trace-jit-wire-max-batch+          64)
+(def +trace-jit-replay-window-cap+       1024)
+(def +trace-jit-reconcile-max-peers+     16)
+(def +trace-jit-reconcile-max-timeout-sec+ 10.0)
 (def +hex-chars+ "0123456789abcdef")
 
 ;; ============================================================================
@@ -312,13 +318,43 @@
   (let ((v (tl-parse-json body)))
     (and (hash-table? v) v)))
 
+;; Validate and parse `peers` JSON array for `POST /v1/emmu/gossip/trace-jit/reconcile`.
+;; Matches Lean 4 Theorem 37: strictly enforces `1 <= len <= +trace-jit-reconcile-max-peers+`,
+;; non-empty string `"host"`, and exact port integer in `[1 .. 65535]`.
+;; Returns `(values peer-pairs-or-#f error-string-or-#f)`.
+(def (parse-trace-jit-reconcile-peers peers-val)
+  (cond
+    ((not (list? peers-val))
+     (values #f "invalid-peers-list"))
+    (else
+     (let ((n (length peers-val)))
+       (if (or (fx<= n 0) (fx> n +trace-jit-reconcile-max-peers+))
+         (values #f "peers-count-out-of-bounds")
+         (let lp ((xs peers-val) (acc '()))
+           (if (null? xs)
+             (values (reverse acc) #f)
+             (let ((e (car xs)))
+               (if (not (hash-table? e))
+                 (values #f "invalid-peer-entry")
+                 (let ((h (hash-get e "host"))
+                       (p (hash-get e "port")))
+                   (if (and (string? h)
+                            (fx> (string-length (:- h :string)) 0)
+                            (fx<= (string-length (:- h :string)) 255)
+                            (exact-integer? p)
+                            (>= p 1)
+                            (<= p 65535))
+                     (lp (cdr xs) (cons (cons (:- h :string) (:- p :fixnum)) acc))
+                     (values #f "invalid-peer-entry"))))))))))))
+
 (def (dispatch-trace-jit-gossip-wire-route
        (method : :string)
        (path   : :string)
        (body   : :string)
        firewall-quarantined?-fn: (fw-quarantined? #f)
        trace-jit-opt:            (jit-opt #f)
-       replay-window-opt:        (rw-opt #f))
+       replay-window-opt:        (rw-opt #f)
+       reconcile-peers-fn:       (reconcile-peers-fn #f))
   (cond
     ;; 1. Admit a single CRC32C-framed <= 256B Trace-JIT cartridge envelope
     ((and (string=? method "POST") (string=? path "/v1/emmu/gossip/trace-jit/admit"))
@@ -372,5 +408,36 @@
                 (%tj-json-resp (eq? (hash-get res "ok") #t)
                                (if (eq? (hash-get res "ok") #t) 200 400)
                                res))))))))
+
+    ;; 4. Concurrent multi-peer Byzantine partition-recovery reconciliation
+    ((and (string=? method "POST") (string=? path "/v1/emmu/gossip/trace-jit/reconcile"))
+     (let ((j (%tj-parse-json body)))
+       (if (not j)
+         (%tj-json-resp #f 400 (hash ("error" "invalid-json-body")))
+         (let ((tenant (rc-opt-exact-int j "tenant_domain" 1 0 +rc-max-u32+)))
+           (cond
+             ((or (eq? tenant 'invalid) (<= tenant 0))
+              (%tj-json-resp #f 403 (hash ("error" "invalid-tenant-domain"))))
+             ((and (procedure? fw-quarantined?) (fw-quarantined? tenant))
+              (%tj-json-resp #f 403 (hash ("error" "tenant-firewall-quarantined"))))
+             (else
+              (let-values (((peers perr) (parse-trace-jit-reconcile-peers (hash-get j "peers"))))
+                (if perr
+                  (%tj-json-resp #f 400 (hash ("error" perr)))
+                  (let* ((has-to? (hash-key? j "timeout_sec"))
+                         (raw-to  (and has-to? (hash-get j "timeout_sec")))
+                         (to-ok?  (or (not has-to?)
+                                      (and (real? raw-to)
+                                           (> raw-to 0.0)
+                                           (<= raw-to +trace-jit-reconcile-max-timeout-sec+))))
+                         (eff-to  (if (and has-to? to-ok?) (exact->inexact raw-to) 3.0)))
+                    (cond
+                      ((not to-ok?)
+                       (%tj-json-resp #f 400 (hash ("error" "invalid-timeout-sec"))))
+                      ((not (procedure? reconcile-peers-fn))
+                       (%tj-json-resp #f 503 (hash ("error" "reconcile-transport-unavailable"))))
+                      (else
+                       (let-values (((all-ok? rep) (reconcile-peers-fn peers eff-to)))
+                         (%tj-json-resp (and all-ok? #t) 200 rep)))))))))))))
 
     (else #f)))
