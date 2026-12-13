@@ -22,7 +22,7 @@ theorem super32_directed_affine_upper_sound
     dot2 q1 k1 q2 k2 <= affineUpper2 q1 0 kMax1 kMin1 0 q2 kMax2 kMin2 := by
   unfold dot2 affineUpper2
   have h1 : q1 * k1 <= q1 * kMax1 := Int.mul_le_mul_of_nonneg_left hk1 hq1
-  have h2 : q2 * k2 <= q2 * kMin2 := Int.mul_le_mul_of_nonpos_left hk2 hq2
+  have h2 : q2 * k2 <= q2 * kMin2 := Int.mul_le_mul_of_nonpos_left hq2 hk2
   omega
 
 theorem super32_affine_strictly_tighter_than_isotropic :
@@ -159,8 +159,5 @@ theorem byzantine_trace_jit_zero_distribution_drift
     let committed := if draftGuess == targetTruth then draftGuess else targetTruth
     committed = targetTruth ∧ pktBytes <= 256 ∧ rawPromptLeaked = false := by
   simp [hSize, hNoLeak]
-  split <;> rename_i h
-  · exact beq_iff_eq.mp h
-  · rfl
 
 end Kontinuum.FourDimBeyondBandwidth

@@ -336,4 +336,29 @@
                             edges: '((0 . 0) (0 . 1) (0 . 2) (1 . 0))))
              (custom-pol  (.cc EagleEntropyTopologyPolicy. bushy-topology: custom-topo)))
         (check (.@ (.call custom-pol .select-topology 3.0 8) topology-id) => 'custom-wide)
-        (check (= (vector-length (.call custom-pol .select-plan 3.0 8)) 4) => #t)))))
+        (check (= (vector-length (.call custom-pol .select-plan 3.0 8)) 4) => #t)))
+
+    (test-case "13. Idempotent Canonical Quotient-Space Verification & Live BPAT Coupling"
+      (let* ((even-norm (lambda (tok) (* (quotient tok 2) 2)))
+             (gov       (create-entropy-tree-governor 2380000000.0 #f #t))
+             (draft-can '(10 20 30 40 50 60))
+             (targ-syn  '(10 21 31 40 51 61))
+             (kls       '(0  12 18 0  15 11))
+             (q-res     (entropy-governor-verify-and-observe-quotient-wave!
+                          gov 'canonical-quotient-zero-ulp even-norm
+                          draft-can targ-syn kls 50 28.0 0.8 2380000000.0 0.0 5.5))
+             (bad-res   (entropy-governor-verify-and-observe-quotient-wave!
+                          gov 'canonical-quotient-zero-ulp even-norm
+                          '(10 21 30) '(10 21 30) '(0 0 0) 50 28.0 0.8))
+             (st        (entropy-governor-stats gov)))
+        ;; Canonical synonym wave commits all 6 tokens (3.0x over strict 2) with exact KV==transcript
+        (check (.@ q-res status) => 'admitted-canonical-quotient-chain)
+        (check (.@ q-res accepted-count) => 6)
+        (check (.@ q-res state-transcript-match?) => #t)
+        ;; Non-idempotent raw draft token 21 != N(21)=20 rejected fail-closed without polluting BPAT
+        (check (.@ bad-res status) => 'non-idempotent-raw-draft-rejected)
+        (check (.@ bad-res accepted-count) => 0)
+        (check (cdr (assq 'quotient-waves st)) => 1)
+        (check (cdr (assq 'quotient-rejected st)) => 1)
+        (check (cdr (assq 'quotient-extra-toks st)) => 4)
+        (check (> (cdr (assq 'bpat-reduction-x st)) 5.0) => #t)))))

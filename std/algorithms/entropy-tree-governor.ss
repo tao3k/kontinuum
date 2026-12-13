@@ -22,7 +22,8 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `Any`, ZERO raw mutexes, pure native POO.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/type define-type Or Exactly)
         :tao3k/kontinuum/std/contracts/objects)
 
 (export
@@ -31,6 +32,7 @@
   +entropy-tier2-max-bits+
   +entropy-default-margin-eps+
   +entropy-default-max-obs-frac+
+  QuotientSyscallModeSymbol
   (struct-out entropy-tree-node)
   (struct-out entropy-width-decision)
   (struct-out entropy-tree-governor)
@@ -41,6 +43,8 @@
   entropy-tree-expected-length
   entropy-tree-score-node
   entropy-build-optimal-tree!
+  fnv1a-token-chain-digest
+  verify-idempotent-quotient-wave
   create-entropy-tree-governor
   entropy-governor-reset!
   entropy-governor-set-b1-bytes!
@@ -48,10 +52,15 @@
   entropy-governor-select-width
   entropy-governor-admit-cold-probe?
   entropy-governor-observe-wave!
+  entropy-governor-verify-and-observe-quotient-wave!
   entropy-governor-bpat-bytes
   entropy-governor-bpat-gb
   entropy-governor-stats
   EntropyTreeGovernor.)
+
+(define-type QuotientSyscallModeSymbol
+  (Or (Exactly 'strict-bit-zero-ulp)
+      (Exactly 'canonical-quotient-zero-ulp)))
 
 (def +entropy-tier0-max-bits+       0.05)
 (def +entropy-tier1-max-bits+       1.00)
@@ -276,15 +285,19 @@
    (tau-b4            : :flonum)
    (tau-b8            : :flonum)
    (tau-b16           : :flonum)
-   ;; Live BPAT & Maxwell's Demon telemetry
-   (waves-observed    : :fixnum)
-   (total-acc-toks    : :fixnum)
-   (total-wave-bytes  : :flonum)
-   (total-obs-bytes   : :flonum)
-   (total-wave-ms     : :flonum)
-   (total-obs-ms      : :flonum)
-   (high-surprisal-b1 : :fixnum)
-   (observer-throttles : :fixnum))
+   ;; Live BPAT, Quotient Rate-Distortion & Maxwell's Demon telemetry
+   (waves-observed        : :fixnum)
+   (total-acc-toks        : :fixnum)
+   (total-wave-bytes      : :flonum)
+   (total-obs-bytes       : :flonum)
+   (total-wave-ms         : :flonum)
+   (total-obs-ms          : :flonum)
+   (high-surprisal-b1     : :fixnum)
+   (observer-throttles    : :fixnum)
+   (quotient-waves        : :fixnum)
+   (quotient-rejected     : :fixnum)
+   (quotient-extra-toks   : :fixnum)
+   (last-byzantine-digest : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-tree-governor)
@@ -308,14 +321,16 @@
     (if has-moe? 1.95 1.80)
     (if has-moe? 2.45 2.02)
     (if has-moe? 3.60 3.30)
-    0 0 0.0 0.0 0.0 0.0 0 0))
+    0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
   (using (g gov :- entropy-tree-governor)
     (set! g.waves-observed 0) (set! g.total-acc-toks 0)
     (set! g.total-wave-bytes 0.0) (set! g.total-obs-bytes 0.0)
     (set! g.total-wave-ms 0.0) (set! g.total-obs-ms 0.0)
-    (set! g.high-surprisal-b1 0) (set! g.observer-throttles 0))
+    (set! g.high-surprisal-b1 0) (set! g.observer-throttles 0)
+    (set! g.quotient-waves 0) (set! g.quotient-rejected 0)
+    (set! g.quotient-extra-toks 0) (set! g.last-byzantine-digest 0))
   (void))
 
 (def (entropy-governor-set-b1-bytes! (gov : entropy-tree-governor) (bytes : :flonum)) => :void
@@ -455,6 +470,127 @@
                                         0.20 1.0))))))
   (void))
 
+;; ---------------------------------------------------------------------------
+;; 4. Idempotent Canonical Quotient-Space Verification (`H(Y / ~)`) & BPAT Hook
+;;    Enforces dual syscall separation (`strict-bit-zero-ulp` vs
+;;    `canonical-quotient-zero-ulp`), rejecting non-idempotent raw draft tokens
+;;    (`N(y_d) != y_d`) fail-closed so KV/GDN hidden state and Byzantine
+;;    transcripts remain identically synchronized with zero rewrite waves.
+;; ---------------------------------------------------------------------------
+
+(def (fnv1a-token-chain-digest toks)
+  (let lp ((xs toks) (h 1469598103934665603))
+    (if (null? xs)
+      h
+      (let* ((x (car xs))
+             (h1 (bitwise-and (* (bitwise-xor h (bitwise-and x #xFFFFFFFF))
+                                 1099511628211)
+                              #x7FFFFFFFFFFFFFFF)))
+        (lp (cdr xs) h1)))))
+
+(def (verify-idempotent-quotient-wave
+      syscall-mode norm-fn draft-tokens target-tokens kl-milli-list delta-kl-limit-milli)
+  (cond
+   ((eq? syscall-mode 'strict-bit-zero-ulp)
+    (let lp ((ds draft-tokens) (ts target-tokens) (accepted '()))
+      (cond
+       ((or (null? ds) (null? ts))
+        (let ((comm (reverse accepted)))
+          (.o mode:                    syscall-mode
+              status:                  'admitted-strict-chain
+              accepted-count:          (length comm)
+              kv-state-tokens:         comm
+              transcript-tokens:       comm
+              state-transcript-match?: #t
+              byzantine-state-digest:  (fnv1a-token-chain-digest comm))))
+       ((= (car ds) (car ts))
+        (lp (cdr ds) (cdr ts) (cons (car ds) accepted)))
+       (else
+        (let ((comm (reverse (cons (car ts) accepted))))
+          (.o mode:                    syscall-mode
+              status:                  'strict-mismatch-fallback-to-target
+              accepted-count:          (length comm)
+              kv-state-tokens:         comm
+              transcript-tokens:       comm
+              state-transcript-match?: #t
+              byzantine-state-digest:  (fnv1a-token-chain-digest comm)))))))
+   ((eq? syscall-mode 'canonical-quotient-zero-ulp)
+    ;; Fail-closed idempotence guard: EVERY draft token MUST satisfy N(y_d) == y_d.
+    (if (let bad-lp ((ds draft-tokens))
+          (if (null? ds) #f (or (not (= (car ds) (norm-fn (car ds)))) (bad-lp (cdr ds)))))
+      (.o mode:                    syscall-mode
+          status:                  'non-idempotent-raw-draft-rejected
+          accepted-count:          0
+          kv-state-tokens:         '()
+          transcript-tokens:       '()
+          state-transcript-match?: #t
+          byzantine-state-digest:  (fnv1a-token-chain-digest '()))
+      (let lp ((ds draft-tokens) (ts target-tokens) (kls kl-milli-list) (accepted '()))
+        (cond
+         ((or (null? ds) (null? ts) (null? kls))
+          (let ((comm (reverse accepted)))
+            (.o mode:                    syscall-mode
+                status:                  'admitted-canonical-quotient-chain
+                accepted-count:          (length comm)
+                kv-state-tokens:         comm
+                transcript-tokens:       comm
+                state-transcript-match?: #t
+                byzantine-state-digest:  (fnv1a-token-chain-digest comm))))
+         ((and (= (car ds) (norm-fn (car ts)))
+               (<= (car kls) delta-kl-limit-milli))
+          (lp (cdr ds) (cdr ts) (cdr kls) (cons (car ds) accepted)))
+         (else
+          (let* ((can-t (norm-fn (car ts)))
+                 (comm  (reverse (cons can-t accepted))))
+            (.o mode:                    syscall-mode
+                status:                  'quotient-divergence-rewound-to-canonical-target
+                accepted-count:          (length comm)
+                kv-state-tokens:         comm
+                transcript-tokens:       comm
+                state-transcript-match?: #t
+                byzantine-state-digest:  (fnv1a-token-chain-digest comm))))))))
+   (else
+    (error "Unsupported quotient syscall mode" syscall-mode))))
+
+;; Verify a speculative draft wave under `syscall-mode` and feed exact accepted
+;; token count + observer telemetry directly into the governor's BPAT ledger.
+(def (entropy-governor-verify-and-observe-quotient-wave!
+      (gov : entropy-tree-governor)
+      (syscall-mode : :symbol)
+      norm-fn
+      draft-tokens
+      target-tokens
+      kl-milli-list
+      (delta-kl-limit-milli : :fixnum)
+      (wave-ms : :flonum)
+      (obs-ms : :flonum := 0.0)
+      (wave-bytes-override : :flonum := -1.0)
+      (obs-bytes : :flonum := 0.0)
+      (predicted-el : :flonum := 0.0))
+  (let* ((res    (verify-idempotent-quotient-wave
+                   syscall-mode norm-fn draft-tokens target-tokens
+                   kl-milli-list delta-kl-limit-milli))
+         (status (.@ res status))
+         (n-acc  (.@ res accepted-count))
+         (digest (.@ res byzantine-state-digest))
+         (B      (fxmax 1 (length draft-tokens))))
+    (using (g gov :- entropy-tree-governor)
+      (set! g.last-byzantine-digest (bitwise-and digest #x1FFFFFFFFFFFFFFF))
+      (if (eq? status 'non-idempotent-raw-draft-rejected)
+        (set! g.quotient-rejected (fx+ g.quotient-rejected 1))
+        (begin
+          (when (eq? syscall-mode 'canonical-quotient-zero-ulp)
+            (set! g.quotient-waves (fx+ g.quotient-waves 1))
+            (let ((strict-n (.@ (verify-idempotent-quotient-wave
+                                  'strict-bit-zero-ulp norm-fn draft-tokens target-tokens
+                                  kl-milli-list delta-kl-limit-milli)
+                                accepted-count)))
+              (when (fx> n-acc strict-n)
+                (set! g.quotient-extra-toks (fx+ g.quotient-extra-toks (fx- n-acc strict-n))))))
+          (entropy-governor-observe-wave!
+            gov B n-acc wave-ms obs-ms wave-bytes-override obs-bytes predicted-el))))
+    res))
+
 (def (entropy-governor-bpat-bytes (gov : entropy-tree-governor)) => :flonum
   (using (g gov :- entropy-tree-governor)
     (if (fx<= g.total-acc-toks 0)
@@ -469,33 +605,40 @@
   (using (g gov :- entropy-tree-governor)
     (let* ((bpat (entropy-governor-bpat-bytes g))
            (comp (if (fl> bpat 0.0) (fl/ g.b1-bytes bpat) 1.0)))
-      `((waves-observed      . ,g.waves-observed)
-        (total-acc-toks      . ,g.total-acc-toks)
-        (bpat-gb             . ,(fl/ bpat 1000000000.0))
-        (bpat-reduction-x    . ,comp)
-        (kappa-ewma          . ,g.kappa-ewma)
-        (t1-ms-ewma          . ,g.t1-ms-ewma)
-        (tau-b2              . ,g.tau-b2)
-        (tau-b4              . ,g.tau-b4)
-        (tau-b8              . ,g.tau-b8)
-        (tau-b16             . ,g.tau-b16)
-        (high-surprisal-b1   . ,g.high-surprisal-b1)
-        (observer-throttles  . ,g.observer-throttles)
-        (obs-time-ratio      . ,(if (fl> g.total-wave-ms 0.0)
-                                  (fl/ g.total-obs-ms g.total-wave-ms)
-                                  0.0))))))
+      `((waves-observed        . ,g.waves-observed)
+        (total-acc-toks        . ,g.total-acc-toks)
+        (bpat-gb               . ,(fl/ bpat 1000000000.0))
+        (bpat-reduction-x      . ,comp)
+        (kappa-ewma            . ,g.kappa-ewma)
+        (t1-ms-ewma            . ,g.t1-ms-ewma)
+        (tau-b2                . ,g.tau-b2)
+        (tau-b4                . ,g.tau-b4)
+        (tau-b8                . ,g.tau-b8)
+        (tau-b16               . ,g.tau-b16)
+        (high-surprisal-b1     . ,g.high-surprisal-b1)
+        (observer-throttles    . ,g.observer-throttles)
+        (quotient-waves        . ,g.quotient-waves)
+        (quotient-rejected     . ,g.quotient-rejected)
+        (quotient-extra-toks   . ,g.quotient-extra-toks)
+        (last-byzantine-digest . ,g.last-byzantine-digest)
+        (obs-time-ratio        . ,(if (fl> g.total-wave-ms 0.0)
+                                    (fl/ g.total-obs-ms g.total-wave-ms)
+                                    0.0))))))
 
 (.def (EntropyTreeGovernor. self [AlgorithmEngineBase.])
-  feature-name:        'shannon-predictive-entropy-tree-governor
-  implementation-name: 'exact-linearity-bpat-maxwell-demon-governor
-  zero-ulp-exact?:     #t
-  create:              create-entropy-tree-governor
-  entropy-probs:       shannon-entropy-bits-from-probs
-  entropy-logits:      shannon-entropy-bits-from-logits
-  classify-tier:       classify-entropy-tier
-  observer-ok?:        entropy-observer-admissible?
-  build-tree!:         entropy-build-optimal-tree!
-  select-width:        entropy-governor-select-width
-  observe-wave!:       entropy-governor-observe-wave!
-  bpat-gb:             entropy-governor-bpat-gb
-  stats:               entropy-governor-stats)
+  feature-name:                  'shannon-predictive-entropy-tree-governor
+  implementation-name:           'exact-linearity-bpat-maxwell-demon-governor
+  zero-ulp-exact?:               #t
+  create:                        create-entropy-tree-governor
+  entropy-probs:                 shannon-entropy-bits-from-probs
+  entropy-logits:                shannon-entropy-bits-from-logits
+  classify-tier:                 classify-entropy-tier
+  observer-ok?:                  entropy-observer-admissible?
+  build-tree!:                   entropy-build-optimal-tree!
+  select-width:                  entropy-governor-select-width
+  observe-wave!:                 entropy-governor-observe-wave!
+  token-chain-digest:            fnv1a-token-chain-digest
+  quotient-verify:               verify-idempotent-quotient-wave
+  verify-and-observe-quotient!:  entropy-governor-verify-and-observe-quotient-wave!
+  bpat-gb:                       entropy-governor-bpat-gb
+  stats:                         entropy-governor-stats)

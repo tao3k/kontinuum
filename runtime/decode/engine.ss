@@ -41,8 +41,9 @@
   register-decode-json-file!
   registered-decode-strategies
   resolve-decode-strategy
-  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & clamp/horizon helpers
+  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & Quotient Verify helpers
   entropy-governed-wave-width
+  entropy-governed-quotient-verify-wave!
   clamp-gamma
   next-governor-gamma
   ;; Pluggable Multi-Platform Backend & Engine Lifecycle
@@ -153,6 +154,26 @@
   => :fixnum
   (entropy-width-decision-chosen-width
     (entropy-governor-select-width gov entropy-bits path-probs avail-n max-hw-b obs-ratio-fn)))
+
+;; Verify a speculative draft wave under explicit dual syscall mode
+;; (`strict-bit-zero-ulp` vs `canonical-quotient-zero-ulp`) and record its
+;; exact accepted tokens, observer cost, and Byzantine state digest in `gov`.
+(def (entropy-governed-quotient-verify-wave!
+      (gov : entropy-tree-governor)
+      (syscall-mode : :symbol)
+      norm-fn
+      draft-tokens
+      target-tokens
+      kl-milli-list
+      (delta-kl-limit-milli : :fixnum)
+      (wave-ms : :flonum)
+      (obs-ms : :flonum := 0.0)
+      (wave-bytes-override : :flonum := -1.0)
+      (obs-bytes : :flonum := 0.0)
+      (predicted-el : :flonum := 0.0))
+  (entropy-governor-verify-and-observe-quotient-wave!
+    gov syscall-mode norm-fn draft-tokens target-tokens kl-milli-list
+    delta-kl-limit-milli wave-ms obs-ms wave-bytes-override obs-bytes predicted-el))
 
 ;; Mirrors `Kontinuum.DecodeEngine.clampGamma`: guarantees `1 <= B <= max-batch` and `pos + B < max-seq`.
 (def (clamp-gamma (proposed : :fixnum) (max-gamma : :fixnum) (pos : :fixnum) (max-seq : :fixnum))

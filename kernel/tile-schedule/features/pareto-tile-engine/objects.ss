@@ -28,7 +28,12 @@
       (ggml-wire-dtype->symbol := ggml-wire-dtype->symbol)
       (ascend-gqa-effective-query-rows := ascend-gqa-effective-query-rows)
       (ascend-ping-pong-ub-banks := ascend-ping-pong-ub-banks)
-      (solve-ascend-davinci-attn-island := solve-ascend-davinci-attn-island)))
+      (solve-ascend-davinci-attn-island := solve-ascend-davinci-attn-island)
+      (evaluate-super-affine-ieee-annihilation := evaluate-super-affine-ieee-annihilation)
+      (schedule-phase-split-mimo-wave := schedule-phase-split-mimo-wave)
+      (solve-mimo-dark-slot-wave-plan := solve-mimo-dark-slot-wave-plan)
+      (solve-cps-megakernel-wave-plan := solve-cps-megakernel-wave-plan)
+      (admit-epistemic-trace-cartridge := admit-epistemic-trace-cartridge)))
 
 (def (EnableTileScheduleParetoEngine (inherited :~ object?))
   (.o (:: self inherited)

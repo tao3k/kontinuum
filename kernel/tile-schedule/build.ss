@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("ascend-davinci-ub-cube-router"
+        "ordered-egraph-cps-mimo"
         "funcs"
         "online-solver"
         "tile-descriptor-catalog"

@@ -9,6 +9,9 @@
 ;;;              Warmup-Safe Non-Spine Router-Mass Wave Planner (`REQ-EMMU-76/82/83`)
 
 (import :std/test
+        :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
@@ -125,4 +128,30 @@
       ;; Chunk=16 GDN Recurrence kernel present alongside chunk=8 + rmsnorm_gate
       (let ((asts (emit-hc-ssm-gdn-wy-ast)))
         (check (length asts) => 3)
-        (check (cadr (caddr asts)) => 'mg_gdn_recurrence_c16_b)))))
+        (check (cadr (caddr asts)) => 'mg_gdn_recurrence_c16_b)))
+
+    (test-case "Super32 strict 0-ULP directed-affine floor & cumulative mass guard lowers across all 5 backends"
+      (letrec ((sexp-has? (lambda (x sym)
+                            (cond ((eq? x sym) #t)
+                                  ((pair? x) (or (sexp-has? (car x) sym) (sexp-has? (cdr x) sym)))
+                                  (else #f)))))
+        (for-each
+          (lambda (L)
+            (let ((asts (emit-epistemic-super-attn-tiles-ast L)))
+              (check (= (length asts) 6) => #t)
+              (check (sexp-has? asts 'strict_0ulp) => #t)
+              (check (sexp-has? asts 'tile_o_min_abs) => #t)
+              (check (sexp-has? asts 'ub_safe) => #t)
+              (check (sexp-has? asts 'log_rem) => #t)))
+          (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+                AscendTileLowering. VulkanTileLowering.)))
+      (let ((u (sexpr->c-tree (cons 'msl-unit (emit-epistemic-super-attn-tiles-ast MetalTileLowering.)) #f)))
+        (c-tree-validate! u)
+        (check (> (string-length (c-tree->string u)) 1000) => #t))
+      ;; Audit-exact dispatch enables bit3 (strict_0ulp_annihilate => flags = 11); epistemic keeps flags = 7
+      (set-prefill-audit-exact! #t)
+      (let ((d-aud (epistemic-attn-dispatch-plan 16 4 128 0 64 256)))
+        (check (list-ref d-aud 6) => 11))
+      (set-prefill-audit-exact! #f)
+      (let ((d-epi (epistemic-attn-dispatch-plan 16 4 128 0 64 256)))
+        (check (list-ref d-epi 6) => 7)))))

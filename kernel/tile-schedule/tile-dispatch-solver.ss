@@ -18,7 +18,7 @@
 ;;;     `AcceleratorProfileContract` JSON profile.
 ;;;   - Actor-Fanout `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
 
-(import (only-in :clan/poo/object .def .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call)
         :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
@@ -26,10 +26,12 @@
                  +cbn-verify-op-catalog+)
         :tao3k/kontinuum/kernel/tile-lang/objects
         "./ascend-davinci-ub-cube-router.ss"
+        "./ordered-egraph-cps-mimo.ss"
         "./tile-descriptor-catalog.ss")
 
 (export
   (import: "./ascend-davinci-ub-cube-router.ss")
+  (import: "./ordered-egraph-cps-mimo.ss")
   (import: "./tile-descriptor-catalog.ss")
   ;; Tile-engine contract vocabulary (owned by `kernel/tile-lang/contract.ss`), re-exported
   ;; by name only so dispatch consumers keep one import without pulling the whole language.
@@ -61,7 +63,9 @@
   profile-prefer-snap-over-ro-gdn?
   flush-tile-dispatch-cache!
   tile-dispatch-vsync-admissible?
-  solve-vsync-microquantum-plan)
+  solve-vsync-microquantum-plan
+  solve-mimo-dark-slot-wave-plan
+  solve-cps-megakernel-wave-plan)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
@@ -651,3 +655,72 @@
                   (if (< eff-us best-us)
                     (lp (cdr rem) desc op rep eff-us)
                     (lp (cdr rem) best-d best-op best-rep best-us)))))))))))
+
+;; -------------------------------------------------------------------------
+;; 6. Profile-Driven Phase-Split MIMO Dark-Slot & CPS Megakernel Wave Solvers
+;;    Couples ordered-spine `0-ULP` E-Graph saturation, occupancy-locked CPS
+;;    megakernel lowering, and phase-split masked MIMO `8x8` dark-slot packing
+;;    directly with the active `AcceleratorProfileContract` physics snapshot.
+;; -------------------------------------------------------------------------
+
+(def (solve-mimo-dark-slot-wave-plan
+      profile (op-kind : :symbol) dtype-or-id
+      (N : :fixnum) (K : :fixnum)
+      (phase : :symbol)
+      (primary-rows : :fixnum)
+      (same-parent-tree-wy-rows : :fixnum)
+      (dirty-kv-scrub-blocks : :fixnum)
+      (alien-session-dense-rows : :fixnum)
+      (alien-session-kv-rows : :fixnum)
+      (row-expert-mask : :fixnum)
+      (primary-spine-expert-mask : :fixnum)
+      (sxhalf? #t)
+      (require-0ulp-body? #t))
+  (let ((mimo (schedule-phase-split-mimo-wave
+                phase primary-rows same-parent-tree-wy-rows dirty-kv-scrub-blocks
+                alien-session-dense-rows alien-session-kv-rows
+                row-expert-mask primary-spine-expert-mask)))
+    (if (not (.@ mimo admitted?))
+      mimo
+      (let* ((eff-b (.@ mimo active-mma-rows))
+             (plan  (solve-tile-dispatch-plan
+                      profile op-kind dtype-or-id eff-b N K sxhalf? require-0ulp-body?)))
+        (.o bind-these: #f
+            admitted?:                 #t
+            reason:                    (.@ mimo reason)
+            phase:                     (.@ mimo phase)
+            effective-batch:           eff-b
+            baseline-siso-rows:        (.@ mimo baseline-siso-rows)
+            matrix-utilization-pct:    (.@ mimo matrix-utilization-pct)
+            extra-weight-dram-bytes:   (.@ mimo extra-weight-dram-bytes)
+            extra-alien-kv-dram-bytes: (.@ mimo extra-alien-kv-dram-bytes)
+            extra-off-spine-moe-bytes: (.@ mimo extra-off-spine-moe-bytes)
+            mimo:                      mimo
+            dispatch-plan:             plan)))))
+
+(def (solve-cps-megakernel-wave-plan
+      profile ast
+      (k-resident : :fixnum := 2)
+      (supports-setmaxnreg? : :boolean := #f)
+      (coherent-device-fence? : :boolean := #t)
+      (step-epoch : :fixnum := 1)
+      (deps-per-stage : :fixnum := 64)
+      (estimated-slice-us : :fixnum := 1200)
+      (launched-tgs-override : :fixnum := -1))
+  (let* ((snap     (snapshot-profile-physics profile))
+         (gpu-cus  (fxmax 1 (profile-physics-snapshot-cus snap)))
+         (sram-max (fxmax 16384 (profile-physics-snapshot-core-sram-bytes snap)))
+         (tgs      (if (fx> launched-tgs-override 0)
+                     launched-tgs-override
+                     (fx* gpu-cus (fxmax 1 k-resident))))
+         (eg       (make-ordered-tile-egraph))
+         (root-id  (egraph-add-expr! eg ast))
+         (merges   (egraph-saturate-ordered-zero-ulp! eg sram-max -1))
+         (compiled (compile-egraph-to-cps-megakernel
+                     eg root-id gpu-cus k-resident tgs
+                     supports-setmaxnreg? coherent-device-fence?
+                     step-epoch deps-per-stage estimated-slice-us sram-max)))
+    (list (cons 'egraph-merges merges)
+          (cons 'profile-cus gpu-cus)
+          (cons 'profile-sram-bytes sram-max)
+          (cons 'megakernel compiled))))

@@ -218,8 +218,8 @@
                   (pmask (head-role-split-plan-retrieval-head-mask plan))
                   (rlo   (bitwise-and pmask #xFFFFFFFF))
                   (rhi   (bitwise-and (arithmetic-shift pmask -32) #xFFFFFFFF))
-                  (flgs  (if ae? 3 7))             ;; bit0=super32, bit1=epi_score, bit2=head_role_split
-                  (theta (if ae? #x41900000 #x41600000))) ;; 18.0f (0-ULP) vs 14.0f (epistemic)
+                  (flgs  (if ae? 11 7))            ;; bit0=super32, bit1=epi_score, bit2=head_role_split, bit3=strict_0ulp_annihilate
+                  (theta (if ae? #x41900000 #x41600000))) ;; 18.0f + log(32*M_rem) + |O|>=0.5 (strict 0-ULP) vs 14.0f (epistemic)
              (list pso br
                    (head-role-split-plan-sink-blocks plan)
                    (head-role-split-plan-local-blocks plan)
