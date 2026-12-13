@@ -343,7 +343,8 @@
               (let ((hz (cloud-daemon-healthz-response gw)))
                 (http-write-json-response conn (car hz) (cdr hz))))
              ((http-rl-match? rl0 "GET" "/readyz")
-              (let ((rz (cloud-daemon-readyz-response gw)))
+              (mesh-gateway-sync-dynamic-config! (.@ gw ctrl))
+              (let ((rz (cloud-daemon-readyz-response gw telemetry: (mesh-gateway-telemetry-alist gw))))
                 (http-write-json-response conn (car rz) (cdr rz))))
              ((http-rl-match? rl0 "GET" "/metrics")
               (http-write-text-response conn "200 OK"
@@ -383,7 +384,9 @@
                                                 (lambda (m p mt s d q cb)
                                                   (mesh-gateway-execute-inference!
                                                     gw m p mt s d cb paged-bank?: #t k-max-cap: 2 max-clusters-per-tenant: q))
-                                                (lambda () (mesh-gateway-telemetry-alist gw)) conn: conn))))
+                                                (lambda ()
+                                                  (mesh-gateway-sync-dynamic-config! (.@ gw ctrl))
+                                                  (mesh-gateway-telemetry-alist gw)) conn: conn))))
                                 (cond
                                  ((not req-dom)
                                   (http-write-json-response conn "403 Forbidden"

@@ -22,7 +22,7 @@
         cloud-daemon-try-http-route!
         packstore-cloud-daemon-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import (only-in :clan/poo/object .def .o .@ .slot?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
@@ -86,11 +86,21 @@
 ;; Readiness probe (`GET /readyz`): `200 OK` when accepting traffic, immediately
 ;; `503 Service Unavailable` once graceful drain begins so load balancers stop
 ;; routing new requests immediately while `/healthz` remains `200 OK`.
-(def (cloud-daemon-readyz-response gw)
+(def (cloud-daemon-readyz-response gw telemetry: (t #f))
   (let* ((lc   (.@ gw lifecycle))
          (dr?  (gateway-lifecycle-draining? lc))
          (lck  (if (>= (unbox (.@ lc lock-fd-box)) 0) 1 0))
-         (inf  (unbox (.@ lc inflight-box))))
+         (inf  (unbox (.@ lc inflight-box)))
+         (p-n  (and (list? t) (assoc 'co-resident-models t)))
+         (p-gb (and (list? t) (assoc 'co-resident-gb t)))
+         (p-ms (and (list? t) (assoc 'configured-models t)))
+         (n-md (cond
+                 (p-n (cdr p-n))
+                 ((and (.slot? gw 'model-slots) (list? (.@ gw model-slots)))
+                  (length (.@ gw model-slots)))
+                 (else 0)))
+         (gb   (if p-gb (cdr p-gb) 0.0))
+         (mdls (if p-ms (cdr p-ms) '())))
     (if dr?
       (cons "503 Service Unavailable"
             (list->hash-table
@@ -103,8 +113,9 @@
             (list->hash-table
               `(("ready"              . #t)
                 ("draining"           . #f)
-                ("co_resident_models" . 2)
-                ("co_resident_gb"     . 42.66)
+                ("co_resident_models" . ,n-md)
+                ("co_resident_gb"     . ,gb)
+                ("models"             . ,mdls)
                 ("writer_lock_held"   . ,lck)
                 ("cache_engine"       . "emmu-cache")))))))
 

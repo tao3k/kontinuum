@@ -45,6 +45,7 @@
   begin-server-byzantine-gossip-frame!
   admit-server-gossip-capsule!
   sync-server-gossip-from-peer!
+  record-server-byzantine-gossip-wire-sync-join!
   revoke-server-byzantine-gossip-epoch!
 
   ;; 4. Re-exported Wire Envelope & Outcome Accessors
@@ -300,6 +301,10 @@
         (byzantine-mesh-popcount-fast d-mesh)
         (byzantine-mesh-bitset-equal? d-mesh s-mesh)
         (byzantine-mesh-vsync-headroom-us d-mesh)))))
+
+(def (record-server-byzantine-gossip-wire-sync-join!) => :void
+  (%bg-rec! 6 1)
+  (void))
 
 ;; Coupled bi-temporal 44-bit revocation epoch + surgical causal-cone purge
 ;; across BOTH the Byzantine Gossip cluster mesh node AND the shared

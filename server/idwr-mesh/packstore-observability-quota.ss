@@ -224,8 +224,9 @@
     (list->hash-table
       `(("status"             . ,(if (= (%aref t 'gateway-draining 0) 1) "draining" "ok"))
         ("cache_engine"       . "emmu-cache")
-        ("co_resident_models" . 2)
-        ("co_resident_gb"     . 42.66)
+        ("co_resident_models" . ,(%aref t 'co-resident-models 0))
+        ("co_resident_gb"     . ,(%aref t 'co-resident-gb 0.0))
+        ("models"             . ,(%aref t 'configured-models '()))
         ("memory"
          . ,(list->hash-table
               `(("peak_phys_mb"       . ,(%aref t 'peak-phys-mb 0))

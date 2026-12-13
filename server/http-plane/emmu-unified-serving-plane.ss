@@ -38,6 +38,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
+        :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
@@ -66,7 +67,8 @@
   (reset-emmu-cluster-quorum-serving!)
   (reset-emmu-federated-reconciler-serving!)
   (reset-emmu-topology-governor-serving!)
-  (reset-emmu-federated-bloom-serving!))
+  (reset-emmu-federated-bloom-serving!)
+  (reset-byzantine-gossip-wire-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
   (with-completion-fifo-gate *emmu-session-ema-mutex*
@@ -694,6 +696,16 @@
         (string=? path "/v1/emmu/policy/reload")
         (string=? path "/v1/emmu/policy/telemetry"))
     (dispatch-emmu-audit-policy-route
+      method path body
+      firewall-quarantined?-fn: %tenant-firewall-quarantined?))
+   ;; Zero-Authority Super-Byzantine Proof-Carrying Capsule Gossip wire routes
+   ((or (string=? path "/v1/emmu/gossip/frame")
+        (string=? path "/v1/emmu/gossip/admit")
+        (string=? path "/v1/emmu/gossip/state")
+        (string=? path "/v1/emmu/gossip/sync")
+        (string=? path "/v1/emmu/gossip/revoke")
+        (string=? path "/v1/emmu/gossip/metrics"))
+    (dispatch-byzantine-gossip-wire-route
       method path body
       firewall-quarantined?-fn: %tenant-firewall-quarantined?))
    ;; ADR-0139..0155: Single-probe zero-allocation O(1) role-bucket dispatch

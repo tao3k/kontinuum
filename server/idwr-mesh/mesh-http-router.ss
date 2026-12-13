@@ -347,10 +347,15 @@
     (force-output conn)))
 
 (def (http-format-mesh-telemetry-json t)
-  (json->string
-    (list->hash-table
-      `(("co_resident_models"            . ,(%alist-ref t 'co-resident-models))
-        ("co_resident_gb"                . 42.66)
+  (let* ((p-gb   (assoc 'co-resident-gb t))
+         (p-mdls (assoc 'configured-models t))
+         (gb     (if p-gb (cdr p-gb) 0.0))
+         (mdls   (if p-mdls (cdr p-mdls) '())))
+    (json->string
+      (list->hash-table
+        `(("co_resident_models"            . ,(%alist-ref t 'co-resident-models))
+          ("co_resident_gb"                . ,gb)
+          ("models"                        . ,mdls)
         ("aux_router_ram_mb"             . 0)
         ("total_requests"                . ,(%alist-ref t 'total-requests))
         ("total_tokens_streamed"         . ,(%alist-ref t 'total-tokens-streamed))
@@ -426,4 +431,4 @@
         ("paged_bank_online_compactions"    . ,(%alist-ref t 'pm-online-compactions))
         ("paged_bank_retracted_clusters"    . ,(%alist-ref t 'pm-retracted-clusters))
         ("paged_bank_pack_generation"       . ,(%alist-ref t 'pm-pack-generation))
-        ("paged_bank_pack_retracted_after"  . ,(%alist-ref t 'pm-pack-retracted-after))))))
+        ("paged_bank_pack_retracted_after"  . ,(%alist-ref t 'pm-pack-retracted-after)))))))
