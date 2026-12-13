@@ -30,6 +30,9 @@
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
+        :tao3k/kontinuum/runtime/decode/persistent-megakernel-rewriter
+        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/dflash-block-drafter
@@ -92,6 +95,9 @@
    (grammar-reg     : :t)
    (bpe-codec       : :t)
    (q4gpu-arena     : :t)
+   (c4-stack        : c4-rewriter-stack)
+   (pvm-bank        : :t)
+   (pvm-autolock    : :t)
    (eagle-engine    : :t)
    (dflash-engine   : :t)
    (quotient-sess   : :t)
@@ -208,6 +214,8 @@
                                  enable-moe-sp?:  (enable-moe-sp? : :boolean := #f)
                                  moe-active-k:    (moe-active-k : :fixnum := 6)
                                  enable-q4gpu?:   (enable-q4gpu? 'auto)
+                                 enable-pvm?:     (enable-pvm? #f)
+                                 pvm-k-res:       (pvm-k-res : :fixnum := +persistent-vm-default-k-res+)
                                  keg3-path:       (keg3-path #f)
                                  dflash-path:     (dflash-path #f)
                                  dflash-block:    (dflash-block : :fixnum := +dflash-default-block-size+)
@@ -221,9 +229,42 @@
          (tenc   (make-metal-tape-encoder g))
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
+         (c4stk  (create-c4-rewriter-stack))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter!
-                              q4ar tenc (if (gpu-program-has-moe? g) 'moe-pareto 'pareto-f32) 1 64)))
+         (_q4rw  (when q4ar
+                   (c4-rewriter-stack-set-q4gpu!
+                     c4stk tenc q4ar
+                     mode: (if (gpu-program-has-moe? g) 'moe-pareto 'pareto-f32)
+                     min-b: 1 max-b: 64)))
+         (pvm-b  (and enable-pvm?
+                      (persistent-megakernel-bank-create!
+                        g k-res: pvm-k-res q4gpu-arena: q4ar)))
+         (pvm-al (cond
+                   ((and (eq? enable-pvm? 'autotune) (persistent-megakernel-bank? pvm-b))
+                    (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended
+                                      c4stk tenc
+                                      (lambda ()
+                                        (persistent-megakernel-live-autotune!
+                                          g tenc (:- pvm-b persistent-megakernel-bank)
+                                          lock-winner?: #f))))
+                           (wk      (cdr (assq 'winner-k-res raw-res))))
+                      (if (fixnum? wk)
+                        (begin
+                          (persistent-megakernel-bank-set-k-res!
+                            (:- pvm-b persistent-megakernel-bank) wk)
+                          (persistent-megakernel-bank-reset-stats!
+                            (:- pvm-b persistent-megakernel-bank))
+                          (c4-rewriter-stack-set-pvm! c4stk tenc pvm-b)
+                          (map (lambda (kv)
+                                 (cond ((eq? (car kv) 'locked?) '(locked? . #t))
+                                       ((eq? (car kv) 'reason)  '(reason . locked-fastest-zero-ulp))
+                                       (else kv)))
+                               raw-res))
+                        raw-res)))
+                   ((and enable-pvm? (persistent-megakernel-bank? pvm-b))
+                    (c4-rewriter-stack-set-pvm! c4stk tenc pvm-b)
+                    #f)
+                   (else #f)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -272,7 +313,7 @@
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar eagle dflash qsess #f 0 0 0 0 0 #f
+      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al eagle dflash qsess #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -670,6 +711,11 @@
                                          (flmax 0.001 d.total-dec-ms)))
           (bpat-gb               . ,(cdr (assq 'bpat-gb es)))
           (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
+          (c4-stack              . ,(c4-rewriter-stack-active-layers d.c4-stack))
+          (pvm                   . ,(and (persistent-megakernel-bank? d.pvm-bank)
+                                         (persistent-megakernel-bank-stats
+                                           (:- d.pvm-bank persistent-megakernel-bank))))
+          (pvm-autolock          . ,d.pvm-autolock)
           (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
           (dflash                . ,(and d.dflash-engine (dflash-engine-stats d.dflash-engine)))
           (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)

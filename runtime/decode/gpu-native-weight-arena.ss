@@ -38,6 +38,7 @@
   q4gpu-arena-admissible-dense?
   q4gpu-arena-create
   q4gpu-arena-install-rewriter!
+  q4gpu-arena-restore-rewriter!
   q4gpu-arena-clear-rewriter!
   q4gpu-arena-stats
   Q4GpuWeightArena.)
@@ -337,26 +338,32 @@
                         `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
               #t)))))))
 
-;; Install Pareto-optimal multi-op fusion rewriter onto `tenc` (`B in [min-b, max-b]`).
+;; Install composable Pareto-optimal multi-op fusion rewriter onto `tenc`
+;; (`B in [min-b, max-b]`). Delegates unmatched ops (e.g. `+mg-op-gqa-attn+`)
+;; to any previously installed rewriter and returns `prev` for restoration.
 (def (q4gpu-arena-install-rewriter! (arena : q4gpu-weight-arena) tenc
                                     (mode : :symbol := 'pareto-f32)
                                     (min-b : :fixnum := 1)
-                                    (max-b : :fixnum := 64)) => :void
+                                    (max-b : :fixnum := 64))
   (using (a arena :- q4gpu-weight-arena)
-    (let ((rev   (fx+ a.revision 1))
-          (wmap  a.wmap)
-          (fplan a.fusion-plan)
-          (flen  (vector-length a.fusion-plan))
-          (reg?  (not (eq? mode 'mma-only))))
+    (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
+           (prev-fn (and prev (cdr prev)))
+           (rev     (fx+ a.revision 1))
+           (wmap    a.wmap)
+           (fplan   a.fusion-plan)
+           (flen    (vector-length a.fusion-plan))
+           (reg?    (not (eq? mode 'mma-only)))
+           (chain   (lambda (i op B emit-tg! rem)
+                      (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
       (set! a.revision rev)
       (graph-tape-set-op-rewriter!
-        tenc (list 'q4gpu-pareto mode min-b max-b rev)
+        tenc (list 'q4gpu-pareto mode min-b max-b rev (and prev (car prev)))
         (lambda (i op B emit-tg! rem)
           (if (or (fx> B max-b) (fx< B min-b)
                   ;; Lean Theorem 30 (`moe-pareto`): accelerate `B = 1` AND `B >= 5`,
                   ;; bypassing the `B in {2..4}` MoE dense `Q4GpuReg m4` spill region.
                   (and (eq? mode 'moe-pareto) (fx>= B 2) (fx<= B 4)))
-            0
+            (chain i op B emit-tg! rem)
             (let ((fp (and (fx>= i 0) (fx< i flen) (vector-ref fplan i))))
               (cond
                 ;; Fused Pattern 1: `LINEAR(Q4_0) + RESIDUAL_ADD(scale=1.0)` -> `add_y = 1`
@@ -372,7 +379,7 @@
                         (tot (fx+ N0 N1)))
                    (if (and (%emit-q4-lin! a emit-tg! b0 xb yb N0 K B 0 tot mode)
                             (%emit-q4-lin! a emit-tg! b1 xb yb N1 K B (fxarithmetic-shift-left N0 1) tot mode))
-                     3 0)))
+                     3 (chain i op B emit-tg! rem))))
                 ;; Fused Pattern 3: `LINEAR(F32,<=64) + LINEAR(F32,<=64) + PAIR_CONCAT`
                 ((and fp (fx>= rem 3) (eq? (vector-ref fp 0) 'f32-concat) (fx>= a.p-f32-dual 0))
                  (let* ((w0 (vector-ref fp 1)) (w1 (vector-ref fp 2))
@@ -387,7 +394,7 @@
                 (else
                  (let ((k (u32vector-ref op 0)) (dt (u32vector-ref op 17)))
                    (if (not (fx= dt +q4gpu-wire-dtype+))
-                     0
+                     (chain i op B emit-tg! rem)
                      (cond
                        ((fx= k +mg-op-linear+)
                         (let* ((mult (let ((u3 (u32vector-ref op 28))) (if (fx> u3 0) u3 1)))
@@ -397,12 +404,12 @@
                           (if (and bid (%emit-q4-lin! a emit-tg! bid (u32vector-ref op 1) (u32vector-ref op 2)
                                                       (u32vector-ref op 25) (u32vector-ref op 26)
                                                       eff-b (u32vector-ref op 27) 0 mode))
-                            1 0)))
+                            1 (chain i op B emit-tg! rem))))
                        ((fx= k +mg-op-glu-linear+)
                         (let ((bg (hash-get wmap (u32vector-ref op 9)))
                               (bu (hash-get wmap (u32vector-ref op 10))))
                           (if (not (and bg bu (fx>= B 1)))
-                            0
+                            (chain i op B emit-tg! rem)
                             (let* ((N (u32vector-ref op 25)) (K (u32vector-ref op 26)) (act (u32vector-ref op 27))
                                    (nt32 (%cdiv N 32))
                                    (b34mma? (and reg? (not (eq? mode 'reg128-m1))))
@@ -413,7 +420,7 @@
                                               ((fx<= B 64)           a.p-glu-m16)
                                               (else -1)))
                                    (gy  (if (fx<= B 16) 1 (%cdiv B 16))))
-                              (if (fx< pso 0) 0
+                              (if (fx< pso 0) (chain i op B emit-tg! rem)
                                 (begin
                                   (emit-tg! pso nt32 gy 1 256 1 1
                                             `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
@@ -432,7 +439,7 @@
                                (gy  (if (fx<= B 16) 1 (%cdiv B 16)))
                                (bx  (if (and reg? (not use-dk1?) (fx= B 1)) 128 256)))
                           (if (not (and bid (fx>= pso 0) (fx>= a.p-argmax-red 0)))
-                            0
+                            (chain i op B emit-tg! rem)
                             (let* ((V (u32vector-ref op 25)) (K (u32vector-ref op 26)) (f0 (u32vector-ref op 33))
                                    (nb (if (and reg? (fx= B 1)) (%cdiv V 32) (%cdiv V 64)))
                                    (b0 (u32vector-ref op 1)) (b2 (u32vector-ref op 3))
@@ -444,11 +451,20 @@
                                         `((0 ,(%h-dev b2)) (1 ,(%h-dev b3)) (2 ,(%h-dev b4)) (3 ,(%h-dev b5)))
                                         `((4 ,nb)))
                               1))))
-                       (else 0))))))))))
-      (void))))
+                       (else (chain i op B emit-tg! rem)))))))))))
+      (graph-tape-invalidate-tapes! tenc)
+      prev)))
+
+(def (q4gpu-arena-restore-rewriter! tenc prev) => :void
+  (if prev
+    (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
+    (graph-tape-clear-op-rewriter! tenc))
+  (graph-tape-invalidate-tapes! tenc)
+  (void))
 
 (def (q4gpu-arena-clear-rewriter! tenc) => :void
   (graph-tape-clear-op-rewriter! tenc)
+  (graph-tape-invalidate-tapes! tenc)
   (void))
 
 (def (q4gpu-arena-stats (arena : q4gpu-weight-arena)) => :list

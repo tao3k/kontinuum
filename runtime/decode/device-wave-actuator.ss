@@ -31,10 +31,12 @@
                  device-gqa-super32-create!
                  device-gqa-super32-free!)
         "super32-graph-rewriter.ss"
+        "gpu-native-weight-arena.ss"
         (only-in "mimo-wave-coalescer.ss"
                  mimo-coalescer-run-continuous-queue!
                  mimo-coalescer-run-heterogeneous-sessions!)
         "persistent-megakernel-rewriter.ss"
+        "composable-rewriter-stack.ss"
         "prewarm-egraph-autolock.ss")
 
 (export
@@ -208,15 +210,14 @@
         (roi-prn-s  (box 0.0))
         (moe-drv    (box #f))
         (moe-on?    (box #f))
+        (rw-stack   (create-c4-rewriter-stack))
+        (q4-arena   (box #f))
+        (q4-on?     (box #f))
         (s32-drv    (box #f))
         (s32-bank   (box #f))
         (s32-on?    (box #f))
-        (s32-inst?  (box #f))
-        (s32-prev   (box #f))
         (pvm-bank   (box #f))
         (pvm-on?    (box #f))
-        (pvm-inst?  (box #f))
-        (pvm-prev   (box #f))
         (step-tok1  (make-s32vector 1 0))
         (step-out1  (make-s32vector 1 -1))
         (step-st4   (make-u32vector 4 0)))
@@ -280,9 +281,47 @@
             (let ((d (unbox moe-drv)))
               (and d (cons (cons 'enabled? (unbox moe-on?))
                            (moe-sparse-driver-stats d)))))
+        ;; First-class declarative C4 rewriter stack controls (`FourDimComposedServingSafety.lean`):
+        ;; canonical dispatch order `super32 -> persistent-megakernel -> q4gpu-arena -> caller-external`.
+        .rewriter-stack-state:
+          (lambda () (c4-rewriter-stack-active-layers rw-stack))
+        .enable-q4gpu-arena!:
+          (lambda (arena: (arena #f) mode: (mode 'auto)
+                   min-b: (min-b 1) max-b: (max-b 64))
+            (let ((a (cond
+                       ((q4gpu-weight-arena? arena)
+                        (set-box! q4-arena arena)
+                        arena)
+                       ((q4gpu-weight-arena? (unbox q4-arena))
+                        (unbox q4-arena))
+                       (else
+                        (let ((na (q4gpu-arena-create prog)))
+                          (when (q4gpu-weight-arena? na) (set-box! q4-arena na))
+                          na)))))
+              (if (not (q4gpu-weight-arena? a))
+                #f
+                (let ((eff-mode (if (eq? mode 'auto)
+                                  (if (gpu-program-has-moe? prog) 'moe-pareto 'pareto-f32)
+                                  mode)))
+                  (c4-rewriter-stack-set-q4gpu!
+                    rw-stack tenc a mode: eff-mode min-b: min-b max-b: max-b)
+                  (set-box! q4-on? #t)
+                  #t))))
+        .disable-q4gpu-arena!:
+          (lambda ()
+            (set-box! q4-on? #f)
+            (c4-rewriter-stack-set-q4gpu! rw-stack tenc #f)
+            (void))
+        .q4gpu-arena-stats:
+          (lambda ()
+            (let ((a (unbox q4-arena)))
+              (and (q4gpu-weight-arena? a)
+                   (cons (cons 'enabled? (unbox q4-on?))
+                         (cons (cons 'rewriter-installed? (and (c4-rewriter-stack-q4gpu-arena rw-stack) #t))
+                               (q4gpu-arena-stats (:- a q4gpu-weight-arena)))))))
         ;; Optional multi-layer Super32 IEEE-754 annihilation hook (Lean 4 Theorem 41):
         ;; bypasses B > 1 prefill/spec-verify waves, syncs B == 1 envelopes with
-        ;; SWA-wrap & rollback fail-closed guards, and restores prior op-rewriter on disable.
+        ;; SWA-wrap & rollback fail-closed guards, and composes commutatively in C4 stack.
         .enable-super32-annihilation!:
           (lambda ((cutoff +default-super32-cutoff-f32+)
                    (cumulative? #t)
@@ -302,26 +341,18 @@
                 #f
                 (begin
                   (set-box! s32-bank b)
-                  (unless (unbox s32-inst?)
-                    (set-box! s32-prev (super32-layer-bank-install-rewriter! tenc (:- b super32-layer-bank)))
-                    (set-box! s32-inst? #t))
+                  (c4-rewriter-stack-set-super32! rw-stack tenc b)
                   (set-box! s32-on? #t)
                   #t))))
         .disable-super32-annihilation!:
           (lambda ()
             (set-box! s32-on? #f)
-            (when (unbox s32-inst?)
-              (super32-layer-bank-restore-rewriter! tenc (unbox s32-prev))
-              (set-box! s32-prev #f)
-              (set-box! s32-inst? #f))
+            (c4-rewriter-stack-set-super32! rw-stack tenc #f)
             (void))
         .free-super32-annihilation!:
           (lambda ()
             (set-box! s32-on? #f)
-            (when (unbox s32-inst?)
-              (super32-layer-bank-restore-rewriter! tenc (unbox s32-prev))
-              (set-box! s32-prev #f)
-              (set-box! s32-inst? #f))
+            (c4-rewriter-stack-set-super32! rw-stack tenc #f)
             (let ((b (unbox s32-bank)))
               (when (super32-layer-bank? b)
                 (super32-layer-bank-free! (:- b super32-layer-bank))
@@ -336,7 +367,7 @@
             (let ((b (unbox s32-bank)))
               (and (super32-layer-bank? b)
                    `((enabled? . ,(unbox s32-on?))
-                     (rewriter-installed? . ,(unbox s32-inst?))
+                     (rewriter-installed? . ,(and (c4-rewriter-stack-super32-bank rw-stack) #t))
                      (spec-verify-bypasses . ,(super32-layer-bank-spec-verify-bypasses (:- b super32-layer-bank)))
                      (layers . ,(super32-layer-bank-stats (:- b super32-layer-bank)))))))
         .run-mimo-queue!:
@@ -357,38 +388,41 @@
               eos-ids: eos-ids sched-opt: sched-opt
               gov-opt: gov-opt b1-bytes: b1-bytes))
         ;; Optional hardware-parametric Persistent Megakernel VM multi-op rewriter
-        ;; (`Lean 4 PersistentMegakernelVmSafety.lean` + Quint `[NEG 23..26]`):
-        ;; composes cleanly with Super32 annihilation and restores prior rewriter on disable.
+        ;; (`Lean 4 PersistentMegakernelVmSafety.lean` + `FourDimComposedServingSafety.lean`):
+        ;; composes commutatively in the C4 stack with Super32 & Q4GpuWeightArena.
         .enable-persistent-megakernel!:
           (lambda ((k-res +persistent-vm-default-k-res+) q4gpu-arena: (q4gpu-arena #f))
-            (let ((b (or (unbox pvm-bank)
-                         (let ((nb (persistent-megakernel-bank-create!
-                                     prog k-res: k-res q4gpu-arena: q4gpu-arena)))
-                           (set-box! pvm-bank nb)
-                           nb))))
+            (let* ((eff-q4 (or q4gpu-arena (c4-rewriter-stack-q4gpu-arena rw-stack)))
+                   (cur    (unbox pvm-bank))
+                   ;; Upgrade raw 128t bank to fused 256t Q4_0_GPU bank if arena became active
+                   (_upg   (when (and (persistent-megakernel-bank? cur)
+                                      (q4gpu-weight-arena? eff-q4)
+                                      (not (persistent-megakernel-bank-q4gpu-enabled?
+                                             (:- cur persistent-megakernel-bank))))
+                             (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
+                             (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank))
+                             (set-box! pvm-bank #f)))
+                   (b      (or (unbox pvm-bank)
+                               (let ((nb (persistent-megakernel-bank-create!
+                                           prog k-res: k-res q4gpu-arena: eff-q4)))
+                                 (set-box! pvm-bank nb)
+                                 nb))))
               (if (not (persistent-megakernel-bank? b))
                 #f
                 (begin
-                  (unless (unbox pvm-inst?)
-                    (set-box! pvm-prev (persistent-megakernel-bank-install-rewriter! tenc (:- b persistent-megakernel-bank)))
-                    (set-box! pvm-inst? #t))
+                  (persistent-megakernel-bank-set-k-res! (:- b persistent-megakernel-bank) k-res)
+                  (c4-rewriter-stack-set-pvm! rw-stack tenc b)
                   (set-box! pvm-on? #t)
                   #t))))
         .disable-persistent-megakernel!:
           (lambda ()
             (set-box! pvm-on? #f)
-            (when (unbox pvm-inst?)
-              (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
-              (set-box! pvm-prev #f)
-              (set-box! pvm-inst? #f))
+            (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
             (void))
         .free-persistent-megakernel!:
           (lambda ()
             (set-box! pvm-on? #f)
-            (when (unbox pvm-inst?)
-              (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
-              (set-box! pvm-prev #f)
-              (set-box! pvm-inst? #f))
+            (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
             (let ((b (unbox pvm-bank)))
               (when (persistent-megakernel-bank? b)
                 (persistent-megakernel-bank-free! (:- b persistent-megakernel-bank))
@@ -399,10 +433,10 @@
             (let ((b (unbox pvm-bank)))
               (and (persistent-megakernel-bank? b)
                    (cons (cons 'enabled? (unbox pvm-on?))
-                         (cons (cons 'rewriter-installed? (unbox pvm-inst?))
+                         (cons (cons 'rewriter-installed? (and (c4-rewriter-stack-pvm-bank rw-stack) #t))
                                (persistent-megakernel-bank-stats (:- b persistent-megakernel-bank)))))))
         ;; Live-silicon prewarm in-process E-Graph Top-3 PSO auto-locking on cold-resident
-        ;; weights (`Lean 4 PrewarmEgraphAutoLockSafety.lean` + Quint `[NEG 27..30]`).
+        ;; weights (`Lean 4 PrewarmEgraphAutoLockSafety.lean` + `FourDimComposedServingSafety.lean`).
         .autotune-persistent-megakernel!:
           (lambda (op-start: (op-start 0) op-end: (op-end -1)
                    probe-buf: (probe-buf -1) probe-len: (probe-len 0)
@@ -410,42 +444,48 @@
                    budget-ms: (budget-ms +prewarm-autolock-default-budget-ms+)
                    warmup: (warmup 1) iters: (iters 5)
                    q4gpu-arena: (q4gpu-arena #f))
-            (let ((b (or (unbox pvm-bank)
-                         (let ((nb (persistent-megakernel-bank-create!
-                                     prog q4gpu-arena: q4gpu-arena)))
-                           (set-box! pvm-bank nb)
-                           nb))))
+            (let* ((eff-q4 (or q4gpu-arena (c4-rewriter-stack-q4gpu-arena rw-stack)))
+                   (cur    (unbox pvm-bank))
+                   (_upg   (when (and (persistent-megakernel-bank? cur)
+                                      (q4gpu-weight-arena? eff-q4)
+                                      (not (persistent-megakernel-bank-q4gpu-enabled?
+                                             (:- cur persistent-megakernel-bank))))
+                             (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
+                             (persistent-megakernel-bank-free! (:- cur persistent-megakernel-bank))
+                             (set-box! pvm-bank #f)))
+                   (b      (or (unbox pvm-bank)
+                               (let ((nb (persistent-megakernel-bank-create!
+                                           prog q4gpu-arena: eff-q4)))
+                                 (set-box! pvm-bank nb)
+                                 nb))))
               (if (not (persistent-megakernel-bank? b))
                 '((locked? . #f) (reason . bank-create-failed))
-                (let* ((was-inst? (unbox pvm-inst?))
-                       (prev-rw   (if was-inst?
-                                    (unbox pvm-prev)
-                                    (graph-tape-encoder-op-rewriter tenc))))
-                  ;; Restore underlying baseline rewriter (e.g. `q4gpu-arena`) before probing
-                  ;; so repeated `.autotune-persistent-megakernel!` calls compare against the
-                  ;; true non-PVM baseline rather than stripping it.
-                  (when was-inst?
-                    (persistent-megakernel-bank-restore-rewriter! tenc prev-rw))
-                  (let ((res (persistent-megakernel-live-autotune!
-                               prog tenc (:- b persistent-megakernel-bank)
-                               op-start: op-start op-end: op-end
-                               probe-buf: probe-buf probe-len: probe-len
-                               candidate-k-list: candidate-k-list
-                               budget-ms: budget-ms warmup: warmup iters: iters
-                               lock-winner?: #t)))
-                    (if (cdr (assq 'locked? res))
-                      (begin
-                        (unless was-inst?
-                          (set-box! pvm-prev prev-rw)
-                          (set-box! pvm-inst? #t))
-                        (set-box! pvm-on? #t))
-                      (begin
-                        (set-box! pvm-on? #f)
-                        (when was-inst?
-                          (persistent-megakernel-bank-restore-rewriter! tenc (unbox pvm-prev))
-                          (set-box! pvm-prev #f)
-                          (set-box! pvm-inst? #f))))
-                    res)))))
+                (let* ((raw-res (c4-rewriter-stack-with-pvm-suspended
+                                  rw-stack tenc
+                                  (lambda ()
+                                    (persistent-megakernel-live-autotune!
+                                      prog tenc (:- b persistent-megakernel-bank)
+                                      op-start: op-start op-end: op-end
+                                      probe-buf: probe-buf probe-len: probe-len
+                                      candidate-k-list: candidate-k-list
+                                      budget-ms: budget-ms warmup: warmup iters: iters
+                                      lock-winner?: #f))))
+                       (wk      (cdr (assq 'winner-k-res raw-res))))
+                  (if (fixnum? wk)
+                    (begin
+                      (persistent-megakernel-bank-set-k-res! (:- b persistent-megakernel-bank) wk)
+                      (persistent-megakernel-bank-reset-stats! (:- b persistent-megakernel-bank))
+                      (c4-rewriter-stack-set-pvm! rw-stack tenc b)
+                      (set-box! pvm-on? #t)
+                      (map (lambda (kv)
+                             (cond ((eq? (car kv) 'locked?) '(locked? . #t))
+                                   ((eq? (car kv) 'reason)  '(reason . locked-fastest-zero-ulp))
+                                   (else kv)))
+                           raw-res))
+                    (begin
+                      (c4-rewriter-stack-set-pvm! rw-stack tenc #f)
+                      (set-box! pvm-on? #f)
+                      raw-res))))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
