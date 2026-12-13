@@ -6,4 +6,6 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '()))
+      '("types"
+        "objects"
+        "interface")))

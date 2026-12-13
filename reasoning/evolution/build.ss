@@ -20,6 +20,12 @@
         "federated-strategy-gossip"
         "regime-champion-memory"
         "transport-interface"
+        "wave-window-meter"
+        "workload-feedback-mutator"
+        "features/event-driven-wire-guard/types"
+        "features/reasoning-sync-governor/types"
+        "types"
+        "features/event-driven-wire-guard/objects"
         "ensemble-wire"
         "disagg-cluster"
         "capacity-rebalance"
@@ -29,5 +35,8 @@
         "prefix-directory"
         "speculative-mesh"
         "federation-meta-governance"
-        "wave-window-meter"
-        "workload-feedback-mutator")))
+        "features/reasoning-sync-governor/objects"
+        "objects"
+        "features/event-driven-wire-guard/interface"
+        "features/reasoning-sync-governor/interface"
+        "interface")))

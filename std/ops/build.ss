@@ -19,4 +19,7 @@
         "hash-ops"
         "tensor-ops"
         "byte-codec-ops"
-        "binary-cursor-ops")))
+        "binary-cursor-ops"
+        "types"
+        "objects"
+        "interface")))

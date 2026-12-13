@@ -19,4 +19,7 @@
         "async-wave-frame"
         "async-microkernel-wave"
         "microkernel-serving"
-        "unified-http-listener")))
+        "unified-http-listener"
+        "types"
+        "objects"
+        "interface")))

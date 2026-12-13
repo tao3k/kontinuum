@@ -6,4 +6,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("emmu-kv-server-plane")))
+      '("emmu-kv-server-plane"
+        "features/emmu-kv-projection/types"
+        "types"
+        "features/emmu-kv-projection/objects"
+        "objects"
+        "features/emmu-kv-projection/interface"
+        "interface")))

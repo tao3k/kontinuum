@@ -12,4 +12,7 @@
         "confidence-gradient"
         "proto-slot-slab"
         "proto-ascent-dsl"
-        "semantic-speech-act-router")))
+        "semantic-speech-act-router"
+        "types"
+        "objects"
+        "interface")))

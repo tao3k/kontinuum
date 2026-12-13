@@ -8,6 +8,15 @@
 ;;; back-edges into `server/http-plane`.
 
 (import (only-in :clan/poo/object .def)
+        (only-in :tao3k/kontinuum/std/contracts/serving-telemetry-provider-capability
+                 make-ensemble-health-provider-capability
+                 register-ensemble-health-provider-capability!
+                 unregister-ensemble-health-provider-capability!
+                 query-ensemble-health-payload
+                 make-decision-head-telemetry-provider-capability
+                 register-decision-head-telemetry-provider-capability!
+                 unregister-decision-head-telemetry-provider-capability!
+                 query-decision-head-telemetry-payload)
         :tao3k/kontinuum/std/telemetry/objects)
 
 (export
@@ -31,30 +40,35 @@
   implementation-name: 'still-slab-ascent-scheduler-collector
   telemetry-sink: %ascent-telemetry-sink)
 
-(def %ensemble-health-provider (box #f))
-(def %decision-head-telemetry-provider (box #f))
-
 (def (register-ensemble-health-provider! fn)
   => :void
-  (set-box! %ensemble-health-provider fn)
-  (void))
+  (cond
+    ((not fn)
+     (unregister-ensemble-health-provider-capability!))
+    ((procedure? fn)
+     (register-ensemble-health-provider-capability!
+       (make-ensemble-health-provider-capability 'server.ensemble-health fn))
+     (void))
+    (else
+     (error "register-ensemble-health-provider!: expected procedure or #f" fn))))
 
 (def (register-decision-head-telemetry-provider! fn)
   => :void
-  (set-box! %decision-head-telemetry-provider fn)
-  (void))
+  (cond
+    ((not fn)
+     (unregister-decision-head-telemetry-provider-capability!))
+    ((procedure? fn)
+     (register-decision-head-telemetry-provider-capability!
+       (make-decision-head-telemetry-provider-capability 'server.decision-head-telemetry fn))
+     (void))
+    (else
+     (error "register-decision-head-telemetry-provider!: expected procedure or #f" fn))))
 
 (def (current-decision-head-telemetry-payload)
-  (let ((fn (unbox %decision-head-telemetry-provider)))
-    (if (procedure? fn)
-      (fn)
-      (hash ("mounted" #f)))))
+  (query-decision-head-telemetry-payload))
 
 (def (current-ensemble-health-payload)
-  (let ((fn (unbox %ensemble-health-provider)))
-    (if (procedure? fn)
-      (fn)
-      (hash ("enabled" #f)))))
+  (query-ensemble-health-payload))
 
 (def (record-ascent-admission-stats! (reordered : :fixnum) (urgent : :fixnum))
   => :void

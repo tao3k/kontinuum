@@ -13,4 +13,7 @@
         "device-graph-span-bridge"
         "device-span-wave-actuator"
         "prefill-coalescer"
-        "rollback-engine")))
+        "rollback-engine"
+        "types"
+        "objects"
+        "interface")))

@@ -74,6 +74,9 @@
         "decision-head-adapter"
         "single-machine-residency-bootstrap"
         "kontinuum-serve"
+        "types"
+        "objects"
+        "interface"
         (exe: "kontinuum" bin: "kontinuum"
               "-cc-options" ,%exe-cc-opts
               "-ld-options" ,%exe-ld-opts))))

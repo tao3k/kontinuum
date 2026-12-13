@@ -12,4 +12,16 @@
         "scheduler-admission"
         "scheduler-ingress-admit"
         "scheduler-wave-exec"
-        "scheduler-core")))
+        "scheduler-core"
+        "features/delta-strata/types"
+        "features/oopp-hybrid-wave/types"
+        "features/sse-zero-rollback/types"
+        "types"
+        "features/delta-strata/objects"
+        "features/oopp-hybrid-wave/objects"
+        "features/sse-zero-rollback/objects"
+        "objects"
+        "features/delta-strata/interface"
+        "features/oopp-hybrid-wave/interface"
+        "features/sse-zero-rollback/interface"
+        "interface")))

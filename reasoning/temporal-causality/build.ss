@@ -17,4 +17,10 @@
         "context-ledger"
         "think-risk-semiring"
         "think-deduction"
-        "think-stream")))
+        "think-stream"
+        "features/declarative-operator/types"
+        "types"
+        "features/declarative-operator/objects"
+        "objects"
+        "features/declarative-operator/interface"
+        "interface")))

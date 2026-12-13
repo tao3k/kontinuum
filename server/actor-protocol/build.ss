@@ -6,11 +6,22 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("serve-ensemble"
-        "cluster-router"
-        "idwr-mesh-actor"
+      '("idwr-mesh-actor"
         "idwr-formal-oracles"
         "idwr-triplane-tx"
         "idwr-nested-triplane"
         "serving-convergence-turn"
-        "serving-convergence-actor")))
+        "serving-convergence-actor"
+        "idwr-markov-moe-mesh"
+        "portable-checkpoint-actor"
+        "tree-repair-actor"
+        "engine-fast-lanes"
+        "engine-actor"
+        "serve-ensemble"
+        "cluster-placement"
+        "cluster-race-quorum-dispatch"
+        "pd-handoff"
+        "cluster-router"
+        "types"
+        "objects"
+        "interface")))

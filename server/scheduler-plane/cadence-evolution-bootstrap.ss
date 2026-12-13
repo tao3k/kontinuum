@@ -31,6 +31,11 @@
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        (only-in :tao3k/kontinuum/std/contracts/live-evolution-controller-capability
+                 make-live-evolution-controller-capability
+                 register-live-evolution-controller-capability!
+                 unregister-live-evolution-controller-capability!
+                 active-live-evolution-controller-handle)
         :tao3k/kontinuum/std/algorithms/residency-vm
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
@@ -67,10 +72,8 @@
     (lookahead-ring . 10)
     (kv-paged       . 20)))
 
-(def *live-server-evo-ctrl* (box #f))
-
 (def (live-server-evolution-controller)
-  (unbox *live-server-evo-ctrl*))
+  (active-live-evolution-controller-handle))
 
 (def *cadence-evolution-enabled* (make-parameter #t))
 (def *cadence-async-enabled* (make-parameter #t))
@@ -497,13 +500,14 @@
                       actuator-every:           act-every
                       enable-crucible-cadence?: cruc-en?
                       wire-metrics?:            #t)))
-        (set-box! *live-server-evo-ctrl* ctrl)
+        (register-live-evolution-controller-capability!
+          (make-live-evolution-controller-capability 'server.cadence-evolution ctrl))
         (install-live-cadence-orchestrator! orch register-live-wave-observer! async?: async?)
         orch))))
 
 ;; Strictly idempotent zero-leak teardown called BEFORE `c-kont-arena-destroy`.
 (def (shutdown-live-server-cadence-evolution!) => :void
-  (set-box! *live-server-evo-ctrl* #f)
+  (unregister-live-evolution-controller-capability!)
   (reset-het-spillover-signal!)
   (shutdown-live-cadence-orchestrator!)
   (void))

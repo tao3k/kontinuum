@@ -14,4 +14,7 @@
         "geometry-mma"
         "geometry-plans"
         "geometry"
-        "contract")))
+        "contract"
+        "types"
+        "objects"
+        "interface")))

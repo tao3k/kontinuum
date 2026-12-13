@@ -14,4 +14,7 @@
         "spec-verify"
         "self-spec-coalesced"
         "spec-wave-cascade"
-        "spec-batch")))
+        "spec-batch"
+        "types"
+        "objects"
+        "interface")))

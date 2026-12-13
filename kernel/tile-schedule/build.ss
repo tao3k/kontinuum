@@ -14,4 +14,13 @@
         "online-solver"
         "tile-descriptor-catalog"
         "tile-dispatch-solver"
-        "graph-dag-analyzer")))
+        "graph-dag-analyzer"
+        "features/csr-dag-analyzer/types"
+        "features/pareto-tile-engine/types"
+        "types"
+        "features/csr-dag-analyzer/objects"
+        "features/pareto-tile-engine/objects"
+        "objects"
+        "features/csr-dag-analyzer/interface"
+        "features/pareto-tile-engine/interface"
+        "interface")))

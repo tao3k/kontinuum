@@ -12,4 +12,7 @@
         "program-verifiers"
         "substrate-wave-actuator"
         "thought-graph-transducer-plane"
-        "byzantine-gossip-plane")))
+        "byzantine-gossip-plane"
+        "types"
+        "objects"
+        "interface")))

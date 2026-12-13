@@ -15,4 +15,7 @@
         "federated-lineage"
         "long-horizon-coordinator"
         "long-horizon-resumable-coordinator"
-        "nonlinear-coupling-governor")))
+        "nonlinear-coupling-governor"
+        "types"
+        "objects"
+        "interface")))

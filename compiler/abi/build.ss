@@ -16,4 +16,5 @@
         "gpu-dsl"
         "gvm-c-inline"
         "interface-macro"
-        "spec-tables")))
+        "spec-tables"
+        "c/parser-test")))

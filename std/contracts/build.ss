@@ -29,4 +29,9 @@
         "overclock-telemetry-capability"
         "lazy-wave-hook-capability"
         "sparse-expert-controller-capability"
-        "live-wave-observer-capability")))
+        "live-wave-observer-capability"
+        "epistemic-lane-b-observer-capability"
+        "live-evolution-controller-capability"
+        "serving-telemetry-provider-capability"
+        "objects"
+        "interface")))

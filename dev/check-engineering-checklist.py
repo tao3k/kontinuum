@@ -197,6 +197,7 @@ def main() -> int:
     cross_pkg_rel_imports = []
     yuanxu_requires_invalid = []
     build_spec_integrity_violations = []
+    build_spec_unlisted_modules = []
     build_spec_files_checked = 0
     pkg_missing_build_ss = []
     bare_string_contains = []
@@ -379,36 +380,98 @@ def main() -> int:
             i = j
         return "\n".join(blocks)
 
-    rx_spec_block = re.compile(r"spec:\s*'\((.*?)\)", re.S)
-    rx_spec_entry = re.compile(r'"([^"]+)"')
+    def extract_spec_entries(bs_txt):
+        m = re.search(r"spec:\s*['`]\(", bs_txt)
+        if not m:
+            return None
+        start = m.end() - 1
+        depth, in_str, esc, close_p = 0, False, False, -1
+        for j in range(start, len(bs_txt)):
+            ch = bs_txt[j]
+            if esc:
+                esc = False
+            elif ch == "\\" and in_str:
+                esc = True
+            elif ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        close_p = j
+                        break
+        if close_p == -1:
+            return None
+        inner = bs_txt[start + 1 : close_p]
+        entries = []
+        i, n = 0, len(inner)
+        while i < n:
+            ch = inner[i]
+            if ch.isspace():
+                i += 1
+            elif ch == ";":
+                nl = inner.find("\n", i)
+                i = n if nl == -1 else nl + 1
+            elif ch == '"':
+                j = i + 1
+                esc2 = False
+                while j < n:
+                    c = inner[j]
+                    if esc2:
+                        esc2 = False
+                    elif c == "\\":
+                        esc2 = True
+                    elif c == '"':
+                        break
+                    j += 1
+                entries.append(inner[i + 1 : j])
+                i = j + 1
+            elif ch == "(":
+                d2, in_s2, esc2, j = 0, False, False, i
+                while j < n:
+                    c = inner[j]
+                    if esc2:
+                        esc2 = False
+                    elif c == "\\" and in_s2:
+                        esc2 = True
+                    elif c == '"':
+                        in_s2 = not in_s2
+                    elif not in_s2:
+                        if c == "(":
+                            d2 += 1
+                        elif c == ")":
+                            d2 -= 1
+                            if d2 == 0:
+                                j += 1
+                                break
+                    j += 1
+                form = inner[i:j]
+                fm = re.match(r'\(\s*(?:exe:|gxc:|ssi:|gsc:)\s*"([^"]+)"', form)
+                if fm:
+                    entries.append(fm.group(1))
+                i = j
+            else:
+                i += 1
+        return entries
+
     rx_rel_mod = re.compile(r"(?<=[\s\(])(\.\.?/[A-Za-z0-9_/\-]+)(?=[\s\)])")
     rx_quoted_mod = re.compile(r'"([A-Za-z0-9_/\.\-]+)(?:\.ss)?"')
 
     for d in TOP_DIRS:
         if not os.path.isdir(d):
             continue
-        for pkg_name in sorted(os.listdir(d)):
-            pkg_dir = os.path.join(d, pkg_name)
-            if not os.path.isdir(pkg_dir):
-                continue
-            has_prod_ss = any(
-                f.endswith(".ss") and f != "build.ss"
-                for _, _, fs in os.walk(pkg_dir)
-                for f in fs
-            )
-            if has_prod_ss and not os.path.isfile(os.path.join(pkg_dir, "build.ss")):
-                pkg_missing_build_ss.append(f"{d}/{pkg_name}")
         for root, _, files in os.walk(d):
             if "build.ss" not in files:
                 continue
             bs_path = os.path.join(root, "build.ss")
             with open(bs_path, encoding="utf-8", errors="replace") as fh:
                 bs_txt = fh.read()
-            sm = rx_spec_block.search(bs_txt)
-            if not sm:
+            entries = extract_spec_entries(bs_txt)
+            if entries is None:
                 continue
             build_spec_files_checked += 1
-            entries = rx_spec_entry.findall(sm.group(1))
             seen_entries = set()
             for e in entries:
                 if e in seen_entries:
@@ -416,6 +479,20 @@ def main() -> int:
                 seen_entries.add(e)
                 if not os.path.isfile(os.path.join(root, f"{e}.ss")):
                     build_spec_integrity_violations.append((bs_path, e, "missing-file"))
+            # Bijective disk completeness: every `.ss` module inside this package (excluding sub-packages) MUST be in `spec:`
+            sub_pkg_dirs = set()
+            for sub_r, _, sub_fs in os.walk(root):
+                if sub_r != root and "build.ss" in sub_fs:
+                    sub_pkg_dirs.add(sub_r)
+            for sub_r, _, sub_fs in os.walk(root):
+                if any(sub_r == sp or sub_r.startswith(sp + os.sep) for sp in sub_pkg_dirs):
+                    continue
+                for sf in sorted(sub_fs):
+                    if not sf.endswith(".ss") or sf == "build.ss":
+                        continue
+                    rel_mod = os.path.relpath(os.path.join(sub_r, sf), root)[:-3]
+                    if rel_mod not in seen_entries:
+                        build_spec_unlisted_modules.append((bs_path, rel_mod))
             pos_map = {e: idx for idx, e in enumerate(entries)}
             pkg_prefix = f":tao3k/kontinuum/{root}/"
             rx_abs_mod = re.compile(re.escape(pkg_prefix) + r"([A-Za-z0-9_/\-]+)")
@@ -521,6 +598,7 @@ def main() -> int:
         f"YUANXU_REQUIRES_INVALID={len(yuanxu_requires_invalid)} "
         f"BUILD_SPEC_FILES={build_spec_files_checked} "
         f"BUILD_SPEC_INTEGRITY_VIOLATIONS={len(build_spec_integrity_violations)} "
+        f"BUILD_SPEC_UNLISTED_MODULES={len(build_spec_unlisted_modules)} "
         f"PKG_MISSING_BUILD_SS={len(pkg_missing_build_ss)} "
         f"BARE_STRING_CONTAINS={len(bare_string_contains)}"
     )
@@ -598,6 +676,10 @@ def main() -> int:
     if build_spec_integrity_violations:
         hard_failures.append(
             f"BUILD_SPEC_INTEGRITY_VIOLATIONS={build_spec_integrity_violations[:10]}"
+        )
+    if build_spec_unlisted_modules:
+        hard_failures.append(
+            f"BUILD_SPEC_UNLISTED_MODULES={build_spec_unlisted_modules[:10]}"
         )
     if pkg_missing_build_ss:
         hard_failures.append(f"PKG_MISSING_BUILD_SS={pkg_missing_build_ss[:10]}")

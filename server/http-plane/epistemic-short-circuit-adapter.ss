@@ -13,9 +13,12 @@
 
 (import :std/net/http/server
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
-                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
+        (only-in :tao3k/kontinuum/std/contracts/epistemic-lane-b-observer-capability
+                 make-epistemic-lane-b-observer-capability
+                 register-epistemic-lane-b-observer-capability!
+                 unregister-epistemic-lane-b-observer-capability!
+                 for-each-epistemic-lane-b-observer)
         :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/contracts/objects
@@ -404,28 +407,16 @@
       br phash chash cmask answer-text spec-ok? 9001 9001
       start-world-epoch start-policy-epoch start-rewind-epoch motif-id)))
 
-;; Thread-safe registry for non-blocking Lane-B online symbolic fast-weight observers
-;; fed by verified deterministic HTTP completions with captured triple-epoch fencing.
-;; Lock-free SRFI-230 atomic-box publication eliminates unlocked box data race.
-(def %epistemic-lane-b-observers-mu (make-completion-fifo-gate 'epistemic-lane-b-observers))
-(def %epistemic-lane-b-observers    (make-atomic-box '()))
-
+;; Wait-free POO CLOS-MOP observer registry (`EpistemicLaneBObserverCap.`) for
+;; non-blocking Lane-B online symbolic fast-weight observers fed by verified
+;; deterministic HTTP completions with captured triple-epoch fencing.
 (def (register-epistemic-lane-b-observer! (id : :symbol) (fn : :procedure)) => :void
-  (with-completion-fifo-gate %epistemic-lane-b-observers-mu
-    (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
-      (atomic-box-set! %epistemic-lane-b-observers
-                       (cons (cons id fn)
-                             (filter (lambda (p) (not (eq? (car p) id))) cur))
-                       (memory-order release))))
+  (register-epistemic-lane-b-observer-capability!
+    (make-epistemic-lane-b-observer-capability id fn))
   (void))
 
 (def (unregister-epistemic-lane-b-observer! (id : :symbol)) => :void
-  (with-completion-fifo-gate %epistemic-lane-b-observers-mu
-    (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
-      (atomic-box-set! %epistemic-lane-b-observers
-                       (filter (lambda (p) (not (eq? (car p) id))) cur)
-                       (memory-order release))))
-  (void))
+  (unregister-epistemic-lane-b-observer-capability! id))
 
 (def (%notify-epistemic-lane-b-observers! (prompt-str : :string)
                                           (final-text : :string)
@@ -439,14 +430,11 @@
   (let-values (((adm? plvl madm?) (slice-residency-live-state)))
     (if (not (slice-residency-distill-admissible? adm? plvl madm?))
       (.call (default-slice-residency-governor) record-distill-skip!)
-      (let ((obs (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
-        (when (pair? obs)
-          (for-each
-            (lambda (p)
-              (with-catch
-                (lambda (e) (display-exception e (current-error-port)) (void))
-                (lambda () ((cdr p) prompt-str final-text cone-mask start-wep start-pep start-rep obj))))
-            obs)))))
+      (for-each-epistemic-lane-b-observer
+        (lambda (_id obs-fn)
+          (with-catch
+            (lambda (e) (display-exception e (current-error-port)) (void))
+            (lambda () (obs-fn prompt-str final-text cone-mask start-wep start-pep start-rep obj)))))))
   (void))
 
 ;; Build a production L2 completion callback capturing `(start-world-epoch,
