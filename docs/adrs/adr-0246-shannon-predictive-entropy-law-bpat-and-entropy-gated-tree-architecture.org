@@ -126,44 +126,67 @@ contaminates the architectural mental model.
   =runtime/decode/eagle-tree-draft-engine.ss= implement Pillars 2 and 1
   purely in POO + 5-backend portable =kernel/tile-lang/syntax.ss= with zero C/FFI edits.
 
-** 5. Future Phase: Pure-Scheme Periodic Vertical-Domain Self-Distillation
+** 5. Pure-Scheme 5-Backend Full-BPTT Vertical-Domain Self-Distiller & 1-CB Tree Rollout
 
-The inference engine mainline strictly excludes training loops and external
-Python dependencies: it natively loads published community EAGLE-3 draft heads
-(GGUF/Safetensors/KEG3) and delivers zero-training acceleration on arbitrary
-target models via =Q4_0_GPU=, =ExactBitplaneLmHeadPruner.=, and entropy-gated
-structured/suffix trees.
+The inference mainline remains strictly decoupled from training loops and zero-Python:
+for open-domain unseen prose, it loads published community EAGLE-3 draft heads
+(=GGUF/Safetensors/KEG3=) via =runtime/decode/eagle-safetensors-loader.ss=; for
+bounded proprietary enterprise domains, Kontinuum now includes a 100% pure-Scheme,
+5-backend portable GPU-graph self-distiller (=kernel/tile-pipeline/graph-ast/eagle-distill-tiles.ss=
++ =runtime/decode/eagle-self-distiller.ss=, zero Python/PyTorch/MLX):
 
-As a dedicated future subsystem built purely in Gerbil Scheme atop Kontinuum's
-own GPU graph executor (zero Python/PyTorch/MLX dependency), Kontinuum will
-support *periodic vertical-domain self-distillation* for enterprise deployments:
-- *Scenario*: Vertical industries (finance, legal, healthcare, private
-  engineering repositories, industrial SOPs) operate on bounded, proprietary
-  domain corpora whose real conditional entropy $H(Y \mid \text{Domain})$ is
-  dramatically lower than open-domain web text.
-- *Mechanism*: During scheduled off-peak windows, an enterprise node replays
-  retained private hidden-tap trajectories =(h_lo, h_mid, h_hi)= through a
-  pure-Scheme GPU graph optimizer to periodically refresh its compact
-  (=<= 48 MiB=) 1-Layer GQA Attention + embedded Frequency-Ranked =18K FR-Spec=
-  draft head without data ever leaving the premises.
-- *Guarantee*: Because target verification remains unconditionally =0-ULP=
-  exact, domain-distilled draft heads monotonically drive =BPAT= downward on
-  proprietary enterprise workloads while preserving 100% target fidelity.
+- *Enterprise Vertical-Domain Scenario*: Vertical industries (finance, legal,
+  healthcare, private engineering ADR/code repositories, industrial SOPs) operate
+  on bounded proprietary corpora whose real conditional entropy $H(Y \mid \text{Domain})$
+  is dramatically lower than open-domain web text.
+- *5-Backend Portable Reverse-Time Full-BPTT GPU Distiller*:
+  - 15 portable =tile-op-dsl.ss= kernels (=+eagle-distill-op-catalog+=: GEMM NT/NN/TN,
+    RMSNorm fwd/bwd, elementwise ops, NeoX RoPE fwd/inv, exact causal Flash GQA
+    fwd + zero-atomic dQ/dKV bwd, SwiGLU fwd/bwd, quantized target =W_lm= gather,
+    fused Softmax KL+CE loss/grad, and fused FP32 AdamW with weight decay & clip),
+    verified finite-difference exact on Apple M2 Pro GPU.
+  - Executes true 4-step reverse-time Full-BPTT TTT with learnable =p-norm-out=
+    (initialized from target =output_norm.weight= so draft logit scale and
+    Shannon entropy $H_{\text{bits}}$ calibrate directly to the target model),
+    using flat =0..nops= prefill harvesting so final =output_norm= (=op[nops-2]=)
+    is always applied to teacher =lm_in= targets.
+  - Off-peak transient workspace strictly bounded at =<= 768 MiB= (=748.3 MiB= at
+    =I_d=1536, T=64, K_sub=6144=) and explicitly reclaimed via =eagle-distiller-destroy!=;
+    exported =KEG3= runtime weights (=Q4_0 = 22.6 MiB=, =Q8_0 = 42.6 MiB=) + Draft KV +
+    taps remain =<= 53 MiB=, well under the =110 MiB= runtime unified-memory cap.
+- *Single-CB Multi-Step GPU Tree Rollout (=EagleSelectTokOp.=)*:
+  - =mg_eagle_select_tok_b1= + Library-1 =mg_embed_gather_b= + step-indexed
+    =mg_eagle_frspec_topk_entropy_b1= execute up to 7 draft tree steps in ONE
+    CommandBuffer submit/wait with a single =320 B= readback (=0.24--0.46 ms/step=
+    at =K_fr = 4096..18432=, =8192= default), eliminating =S - 1= host-GPU CB barriers
+    and feeding exact per-wave observer time into =EntropyTreeGovernor.=.
+- *Guarantee*: Because target verification remains unconditionally =0-ULP= exact,
+  domain-distilled and community draft heads monotonically drive =BPAT= downward
+  while preserving 100% target fidelity.
 
 ** 6. Silicon-Refuted Legacy Purge Ledger & Cold-Prose Necessity Law
 
 Guided strictly by the Shannon Predictive Entropy Law and Maxwell's Demon
-(Lean Theorem 16, =bt8l_maxwell_demon_legacy_purge_and_cold_prose_necessity=),
-Kontinuum permanently purged both legacy bandwidth-era fallback clutter and
-empirical zero-training weight-lobotomy shortcuts refuted on Apple M2 Pro
+(Lean Theorems 16--17, =bt8l_maxwell_demon_legacy_purge_and_cold_prose_necessity=
+and =bt8m_pure_scheme_full_bptt_distiller_and_observer_tau_bound=), Kontinuum
+permanently purged legacy bandwidth-era fallback clutter, slower N-major =Q4GpuVec=
+kernels, and empirical zero-training weight-lobotomy shortcuts refuted on Apple M2 Pro
 silicon:
 
-- *Legacy Bandwidth-Era Wide-Batch & Dead Kernels Purged*:
+- *Legacy Bandwidth-Era Wide-Batch, N-Major =Q4GpuVec=, & Dead Kernels Purged*:
   - Deleted =kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss= (zero callers).
+  - Purged slower N-major =Q4GpuVecLinearOp.= / =Q4GpuVecGluOp.= (=mg_qmm_q4vec_m4/m8=,
+    =mg_glu_q4vec_m4/m8=), replacing them completely with K-major pre-transposed
+    =1,152 B= (=9 x 128 B=, =0%= bloat) non-transposed FP32 =0-ULP= MMA
+    (=Q4GpuTilePackOp.=, =Q4GpuTileLinearOp.=, =Q4GpuTileGluOp.=, =transpose = #f=,
+    5 clean portable kernels across Metal/CUDA/ROCm/Ascend/Vulkan).
   - Stripped dead =mg_qmm_mv4_2d=, =mg_glu_mv4_2d=, =mg_qmm_mv8_nr1=,
     =mg_glu_mv8_nr1=, =mg_lmhead_mv4_2d=, =mg_dot1_mv8_*=, =mg_qmm_sb=,
     =mg_glu_sb=, =mg_lmhead_sb=, and =mg_router_sel_b1=, plus all 12 dead
     fallback branches in =runtime/decode/graph-dispatch-encoder.ss=.
+  - Fixed op-rewriter dyadic tape-cache isolation (=(ndy!)= when =rw-n > 0=),
+    eliminated the =B=3..4= =Q4_0= LM-Head =7.04 ms -> 3.42 ms= regression, and
+    fixed chunk-aligned prefill Draft KV grounding in =epistemic-chat-session.ss=.
   - Replaced legacy bandwidth-ceiling filenames =silicon-ceiling-quant-tiles.ss=
     and =silicon-ceiling-moe-gdn-tiles.ss= with =narrow-quant-decode-tiles.ss=
     and =moe-gdn-decode-tiles.ss=.
@@ -181,15 +204,26 @@ silicon:
     =16.7%= agree; =L=30/32= probe =2.58 ms > 1.22 ms= tail saved; =Gemma-4=
     =L=28/30= probe =6.18 ms > 1.57 ms= tail saved) and naive middle-layer
     skipping (=2.1%--45.8%= agree).
-- *Cold-Prose Necessity Law*:
+- *Cold-Prose Necessity & Sample-Complexity Law*:
   - On unseen cold prose ($H \in [1.5, 3.5]$ bits, zero prompt n-gram overlap,
     zero grammar constraints), weight-lobotomy shortcuts mathematically fail
-    Maxwell's Demon. Exponential cold-prose acceleration (`150--220+ tok/s`)
-    requires the two-sided synergy now built end-to-end in Kontinuum:
-    1. Low-overhead verify runway (=Q4_0_GPU= + =GqaGroupedVerifyOp.= +
-       =FP32 0-ULP LM-Head=, auto-enabled on dense =<= 4.5 GiB= backbones:
-       =B=8= =38.85 ms= =205.9 tok/s= ceiling, =B=16= =59.12 ms= =270.6 tok/s=
-       ceiling, =100%= =0-ULP=); AND
-    2. Sub-2% hidden-state manifold drafting (=1-Layer EAGLE-3 + 18K FR-Spec=
-       via =eagle-safetensors-loader.ss= / =eagle-tree-draft-engine.ss=,
-       =< 0.55 ms/step=, =<= 110 MiB= RAM).
+    Maxwell's Demon, and training a =42M=-parameter head on only =24K= tokens across
+    96 unrelated open-domain fields saturates at =33.4%= Top-1 (=50.6%= Top-3,
+    correctly throttled by =EntropyTreeGovernor.= to protect =B=1= parity).
+  - Breaking =100--200+ tok/s= requires combining Kontinuum's K-major =Q4_0_GPU=
+    verify runway (=B=8 = 33.78 ms=, =tau(8) = 2.12=, =236.8 tok/s= ceiling;
+    =B=16 = 54.47 ms=, =293.7 tok/s= ceiling) + 1-CB EAGLE-3 rollout (=0.24--0.46 ms/step=)
+    with either (a) a published multi-million-token community EAGLE-3 head for
+    open-domain cold prose, or (b) Kontinuum's pure-Scheme off-peak distiller on
+    a bounded vertical enterprise domain.
+
+** 7. Empirical Apple M2 Pro Silicon Ledger (Strict =0-ULP=, =nan = 0=)
+
+| Workload & Configuration | Throughput / Latency | =tok/wave= | =BPAT= (Reduction) | Fidelity & RAM |
+|--------------------------+----------------------+------------+--------------------+----------------|
+| =OpenJEV-4B= K-Major =Q4_0_GPU= Verify Runway (=B=1/2/8/16=) | =15.91 / 19.97 / 33.78 / 54.47 ms= (=Q4-GLU = 99.1 GB/s=) | =B=8= ceiling =236.8 tok/s= | =tau(2)=1.25=, =tau(8)=2.12= | =100%= =0-ULP= (=0.0= diff =m8= vs =m16=) |
+| =OpenJEV-4B= 1-CB Multi-Step EAGLE-3 Rollout (=K_fr=4K/18K=) | =1.22 / 2.28 ms= (5 steps: =0.24 / 0.46 ms/step=) | 5--7 steps in 1 CB wait | =obs/t1 <= 0.14= | Bit-exact vs step-by-step; =32.8 MiB= (=Q4_0=) |
+| =OpenJEV-4B= 5-Turn Real Chat (=6.5K= ctx, K-Major =Q4_0_GPU= + Lazy R1) | Prefill =6,281.8 tok/s= / Decode =123.2 tok/s= (=T1=56.6=, =T2=197.3=, =T3=630.9=, =T4=68.5=, =T5=55.1=) | =2.94= | =1.13 GB/tok= (=2.11x=) | =5/5= =0-ULP=, =nan=0= |
+| =Gemma-4-26B-A4B= 5-Turn Real Chat (=6.5K= ctx, Auto-Guard MoE + Pruner + Lazy R1) | Prefill =5,118.5 tok/s= / Decode =89.5 tok/s= (=T1=51.5=, =T2=107.7=, =T3=351.8=, =T4=72.1=) | =3.85= | =1.28 GB/tok= (=1.86x=) | =5/5= =0-ULP=, =nan=0= |
+| =OpenJEV-4B= Vertical Enterprise Distiller (Held-Out =ADR-0246=, 10 ep =op[481]= Full-BPTT) | =174.5--202.1 tok/s= (live X-ray: =86.7%= Top-1, =93.3%= Top-4, =H=0.018--1.20 bits=) | =8.53= (5-file avg =5.57 -> 6.74=) | =0.73 GB/tok= (=3.24x=); 5-file =0.80 GB/tok= (=2.96x=) | =5/5= =0-ULP=, =nan=0=, =32.8 MiB= runtime (=748.3 MiB= off-peak ws) |
+| =OpenJEV-4B= Held-Out Open-Domain Cold Prose (=P1..P5=, =24K=-tok local pilot) | =54.3 tok/s= base / =52.0 tok/s= (=Q4_0=) (Governor safely throttles =33.4%= Top-1 to =B=1=) | =1.00= | =2.45 GB/tok= (=0.97x=) | =5/5= =0-ULP=, =nan=0= (proves sample-complexity law) |

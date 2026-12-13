@@ -10,10 +10,8 @@
 ;;;   - Packs eligible `Q4_0` `LINEAR` and `GLU_LINEAR` (`K % 64 == 0`) weight
 ;;;     tensors ONCE into cold-arena contiguous `1,152 B` (`9 x 128 B`, `0%` bloat)
 ;;;     `Q4_0_GPU` tiles (`storage-kind = 0`, survives resets).
-;;;   - Runtime modes (all strictly FP32 `0-ULP` verified against sequential `B=1`):
-;;;       `'vec-bi`  — `sA-half4` + `warp-xor` Batch-Invariant Vector-Tile (`B=2..8`)
-;;;       `'mma-f32` — Linear-Coalesced FP32 `0-ULP` MMA (`B=5..16`)
-;;;       `'hybrid`  — `B in {2..4}` Vector-Tile + `B in {5..16}` FP32 MMA (default!)
+;;;   - Runtime modes (strictly FP32 `0-ULP` K-major non-transposed MMA):
+;;;       `'mma-f32` — K-major pre-transposed FP32 `0-ULP` MMA (`B = 3..16`, default)
 
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -84,10 +82,6 @@
    (p-lin-m16-f32 : :fixnum)
    (p-glu-m8-f32  : :fixnum)
    (p-glu-m16-f32 : :fixnum)
-   (p-vlin-m4     : :fixnum)
-   (p-vlin-m8     : :fixnum)
-   (p-vglu-m4     : :fixnum)
-   (p-vglu-m8     : :fixnum)
    (revision      : :fixnum))
   transparent: #t
   final: #t)
@@ -156,16 +150,12 @@
           (%pso1 prog "mg_qmm_q4gpu_m16")
           (%pso1 prog "mg_glu_q4gpu_m8")
           (%pso1 prog "mg_glu_q4gpu_m16")
-          (%pso1 prog "mg_qmm_q4vec_m4")
-          (%pso1 prog "mg_qmm_q4vec_m8")
-          (%pso1 prog "mg_glu_q4vec_m4")
-          (%pso1 prog "mg_glu_q4vec_m8")
           1)))))
 
-;; Install zero-overhead op-rewriter onto `tenc` (`mode` in `'(vec-bi mma-f32 hybrid)`).
+;; Install zero-overhead op-rewriter onto `tenc` (`B in [min-b, max-b]`).
 (def (q4gpu-arena-install-rewriter! (arena : q4gpu-weight-arena) tenc
-                                    (mode : :symbol := 'hybrid)
-                                    (min-b : :fixnum := 2)
+                                    (mode : :symbol := 'mma-f32)
+                                    (min-b : :fixnum := 3)
                                     (max-b : :fixnum := 16)) => :void
   (using (a arena :- q4gpu-weight-arena)
     (let ((rev (fx+ a.revision 1))
@@ -190,15 +180,10 @@
                        0
                        (let* ((N (u32vector-ref op 25)) (K (u32vector-ref op 26)) (add-y (u32vector-ref op 27))
                               (nt32 (%cdiv N 32))
-                              (use-vec? (or (eq? mode 'vec-bi)
-                                            (and (eq? mode 'hybrid) (fx<= eff-b 4))))
-                              (pso (cond
-                                     (use-vec? (cond ((fx<= eff-b 4) a.p-vlin-m4)
-                                                     ((fx<= eff-b 8) a.p-vlin-m8)
-                                                     (else -1)))
-                                     ((fx<= eff-b 8)  a.p-lin-m8-f32)
-                                     ((fx<= eff-b 16) a.p-lin-m16-f32)
-                                     (else -1))))
+                              (m8?  (fx<= eff-b 8))
+                              (pso  (cond (m8?             a.p-lin-m8-f32)
+                                          ((fx<= eff-b 16) a.p-lin-m16-f32)
+                                          (else -1))))
                          (if (fx< pso 0)
                            0
                            (begin
@@ -215,16 +200,11 @@
                        0
                        (let* ((N (u32vector-ref op 25)) (K (u32vector-ref op 26)) (act (u32vector-ref op 27))
                               (nt32 (%cdiv N 32))
-                              (use-vec? (or (eq? mode 'vec-bi)
-                                            (and (eq? mode 'hybrid) (fx<= B 4))))
-                              (pso (cond
-                                     (use-vec? (cond ((fx<= B 4) a.p-vglu-m4)
-                                                     ((fx<= B 8) a.p-vglu-m8)
-                                                     (else -1)))
-                                     ((fx<= B 8)  a.p-glu-m8-f32)
-                                     ((fx<= B 16) a.p-glu-m16-f32)
-                                     (else -1)))
-                              (bx (if use-vec? 128 256)))
+                              (m8?  (fx<= B 8))
+                              (pso  (cond (m8?          a.p-glu-m8-f32)
+                                          ((fx<= B 16)  a.p-glu-m16-f32)
+                                          (else -1)))
+                              (bx   (if m8? 128 256)))
                          (if (fx< pso 0)
                            0
                            (begin

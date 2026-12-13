@@ -38,6 +38,7 @@
   eagle-budget-admissible?
   eagle-frspec-pso-name
   discover-eagle-hidden-taps
+  discover-eagle-output-norm
   eagle-build-frspec-ids-u32)
 
 (def +eagle-max-extra-ram-bytes+ 115343360) ;; 110 MiB hard unified-memory cap (`REQ-SEB-8`)
@@ -246,6 +247,25 @@
         ok? V H lm-wid lm-in lm-dt lm-sc embed-wid embed-out embed-dt embed-sc
         (fxmax 1 (fxquotient nr 2))
         (car lo) (cdr lo) (car mid) (cdr mid) (car hi) (cdr hi)))))
+
+;; Model-blind discovery of the final `output_norm` op feeding `lm-in-bid`.
+;; Returns `(values norm-wid norm-dtype eps-u32)` (`norm-wid = -1` if absent).
+(def (discover-eagle-output-norm prog (taps : eagle-hidden-taps))
+  (let* ((nops   (gpu-prog-op-count prog))
+         (lm-in  (eagle-hidden-taps-lm-in-bid taps))
+         (v      (make-u32vector 40 0))
+         (wid    -1)
+         (dt     0)
+         (eps    #x358637BD))
+    (do ((i 0 (fx+ i 1))) ((fx>= i nops) (values wid dt eps))
+      (gpu-prog-read-op prog i v)
+      (let ((k (u32vector-ref v 0)))
+        (when (and (fx= k +mg-op-rmsnorm+) (fx= (u32vector-ref v 2) lm-in))
+          (let ((w0 (u32vector-ref v 9)) (f0 (u32vector-ref v 33)))
+            (when (and (fx>= w0 0) (fx< w0 #x80000000))
+              (set! wid w0)
+              (set! dt  (u32vector-ref v 17))
+              (when (not (fx= f0 0)) (set! eps f0)))))))))
 
 ;; Build a deduplicated `u32vector` of at most `max-k <= 18,432` token IDs:
 ;;   1. Up to `2,048` most-recent unique live prompt/turn tokens (`ctx-toks`);

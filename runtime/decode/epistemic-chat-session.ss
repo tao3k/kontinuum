@@ -26,6 +26,7 @@
         "exact-lmhead-pruner.ss"
         "moe-certified-sparse-driver.ss"
         "gpu-native-weight-arena.ss"
+        "geometric-wave-horizon.ss"
         "eagle-tree-draft-engine.ss"
         "cross-turn-cartridge.ss"
         "features/structural-grammar/types.ss"
@@ -148,7 +149,7 @@
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
-         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'hybrid 2 16)))
+         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'hybrid 3 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
@@ -164,6 +165,10 @@
                         (and e (eagle-engine-load-keg3! e keg3-path)
                              (begin
                                (eagle-engine-install-tap-hook! e tenc)
+                               (with-catch (lambda (_e) (void))
+                                 (lambda ()
+                                   (eagle-engine-keg3-step! e 0 0 1 #t)
+                                   (eagle-engine-reset-draft-kv! e)))
                                (pb-session-attach-eagle! ws e)
                                e)))))
          (greg   (create-grammar-catalog-registry))
@@ -263,16 +268,34 @@
         (when (fx= eff-st 0)
           (cross-turn-set-live-trajectory! d.cartridge '#s32() 0))
         (when (fx> del-n 0)
-          (let ((delta-v (make-s32vector del-n 0)))
-            (do ((i 0 (fx+ i 1))) ((fx>= i del-n))
-              (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
-            (model-session-prefill-delta! d.sess delta-v n-pf)
-            (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
-            ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
-            (when (fx= eff-st 0)
-              (%warmup-decode-psos! (model-session-graph d.sess)
-                                    (jacobi-metal-driver-tenc d.jdrv)
-                                    '(1 2 4 8 16)))))
+          (if (and d.eagle-engine (eagle-tree-draft-engine-has-weights? d.eagle-engine))
+            ;; Ground EAGLE-3 Draft KV per prefill chunk so every `tap_snap[0..c-1]`
+            ;; aligns 1:1 with `s32[off+1..off+c]` (zero chunk-overwrite corruption!).
+            (begin
+              (eagle-engine-update-frspec-context! d.eagle-engine s32)
+              (let lp ((cs (plan-optimal-prefill-chunks del-n 2048)) (pos eff-st) (first? #t))
+                (when (pair? cs)
+                  (let* ((c  (:- (car cs) :fixnum))
+                         (dv (make-s32vector c 0))
+                         (ps (make-s32vector (fx+ c 1) 0)))
+                    (do ((i 0 (fx+ i 1))) ((fx>= i c))
+                      (let ((tk (s32vector-ref s32 (fx+ pos i))))
+                        (s32vector-set! dv i tk)
+                        (s32vector-set! ps i tk)))
+                    (s32vector-set! ps c (s32vector-ref s32 (fx+ pos c)))
+                    (model-session-prefill-delta! d.sess dv n-pf)
+                    (eagle-engine-commit-prefill! d.eagle-engine ps (and (fx= eff-st 0) first?))
+                    (lp (cdr cs) (fx+ pos c) #f)))))
+            (let ((delta-v (make-s32vector del-n 0)))
+              (do ((i 0 (fx+ i 1))) ((fx>= i del-n))
+                (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
+              (model-session-prefill-delta! d.sess delta-v n-pf)))
+          (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
+          ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
+          (when (fx= eff-st 0)
+            (%warmup-decode-psos! (model-session-graph d.sess)
+                                  (jacobi-metal-driver-tenc d.jdrv)
+                                  '(1 2 4 8 16))))
         (let ((seed-tok (s32vector-ref s32 n-pf)))
           (set! d.cur-tok seed-tok)
           (set! d.turn-seq (fx+ d.turn-seq 1))
@@ -285,13 +308,8 @@
           ;; (full seed ONLY on cold prefill; delta-only on live-continue & cartridge-restore!).
           (let ((ora (epistemic-wave-session-grammar-opt d.wave-sess)))
             (when ora (StructuralGrammarOracleIface-reset-oracle! ora)))
-          (when d.eagle-engine
-            (eagle-engine-update-frspec-context! d.eagle-engine s32)
-            (let* ((pf-slice-n (fx+ (fx- n-pf eff-st) 1))
-                   (pf-slice   (make-s32vector pf-slice-n 0)))
-              (do ((k 0 (fx+ k 1))) ((fx>= k pf-slice-n))
-                (s32vector-set! pf-slice k (s32vector-ref s32 (fx+ eff-st k))))
-              (eagle-engine-commit-prefill! d.eagle-engine pf-slice (fx= eff-st 0))))
+          (when (and d.eagle-engine (fx<= del-n 0))
+            (eagle-engine-update-frspec-context! d.eagle-engine s32))
           (if (or (not d.drafter-seeded?) (fx= eff-st 0))
             (begin
               (mb-pool-reset! (epistemic-wave-session-mb-pool d.wave-sess))

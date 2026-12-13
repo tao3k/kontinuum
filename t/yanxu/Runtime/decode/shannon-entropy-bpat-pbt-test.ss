@@ -12,10 +12,12 @@
         :tao3k/kontinuum/kernel/tile-lang
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/decode/eagle-self-distiller
         :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
 
@@ -90,7 +92,7 @@
       (for-each
         (lambda (L)
           (let ((ast (emit-gpu-native-quant-tiles-ast L)))
-            (check (> (length ast) 6) => #t)))
+            (check (= (length ast) 5) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       ;; Portable base lowering MUST emit zero vendor GPU tokens!
@@ -118,7 +120,7 @@
       (for-each
         (lambda (L)
           (let ((ast (emit-eagle-draft-tiles-ast L)))
-            (check (= (length ast) 13) => #t)))
+            (check (= (length ast) 14) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-eagle-draft-tiles-ast TileLoweringBase.)))
@@ -260,20 +262,49 @@
       (let ((base-ast (emit-grouped-verify-attn-tiles-ast TileLoweringBase.)))
         (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
 
-    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorem 16): Dead & Refuted Kernels Absent"
+    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorems 16-17): Dead & Refuted Kernels Absent"
       (let* ((all-ast (emit-graph-batch-core-ast))
              (knames  (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) all-ast)))
-        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, and silicon-refuted FFN/Q2 kernels MUST be absent!
+        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, N-major Q4GpuVec, and silicon-refuted kernels MUST be absent!
         (for-each
           (lambda (dead-k)
             (check (memq dead-k knames) => #f))
           '(mg_qmm_mv4_2d mg_glu_mv4_2d mg_qmm_mv8_nr1 mg_glu_mv8_nr1 mg_lmhead_mv4_2d
             mg_qmm_sb mg_glu_sb mg_lmhead_sb mg_router_sel_b1
+            mg_qmm_q4vec_m4 mg_qmm_q4vec_m8 mg_glu_q4vec_m4 mg_glu_q4vec_m8
             mg_qmm_coal_amx_q4_0 mg_ffn_gate_screen_exact_q4_0 mg_pack_q2_lm64_from_q4_0))
         ;; Active Shannon-entropy-first kernels MUST be present!
         (for-each
           (lambda (live-k)
             (check (and (memq live-k knames) #t) => #t))
-          '(mg_pack_q4_gpu_tile mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16
+          '(mg_pack_q4_gpu_tile mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16 mg_glu_q4gpu_m8 mg_glu_q4gpu_m16
             mg_gqa_vgrp_d128_b mg_gqa_vgrp_d256_b mg_gqa_vgrp_d512_b
-            mg_eagle_draft_gqa_attn_b1 mg_lmhead_shortlist))))))
+            mg_eagle_draft_gqa_attn_b1 mg_eagle_select_tok_b1 mg_distill_adamw_step mg_lmhead_shortlist))))
+
+    (test-case "11. Pure-Scheme 5-Backend Full-BPTT Distiller & 1-CB Rollout Invariants (Theorem 17)"
+      ;; 5-backend portable lowering of all 15 GPU distiller kernels + 14 draft kernels (zero vendor tokens!)
+      (for-each
+        (lambda (L)
+          (check (= (length (emit-eagle-distill-tiles-ast L)) 15) => #t)
+          (check (= (length (emit-eagle-draft-tiles-ast L)) 14) => #t))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (check (%sexp-contains-sym? (emit-eagle-distill-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      (check (%sexp-contains-sym? (emit-eagle-draft-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
+      ;; Off-peak distiller workspace <= 768 MiB & runtime KEG3 I_d=1536 (Q4/Q8) <= 110 MiB!
+      (let ((ws-1536 (eagle-distiller-workspace-bytes 2560 1536 8 2 128 64 6144))
+            (k4-1536 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q4-0+ 8 2 128 +eagle-flag-direct-2h-qkv+))
+            (k8-1536 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q8-0+ 8 2 128 +eagle-flag-direct-2h-qkv+))
+            (kv-b    (eagle-draft-kv-bytes 2 128)))
+        (check (<= ws-1536 +eagle-distill-max-workspace-bytes+) => #t)
+        (check (eagle-budget-admissible? k4-1536 (+ kv-b 2621440)) => #t)
+        (check (eagle-budget-admissible? k8-1536 (+ kv-b 2621440)) => #t))
+      ;; Frequency table builder preserves frequency ordering and deduplicates cleanly
+      (let* ((ch1 (make-eagle-distill-chunk 6 4 (u32vector 900 42 42 900 42 7)
+                                            (make-f32vector 24 0.0) (make-f32vector 24 0.0)
+                                            (make-f32vector 24 0.0) (make-f32vector 24 0.0)))
+             (ft  (eagle-distiller-build-freq-table (list ch1) 1024 8)))
+        (check (= (u32vector-length ft) 8) => #t)
+        (check (= (u32vector-ref ft 0) 42) => #t)
+        (check (= (u32vector-ref ft 1) 900) => #t)
+        (check (= (u32vector-ref ft 2) 7) => #t)))))

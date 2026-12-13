@@ -22,6 +22,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles
@@ -53,6 +54,7 @@
           (emit-zero-shift-hoisted-tiles-ast)
           (emit-gpu-native-quant-tiles-ast)
           (emit-eagle-draft-tiles-ast)
+          (emit-eagle-distill-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)
           (emit-narrow-quant-decode-tiles-ast)
           (emit-moe-gdn-decode-tiles-ast)

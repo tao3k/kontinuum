@@ -52,6 +52,7 @@
     "kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss",
     "kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles.ss",
     "kernel/tile-pipeline/graph-ast/eagle-draft-tiles.ss",
+    "kernel/tile-pipeline/graph-ast/eagle-distill-tiles.ss",
     "kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss"
   ],
   "forbidden-vendor-gpu-tokens": [

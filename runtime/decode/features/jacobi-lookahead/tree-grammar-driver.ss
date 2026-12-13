@@ -215,48 +215,20 @@
 ;; ============================================================================
 
 (defstruct epistemic-wave-session
-  ((jdrv              : jacobi-metal-driver)
-   (mb-pool           : multi-branch-draft-pool)
-   (suffix-drv        : suffix-window-drafter)
-   (grammar-opt       : :t)       ;; optional `StructuralGrammarOracleIface`
-   (grammar-raw-opt   : :t)       ;; optional `lr-structural-oracle` for strict GPU closed-set mask
-   (grammar-hard-r1?  : :boolean) ;; `#t` = R1 0-DRAM forced strides; `#f` = unconstrained 0-ULP soft branching
-   (moe-sparse-opt    : :t)       ;; optional `moe-certified-sparse-driver` (Campaign 2B)
-   (cegar-opt         : :t)       ;; optional `cegar-live-session` (Campaign 2A)
-   (eagle-opt         : :t)       ;; optional `eagle-tree-draft-engine` (ADR-0246 Campaign 3)
-   (entropy-gov       : entropy-tree-governor) ;; ADR-0246 Shannon Entropy & BPAT Governor
-   (v-toks-buf        : :s32vector)
-   (v-pars-buf        : :s32vector)
-   (r1-probe-buf      : :s32vector)
-   (r1-sync-buf       : :s32vector)
-   (pending-r1-len    : :fixnum)
-   (r1-closed-s32     : :s32vector)
-   (r1-mask-u32       : :u32vector)
-   (r1-mask-buf-id    : :fixnum)
-   (meta4             : :u32vector)
-   (prev2-tok         : :fixnum)
-   (prev1-tok         : :fixnum)
-   (step-seed         : :fixnum)
-   (turn-tokens-emitted : :fixnum)
-   (accept-streak     : :fixnum)
+  ((jdrv : jacobi-metal-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
+   (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
+   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (entropy-gov : entropy-tree-governor)
+   (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
+   (pending-r1-len : :fixnum) (r1-closed-s32 : :s32vector) (r1-mask-u32 : :u32vector) (r1-mask-buf-id : :fixnum)
+   (meta4 : :u32vector) (prev2-tok : :fixnum) (prev1-tok : :fixnum) (step-seed : :fixnum)
+   (turn-tokens-emitted : :fixnum) (accept-streak : :fixnum)
+   (last-eagle-obs : :flonum) (last-eagle-el : :flonum)
    ;; Telemetry
-   (total-waves       : :fixnum)
-   (total-tokens      : :fixnum)
-   (r1-hard-waves     : :fixnum)
-   (r1-forced-tokens  : :fixnum)
-   (r1-fused-waves    : :fixnum)
-   (r1-fused-spec-bonus : :fixnum)
-   (r1-closed-masked-steps : :fixnum)
-   (r0-cst-waves      : :fixnum)
-   (r0-cst-tokens     : :fixnum)
-   (tree-branch-waves : :fixnum)
-   (tree-branch-wins  : :fixnum)
-   (grammar-tree-nodes : :fixnum)
-   (moe-sparse-b1-steps : :fixnum)
-   (cegar-b1-steps    : :fixnum)
-   (g5-tail-flushes   : :fixnum))
-  transparent: #t
-  final: #t)
+   (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
+   (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
+   (r0-cst-waves : :fixnum) (r0-cst-tokens : :fixnum) (tree-branch-waves : :fixnum) (tree-branch-wins : :fixnum)
+   (grammar-tree-nodes : :fixnum) (moe-sparse-b1-steps : :fixnum) (cegar-b1-steps : :fixnum) (g5-tail-flushes : :fixnum))
+  transparent: #t final: #t)
 
 (def (create-epistemic-wave-session (jdrv : jacobi-metal-driver)
                                     grammar-opt:      (grammar-opt #f)
@@ -282,7 +254,7 @@
                                     (jacobi-metal-driver-has-rec? jdrv))
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 64 0) (make-s32vector 65 0) 0
       (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
-      -1 -1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+      -1 -1 1 0 0 0.0 0.0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)
@@ -624,10 +596,12 @@
                                  (values sx-n-eff sx-br-eff 0)))
                               ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
                                     (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
-                               (let-values (((en _el _hb)
+                               (let-values (((en el _hb)
                                              (eagle-engine-propose-tree!
                                                s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf
-                                               (fxmin (if has-r? 8 16) room))))
+                                               (fxmin (if has-m? 8 16) room))))
+                                 (set! s.last-eagle-el el)
+                                 (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt))
                                  (values en (if (fx> en 2) 1 0) 0)))
                               ((and slot (SubMsDraftSlotIface? slot))
                                (jacobi-build-multibranch-tree-v!
@@ -669,7 +643,9 @@
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
-                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
+                           (entropy-governor-observe-wave!
+                             s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
+                           (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (set! s.accept-streak 0)
                            (set! s.moe-sparse-b1-steps (fx+ s.moe-sparse-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
@@ -685,7 +661,9 @@
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
-                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
+                           (entropy-governor-observe-wave!
+                             s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
+                           (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (set! s.accept-streak 0)
                            (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
@@ -707,7 +685,9 @@
                            (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
-                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
+                           (entropy-governor-observe-wave!
+                             s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
+                           (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (set! s.accept-streak 0)
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
@@ -724,7 +704,10 @@
                            (when s.eagle-opt
                              (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-metal-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
-                           (entropy-governor-observe-wave! s.entropy-gov v-n n-acc (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0))
+                           (entropy-governor-observe-wave!
+                             s.entropy-gov v-n n-acc (flmax 1.0 (fl- (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0) s.last-eagle-obs))
+                             s.last-eagle-obs -1.0 0.0 s.last-eagle-el)
+                           (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (when (fx> jn 0)
                              (let* ((st    (jacobi-metal-driver-kv-tree d))
                                     (eff-n (emmu-kv-tree-state-eff-n st))

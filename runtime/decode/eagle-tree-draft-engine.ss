@@ -60,109 +60,50 @@
 ;; ---------------------------------------------------------------------------
 
 (defstruct eagle-frspec-step-result
-  ((top-toks  : :u32vector) ;; length 4
-   (top-probs : :f32vector) ;; length 4
-   (h-bits    : :flonum)    ;; exact GPU Shannon predictive entropy in bits
-   (margin    : :flonum)    ;; exact top-1 minus top-2 logit margin
-   (step-ms   : :flonum))   ;; measured GPU step latency (ms)
-  transparent: #t
-  final: #t)
+  ((top-toks : :u32vector) (top-probs : :f32vector)
+   (h-bits : :flonum) (margin : :flonum) (step-ms : :flonum))
+  transparent: #t final: #t)
 
 (defstruct eagle-tree-draft-engine
-  (prog
-   (taps             : eagle-hidden-taps)
-   (governor         : entropy-tree-governor)
-   (has-weights?     : :boolean)
-   (weight-bytes     : :fixnum)
-   (workspace-bytes  : :fixnum)
+  (prog (taps : eagle-hidden-taps) (governor : entropy-tree-governor)
+   (has-weights? : :boolean) (weight-bytes : :fixnum) (workspace-bytes : :fixnum)
    ;; Cold-arena GPU buffers (`storage-kind = 0`)
-   (frspec-ids-bid   : :fixnum)
-   (frspec-k         : :fixnum)
-   (frspec-freq-tbl  : :t)
-   (logits-bid       : :fixnum)
-   (out-toks-bid     : :fixnum)
-   (out-meta-bid     : :fixnum)
-   (fused-3h-bid     : :fixnum)
-   (mixed-h-bid      : :fixnum)
-   (gates4-bid       : :fixnum)
+   (frspec-ids-bid : :fixnum) (frspec-k : :fixnum) (frspec-freq-tbl : :t)
+   (logits-bid : :fixnum) (out-toks-bid : :fixnum) (out-meta-bid : :fixnum) (cur-tok-bid : :fixnum)
+   (fused-3h-bid : :fixnum) (mixed-h-bid : :fixnum) (gates4-bid : :fixnum)
    ;; In-CB 3-depth residual tap snapshots (`16 x H x 4 B` each = `480 KiB`)
-   (tap-lo-snap-bid  : :fixnum)
-   (tap-mid-snap-bid : :fixnum)
-   (tap-hi-snap-bid  : :fixnum)
-   (tap-hook-active? : :boolean)
-   (tap-valid?       : :boolean)
-   (tap-hook-rev     : :fixnum)
-   (win-slot         : :fixnum)
+   (tap-lo-snap-bid : :fixnum) (tap-mid-snap-bid : :fixnum) (tap-hi-snap-bid : :fixnum)
+   (tap-hook-active? : :boolean) (tap-valid? : :boolean) (tap-hook-rev : :fixnum) (win-slot : :fixnum)
    ;; Optional `KEG3` 1-Layer GQA Self-Attention + SwiGLU buffers (`-1` until loaded)
-   (keg3-id          : :fixnum)
-   (keg3-qtype       : :fixnum)
-   (keg3-eps-u32     : :fixnum)
-   (keg3-n-q         : :fixnum)
-   (keg3-n-kv        : :fixnum)
-   (keg3-hd          : :fixnum)
-   (keg3-rope-u32    : :fixnum)
-   (keg3-flags       : :fixnum)
-   (w-fc-bid         : :fixnum)
-   (w-in-bid         : :fixnum)
-   (w-norm-attn-bid  : :fixnum)
-   (w-qkv-bid        : :fixnum)
-   (w-o-bid          : :fixnum)
-   (w-norm-ffn-bid   : :fixnum)
-   (w-gate-bid       : :fixnum)
-   (w-up-bid         : :fixnum)
-   (w-down-bid       : :fixnum)
-   (w-out-norm-bid   : :fixnum)
-   (state-pool-bid   : :fixnum)
-   (tmp-emb-bid      : :fixnum)
-   (tmp-2h-bid       : :fixnum)
-   (tmp-h1-bid       : :fixnum)
-   (tmp-hn1-bid      : :fixnum)
-   (tmp-qkv-bid      : :fixnum)
-   (tmp-attn-bid     : :fixnum)
-   (tmp-ffn-bid      : :fixnum)
-   (tmp-lmin-bid     : :fixnum)
-   (draft-kv-k-bid   : :fixnum)
-   (draft-kv-v-bid   : :fixnum)
-   (draft-kv-len     : :fixnum)
-   (d0-kv-written?   : :boolean)
+   (keg3-id : :fixnum) (keg3-qtype : :fixnum) (keg3-eps-u32 : :fixnum)
+   (keg3-n-q : :fixnum) (keg3-n-kv : :fixnum) (keg3-hd : :fixnum) (keg3-rope-u32 : :fixnum) (keg3-flags : :fixnum)
+   (w-fc-bid : :fixnum) (w-in-bid : :fixnum) (w-norm-attn-bid : :fixnum)
+   (w-qkv-bid : :fixnum) (w-o-bid : :fixnum) (w-norm-ffn-bid : :fixnum)
+   (w-gate-bid : :fixnum) (w-up-bid : :fixnum) (w-down-bid : :fixnum) (w-out-norm-bid : :fixnum)
+   (state-pool-bid : :fixnum) (tmp-emb-bid : :fixnum) (tmp-2h-bid : :fixnum) (tmp-h1-bid : :fixnum)
+   (tmp-hn1-bid : :fixnum) (tmp-qkv-bid : :fixnum) (tmp-attn-bid : :fixnum) (tmp-ffn-bid : :fixnum)
+   (tmp-lmin-bid : :fixnum) (draft-kv-k-bid : :fixnum) (draft-kv-v-bid : :fixnum)
+   (draft-kv-len : :fixnum) (d0-kv-written? : :boolean)
    ;; Pre-resolved PSOs (lib 1 = eagle micro-kernels, lib 0 = base embed/gemv/glu)
-   (p-tap-copy       : :fixnum)
-   (p-concat         : :fixnum)
-   (p-cat2           : :fixnum)
-   (p-res-norm       : :fixnum)
-   (p-norm-store     : :fixnum)
-   (p-rmsnorm        : :fixnum)
-   (p-kv-write       : :fixnum)
-   (p-gqa-attn       : :fixnum)
-   (p-mix            : :fixnum)
-   (p-frspec         : :fixnum)
-   (p-topk-ent       : :fixnum)
-   (p-embed          : :fixnum)
-   (p-gemv-q4        : :fixnum)
-   (p-gemv-q8        : :fixnum)
-   (p-glu-q4         : :fixnum)
-   (p-glu-q8         : :fixnum)
-   ;; Reusable host readback buffers (`40 B` total!) & dispatch tapes
-   (rb-toks-u32      : :u32vector)
-   (rb-meta-f32      : :f32vector)
-   (tape-2d          : :u8vector)
-   (tape-step        : :u8vector)
+   (p-tap-copy : :fixnum) (p-concat : :fixnum) (p-cat2 : :fixnum) (p-res-norm : :fixnum)
+   (p-norm-store : :fixnum) (p-rmsnorm : :fixnum) (p-kv-write : :fixnum) (p-gqa-attn : :fixnum)
+   (p-mix : :fixnum) (p-frspec : :fixnum) (p-select-tok : :fixnum) (p-topk-ent : :fixnum)
+   (p-embed : :fixnum) (p-embed-b : :fixnum)
+   (p-gemv-q4 : :fixnum) (p-gemv-q8 : :fixnum) (p-glu-q4 : :fixnum) (p-glu-q8 : :fixnum)
+   ;; Reusable host readback buffers (`320 B` total) & 1-CB rollout dispatch tapes
+   (rb-toks-u32 : :u32vector) (rb-meta-f32 : :f32vector) (tape-2d : :u8vector) (tape-rollout : :u8vector)
    ;; Live Maxwell's Demon observer & draft telemetry
-   (frspec-calls     : :fixnum)
-   (keg3-steps       : :fixnum)
-   (tree-proposals   : :fixnum)
-   (throttled-steps  : :fixnum)
-   (ewma-draft-ms    : :flonum)
-   (last-h-bits      : :flonum)
-   (last-margin      : :flonum))
-  transparent: #t
-  final: #t)
+   (frspec-calls : :fixnum) (keg3-steps : :fixnum) (tree-proposals : :fixnum) (throttled-steps : :fixnum)
+   (ewma-draft-ms : :flonum) (last-roll-ms : :flonum) (last-h-bits : :flonum) (last-margin : :flonum))
+  transparent: #t final: #t)
+
+(def +eagle-frspec-default-k+ 8192)
 
 (def (eagle-engine-create prog
                           governor:     (gov #f)
                           ctx-toks:     (ctx-toks '())
                           freq-table:   (freq-table #f)
-                          max-frspec-k: (max-k : :fixnum := +eagle-frspec-max-entries+)
+                          max-frspec-k: (max-k : :fixnum := +eagle-frspec-default-k+)
                           weight-bytes: (weight-bytes : :fixnum := 0))
   (let* ((taps (discover-eagle-hidden-taps prog))
          (g    (or gov (create-entropy-tree-governor))))
@@ -171,6 +112,7 @@
       (let* ((H     (eagle-hidden-taps-hidden-dim taps))
              (V     (eagle-hidden-taps-vocab-size taps))
              (p-fr  (%pso1 prog (eagle-frspec-pso-name (eagle-hidden-taps-lm-dtype taps))))
+             (p-sel (%pso1 prog "mg_eagle_select_tok_b1"))
              (p-red (%pso1 prog "mg_eagle_frspec_topk_entropy_b1"))
              (p-tap (%pso1 prog "mg_eagle_tap_copy_b"))
              (p-cat (%pso1 prog "mg_eagle_concat_norm_b1"))
@@ -182,14 +124,15 @@
              (p-att (%pso1 prog "mg_eagle_draft_gqa_attn_b1"))
              (p-mix (%pso1 prog "mg_eagle_fuse_mix_b1"))
              (tap-sz (fx* (fx* +eagle-max-tap-rows+ H) 4))
-             (ws-bytes (+ (* max-k 8) 40 (* H 32) (* tap-sz 3))))
+             (ws-bytes (+ (* max-k 8) 336 (* H 32) (* tap-sz 3))))
         (if (or (fx< p-fr 0) (fx< p-red 0)
                 (not (eagle-budget-admissible? weight-bytes ws-bytes)))
           #f
           (let-values (((ids-u32 k-fr) (eagle-build-frspec-ids-u32 V ctx-toks max-k freq-table)))
             (let* ((mk     (lambda (nb) (gpu-prog-alloc-raw-buf! prog nb 0)))
                    (b-ids  (mk (fx* (fxmax 1 max-k) 4))) (b-log  (mk (fx* (fxmax 1 max-k) 4)))
-                   (b-tok  (mk 16))                      (b-meta (mk 24))
+                   (b-tok  (mk 128))                     (b-meta (mk 192))
+                   (b-cur  (mk 16))
                    (b-3h   (mk (fx* (fx* H 3) 4)))       (b-mh   (mk (fx* H 4)))
                    (b-g4   (mk (fx* (fx* H 4) 4)))
                    (b-tlo  (mk tap-sz)) (b-tmid (mk tap-sz)) (b-thi (mk tap-sz)))
@@ -202,19 +145,19 @@
                   (gpu-prog-write-f32! prog b-g4 0 gv (fx* H 4))))
               (make-eagle-tree-draft-engine
                 prog taps g (fx> weight-bytes 0) weight-bytes ws-bytes
-                b-ids k-fr freq-table b-log b-tok b-meta b-3h b-mh b-g4
+                b-ids k-fr freq-table b-log b-tok b-meta b-cur b-3h b-mh b-g4
                 b-tlo b-tmid b-thi #f #f 0 0
                 0 0 #x358637BD 0 0 0 #x49742400 0
                 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
                 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 #f
-                p-tap p-cat p-c2 p-rn p-ns p-rms p-kvw p-att p-mix p-fr p-red
-                (%pso0 prog "mg_embed_gather")
+                p-tap p-cat p-c2 p-rn p-ns p-rms p-kvw p-att p-mix p-fr p-sel p-red
+                (%pso0 prog "mg_embed_gather") (%pso1 prog "mg_embed_gather_b")
                 (%pso0 prog "mg_gemv_q4_0") (%pso0 prog "mg_gemv_q8_0")
                 (%pso0 prog "mg_glu_q4_0")  (%pso0 prog "mg_glu_q8_0")
-                (make-u32vector 4 0) (make-f32vector 6 0.0)
+                (make-u32vector 32 0) (make-f32vector 48 0.0)
                 (make-u8vector (fx* 2 +dev-disp-bytes+) 0)
-                (make-u8vector (fx* 16 +dev-disp-bytes+) 0)
-                0 0 0 0 0.55 2.5 0.0))))))))
+                (make-u8vector (fx* 104 +dev-disp-bytes+) 0)
+                0 0 0 0 0.35 0.0 2.5 0.0))))))))
 
 ;; Install zero-CB in-compute-encoder 3-depth residual tap capture onto `tenc`.
 (def (eagle-engine-install-tap-hook! (eng : eagle-tree-draft-engine) tenc) => :boolean
@@ -366,16 +309,14 @@
           (set! rs (cons (u32vector-ref acc-slots j) rs))
           (set! ts (cons (s32vector-ref acc-toks j) ts)))
         (%ground-kv-pairs! e (reverse rs) (reverse ts))))
-    (when (fx> n-acc 0)
-      (let ((last-sl (if acc-slots (u32vector-ref acc-slots (fx- n-acc 1)) 0)))
-        (set! e.win-slot (fxmax 0 (fxmin (fx- +eagle-max-tap-rows+ 1) last-sl)))
-        (set! e.tap-valid? #t)))
+  (when (and (fx> n-acc 0) acc-slots)
+      (set! e.win-slot (fxmax 0 (fxmin (fx- +eagle-max-tap-rows+ 1) (u32vector-ref acc-slots (fx- n-acc 1)))))
+      (set! e.tap-valid? #t))
+    (when (and (fx> n-acc 0) (not acc-slots))
+      (set! e.win-slot 0) (set! e.tap-valid? #t))
     (void)))
 
-;; ---------------------------------------------------------------------------
-;; 2. Compact `KEG3` 1-Layer EAGLE-3 Binary Weight Loader (`<= 110 MiB` Cap!)
-;; ---------------------------------------------------------------------------
-
+;; 2. Compact `KEG3` 1-Layer EAGLE-3 Weight Loader (`<= 110 MiB` Cap)
 (def (%alloc-upload-slice! prog (u8 : :u8vector) (off : :fixnum) (nb : :fixnum)) => :fixnum
   (let ((bid (gpu-prog-alloc-raw-buf! prog nb 0))
         (sl  (subu8vector u8 off (fx+ off nb))))
@@ -446,12 +387,12 @@
 
 (def (eagle-engine-update-frspec-context! (eng : eagle-tree-draft-engine) ctx-toks) => :fixnum
   (using (e eng :- eagle-tree-draft-engine)
-    (let-values (((ids-u32 k-fr)
-                  (eagle-build-frspec-ids-u32
-                    (eagle-hidden-taps-vocab-size e.taps) ctx-toks +eagle-frspec-max-entries+ e.frspec-freq-tbl)))
-      (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids-u32 k-fr)
-      (set! e.frspec-k k-fr)
-      k-fr)))
+    (let* ((cap (fxmax 1 (fxmin +eagle-frspec-max-entries+ e.frspec-k)))
+           (V   (eagle-hidden-taps-vocab-size e.taps)))
+      (let-values (((ids-u32 k-fr) (eagle-build-frspec-ids-u32 V ctx-toks cap e.frspec-freq-tbl)))
+        (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids-u32 k-fr)
+        (set! e.frspec-k k-fr)
+        k-fr))))
 
 (def (eagle-engine-fuse-hidden! (eng : eagle-tree-draft-engine)
                                 (eps : :flonum := 1e-6) (row-idx : :fixnum := -1)) => :flonum
@@ -492,13 +433,113 @@
         `((4 ,(u32s->u8v-le (list k-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list (eagle-hidden-taps-lm-softcap taps))))))
       (%pack-d! e.tape-2d 1 e.p-topk-ent 1 256
         `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-        `((4 ,(u32s->u8v-le (list k-fr))) (5 ,(f32->u8v-le inv-temp))))
+        `((4 ,(u32s->u8v-le (list k-fr))) (5 ,(f32->u8v-le inv-temp)) (6 ,(u32s->u8v-le '(0)))))
       (%submit-wait! e.prog e.tape-2d 2) (%readback-frspec-result! e ms0))))
 
-;; ---------------------------------------------------------------------------
-;; 3. Single-CB 1-Layer GQA Attention + SwiGLU Forward Step (`13`/`15` Dispatches)
-;; ---------------------------------------------------------------------------
+;; Append one EAGLE-3 1-Layer GQA+SwiGLU+FR-Spec step into `tape` at `ci`.
+;; When `pick-idx` is a fixnum >= 0, selects `out_toks[pick-idx]` on GPU (zero CB wait!).
+(def (%pack-keg3-step! (e : eagle-tree-draft-engine) tape (ci : :fixnum)
+                       (tok-id : :fixnum) pick-idx (parent-slot : :fixnum) (dst-slot : :fixnum)
+                       (fuse-root? : :boolean) (pref-has-d0? : :boolean)
+                       (inv-temp : :flonum) (anc-packed : :fixnum) (n-anc : :fixnum) (step-idx : :fixnum)) => :fixnum
+  (let* ((taps e.taps) (H (eagle-hidden-taps-hidden-dim taps)) (I-d e.keg3-id)
+         (q-dim (fx* e.keg3-n-q e.keg3-hd)) (kv-dim (fx* e.keg3-n-kv e.keg3-hd))
+         (qkv-dim (fx+ q-dim (fx* 2 kv-dim)))
+         (k-fr e.frspec-k) (q4? (fx= e.keg3-qtype +eagle-dt-q4-0+))
+         (p-gemv (if q4? e.p-gemv-q4 e.p-gemv-q8)) (p-glu (if q4? e.p-glu-q4 e.p-glu-q8))
+         (eps-u8 (u32s->u8v-le (list e.keg3-eps-u32)))
+         (H-u8 (u32s->u8v-le (list H))) (Id-u8 (u32s->u8v-le (list I-d)))
+         (u0-u8 (u32s->u8v-le '(0))) (u1-u8 (u32s->u8v-le '(1)))
+         (pref-len (if fuse-root? e.draft-kv-len
+                     (fxmin +eagle-draft-kv-max-seq+ (fx+ e.draft-kv-len (if pref-has-d0? 1 0)))))
+         (dst-kv   (if (and fuse-root? (fx< e.draft-kv-len +eagle-draft-kv-max-seq+))
+                     e.draft-kv-len (fx+ +eagle-draft-kv-max-seq+ (fxmodulo dst-slot +eagle-draft-kv-tree-slots+))))
+         (rpos     (fx+ pref-len n-anc))
+         (anc-meta (fxior +eagle-draft-kv-max-seq+ (fxarithmetic-shift-left (fxmin 4 n-anc) 16))))
+    (when fuse-root?
+      (let ((lo  (if e.tap-hook-active? e.tap-lo-snap-bid  (eagle-hidden-taps-tap-lo-bid taps)))
+            (md  (if e.tap-hook-active? e.tap-mid-snap-bid (eagle-hidden-taps-tap-mid-bid taps)))
+            (hi  (if e.tap-hook-active? e.tap-hi-snap-bid  (eagle-hidden-taps-tap-hi-bid taps)))
+            (row (if e.tap-hook-active? e.win-slot 0)))
+        (%pack-d! tape ci e.p-concat 1 256
+          `((0 ,(%h-dev lo)) (1 ,(%h-dev md)) (2 ,(%h-dev hi)) (3 ,(%h-dev e.fused-3h-bid)))
+          `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list row)))))
+        (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv H 16) 128
+          `((0 ,(%h-dev e.w-fc-bid)) (1 ,(%h-dev e.fused-3h-bid)) (2 ,(%h-dev e.state-pool-bid)))
+          `((3 ,H-u8) (4 ,(u32s->u8v-le (list (fx* 3 H)))) (5 ,u0-u8)))
+        (set! ci (fx+ ci 2))))
+    (if pick-idx
+      (begin
+        (%pack-d! tape ci e.p-select-tok 1 32
+          `((0 ,(%h-dev e.out-toks-bid)) (1 ,(%h-dev e.cur-tok-bid)))
+          `((2 ,(u32s->u8v-le (list pick-idx)))))
+        (pack-gpu-dispatch-256b! tape (fx+ ci 1) +dev-disp-threads+ e.p-embed-b H 1 1 256 1 1
+          `((0 ,(%h-w (eagle-hidden-taps-embed-wid taps))) (1 ,(%h-dev e.tmp-emb-bid)) (2 ,(%h-dev e.cur-tok-bid)))
+          `((3 ,u1-u8) (4 ,H-u8) (5 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-dtype taps))))
+            (6 ,u1-u8) (7 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-scale taps))))))
+        (set! ci (fx+ ci 2)))
+      (begin
+        (%pack-d! tape ci e.p-embed (%cdiv H 256) 256
+          `((0 ,(%h-w (eagle-hidden-taps-embed-wid taps))) (1 ,(%h-dev e.tmp-emb-bid)))
+          `((2 ,(u32s->u8v-le (list tok-id))) (3 ,H-u8) (4 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-dtype taps))))
+            (5 ,u1-u8) (6 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-scale taps))))))
+        (set! ci (fx+ ci 1))))
+    (%pack-d! tape ci e.p-cat2 1 256
+      `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-emb-bid)) (2 ,(%h-dev e.tmp-2h-bid)))
+      `((3 ,H-u8) (4 ,eps-u8) (5 ,(u32s->u8v-le (list parent-slot)))))
+    (let* ((dir2h? (not (fx= (fxand e.keg3-flags +eagle-flag-direct-2h-qkv+) 0)))
+           (ci     (if dir2h?
+                     (begin
+                       (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv qkv-dim 16) 128
+                         `((0 ,(%h-dev e.w-qkv-bid)) (1 ,(%h-dev e.tmp-2h-bid)) (2 ,(%h-dev e.tmp-qkv-bid)))
+                         `((3 ,(u32s->u8v-le (list qkv-dim))) (4 ,(u32s->u8v-le (list (fx* 2 H)))) (5 ,u0-u8)))
+                       (fx+ ci 2))
+                     (begin
+                       (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv H 16) 128
+                         `((0 ,(%h-dev e.w-in-bid)) (1 ,(%h-dev e.tmp-2h-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
+                         `((3 ,H-u8) (4 ,(u32s->u8v-le (list (fx* 2 H)))) (5 ,u0-u8)))
+                       (%pack-d! tape (fx+ ci 2) e.p-res-norm 1 256
+                         `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-h1-bid)) (2 ,(%h-dev e.w-norm-attn-bid)) (3 ,(%h-dev e.tmp-hn1-bid)))
+                         `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list parent-slot)))))
+                       (%pack-d! tape (fx+ ci 3) p-gemv (%cdiv qkv-dim 16) 128
+                         `((0 ,(%h-dev e.w-qkv-bid)) (1 ,(%h-dev e.tmp-hn1-bid)) (2 ,(%h-dev e.tmp-qkv-bid)))
+                         `((3 ,(u32s->u8v-le (list qkv-dim))) (4 ,H-u8) (5 ,u0-u8)))
+                       (fx+ ci 4)))))
+      (%pack-d! tape ci e.p-gqa-attn e.keg3-n-q 128
+        `((0 ,(%h-dev e.tmp-qkv-bid)) (1 ,(%h-dev e.draft-kv-k-bid)) (2 ,(%h-dev e.draft-kv-v-bid)) (3 ,(%h-dev e.tmp-attn-bid)))
+        `((4 ,(u32s->u8v-le (list (fxior e.keg3-n-q
+                                         (fxior (fxarithmetic-shift-left e.keg3-n-kv 8)
+                                                (fxarithmetic-shift-left e.keg3-hd 16))))))
+          (5 ,(u32s->u8v-le (list pref-len))) (6 ,(u32s->u8v-le (list dst-kv))) (7 ,(u32s->u8v-le (list rpos)))
+          (8 ,(u32s->u8v-le (list e.keg3-rope-u32))) (9 ,(u32s->u8v-le (list anc-packed))) (10 ,(u32s->u8v-le (list anc-meta)))))
+      (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv H 16) 128
+        `((0 ,(%h-dev e.w-o-bid)) (1 ,(%h-dev e.tmp-attn-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
+        `((3 ,H-u8) (4 ,(u32s->u8v-le (list q-dim))) (5 ,(if dir2h? u0-u8 u1-u8))))
+      (if dir2h?
+        (%pack-d! tape (fx+ ci 2) e.p-res-norm 1 256
+          `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-h1-bid)) (2 ,(%h-dev e.w-norm-ffn-bid)) (3 ,(%h-dev e.tmp-hn1-bid)))
+          `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list parent-slot)))))
+        (%pack-d! tape (fx+ ci 2) e.p-rmsnorm 1 256
+          `((0 ,(%h-dev e.tmp-h1-bid)) (1 ,(%h-dev e.w-norm-ffn-bid)) (2 ,(%h-dev e.tmp-hn1-bid)))
+          `((3 ,H-u8) (4 ,eps-u8))))
+      (%pack-d! tape (fx+ ci 3) p-glu (%cdiv I-d 16) 128
+        `((0 ,(%h-dev e.w-gate-bid)) (1 ,(%h-dev e.w-up-bid)) (2 ,(%h-dev e.tmp-hn1-bid)) (3 ,(%h-dev e.tmp-ffn-bid)))
+        `((4 ,Id-u8) (5 ,H-u8) (6 ,u1-u8)))
+      (%pack-d! tape (fx+ ci 4) p-gemv (%cdiv H 16) 128
+        `((0 ,(%h-dev e.w-down-bid)) (1 ,(%h-dev e.tmp-ffn-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
+        `((3 ,H-u8) (4 ,Id-u8) (5 ,u1-u8)))
+      (%pack-d! tape (fx+ ci 5) e.p-norm-store 1 256
+        `((0 ,(%h-dev e.tmp-h1-bid)) (1 ,(%h-dev e.w-out-norm-bid)) (2 ,(%h-dev e.state-pool-bid)) (3 ,(%h-dev e.tmp-lmin-bid)))
+        `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list dst-slot)))))
+      (%pack-d! tape (fx+ ci 6) e.p-frspec (%cdiv k-fr 4) 128
+        `((0 ,(%h-w (eagle-hidden-taps-lm-wid taps))) (1 ,(%h-dev e.tmp-lmin-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
+        `((4 ,(u32s->u8v-le (list k-fr))) (5 ,H-u8) (6 ,(u32s->u8v-le (list (eagle-hidden-taps-lm-softcap taps))))))
+      (%pack-d! tape (fx+ ci 7) e.p-topk-ent 1 256
+        `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+        `((4 ,(u32s->u8v-le (list k-fr))) (5 ,(f32->u8v-le inv-temp)) (6 ,(u32s->u8v-le (list step-idx)))))
+      (fx+ ci 8))))
 
+;; 3. Single-CB 1-Layer GQA Attention + SwiGLU Forward Step
 (def (eagle-engine-keg3-step! (eng : eagle-tree-draft-engine)
                               (tok-id : :fixnum)
                               (parent-slot : :fixnum := 0)
@@ -508,110 +549,22 @@
                               (anc-packed : :fixnum := #xFFFFFFFF)
                               (n-anc : :fixnum := 0)) => eagle-frspec-step-result
   (using (e eng :- eagle-tree-draft-engine)
-    (let* ((taps e.taps) (H (eagle-hidden-taps-hidden-dim taps)) (I-d e.keg3-id)
-           (q-dim (fx* e.keg3-n-q e.keg3-hd)) (kv-dim (fx* e.keg3-n-kv e.keg3-hd))
-           (qkv-dim (fx+ q-dim (fx* 2 kv-dim)))
-           (k-fr e.frspec-k) (q4? (fx= e.keg3-qtype +eagle-dt-q4-0+))
-           (p-gemv (if q4? e.p-gemv-q4 e.p-gemv-q8)) (p-glu (if q4? e.p-glu-q4 e.p-glu-q8))
-           (eps-u8 (u32s->u8v-le (list e.keg3-eps-u32)))
-           (H-u8 (u32s->u8v-le (list H))) (Id-u8 (u32s->u8v-le (list I-d)))
-           (u0-u8 (u32s->u8v-le '(0))) (u1-u8 (u32s->u8v-le '(1)))
-           (pref-len (if fuse-root? e.draft-kv-len
-                       (fxmin +eagle-draft-kv-max-seq+ (fx+ e.draft-kv-len (if e.d0-kv-written? 1 0)))))
-           (dst-kv   (if (and fuse-root? (fx< e.draft-kv-len +eagle-draft-kv-max-seq+))
-                       e.draft-kv-len (fx+ +eagle-draft-kv-max-seq+ (fxmodulo dst-slot +eagle-draft-kv-tree-slots+))))
-           (rpos     (fx+ pref-len n-anc))
-           (anc-meta (fxior +eagle-draft-kv-max-seq+ (fxarithmetic-shift-left (fxmin 4 n-anc) 16)))
-           (tape e.tape-step) (ci 0) (ms0 (%now-ms)))
-      (when fuse-root?
-        (let ((lo  (if e.tap-hook-active? e.tap-lo-snap-bid  (eagle-hidden-taps-tap-lo-bid taps)))
-              (md  (if e.tap-hook-active? e.tap-mid-snap-bid (eagle-hidden-taps-tap-mid-bid taps)))
-              (hi  (if e.tap-hook-active? e.tap-hi-snap-bid  (eagle-hidden-taps-tap-hi-bid taps)))
-              (row (if e.tap-hook-active? e.win-slot 0)))
-          (%pack-d! tape ci e.p-concat 1 256
-            `((0 ,(%h-dev lo)) (1 ,(%h-dev md)) (2 ,(%h-dev hi)) (3 ,(%h-dev e.fused-3h-bid)))
-            `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list row)))))
-          (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv H 16) 128
-            `((0 ,(%h-dev e.w-fc-bid)) (1 ,(%h-dev e.fused-3h-bid)) (2 ,(%h-dev e.state-pool-bid)))
-            `((3 ,H-u8) (4 ,(u32s->u8v-le (list (fx* 3 H)))) (5 ,u0-u8)))
-          (set! ci (fx+ ci 2))))
-      (%pack-d! tape ci e.p-embed (%cdiv H 256) 256
-        `((0 ,(%h-w (eagle-hidden-taps-embed-wid taps))) (1 ,(%h-dev e.tmp-emb-bid)))
-        `((2 ,(u32s->u8v-le (list tok-id))) (3 ,H-u8) (4 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-dtype taps))))
-          (5 ,u1-u8) (6 ,(u32s->u8v-le (list (eagle-hidden-taps-embed-scale taps))))))
-      (%pack-d! tape (fx+ ci 1) e.p-cat2 1 256
-        `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-emb-bid)) (2 ,(%h-dev e.tmp-2h-bid)))
-        `((3 ,H-u8) (4 ,eps-u8) (5 ,(u32s->u8v-le (list parent-slot)))))
-      (let* ((dir2h? (not (fx= (fxand e.keg3-flags +eagle-flag-direct-2h-qkv+) 0)))
-             (ci     (if dir2h?
-                       (begin
-                         (%pack-d! tape (fx+ ci 2) p-gemv (%cdiv qkv-dim 16) 128
-                           `((0 ,(%h-dev e.w-qkv-bid)) (1 ,(%h-dev e.tmp-2h-bid)) (2 ,(%h-dev e.tmp-qkv-bid)))
-                           `((3 ,(u32s->u8v-le (list qkv-dim))) (4 ,(u32s->u8v-le (list (fx* 2 H)))) (5 ,u0-u8)))
-                         (fx+ ci 3))
-                       (begin
-                         (%pack-d! tape (fx+ ci 2) p-gemv (%cdiv H 16) 128
-                           `((0 ,(%h-dev e.w-in-bid)) (1 ,(%h-dev e.tmp-2h-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
-                           `((3 ,H-u8) (4 ,(u32s->u8v-le (list (fx* 2 H)))) (5 ,u0-u8)))
-                         (%pack-d! tape (fx+ ci 3) e.p-res-norm 1 256
-                           `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-h1-bid)) (2 ,(%h-dev e.w-norm-attn-bid)) (3 ,(%h-dev e.tmp-hn1-bid)))
-                           `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list parent-slot)))))
-                         (%pack-d! tape (fx+ ci 4) p-gemv (%cdiv qkv-dim 16) 128
-                           `((0 ,(%h-dev e.w-qkv-bid)) (1 ,(%h-dev e.tmp-hn1-bid)) (2 ,(%h-dev e.tmp-qkv-bid)))
-                           `((3 ,(u32s->u8v-le (list qkv-dim))) (4 ,H-u8) (5 ,u0-u8)))
-                         (fx+ ci 5)))))
-        (%pack-d! tape ci e.p-gqa-attn e.keg3-n-q 128
-          `((0 ,(%h-dev e.tmp-qkv-bid)) (1 ,(%h-dev e.draft-kv-k-bid)) (2 ,(%h-dev e.draft-kv-v-bid)) (3 ,(%h-dev e.tmp-attn-bid)))
-          `((4 ,(u32s->u8v-le (list e.keg3-n-q))) (5 ,(u32s->u8v-le (list e.keg3-n-kv))) (6 ,(u32s->u8v-le (list e.keg3-hd)))
-            (7 ,(u32s->u8v-le (list pref-len))) (8 ,(u32s->u8v-le (list dst-kv))) (9 ,(u32s->u8v-le (list rpos)))
-            (10 ,(u32s->u8v-le (list e.keg3-rope-u32))) (11 ,(u32s->u8v-le (list anc-packed))) (12 ,(u32s->u8v-le (list anc-meta)))))
-        (%pack-d! tape (fx+ ci 1) p-gemv (%cdiv H 16) 128
-          `((0 ,(%h-dev e.w-o-bid)) (1 ,(%h-dev e.tmp-attn-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
-          `((3 ,H-u8) (4 ,(u32s->u8v-le (list q-dim))) (5 ,(if dir2h? u0-u8 u1-u8))))
-        (if dir2h?
-          (%pack-d! tape (fx+ ci 2) e.p-res-norm 1 256
-            `((0 ,(%h-dev e.state-pool-bid)) (1 ,(%h-dev e.tmp-h1-bid)) (2 ,(%h-dev e.w-norm-ffn-bid)) (3 ,(%h-dev e.tmp-hn1-bid)))
-            `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list parent-slot)))))
-          (%pack-d! tape (fx+ ci 2) e.p-rmsnorm 1 256
-            `((0 ,(%h-dev e.tmp-h1-bid)) (1 ,(%h-dev e.w-norm-ffn-bid)) (2 ,(%h-dev e.tmp-hn1-bid)))
-            `((3 ,H-u8) (4 ,eps-u8))))
-        (%pack-d! tape (fx+ ci 3) p-glu (%cdiv I-d 16) 128
-          `((0 ,(%h-dev e.w-gate-bid)) (1 ,(%h-dev e.w-up-bid)) (2 ,(%h-dev e.tmp-hn1-bid)) (3 ,(%h-dev e.tmp-ffn-bid)))
-          `((4 ,Id-u8) (5 ,H-u8) (6 ,u1-u8)))
-        (%pack-d! tape (fx+ ci 4) p-gemv (%cdiv H 16) 128
-          `((0 ,(%h-dev e.w-down-bid)) (1 ,(%h-dev e.tmp-ffn-bid)) (2 ,(%h-dev e.tmp-h1-bid)))
-          `((3 ,H-u8) (4 ,Id-u8) (5 ,u1-u8)))
-        (%pack-d! tape (fx+ ci 5) e.p-norm-store 1 256
-          `((0 ,(%h-dev e.tmp-h1-bid)) (1 ,(%h-dev e.w-out-norm-bid)) (2 ,(%h-dev e.state-pool-bid)) (3 ,(%h-dev e.tmp-lmin-bid)))
-          `((4 ,H-u8) (5 ,eps-u8) (6 ,(u32s->u8v-le (list dst-slot)))))
-        (%pack-d! tape (fx+ ci 6) e.p-frspec (%cdiv k-fr 4) 128
-          `((0 ,(%h-w (eagle-hidden-taps-lm-wid taps))) (1 ,(%h-dev e.tmp-lmin-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-          `((4 ,(u32s->u8v-le (list k-fr))) (5 ,H-u8) (6 ,(u32s->u8v-le (list (eagle-hidden-taps-lm-softcap taps))))))
-        (%pack-d! tape (fx+ ci 7) e.p-topk-ent 1 256
-          `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-          `((4 ,(u32s->u8v-le (list k-fr))) (5 ,(f32->u8v-le inv-temp))))
-        (%submit-wait! e.prog tape (fx+ ci 8)))
+    (let* ((ms0 (%now-ms))
+           (nd  (%pack-keg3-step! e e.tape-rollout 0 tok-id #f parent-slot dst-slot
+                                  fuse-root? e.d0-kv-written? inv-temp anc-packed n-anc 0)))
+      (%submit-wait! e.prog e.tape-rollout nd)
       (when (and fuse-root? (fx< e.draft-kv-len +eagle-draft-kv-max-seq+))
         (set! e.d0-kv-written? #t))
       (set! e.keg3-steps (fx+ e.keg3-steps 1))
       (%readback-frspec-result! e ms0))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. Entropy-Gated Multi-Branch Tree Proposer (`EntropyTreeGovernor.` + Maxwell Guard)
+;; 4. Single-CB Multi-Step Entropy-Gated Tree Proposer (`EntropyTreeGovernor.`)
 ;; ---------------------------------------------------------------------------
-
-(def (%pop-best-frontier frontier)
-  (let lp ((xs frontier) (best #f) (rest '()))
-    (if (null? xs)
-      (values best rest)
-      (let ((it (car xs)))
-        (if (or (not best) (fl> (:- (vector-ref it 0) :flonum) (:- (vector-ref best 0) :flonum)))
-          (lp (cdr xs) it (if best (cons best rest) rest))
-          (lp (cdr xs) best (cons it rest)))))))
 
 (def (%finalize-eagle-tree! (e : eagle-tree-draft-engine) (anchor-tok : :fixnum)
                             (h-bits : :flonum) pool out-toks out-pars
-                            (cap : :fixnum) (n-steps : :fixnum))
+                            (cap : :fixnum) (obs-ms : :flonum))
   (let ((out-pis (make-f32vector cap 0.0)))
     (let-values (((built-n _el0 _br0)
                   (entropy-build-optimal-tree!
@@ -622,13 +575,23 @@
       (let* ((t1-ms (flmax 1.0 (entropy-tree-governor-t1-ms-ewma e.governor)))
              (dec   (entropy-governor-select-width
                       e.governor h-bits out-pis built-n cap
-                      (lambda (_B)
-                        (fl/ (fl* e.ewma-draft-ms (exact->inexact (fxmax 1 n-steps))) t1-ms))))
+                      (lambda (_B) (fl/ obs-ms t1-ms))))
              (chosen (entropy-width-decision-chosen-width dec))
              (exp-l  (entropy-width-decision-expected-l dec)))
         (if (fx<= chosen 1)
           (begin (set! e.throttled-steps (fx+ e.throttled-steps 1)) (values 1 1.0 h-bits))
           (begin (set! e.tree-proposals (fx+ e.tree-proposals 1)) (values chosen exp-l h-bits)))))))
+
+;; Static 1-CB multi-branch rollout topology entries:
+;;   #(pick-idx parent-slot dst-slot anc-packed n-anc parent-step parent-rank depth)
+(def +eagle-rollout-plan-7+
+  (vector
+    #(0  1 2 #xFFFFFFFF 0 0 0 2)  ;; step 1: spine d=2 (off step 0 rank 0)
+    #(4  2 3 #xFFFFFF02 1 1 0 3)  ;; step 2: spine d=3 (off step 1 rank 0)
+    #(8  3 4 #xFFFF0302 2 2 0 4)  ;; step 3: spine d=4 (off step 2 rank 0)
+    #(12 4 5 #xFF040302 3 3 0 5)  ;; step 4: spine d=5 (off step 3 rank 0)
+    #(1  1 6 #xFFFFFFFF 0 0 1 2)  ;; step 5: fork  d=2 (off step 0 rank 1)
+    #(5  2 7 #xFFFFFF02 1 1 1 3))) ;; step 6: fork  d=3 (off step 1 rank 1)
 
 (def (eagle-engine-propose-tree! (eng : eagle-tree-draft-engine)
                                  (anchor-tok : :fixnum)
@@ -650,47 +613,69 @@
                          (if (null? xs) (reverse acc)
                            (let* ((it (car xs)) (tk (:- (car it) :fixnum)) (pr (:- (cdr it) :flonum)))
                              (lp (cdr xs) (if (fl> pr 0.05) (cons (list -1 tk pr 1) acc) acc)))))))
-           (%finalize-eagle-tree! e anchor-tok h-bits pool out-toks out-pars cap 1)))
+           (%finalize-eagle-tree! e anchor-tok h-bits pool out-toks out-pars cap e.ewma-draft-ms)))
         (else
-         (let* ((r0     (eagle-engine-keg3-step! e anchor-tok 0 1 #t))
-                (h-bits (eagle-frspec-step-result-h-bits r0))
-                (toks0  (eagle-frspec-step-result-top-toks r0))
-                (probs0 (eagle-frspec-step-result-top-probs r0)))
-           (if (or (fl> h-bits 3.8) (fl< (f32vector-ref probs0 0) 0.20))
-             (begin (set! e.throttled-steps (fx+ e.throttled-steps 1)) (values 1 1.0 h-bits))
-             (let ((pool '()) (pool-n 0) (frontier '())
-                   (max-exp (fxmin (fx- +eagle-state-pool-slots+ 2)
-                                   (if (fl<= h-bits 2.8) (if (fx>= cap 8) 4 2) 1)))
-                   (push-children! #f))
-               (set! push-children!
-                 (lambda (parent-cid parent-cp pslot depth anc-p n-anc toks probs)
-                   (do ((k 0 (fx+ k 1))) ((fx>= k 4))
-                     (let* ((tk (u32vector-ref toks k)) (pr (f32vector-ref probs k))
-                            (cp (fl* parent-cp pr)))
-                       (when (and (fl> pr 0.05) (fl> cp 0.04))
-                         (let ((cid pool-n))
-                           (set! pool (cons (list parent-cid tk pr depth) pool))
-                           (set! pool-n (fx+ pool-n 1))
-                           (when (and (fl>= cp 0.14) (fx< depth 5) (fx< n-anc 4))
-                             (set! frontier (cons (vector cp cid tk pslot depth anc-p n-anc) frontier)))))))))
-               (push-children! -1 1.0 1 1 #xFFFFFFFF 0 toks0 probs0)
-               (let lp ((exp-i 0) (next-slot 2))
-                 (if (or (fx>= exp-i max-exp) (fx>= next-slot +eagle-state-pool-slots+) (null? frontier))
-                   (%finalize-eagle-tree! e anchor-tok h-bits (reverse pool) out-toks out-pars cap (fx+ 1 exp-i))
-                   (let-values (((best rest) (%pop-best-frontier frontier)))
-                     (set! frontier rest)
-                     (let* ((cp (:- (vector-ref best 0) :flonum)) (cid (:- (vector-ref best 1) :fixnum))
-                            (tk (:- (vector-ref best 2) :fixnum)) (pslot (:- (vector-ref best 3) :fixnum))
-                            (dep (:- (vector-ref best 4) :fixnum)) (anc-p (:- (vector-ref best 5) :fixnum))
-                            (na (:- (vector-ref best 6) :fixnum))
-                            (rn (eagle-engine-keg3-step! e tk pslot next-slot #f 1.0 anc-p na))
-                            (sh (fx* na 8))
-                            (n-anc-p (fxior (fxand anc-p (fxnot (fxarithmetic-shift-left #xFF sh)))
-                                            (fxarithmetic-shift-left (fxand next-slot #xFF) sh))))
-                       (push-children! cid cp next-slot (fx+ dep 1) n-anc-p (fx+ na 1)
-                                       (eagle-frspec-step-result-top-toks rn)
-                                       (eagle-frspec-step-result-top-probs rn))
-                       (lp (fx+ exp-i 1) (fx+ next-slot 1))))))))))))))
+         ;; Single-CB Multi-Step GPU Tree Rollout: 1 submit + 1 wait for entire tree!
+         (let* ((d-inv-t 1.0)
+                (n-steps (cond ((fl> e.last-h-bits 5.5) 2)
+                               ((and (fx>= cap 12) (fl< e.last-h-bits 1.0)) 7)
+                               ((fx>= cap 6) 5)
+                               (else 3)))
+                (has-d0? (fx< e.draft-kv-len +eagle-draft-kv-max-seq+))
+                (ms0 (%now-ms))
+                (ci  (%pack-keg3-step! e e.tape-rollout 0 anchor-tok #f 0 1 #t #f d-inv-t #xFFFFFFFF 0 0)))
+           (do ((si 1 (fx+ si 1))) ((fx>= si n-steps))
+             (let ((sp (vector-ref +eagle-rollout-plan-7+ (fx- si 1))))
+               (set! ci (%pack-keg3-step! e e.tape-rollout ci 0 (vector-ref sp 0)
+                                          (vector-ref sp 1) (vector-ref sp 2) #f has-d0?
+                                          d-inv-t (vector-ref sp 3) (vector-ref sp 4) si))))
+           (%submit-wait! e.prog e.tape-rollout ci)
+           (when has-d0? (set! e.d0-kv-written? #t))
+           (set! e.keg3-steps (fx+ e.keg3-steps n-steps))
+           (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.rb-toks-u32 (fx* n-steps 4))
+           (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.rb-meta-f32 (fx* n-steps 6))
+           (let* ((roll-ms (flmax 0.001 (fl- (%now-ms) ms0)))
+                  (h-bits  (f32vector-ref e.rb-meta-f32 4))
+                  (margin  (f32vector-ref e.rb-meta-f32 5))
+                  (p0      (f32vector-ref e.rb-meta-f32 0)))
+             (set! e.last-roll-ms roll-ms)
+             (set! e.frspec-calls (fx+ e.frspec-calls n-steps))
+             (set! e.ewma-draft-ms (fl+ (fl* 0.80 e.ewma-draft-ms) (fl* 0.20 (fl/ roll-ms (exact->inexact n-steps)))))
+             (set! e.last-h-bits h-bits) (set! e.last-margin margin)
+             (let ((sum4 (fl+ (fl+ p0 (f32vector-ref e.rb-meta-f32 1))
+                              (fl+ (f32vector-ref e.rb-meta-f32 2) (f32vector-ref e.rb-meta-f32 3)))))
+               (if (fl< sum4 0.18)
+                 (begin (set! e.throttled-steps (fx+ e.throttled-steps 1)) (values 1 1.0 h-bits))
+               (let ((pool '()) (pool-n 0)
+                     (cid-tbl (make-vector (fx* n-steps 4) -1))
+                     (cp-tbl  (make-f32vector (fx* n-steps 4) 0.0)))
+                 ;; Step 0 children (depth 1, parent = -1)
+                 (do ((k 0 (fx+ k 1))) ((fx>= k 4))
+                   (let ((tk (u32vector-ref e.rb-toks-u32 k))
+                         (pr (f32vector-ref e.rb-meta-f32 k)))
+                     (when (fl> pr 0.04)
+                       (vector-set! cid-tbl k pool-n) (f32vector-set! cp-tbl k pr)
+                       (set! pool (cons (list -1 tk pr 1) pool))
+                       (set! pool-n (fx+ pool-n 1)))))
+                 ;; Indirect steps `1 .. n-steps-1`
+                 (do ((si 1 (fx+ si 1))) ((fx>= si n-steps))
+                   (let* ((sp    (vector-ref +eagle-rollout-plan-7+ (fx- si 1)))
+                          (pidx  (fx+ (fx* (vector-ref sp 5) 4) (vector-ref sp 6)))
+                          (pcid  (vector-ref cid-tbl pidx))
+                          (pcp   (f32vector-ref cp-tbl pidx))
+                          (dep   (vector-ref sp 7))
+                          (tbase (fx* si 4)) (mbase (fx* si 6)))
+                     (when (and (fx>= pcid 0) (fl>= pcp 0.08))
+                       (do ((k 0 (fx+ k 1))) ((fx>= k 4))
+                         (let* ((tk (u32vector-ref e.rb-toks-u32 (fx+ tbase k)))
+                                (pr (f32vector-ref e.rb-meta-f32 (fx+ mbase k)))
+                                (cp (fl* pcp pr)))
+                           (when (and (fl> pr 0.04) (fl> cp 0.025))
+                             (vector-set! cid-tbl (fx+ tbase k) pool-n)
+                             (f32vector-set! cp-tbl (fx+ tbase k) cp)
+                             (set! pool (cons (list pcid tk pr dep) pool))
+                             (set! pool-n (fx+ pool-n 1))))))))
+                 (%finalize-eagle-tree! e anchor-tok h-bits (reverse pool) out-toks out-pars cap roll-ms)))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Offline Self-Distillation Trace Exporter & Bulk Tap/Embed Readers

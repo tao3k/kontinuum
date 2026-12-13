@@ -593,6 +593,7 @@
                                (%emit-gxb-tg! enc col (%pso enc 1 "mg_argmax_reduce_b") B 256 red-bufs `((4 ,nb))))))
                 (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
                 (lm-sp   (and spec? (<= B (dispatch-policy-snapshot-lm-spec-max-batch ps))
+                              (not (and (= tt 2) (>= B 3)))
                               (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-lmhead-q6k-plan tt B sxh? V H)))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
@@ -640,8 +641,14 @@
     (when pid (%emit-tg! enc pid gx gy 1 bx 1 1 bufs imms))))
 (def (graph-tape-encode-oopp-op! (enc : graph-tape-encoder) (op-i : :fixnum)
                                  (B : :fixnum) (pos0 : :fixnum) (oopp-rope? #f) (router-imms #f))
-  (%encode-one-op! enc (graph-tape-encoder-policy-snap enc) (graph-tape-encoder-patch-col enc)
-                   (%get-op enc op-i) B pos0 #f 0 0 0 oopp-rope? router-imms))
+  (let* ((op (%get-op enc op-i))
+         (ph (graph-tape-encoder-post-op-hook enc)))
+    (%encode-one-op! enc (graph-tape-encoder-policy-snap enc) (graph-tape-encoder-patch-col enc)
+                     op B pos0 #f 0 0 0 oopp-rope? router-imms)
+    (when ph
+      ((cdr ph) op-i op B
+                (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
+                (lambda () (void))))))
 (def (graph-tape-encode-oopp-rmsnorm-override! (enc : graph-tape-encoder) (op-i : :fixnum) (src-buf : :fixnum) (B : :fixnum))
   (let ((op (%get-op enc op-i)))
     (%emit-tg! enc (%pso enc 1 "mg_rmsnorm_b") B 1 1 256 1 1
@@ -677,7 +684,7 @@
           (let* ((op   (%get-op enc i))
                  (rw-n (if rw-fn (rw-fn i op B emit-t) 0)))
             (if (fx> rw-n 0)
-              (begin (when post-fn (post-fn i op B emit-t ndy!)) (lp (fx+ i rw-n)))
+              (begin (ndy!) (when post-fn (post-fn i op B emit-t ndy!)) (lp (fx+ i rw-n)))
               (let* ((k (u32vector-ref op 0))
                      (eff-pos (cond
                                 ((and comp? lkv alidx (fx= k 6) (fx< qkv-i (vector-length alidx)))

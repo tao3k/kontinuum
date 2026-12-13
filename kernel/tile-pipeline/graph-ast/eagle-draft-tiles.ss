@@ -49,6 +49,7 @@
   EagleDraftGqaAttnOp.
   EagleHiddenGatedMixOp.
   EagleFrSpecScoreOp.
+  EagleSelectTokOp.
   EagleFrSpecTopKEntropyOp.
   +eagle-draft-op-catalog+
   emit-eagle-draft-tiles-ast)
@@ -354,10 +355,15 @@
     (lambda (L)
       (tile-kernel-1d-tid L 'mg_eagle_draft_gqa_attn_b1
         ((ro float qkv 0) (rw float k_cache 1) (rw float v_cache 2) (rw float attn_out 3)
-         (const uint n_q 4) (const uint n_kv 5) (const uint hd 6)
-         (const uint prefix_len 7) (const uint dst_kv_slot 8) (const uint rope_pos 9)
-         (const float rope_theta 10) (const uint anc_packed 11) (const uint anc_meta 12))
+         (const uint head_meta 4) (const uint prefix_len 5) (const uint dst_kv_slot 6)
+         (const uint rope_pos 7) (const float rope_theta 8)
+         (const uint anc_packed 9) (const uint anc_meta 10))
         (local-array float sRed 4)
+        (if (< tid (u 4)) ((set! (ref sRed tid) (f 0.0))))
+        (barrier)
+        (decl uint n_q  (bit-and head_meta (u 255)))
+        (decl uint n_kv (bit-and (shr head_meta (u 8)) (u 255)))
+        (decl uint hd   (bit-and (shr head_meta (u 16)) (u 65535)))
         (decl uint hq (gid-1d))
         (if (or (>= hq n_q) (>= tid hd)) ((return)))
         (decl uint gqa_r (/ n_q n_kv))
@@ -483,10 +489,30 @@
              (set! (ref out_logits s) rv)))))))
 
 ;; ---------------------------------------------------------------------------
+;; 3b. In-CB Indirect Token Selector (`mg_eagle_select_tok_b1`, 1 thread)
+;;     Copies `src_toks[pick_idx] -> dst_tok[0]` inside a single CommandBuffer so
+;;     multi-step EAGLE-3 tree rollout executes depth-5 + forks with 1 CB wait!
+;; ---------------------------------------------------------------------------
+
+(.def (EagleSelectTokOp. self [TileOpBase.])
+  op-family: 'eagle-tok-select
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-in-cb-indirect-token-select
+  op-kind: 'eagle-select dtype-sym: 'u32 qname: "u32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 1 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 1
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_select_tok_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_select_tok_b1
+        ((ro uint src_toks 0) (rw uint dst_tok 1) (const uint pick_idx 2))
+        (if (== tid (u 0))
+          ((set! (ref dst_tok (int 0)) (ref src_toks pick_idx)))))))
+
+;; ---------------------------------------------------------------------------
 ;; 4. Single-TG (`256t`, `< 0.015 ms`) Exact Top-4 + Shannon Entropy `H_bits`
-;;    Reads L2-resident `out_logits[0..K_fr-1]` (`72 KiB`), outputs ONLY `40 B`:
-;;      `out_toks[0..3]` = top-4 token IDs (mapped via `frspec_ids`)
-;;      `out_meta[0..5]` = `[p0, p1, p2, p3, H_bits, top1_margin]`
+;;    Reads L2-resident `out_logits[0..K_fr-1]` (`72 KiB`), outputs ONLY `40 B`
+;;    per `step_idx` slot (`out_toks[step*4..+3]`, `out_meta[step*6..+5]`).
 ;; ---------------------------------------------------------------------------
 
 (.def (EagleFrSpecTopKEntropyOp. self [TileOpBase.])
@@ -502,7 +528,9 @@
       (tile-kernel-1d-tid L 'mg_eagle_frspec_topk_entropy_b1
         ((ro float logits 0) (ro uint frspec_ids 1)
          (rw uint out_toks 2) (rw float out_meta 3)
-         (const uint K_fr 4) (const float inv_temp 5))
+         (const uint K_fr 4) (const float inv_temp 5) (const uint step_idx 6))
+        (decl uint tok_base  (shl step_idx (u 2)))
+        (decl uint meta_base (* step_idx (u 6)))
         (local-array float sV 256)
         (local-array uint  sI 256)
         (local-array float sZ 8)
@@ -541,7 +569,7 @@
           (decl uint  win_i (ref sI (int 0)))
           (if (== tid (u 0))
             ((set! (ref sTopV k) win_v)
-             (set! (ref out_toks k) (?: (< win_i K_fr) (ref frspec_ids win_i) (u 0)))))
+             (set! (ref out_toks (+ tok_base k)) (?: (< win_i K_fr) (ref frspec_ids win_i) (u 0)))))
           ;; Thread owning `win_i` promotes its next local runner-up!
           (if (and (== i0 win_i) (== v0 win_v))
             ((set! v0 v1) (set! i0 i1) (set! v1 v2) (set! i1 i2)
@@ -571,11 +599,11 @@
            (decl float inv_z (/ (f 1.0) (call max Z (f 1e-30))))
            (for (decl uint k (u 0)) (< k (u 4)) (++ k)
              (decl float dx (- (* (ref sTopV k) inv_temp) m))
-             (set! (ref out_meta k) (?: (> dx (neg (f 40.0))) (* (call exp dx) inv_z) (f 0.0))))
+             (set! (ref out_meta (+ meta_base k)) (?: (> dx (neg (f 40.0))) (* (call exp dx) inv_z) (f 0.0))))
            ;; `H_bits = (ln(Z) - E / Z) / ln(2)` (exact, zero `0*log(0)` NaN!)
            (decl float h_nats (call max (f 0.0) (- (call log (call max Z (f 1e-30))) (* E inv_z))))
-           (set! (ref out_meta (int 4)) (* h_nats (f 1.44269504)))
-           (set! (ref out_meta (int 5)) (- (ref sTopV (int 0)) (ref sTopV (int 1)))))))))
+           (set! (ref out_meta (+ meta_base (u 4))) (* h_nats (f 1.44269504)))
+           (set! (ref out_meta (+ meta_base (u 5))) (- (ref sTopV (int 0)) (ref sTopV (int 1)))))))))
 
 (def +eagle-draft-op-catalog+
   (list
@@ -591,6 +619,7 @@
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q4_0 qname: "q4_0" blk-shift: 5 blk-bytes: 18  dot-fn: 'mg_dot_q4_0)
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q6_k qname: "q6_k" blk-shift: 8 blk-bytes: 210 dot-fn: 'mg_dot_q6_k)
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q8_0 qname: "q8_0" blk-shift: 5 blk-bytes: 34  dot-fn: 'mg_dot_q8_0)
+    EagleSelectTokOp.
     EagleFrSpecTopKEntropyOp.))
 
 (def (emit-eagle-draft-tiles-ast (lowering MetalTileLowering.))

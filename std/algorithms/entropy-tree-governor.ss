@@ -348,7 +348,9 @@
       ;; local predictive entropy exceeds 3.5 bits and no strong child exists!
       (if (or (fx<= cap 1)
               (and (eq? tier 'tier3-high-surprisal)
-                   (fl< (f32vector-ref path-probs 1) 0.35)))
+                   (fl< (f32vector-ref path-probs 1) 0.35)
+                   (fl<= (entropy-tree-expected-length path-probs (fxmin 4 cap))
+                         (entropy-governor-tau-for-width g (fxmin 4 cap)))))
         (begin
           (when (eq? tier 'tier3-high-surprisal)
             (set! g.high-surprisal-b1 (fx+ g.high-surprisal-b1 1)))
@@ -369,8 +371,10 @@
               (let* ((el  (entropy-tree-expected-length path-probs B))
                      (tau (entropy-governor-tau-for-width g B))
                      (obs (flmax 0.0 (:- (obs-ratio-fn B) :flonum)))
+                     (obs-frac (fl/ obs (flmax 1.0 tau)))
                      (ok? (or (fl<= obs 0.0001)
-                              (entropy-observer-admissible? obs el tau g.max-obs-frac)))
+                              (and (fl<= obs-frac (fl* g.max-obs-frac (fl/ (fl- el 1.0) (flmax 1.0 el))))
+                                   (fl> (fl/ el (fl+ tau obs)) 1.0))))
                      (c   (fl+ tau obs))
                      (gn  (fl/ el (flmax 0.001 c))))
                 (when (not ok?)
