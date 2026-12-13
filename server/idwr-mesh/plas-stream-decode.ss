@@ -2,8 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Multi-Step Self-Speculative Streaming PLAS Decode
-;;; (`server/idwr-mesh/plas-stream-decode.ss`, `REQ-IDWR-115`, Wave-10).
+;;; Namespace: Server.IdwrMesh
+;;; Feature:   PlasStreamDecode
+;;;
+;;; Multi-Step Self-Speculative Streaming PLAS Decode
+;;; (`server/idwr-mesh/plas-stream-decode.ss`, `REQ-IDWR-115`).
 ;;;
 ;;; Architecture:
 ;;;   Closes the full end-to-end multi-step autoregressive & self-speculative

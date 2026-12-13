@@ -516,7 +516,7 @@
       (write-json p (proto->json-hash EmmuFfiEradicationReport. rep)))))
 
 ;; ----------------------------------------------------------------------------
-;; REQ-IDWR-111 (Wave-6): Zero C GGUF String Parser + Pure-Scheme Jacobi/Gate/Audit
+;; Zero C GGUF String Parser + Pure-Scheme Jacobi/Gate/Audit (`REQ-IDWR-111`)
 ;; ----------------------------------------------------------------------------
 (def ZeroCGgufParserReport.
   (Record
@@ -586,7 +586,7 @@
       (write-json p (proto->json-hash ZeroCGgufParserReport. rep)))))
 
 ;; ----------------------------------------------------------------------------
-;; REQ-IDWR-112 (Wave-7): Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer (< 50 FFI!)
+;; Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer (< 50 FFI, `REQ-IDWR-112`)
 ;; ----------------------------------------------------------------------------
 (def SchemeBpeTokenizerReport.
   (Record
@@ -650,7 +650,7 @@
       (write-json p (proto->json-hash SchemeBpeTokenizerReport. rep)))))
 
 ;; ----------------------------------------------------------------------------
-;; REQ-IDWR-113 (Wave-8): Direct Component C Shell Excision (`49 -> 41` FFI!)
+;; Direct Component C Shell Excision (`REQ-IDWR-113`, `49 -> 41` FFI)
 ;; ----------------------------------------------------------------------------
 (def ComponentShellExcisionReport.
   (Record
@@ -712,7 +712,7 @@
   (call-with-output-string
     (lambda (p) (write-json p (proto->json-hash ComponentShellExcisionReport. rep)))))
 
-;; REQ-IDWR-114 (Wave-9): Pure-System 18-Primitive Native Sidecar Bedrock (`41 -> 18` FFI!)
+;; Pure-System 18-Primitive Sidecar Bedrock (`REQ-IDWR-114`, `41 -> 18` FFI)
 (def StatelessNeonSidecarReport.
   (Record
     total-ffi-count:         [Integer]

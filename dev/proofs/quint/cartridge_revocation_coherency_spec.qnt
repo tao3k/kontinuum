@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Wave-25 (Ceiling XLII / Defects M41a-M41e) Quint Adversarial Specification:
+// Cartridge Revocation & Bi-Temporal Coherency Adversarial Specification:
 //   - Unified namespace-provenanced O(1) foreign cartridge revocation across BOTH
 //     seqlock-hardened `skill-cartridge-bank` AND `epistemic-decision-collapse`
 //   - Non-laundering durable A/B PackStore commit & restart hydration preserving
 //     `(namespaceId, foreignRevEpoch)` and rejecting revoked foreign slots
-//   - Cross-plane `PostBandwidthLiveBridge` mutated reverify + semantic config
+//   - Cross-plane epistemic bridge mutated reverify + semantic config
 //     hot-reload `policyEpoch` propagation (zero zombies, zero policy split-brain)
 //   - Zero collateral evictions of host-native (`ns == 0`) or disjoint-cone slots
 //
 // Verified with:
 //   - `quint test dev/proofs/quint/cartridge_revocation_coherency_spec.qnt`
-//   - `quint run --backend=rust --max-samples=100000 --max-steps=60 --invariant=invAll ...`
+//   - `quint run --max-samples=1000 --max-steps=60 --invariant=invAll dev/proofs/quint/cartridge_revocation_coherency_spec.qnt`
 
-module live_cartridge_revocation_coherency_spec {
+module cartridge_revocation_coherency_spec {
   val ALL_FACTS: Set[int] = Set(0, 1, 2, 3)
   val MIN_CONF_BP: int = 7000
 
@@ -466,6 +466,7 @@ module live_cartridge_revocation_coherency_spec {
                  (diskNSealedVer2 == trueFactVer.get(2))
     val fAdmit = diskFOcc and not(dcDirtyFacts.contains(0)) and (diskFNs == 0 or diskFRevEpoch == dcForeignRevEpoch) and
                  (diskFSealedVer0 == trueFactVer.get(0))
+    val nextFNs = if (fAdmit) diskFNs else 0
     all {
       nOcc' = nAdmit,
       nWorldEpoch' = if (nAdmit) dcWorldEpoch else 0,
@@ -476,10 +477,13 @@ module live_cartridge_revocation_coherency_spec {
       fOcc' = fAdmit,
       fWorldEpoch' = if (fAdmit) dcWorldEpoch else 0,
       fPolicyEpoch' = if (fAdmit) dcPolicyEpoch else 0,
-      fNs' = if (fAdmit) diskFNs else 0,
+      fNs' = nextFNs,
       fRevEpoch' = if (fAdmit) diskFRevEpoch else 0,
       fSealedVer0' = if (fAdmit) diskFSealedVer0 else 0,
-      packstoreLaunders' = if (fAdmit and diskFNs > 0 and diskFNs == 0) packstoreLaunders + 1 else packstoreLaunders,
+      packstoreLaunders' =
+        if (fAdmit and diskFNs > 0 and (nextFNs == 0 or diskFRevEpoch != trueForeignRevEpoch))
+          packstoreLaunders + 1
+        else packstoreLaunders,
       packstoreHydrations' = packstoreHydrations + 1,
       trueFactVer' = trueFactVer, trueWorldEpoch' = trueWorldEpoch,
       truePolicyEpoch' = truePolicyEpoch, trueForeignRevEpoch' = trueForeignRevEpoch,

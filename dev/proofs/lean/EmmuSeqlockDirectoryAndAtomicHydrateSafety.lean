@@ -2,7 +2,6 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Ceiling XXXIX (Wave-21 / Defects M38a-M38e):
   ARM64-Fenced Tombstone-Free EMMU Directory, Single-Pass Atomic Hydration,
   Exact-Once Probationary Graduation & Atomic Active-Bytes Accounting Safety.
 
@@ -13,7 +12,7 @@
 namespace Kontinuum.EmmuDirectoryAndGraduationSafety
 
 -- ============================================================================
--- Section 1: ARM64 Seqlock Ordering Model (M38a)
+-- Section 1: ARM64 Seqlock Ordering Model
 -- ============================================================================
 
 /-- Ordering state of an ARM64 seqlock slot/directory pair. -/
@@ -52,7 +51,7 @@ def fencedSeqlockValid (s : SeqlockSlot) (obs : SeqlockObservation) : Prop :=
   obs.reordered = false ∧
   (seqlockAccepts obs = true → obs.seenVer = obs.seqBefore / 2)
 
-/-- Red-Team Counterexample (M38a): without ARM64 release/acquire fences, weak-memory
+/-- Red-Team Counterexample: without ARM64 release/acquire fences, weak-memory
     reordering admits a silently accepted torn read (`s1 = s2 = 2`, `seenVer = 0 != 1`). -/
 theorem redTeamUnfencedArmSeqlockAllowsTornRead :
     ∃ (s : SeqlockSlot) (obs : SeqlockObservation),
@@ -62,7 +61,7 @@ theorem redTeamUnfencedArmSeqlockAllowsTornRead :
       seqlockTornRead obs = true := by
   refine ⟨⟨2, 1, false, false⟩, ⟨2, 0, 2, true⟩, ?_, rfl, ?_, ?_⟩ <;> decide
 
-/-- Blue-Team Soundness (M38a): with both writer release fence after odd-seq store
+/-- Blue-Team Soundness: with both writer release fence after odd-seq store
     and reader acquire fence before second seq load, torn reads are impossible. -/
 theorem blueTeamFencedArmSeqlockZeroTornReads
     (s : SeqlockSlot) (obs : SeqlockObservation)
@@ -78,7 +77,7 @@ theorem blueTeamFencedArmSeqlockZeroTornReads
       simp [hEq]
 
 -- ============================================================================
--- Section 2: Tombstone-Free Backward-Shift Directory & L1 Fallback (M38b)
+-- Section 2: Tombstone-Free Backward-Shift Directory & L1 Fallback
 -- ============================================================================
 
 /-- Routing outcome of `ShortCircuitEmmu.translate`. -/
@@ -118,7 +117,7 @@ def fusedRevokeBackwardShift (st : EmmuDirSlotState) : EmmuDirSlotState :=
     dirHasGhostKey := false
     dirOccupancy := dec }
 
-/-- Red-Team Counterexample (M38b-1): legacy revoke leaves a ghost directory entry,
+/-- Red-Team Counterexample: legacy revoke leaves a ghost directory entry,
     causing `translate` to bypass L1 SLC micro-core and fire a spurious L2 GPU fault! -/
 theorem redTeamGhostDirEntryBypassesLOneToLTwoFault :
     ∃ st : EmmuDirSlotState,
@@ -128,7 +127,7 @@ theorem redTeamGhostDirEntryBypassesLOneToLTwoFault :
       translateRoute (legacyRevokeLeavesGhost st) = RouteLevel.lTwoGpuFault := by
   refine ⟨⟨true, true, 1, 8, true⟩, rfl, rfl, rfl, rfl⟩
 
-/-- Red-Team Counterexample (M38b-2): repeated legacy install/revoke cycles saturate
+/-- Red-Team Counterexample: repeated legacy install/revoke cycles saturate
     directory occupancy to full capacity (`dirOccupancy = dirCapacity`) even with 0 live slots. -/
 theorem redTeamGhostAccumulationSaturatesDirectory :
     ∃ st : EmmuDirSlotState,
@@ -137,7 +136,7 @@ theorem redTeamGhostAccumulationSaturatesDirectory :
       st.dirCapacity > 0 := by
   refine ⟨⟨false, true, 8, 8, true⟩, rfl, rfl, by decide⟩
 
-/-- Blue-Team Soundness (M38b-1): fused backward-shift revoke guarantees clean L1 routing
+/-- Blue-Team Soundness: fused backward-shift revoke guarantees clean L1 routing
     whenever L1 admits, and strictly decreases directory occupancy. -/
 theorem blueTeamFusedRevokeRestoresLOneAndReclaimsOccupancy
     (st : EmmuDirSlotState)
@@ -161,7 +160,7 @@ def cyclicDist (cap home idx : Nat) : Nat :=
 def canShiftIntoHole (cap hole cur home : Nat) : Bool :=
   decide (cyclicDist cap home hole < cyclicDist cap home cur)
 
-/-- Blue-Team Soundness (M38b-2): every backward-shift move strictly reduces the
+/-- Blue-Team Soundness: every backward-shift move strictly reduces the
     moved key's probe distance to its natural home slot (never breaks probe reachability
     and strictly improves lookup latency). -/
 theorem blueTeamBackwardShiftStrictlyShortensProbeDistance
@@ -172,7 +171,7 @@ theorem blueTeamBackwardShiftStrictlyShortensProbeDistance
   exact of_decide_eq_true hShift
 
 -- ============================================================================
--- Section 3: Single-Pass Atomic Hydration vs Split-Window Drift (M38c)
+-- Section 3: Single-Pass Atomic Hydration vs Split-Window Drift
 -- ============================================================================
 
 /-- Hydration snapshot consistency state. -/
@@ -187,7 +186,7 @@ structure HydrateWindowState where
 def readerSeesConsistentHydration (h : HydrateWindowState) : Bool :=
   (!h.dirSeqlockOdd) && (h.slabGen == h.dirGen) && (!h.warmResidualsDirty)
 
-/-- Red-Team Counterexample (M38c): split-window hydration (slab loaded before dir rebuild
+/-- Red-Team Counterexample: split-window hydration (slab loaded before dir rebuild
     with dirSeqlock even) exposes mismatched `(slabGen != dirGen)` and stale warm residuals. -/
 theorem redTeamSplitWindowHydrationExposesMismatch :
     ∃ h : HydrateWindowState,
@@ -204,14 +203,14 @@ def atomicSinglePassHydrateCommit (targetGen : Nat) : HydrateWindowState :=
     warmResidualsDirty := false
     dirSeqlockOdd := false }
 
-/-- Blue-Team Soundness (M38c): after atomic single-pass hydrate commits, every reader
+/-- Blue-Team Soundness: after atomic single-pass hydrate commits, every reader
     observing even `dirSeqlock` sees exact matching `slabGen = dirGen` and clean warm residuals. -/
 theorem blueTeamAtomicSinglePassHydrateAlwaysConsistent (targetGen : Nat) :
     readerSeesConsistentHydration (atomicSinglePassHydrateCommit targetGen) = true := by
   simp [readerSeesConsistentHydration, atomicSinglePassHydrateCommit]
 
 -- ============================================================================
--- Section 4: Exact-Once Probationary Graduation & Active-Bytes Invariant (M38d-M38e)
+-- Section 4: Exact-Once Probationary Graduation & Active-Bytes Invariant
 -- ============================================================================
 
 /-- Probationary cell state for exact-once graduation (`threshold = 3`). -/
@@ -237,7 +236,7 @@ def legacyConcurrentDoubleConfirm (c : ProbationCell) : ProbationCell :=
                    then cAfterA.gradCounter + 1
                    else cAfterA.gradCounter }
 
-/-- Red-Team Counterexample (M38d): TOCTOU `confirm-hit!` double-counts graduation (`gradCounter = 2`). -/
+/-- Red-Team Counterexample: TOCTOU `confirm-hit!` double-counts graduation (`gradCounter = 2`). -/
 theorem redTeamToctouConfirmHitDoubleGraduates :
     (legacyConcurrentDoubleConfirm ⟨2, false, 0⟩).gradCounter = 2 := by
   decide
@@ -256,7 +255,7 @@ def atomicRecordCleanHitEx (c : ProbationCell) : ProbationCell × Bool :=
         gradCounter := if nowGrad then c.gradCounter + 1 else c.gradCounter }
     (nextCell, nowGrad)
 
-/-- Blue-Team Soundness (M38d-1): two sequential/linearized `atomicRecordCleanHitEx`
+/-- Blue-Team Soundness: two sequential/linearized `atomicRecordCleanHitEx`
     calls starting from `cleanHits = 2, graduated = false` fire graduation EXACTLY ONCE. -/
 theorem blueTeamAtomicRecordCleanHitExGraduatesExactOnce :
     let (cOne, tOne) := atomicRecordCleanHitEx ⟨2, false, 0⟩
@@ -264,7 +263,7 @@ theorem blueTeamAtomicRecordCleanHitExGraduatesExactOnce :
     tOne = true ∧ tTwo = false ∧ cTwo.gradCounter = 1 := by
   decide
 
-/-- Blue-Team Inductive Invariant (M38d-2): for any cell starting with `gradCounter = 0`
+/-- Blue-Team Inductive Invariant: for any cell starting with `gradCounter = 0`
     and `graduated = false`, any sequence of `atomicRecordCleanHitEx` calls preserves
     `gradCounter = (if graduated then 1 else 0)` (exact-once across arbitrarily many hits!). -/
 def exactOnceGradInv (c : ProbationCell) : Prop :=
@@ -286,14 +285,14 @@ theorem blueTeamAtomicRecordCleanHitExPreservesExactOnce
     exact hInv
 
 -- ============================================================================
--- Section 5: Active-Bytes Exact Accounting Invariant (M38e)
+-- Section 5: Active-Bytes Exact Accounting Invariant
 -- ============================================================================
 
 /-- Exact active bytes derived directly from atomic `dirCount * 128` (zero RMW drift). -/
 def activeBytesFromDirCount (dirCount : Nat) : Nat :=
   dirCount * 128
 
-/-- Blue-Team Soundness (M38e): active bytes is always a multiple of 128, non-negative,
+/-- Blue-Team Soundness: active bytes is always a multiple of 128, non-negative,
     and strictly bounded by `cap * 128` whenever `dirCount <= cap`. -/
 theorem blueTeamActiveBytesExactBound (dirCount cap : Nat) (hLe : dirCount ≤ cap) :
     activeBytesFromDirCount dirCount ≤ cap * 128 ∧
@@ -303,8 +302,8 @@ theorem blueTeamActiveBytesExactBound (dirCount cap : Nat) (hLe : dirCount ≤ c
   · exact Nat.mul_le_mul_right 128 hLe
   · exact Nat.mul_mod_left dirCount 128
 
-/-- End-to-end Wave-21 master safety theorem bundling M38a..M38e. -/
-theorem waveTwentyOneEmmuSlabDirectoryMasterSafety
+/-- End-to-end EMMU slab & directory master safety theorem. -/
+theorem emmuSlabDirectoryMasterSafety
     (s : SeqlockSlot) (obs : SeqlockObservation)
     (st : EmmuDirSlotState) (c : ProbationCell)
     (targetGen dirCount cap : Nat)

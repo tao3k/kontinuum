@@ -2,15 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Ceiling XXXV Pure-Scheme Decision-Collapse Coordinator
+;;; Namespace: Server.HttpPlane
+;;; Feature:   DecisionCollapseCoordinator
+;;;
+;;; Pure-Scheme Decision-Collapse Coordinator
 ;;; (`server/http-plane/decision-collapse-coordinator.ss`):
 ;;;   1. Cross-Plane Bi-Temporal Fact-Mutation Observer (`REQ-UDEP-1`):
-;;;      couples `EpistemicLiveBridge` `on-fact-mutation!` / `reverify-cone!`
+;;;      couples the epistemic serving bridge `on-fact-mutation!` / `reverify-cone!`
 ;;;      directly to `epistemic-decision-collapse` using identical 52-bit cones.
-;;;   2. Live Automatic Tier-1 -> Tier-2 Prefix-Anchored Escalation (`REQ-UDEP-2`):
+;;;   2. Automatic Tier-1 -> Tier-2 Prefix-Anchored Escalation (`REQ-UDEP-2`):
 ;;;      when `win-p < min-conf` and `auto_escalate: #t`, immediately runs
-;;;      autoregressive synthesis from the Wave-15 epoch-validated M29 prefix
-;;;      anchor with M19 `</think>` de-echo (JSON + live SSE streaming) and
+;;;      autoregressive synthesis from the epoch-validated prefix
+;;;      anchor with `</think>` de-echo (JSON + SSE streaming) and
 ;;;      strictly zero L0 sealing.
 ;;;   3. Durable Cold-Start A/B PackStore Persistence (`REQ-UDEP-3`):
 ;;;      persists and hydrates certified L0 verdicts via `EpistemicDecisionPackStore.`.
@@ -115,9 +118,9 @@
       +dh-system-prompt+
       "\x01;user\x02;State:\n" full-s "\n\nQuestion:\n" question "\n\n" ask)))
 
-;; 3. Live Automatic Tier-1 -> Tier-2 Prefix-Anchored Autoregressive Escalation (`REQ-UDEP-2`).
-;; Caller MUST hold `rt.mu`. Uses Wave-15 epoch-validated M29 prefix anchor when `pcache`
-;; is provided, applies M19 `</think>` de-echo, and streams chunks live when `writer` is non-#f.
+;; 3. Automatic Tier-1 -> Tier-2 Prefix-Anchored Autoregressive Escalation (`REQ-UDEP-2`).
+;; Caller MUST hold `rt.mu`. Uses epoch-validated prefix anchor when `pcache`
+;; is provided, applies `</think>` de-echo, and streams chunks when `writer` is non-#f.
 ;; Returns `(values full-text prompt-toks saved-toks n-gen decode-ms)`.
 (def (decision-collapse-run-l2-escalation-locked! sess
                                                   pcache
@@ -264,7 +267,7 @@
                                               (head-kind : :string))
   (decision-packstore-hydrate! store-dir dc model-id head-kind))
 
-;; 5. Wave-25 M41a Live Proof-Carrying Skill-Cartridge Bank Coupling (`REQ-LCRC-1`).
+;; 5. Proof-Carrying Skill-Cartridge Bank Coupling (`REQ-LCRC-1`).
 (def (decision-collapse-attach-cartridge-bank! (bank : skill-cartridge-bank)
                                                (dc : epistemic-decision-collapse))
   (skill-cartridge-bank-attach-collapse! bank dc)

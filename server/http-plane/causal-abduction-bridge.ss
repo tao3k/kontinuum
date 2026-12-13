@@ -2,7 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Ceiling XXXVIII Long-Thinking 2.0 Serving Bridge Helper
+;;; Namespace: Server.HttpPlane
+;;; Feature:   CausalAbductionBridge
+;;;
+;;; Long-Thinking Causal Abduction Serving Bridge Helper
 ;;; (`server/http-plane/causal-abduction-bridge.ss`):
 ;;;   - Pure-Scheme, ZERO C/FFI, ZERO `Any`.
 ;;;   - Provides:

@@ -2,11 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 48-50 Modular Sibling: Pluggable Live `EpistemicBranchJudge.`,
-;;; Multi-Shot Delimited-Continuation DAG Auto-Compare, Adaptive Threshold
-;;; `abort-current-continuation` Pruning, Live `SIGKILL` Crash Recovery &
-;;; Epistemic Winner Auto-Merge (`server/delimited-control/dag-auto-merge.ss`,
-;;; `REQ-IDWR-45..47`, auto-discovered by `build.ss --server` via Yuanxu `.get`).
+;;; Namespace: Server.DelimitedControl
+;;; Feature:   DagAutoMerge
+;;;
+;;; Pluggable `EpistemicBranchJudge.`, Multi-Shot Delimited-Continuation DAG
+;;; Auto-Compare, Adaptive Threshold `abort-current-continuation` Pruning,
+;;; `SIGKILL` Crash Recovery & Epistemic Winner Auto-Merge
+;;; (`server/delimited-control/dag-auto-merge.ss`, auto-discovered by
+;;; `build.ss --server` via Yuanxu `.get`).
 ;;;   Composes 3 nested native `:std/control` prompts over `SessionTimelineStore.`:
 ;;;     1. Outer: `with-resilient-continuation-supervisor` (OS `SIGKILL` self-heal)
 ;;;     2. Middle: `with-pruned-epistemic-tree` / `with-epistemic-fork-scope`
@@ -17,6 +20,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -289,10 +294,11 @@
 
 (def (timeline-multishot-compare-merge! store plane session-id source-branch target-turn
                                         branch-prefix prompt max-toks (judge #f))
-  ;; Phase 48/50: 2-way COW multi-shot fork (`Gemma-4-26B` 30L vs `Qwen4-35B` 40L + Cold PLE)
+  ;; 2-way COW multi-shot fork (`Gemma-4-26B` 30L vs primary specialist MoE)
   ;; under `active_big <= 1`, scoring survivors via `EpistemicBranchJudge.` (or default),
   ;; and automatically merging the epistemic winner back into `source-branch`.
-  (let* ((b-gemma (string-append branch-prefix "-gemma30l"))
+  (let* ((primary-mid (active-serve-default-model-id "qwen4-35b-a3b"))
+         (b-gemma (string-append branch-prefix "-gemma30l"))
          (b-qwen  (string-append branch-prefix "-qwen40l"))
          (pf      (timeline-fork-prefix store session-id source-branch target-turn
                                         (list b-gemma b-qwen)))
@@ -303,7 +309,7 @@
              (kept     (cdr (assq 'kept pf)))
              (base-cur (cdr (assq 'base-cursor pf)))
              (cands    (list (list b-gemma 1 "gemma-4-26b-a4b")
-                             (list b-qwen  2 "qwen4-35b-a3b")))
+                             (list b-qwen  2 primary-mid)))
              (explored
                (with-idwr-control-plane plane
                  (lambda ()
@@ -339,7 +345,7 @@
                    (winner    (if (>= cq cg) b-qwen b-gemma))
                    (win-conf  (if (equal? winner b-qwen) cq cg))
                    (win-slot  (if (equal? winner b-qwen) 2 1))
-                   (win-model (if (equal? winner b-qwen) "qwen4-35b-a3b" "gemma-4-26b-a4b"))
+                   (win-model (if (equal? winner b-qwen) primary-mid "gemma-4-26b-a4b"))
                    (mrg (timeline-merge! store plane session-id winner src-name
                                          win-slot win-model
                                          (string-append "Auto-merge winner " winner ": " prompt)
@@ -389,9 +395,10 @@
              (prune-sv      (max 4 full-toks))
              (pruned-conf-b (box 1000))
              (surv-confs    (make-hash-table))
+             (primary-mid   (active-serve-default-model-id "qwen4-35b-a3b"))
              (cands    (list (list b-gemma  1 "gemma-4-26b-a4b" full-toks 'full)
                              (list b-pruned 1 "gemma-4-26b-a4b" full-toks 'low-conf-probe)
-                             (list b-qwen   2 "qwen4-35b-a3b"   full-toks 'full)))
+                             (list b-qwen   2 primary-mid       full-toks 'full)))
              (_explored
                (with-resilient-continuation-supervisor eng
                  (lambda ()
@@ -446,7 +453,7 @@
                    (sc-gemma  (cdr (assq 'score (cdr (assq 'branch-a-stats cmp)))))
                    (sc-qwen   (cdr (assq 'score (cdr (assq 'branch-b-stats cmp)))))
                    (win-slot  (if (equal? winner b-qwen) 2 1))
-                   (win-model (if (equal? winner b-qwen) "qwen4-35b-a3b" "gemma-4-26b-a4b")))
+                   (win-model (if (equal? winner b-qwen) primary-mid "gemma-4-26b-a4b")))
               (when on-event!
                 (on-event! 'compare-winner
                            `((lca-turn         . ,lca)
@@ -486,7 +493,7 @@
 (def (timeline-verified-multishot-merge! store plane eng session-id source-branch
                                          target-turn branch-prefix prompt max-toks
                                          verifier-fn (on-event! #f) (judge #f))
-  ;; Phase 51 (`REQ-IDWR-48`): 4-Effect Algebraic Composition:
+  ;; 4-Effect Algebraic Composition for Verified Multi-Shot Merge:
   ;;   1. `with-idwr-control-plane` -> `idwr-eff-tool-suspend!` zero-RAM-parks big MoE
   ;;      (`active_big = 0`, reclaiming ~523 MiB) WHILE external `verifier-fn` runs!
   ;;   2. `with-pruned-epistemic-tree` -> COW multi-shot exploration across Gemma & Qwen.
@@ -505,8 +512,9 @@
              (kept          (cdr (assq 'kept pf)))
              (base-cur      (cdr (assq 'base-cursor pf)))
              (seed          (prompt->seed-token prompt))
+             (primary-mid   (active-serve-default-model-id "qwen4-35b-a3b"))
              (cands         (list (list b-gemma 1 "gemma-4-26b-a4b")
-                                  (list b-qwen  2 "qwen4-35b-a3b")))
+                                  (list b-qwen  2 primary-mid)))
              (verified-cnt  (box 0))
              (failed-cnt    (box 0))
              (subproc-cnt   (box 0))

@@ -264,7 +264,7 @@
                           (extra : :list := '()))
   => :void
   (if (and (not param) (null? extra))
-    ;; Wave-16 (`ADR-0203`): Zero hash-table allocation staged `Std.Codec` fast path!
+    ;; `ADR-0203`: Zero hash-table allocation staged `Std.Codec` fast path!
     (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
                             (encode-openai-error-json-u8 message err-type code))
     (let* ((err-obj (hash ("message" message)

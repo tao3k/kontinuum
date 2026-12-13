@@ -540,8 +540,8 @@
                                             (set! r.last-tok nt)
                                             (set! r.decode-step (fx+ r.decode-step 1))
                                             (advance-req-dfa! s r nt)
-                                            ;; Plane B (ADR-0073 + Ceiling XXVIII M17): O(1) live `<think>` observation
-                                            ;; + bounded-wave (`<= 1` wave) rewind signal consumption (0 dropped signals).
+                                            ;; Plane B (ADR-0073): O(1) `<think>` observation
+                                            ;; + bounded-step (`<= 1`) rewind signal consumption (0 dropped signals).
                                             (let ((rewind-hit?
                                                    (if s.tok
                                                      (begin

@@ -2,8 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 36 & 48: Unified Interactive & Scriptable Desktop Control-Plane CLI
-;;; (`server/delimited-control/cli.ss`, `REQ-IDWR-33`, `REQ-IDWR-45`, built via
+;;; Namespace: Server.DelimitedControl
+;;; Feature:   DesktopControlPlaneCli
+;;;
+;;; Unified Interactive & Scriptable Desktop Control-Plane CLI
+;;; (`server/delimited-control/cli.ss`, built via
 ;;; `server/delimited-control/build.ss` `(exe: "cli" bin: "kontinuum")`).
 ;;;   Runs in the 0-MB-GPU Coordinator OS process and exposes every Formalized
 ;;;   Systems Magic primitive + Git-like Cognitive DAG command at the user's fingertips:
@@ -25,6 +28,8 @@
 ;;;     /status | /quit          - Live Darwin telemetry / clean Worker OS exit
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-default-model-id)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-since!)
@@ -80,7 +85,7 @@
 (def (%parse-model-tag tag)
   (if (or (string=? tag "gemma") (string=? tag "gemma-4-26b-a4b"))
     (values 1 "gemma-4-26b-a4b")
-    (values 2 "qwen4-35b-a3b")))
+    (values 2 (active-serve-default-model-id "qwen4-35b-a3b"))))
 
 (def (run-idwr-desktop-cli! (port-base 19437) (script-lines #f))
   (let* ((sess-box     (box (make-desktop-session-controller port-base)))

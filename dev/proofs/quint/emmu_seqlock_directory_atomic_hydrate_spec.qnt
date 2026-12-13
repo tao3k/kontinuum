@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Ceiling XXXIX (Wave-21 / Defects M38a-M38e):
 // ARM64-Fenced Tombstone-Free EMMU Directory (Knuth Algorithm R Backward-Shift),
 // Single-Pass Atomic Hydration, Exact-Once Probationary Graduation &
 // Exact Active-Bytes Accounting Specification.
@@ -43,7 +42,8 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
   var cells: int -> CellRec
   var dirKeys: int -> int     // 0 = empty, >0 = encoded key
   var dirSlots: int -> int    // -1 = empty, 0..SLAB_CAP-1 = slot
-  var dirSeq: int             // even when quiescent, bumped +2 per atomic write
+  var dirSeq: int             // even when quiescent, odd while writer holds seqlock
+  var dirWriterActive: bool
   var dirCount: int
   var activeBytes: int
   var slabGen: int
@@ -133,6 +133,7 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     dirKeys' = DIR_IDXS.mapBy(_ => 0),
     dirSlots' = DIR_IDXS.mapBy(_ => -1),
     dirSeq' = 0,
+    dirWriterActive' = false,
     dirCount' = 0,
     activeBytes' = 0,
     slabGen' = 1,
@@ -142,140 +143,204 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     ghostL2Bypasses' = 0
   }
 
-  // M38a+M38b: Atomic fused install-with-dir!
+  // Atomic fused install-with-dir:
   // Evicts any previous key bound to `slot` AND any previous slot bound to `ekey`
   // via tombstone-free backward-shift deletion under a single locked seqlock transaction.
-  action installWithDir(slot: int, ekey: int, hasWarm: bool): bool = {
-    val oldCell = cells.get(slot)
-    val prevSlotForKey = dirLookupSlot(dirKeys, dirSlots, ekey)
-    // 1. If `slot` held a different live key, remove that old key from directory.
-    val step1 = if (oldCell.live and oldCell.ekey != ekey)
-                  dirDelete(dirKeys, dirSlots, oldCell.ekey)
-                else
-                  { dk: dirKeys, ds: dirSlots, removed: false }
-    val cAfterOldKey = if (step1.removed) dirCount - 1 else dirCount
-    // 2. If `ekey` was previously bound to another slot, revoke that other slot cleanly.
-    val cellsClearedPrev =
-      if (prevSlotForKey >= 0 and prevSlotForKey != slot) {
-        val pc = cells.get(prevSlotForKey)
-        cells.set(prevSlotForKey, { ...emptyCell, seq: pc.seq + 2 })
-      } else {
-        cells
-      }
-    // 3. Insert `(ekey -> slot)` into directory.
-    val step2 = dirInsert(step1.dk, step1.ds, ekey, slot)
-    val nextCount = if (step2.added) cAfterOldKey + 1 else cAfterOldKey
-    val newCell: CellRec = {
-      live: true,
-      ekey: ekey,
-      seq: oldCell.seq + 2,
-      cleanHits: 0,
-      graduated: false,
-      gradCountInCycle: 0,
-      warmResidual: hasWarm,
-      nvmeEvicted: false
-    }
-    all {
-      cells' = cellsClearedPrev.set(slot, newCell),
-      dirKeys' = step2.dk,
-      dirSlots' = step2.ds,
-      dirSeq' = dirSeq + 2,
-      dirCount' = nextCount,
-      activeBytes' = nextCount * 128,
-      slabGen' = slabGen,
-      dirGen' = dirGen,
-      tornReads' = tornReads,
-      doubleGraduations' = doubleGraduations,
-      ghostL2Bypasses' = ghostL2Bypasses
-    }
-  }
-
-  // M38b: Atomic fused revoke-with-dir! (removes ghost key via backward-shift deletion)
-  action revokeWithDir(slot: int): bool = {
-    val c = cells.get(slot)
-    val del = if (c.live and c.ekey > 0) dirDelete(dirKeys, dirSlots, c.ekey)
-              else { dk: dirKeys, ds: dirSlots, removed: false }
-    val nextCount = if (del.removed) dirCount - 1 else dirCount
-    all {
-      cells' = cells.set(slot, { ...emptyCell, seq: c.seq + 2 }),
-      dirKeys' = del.dk,
-      dirSlots' = del.ds,
-      dirSeq' = dirSeq + 2,
-      dirCount' = nextCount,
-      activeBytes' = nextCount * 128,
-      slabGen' = slabGen,
-      dirGen' = dirGen,
-      tornReads' = tornReads,
-      doubleGraduations' = doubleGraduations,
-      ghostL2Bypasses' = ghostL2Bypasses
-    }
-  }
-
-  // M38d: Atomic exact-once `record-clean-hit-ex!` + conditioned NVMe eviction
-  action confirmHitAtomic(slot: int): bool = {
-    val c = cells.get(slot)
-    if (not(c.live)) {
-      all {
-        cells' = cells, dirKeys' = dirKeys, dirSlots' = dirSlots,
-        dirSeq' = dirSeq, dirCount' = dirCount, activeBytes' = activeBytes,
-        slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
-        doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
-      }
-    } else if (c.graduated) {
-      // Fast-exit: already graduated -> transitionedNow = false -> NEVER double-counts!
-      all {
-        cells' = cells, dirKeys' = dirKeys, dirSlots' = dirSlots,
-        dirSeq' = dirSeq, dirCount' = dirCount, activeBytes' = activeBytes,
-        slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
-        doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
-      }
-    } else {
-      val hits = c.cleanHits + 1
-      val transitionedNow = hits >= PROBATION_REQ
-      val nextGradCount = if (transitionedNow) c.gradCountInCycle + 1 else c.gradCountInCycle
-      val nextWarm = if (transitionedNow) false else c.warmResidual
-      val nextEvicted = if (transitionedNow and c.warmResidual) true else c.nvmeEvicted
-      val nextCell = {
-        ...c,
-        seq: c.seq + 2,
-        cleanHits: hits,
-        graduated: transitionedNow,
-        gradCountInCycle: nextGradCount,
-        warmResidual: nextWarm,
-        nvmeEvicted: nextEvicted
+  action installWithDir(slot: int, ekey: int, hasWarm: bool): bool = all {
+    not(dirWriterActive),
+    {
+      val oldCell = cells.get(slot)
+      val prevSlotForKey = dirLookupSlot(dirKeys, dirSlots, ekey)
+      // 1. If `slot` held a different live key, remove that old key from directory.
+      val step1 = if (oldCell.live and oldCell.ekey != ekey)
+                    dirDelete(dirKeys, dirSlots, oldCell.ekey)
+                  else
+                    { dk: dirKeys, ds: dirSlots, removed: false }
+      val cAfterOldKey = if (step1.removed) dirCount - 1 else dirCount
+      // 2. If `ekey` was previously bound to another slot, revoke that other slot cleanly.
+      val cellsClearedPrev =
+        if (prevSlotForKey >= 0 and prevSlotForKey != slot) {
+          val pc = cells.get(prevSlotForKey)
+          cells.set(prevSlotForKey, { ...emptyCell, seq: pc.seq + 2 })
+        } else {
+          cells
+        }
+      // 3. Insert `(ekey -> slot)` into directory.
+      val step2 = dirInsert(step1.dk, step1.ds, ekey, slot)
+      val nextCount = if (step2.added) cAfterOldKey + 1 else cAfterOldKey
+      val newCell: CellRec = {
+        live: true,
+        ekey: ekey,
+        seq: oldCell.seq + 2,
+        cleanHits: 0,
+        graduated: false,
+        gradCountInCycle: 0,
+        warmResidual: hasWarm,
+        nvmeEvicted: false
       }
       all {
-        cells' = cells.set(slot, nextCell),
-        dirKeys' = dirKeys,
-        dirSlots' = dirSlots,
-        dirSeq' = dirSeq,
-        dirCount' = dirCount,
-        activeBytes' = activeBytes,
+        cells' = cellsClearedPrev.set(slot, newCell),
+        dirKeys' = step2.dk,
+        dirSlots' = step2.ds,
+        dirSeq' = dirSeq + 2,
+        dirWriterActive' = false,
+        dirCount' = nextCount,
+        activeBytes' = nextCount * 128,
         slabGen' = slabGen,
         dirGen' = dirGen,
         tornReads' = tornReads,
-        doubleGraduations' = if (nextGradCount > 1) doubleGraduations + 1 else doubleGraduations,
+        doubleGraduations' = doubleGraduations,
         ghostL2Bypasses' = ghostL2Bypasses
       }
     }
   }
 
-  // Counterexample demotion resets probation cleanly.
-  action recordCounterexample(slot: int): bool = {
-    val c = cells.get(slot)
-    all {
-      cells' = if (c.live)
-                 cells.set(slot, { ...c, seq: c.seq + 2, cleanHits: 0, graduated: false, gradCountInCycle: 0 })
-               else cells,
-      dirKeys' = dirKeys, dirSlots' = dirSlots, dirSeq' = dirSeq,
-      dirCount' = dirCount, activeBytes' = activeBytes,
-      slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
-      doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
+  // Atomic fused revoke-with-dir (removes ghost key via backward-shift deletion).
+  action revokeWithDir(slot: int): bool = all {
+    not(dirWriterActive),
+    {
+      val c = cells.get(slot)
+      val del = if (c.live and c.ekey > 0) dirDelete(dirKeys, dirSlots, c.ekey)
+                else { dk: dirKeys, ds: dirSlots, removed: false }
+      val nextCount = if (del.removed) dirCount - 1 else dirCount
+      all {
+        cells' = cells.set(slot, { ...emptyCell, seq: c.seq + 2 }),
+        dirKeys' = del.dk,
+        dirSlots' = del.ds,
+        dirSeq' = dirSeq + 2,
+        dirWriterActive' = false,
+        dirCount' = nextCount,
+        activeBytes' = nextCount * 128,
+        slabGen' = slabGen,
+        dirGen' = dirGen,
+        tornReads' = tornReads,
+        doubleGraduations' = doubleGraduations,
+        ghostL2Bypasses' = ghostL2Bypasses
+      }
     }
   }
 
-  // M38c: Single-pass atomic slab+dir hydration (clears stale warm residuals + rebuilds dir under one seqlock)
+  // Atomic exact-once `record-clean-hit-ex!` + conditioned NVMe eviction.
+  action confirmHitAtomic(slot: int): bool = all {
+    not(dirWriterActive),
+    {
+      val c = cells.get(slot)
+      if (not(c.live)) {
+        all {
+          cells' = cells, dirKeys' = dirKeys, dirSlots' = dirSlots,
+          dirSeq' = dirSeq, dirWriterActive' = dirWriterActive, dirCount' = dirCount, activeBytes' = activeBytes,
+          slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
+          doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
+        }
+      } else if (c.graduated) {
+        // Fast-exit: already graduated -> transitionedNow = false -> NEVER double-counts!
+        all {
+          cells' = cells, dirKeys' = dirKeys, dirSlots' = dirSlots,
+          dirSeq' = dirSeq, dirWriterActive' = dirWriterActive, dirCount' = dirCount, activeBytes' = activeBytes,
+          slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
+          doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
+        }
+      } else {
+        val hits = c.cleanHits + 1
+        val transitionedNow = hits >= PROBATION_REQ
+        val nextGradCount = if (transitionedNow) c.gradCountInCycle + 1 else c.gradCountInCycle
+        val nextWarm = if (transitionedNow) false else c.warmResidual
+        val nextEvicted = if (transitionedNow and c.warmResidual) true else c.nvmeEvicted
+        val nextCell = {
+          ...c,
+          seq: c.seq + 2,
+          cleanHits: hits,
+          graduated: transitionedNow,
+          gradCountInCycle: nextGradCount,
+          warmResidual: nextWarm,
+          nvmeEvicted: nextEvicted
+        }
+        all {
+          cells' = cells.set(slot, nextCell),
+          dirKeys' = dirKeys,
+          dirSlots' = dirSlots,
+          dirSeq' = dirSeq,
+          dirWriterActive' = dirWriterActive,
+          dirCount' = dirCount,
+          activeBytes' = activeBytes,
+          slabGen' = slabGen,
+          dirGen' = dirGen,
+          tornReads' = tornReads,
+          doubleGraduations' = if (nextGradCount > 1) doubleGraduations + 1 else doubleGraduations,
+          ghostL2Bypasses' = ghostL2Bypasses
+        }
+      }
+    }
+  }
+
+  // Counterexample demotion resets probation cleanly.
+  action recordCounterexample(slot: int): bool = all {
+    not(dirWriterActive),
+    {
+      val c = cells.get(slot)
+      all {
+        cells' = if (c.live)
+                   cells.set(slot, { ...c, seq: c.seq + 2, cleanHits: 0, graduated: false, gradCountInCycle: 0 })
+                 else cells,
+        dirKeys' = dirKeys, dirSlots' = dirSlots, dirSeq' = dirSeq,
+        dirWriterActive' = dirWriterActive,
+        dirCount' = dirCount, activeBytes' = activeBytes,
+        slabGen' = slabGen, dirGen' = dirGen, tornReads' = tornReads,
+        doubleGraduations' = doubleGraduations, ghostL2Bypasses' = ghostL2Bypasses
+      }
+    }
+  }
+
+  // Two-phase seqlock hydration begin: acquires odd directory sequence while slab is rewritten.
+  action hydrateBegin: bool = all {
+    not(dirWriterActive),
+    cells' = cells,
+    dirKeys' = dirKeys,
+    dirSlots' = dirSlots,
+    dirSeq' = dirSeq + 1,
+    dirWriterActive' = true,
+    dirCount' = dirCount,
+    activeBytes' = activeBytes,
+    slabGen' = slabGen + 1,
+    dirGen' = dirGen,
+    tornReads' = tornReads,
+    doubleGraduations' = doubleGraduations,
+    ghostL2Bypasses' = ghostL2Bypasses
+  }
+
+  // Two-phase seqlock hydration commit: publishes rebuilt directory and even sequence together.
+  action hydrateCommit(k0: int, k1: int): bool = all {
+    dirWriterActive,
+    k0 != k1,
+    {
+      val emptyDk = DIR_IDXS.mapBy(_ => 0)
+      val emptyDs = DIR_IDXS.mapBy(_ => -1)
+      val r0 = dirInsert(emptyDk, emptyDs, k0, 0)
+      val r1 = dirInsert(r0.dk, r0.ds, k1, 1)
+      val c0: CellRec = { live: true, ekey: k0, seq: cells.get(0).seq + 2, cleanHits: 0, graduated: false, gradCountInCycle: 0, warmResidual: false, nvmeEvicted: false }
+      val c1: CellRec = { live: true, ekey: k1, seq: cells.get(1).seq + 2, cleanHits: 0, graduated: false, gradCountInCycle: 0, warmResidual: false, nvmeEvicted: false }
+      val c2: CellRec = { ...emptyCell, seq: cells.get(2).seq + 2 }
+      val c3: CellRec = { ...emptyCell, seq: cells.get(3).seq + 2 }
+      all {
+        cells' = Map(0 -> c0, 1 -> c1, 2 -> c2, 3 -> c3),
+        dirKeys' = r1.dk,
+        dirSlots' = r1.ds,
+        dirSeq' = dirSeq + 1,
+        dirWriterActive' = false,
+        dirCount' = 2,
+        activeBytes' = 256,
+        slabGen' = slabGen,
+        dirGen' = slabGen,
+        tornReads' = tornReads,
+        doubleGraduations' = doubleGraduations,
+        ghostL2Bypasses' = ghostL2Bypasses
+      }
+    }
+  }
+
+  // Single-pass atomic slab+dir hydration (clears stale warm residuals + rebuilds dir under one seqlock).
   action atomicSinglePassHydrate(k0: int, k1: int): bool = all {
+    not(dirWriterActive),
     k0 != k1,
     {
       val emptyDk = DIR_IDXS.mapBy(_ => 0)
@@ -292,6 +357,7 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
         dirKeys' = r1.dk,
         dirSlots' = r1.ds,
         dirSeq' = dirSeq + 2,
+        dirWriterActive' = false,
         dirCount' = 2,
         activeBytes' = 256,
         slabGen' = nextGen,
@@ -303,14 +369,15 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     }
   }
 
-  // M38a+M38b: Concurrent lock-free fenced translate probe
+  // Concurrent lock-free fenced translate probe (retries/aborts on odd seqlock).
   action translateProbe(ekey: int): bool = {
+    val canAccept = (dirSeq % 2 == 0)
     val sl = dirLookupSlot(dirKeys, dirSlots, ekey)
-    val ghostHit = (sl >= 0) and (not(cells.get(sl).live) or cells.get(sl).ekey != ekey)
-    val torn = (dirSeq % 2 != 0) or (sl >= 0 and cells.get(sl).seq % 2 != 0)
+    val ghostHit = canAccept and (sl >= 0) and (not(cells.get(sl).live) or cells.get(sl).ekey != ekey)
+    val torn = canAccept and (dirWriterActive or (slabGen != dirGen) or (sl >= 0 and cells.get(sl).seq % 2 != 0))
     all {
       cells' = cells, dirKeys' = dirKeys, dirSlots' = dirSlots,
-      dirSeq' = dirSeq, dirCount' = dirCount, activeBytes' = activeBytes,
+      dirSeq' = dirSeq, dirWriterActive' = dirWriterActive, dirCount' = dirCount, activeBytes' = activeBytes,
       slabGen' = slabGen, dirGen' = dirGen,
       tornReads' = if (torn) tornReads + 1 else tornReads,
       doubleGraduations' = doubleGraduations,
@@ -333,6 +400,12 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     nondet s = SLOTS.oneOf()
     recordCounterexample(s),
 
+    hydrateBegin,
+
+    nondet k0 = KEYS.oneOf()
+    nondet k1 = KEYS.oneOf()
+    hydrateCommit(k0, k1),
+
     nondet k0 = KEYS.oneOf()
     nondet k1 = KEYS.oneOf()
     atomicSinglePassHydrate(k0, k1),
@@ -342,14 +415,17 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
   }
 
   // ============================================================================
-  // Master Invariants (M38a..M38e)
+  // Master Invariants
   // ============================================================================
 
-  // M38a: Zero torn reads & even quiescent seqlocks
+  // Zero torn reads & strict seqlock parity (odd while writer active, even when quiescent).
   val invSeqlockFenced: bool =
-    tornReads == 0 and dirSeq % 2 == 0 and SLOTS.forall(s => cells.get(s).seq % 2 == 0)
+    tornReads == 0 and
+    (dirWriterActive implies (dirSeq % 2 == 1)) and
+    (not(dirWriterActive) implies (dirSeq % 2 == 0)) and
+    SLOTS.forall(s => cells.get(s).seq % 2 == 0)
 
-  // M38b: Exact bijection between live slab slots and tombstone-free flat directory!
+  // Exact bijection between live slab slots and tombstone-free flat directory.
   // Every live slot is reachable via linear probing AND every occupied dir slot points to its live cell.
   val invDirBijectionAndNoGhosts: bool = {
     val occupiedCount = DIR_IDXS.filter(i => dirKeys.get(i) != 0).size()
@@ -370,10 +446,11 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     )
   }
 
-  // M38c: Atomic single-pass hydration generation lockstep
-  val invAtomicHydrateLockstep: bool = slabGen == dirGen
+  // Atomic single-pass hydration generation lockstep when seqlock is quiescent.
+  val invAtomicHydrateLockstep: bool =
+    not(dirWriterActive) implies (slabGen == dirGen)
 
-  // M38d: Exact-once graduation per probation cycle
+  // Exact-once graduation per probation cycle.
   val invExactOnceGraduation: bool =
     doubleGraduations == 0 and
     SLOTS.forall(s =>
@@ -381,7 +458,7 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
       c.gradCountInCycle == (if (c.graduated) 1 else 0)
     )
 
-  // M38e: Zero active-bytes drift
+  // Zero active-bytes drift.
   val invActiveBytesExact: bool =
     activeBytes == dirCount * 128 and activeBytes >= 0 and activeBytes <= SLAB_CAP * 128
 
@@ -393,7 +470,7 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
     invActiveBytesExact
 
   // ============================================================================
-  // 5 Adversarial Deterministic Tests (M38a..M38e)
+  // Adversarial Deterministic Tests
   // ============================================================================
 
   // Test 1: Hash-collision cluster backward-shift delete preserves probe chain for all surviving keys
@@ -457,4 +534,15 @@ module emmu_seqlock_directory_atomic_hydrate_spec {
       .then(translateProbe(9))
       .then(translateProbe(17))
       .expect(invAll and dirCount == 2 and activeBytes == 256 and not(cells.get(0).warmResidual) and dirLookupSlot(dirKeys, dirSlots, 1) == -1 and dirLookupSlot(dirKeys, dirSlots, 17) == 1)
+
+  // Test 6: Concurrent reader probing during in-flight seqlock hydration retries cleanly (0 torn reads)
+  run seqlockInFlightHydrateRetryTest =
+    init
+      .then(installWithDir(0, 1, true))
+      .then(hydrateBegin)
+      .then(translateProbe(1))
+      .expect(invAll and dirWriterActive and dirSeq % 2 == 1 and tornReads == 0)
+      .then(hydrateCommit(9, 17))
+      .then(translateProbe(9))
+      .expect(invAll and not(dirWriterActive) and dirSeq % 2 == 0 and slabGen == dirGen and tornReads == 0)
 }

@@ -387,8 +387,8 @@
       (fxmax 0 (fx- mx 1))
       (lp (cdr xs) (fxmax mx (string-length (:- (car xs) :string)))))))
 
-;; Ceiling XXXII (M31 / REQ-MPAB-3): Stateful streaming M19 post-close `</think>`
-;; de-echo filter for HTTP/SSE. Emits the first `</think>` intact, suppresses any
+;; Stateful streaming post-close `</think>` de-echo filter for HTTP/SSE
+;; (`REQ-MPAB-3`). Emits the first `</think>` intact, suppresses any
 ;; duplicate `</think>` after first close (even when split across token chunks),
 ;; and records suppressed echoes in `Reasoning.temporal-causality` telemetry.
 (def +m19-close-tag+ "</think>")

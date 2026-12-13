@@ -2,8 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: Server.Wire
+;;; Feature:   EpistemicWireCodec
+;;;
 ;;; Staged `:std/encoding/json` OpenAI JSON & SSE Wire Codec
-;;; (`server/wire/epistemic-wire-codec.ss`, ADR-0200 Wave-14 -> ADR-0202 Wave-15).
+;;; (`server/wire/epistemic-wire-codec.ss`, ADR-0200 / ADR-0202).
 ;;;
 ;;; Refactored directly onto top-level `Std.Codec` (`defstaged-json-codec` +
 ;;; `StagedJsonCodecBase.` + Gerbil `interface StagedWireCodec`!):
@@ -55,14 +58,14 @@
   openai-text-json-wire-codec
   openai-chat-sse-wire-codec
   openai-text-sse-wire-codec
-  ;; Wave-16 (`ADR-0203`) Control-Plane Staged JSON Codecs (`/v1/models` & OpenAI Errors)
+  ;; Control-Plane Staged JSON Codecs (`/v1/models` & OpenAI Errors, `ADR-0203`)
   openai-error-jsonProto.
   openai-error-json-plan
   openai-error-json-wire-codec
   openai-model-list-jsonProto.
   openai-model-list-json-plan
   openai-model-list-json-wire-codec
-  ;; Wave-17 (Ceiling XXXV / M34d) Zero-Alloc Tier-Zero Decision-Hit Staged Codecs & Still Wire Ring
+  ;; Zero-Alloc Tier-Zero Decision-Hit Staged Codecs & Still Wire Ring
   decision-hit-chat-jsonProto.
   decision-hit-text-jsonProto.
   decision-hit-chat-json-plan
@@ -206,7 +209,7 @@
             (%build-sse-meta-walist  (s 'req-id) (s 'model-name) #f (s 'created-s)
                                      (s 'dram-avoided) (s 'slot) (s 'graduated?) (s 'wep) (s 'gen)))))
 
-;; Wave-16 (`ADR-0203`): Declarative OpenAI Error & `/v1/models` Staged JSON Codecs
+;; Declarative OpenAI Error & `/v1/models` Staged JSON Codecs (`ADR-0203`)
 ;; (zero hash-table allocations, zero raw JSON strings, RFC-8259 exact via `:std/encoding/json`!)
 (defstaged-json-codec openai-error-json
   format: 'json
@@ -301,7 +304,7 @@
   (openai-model-list-json-encode-u8 model-id created-s owned-by))
 
 ;; -------------------------------------------------------------------------
-;; 4. Wave-17 (Ceiling XXXV / M34d) Zero-Alloc Tier-Zero Decision-Hit Codecs
+;; 4. Zero-Alloc Tier-Zero Decision-Hit Codecs
 ;;    & Preallocated SRFI-230 `still-wire-ring`
 ;; -------------------------------------------------------------------------
 

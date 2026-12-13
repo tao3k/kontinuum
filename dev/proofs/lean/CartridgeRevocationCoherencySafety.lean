@@ -2,7 +2,7 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Wave-25 (Ceiling XLII / Defects M41a-M41e) Formal Proof:
+  Cartridge Revocation & Bi-Temporal Coherency Formal Proof:
   Unified Namespace-Provenanced Bi-Temporal Collapse, Seqlock-Hardened
   Proof-Carrying Skill Cartridges, Non-Laundering Durable A/B PackStore,
   Cross-Plane Bridge Coherency & Zero-Any Sealed Std Convergence.
@@ -11,7 +11,7 @@
   zero `sorry`, zero custom `axiom`, zero ASCII digits in public identifiers).
 -/
 
-namespace Kontinuum.LiveCartridgeRevocationCoherency
+namespace Kontinuum.CartridgeRevocationCoherency
 
 /-- Bit-exact 60-bit provenance packing used by `decision-packstore-slab->words`. -/
 structure PackedProvenance where
@@ -66,7 +66,7 @@ structure UnifiedMachine where
   bankSlot : CartridgeSlot
   dcSlot : CollapseSlot
 
-/-- Legacy pre-Wave-25 collapse admission (ignored `namespaceId` and `revEpoch`). -/
+/-- Unhardened baseline collapse admission (ignored `namespaceId` and `revEpoch`). -/
 def legacyCollapseCanServe (m : UnifiedMachine) (reqKey reqCone minConfBp : Nat) : Bool :=
   m.dcSlot.occupied &&
   (m.dcSlot.key == reqKey) &&
@@ -75,7 +75,7 @@ def legacyCollapseCanServe (m : UnifiedMachine) (reqKey reqCone minConfBp : Nat)
   ((reqCone &&& m.dcDirtyMask) == 0) &&
   (m.dcSlot.probBp >= minConfBp)
 
-/-- Legacy pre-Wave-25 PackStore persistence wrote a bare active flag, laundering
+/-- Unhardened baseline PackStore persistence wrote a bare active flag, laundering
     foreign slots (`namespaceId > 0`) into host-native slots (`namespaceId = 0`). -/
 def legacyPackStoreHydrateNamespace (_slotNs : Nat) : Nat := 0
 
@@ -83,7 +83,7 @@ def legacyPackStoreHydrateNamespace (_slotNs : Nat) : Nat := 0
 def coneBitsFresh (cone : Nat) (slotWorldEpoch : Nat) (bitEpochs : Nat -> Nat) : Prop :=
   ∀ b : Nat, cone.testBit b = true -> bitEpochs b <= slotWorldEpoch
 
-/-- Wave-25 Blue-Team collapse admission closing M41a & M41b:
+/-- Blue-Team collapse admission:
     enforces policy epoch, request-cone symmetry, dirty mask, per-bit causal epochs,
     seqlock even parity, AND foreign namespace revocation epoch. -/
 def blueCollapseCanServe (m : UnifiedMachine) (reqKey reqCone minConfBp : Nat)
@@ -99,7 +99,7 @@ def blueCollapseCanServe (m : UnifiedMachine) (reqKey reqCone minConfBp : Nat)
   snapSeqBefore % 2 = 0 ∧
   (m.dcSlot.namespaceId = 0 ∨ m.dcSlot.revEpoch = m.dcForeignRevEpoch)
 
-/-- Wave-25 Blue-Team seqlock cartridge lookup closing M41c. -/
+/-- Blue-Team seqlock cartridge lookup preventing torn reads. -/
 def blueCartridgeCanLookup (m : UnifiedMachine) (reqKey : Nat)
     (snapSeqBefore snapSeqAfter : Nat) : Prop :=
   m.bankSlot.occupied = true ∧
@@ -117,7 +117,7 @@ def unifiedRevokeForeign (m : UnifiedMachine) : UnifiedMachine :=
     bankForeignRevEpoch := m.bankForeignRevEpoch + 1
     dcForeignRevEpoch := m.bankForeignRevEpoch + 1 }
 
-/-- Wave-25 non-laundering PackStore commit encoding preserving `(ns, revEpoch)`. -/
+/-- Non-laundering PackStore commit encoding preserving `(ns, revEpoch)`. -/
 def packStoreEncodeSlot (m : UnifiedMachine) : PackedProvenance :=
   let s := m.dcSlot
   if s.occupied &&
@@ -128,7 +128,7 @@ def packStoreEncodeSlot (m : UnifiedMachine) : PackedProvenance :=
   else
     { active := false, namespaceId := 0, foreignRevEpoch := 0 }
 
-/-- Wave-25 non-laundering PackStore hydrate gate rejecting revoked foreign slots. -/
+/-- Non-laundering PackStore hydrate gate rejecting revoked foreign slots. -/
 def packStoreHydrateAdmits (p : PackedProvenance) (curForeignRevEpoch : Nat) : Bool :=
   p.active && ((p.namespaceId == 0) || (p.foreignRevEpoch == curForeignRevEpoch))
 
@@ -136,7 +136,7 @@ def packStoreHydrateAdmits (p : PackedProvenance) (curForeignRevEpoch : Nat) : B
 def clearBit (mask b : Nat) : Nat :=
   if mask.testBit b then mask - (1 <<< b) else mask
 
-/-- Wave-25 cross-plane bridge mutated reverify advancing per-bit causal epochs. -/
+/-- Cross-plane bridge mutated reverify advancing per-bit causal epochs. -/
 def bridgeReverifyMutated (m : UnifiedMachine) (mutatedBit : Nat) : UnifiedMachine :=
   let newEpoch := m.dcWorldEpoch + 1
   { m with
@@ -147,14 +147,14 @@ def bridgeReverifyMutated (m : UnifiedMachine) (mutatedBit : Nat) : UnifiedMachi
     dcBitEpochs := fun b => if b == mutatedBit then newEpoch else m.dcBitEpochs b
     trueFactVer := fun b => if b == mutatedBit then m.trueFactVer b + 1 else m.trueFactVer b }
 
-/-- Wave-25 cross-plane semantic config hot-reload propagating policy epoch to `dc`. -/
+/-- Cross-plane semantic config hot-reload propagating policy epoch to `dc`. -/
 def bridgeHotReloadSemantic (m : UnifiedMachine) : UnifiedMachine :=
   let nextPol := m.bridgePolicyEpoch + 1
   { m with
     bridgePolicyEpoch := nextPol
     dcPolicyEpoch := nextPol }
 
-/-- Architectural boundary invariants for Wave-25. -/
+/-- Architectural boundary invariants for the sealed runtime-server surface. -/
 structure BoundaryFloor where
   stdAnyCount : Nat
   explicitFfiCount : Nat
@@ -170,12 +170,12 @@ def boundaryFloorHolds (b : BoundaryFloor) : Prop :=
   b.yuanxuCrossMountCycles = 0
 
 /- ============================================================================
-   Part A: Non-Tautological Red-Team Counterexample Theorems (M41a & M41b)
+   Part A: Non-Tautological Red-Team Counterexample Theorems
    ============================================================================ -/
 
-/-- Red-Team Theorem: Under pre-Wave-25 `legacyCollapseCanServe`, revoking a
+/-- Red-Team Theorem: Under unhardened `legacyCollapseCanServe`, revoking a
     foreign cartridge (`bankForeignRevEpoch` bumped from 1 to 2) FAILS to block
-    the seeded foreign decision inside `dc`, causing a live Tier-0 escape. -/
+    the seeded foreign decision inside `dc`, causing a Tier-0 escape. -/
 theorem thmRedTeamForeignRevocationEscape :
     ∃ m : UnifiedMachine,
       m.dcSlot.namespaceId > 0 ∧
@@ -232,10 +232,10 @@ theorem thmRedTeamBridgePolicySplitBrain :
   · decide
 
 /- ============================================================================
-   Part B: Wave-25 Blue-Team Safety & Preservation Theorems (M41a-M41e)
+   Part B: Blue-Team Safety & Preservation Theorems
    ============================================================================ -/
 
-/-- Blue-Team Theorem (M41a): Unified O(1) foreign revocation IMMEDIATELY blocks
+/-- Blue-Team Theorem: Unified O(1) foreign revocation IMMEDIATELY blocks
     EVERY foreign-seeded collapse slot (`namespaceId > 0`, `revEpoch <= bankForeignRevEpoch`). -/
 theorem thmBlueZeroForeignRevocationEscape
     (m : UnifiedMachine) (reqKey reqCone minConfBp sBefore sAfter : Nat)
@@ -254,7 +254,7 @@ theorem thmBlueZeroForeignRevocationEscape
       change m.dcSlot.revEpoch = m.bankForeignRevEpoch + 1 at hEq
       omega
 
-/-- Blue-Team Theorem (M41a): Unified O(1) foreign revocation NEVER evicts ANY
+/-- Blue-Team Theorem: Unified O(1) foreign revocation NEVER evicts ANY
     host-native (`namespaceId = 0`) collapse slot (`nativeCollateralEvictions = 0`). -/
 theorem thmBlueZeroNativeCollateralEvictions
     (m : UnifiedMachine) (reqKey reqCone minConfBp sBefore sAfter : Nat)
@@ -264,7 +264,7 @@ theorem thmBlueZeroNativeCollateralEvictions
   rcases hValidBefore with ⟨hOcc, hKey, hPol, hCone, hDirty, hFresh, hProb, hSeqEq, hSeqEven, _⟩
   exact ⟨hOcc, hKey, hPol, hCone, hDirty, hFresh, hProb, hSeqEq, hSeqEven, Or.inl hNative⟩
 
-/-- Blue-Team Theorem (M41a): Unified O(1) foreign revocation ALSO blocks every
+/-- Blue-Team Theorem: Unified O(1) foreign revocation ALSO blocks every
     older foreign cartridge directly inside `skill-cartridge-bank`. -/
 theorem thmBlueBankForeignRevocationBlocksBankLookup
     (m : UnifiedMachine) (reqKey sBefore sAfter : Nat)
@@ -283,7 +283,7 @@ theorem thmBlueBankForeignRevocationBlocksBankLookup
       change m.bankSlot.revEpoch = m.bankForeignRevEpoch + 1 at hEq
       omega
 
-/-- Blue-Team Theorem (M41a/PackStore): PackStore commit NEVER exports a revoked
+/-- Blue-Team Theorem (PackStore): PackStore commit NEVER exports a revoked
     foreign slot, and preserves exact `(namespaceId, revEpoch)` for active slots. -/
 theorem thmBluePackStoreRejectsRevokedForeignOnCommit
     (m : UnifiedMachine)
@@ -302,7 +302,7 @@ theorem thmBluePackStoreRejectsRevokedForeignOnCommit
     omega
   simp [hNsNe, hRevNe]
 
-/-- Blue-Team Theorem (M41a/PackStore): PackStore hydration NEVER launders a
+/-- Blue-Team Theorem (PackStore): PackStore hydration NEVER launders a
     foreign slot into native (`namespaceId` preserved) and rejects any foreign
     slot whose `foreignRevEpoch` lags behind `curForeignRevEpoch`. -/
 theorem thmBluePackStoreHydrateNoLaundering
@@ -322,7 +322,7 @@ theorem thmBluePackStoreHydrateNoLaundering
     omega
   simp [hNsNe, hRevNe]
 
-/-- Blue-Team Theorem (M41a/PackStore): Native slots (`namespaceId = 0`) survive
+/-- Blue-Team Theorem (PackStore): Native slots (`namespaceId = 0`) survive
     PackStore hydration across arbitrary foreign revocation epoch bumps. -/
 theorem thmBluePackStoreHydratePreservesNative
     (p : PackedProvenance) (curForeignRevEpoch : Nat)
@@ -331,7 +331,7 @@ theorem thmBluePackStoreHydratePreservesNative
   unfold packStoreHydrateAdmits
   simp [hAct, hNative]
 
-/-- Blue-Team Theorem (M41b): Bridge mutated reverify advances `dcBitEpochs[b]`
+/-- Blue-Team Theorem: Bridge mutated reverify advances `dcBitEpochs[b]`
     to `dcWorldEpoch + 1`, preventing ANY pre-mutation slot containing bit `b`
     from resurrecting as a zombie. -/
 theorem thmBlueBridgeMutatedReverifyBlocksZombies
@@ -347,7 +347,7 @@ theorem thmBlueBridgeMutatedReverifyBlocksZombies
   simp at hLe
   omega
 
-/-- Blue-Team Theorem (M41b): Bridge mutated reverify on `mutatedBit` preserves
+/-- Blue-Team Theorem: Bridge mutated reverify on `mutatedBit` preserves
     per-bit freshness for EVERY slot on a disjoint cone (`testBit mutatedBit = false`). -/
 theorem thmBlueBridgeMutatedReverifyPreservesDisjointCone
     (m : UnifiedMachine) (mutatedBit : Nat)
@@ -365,7 +365,7 @@ theorem thmBlueBridgeMutatedReverifyPreservesDisjointCone
     simp [hBeq]
     exact hFreshBefore b hBit
 
-/-- Blue-Team Theorem (M41b): Semantic config hot-reload propagates `policyEpoch`
+/-- Blue-Team Theorem: Semantic config hot-reload propagates `policyEpoch`
     atomically into `dc`, blocking all slots sealed under older policies. -/
 theorem thmBlueBridgePolicyReloadBlocksStalePolicy
     (m : UnifiedMachine) (reqKey reqCone minConfBp sBefore sAfter : Nat)
@@ -379,7 +379,7 @@ theorem thmBlueBridgePolicyReloadBlocksStalePolicy
   simp at hPolEq
   omega
 
-/-- Blue-Team Theorem (M41c): Under the SRFI-230 seqlock protocol (`writerActive -> odd seq`),
+/-- Blue-Team Theorem: Under the SRFI-230 seqlock protocol (`writerActive -> odd seq`),
     no reader observing even parity `sBefore = sAfter` can witness an in-flight torn write. -/
 theorem thmBlueCartridgeSeqlockZeroTornReads
     (m : UnifiedMachine) (reqKey sBefore sAfter : Nat)
@@ -395,8 +395,8 @@ theorem thmBlueCartridgeSeqlockZeroTornReads
         omega
   exact ⟨hNoWriter, hEq, hEven⟩
 
-/-- Blue-Team Theorem (M41d): Wave-25 architectural boundary floor holds strictly. -/
-theorem thmBlueWaveEighteenBoundaryFloor :
+/-- Blue-Team Theorem: Architectural boundary floor holds strictly. -/
+theorem thmBlueArchitecturalBoundaryFloor :
     boundaryFloorHolds {
       stdAnyCount := 0,
       explicitFfiCount := 13,
@@ -407,4 +407,4 @@ theorem thmBlueWaveEighteenBoundaryFloor :
   unfold boundaryFloorHolds
   exact ⟨rfl, by decide, by decide, rfl, rfl⟩
 
-end Kontinuum.LiveCartridgeRevocationCoherency
+end Kontinuum.CartridgeRevocationCoherency
