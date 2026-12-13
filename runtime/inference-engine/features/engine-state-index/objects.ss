@@ -5,14 +5,14 @@
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
 ;;; Feature:   LockFreeEngineIndexAndTopicDirectory (`REQ-DELC-67`)
 ;;;
-;;; Wait-free POO-slot-first engine state resolution backed by an immutable COW
-;;; atomic-box fallback index (ZERO global `*engine-state-index-mu*` mutex!).
+;;; Wait-free COW-first with POO-slot-fallback engine state resolution backed by
+;;; an immutable COW atomic-box index (ZERO global `*engine-state-index-mu*` mutex!).
 ;;;
-;;; Matches `LockFreeEngineIndexAndTopicDirectorySafety.lean` and
+;;; Matches `LockFreeEngineIndexAndTopicDirectorySafety.lean` (Theorem 5) and
 ;;; `lockfree_engine_index_and_topic_directory_spec.qnt` 1:1.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .o .slot? .ref object?)
+        (only-in :clan/poo/object .o .slot? .ref object? force-object)
         "types.ss")
 
 (export
@@ -44,7 +44,11 @@
           (lp (cdr rest) (cons pr acc)))))))
 
 ;; Lock-free CAS registration `handle -> state` (replaces any prior binding for `handle`).
+;; Eagerly materializes POO objects before cross-thread publication so concurrent `.ref`
+;; calls cannot race on lazy POO slot-table initialization.
 (def (engine-state-index-register! (idx : engine-state-index) handle state) => :void
+  (when (object? handle)
+    (force-object handle))
   (let ((eb (engine-state-index-entries-box idx)))
     (let lp ()
       (let* ((cur  (atomic-box-ref eb (memory-order acquire)))

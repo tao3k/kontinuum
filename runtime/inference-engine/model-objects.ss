@@ -2,6 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: Runtime.InferenceEngine
+;;; Feature:   PrototypeModelHierarchy (`ADR-0198`)
+;;;
 ;;; Prototype-Object Universal Model Hierarchy (`runtime/inference-engine/model-objects.ss`, ADR-0198).
 ;;;
 ;;; Replaces `csrc/core/model.c`, `csrc/core/mla_moe_fixtures.c`,
@@ -263,8 +266,11 @@
 (def (%make-model-instance proto init-alist)
   (let ((st (make-hash-table-eq)))
     (for-each (lambda (kv) (hash-put! st (car kv) (cdr kv))) init-alist)
-    (.o (:: @ proto)
-      state-box: st)))
+    ;; Eagerly materialize POO slot table before publishing across SMP threads.
+    (let ((m (.o (:: @ proto)
+               state-box: st)))
+      (force-object m)
+      m)))
 
 ;; ── Hooks & Path Registry ────────────────────────────────────────────────────
 
@@ -279,13 +285,14 @@
 
 (def (run-model-load-hooks! m path)
   (model-set-prop! m 'loaded-path path)
-  (for-each (lambda (fn)
-              (with-catch
-                (lambda (e)
-                  (display (string-append "[model-objects] load-hook fault: " (error-message e) "\n")
-                           (current-error-port)))
-                (lambda () (fn m path))))
-            *model-load-hooks*))
+  (for-each
+    (lambda (fn)
+      (with-catch
+        (lambda (e)
+          (display "[model-objects] load-hook fault: " (current-error-port))
+          (display-exception e (current-error-port)))
+        (lambda () (fn m path))))
+    *model-load-hooks*))
 
 (def (model-loaded-path m)
   (model-prop m 'loaded-path #f))
@@ -295,13 +302,14 @@
 
 (def (model-destroy! m)
   (when (model-instance? m)
-    (for-each (lambda (fn)
-                (with-catch
-                  (lambda (e)
-                    (display (string-append "[model-objects] destroy-hook fault: " (error-message e) "\n")
-                             (current-error-port)))
-                  (lambda () (fn m))))
-              *model-destroy-hooks*)
+    (for-each
+      (lambda (fn)
+        (with-catch
+          (lambda (e)
+            (display "[model-objects] destroy-hook fault: " (current-error-port))
+            (display-exception e (current-error-port)))
+          (lambda () (fn m))))
+      *model-destroy-hooks*)
     (model-set-prop! m 'destroyed? #t))
   (void))
 

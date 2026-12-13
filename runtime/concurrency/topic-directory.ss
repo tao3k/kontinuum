@@ -2,14 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: Runtime.Concurrency
+;;; Feature:   LockFreeTopicAndAffinityDirectory (`REQ-DELC-67`, `REQ-ANIP-2/4/5`)
+;;;
 ;;; Partitioned Remote Fact-Retraction Topic Directory, Decentralized
 ;;; Wait-Free Prefix Affinity Table & Compact 256-Bit MoE Hot-Expert Residency
 ;;; Bitmap (`runtime/concurrency/topic-directory.ss`).
 ;;;
-;;; Implements ADR-0073 §3.9 Laws 2, 4 (remote mesh) & 5 (`REQ-ANIP-2/4/5`),
-;;; grounded in `dev/proofs/lean/TopicDirectoryAffinitySafety.lean` (4/4 thms).
-;;; Zero dependency on `server/` or `csrc/` FFI (Lever E compliant); zero
-;;; `thread-sleep!`, zero `Any`/`:t`, zero `getenv(`.
+;;; Grounded in `dev/proofs/lean/TopicDirectoryAffinitySafety.lean`,
+;;; `dev/proofs/lean/LockFreeEngineIndexAndTopicDirectorySafety.lean` (7 thms,
+;;; `tao3k/lean-poo`), and `dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt`
+;;; (+ 6 surgical negative mutants).
+;;; Zero dependency on `server/` or `csrc/` FFI; zero `thread-sleep!`,
+;;; zero `Any`/`:t`, zero `getenv(`.
 
 (import :std/sync/atomic
         :std/sync/concurrent
@@ -203,10 +208,12 @@
                        (values st #f)
                        (let lp ((ks keys) (km kmap0) (nt (:- (cdr n-hit) :list)) (chg '()))
                          (if (null? ks)
-                           (let ((nmap1 (if (null? nt)
-                                          (cow-assoc-remove nmap0 node-id)
-                                          (cow-assoc-set nmap0 node-id nt))))
-                             (values (vector ver km nmap1 omap onodes) (cons ver chg)))
+                           (if (null? chg)
+                             (values st #f)
+                             (let ((nmap1 (if (null? nt)
+                                            (cow-assoc-remove nmap0 node-id)
+                                            (cow-assoc-set nmap0 node-id nt))))
+                               (values (vector ver km nmap1 omap onodes) (cons ver chg))))
                            (let* ((k   (car ks))
                                   (kh  (assoc k nt)))
                              (if (and kh (fx> (:- (cdr kh) :fixnum) 0))
@@ -323,7 +330,7 @@
 ;; 2. Compact 256-Bit MoE Hot-Expert Residency Bitmap (`REQ-ANIP-5`)
 ;; ============================================================================
 
-;; 8 x 32-bit unsigned words (`u32vector`) = 32 bytes for `E = 256` experts (Qwen4-35B-A3B).
+;; 8 x 32-bit unsigned words (`u32vector`) = 32 bytes for `E = 256` experts.
 (def (%popcount32 (x0 : :fixnum)) => :fixnum
   (let* ((x  (fxand x0 #xFFFFFFFF))
          (x1 (fx- x (fxand (fxarithmetic-shift-right x 1) #x55555555)))
@@ -429,10 +436,14 @@
   final: #t
   id: tao3k/kontinuum#affinity-entry)
 
+;; Single-authority monotonic-versioned `rev-box` `(vector ver nbk kbn)` updated
+;; via CAS, mirrored into per-key version-fenced `atomic-box` cells `(cons ver entry-or-#f)`
+;; in `prefix-ct`. Matches `LockFreeEngineIndexAndTopicDirectorySafety.lean` Theorems 6-7
+;; and `lockfree_engine_index_and_topic_directory_spec.qnt` 1:1 (ZERO split-brain, ZERO TOCTOU).
 (defstruct affinity-directory
-  ((prefix-ct   : :object)   ;; ConcurrentTable[prefix-or-sid -> affinity-entry]
+  ((prefix-ct   : :object)   ;; ConcurrentTable[prefix-or-sid -> atomic-box[(ver . affinity-entry-or-#f)]]
    (expert-ct   : :object)   ;; ConcurrentTable[node-id -> u32vector]
-   (rev-box     : :object)   ;; atomic-box[(node-by-key-alist . keys-by-node-alist)] (ZERO mutex!)
+   (rev-box     : :object)   ;; atomic-box[#(ver node-by-key-alist keys-by-node-alist)] (ZERO mutex!)
    stat-hits
    stat-misses)
   final: #t
@@ -442,9 +453,31 @@
   (make-affinity-directory
     (%make-str-ct min-buckets)
     (%make-str-ct 64)
-    (make-atomic-box (cons '() '()))
+    (make-atomic-box (vector 0 '() '()))
     (make-fx-counter 0)
     (make-fx-counter 0)))
+
+(def (%affinity-cell-get-or-create! ct key)
+  (or (%sct-ref ct key)
+      (concurrent-table-update!
+        ct key
+        (lambda (found? old)
+          (if found? old (make-atomic-box (cons 0 #f)))))))
+
+;; Monotonic version-fenced CAS mirror into `prefix-ct`.
+;; Rejects stale writes (`ver <= cur-ver`), preventing both split-brain resurrection
+;; after eviction/delete and TOCTOU eviction wiping a fresher healthy-node put.
+(def (%affinity-mirror-change! ct (ver : :fixnum) key entry-or-false) => :boolean
+  (let ((cell (%affinity-cell-get-or-create! ct key)))
+    (let lp ()
+      (let ((cur (atomic-box-ref cell (memory-order acquire))))
+        (if (fx> ver (:- (car cur) :fixnum))
+          (if (eq? (atomic-box-compare-and-swap!
+                     cell cur (cons ver entry-or-false) (memory-order acquire-release))
+                   cur)
+            #t
+            (lp))
+          #f)))))
 
 (def (%rev-scrub-key (nbk : :list) (kbn : :list) (key : :string))
   (let ((hit (assoc key nbk)))
@@ -469,22 +502,26 @@
                     (producer-digest : :string := ""))
   => :void
   (using (d dir :- affinity-directory)
-    (%sct-set! d.prefix-ct key (make-affinity-entry node-id epoch warm-blocks producer-digest))
-    (cas-update-atomic-box!
-      d.rev-box
-      (lambda (cur)
-        (let* ((nbk (:- (car cur) :list))
-               (kbn (:- (cdr cur) :list))
-               (hit (assoc key nbk)))
-          (if (and hit (equal? (cdr hit) node-id))
-            (values cur #f)
-            (let-values (((nbk1 kbn1) (%rev-scrub-key nbk kbn key)))
-              (let* ((nhit (assoc node-id kbn1))
-                     (ks0  (if nhit (:- (cdr nhit) :list) '()))
-                     (ks1  (cow-assoc-set ks0 key #t)))
-                (values (cons (cow-assoc-set nbk1 key node-id)
-                              (cow-assoc-set kbn1 node-id ks1))
-                        #t))))))))
+    (let* ((entry (make-affinity-entry node-id epoch warm-blocks producer-digest))
+           (ver   (:- (cas-update-atomic-box!
+                        d.rev-box
+                        (lambda (st)
+                          (let* ((next-ver (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                                 (nbk      (:- (vector-ref st 1) :list))
+                                 (kbn      (:- (vector-ref st 2) :list))
+                                 (hit      (assoc key nbk)))
+                            (if (and hit (equal? (cdr hit) node-id))
+                              (values (vector next-ver nbk kbn) next-ver)
+                              (let-values (((nbk1 kbn1) (%rev-scrub-key nbk kbn key)))
+                                (let* ((nhit (assoc node-id kbn1))
+                                       (ks0  (if nhit (:- (cdr nhit) :list) '()))
+                                       (ks1  (cow-assoc-set ks0 key #t)))
+                                  (values (vector next-ver
+                                                  (cow-assoc-set nbk1 key node-id)
+                                                  (cow-assoc-set kbn1 node-id ks1))
+                                          next-ver)))))))
+                      :fixnum)))
+      (%affinity-mirror-change! d.prefix-ct ver key entry)))
   (void))
 
 ;; 100% wait-free single-acquire read! Rejects stale entries when `expected-epoch >= 0`.
@@ -492,7 +529,8 @@
                       (key : :string)
                       (expected-epoch : :fixnum := -1))
   (using (d dir :- affinity-directory)
-    (let ((raw (%sct-ref d.prefix-ct key)))
+    (let* ((cell (%sct-ref d.prefix-ct key))
+           (raw  (and cell (cdr (atomic-box-ref cell (memory-order acquire))))))
       (if (and (affinity-entry? raw)
                (or (fx< expected-epoch 0)
                    (fx= (affinity-entry-epoch (:- raw affinity-entry)) expected-epoch)))
@@ -501,46 +539,55 @@
 
 (def (affinity-delete! (dir : affinity-directory) (key : :string)) => :boolean
   (using (d dir :- affinity-directory)
-    (let ((del? (%sct-delete! d.prefix-ct key)))
-      (cas-update-atomic-box!
-        d.rev-box
-        (lambda (cur)
-          (let-values (((nbk1 kbn1) (%rev-scrub-key (:- (car cur) :list) (:- (cdr cur) :list) key)))
-            (values (cons nbk1 kbn1) #t))))
-      del?)))
+    (let ((res (cas-update-atomic-box!
+                 d.rev-box
+                 (lambda (st)
+                   (let* ((ver (:- (vector-ref st 0) :fixnum))
+                          (nbk (:- (vector-ref st 1) :list))
+                          (kbn (:- (vector-ref st 2) :list)))
+                     (if (not (assoc key nbk))
+                       (values st #f)
+                       (let ((next-ver (fx+ ver 1)))
+                         (let-values (((nbk1 kbn1) (%rev-scrub-key nbk kbn key)))
+                           (values (vector next-ver nbk1 kbn1) next-ver)))))))))
+      (if res
+        (begin
+          (%affinity-mirror-change! d.prefix-ct (:- res :fixnum) key #f)
+          #t)
+        #f))))
 
 (def (affinity-evict-node! (dir : affinity-directory) (node-id : :string)) => :fixnum
   (using (d dir :- affinity-directory)
     (%sct-delete! d.expert-ct node-id)
-    (let ((ks (:- (cas-update-atomic-box!
-                    d.rev-box
-                    (lambda (cur)
-                      (let* ((nbk  (:- (car cur) :list))
-                             (kbn  (:- (cdr cur) :list))
-                             (nhit (assoc node-id kbn)))
-                        (if (not nhit)
-                          (values cur '())
-                          (let ((out (map car (:- (cdr nhit) :list))))
-                            (let lp ((rs out) (nb nbk))
-                              (if (null? rs)
-                                (values (cons nb (cow-assoc-remove kbn node-id)) out)
-                                (let* ((k   (car rs))
-                                       (kh  (assoc k nb)))
-                                  (lp (cdr rs)
-                                      (if (and kh (equal? (cdr kh) node-id))
-                                        (cow-assoc-remove nb k)
-                                        nb))))))))))
-                  :list))
-          (n 0))
-      (for-each
-        (lambda (k)
-          (let ((raw (%sct-ref d.prefix-ct k)))
-            (when (and (affinity-entry? raw)
-                       (equal? (affinity-entry-node-id (:- raw affinity-entry)) node-id))
-              (%sct-delete! d.prefix-ct k)
-              (set! n (fx+ n 1)))))
-        ks)
-      n)))
+    (let ((res (cas-update-atomic-box!
+                 d.rev-box
+                 (lambda (st)
+                   (let* ((ver  (:- (vector-ref st 0) :fixnum))
+                          (nbk  (:- (vector-ref st 1) :list))
+                          (kbn  (:- (vector-ref st 2) :list))
+                          (nhit (assoc node-id kbn)))
+                     (if (not nhit)
+                       (values st #f)
+                       (let ((next-ver (fx+ ver 1))
+                             (out      (map car (:- (cdr nhit) :list))))
+                         (let lp ((rs out) (nb nbk))
+                           (if (null? rs)
+                             (values (vector next-ver nb (cow-assoc-remove kbn node-id))
+                                     (cons next-ver out))
+                             (let* ((k  (car rs))
+                                    (kh (assoc k nb)))
+                               (lp (cdr rs)
+                                   (if (and kh (equal? (cdr kh) node-id))
+                                     (cow-assoc-remove nb k)
+                                     nb))))))))))))
+      (if (not (pair? res))
+        0
+        (let ((ver (:- (car res) :fixnum))
+              (ks  (:- (cdr res) :list)))
+          (for-each
+            (lambda (k) (%affinity-mirror-change! d.prefix-ct ver k #f))
+            ks)
+          (length ks))))))
 
 (def (affinity-advance-epoch! (dir : affinity-directory)
                               (new-epoch : :fixnum)
@@ -549,22 +596,26 @@
   (when dead-node-id
     (affinity-evict-node! dir dead-node-id))
   (using (d dir :- affinity-directory)
-    (let* ((cur     (atomic-box-ref d.rev-box (memory-order acquire)))
-           (updates (map car (:- (car cur) :list))))
+    (let* ((st      (atomic-box-ref d.rev-box (memory-order acquire)))
+           (updates (map car (:- (vector-ref st 1) :list))))
       (for-each
         (lambda (k)
-          (let ((raw (%sct-ref d.prefix-ct k)))
-            (when (affinity-entry? raw)
-              (concurrent-table-update! d.prefix-ct k
-                (lambda (found? ae-cur)
-                  (if (and found? (affinity-entry? ae-cur))
-                    (using (ae (:- ae-cur affinity-entry) :- affinity-entry)
-                      (if (and (not (and dead-node-id (equal? ae.node-id dead-node-id)))
-                               (fx> new-epoch ae.epoch))
-                        (make-affinity-entry ae.node-id new-epoch
-                                             ae.warm-blocks ae.producer-digest)
-                        ae-cur))
-                    ae-cur))))))
+          (let ((cell (%sct-ref d.prefix-ct k)))
+            (when cell
+              (let lp ()
+                (let* ((cur (atomic-box-ref cell (memory-order acquire)))
+                       (ver (:- (car cur) :fixnum))
+                       (raw (cdr cur)))
+                  (when (affinity-entry? raw)
+                    (using (ae (:- raw affinity-entry) :- affinity-entry)
+                      (when (and (not (and dead-node-id (equal? ae.node-id dead-node-id)))
+                                 (fx> new-epoch ae.epoch))
+                        (let ((next (cons ver (make-affinity-entry ae.node-id new-epoch
+                                                                   ae.warm-blocks ae.producer-digest))))
+                          (unless (eq? (atomic-box-compare-and-swap!
+                                         cell cur next (memory-order acquire-release))
+                                       cur)
+                            (lp)))))))))))
         updates)))
   (void))
 

@@ -277,7 +277,7 @@
       (let ((brk (new-micro-stream-broker)))
         (let-values (((rows _ep) (micro-stream-wait-or-drain! brk 8 0.005)))
           (check rows => '())
-          (check (fx-counter-ref (micro-stream-broker-sleeping? brk)) => 0))))
+          (check (micro-stream-broker-wake-comp-slot brk) => #f))))
 
     (test-case "Two-phase stream-race zero torn payload and resilient cancel fanout"
       (let ((torn (make-atomic-fxbox 0))
