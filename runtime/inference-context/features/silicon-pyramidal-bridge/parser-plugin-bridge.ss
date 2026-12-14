@@ -25,6 +25,9 @@
                  parse-antlr4-source
                  antlr4-source?
                  parse-iso-bnf-source)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/plugins
+                 org-discourse-coref-preserved?
+                 org-bpe-seam-default-merge-free?)
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
         "types.ss")
@@ -136,20 +139,15 @@
        (ant-pos : :fixnum)
        (pro-pos : :fixnum)
        (cut-pos : :fixnum)) => :boolean
-  (or (fx<= cut-pos ant-pos)
-      (fx< pro-pos cut-pos)))
+  ;; Single Source of Truth delegation to standalone `Runtime.InferenceContext`.
+  (org-discourse-coref-preserved? ant-pos pro-pos cut-pos))
 
 ;; ============================================================================
 ;; 4. Generic Native `:gerbil-parser` Structural Plugins (Zero Format Whitelist)
 ;; ============================================================================
 
 (def (%default-hard-newline-delim? (left-text : :string) (right-text : :string)) => :boolean
-  (let ((ln (string-length left-text))
-        (rn (string-length right-text)))
-    (or (fx= ln 0)
-        (fx= rn 0)
-        (char=? (string-ref left-text (fx- ln 1)) #\newline)
-        (char=? (string-ref right-text 0) #\newline))))
+  (org-bpe-seam-default-merge-free? left-text right-text))
 
 ;; Split UTF-8 bytes on Org-mode headings (`\n* `) with exact 100% lossless byte coverage.
 (def (%split-org-subtrees-bytes (text : :string)) => :list

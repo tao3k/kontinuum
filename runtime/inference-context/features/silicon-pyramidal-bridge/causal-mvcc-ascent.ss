@@ -21,6 +21,10 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
+        (only-in :tao3k/kontinuum/runtime/inference-context/objects
+                 org-context-qsbr-can-reclaim?)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
+                 thermodynamic-routing-drop-admissible?)
         :gerbil-ascent/program/api
         "types.ss")
 
@@ -54,12 +58,9 @@
        (routing-track : :symbol)
        (dropped-mass : :flonum)
        (quarter-ulp-floor : :flonum)) => :boolean
-  (cond
-    ((eq? routing-track +ics-routing-flat-strict-zero-ulp+)
-     (fl<= dropped-mass quarter-ulp-floor))
-    ((eq? routing-track +ics-routing-star-causal-routed-top-m+)
-     #t)
-    (else #f)))
+  ;; Single Source of Truth delegation to standalone `Runtime.InferenceContext`
+  ;; (`EpistemicSessionIcsBridgeSafety.lean` Theorem 2 & `[RED-NEG 81]`).
+  (thermodynamic-routing-drop-admissible? routing-track dropped-mass quarter-ulp-floor))
 
 (def (%take-n (xs : :list) (k : :fixnum)) => :list
   (let loop ((rem xs) (n k) (acc '()))
@@ -270,15 +271,11 @@
           entry
           (loop))))))
 
-;; Theorem ICS-10d / [RED-NEG ICS-12b]: safe to reclaim iff EVERY active reader pins `r > retire-epoch`.
+;; Theorem ICS-10d / [RED-NEG ICS-12b]: SSOT delegation to `Runtime.InferenceContext`.
 (def (ics-qsbr-can-reclaim?
        (retire-epoch : :fixnum)
        (active-reader-epochs : :list)) => :boolean
-  (let loop ((rem active-reader-epochs))
-    (if (null? rem)
-      #t
-      (and (fx< retire-epoch (car rem))
-           (loop (cdr rem))))))
+  (org-context-qsbr-can-reclaim? retire-epoch active-reader-epochs))
 
 ;; Reclaims strictly those retired slabs cleared by ALL currently pinned readers.
 ;; Returns `(cons reclaimed-entries still-pinned-entries)`.

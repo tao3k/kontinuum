@@ -1,0 +1,353 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
+;;;
+;;; Closed-Loop Live Silicon Bridge connecting `EpistemicChatSession.`
+;;; (`epistemic-chat-session.ss`), the standalone SSOT `Runtime.InferenceContext`
+;;; package (`runtime/inference-context/`), and the Residency Silicon/Resonance
+;;; feature (`runtime/residency/features/inference-context/`):
+;;;   1. Model-blind hardware & GPU topology auto-discovery (`SWA` vs `Global` vs
+;;;      `GDN`, `head-dim`, `rotary-dim`, `rope-theta`, `kv-dtype`).
+;;;   2. Lossless multi-turn `OrgContext` x `C4` causal ingestion (`Root -> Q_t -> A_t`,
+;;;      `SCC = 0`, exact byte conservation, `extra-llm-calls = 0`).
+;;;   3. Live Metal 3 Hybrid Frequency-Split 3-Level Pyramidal audit over global
+;;;      attention FP16/FP32 KV tensors (`total-false-skips == 0`, monotonic
+;;;      Hybrid <= Box tightening, SWA/GDN layers excluded by topology).
+;;;   4. Wait-free CAS-COW `Context <-> Decode` Resonance Bus with strict deadband
+;;;      hysteresis, Dual-Channel Graph Jump (`ISO GQL` U `Pyramidal` + `RESONATED_WITH`
+;;;      writeback), and F12 `Proposer != Endorser` hot-turn trigger endorsement —
+;;;      strictly isolated from the primary `0-ULP` decode token stream
+;;;      (`EpistemicSessionIcsBridgeSafety.lean` Theorems 1..6 & `[RED-NEG 81..85]`).
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutexes, ZERO SpinLocks,
+;;; ZERO top-level mutable globals, ZERO hardcoded model tables or host paths.
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/compiler/stratum-graph-kv/core
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-session
+        :tao3k/kontinuum/runtime/inference-context/types
+        :tao3k/kontinuum/runtime/inference-context/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
+
+(export
+  (struct-out epistemic-chat-ics-silicon-audit)
+  (struct-out epistemic-chat-ics-turn-report)
+  (struct-out epistemic-chat-ics-bridge)
+  open-epistemic-chat-ics-bridge
+  epistemic-chat-ics-topology
+  epistemic-chat-ics-snapshot
+  epistemic-chat-ics-ingest-turn!
+  epistemic-chat-ics-live-pyramidal-audit!
+  epistemic-chat-ics-dual-jump!
+  epistemic-chat-ics-endorse-trigger!
+  epistemic-chat-ics-run-turn!
+  epistemic-chat-ics-stats
+  EpistemicChatIcsBridge.)
+
+(defstruct epistemic-chat-ics-silicon-audit
+  ((live-positions    : :fixnum)
+   (audited-layers    : :fixnum)
+   (total-blocks      : :fixnum)
+   (box-surviving     : :fixnum)
+   (hybrid-surviving  : :fixnum)
+   (total-false-skips : :fixnum)
+   (hybrid-dom-layers : :fixnum))
+  transparent: #t
+  final: #t)
+
+(defstruct epistemic-chat-ics-turn-report
+  ((turn-seq          : :fixnum)
+   (prompt-id         : :string)
+   (reply-id          : :string)
+   (reply-text        : :string)
+   (reply-ids         : :list)
+   (decode-ms         : :flonum)
+   (nan-count         : :fixnum)
+   (scc-zero?         : :boolean)
+   (durable-bytes     : :fixnum)
+   (extra-llm-calls   : :fixnum)
+   (resonance-action  : :symbol)
+   (resonance-tier    : :symbol)
+   (silicon-audit     : :t)
+   (jump-plan         : :t))
+  transparent: #t
+  final: #t)
+
+(defstruct epistemic-chat-ics-bridge
+  ((chat-drv-opt    : :t)       ;; `#f` (headless/PBT) or live `epistemic-chat-driver`
+   (topology-opt    : :t)       ;; `#f` or auto-discovered `ics-gpu-topology`
+   (budget          : hardware-context-budget)
+   (snap-box        : :t)       ;; wait-free CAS-COW atomic-box of `org-context-snapshot`
+   (bus             : ics-resonance-bus)
+   (tail-id-box     : :t)       ;; wait-free CAS-COW atomic-box of latest causal anchor ID
+   (turn-box        : :t)       ;; wait-free CAS-COW atomic-box of monotonic turn seq
+   (audits-box      : :t)       ;; wait-free CAS-COW atomic-box of last silicon audit
+   (extra-llm-calls : :fixnum)) ;; strictly `0` (Zero-LLM Maxwell invariant)
+  final: #t)
+
+(def (%cas-update! (box :~ atomic-box?) (fn : :procedure))
+  (let loop ()
+    (let* ((old (atomic-box-ref box (memory-order acquire)))
+           (nxt (fn old)))
+      (if (eq? (atomic-box-compare-and-swap! box old nxt (memory-order acquire-release)) old)
+        nxt
+        (loop)))))
+
+(def (%make-root-snapshot (cut-id : :string) (root-text : :string)) => org-context-snapshot
+  (let* ((empty (make-empty-org-context-snapshot cut-id))
+         (chash (c4-fnv1a-64-string (string-append "root|" root-text)))
+         (root  (org-context-atom
+                  "root" 0 0 '() 0 (string-length root-text) root-text chash
+                  #t #t 'org-root "slab:root:e1" 1 1
+                  '() '() '() 0.0 0.0)))
+    (let-values (((_ok? _why s1) (org-context-add-atom empty root)))
+      s1)))
+
+;; Open a closed-loop `EpistemicChatIcsBridge` wrapping either a live
+;; `epistemic-chat-driver` (auto-discovering GPU topology with zero model tables)
+;; or `#f` for pure algebraic/headless testing.
+(def (open-epistemic-chat-ics-bridge
+       chat-drv-opt
+       cut-id:         (cut-id "ics-live-cut")
+       root-text:      (root-text "* Session Root\n")
+       budget:         (budget (.@ LowSpecWorkstationBudget. budget))
+       fold-thresh:    (fold-thresh 25)
+       promote-thresh: (promote-thresh 75)) => epistemic-chat-ics-bridge
+  (let* ((topo (and (epistemic-chat-driver? chat-drv-opt)
+                    (let ((prog (model-session-graph
+                                  (epistemic-chat-driver-sess
+                                    (:- chat-drv-opt epistemic-chat-driver)))))
+                      (ics-discover-gpu-topology prog))))
+         (snap0 (%make-root-snapshot cut-id root-text))
+         (anchor-dig (number->string (c4-fnv1a-64-string (string-append cut-id "|" root-text))))
+         (bus (create-ics-resonance-bus
+                anchor-dig
+                fold-thresh: fold-thresh
+                promote-thresh: promote-thresh)))
+    (make-epistemic-chat-ics-bridge
+      chat-drv-opt
+      topo
+      budget
+      (make-atomic-box snap0)
+      bus
+      (make-atomic-box "root")
+      (make-atomic-box 0)
+      (make-atomic-box #f)
+      0)))
+
+(def (epistemic-chat-ics-topology (bridge : epistemic-chat-ics-bridge))
+  (epistemic-chat-ics-bridge-topology-opt bridge))
+
+(def (epistemic-chat-ics-snapshot (bridge : epistemic-chat-ics-bridge)) => org-context-snapshot
+  (atomic-box-ref (epistemic-chat-ics-bridge-snap-box bridge) (memory-order acquire)))
+
+;; Lossless causal turn ingestion (`parent -> Q_t -> A_t`) preserving `SCC = 0`
+;; and exact byte conservation with `0` extra LLM calls.
+(def (epistemic-chat-ics-ingest-turn!
+       (bridge : epistemic-chat-ics-bridge)
+       (prompt-text : :string)
+       (reply-text : :string))
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (let* ((tseq  (%cas-update! b.turn-box (lambda (n) (fx+ (:- n :fixnum) 1))))
+           (qid   (string-append "turn-q-" (number->string tseq)))
+           (aid   (string-append "turn-a-" (number->string tseq)))
+           (parent-id (atomic-box-ref b.tail-id-box (memory-order acquire))))
+      (%cas-update!
+        b.snap-box
+        (lambda (cur)
+          (let-values (((ok1 _w1 s1)
+                        (org-context-extend-causal-branch
+                          cur parent-id qid 1 prompt-text 'FOLLOWS)))
+            (if (not ok1)
+              cur
+              (let-values (((ok2 _w2 s2)
+                            (org-context-extend-causal-branch
+                              s1 qid aid 1 reply-text 'DERIVED_FROM)))
+                (if ok2 s2 s1))))))
+      (%cas-update! b.tail-id-box (lambda (_old) aid))
+      (values tseq qid aid))))
+
+;; Model-blind live Metal 3 Hybrid Frequency-Split 3-Level Pyramidal audit over
+;; ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
+;; `EpistemicSessionIcsBridgeSafety.lean` Theorem 4 & `[RED-NEG 83]`).
+(def (epistemic-chat-ics-live-pyramidal-audit!
+       (bridge : epistemic-chat-ics-bridge)
+       (live-positions : :fixnum)
+       margin: (margin 18.0)) => epistemic-chat-ics-silicon-audit
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (if (or (not (epistemic-chat-driver? b.chat-drv-opt))
+            (not (ics-gpu-topology? b.topology-opt))
+            (fx<= live-positions 0))
+      (make-epistemic-chat-ics-silicon-audit 0 0 0 0 0 0 0)
+      (let* ((prog (model-session-graph
+                     (epistemic-chat-driver-sess (:- b.chat-drv-opt epistemic-chat-driver))))
+             (topo (:- b.topology-opt ics-gpu-topology))
+             (layers (ics-gpu-topology-attn-layers topo))
+             (n-layers (vector-length layers))
+             (audited 0)
+             (tot-blks 0)
+             (box-surv 0)
+             (hyb-surv 0)
+             (tot-fs 0)
+             (dom-cnt 0))
+        (do ((li 0 (fx+ li 1))) ((fx>= li n-layers))
+          (let ((ly (vector-ref layers li)))
+            (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
+              (let-values (((idx keys-f32)
+                            (ics-build-live-layer-pyramid prog ly live-positions)))
+                (let* ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
+                       (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly)))
+                       (d     (ics-gpu-attn-layer-info-head-dim ly))
+                       (rmax  (let lp ((t 0) (m -1e30))
+                                (if (fx>= t live-positions)
+                                  m
+                                  (let ((off (fx* t d))
+                                        (dot 0.0))
+                                    (do ((j 0 (fx+ j 1))) ((fx>= j d))
+                                      (set! dot (fl+ dot (fl* (f32vector-ref q-f32 j)
+                                                              (f32vector-ref keys-f32 (fx+ off j))))))
+                                    (lp (fx+ t 1) (flmax m (fl* scale dot)))))))
+                       (qres  (ics-pyramidal-query-surviving idx q-f32 scale rmax margin: margin))
+                       (fs    (ics-pyramidal-verify-zero-false-skip
+                                idx keys-f32 q-f32 scale rmax qres margin: margin))
+                       (nblks (ics-pyramid-query-result-flat-leaf-count qres))
+                       (hsurv (length (ics-pyramid-query-result-surviving-leaves qres)))
+                       (cut   (fl- rmax margin))
+                       (bsurv (let lp ((bi 0) (c 0))
+                                (if (fx>= bi nblks)
+                                  c
+                                  (let* ((ts (fx* bi 32))
+                                         (te (fxmin live-positions (fx+ ts 32)))
+                                         (bub (fl* scale (ics-node-axis-box-upper-bound keys-f32 d ts te q-f32))))
+                                    (lp (fx+ bi 1) (if (fl> bub cut) (fx+ c 1) c)))))))
+                  (set! audited (fx+ audited 1))
+                  (set! tot-blks (fx+ tot-blks nblks))
+                  (set! box-surv (fx+ box-surv bsurv))
+                  (set! hyb-surv (fx+ hyb-surv hsurv))
+                  (set! tot-fs (fx+ tot-fs fs))
+                  (when (fx<= hsurv bsurv)
+                    (set! dom-cnt (fx+ dom-cnt 1))))))))
+        (let ((rep (make-epistemic-chat-ics-silicon-audit
+                     live-positions audited tot-blks box-surv hyb-surv tot-fs dom-cnt)))
+          (%cas-update! b.audits-box (lambda (_old) rep))
+          rep)))))
+
+;; Execute F9 Dual-Channel Graph Jump (`ISO GQL` U `Pyramidal` + `SCC=0` `RESONATED_WITH`
+;; writeback) atomically on the bridge's SSOT `org-context-snapshot`.
+(def (epistemic-chat-ics-dual-jump!
+       (bridge : epistemic-chat-ics-bridge)
+       (query : gql-jump-query)) => gql-jump-plan
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (let ((plan-out #f))
+      (%cas-update!
+        b.snap-box
+        (lambda (cur)
+          (let ((pl (org-gql-execute-dual-channel-jump cur query b.budget)))
+            (set! plan-out pl)
+            (gql-jump-plan-updated-snapshot pl))))
+      (:- plan-out gql-jump-plan))))
+
+;; Evaluate F12 Hot-Turn R1/AST Trigger under SSOT `Proposer != Endorser`.
+(def (epistemic-chat-ics-endorse-trigger!
+       (bridge : epistemic-chat-ics-bridge)
+       (proposal : hot-r1-trigger-proposal))
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (let ((ok-out #f)
+          (why-out 'uninitialized))
+      (%cas-update!
+        b.snap-box
+        (lambda (cur)
+          (let-values (((ok? why nxt) (org-gql-endorse-hot-trigger-proposal cur proposal)))
+            (set! ok-out ok?)
+            (set! why-out why)
+            nxt)))
+      (values ok-out why-out))))
+
+;; Execute a complete closed-loop live turn on `EpistemicChatSession.`:
+;;   1. Real Metal 3 prefill (`epistemic-chat-begin-turn!`) + decode (`epistemic-chat-generate-turn!`)
+;;   2. Lossless `OrgContext` x `C4` causal turn ingestion (`Root -> Q_t -> A_t`, `SCC=0`, `0` LLM calls)
+;;   3. Live Metal 3 Hybrid Frequency-Split 3-Level Pyramidal audit on global layers (`0` false skips)
+;;   4. Wait-free CAS-COW `ContextDecodeResonanceBus` step + F9 Dual-Channel Jump (`RESONATED_WITH`)
+;; Strictly preserves primary `0-ULP` decode output bit-for-bit (`Theorem 6`).
+(def (epistemic-chat-ics-run-turn!
+       (bridge : epistemic-chat-ics-bridge)
+       (prompt-text : :string)
+       (max-tokens : :fixnum)
+       sys-prompt: (sys-prompt #f)
+       audit-silicon?: (audit-silicon? #t)) => epistemic-chat-ics-turn-report
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (unless (epistemic-chat-driver? b.chat-drv-opt)
+      (error "epistemic-chat-ics-run-turn!: requires a live epistemic-chat-driver"))
+    (let ((drv (:- b.chat-drv-opt epistemic-chat-driver)))
+      (epistemic-chat-begin-turn! drv prompt-text sys-prompt)
+      (let-values (((reply-text reply-ids dec-ms nan-cnt)
+                    (epistemic-chat-generate-turn! drv max-tokens)))
+        (let-values (((tseq qid aid) (epistemic-chat-ics-ingest-turn! bridge prompt-text reply-text)))
+          (let* ((lpos    (fxmax 1 (length (epistemic-chat-driver-tape-ids drv))))
+                 (audit   (if audit-silicon?
+                            (epistemic-chat-ics-live-pyramidal-audit! bridge lpos)
+                            #f))
+                 (heat    (if (and audit (fx> (epistemic-chat-ics-silicon-audit-total-blocks audit) 0))
+                            (fxmin 100
+                              (fxquotient
+                                (fx* 100 (epistemic-chat-ics-silicon-audit-hybrid-surviving audit))
+                                (epistemic-chat-ics-silicon-audit-total-blocks audit)))
+                            50))
+                 (rdec    (ics-resonance-bus-step! b.bus aid heat 100 1000))
+                 (jump-pl (epistemic-chat-ics-dual-jump!
+                            bridge
+                            (gql-jump-query (list "root" qid) '* 2 '() 0.0 0.0 'star-causal-routed-top-m)))
+                 (snap    (epistemic-chat-ics-snapshot bridge)))
+            (make-epistemic-chat-ics-turn-report
+              tseq qid aid reply-text reply-ids dec-ms nan-cnt
+              (org-snapshot-scc-zero? snap)
+              (org-snapshot-total-bytes snap)
+              b.extra-llm-calls
+              (ics-resonance-decision-action rdec)
+              (ics-resonance-decision-next-tier rdec)
+              audit
+              jump-pl)))))))
+
+(def (epistemic-chat-ics-stats (bridge : epistemic-chat-ics-bridge)) => :list
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (let ((snap (epistemic-chat-ics-snapshot bridge))
+          (topo b.topology-opt)
+          (aud  (atomic-box-ref b.audits-box (memory-order acquire))))
+      `((turns            . ,(atomic-box-ref b.turn-box (memory-order acquire)))
+        (extra-llm-calls  . ,b.extra-llm-calls)
+        (atom-count       . ,(org-snapshot-atom-count snap))
+        (edge-count       . ,(org-snapshot-edge-count snap))
+        (durable-bytes    . ,(org-snapshot-total-bytes snap))
+        (scc-zero?        . ,(org-snapshot-scc-zero? snap))
+        (snapshot-epoch   . ,(org-context-snapshot-epoch snap))
+        (topology         . ,(and (ics-gpu-topology? topo)
+                                  (let ((t (:- topo ics-gpu-topology)))
+                                    `((n-swa    . ,(ics-gpu-topology-n-swa-layers t))
+                                      (swa-win  . ,(ics-gpu-topology-swa-window t))
+                                      (n-global . ,(ics-gpu-topology-n-global-layers t))
+                                      (n-gdn    . ,(ics-gpu-topology-n-gdn-layers t))
+                                      (has-gdn? . ,(ics-gpu-topology-has-gdn-layers? t))))))
+        (last-audit       . ,aud)
+        (resonance        . ,(ics-resonance-bus-telemetry b.bus))))))
+
+(.def (EpistemicChatIcsBridge. self [AlgorithmEngineBase.])
+  feature-name:        'residency-epistemic-chat-ics-closed-loop-bridge
+  implementation-name: 'ssot-org-context-metal-pyramidal-resonance-bridge
+  zero-ulp-exact?:     #t
+  zero-llm-indexing?:  #t
+  open:                open-epistemic-chat-ics-bridge
+  ingest-turn!:        epistemic-chat-ics-ingest-turn!
+  live-audit!:         epistemic-chat-ics-live-pyramidal-audit!
+  dual-jump!:          epistemic-chat-ics-dual-jump!
+  endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
+  run-turn!:           epistemic-chat-ics-run-turn!
+  stats:               epistemic-chat-ics-stats)

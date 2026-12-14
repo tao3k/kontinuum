@@ -26,6 +26,12 @@
 ;;; ZERO top-level mutable globals.
 
 (import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/inference-context/types
+                 kv-numerical-witness)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/lattice
+                 org-gql-certify-kv-witness)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
+                 org-indexing-satisfies-maxwell?)
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         "types.ss"
         "parser-plugin-bridge.ss"
@@ -141,13 +147,16 @@
 ;; ============================================================================
 
 (def (ics-kv-numerical-witness-admissible? (w : ics-kv-numerical-witness)) => :boolean
+  ;; Single Source of Truth delegation to standalone `Runtime.InferenceContext`.
   (using (g w :- ics-kv-numerical-witness)
-    (and g.gql-text-matched?
-         g.same-model-weights?
-         g.same-context-cut?
-         g.same-c4-origin?
-         g.bpe-seam-certified?
-         g.discourse-intact?)))
+    (org-gql-certify-kv-witness
+      (kv-numerical-witness
+        g.gql-text-matched?
+        g.same-model-weights?
+        g.same-context-cut?
+        g.same-c4-origin?
+        g.bpe-seam-certified?
+        g.discourse-intact?))))
 
 ;; ============================================================================
 ;; 2. F9: Dual-Channel Graph Jump (`ISO GQL + ASCENT` U `Pyramidal`) & Writeback
@@ -267,9 +276,9 @@
        (extra-llm-calls : :fixnum)) => ics-zero-llm-index-report
   (let* ((obs-cost   (fx+ l0-cst-cost (fx+ l1-piggyback-cost l2-dirty-cone-cost)))
          (net-work   (fx+ (fxmax 0 (fx- base-work saved-work)) obs-cost))
-         (maxwell-ok? (and (fx= extra-llm-calls 0)
+         (maxwell-ok? (and (org-indexing-satisfies-maxwell?
+                             extra-llm-calls l0-cst-cost l1-piggyback-cost l2-dirty-cone-cost saved-work)
                            (fx<= saved-work base-work)
-                           (fx< obs-cost saved-work)
                            (fx< net-work base-work)
                            (fx<= dirty-nodes total-nodes))))
     (make-ics-zero-llm-index-report

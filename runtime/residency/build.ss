@@ -367,4 +367,5 @@
         "features/idwr-mesh/actor-amb"
         "features/subspace-head-bank/bank"
         "features/subspace-head-bank/governor"
+        "epistemic-chat-ics-bridge"
         "multi-island-route-and-fingerprint-policy")))
