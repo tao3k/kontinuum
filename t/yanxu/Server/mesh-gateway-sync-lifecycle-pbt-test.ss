@@ -35,24 +35,21 @@
         mesh-gateway-extra-unit-test)
 
 (def (%make-mock-gw (max-conns 8) (models '()))
-  (let* ((st      (make-vector 16 0))
-         (gw-ctrl (new-mesh-gateway-ctrl
+  (let* ((gw-ctrl (new-mesh-gateway-ctrl
                     max-conns: max-conns
                     active-models: models
                     init-phys-mb: 210
                     init-mtl-mb: 160
                     init-headroom-mb: 8192
-                    init-resident-mb: 190
-                    legacy-stats-vec: st))
+                    init-resident-mb: 190))
          (gw      (.o ctrl: gw-ctrl
                       gpu-mutex: (make-completion-fifo-gate 'mock-gateway-gpu)
                       server-box: (box #f)
                       thread-box: (box #f)
-                      running-box: (box #f)
-                      stats: st)))
+                      running-box: (box #f))))
     (for-each (lambda (_v) (void))
       (list (.@ gw ctrl) (.@ gw gpu-mutex) (.@ gw server-box)
-            (.@ gw thread-box) (.@ gw running-box) (.@ gw stats)))
+            (.@ gw thread-box) (.@ gw running-box)))
     gw))
 
 (def (%sum-alist-counts alist)

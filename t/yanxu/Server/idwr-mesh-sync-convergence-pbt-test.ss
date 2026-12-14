@@ -15,7 +15,7 @@
 
 (import :std/test
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@ .call)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
@@ -146,7 +146,7 @@
       (check (and (member "REQ-IMSC-6" formal-requirements) #t) => #t))
 
     (test-case "ControlPlaneProtocolBase.with-lock unwinds on exception AND SRFI-226 call/cc escape"
-      (let ((router (.o mtx: (make-mutex 'imsc-escape-test))))
+      (let ((router (.o mtx: (make-completion-fifo-gate 'imsc-escape-test))))
         (check-exception
           (.call ControlPlaneProtocolBase. with-lock router
             (lambda () (error "deliberate-error")))

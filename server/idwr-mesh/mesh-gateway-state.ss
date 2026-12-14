@@ -144,8 +144,7 @@
    dynamic-config-syncs-af
    stats-snap-ab
    stats-publish-mtx
-   drain-comp-ab
-   legacy-stats-vec)
+   drain-comp-ab)
   transparent: #t)
 
 (def (new-mesh-gateway-ctrl
@@ -154,8 +153,7 @@
        init-phys-mb:     (init-phys 0)
        init-mtl-mb:      (init-mtl 0)
        init-headroom-mb: (init-hr 0)
-       init-resident-mb: (init-res 0)
-       legacy-stats-vec: (legacy-vec #f))
+       init-resident-mb: (init-res 0))
   (let* ((cap (if (and (fixnum? max-conns) (fx> max-conns 0))
                 max-conns
                 +mesh-gateway-default-max-conns+))
@@ -181,8 +179,7 @@
       (make-atomic-fxbox 0)
       (make-atomic-box snap)
       (make-completion-fifo-gate 'mesh-gateway-stats-publish)
-      (make-atomic-box #f)
-      legacy-vec)))
+      (make-atomic-box #f))))
 
 ;; Profile-configured active model catalog accessors (wait-free atomic reads).
 (def (mesh-gateway-active-models ctrl)
@@ -525,27 +522,8 @@
            (nxt    (make-mesh-gateway-stats-snap
                      tot toks einv eext eesc reld sqw sgm by-mdl
                      pph pmt mhr resm anon ninf neon endo-us)))
-      ;; Atomically publish the consistent immutable snapshot first.
+      ;; Atomically publish the consistent immutable snapshot as sole authority.
       (atomic-box-set! (mesh-gateway-ctrl-stats-snap-ab ctrl) nxt)
-      ;; Mirror legacy 16-slot vector for external callers inspecting `(.@ gw stats)`.
-      (let ((st (mesh-gateway-ctrl-legacy-stats-vec ctrl)))
-        (when (and (vector? st) (fx>= (vector-length st) 16))
-          (vector-set! st 0 tot)
-          (vector-set! st 1 toks)
-          (vector-set! st 2 einv)
-          (vector-set! st 3 eext)
-          (vector-set! st 4 eesc)
-          (vector-set! st 5 reld)
-          (vector-set! st 6 sqw)
-          (vector-set! st 7 sgm)
-          (vector-set! st 8 pph)
-          (vector-set! st 9 pmt)
-          (vector-set! st 10 mhr)
-          (vector-set! st 11 resm)
-          (vector-set! st 12 anon)
-          (vector-set! st 13 ninf)
-          (vector-set! st 14 neon)
-          (vector-set! st 15 endo-us)))
       nxt)))
 
 (def (mesh-gateway-sync-telemetry-alist ctrl)

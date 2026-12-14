@@ -159,17 +159,7 @@
   adaptive-pool-atomic:     #f
   admin-token:              #f
   admission-mtx:            #f
-  in-flight-box:            #f
-  max-in-flight-box:        #f
-  serialized-count-box:     #f
-  hibernated-box:           #f
-  srv-box:                  #f
-  run-box:                  #f
   thread-box:               #f
-  barrier-armed-box:        #f
-  disconnect-aborts-box:    #f
-  tokens-saved-box:         #f
-  last-disconn-sent-box:    #f
   in-flight-atomic:         #f
   max-in-flight-atomic:     #f
   serialized-count-atomic:  #f
@@ -194,17 +184,7 @@
          (actor-ab    (make-atomic-box #f))
          (apool-ab    (make-atomic-box #f))
          (admit-tail  (make-atomic-box #f))
-         (in-fl-b     (box 0))
-         (max-if-b    (box 0))
-         (ser-b       (box 0))
-         (hib-b       (box #f))
-         (srv-b       (box #f))
-         (run-b       (box #f))
          (thr-b       (box #f))
-         (bar-b       (box 0))
-         (dis-b       (box 0))
-         (tok-b       (box 0))
-         (lds-b       (box 0))
          (in-fl-a     (make-atomic-fxbox 0))
          (max-if-a    (make-atomic-fxbox 0))
          (ser-a       (make-atomic-fxbox 0))
@@ -233,17 +213,7 @@
              adaptive-pool-atomic:     apool-ab
              admin-token:              p-admin-token
              admission-mtx:            admit-tail
-             in-flight-box:            in-fl-b
-             max-in-flight-box:        max-if-b
-             serialized-count-box:     ser-b
-             hibernated-box:           hib-b
-             srv-box:                  srv-b
-             run-box:                  run-b
              thread-box:               thr-b
-             barrier-armed-box:        bar-b
-             disconnect-aborts-box:    dis-b
-             tokens-saved-box:         tok-b
-             last-disconn-sent-box:    lds-b
              in-flight-atomic:         in-fl-a
              max-in-flight-atomic:     max-if-a
              serialized-count-atomic:  ser-a
@@ -261,16 +231,7 @@
     (.@ gw adaptive-pool-atomic)
     (.@ gw admin-token)
     (.@ gw admission-mtx)
-    (.@ gw in-flight-box)
-    (.@ gw max-in-flight-box)
-    (.@ gw serialized-count-box)
-    (.@ gw hibernated-box)
-    (.@ gw srv-box)
-    (.@ gw run-box)
-    (.@ gw barrier-armed-box)
-    (.@ gw disconnect-aborts-box)
-    (.@ gw tokens-saved-box)
-    (.@ gw last-disconn-sent-box)
+    (.@ gw thread-box)
     (.@ gw in-flight-atomic)
     (.@ gw max-in-flight-atomic)
     (.@ gw serialized-count-atomic)
@@ -297,21 +258,16 @@
         (lambda ()
           (unless entered?
             (set! entered? #t)
-            (let* ((cur  (delimited-gateway-counter-add! (.@ gw in-flight-atomic) 1))
-                   (mval (delimited-gateway-record-max-in-flight! (.@ gw max-in-flight-atomic) cur))
-                   (ser  (delimited-gateway-counter-add! (.@ gw serialized-count-atomic) 1)))
-              (set-box! (.@ gw in-flight-box) cur)
-              (set-box! (.@ gw max-in-flight-box) mval)
-              (set-box! (.@ gw serialized-count-box) ser))))
+            (let ((cur (delimited-gateway-counter-add! (.@ gw in-flight-atomic) 1)))
+              (delimited-gateway-record-max-in-flight! (.@ gw max-in-flight-atomic) cur)
+              (delimited-gateway-counter-add! (.@ gw serialized-count-atomic) 1))))
         thunk
         (lambda ()
           (when entered?
             (set! entered? #f)
-            (let* ((prev-c (atomic-fxbox-fetch-sub! (.@ gw in-flight-atomic) 1 (memory-order acquire-release)))
-                   (rem    (max 0 (fx- prev-c 1))))
+            (let ((prev-c (atomic-fxbox-fetch-sub! (.@ gw in-flight-atomic) 1 (memory-order acquire-release))))
               (when (fx< prev-c 1)
-                (delimited-gateway-counter-set! (.@ gw in-flight-atomic) 0))
-              (set-box! (.@ gw in-flight-box) rem)))
+                (delimited-gateway-counter-set! (.@ gw in-flight-atomic) 0))))
           (unless released?
             (set! released? #t)
             (let ((was (atomic-box-compare-and-swap! tail-box my-done #f (memory-order acquire-release))))
@@ -462,7 +418,6 @@
                           (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
                           (force-output conn))))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
-                    (set-box! (.@ gw barrier-armed-box) 1)
                     (unless (unbox disconn?)
                       (with-idwr-commit-barrier
                         (lambda ()
@@ -472,14 +427,11 @@
                         (with-catch
                           (lambda (_e)
                             (set-box! disconn? #t)
-                            (let* ((ab-cnt (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1))
-                                   (sent-n (max 1 step))
-                                   (delta  (max 0 (- max-toks (+ step 1))))
-                                   (ts-cnt (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)))
-                              (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)
-                              (set-box! (.@ gw disconnect-aborts-box) ab-cnt)
-                              (set-box! (.@ gw last-disconn-sent-box) sent-n)
-                              (set-box! (.@ gw tokens-saved-box) ts-cnt)))
+                            (let ((sent-n (max 1 step))
+                                  (delta  (max 0 (- max-toks (+ step 1)))))
+                              (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
+                              (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
+                              (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
                           (lambda ()
                             (http-send-sse-json! conn
                               (hash ("id" "chatcmpl-kont")
@@ -629,8 +581,6 @@
          (ready (make-completion 'kont-openai-sse-gw-ready)))
     (delimited-gateway-flag-set! (.@ gw srv-atomic) srv)
     (delimited-gateway-flag-set! run-a #t)
-    (set-box! (.@ gw srv-box) srv)
-    (set-box! (.@ gw run-box) #t)
     (let ((th (spawn-actor
                 (lambda ()
                   (actor-local-state)
@@ -663,9 +613,7 @@
 ;;   4. Close & drain adaptive pool (`'closed` fail-closed), then stop config Actor.
 (def (stop-openai-sse-gateway! gw)
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
-  (set-box! (.@ gw run-box) #f)
-  (let ((srv (or (delimited-gateway-flag-ref (.@ gw srv-atomic))
-                 (unbox (.@ gw srv-box)))))
+  (let ((srv (delimited-gateway-flag-ref (.@ gw srv-atomic))))
     (when srv (with-catch void (lambda () (host-port-close! srv)))))
   (let ((th (unbox (.@ gw thread-box))))
     (when (thread? th)

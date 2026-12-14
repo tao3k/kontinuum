@@ -100,7 +100,7 @@
              (ep   (vector-ref snap 0))
              ;; Stale step from older epoch MUST abort without mutating accumulator!
              (st-res (traffic-governance-step-canary-bresenham! r (fx- ep 1)))
-             (acc-after-stale (unbox (.@ (.@ r traffic-gov-state) canary-acc-box))))
+             (acc-after-stale (traffic-governance-canary-acc r)))
         ;; Run exact 100 steps at current epoch -> must pick canary exactly `weight` times!
         (let lp ((i 0) (hits 0) (in-bound? #t))
           (if (fx>= i 100)
@@ -109,7 +109,7 @@
                  (= hits weight)
                  in-bound?)
             (let* ((res (traffic-governance-step-canary-bresenham! r ep))
-                   (acc (unbox (.@ (.@ r traffic-gov-state) canary-acc-box))))
+                   (acc (traffic-governance-canary-acc r)))
               (lp (fx+ i 1)
                   (if (eq? res 'canary) (fx+ hits 1) hits)
                   (and in-bound? (>= acc 0) (< acc 100))))))))
@@ -222,7 +222,7 @@
         (check (traffic-governance-alist-ref r2 'ok #f) => #t)
         (check (traffic-governance-alist-ref sn2 'canary-weight-percent 0) => 25)
         (check (> (traffic-governance-alist-ref sn2 'canary-epoch 0) e1) => #t)
-        (check (unbox (.@ (.@ r traffic-gov-state) canary-acc-box)) => 0))))
+        (check (traffic-governance-canary-acc r) => 0))))
 
   (test-case "Tracked CLOS-MOP Engine, TelemetryCollector, Metrics & Composed Pipeline"
     (let* ((r    (%make-mock-router))

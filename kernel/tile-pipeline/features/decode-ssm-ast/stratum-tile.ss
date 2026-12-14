@@ -57,7 +57,7 @@
         Ptq1FastCodec.
         FastDecodeSchedule.
         Coalesced1Sg2RowSchedule.
-        LegacySub8Schedule.
+        Sub8ZeroSramSchedule.
         FastDecodeOp.
         FastGemvOp.
         FastFusedSwiGLUOp.
@@ -204,7 +204,7 @@
 ;;; =========================================================================
 
 (.def (FastDecodeSchedule. self [])
-  schedule-id: 'legacy-sub8
+  schedule-id: 'sub8-zero-sram
   rows-per-sg: 4
   sg-per-tg: 1
   threads-per-row: 8
@@ -224,8 +224,8 @@
                      (.@ self .tg-threads)
                      (.@ self sram-bytes))))
 
-(.def (LegacySub8Schedule. @ FastDecodeSchedule.)
-  schedule-id: 'legacy-sub8
+(.def (Sub8ZeroSramSchedule. @ FastDecodeSchedule.)
+  schedule-id: 'sub8-zero-sram
   rows-per-sg: 4 sg-per-tg: 1 threads-per-row: 8 sram-bytes: 0)
 
 (.def (Coalesced1Sg2RowSchedule. @ FastDecodeSchedule.)
@@ -267,31 +267,31 @@
 
 (.def (Bf16FastCodec. @ FastDecodeCodec.)
   dtype: 'bf16 msl-tag: 'bf16 block-elems: 16 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Fp8E4m3FastCodec. @ FastDecodeCodec.)
   dtype: 'fp8_e4m3 msl-tag: 'fp8_e4m3 block-elems: 16 vec-bits: 128 uses-scale?: #t
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Q80FastCodec. @ FastDecodeCodec.)
   dtype: 'q8_0 msl-tag: 'q8_0 block-elems: 32 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Q4KMFastCodec. @ FastDecodeCodec.)
   dtype: 'q4_k_m msl-tag: 'q4_k block-elems: 256 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Q6KFastCodec. @ FastDecodeCodec.)
   dtype: 'q6_k msl-tag: 'q6_k block-elems: 256 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Mxfp4FastCodec. @ FastDecodeCodec.)
   dtype: 'mxfp4 msl-tag: 'mxfp4 block-elems: 32 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (Ptq1FastCodec. @ FastDecodeCodec.)
   dtype: 'ptq1_0 msl-tag: 'ptq1_0 block-elems: 128 vec-bits: 128 uses-scale?: #f
-  default-schedule: LegacySub8Schedule.)
+  default-schedule: Sub8ZeroSramSchedule.)
 
 (.def (FastDecodeOp. self [])
   op-kind: 'gemv
@@ -327,17 +327,17 @@
 
 (.defmethod (synthesize-fast-decode-kernel (codec (prototype Bf16FastCodec.))
                                            (op (prototype FastGemvOp.))
-                                           (schedule (prototype LegacySub8Schedule.)))
+                                           (schedule (prototype Sub8ZeroSramSchedule.)))
   (stage-msl-fast-gemv-bf16))
 
 (.defmethod (synthesize-fast-decode-kernel (codec (prototype Bf16FastCodec.))
                                            (op (prototype FastFusedSwiGLUOp.))
-                                           (schedule (prototype LegacySub8Schedule.)))
+                                           (schedule (prototype Sub8ZeroSramSchedule.)))
   (stage-msl-fast-fused-swiglu-bf16))
 
 (.defmethod (synthesize-fast-decode-kernel (codec (prototype Bf16FastCodec.))
                                            (op (prototype FastFusedMultiProjOp.))
-                                           (schedule (prototype LegacySub8Schedule.)))
+                                           (schedule (prototype Sub8ZeroSramSchedule.)))
   (stage-msl-fast-fused-multi-bf16))
 
 (.defmethod (synthesize-fast-decode-kernel (codec (prototype FastDecodeCodec.))

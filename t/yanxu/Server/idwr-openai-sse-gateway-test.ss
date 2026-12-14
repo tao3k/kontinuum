@@ -16,6 +16,7 @@
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (def (must cond msg . args)
@@ -95,7 +96,7 @@
              (g-done?  (%has? r-gemma "data: [DONE]"))
              (sse200?  (and (%has? r-qwen "text/event-stream") (%has? r-gemma "text/event-stream")))
              (park-ok? (and (%has? r-park "200 OK") (%has? r-park "\"active_big\":0")))
-             (bar-arm  (unbox (.@ gw barrier-armed-box)))
+             (bar-arm  (delimited-gateway-counter-ref (.@ gw barrier-armed-atomic)))
              (max-ab   (unbox (.@ plane max-active-big-box)))
              (nan-tot  (unbox (.@ plane total-nan-box)))
              (_        (stop-openai-sse-gateway! gw))

@@ -76,7 +76,7 @@
           (.@ gw cross-transfer) (.@ gw cluster-router) (.@ gw paged-bank)
           (.@ gw plas-state) (.@ gw lifecycle) (.@ gw qwen-slot) (.@ gw gemma-slot)
           (.@ gw gpu-mutex) (.@ gw server-box) (.@ gw thread-box)
-          (.@ gw running-box) (.@ gw stats)))
+          (.@ gw running-box)))
   gw)
 
 ;; Primary Profile-driven gateway constructor: accepts ANY non-empty list of
@@ -169,15 +169,13 @@
                  (mt0 (%req-key m0 'mtl-alloc-mb))
                  (hr0 (%req-key m0 'darwin-headroom-mb))
                  (rs0 (%req-key m0 'resident-mb))
-                 (stats-vec (vector 0 0 0 0 0 0 0 0 p0 mt0 hr0 rs0 0 0 0 0))
                  (gw-ctrl (new-mesh-gateway-ctrl
                             max-conns:        p-max-conns
                             active-models:    live-specs
                             init-phys-mb:     p0
                             init-mtl-mb:      mt0
                             init-headroom-mb: hr0
-                            init-resident-mb: rs0
-                            legacy-stats-vec: stats-vec))
+                            init-resident-mb: rs0))
                  (qslot (or (%find-slot-by-family-hint slot-pairs "qwen") (cdar slot-pairs)))
                  (gslot (or (%find-slot-by-family-hint slot-pairs "gemma") last-slot))
                  (gw (.o (:: @ UnifiedMeshServingGateway.)
@@ -202,8 +200,7 @@
                          gpu-mutex:       (make-completion-fifo-gate 'unified-8d-gpu)
                          server-box:      (box #f)
                          thread-box:      (box #f)
-                         running-box:     (box #f)
-                         stats:           stats-vec)))
+                         running-box:     (box #f))))
             (%materialize-gateway-slots! gw)))))))
 
 ;; Open a serving gateway directly from `Runtime.config`'s unified `models` domain

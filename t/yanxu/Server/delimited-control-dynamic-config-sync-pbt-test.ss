@@ -256,9 +256,8 @@
         (check (delimited-gateway-with-serialized-admission! gw (lambda () 'reentered-ok))
                => 'reentered-ok)
         (check (delimited-gateway-counter-ref (.@ gw in-flight-atomic)) => 0)
-        (check (unbox (.@ gw in-flight-box)) => 0)
-        (check (unbox (.@ gw max-in-flight-box)) => 1)
-        (check (unbox (.@ gw serialized-count-box)) => 3)))
+        (check (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic)) => 1)
+        (check (delimited-gateway-counter-ref (.@ gw serialized-count-atomic)) => 3)))
 
     (test-case "live loopback HTTP gateway serves dynamic /v1/models, /health, and /v1/admin/config/*"
       (let* ((port 19691)

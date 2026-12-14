@@ -11,6 +11,7 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (def (%str-contains? hay needle)
@@ -115,13 +116,13 @@
                          (%str-contains? r3 "\"completion_tokens\":6")))
              (h-ok  (and (%str-contains? rh "200 OK") (%str-contains? rh "\"coord_gpu_mb\":0")))
              (comp-n (+ (if c1-ok 1 0) (if c2-ok 1 0) (if c3-ok 1 0)))
-             (max-if (unbox (.@ gw max-in-flight-box))))
+             (max-if (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic))))
         (displayln "[1-concurrent-3clients] c1_qwen_sse=" c1-ok
                    " c2_gemma_sse=" c2-ok
                    " c3_nonstream_json=" c3-ok
                    " lockfree_health=" h-ok
                    " max_in_flight_big=" max-if
-                   " serialized_ops=" (unbox (.@ gw serialized-count-box)))
+                   " serialized_ops=" (delimited-gateway-counter-ref (.@ gw serialized-count-atomic)))
         (unless (and (= comp-n 3) h-ok (= max-if 1))
           (error "Phase 40 Step 1 concurrent admission failed" comp-n h-ok max-if))
 

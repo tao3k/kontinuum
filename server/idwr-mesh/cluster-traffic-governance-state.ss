@@ -21,6 +21,7 @@
   traffic-governance-state-ctrl
   traffic-governance-current-proto
   traffic-governance-canary-snapshot
+  traffic-governance-canary-acc
   traffic-governance-bump-counter!
   traffic-governance-bump-firewall-reject!
   cluster-traffic-governance-enter-inflight!
@@ -48,7 +49,7 @@
    canary-snap-atom       ;; immutable #(epoch target weight)
    proto-epoch-atom
    canary-epoch-atom
-   canary-acc-box         ;; exact integer in [0, 99], guarded by state-mu
+   canary-acc-atom        ;; atomic exact integer in [0, 99], mutated under state-mu
    buckets-tbl            ;; hash-table: tenant-key -> #(milli-tokens last-ms)
    fifo-head              ;; list (oldest at head)
    fifo-tail              ;; list (newest at head, reversed on drain)
@@ -64,8 +65,7 @@
    critical-admitted-atom
    overflow-hits-atom
    stale-canary-aborts-atom
-   firewall-rejects-atom
-   legacy-st)
+   firewall-rejects-atom)
   transparent: #f)
 
 (def (%now-ms)
@@ -140,24 +140,6 @@
                       (%fifo-push! ctrl k)
                       (lp (fx- remaining 1)))))))))))))
 
-(def (%mirror-legacy-boxes! ctrl)
-  (let ((st (traffic-governance-ctrl-legacy-st ctrl)))
-    (when st
-      (let ((proto (atomic-box-ref (traffic-governance-ctrl-proto-atom ctrl)))
-            (csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl))))
-        (set-box! (.@ st proto-box) proto)
-        (set-box! (.@ st canary-target-box) (vector-ref csnap 1))
-        (set-box! (.@ st canary-weight-box) (vector-ref csnap 2))
-        (set-box! (.@ st canary-acc-box) (unbox (traffic-governance-ctrl-canary-acc-box ctrl)))
-        (set-box! (.@ st inflight-box) (atomic-fxbox-ref (traffic-governance-ctrl-inflight-atom ctrl)))
-        (set-box! (.@ st canary-routes-box) (atomic-fxbox-ref (traffic-governance-ctrl-canary-routes-atom ctrl)))
-        (set-box! (.@ st stable-routes-box) (atomic-fxbox-ref (traffic-governance-ctrl-stable-routes-atom ctrl)))
-        (set-box! (.@ st affinity-pinned-box) (atomic-fxbox-ref (traffic-governance-ctrl-affinity-pinned-atom ctrl)))
-        (set-box! (.@ st canary-fallbacks-box) (atomic-fxbox-ref (traffic-governance-ctrl-canary-fallbacks-atom ctrl)))
-        (set-box! (.@ st ratelimit-429-box) (atomic-fxbox-ref (traffic-governance-ctrl-ratelimit-atom ctrl)))
-        (set-box! (.@ st priority-shed-503-box) (atomic-fxbox-ref (traffic-governance-ctrl-priority-shed-atom ctrl)))
-        (set-box! (.@ st critical-admitted-box) (atomic-fxbox-ref (traffic-governance-ctrl-critical-admitted-atom ctrl)))))))
-
 (def (make-cluster-traffic-governance-state max-buckets: (max-buckets +traffic-governance-default-max-buckets+))
   (let* ((cap       (if (and (fixnum? max-buckets) (fx> max-buckets 0))
                       max-buckets
@@ -173,7 +155,7 @@
                       (make-atomic-box (vector 1 "" 0))
                       (make-atomic-fxbox 1)
                       (make-atomic-fxbox 1)
-                      (box 0)
+                      (make-atomic-fxbox 0)
                       buckets
                       '()
                       '()
@@ -189,104 +171,50 @@
                       (make-atomic-fxbox 0)
                       (make-atomic-fxbox 0)
                       (make-atomic-fxbox 0)
-                      (make-atomic-fxbox 0)
-                      #f))
-         (st        (.o proto-box:            (box def-proto)
-                        canary-target-box:    (box "")
-                        canary-weight-box:    (box 0)
-                        canary-acc-box:       (box 0)
-                        tenant-buckets:       buckets
-                        inflight-box:         (box 0)
-                        canary-routes-box:    (box 0)
-                        stable-routes-box:    (box 0)
-                        affinity-pinned-box:  (box 0)
-                        canary-fallbacks-box: (box 0)
-                        ratelimit-429-box:    (box 0)
-                        priority-shed-503-box:(box 0)
-                        critical-admitted-box:(box 0)
-                        gov-ctrl:             ctrl)))
-    (set! (traffic-governance-ctrl-legacy-st ctrl) st)
+                      (make-atomic-fxbox 0)))
+         (st        (.o tenant-buckets: buckets
+                        gov-ctrl:       ctrl)))
     ;; Eagerly materialize POO slots on the returned state object for lock-free fan-out reads.
-    (for-each (lambda (s) (.ref st s))
-              '(proto-box canary-target-box canary-weight-box canary-acc-box
-                tenant-buckets inflight-box canary-routes-box stable-routes-box
-                affinity-pinned-box canary-fallbacks-box ratelimit-429-box
-                priority-shed-503-box critical-admitted-box gov-ctrl))
+    (.@ st tenant-buckets)
+    (.@ st gov-ctrl)
     st))
 
 (def (traffic-governance-state-ctrl r)
   (.@ (.@ r traffic-gov-state) gov-ctrl))
 
 (def (traffic-governance-current-proto r)
-  (let* ((st    (.@ r traffic-gov-state))
-         (ctrl  (.@ st gov-ctrl))
-         (aproto (atomic-box-ref (traffic-governance-ctrl-proto-atom ctrl)))
-         (lproto (unbox (.@ st proto-box))))
-    ;; Honor external snapshot-restore mutations if legacy proto-box was replaced directly.
-    (if (and lproto (not (eq? lproto aproto)))
-      (begin
-        (atomic-box-set! (traffic-governance-ctrl-proto-atom ctrl) lproto)
-        lproto)
-      aproto)))
+  (atomic-box-ref (traffic-governance-ctrl-proto-atom (traffic-governance-state-ctrl r))))
 
 (def (traffic-governance-canary-snapshot r)
-  (let* ((st    (.@ r traffic-gov-state))
-         (ctrl  (.@ st gov-ctrl))
-         (csnap (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
-         (ltgt  (unbox (.@ st canary-target-box)))
-         (lw    (unbox (.@ st canary-weight-box))))
-    ;; Sync if external cluster-state-snapshot restore replaced legacy canary boxes directly.
-    (if (and (string? ltgt) (integer? lw) (exact? lw)
-             (or (not (string=? ltgt (vector-ref csnap 1)))
-                 (not (= lw (vector-ref csnap 2)))))
-      (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
-        (let* ((eff-w (if (and (> (string-length ltgt) 0) (>= lw 0) (<= lw +traffic-governance-canary-weight-max+))
-                        lw 0))
-               (ne    (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl)))
-               (ns    (vector ne ltgt eff-w)))
-          (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) ns)
-          (set-box! (traffic-governance-ctrl-canary-acc-box ctrl) 0)
-          (set-box! (.@ st canary-weight-box) eff-w)
-          (set-box! (.@ st canary-acc-box) 0)
-          ns))
-      csnap)))
+  (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom (traffic-governance-state-ctrl r))))
+
+(def (traffic-governance-canary-acc r)
+  (atomic-fxbox-ref (traffic-governance-ctrl-canary-acc-atom (traffic-governance-state-ctrl r))))
 
 (def (traffic-governance-bump-counter! r slot)
-  (let ((ctrl (traffic-governance-state-ctrl r))
-        (st   (.@ r traffic-gov-state)))
-    (let-values (((ab legacy-slot)
-                  (case slot
-                    ((canary-routes-box)     (values (traffic-governance-ctrl-canary-routes-atom ctrl) 'canary-routes-box))
-                    ((stable-routes-box)     (values (traffic-governance-ctrl-stable-routes-atom ctrl) 'stable-routes-box))
-                    ((affinity-pinned-box)   (values (traffic-governance-ctrl-affinity-pinned-atom ctrl) 'affinity-pinned-box))
-                    ((canary-fallbacks-box)  (values (traffic-governance-ctrl-canary-fallbacks-atom ctrl) 'canary-fallbacks-box))
-                    ((ratelimit-429-box)     (values (traffic-governance-ctrl-ratelimit-atom ctrl) 'ratelimit-429-box))
-                    ((priority-shed-503-box) (values (traffic-governance-ctrl-priority-shed-atom ctrl) 'priority-shed-503-box))
-                    ((critical-admitted-box) (values (traffic-governance-ctrl-critical-admitted-atom ctrl) 'critical-admitted-box))
-                    (else                    (values #f #f)))))
-      (when ab
-        (let ((nv (%atomic-fx-inc! ab)))
-          (set-box! (.ref st legacy-slot) nv)
-          nv)))))
+  (let* ((ctrl (traffic-governance-state-ctrl r))
+         (ab   (case slot
+                 ((canary-routes-box)     (traffic-governance-ctrl-canary-routes-atom ctrl))
+                 ((stable-routes-box)     (traffic-governance-ctrl-stable-routes-atom ctrl))
+                 ((affinity-pinned-box)   (traffic-governance-ctrl-affinity-pinned-atom ctrl))
+                 ((canary-fallbacks-box)  (traffic-governance-ctrl-canary-fallbacks-atom ctrl))
+                 ((ratelimit-429-box)     (traffic-governance-ctrl-ratelimit-atom ctrl))
+                 ((priority-shed-503-box) (traffic-governance-ctrl-priority-shed-atom ctrl))
+                 ((critical-admitted-box) (traffic-governance-ctrl-critical-admitted-atom ctrl))
+                 (else                    #f))))
+    (when ab
+      (%atomic-fx-inc! ab))))
 
 (def (traffic-governance-bump-firewall-reject! r)
   (%atomic-fx-inc! (traffic-governance-ctrl-firewall-rejects-atom (traffic-governance-state-ctrl r))))
 
 ;; Wait-free inflight entry returning previous inflight count.
 (def (cluster-traffic-governance-enter-inflight! r)
-  (let* ((ctrl (traffic-governance-state-ctrl r))
-         (st   (.@ r traffic-gov-state))
-         (pre  (atomic-fxbox-fetch-add! (traffic-governance-ctrl-inflight-atom ctrl) 1)))
-    (set-box! (.@ st inflight-box) (fx+ pre 1))
-    pre))
+  (atomic-fxbox-fetch-add! (traffic-governance-ctrl-inflight-atom (traffic-governance-state-ctrl r)) 1))
 
 ;; Wait-free saturating inflight exit guaranteed >= 0.
 (def (cluster-traffic-governance-leave-inflight! r)
-  (let* ((ctrl (traffic-governance-state-ctrl r))
-         (st   (.@ r traffic-gov-state))
-         (nxt  (%atomic-fx-dec-floor-zero! (traffic-governance-ctrl-inflight-atom ctrl))))
-    (set-box! (.@ st inflight-box) nxt)
-    nxt))
+  (%atomic-fx-dec-floor-zero! (traffic-governance-ctrl-inflight-atom (traffic-governance-state-ctrl r))))
 
 ;; Evaluates per-tenant exact-integer milli-token fairness under per-state mutex-guard:
 ;;   - Returns 'rate-limited if tenant (or shared overflow bucket) has < 1000 milli-tokens.
@@ -357,8 +285,7 @@
 
 ;; Epoch-fenced Bresenham accumulator step: returns 'canary, 'stable, or 'stale-epoch.
 (def (traffic-governance-step-canary-bresenham! r observed-epoch)
-  (let ((ctrl (traffic-governance-state-ctrl r))
-        (st   (.@ r traffic-gov-state)))
+  (let ((ctrl (traffic-governance-state-ctrl r)))
     (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
       (let* ((csnap     (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
              (cur-epoch (vector-ref csnap 0))
@@ -367,16 +294,14 @@
           (begin
             (%atomic-fx-inc! (traffic-governance-ctrl-stale-canary-aborts-atom ctrl))
             'stale-epoch)
-          (let* ((ab   (traffic-governance-ctrl-canary-acc-box ctrl))
-                 (next (+ (unbox ab) weight)))
+          (let* ((ab   (traffic-governance-ctrl-canary-acc-atom ctrl))
+                 (next (+ (atomic-fxbox-ref ab) weight)))
             (if (>= next +traffic-governance-canary-weight-max+)
               (let ((rem (- next +traffic-governance-canary-weight-max+)))
-                (set-box! ab rem)
-                (set-box! (.@ st canary-acc-box) rem)
+                (atomic-fxbox-set! ab rem)
                 'canary)
               (begin
-                (set-box! ab next)
-                (set-box! (.@ st canary-acc-box) next)
+                (atomic-fxbox-set! ab next)
                 'stable))))))))
 
 ;; Atomically installs new canary (target, weight), increments canary-epoch, and resets accumulator.
@@ -387,8 +312,7 @@
              (ne     (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl)))
              (nsnap  (vector ne tgt eff-w)))
         (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) nsnap)
-        (set-box! (traffic-governance-ctrl-canary-acc-box ctrl) 0)
-        (%mirror-legacy-boxes! ctrl)
+        (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0)
         nsnap))))
 
 ;; Atomically installs validated proto, advances proto-epoch, clamps/resets buckets,
@@ -426,8 +350,7 @@
             (when (not (= eff-w old-w))
               (let ((ne (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl))))
                 (atomic-box-set! (traffic-governance-ctrl-canary-snap-atom ctrl) (vector ne tgt eff-w))
-                (set-box! (traffic-governance-ctrl-canary-acc-box ctrl) 0)))))
-        (%mirror-legacy-boxes! ctrl)
+                (atomic-fxbox-set! (traffic-governance-ctrl-canary-acc-atom ctrl) 0)))))
         new-pe))))
 
 (def (traffic-governance-telemetry-snapshot r)

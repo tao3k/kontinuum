@@ -176,7 +176,7 @@
         (unbox (.@ r handoff-proto-box))
         (unbox (.@ r membership-proto-box))
         (unbox (.@ (.@ r health-rebalance-state) proto-box))
-        (unbox (.@ (.@ r traffic-gov-state) proto-box))
+        (traffic-governance-current-proto r)
         (unbox (.@ (.@ r rollout-state) proto-box))
         (unbox (.@ r policy-version-box))
         (unbox (.@ r pool-version-box))

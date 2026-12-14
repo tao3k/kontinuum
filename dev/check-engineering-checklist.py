@@ -356,6 +356,21 @@ def main() -> int:
     hardcoded_cache_build_path_outside_port = []
     hardcoded_loopback_addr_outside_port = []
     hardcoded_toolchain_bin_outside_port = []
+    dual_write_legacy_shadow_state = []
+    rx_dual_write_legacy_shadow = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"traffic-governance-ctrl-legacy-st|"
+        r"%mirror-legacy-boxes!|"
+        r"mesh-gateway-ctrl-legacy-stats-vec|"
+        r"legacy-stats-vec:|"
+        r"LegacySub8Schedule\.|"
+        r"'legacy-sub8|"
+        r"rr-cursor-box|"
+        r"%gw-read-counter|"
+        r"in-flight-box|max-in-flight-box|serialized-count-box|"
+        r"barrier-armed-box|disconnect-aborts-box|last-disconn-sent-box"
+        r")(?![A-Za-z0-9_!?<>=-])"
+    )
     rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
     rx_raw_port_lifecycle_subu8 = re.compile(
         r"\((?:close-port|close-input-port|close-output-port|read-subu8vector|write-subu8vector)(?=[\s\)])"
@@ -677,6 +692,8 @@ def main() -> int:
                             hardcoded_loopback_addr_outside_port.append((p, idx))
                         if rx_hardcoded_toolchain_bin.search(code):
                             hardcoded_toolchain_bin_outside_port.append((p, idx))
+                    if rx_dual_write_legacy_shadow.search(code):
+                        dual_write_legacy_shadow_state.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
                         if rx_sub_host_os_probe_imp.search(code):
                             non_substrate_imports_host_os_probe.append((p, idx))
@@ -1072,6 +1089,7 @@ def main() -> int:
         f"HARDCODED_CACHE_BUILD_PATH_OUTSIDE_PORT={len(hardcoded_cache_build_path_outside_port)} "
         f"HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT={len(hardcoded_loopback_addr_outside_port)} "
         f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={len(hardcoded_toolchain_bin_outside_port)} "
+        f"DUAL_WRITE_LEGACY_SHADOW_STATE={len(dual_write_legacy_shadow_state)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1382,6 +1400,10 @@ def main() -> int:
     if hardcoded_toolchain_bin_outside_port:
         hard_failures.append(
             f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={hardcoded_toolchain_bin_outside_port[:10]}"
+        )
+    if dual_write_legacy_shadow_state:
+        hard_failures.append(
+            f"DUAL_WRITE_LEGACY_SHADOW_STATE={dual_write_legacy_shadow_state[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

@@ -255,7 +255,7 @@
       draining-map drained-map evacuations-box registrations-box deregistrations-box
       admin-token mtx running-box srv-port-box srv-thread-box
       policy-box policy-version-box policy-snapshot-box policy-version-atomic
-      handoff-proto-box rr-cursor-box rr-cursor-atomic
+      handoff-proto-box rr-cursor-atomic
       owner-map owner-fifo-box owner-map-capacity owner-evictions-atomic
       lifecycle-atomic start-epochs-atomic stop-hooks-atomic active-handlers-atomic
       requests-atomic affinity-hits-atomic spectral-routes-atomic
@@ -308,7 +308,6 @@
                      policy-snapshot-box:           (box (cons policy 1))
                      policy-version-atomic:         (make-atomic-fxbox 1)
                      handoff-proto-box:             (box (state-handoff-proto-default))
-                     rr-cursor-box:                 (box 0)
                      rr-cursor-atomic:              (make-atomic-fxbox 0)
                      owner-map:                     (make-hash-table)
                      owner-fifo-box:                (box (cons '() '()))

@@ -17,6 +17,7 @@
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse)
 
 (def (must cond msg . args)
@@ -107,7 +108,7 @@
         2)
       ;; Allow server thread to hit EPIPE on next micro-chunk and abort delimited continuation
       (let wait-abort ((tries 0))
-        (when (and (< tries 40) (= 0 (unbox (.@ gw disconnect-aborts-box))))
+        (when (and (< tries 40) (= 0 (delimited-gateway-counter-ref (.@ gw disconnect-aborts-atomic))))
           (thread-sleep! 0.05)
           (wait-abort (+ tries 1))))
 
@@ -115,9 +116,9 @@
       (let* ((r-health (%http-req http-port "GET" "/health"))
              (r-gemma  (%http-req http-port "POST" "/v1/chat/completions"
                          "{\"model\":\"gemma-4-26b-a4b\",\"max_tokens\":8,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Post-disconnect health check\"}]}"))
-             (da       (unbox (.@ gw disconnect-aborts-box)))
-             (sent     (unbox (.@ gw last-disconn-sent-box)))
-             (saved    (unbox (.@ gw tokens-saved-box)))
+             (da       (delimited-gateway-counter-ref (.@ gw disconnect-aborts-atomic)))
+             (sent     (delimited-gateway-counter-ref (.@ gw last-disconn-sent-atomic)))
+             (saved    (delimited-gateway-counter-ref (.@ gw tokens-saved-atomic)))
              (g-chunks (%count-substr r-gemma "\"chat.completion.chunk\""))
              (healthy? (and (%has? r-health "200 OK") (= g-chunks 8) (%has? r-gemma "data: [DONE]")))
              (max-ab   (unbox (.@ plane max-active-big-box)))

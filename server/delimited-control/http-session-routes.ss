@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
 (export
@@ -244,7 +245,7 @@
                                         "Connection: close\r\n\r\n")
                          conn)
                 (force-output conn)))
-            (set-box! (.@ gw barrier-armed-box) 1)
+            (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
             (unless (unbox disconn?)
               (let ((res (timeline-pruned-multishot-auto-merge!
                            store plane eng sid src-br tgt-turn prefix body probe-n max-toks

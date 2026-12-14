@@ -340,7 +340,7 @@
                                   1 0))
                      (res-b     (http-json-extract-int vf2-obj "restored_backends" 0))
                      (res-o     (http-json-extract-int vf2-obj "restored_owners" 0))
-                     (res-cw    (unbox (.@ (.@ r2 traffic-gov-state) canary-weight-box)))
+                     (res-cw    (vector-ref (traffic-governance-canary-snapshot r2) 2))
                      ;; Post-restart same-model sync hits exact original resident node (ZERO failover!)
                      (ps-raw    (%http-req PORT-ROUTER "POST" "/v1/responses"
                                            (%resp-body "qwen4-35b-a3b" "Post-restart Tenant A same-model." rid-a1 #f 4)
