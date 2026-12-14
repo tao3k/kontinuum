@@ -61,8 +61,6 @@
    (active-socks   : :vector)
    (threads        : :vector)
    (sock-mu        : :t)
-   ;; Retained as atomic-fxbox for existing test-fixture accessor compatibility.
-   (recv-slabs     : :t)
    ;; 128B cache-line isolation between cold config and hot inline atomics.
    (p0 : :fixnum) (p1 : :fixnum) (p2 : :fixnum) (p3 : :fixnum)
    (p4 : :fixnum) (p5 : :fixnum) (p6 : :fixnum) (p7 : :fixnum)
@@ -70,6 +68,7 @@
    (p12 : :fixnum) (p13 : :fixnum) (p14 : :fixnum) (p15 : :fixnum)
    (closed-state   : :fixnum)
    (rx-wake-slot   : :t)
+   (recv-slabs     : :fixnum)
    (recv-bytes     : :fixnum)
    (auth-fails     : :fixnum)
    (replay-rejects : :fixnum)
@@ -82,6 +81,13 @@
    (let lp ()
      (let* ((cur  (:- (struct-atomic-ref tcp-data-server s fld relaxed) :fixnum))
             (prev (:- (struct-atomic-cas! tcp-data-server s fld cur (fx+ cur delta) relaxed) :fixnum)))
+       (unless (fx= prev cur) (lp))))))
+
+(defrules %srv-atomic-add-seq-cst! ()
+  ((_ s fld delta)
+   (let lp ()
+     (let* ((cur  (:- (struct-atomic-ref tcp-data-server s fld acquire) :fixnum))
+            (prev (:- (struct-atomic-cas! tcp-data-server s fld cur (fx+ cur delta) sequentially-consistent) :fixnum)))
        (unless (fx= prev cur) (lp))))))
 
 (def (%server-closed-inline? (s : tcp-data-server)) => :boolean
@@ -128,7 +134,7 @@
               (when s.auto-rec?
                 (shm-engine-try-recycle! s.dst-ring sl))
               (%srv-atomic-add! s recv-bytes plen)
-              (atomic-fxbox-fetch-add! s.recv-slabs 1 (memory-order sequentially-consistent))
+              (%srv-atomic-add-seq-cst! s recv-slabs 1)
               (%server-wake-rx-waiters! s)
               #t)))))))
 
@@ -233,9 +239,8 @@
                 dst-ring n-lanes ports req-aead? req-0ulp? auto-rec?
                 ke km listeners active threads
                 (make-completion-fifo-gate 'kont-tcp-srv-sock)
-                (make-atomic-fxbox 0)
                 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-                0 #f 0 0 0 0 0)))
+                0 #f 0 0 0 0 0 0)))
       (let lp ((i 0))
         (when (fx< i n-lanes)
           (let ((ls (vector-ref listeners i)))
@@ -281,7 +286,7 @@
     (else
      (let ((dl-fl (%srv-deadline-from-ms timeout-ms)))
        (let lp ()
-         (let ((cur (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
+         (let ((cur (:- (struct-atomic-ref tcp-data-server s recv-slabs acquire) :fixnum)))
            (cond
              ((>= cur target-count) #t)
              ((%server-closed-inline? s) #f)
@@ -289,21 +294,21 @@
              (else
               (let ((comp (%server-arm-rx-wait! s)))
                 ;; Dekker re-check after publishing Completion in rx-wake-slot.
-                (let ((cur2 (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
+                (let ((cur2 (:- (struct-atomic-ref tcp-data-server s recv-slabs acquire) :fixnum)))
                   (cond
                     ((>= cur2 target-count) #t)
                     ((%server-closed-inline? s) #f)
                     (else
                      (let ((res (%completion-wait-deadline! comp dl-fl +tcp-wait-timeout+)))
                        (if (eq? res +tcp-wait-timeout+)
-                         (>= (atomic-fxbox-ref s.recv-slabs (memory-order acquire)) target-count)
+                         (>= (:- (struct-atomic-ref tcp-data-server s recv-slabs acquire) :fixnum) target-count)
                          (lp)))))))))))))))
 
 (def (tcp-server-stats (s : tcp-data-server)) => :list
   `((n-lanes . ,s.n-lanes)
     (aead . ,s.aead?)
     (closed . ,(tcp-data-server-closed? s))
-    (recv-slabs . ,(atomic-fxbox-ref s.recv-slabs (memory-order acquire)))
+    (recv-slabs . ,(struct-atomic-ref tcp-data-server s recv-slabs acquire))
     (recv-bytes . ,(struct-atomic-ref tcp-data-server s recv-bytes acquire))
     (auth-failures . ,(struct-atomic-ref tcp-data-server s auth-fails acquire))
     (replay-rejects . ,(struct-atomic-ref tcp-data-server s replay-rejects acquire))

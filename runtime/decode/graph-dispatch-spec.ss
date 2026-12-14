@@ -87,14 +87,11 @@
   (shape-plan-memo-stats %graph-dispatch-spec-memo))
 
 (def *prefill-audit-exact?* (make-parameter #f))
-(def current-prefill-verify-track (make-parameter 'auto))
+(def current-prefill-verify-track (make-parameter +six-law-track-star-causal-routed-top-m+))
 
 (def (effective-prefill-strict-zero-ulp?) => :boolean
-  (let ((trk (current-prefill-verify-track)))
-    (cond
-      ((eq? trk 'auto) (not (not (*prefill-audit-exact?*))))
-      (else (or (not (not (*prefill-audit-exact?*)))
-                (six-law-strict-zero-ulp-flag? trk))))))
+  (or (not (not (*prefill-audit-exact?*)))
+      (six-law-strict-zero-ulp-flag? (current-prefill-verify-track))))
 
 (def (prefill-audit-exact?) (effective-prefill-strict-zero-ulp?))
 (def (set-prefill-audit-exact! (flag : :boolean))
@@ -247,8 +244,7 @@
               (full? (and (fx= swa-w 0) (fx> max-blks 0)))
               (trk   (current-prefill-verify-track))
               (ae?   (or (effective-prefill-strict-zero-ulp?)
-                         (and (not (eq? trk 'auto))
-                              (not (six-law-head-role-split-allowed? trk))))))
+                         (not (six-law-head-role-split-allowed? trk)))))
          (if (not full?)
            ;; Lossless Q-Tiled AMX FlashAttention for SWA (`16x..32x` fewer KV reads!)
            (list pso br 2 4 #xFFFFFFFF #xFFFFFFFF 2 #x41900000)

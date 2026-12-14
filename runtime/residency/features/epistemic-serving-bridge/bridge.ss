@@ -75,8 +75,7 @@
           #f
           (let ((res (epistemic-serving-plane-boot! sp policy-epoch resolve-morphism)))
             (let* ((emmu  (epistemic-serving-plane-emmu sp))
-                   (st    (.@ emmu state))
-                   (slab  (hash-ref st 'slab))
+                   (slab  (short-circuit-emmu-state-slab (.@ emmu rt-state)))
                    (est   (.call emmu stats))
                    (gen-p (assq 'hydrated-gen est))
                    (words (gambit-emmu-slab-snapshot-words slab))

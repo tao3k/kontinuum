@@ -10,7 +10,7 @@
 
 (import :std/test
         :std/sync/atomic
-        (only-in :clan/poo/object .@ .call .o)
+        (only-in :clan/poo/object .@ .call .o .has?)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -317,11 +317,11 @@
 
     (test-case "M38e: Typed short-circuit-emmu-state & ADR-0203 defmethod/tracked CLOS-MOP"
       (let* ((emmu (make-short-circuit-emmu-instance "w21-mop" 16))
-             (rs   (.@ emmu rt-state))
-             (st   (.@ emmu state)))
+             (rs   (.@ emmu rt-state)))
         (check (short-circuit-emmu-state? rs) => #t)
-        (check (eq? (short-circuit-emmu-state-slab rs) (hash-ref st 'slab)) => #t)
-        (check (eq? (short-circuit-emmu-state-tx-ring rs) (hash-ref st 'tx-ring)) => #t)
+        (check (.has? emmu state) => #f)
+        (check (gambit-emmu-slab? (short-circuit-emmu-state-slab rs)) => #t)
+        (check (and (short-circuit-emmu-state-tx-ring rs) #t) => #t)
         (check (engine-contract-admissible? ShortCircuitEmmu.
                  '((seqlock-fenced? . #t) (dir-tombstone-free? . #t)
                    (slab-ready? . #t) (active-bytes . 256) (quota-bytes . 4096)))

@@ -96,9 +96,9 @@
                                      (abi-id : :string)
                                      (max-cells : :fixnum := 256))
   (let* ((emmu    (make-short-circuit-emmu-instance module-id max-cells))
-         (st      (.@ emmu state))
-         (slab    (hash-ref st 'slab))
-         (tx-ring (hash-ref st 'tx-ring))
+         (rs      (.@ emmu rt-state))
+         (slab    (short-circuit-emmu-state-slab rs))
+         (tx-ring (short-circuit-emmu-state-tx-ring rs))
          (fh-pair (make-padded-cpu-stripes))
          (fe-pair (make-padded-cpu-stripes)))
     ;; Eagerly materialize immutable POO method slots at single-threaded creation

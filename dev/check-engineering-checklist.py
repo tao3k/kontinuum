@@ -361,6 +361,7 @@ def main() -> int:
     wire_lease_clos_epoch_legacy_shackles = []
     slab_lifecycle_gossip_abduction_legacy_shackles = []
     atomic_lifecycle_cluster_timeline_legacy_shackles = []
+    single_authority_emmu_inline_counter_track_shackles = []
     rx_atomic_lifecycle_cluster_timeline_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"emmu-native-arena-closed\?-set!|"
@@ -821,6 +822,26 @@ def main() -> int:
                         r"\(\s*affinity\s*:\s*:t\s*\)", code
                     ):
                         atomic_lifecycle_cluster_timeline_legacy_shackles.append((p, idx))
+                    if p == "runtime/emmu-kv/short-circuit-mmu.ss" and "(state :=" in code:
+                        single_authority_emmu_inline_counter_track_shackles.append((p, idx))
+                    if p in (
+                        "runtime/emmu-kv/features/short-circuit-serving/engine.ss",
+                        "runtime/residency/features/epistemic-serving-bridge/bridge.ss",
+                    ) and "(.@ emmu state)" in code:
+                        single_authority_emmu_inline_counter_track_shackles.append((p, idx))
+                    if p == "runtime/emmu-kv/offheap-tcp-server.ss" and (
+                        re.search(r"\(\s*recv-slabs\s*:\s*:t\s*\)", code)
+                        or re.search(r"(?<![A-Za-z0-9_!?<>=-])(?:make-atomic-fxbox|atomic-fxbox-fetch-add!|atomic-fxbox-ref)(?![A-Za-z0-9_!?<>=-])", code)
+                    ):
+                        single_authority_emmu_inline_counter_track_shackles.append((p, idx))
+                    if p in (
+                        "runtime/decode/graph-dispatch-spec.ss",
+                        "runtime/decode/oopp-wave-planner.ss",
+                    ) and (
+                        "'auto" in code
+                        or "(not (eq? (current-oopp-verify-track) +six-law-track-flat-strict-zero-ulp+))" in code
+                    ):
+                        single_authority_emmu_inline_counter_track_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1192,6 +1213,21 @@ def main() -> int:
         else:
             atomic_lifecycle_cluster_timeline_legacy_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("runtime/emmu-kv/short-circuit-mmu.ss", ("(rt-state := rs)",)),
+        ("runtime/emmu-kv/offheap-tcp-server.ss", ("(recv-slabs     : :fixnum)", "%srv-atomic-add-seq-cst!")),
+        ("runtime/decode/graph-dispatch-spec.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)",)),
+        ("runtime/decode/oopp-wave-planner.ss", ("(make-parameter +six-law-track-star-causal-routed-top-m+)", "six-law-head-role-split-allowed?", "six-law-strict-track?")),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    single_authority_emmu_inline_counter_track_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            single_authority_emmu_inline_counter_track_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1268,6 +1304,7 @@ def main() -> int:
         f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={len(wire_lease_clos_epoch_legacy_shackles)} "
         f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={len(slab_lifecycle_gossip_abduction_legacy_shackles)} "
         f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={len(atomic_lifecycle_cluster_timeline_legacy_shackles)} "
+        f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={len(single_authority_emmu_inline_counter_track_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1599,6 +1636,10 @@ def main() -> int:
     if atomic_lifecycle_cluster_timeline_legacy_shackles:
         hard_failures.append(
             f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={atomic_lifecycle_cluster_timeline_legacy_shackles[:10]}"
+        )
+    if single_authority_emmu_inline_counter_track_shackles:
+        hard_failures.append(
+            f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={single_authority_emmu_inline_counter_track_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

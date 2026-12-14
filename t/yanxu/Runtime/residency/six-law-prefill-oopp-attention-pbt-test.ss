@@ -42,7 +42,24 @@
               (check (list-ref attn 4) => #xFFFF)
               (check (list-ref attn 6) => 11)))
           verify-track: +six-law-track-flat-strict-zero-ulp+
-          capturing-emmu-slab?: #f)))
+          capturing-emmu-slab?: #f)
+        ;; Legacy `'auto` and arbitrary unrecognized verify-track symbols MUST fail closed
+        ;; to strict 0-ULP across both prefill attention dispatch and OOPP compaction.
+        (for-each
+          (lambda (bad-trk)
+            (with-six-law-oopp-context
+              (lambda ()
+                (check (oopp-prefill-enabled?) => #f)
+                (check (effective-prefill-strict-zero-ulp?) => #t)
+                (let ((pl (plan-oopp-wave meta 2048 64 64 0 #f #t #f)))
+                  (check (oopp-wave-plan-mode pl) => 'flat)
+                  (check (oopp-wave-plan-compaction-steps pl) => 0))
+                (let ((attn (epistemic-attn-dispatch-plan 16 2 512 0 128 256)))
+                  (check (list-ref attn 4) => #xFFFF)
+                  (check (list-ref attn 6) => 11)))
+              verify-track: bad-trk
+              capturing-emmu-slab?: #f))
+          '(auto bogus-unrecognized-track))))
 
     (test-case "[RED-NEG-SL-2] EMUU-KV slab capture enforces uniform KV geometry even on routed track"
       (let ((meta (%mk-mock-oopp-meta 'pyramid-moe 30 2816)))

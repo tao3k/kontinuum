@@ -29,7 +29,9 @@
                  six-law-project-org-spine-spans!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+
-                 +six-law-track-star-causal-routed-top-m+)
+                 +six-law-track-star-causal-routed-top-m+
+                 six-law-strict-track?
+                 six-law-head-role-split-allowed?)
         "device-program.ss"
         "device-program-waves.ss"
         "graph-dispatch-spec.ss"
@@ -63,14 +65,14 @@
 (def *oopp-prefill-enabled-box* (make-atomic-box #t))
 
 ;; Thread/actor-local Six-Law OOPP governance parameters (ZERO raw globals):
-;;   - `current-oopp-verify-track`: `'auto` (legacy default) | `'flat-strict-zero-ulp`
-;;     | `'star-causal-routed-top-m`
+;;   - `current-oopp-verify-track`: `'flat-strict-zero-ulp` | `'star-causal-routed-top-m`
+;;     (any unrecognized symbol fails closed to `flat-strict-zero-ulp`)
 ;;   - `current-oopp-capturing-emmu-slab?`: `#t` during `EMUU-KV` slab capture
 ;;     (Theorem SL-3 / `[RED-NEG-SL-2]`: enforces uniform per-layer KV geometry!)
 ;;   - `current-oopp-org-spine-spans`: list of `(lo . hi)` token spans from
 ;;     `OrgContext` Stratum-0 Anchor & ISO GQL awakened Stratum-1 sections
 ;;     (Theorem SL-4 / `[RED-NEG-SL-3]`: 100% immune to OOPP compaction!).
-(def current-oopp-verify-track         (make-parameter 'auto))
+(def current-oopp-verify-track         (make-parameter +six-law-track-star-causal-routed-top-m+))
 (def current-oopp-capturing-emmu-slab? (make-parameter #f))
 (def current-oopp-org-spine-spans      (make-parameter '()))
 
@@ -88,7 +90,7 @@
   (and (atomic-box-ref *oopp-prefill-enabled-box* (memory-order acquire))
        (not (prefill-audit-exact?))
        (not (current-oopp-capturing-emmu-slab?))
-       (not (eq? (current-oopp-verify-track) +six-law-track-flat-strict-zero-ulp+))))
+       (six-law-head-role-split-allowed? (current-oopp-verify-track))))
 
 (def (set-oopp-prefill-enabled! flag)
   (atomic-box-set! *oopp-prefill-enabled-box* (and flag #t) (memory-order release)))
@@ -341,10 +343,9 @@
          (H         (oopp-graph-meta-H meta))
          (m         (oopp-graph-meta-mode meta))
          (trk-param (current-oopp-verify-track))
-         (eff-trk   (cond
-                      (audit-exact? +six-law-track-flat-strict-zero-ulp+)
-                      ((eq? trk-param 'auto) +six-law-track-star-causal-routed-top-m+)
-                      (else trk-param)))
+         (eff-trk   (if (or audit-exact? (six-law-strict-track? trk-param))
+                      +six-law-track-flat-strict-zero-ulp+
+                      trk-param))
          (cap-slab? (current-oopp-capturing-emmu-slab?))
          (prot-tot  (+ n-sink n-tail n-spine))
          (obs-u     (.call SixLawOoppPrefillPolicy. .estimate-observer-cost-units cb nl))

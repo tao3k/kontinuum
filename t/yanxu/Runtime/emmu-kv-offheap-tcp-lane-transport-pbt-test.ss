@@ -248,10 +248,13 @@
                (dring (open-shm-slab-ring! dp region-id: 105 n-slots: 4 slot-bytes: 4096 create?: #t))
                (srv (open-tcp-data-server! (shm-slab-ring-ptr dring) "127.0.0.1" 2 key #t #t #t)))
           (set! *registered-rings* (cons (vector #f srv #f dring) *registered-rings*))
-          ;; Mutate counters proportional to n to confirm stats read stays O(1).
+          ;; Mutate inline atomic counter proportional to n to confirm stats read stays O(1).
           (let lp ((i 0))
             (when (fx< i n)
-              (atomic-fxbox-fetch-add! (tcp-data-server-recv-slabs srv) 1 (memory-order relaxed))
+              (let retry ()
+                (let* ((cur  (:- (struct-atomic-ref tcp-data-server srv recv-slabs relaxed) :fixnum))
+                       (prev (:- (struct-atomic-cas! tcp-data-server srv recv-slabs cur (fx+ cur 1) relaxed) :fixnum)))
+                  (unless (fx= prev cur) (retry))))
               (lp (fx+ i 1))))
           srv))
       (op: (srv _n)

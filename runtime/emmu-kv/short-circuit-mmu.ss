@@ -518,31 +518,11 @@
          (rs (make-short-circuit-emmu-state
                slab rx-ring tx-ring mu warm-res nvme-ev '()
                b-ready b-online b-hgen b-abytes
-               b-l0 b-l1 b-l2 b-deopts b-grads b-nvme b-gcrec))
-         ;; Backward-compatible shared `state` hash-table for external callers.
-         (st (make-hash-table)))
-    (hash-put! st 'slab slab)
-    (hash-put! st 'rx-ring rx-ring)
-    (hash-put! st 'tx-ring tx-ring)
-    (hash-put! st 'mu mu)
-    (hash-put! st 'warm-residuals warm-res)
-    (hash-put! st 'nvme-evicted nvme-ev)
-    (hash-put! st 'slab-ready b-ready)
-    (hash-put! st 'runtime-online b-online)
-    (hash-put! st 'hydrated-gen b-hgen)
-    (hash-put! st 'active-bytes b-abytes)
-    (hash-put! st 'l0-hits b-l0)
-    (hash-put! st 'l1-hits b-l1)
-    (hash-put! st 'l2-faults b-l2)
-    (hash-put! st 'deopts b-deopts)
-    (hash-put! st 'graduations b-grads)
-    (hash-put! st 'nvme-evictions b-nvme)
-    (hash-put! st 'gc-reclaimed b-gcrec)
+               b-l0 b-l1 b-l2 b-deopts b-grads b-nvme b-gcrec)))
     (.o (:: @ ShortCircuitEmmu.)
         (module-id := mod-id)
         (tlb-quota-bytes := eff-quota)
-        (rt-state := rs)
-        (state := st))))
+        (rt-state := rs))))
 
 ;; ── 8. ADR-0203 Tracked CLOS-MOP Specialization (`REQ-ESDH-5` / Defect M38e) ──
 (def (%emmu-ctx-get ctx key default)
