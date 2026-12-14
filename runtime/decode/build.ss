@@ -159,6 +159,7 @@
         "interface"
         "mid-layer-compactor"
         "mimo-dark-slot-scheduler"
+        "mimo-flash-rewriter"
         "mimo-wave-coalescer"
         "moe-certified-sparse-driver"
         "objects"

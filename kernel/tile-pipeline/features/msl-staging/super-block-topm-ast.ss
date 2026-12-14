@@ -17,7 +17,8 @@
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-batch-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-batch-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/mimo-kv-shared-flash-ast)
 
 (export emit-gqa-super-topm-f16-kernels
         emit-gqa-super-topm-f16-msl)
@@ -697,7 +698,8 @@
                 (%emit-f16-topm-vec-kernel L 'kont_gqa_super_f16_topm_d128 1)
                 (%emit-f16-topm-vec-kernel L 'kont_gqa_super_f16_topm_d256 2)
                 (%emit-f16-topm-vec-kernel L 'kont_gqa_super_f16_topm_d512 4))
-          (emit-gqa-super-topm-batch-f16-kernels L)))
+          (emit-gqa-super-topm-batch-f16-kernels L)
+          (emit-gqa-mimo-flash-f16-kernels L)))
 
 (def (emit-gqa-super-topm-f16-msl) => :string
   (let* ((L      MetalTileLowering.)
