@@ -22,7 +22,8 @@
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +SLOT-IDLE+ +SLOT-PREP+ +SLOT-READY+ +SLOT-GPU-EXEC+ +SLOT-RETIRE+
         pipe-pack-word pipe-word-state pipe-word-slot pipe-word-epoch
@@ -353,7 +354,7 @@
 (def (%ds-dispatch-pair-direct-reply! (pa : Peer) (pb : Peer)
                                       gpu-msg prep-msg (timeout-s : :flonum))
   (if (and (LocalActor? pa) (LocalActor? pb))
-    (let* ((now  (##current-time-point))
+    (let* ((now  (host-clock-now-s))
            (dl   (##fl+ now timeout-s))
            (exp  (##flonum->fixnum (##flceiling dl)))
            (seq  (:- (actor-next-seqno!) :fixnum))

@@ -23,11 +23,12 @@
         :std/actor/state
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +pingpong-slot-bytes+ (* 32 1024 1024))
 
-(def (%sp-now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%sp-now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%sp-sim-compute-us! sim-us)
   (when (> sim-us 0)

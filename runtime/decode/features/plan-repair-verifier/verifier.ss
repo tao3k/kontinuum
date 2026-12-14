@@ -18,7 +18,8 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export external-verifier-allowed?
         verify-single-candidate
@@ -35,7 +36,7 @@
 (def %pv-external-timeouts (make-atomic-fxbox 0))
 
 (def (%pv-now-s) => :flonum
-  (:- (##current-time-point) :flonum))
+  (:- (host-clock-now-s) :flonum))
 
 (def (%pv-string-contains? (hay : :string) (needle : :string)) => :boolean
   (let ((hlen (string-length hay))

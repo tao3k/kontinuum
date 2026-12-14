@@ -30,7 +30,8 @@
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/features/causal-operator/types
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects)
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   causal-ir-compat-incident-schema
@@ -44,7 +45,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%sym x (fb 'unknown))
   (cond ((symbol? x) x)

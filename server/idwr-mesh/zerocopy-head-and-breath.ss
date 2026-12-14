@@ -10,7 +10,6 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
 
@@ -105,17 +104,23 @@
       (head-is-tied           . #f)
       (dtype                  . 0))))
 
-;; 100% Pure-Scheme 4-Metric Honest Darwin Memory Audit via 4-Domain Native Sidecar!
+(def (%cap-query-u64 domain op arg0)
+  (let ((out8 (make-u64vector 8 0)))
+    (unless (= 1 (idwr-sidecar-cap-query! domain op arg0 out8))
+      (error "idwr-sidecar-cap-query! failed" domain op arg0))
+    out8))
+
+;; Pure-Scheme 4-Metric Memory Audit via `idwr-engine` / `HostOsTelemetryCap.`.
 (def (memory-audit-4metric sw (min-headroom-mb 2048))
-  (let* ((mem   (cap-darwin-memory-breakdown))
-         (vm    (cap-darwin-vm-probe min-headroom-mb))
-         (mtl   (if sw (cdr (assq 'alloc-mb (cap-metal-alloc-info))) 0)))
-    `((phys-footprint-mb  . ,(cdr (assq 'phys-footprint-mb mem)))
-      (resident-mb        . ,(cdr (assq 'resident-mb mem)))
+  (let* ((mem8 (%cap-query-u64 1 2 0))
+         (vm8  (%cap-query-u64 1 1 min-headroom-mb))
+         (mtl  (if sw (u64vector-ref (%cap-query-u64 3 4 0) 1) 0)))
+    `((phys-footprint-mb  . ,(u64vector-ref mem8 1))
+      (resident-mb        . ,(u64vector-ref mem8 2))
       (mtl-alloc-mb       . ,mtl)
-      (darwin-headroom-mb . ,(cdr (assq 'avail-ram-mb vm)))
-      (internal-anon-mb   . ,(cdr (assq 'internal-anon-mb mem)))
-      (external-file-mb   . ,(cdr (assq 'external-file-mb mem))))))
+      (darwin-headroom-mb . ,(u64vector-ref vm8 1))
+      (internal-anon-mb   . ,(u64vector-ref mem8 3))
+      (external-file-mb   . ,(u64vector-ref mem8 4)))))
 
 (def (spine-breathe-slots! sw target-slots (expand-eids-u32 #f) (expand-stride 0))
   (let* ((h   (unbox (.@ sw handle-box)))

@@ -41,7 +41,8 @@
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-hex64
                  gdn-fnv64-f32vector
-                 gdn-u32-low))
+                 gdn-u32-low)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export +kltc-version+
         +kltc-header-bytes+
@@ -370,17 +371,17 @@
          (len  (u8vector-length bv))
          (ok?  #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (port)
           (write-subu8vector bv 0 len port)
           (force-output port)))
-      (rename-file tmp dest)
+      (host-storage-rename-file tmp dest)
       (set! ok? #t)
       (values #t 200 (hash ("path" dest) ("bytes_written" len) ("json_bytes_emitted" 0)))
       (finally
         (unless ok?
           (with-catch (lambda (_) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 ;; Cross-PID binary capsule read & double-seal verify (`404` if missing, `413` if oversized).
 (def (load-latent-capsule-bin! (path : :string) expected-domain expected-src-model
@@ -389,15 +390,15 @@
     (with-catch
       (lambda (_) (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest))))
       (lambda ()
-        (if (not (file-exists? dest))
+        (if (not (host-storage-file-exists? dest))
           (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest)))
-          (let ((sz (file-info-size (file-info dest))))
+          (let ((sz (file-info-size (host-storage-file-info dest))))
             (if (> sz +kltc-max-bytes+)
               (values #f 413 (hash ("error" "capsule-file-too-large")
                                    ("size_bytes" sz)
                                    ("max_bytes" +kltc-max-bytes+)))
               (let* ((bv (make-u8vector sz 0))
-                     (rd (call-with-input-file dest
+                     (rd (host-storage-call-with-input-file dest
                            (lambda (port) (read-subu8vector bv 0 sz port)))))
                 (if (not (= rd sz))
                   (values #f 400 (hash ("error" "short-capsule-read")))

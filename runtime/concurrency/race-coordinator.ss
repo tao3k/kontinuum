@@ -26,7 +26,8 @@
         :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
-        "./atomic.ss")
+        "./atomic.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +RACE-CANCEL-ANY-EPOCH+
         ;; Monotonic epoch-fenced cancellation registry
@@ -66,7 +67,7 @@
 (def %race-timeout-sentinel '#(kont-race-timeout))
 
 (def (%rc-now-s) => :flonum
-  (:- (exact->inexact (time->seconds (current-time))) :flonum))
+  (:- (exact->inexact (host-clock-now-s)) :flonum))
 
 (def (%make-rc-ct (buckets : :fixnum))
   (make-concurrent-table buckets equal? equal?-hash))

@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
         :tao3k/kontinuum/server/actor-protocol/idwr-markov-moe-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server))
 
 (export
   +moe-rpc-magic+
@@ -152,7 +153,7 @@
           (if (or (not (number? n)) (<= n 0)) #f (lp (+ got n))))))))
 
 (def (%now-us)
-  (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
+  (inexact->exact (round (* (host-clock-now-s) 1000000.0))))
 
 (def (%mk-layer-eids n-layers seed mod-e)
   (let ((base '(1 5 11 19 27 39 53 71)))
@@ -414,7 +415,7 @@
 ;;; ----------------------------------------------------------------------------
 
 (def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
-  (let* ((srv (open-tcp-server (list port-number: port-num
+  (let* ((srv (host-transport-open-tcp-server (list port-number: port-num
                                      local-address: "127.0.0.1"
                                      reuse-address: #t
                                      coalesce: #f)))
@@ -590,7 +591,7 @@
   (let* ((seq (+ (unbox (.@ client seq-box)) 1))
          (_ (set-box! (.@ client seq-box) seq))
          (req (%encode-frame op seq 0 words))
-         (conn (open-tcp-client (list server-address: (.@ client host-addr)
+         (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                       port-number: (.@ client tcp-port)
                                       coalesce: #f))))
     (try

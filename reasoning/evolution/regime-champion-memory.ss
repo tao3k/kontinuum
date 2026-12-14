@@ -22,7 +22,8 @@
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/regime-markov-predictor
-        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
+        :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export classify-workload-regime
         age-utility-toward-neutral-x100
@@ -493,22 +494,22 @@
                          (tmp  (string-append path ".rcm." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
                          (ok?  #f))
                     (try
-                      (call-with-output-file (list path: tmp truncate: #t)
+                      (host-storage-call-with-output-file (list path: tmp truncate: #t)
                         (lambda (p) (write-json p data) (force-output p)))
-                      (rename-file tmp path)
+                      (host-storage-rename-file tmp path)
                       (set! ok? #t)
                       #t
                       (finally
                         (unless ok?
                           (with-catch (lambda (_) #f)
-                            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+                            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
               .load-json!:
                 (lambda ((path : :string) (min-res : :integer := 0) (min-cd : :fixnum := 1))
-                  (if (not (file-exists? path))
+                  (if (not (host-storage-file-exists? path))
                     0
                     (let ((h (with-catch (lambda (_) #f)
                                (lambda ()
-                                 (call-with-input-file path
+                                 (host-storage-call-with-input-file path
                                    (lambda (p) (read-json p %regime-json-read-opts)))))))
                       (if (hash-table? h) (restore-impl h min-res min-cd) 0))))
               .propose:

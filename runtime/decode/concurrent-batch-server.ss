@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        "continuation-batch.ss")
+        "continuation-batch.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out concurrent-batch-report)
@@ -43,7 +44,7 @@
   final: #t
   id: tao3k/kontinuum#concurrent-batch-report)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Build exact 64-bit causal isolation masks for `K` independent sibling streams
 ;; sharing a common prefix spine (`1 <= K <= 64`): stream `s` attends ONLY to

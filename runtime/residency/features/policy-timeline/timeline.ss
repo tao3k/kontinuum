@@ -18,7 +18,8 @@
         :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file))
 
 (export parse-adapted-model-spec
         PolicyBoundTimelineProto.
@@ -73,15 +74,15 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (display payload p)
           (force-output p)))
-      (rename-file tmp out-path)
+      (host-storage-rename-file tmp out-path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%copy-cut-hash e)
   (let ((cp-h (make-hash-table)))
@@ -456,9 +457,9 @@
                                 ("full_doc_fnv64_seal" fseal)))))))
         .load-disk!:
           (lambda ((in-path : :string))
-            (if (not (file-exists? in-path))
+            (if (not (host-storage-file-exists? in-path))
               (values #f 404 'snapshot-not-found)
-              (let* ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string in-path))))
+              (let* ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string in-path))))
                      (doc (and (string? raw) (tl-parse-json raw))))
                 (if (not doc)
                   (values #f 422 'corrupt-timeline-json)

@@ -12,6 +12,7 @@
         "protocols"
         "capability-mop"
         "blind-gpu-device-capability"
+        "host-io-clock-port-capability"
         "host-os-port-capability"
         "compiler-exec-capability"
         "gpu-tape-capability"

@@ -47,7 +47,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis)
+        :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
 
 (def EMMU-CACHE-N-HEADS 24)
 (def EMMU-CACHE-SEAM-ELEMS 64)
@@ -109,8 +110,8 @@
                                   arena-cap: (p-cap 64)
                                   pack-bytes: (p-pack-bytes (* 16 1024 1024))
                                   fresh?: (p-fresh? #t))
-  (when (and p-fresh? (file-exists? p-pack-path))
-    (with-exception-catcher (lambda (_) #f) (lambda () (delete-file p-pack-path))))
+  (when (and p-fresh? (host-storage-file-exists? p-pack-path))
+    (with-exception-catcher (lambda (_) #f) (lambda () (host-storage-delete-file p-pack-path))))
   (let* ((arena (emmu-arena-create-native p-cap))
          (_     (unless arena (error "EMMU Cache: arena create failed")))
          (disj  (emmu-planes-disjoint-native arena))

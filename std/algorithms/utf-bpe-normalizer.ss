@@ -22,7 +22,8 @@
                  utf8-encode utf8-decode utf8-decoded-length
                  utf8-error? UTF8Error-offset)
         (only-in :std/encoding/json/util read-json json->alist)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file))
 
 (export
   ;; Phase bit constants & accessors
@@ -297,7 +298,7 @@
     (and pair (cdr pair))))
 
 (def (load-hf-tokenizer-vocab-bytes (path : :string) (padded-size 0))
-  (let* ((root  (call-with-input-file path read-json))
+  (let* ((root  (host-storage-call-with-input-file path read-json))
          (model (and root (%json-field-get root "model")))
          (vocab (and model (%json-field-get model "vocab"))))
     (unless vocab

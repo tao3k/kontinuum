@@ -23,7 +23,8 @@
         :std/sync/completion
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export pd-slab-stage-bind-pool!
         pd-slab-stage-bind-release-hook!
@@ -43,7 +44,7 @@
 (def %slab-timeout-sentinel '#(pd-slab-timeout))
 
 (def (%stage-now-s) => :flonum
-  (:- (exact->inexact (time->seconds (current-time))) :flonum))
+  (:- (exact->inexact (host-clock-now-s)) :flonum))
 
 ;; Sealed inline-atomic staging entry: ZERO mutexes, ZERO condvars.
 (defstruct %pd-slab-entry

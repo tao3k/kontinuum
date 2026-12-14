@@ -21,7 +21,8 @@
                  gpu-cap-buf-alloc!
                  gpu-cap-buf-free!
                  gpu-cap-buf-xfer!
-                 with-gpu-cap-buf-scope))
+                 with-gpu-cap-buf-scope)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   crucible-active-gpu-cores
@@ -48,7 +49,7 @@
   (bitwise-and (##flonum->ieee754-32 (exact->inexact x)) #xFFFFFFFF))
 
 (def (crucible-now-us)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000000.0))))
 
 (def (crucible-xorshift32! state-b)
   (let* ((x  (unbox state-b))

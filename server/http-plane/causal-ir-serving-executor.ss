@@ -41,7 +41,8 @@
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/http-plane/features/causal-operator/types
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects)
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +cir-unified-root-sys+
@@ -54,7 +55,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Guard every Causal-IR device operator (Lifter, Abductor, Residual Scorer,
 ;; Hybrid Renderer) behind `memory-governor-admit-allowed?` and

@@ -33,7 +33,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
-        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server)
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect))
 
 (export tcp-aead-available?
         tcp-aead-version-num
@@ -60,7 +61,7 @@
 
 (def (%cli-deadline-from-ms (timeout-ms : :fixnum))
   (let ((eff-ms (fxmax 0 timeout-ms)))
-    (##fl+ (##current-time-point)
+    (##fl+ (host-clock-now-s)
            (##fl/ (##fixnum->flonum eff-ms) 1000.0))))
 
 ;; --- Single-Completion Countdown Batch Barrier ---
@@ -328,7 +329,7 @@
           (lambda ()
             (let lp ((i 0) (ps ports))
               (unless (null? ps)
-                (vector-set! socks i (tcp-connect (InetAddress ip-addr (:- (car ps) :fixnum))))
+                (vector-set! socks i (host-transport-tcp-connect (InetAddress ip-addr (:- (car ps) :fixnum))))
                 (set! opened (fx+ i 1))
                 (lp (fx+ i 1) (cdr ps))))))
         (let ((c (make-tcp-data-client
@@ -374,7 +375,7 @@
         (cond
           ((%client-closed-inline? c) #f)
           ((fx<= (%client-in-flight-inline c) 0) #t)
-          ((##fl>= (##current-time-point) dl-fl) #f)
+          ((##fl>= (host-clock-now-s) dl-fl) #f)
           (else
            (let ((comp (%client-arm-fl-wait! c)))
              ;; Dekker re-check after publishing Completion in fl-wake-slot.
@@ -412,10 +413,10 @@
         (let ((sk (vector-ref c.socks i)))
           (when sk (with-catch void (lambda () (Closer-close sk)))))
         (lp (fx+ i 1))))
-    (let ((dl-fl (##fl+ (##current-time-point) 2.0)))
+    (let ((dl-fl (##fl+ (host-clock-now-s) 2.0)))
       (let wlp ()
         (when (and (fx> (%client-in-flight-inline c) 0)
-                   (##fl< (##current-time-point) dl-fl))
+                   (##fl< (host-clock-now-s) dl-fl))
           (let ((comp (%client-arm-fl-wait! c)))
             (when (fx> (%client-in-flight-inline c) 0)
               (let ((res (%completion-wait-deadline! comp dl-fl +tcp-wait-timeout+)))

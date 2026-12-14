@@ -20,7 +20,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave)
+        :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +ssf-cap-all+
         +ssf-default-static-cap-bytes+
@@ -84,7 +85,7 @@
   final: #t)
 
 (def (%now-ms)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
 
 (def (%with-ssf-lock (reg : StreamingSiliconFabricRegistry) thunk)
   (with-completion-fifo-gate (StreamingSiliconFabricRegistry-mu reg) (thunk)))

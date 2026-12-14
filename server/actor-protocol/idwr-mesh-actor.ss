@@ -42,7 +42,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?))
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)
@@ -122,7 +123,7 @@
          (drain-compatible!
           (lambda (first-item sid0 dom0)
             (let ((deadline (if (and (> cwait 0.0) (fx> max-m 1))
-                              (+ (exact->inexact (time->seconds (current-time)))
+                              (+ (exact->inexact (host-clock-now-s))
                                  (exact->inexact cwait))
                               0.0)))
               (let lp ((batch (list first-item)) (cnt 1))
@@ -132,7 +133,7 @@
                   ;; flushes IMMEDIATELY at 0ms once `max-m` fills, and blocks on
                   ;; native actor mailbox `timeout:` (zero `thread-sleep!`) until deadline!
                   (let ((rem (if (> deadline 0.0)
-                               (- deadline (exact->inexact (time->seconds (current-time))))
+                               (- deadline (exact->inexact (host-clock-now-s)))
                                0.0)))
                     (if (> rem 0.0)
                       (with-catch
@@ -467,7 +468,7 @@
         (let* ((src  (cand-source-fn ci prov))
                (path (%next-clang-tmp-path tpre ci)))
           (try
-            (call-with-output-file path (lambda (p) (display src p)))
+            (host-storage-call-with-output-file path (lambda (p) (display src p)))
             (let-values (((st out _to?)
                           (host-process-run-capture
                             resolved-cbin
@@ -476,4 +477,4 @@
               (if (fx= st 0)
                 (values #t 'clang-c11-clean)
                 (values #f (%classify-clang-stderr out))))
-            (finally (when (file-exists? path) (delete-file path)))))))))
+            (finally (when (host-storage-file-exists? path) (host-storage-delete-file path)))))))))

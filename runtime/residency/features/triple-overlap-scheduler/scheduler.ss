@@ -24,7 +24,8 @@
         :std/time/time
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology)
+        :tao3k/kontinuum/runtime/residency/features/silicon-concurrency/topology
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export triple-overlap-coordinator
         triple-overlap-coordinator?
@@ -35,7 +36,7 @@
         triple-overlap-run-wave!
         triple-overlap-stats)
 
-(def (%now-ns) (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
+(def (%now-ns) (inexact->exact (floor (* (host-clock-now-s) 1e9))))
 
 (defstruct triple-overlap-coordinator
   ((p-workers      : :fixnum)

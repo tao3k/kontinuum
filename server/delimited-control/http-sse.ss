@@ -35,7 +35,8 @@
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
-        :tao3k/kontinuum/server/delimited-control/http-proof-routes)
+        :tao3k/kontinuum/server/delimited-control/http-proof-routes
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
 
 (export
   idwr-openai-sse-admitted?
@@ -617,7 +618,7 @@
   (start-delimited-gateway-config-actor! gw)
   (start-delimited-gateway-adaptive-pool! gw)
   (let* ((port  (.@ gw http-port))
-         (srv   (open-tcp-server (list port-number: port
+         (srv   (host-transport-open-tcp-server (list port-number: port
                                        local-address: "127.0.0.1"
                                        reuse-address: #t
                                        coalesce: #f)))

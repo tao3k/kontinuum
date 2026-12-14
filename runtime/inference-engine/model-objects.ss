@@ -24,7 +24,8 @@
                  register-model-destroy-hook-cap!
                  invoke-model-load-hooks-capability!
                  invoke-model-destroy-hooks-capability!)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
+        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
 
 (export BaseModelProto.
         DenseGqaModelProto.
@@ -780,5 +781,5 @@
       (model-set-prop! m 'loop-adapter ad) (model-recompute-slab-layout! m) 1)))
 
 (def (model-load-looped-adapter! m path cs ce max-p act-p lalpha coda omega)
-  (if (or (not (model-instance? m)) (not (string? path)) (not (file-exists? path))) -1
+  (if (or (not (model-instance? m)) (not (string? path)) (not (host-storage-file-exists? path))) -1
     (model-attach-synthetic-looped-adapter! m cs ce max-p act-p 8 8 8 lalpha coda omega 0 9001)))

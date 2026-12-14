@@ -37,7 +37,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-info host-transport-open-tcp-client))
 
 (def (%mesh-gguf-file? name)
   (let ((n (string-length name)))
@@ -46,17 +47,17 @@
 
 (def (%mesh-discover-gguf-in-root root-dir family-substr)
   (and (string? root-dir)
-       (file-exists? root-dir)
-       (eq? (file-info-type (file-info root-dir)) 'directory)
-       (let lp ((entries (directory-files root-dir)))
+       (host-storage-file-exists? root-dir)
+       (eq? (file-info-type (host-storage-file-info root-dir)) 'directory)
+       (let lp ((entries (host-storage-directory-files root-dir)))
          (if (null? entries)
            #f
            (let* ((name (car entries))
                   (sub  (path-expand name root-dir))
                   (hit  (and (str-find-sub (string-downcase name) family-substr)
-                             (file-exists? sub)
-                             (eq? (file-info-type (file-info sub)) 'directory)
-                             (let lp2 ((fs (directory-files sub)))
+                             (host-storage-file-exists? sub)
+                             (eq? (file-info-type (host-storage-file-info sub)) 'directory)
+                             (let lp2 ((fs (host-storage-directory-files sub)))
                                (cond
                                 ((null? fs) #f)
                                 ((%mesh-gguf-file? (car fs)) (path-expand (car fs) sub))
@@ -79,7 +80,7 @@
     (get-output-string out)))
 
 (def (%http-probe port method path body)
-  (let ((p (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+  (let ((p (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
     (unwind-protect
       (begin
         (display (string-append method " " path " HTTP/1.1\r\n"

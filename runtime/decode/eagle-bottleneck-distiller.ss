@@ -24,7 +24,8 @@
         "device-program.ss"
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
-        "eagle-self-distiller.ss")
+        "eagle-self-distiller.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-write-file-u8vector))
 
 (export
   (struct-out eagle-bottleneck-distiller)
@@ -43,7 +44,7 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%pso1 prog fn) (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0))
-(def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 (def (%u32-le (n : :fixnum)) => :u8vector (u32s->u8v-le (list n)))
 
 (def (%pack-tg! tape ci pso gx gy bx bufs imms)
@@ -642,7 +643,7 @@
             (do ((i 0 (fx+ i 1))) ((fx>= i fcnt))
               (%wr-u32! out (+ p (* i 4)) (u32vector-ref ftbl i)))
             (and (eagle-keg3-parse-header out H)
-                 (begin (when (string? out-path) (write-file-u8vector out-path out)) out))))))))
+                 (begin (when (string? out-path) (host-storage-write-file-u8vector out-path out)) out))))))))
 
 (def (eagle-bottleneck-distiller-stats (dist : eagle-bottleneck-distiller)) => :list
   (using (d dist :- eagle-bottleneck-distiller)

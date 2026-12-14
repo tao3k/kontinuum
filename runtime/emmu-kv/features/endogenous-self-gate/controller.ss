@@ -13,7 +13,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (.def (Unified8dRuntimeController. self)
   engine-id: 'mesh-runtime
@@ -50,7 +51,7 @@
          (H  (and sb (.@ sb hidden-dim))))
     (unless (and vr (> R 0) (> H 0) (> wave-tokens 0) (<= wave-tokens 32) (> k-max 0))
       (error "endogenous-self-gate!: invalid SpectralBank or wave dimensions" wave-tokens k-max R H))
-    (let* ((t0       (time->seconds (current-time)))
+    (let* ((t0       (host-clock-now-s))
            (esc-lim  (fl/ (exact->inexact escape-thresh-milli) 1000.0))
            (risk-lim (fl/ (exact->inexact risk-thresh-milli)   1000.0))
            (inv-lnk  (if (fx> k-max 1) (fl/ 1.0 (fllog (exact->inexact k-max))) 0.0))
@@ -118,7 +119,7 @@
               (set! sum-ent  (fl+ sum-ent ent))
               (set! sum-risk (fl+ sum-risk risk))))
           (lb (fx+ b 1))))
-      (let* ((w-us     (fl* (fl- (time->seconds (current-time)) t0) 1e6))
+      (let* ((w-us     (fl* (fl- (host-clock-now-s) t0) 1e6))
              (wt-fl    (exact->inexact wave-tokens))
              (m-esc    (fl/ sum-esc  wt-fl))
              (m-ent    (fl/ sum-ent  wt-fl))

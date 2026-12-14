@@ -42,7 +42,8 @@
                  graph-incremental-repair!
                  graph-repair-report-preserved-nodes
                  graph-repair-report-equivalent-to-cold?)
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out extension-manifest)
         (struct-out regime-context)
@@ -257,7 +258,7 @@
                   (vector-set! masks b bs))
                 (init (+ b 1))))
             ;; Timed execution of approved C11 kernel plan
-            (let ((t0 (time->seconds (current-time))))
+            (let ((t0 (host-clock-now-s)))
               (let sloop ((s 0))
                 (when (< s decode-steps)
                   (compiler-cap-batch-reset! bctx)
@@ -279,7 +280,7 @@
                         (vector-set! cur-toks b nt))
                       (collect (+ b 1))))
                   (sloop (+ s 1))))
-              (let* ((elapsed-us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
+              (let* ((elapsed-us (max 1 (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0)))))
                      (c-token-us (max 1 (quotient elapsed-us (max 1 total-tokens))))
                      (det-ok? (if (= det-flag 1)
                                 (and (= (substrate-cap-backend-available "cpu") 1) (> batch-size 0))

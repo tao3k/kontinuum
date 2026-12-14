@@ -32,7 +32,8 @@
         :tao3k/kontinuum/std/protocols/objects
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
                  make-shm-mmap-ops)
-        :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects)
+        :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
 
 (export +arena-max-bytes+
         still-arena-open
@@ -204,8 +205,8 @@
                        1)))
                  (unless committed?
                    (with-catch (lambda (_) (void)) (lambda () (device-close dev)))
-                   (when (and create? (file-exists? path))
-                     (with-catch (lambda (_) (void)) (lambda () (delete-file path)))))))))
+                   (when (and create? (host-storage-file-exists? path))
+                     (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file path)))))))))
          :fixnum))))
 
 ;; Exact-once acquire-release CAS close with lock-free reader drain barrier (zero UAF),
@@ -230,8 +231,8 @@
                      (fx> (string-length owned-path) 0)
                      (or (fx= (string-length path) 0)
                          (string=? owned-path path))
-                     (file-exists? owned-path))
-            (with-catch (lambda (_) (void)) (lambda () (delete-file owned-path))))))))
+                     (host-storage-file-exists? owned-path))
+            (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file owned-path))))))))
   (void))
 
 (def (%apply-u64-op cur (op : :fixnum) expected desired)

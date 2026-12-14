@@ -47,7 +47,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
-        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
 
 (def SnapshotPersistenceModeType
   (Union (Exactly "atomic-ab-sealed")
@@ -279,14 +280,14 @@
                   (canary-weight-percent . ,(unbox (.@ (.@ r traffic-gov-state) canary-weight-box))))))))))))
 
 (def (cluster-state-snapshot-verify-file path)
-  (if (or (not (string? path)) (= (string-length path) 0) (not (file-exists? path)))
+  (if (or (not (string? path)) (= (string-length path) 0) (not (host-storage-file-exists? path)))
     '((ok . #f) (exists . #f) (intact . #f) (tamper-detected . #f) (error . "snapshot_not_found"))
     (with-exception-catcher
       (lambda (e)
         `((ok . #f) (exists . #t) (intact . #f) (tamper-detected . #t)
           (error . ,(string-append "snapshot_corrupt:" (with-output-to-string (lambda () (display e)))))))
       (lambda ()
-        (let* ((raw      (call-with-input-file path (lambda (p) (read-line p #f))))
+        (let* ((raw      (host-storage-call-with-input-file path (lambda (p) (read-line p #f))))
                (env      (and (string? raw) (http-json-parse raw)))
                (pay-str  (and (hash-table? env) (hash-get env "payload_json")))
                (seal-hex (and (hash-table? env) (hash-get env "seal_hex")))
@@ -515,7 +516,7 @@
               (begin
                 (when prim-tmp
                   (set-box! (.@ ss tamper-rejects-box) (+ (unbox (.@ ss tamper-rejects-box)) 1)))
-                (if (and p-fallback (.ref proto 'auto-fallback-to-prev-on-corrupt) (file-exists? bak-path))
+                (if (and p-fallback (.ref proto 'auto-fallback-to-prev-on-corrupt) (host-storage-file-exists? bak-path))
                   (let* ((bak     (cluster-state-snapshot-verify-file bak-path))
                          (bak-val (and (router-aref bak 'intact #f)
                                        (%ss-validate-payload-for-apply r (router-aref bak 'payload #f))))
@@ -542,7 +543,7 @@
 (def (cluster-state-snapshot-on-start! r)
   (let* ((ss (.@ r snapshot-state)) (sf (unbox (.@ ss state-file-box))))
     (if (and (> (string-length sf) 0) (.ref (unbox (.@ ss proto-box)) 'auto-restore-on-startup)
-             (or (file-exists? sf) (file-exists? (string-append sf ".prev"))))
+             (or (host-storage-file-exists? sf) (host-storage-file-exists? (string-append sf ".prev"))))
       (cluster-state-snapshot-restore! r path: sf allow-fallback: #t)
       '((ok . #t) (restored-from . "none")))))
 

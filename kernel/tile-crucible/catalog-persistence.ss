@@ -35,7 +35,8 @@
         "./hardware-timing.ss"
         "./hardware-calibration.ss"
         "./platform-bridge.ss"
-        "./presets.ss")
+        "./presets.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   PersistedCatalogBundleContract
@@ -109,26 +110,26 @@
     (string-append "fnv64:" (make-string pad #\0) hex)))
 
 (def (%read-file-all (path : :string))
-  (and (file-exists? path)
-       (call-with-input-file path (lambda (p) (read-line p #f)))))
+  (and (host-storage-file-exists? path)
+       (host-storage-call-with-input-file path (lambda (p) (read-line p #f)))))
 
 (def (%atomic-write-file! (path : :string) (content : :string)) => :string
   (let* ((dir (path-directory path))
          (tmp (string-append path ".tmp." (number->string (%next-bundle-nonce!)))))
-    (when (and (string? dir) (> (string-length dir) 0) (not (file-exists? dir)))
-      (create-directory* dir))
+    (when (and (string? dir) (> (string-length dir) 0) (not (host-storage-file-exists? dir)))
+      (host-storage-create-directory* dir))
     (with-catch
       (lambda (e)
-        (when (file-exists? tmp)
-          (with-catch void (lambda () (delete-file tmp))))
+        (when (host-storage-file-exists? tmp)
+          (with-catch void (lambda () (host-storage-delete-file tmp))))
         (raise e))
       (lambda ()
-        (call-with-output-file tmp
+        (host-storage-call-with-output-file tmp
           (lambda (p)
             (display content p)
             (newline p)
             (force-output p)))
-        (rename-file tmp path)
+        (host-storage-rename-file tmp path)
         path))))
 
 (def (%compute-bundle-seal
@@ -176,8 +177,8 @@
                      (and (element? PlatformAdaptationReceiptContract (car as))
                           (lp (cdr as))))))
     (error "persist-crystallized-catalog-bundle!: expected non-empty list of PlatformAdaptationReceiptContract"))
-  (unless (file-exists? bundle-dir)
-    (create-directory* bundle-dir))
+  (unless (host-storage-file-exists? bundle-dir)
+    (host-storage-create-directory* bundle-dir))
   (let* ((last-adpt (car (reverse adaptations)))
          (plat-id   (.@ last-adpt platform-id))
          (cal-snap  (or cal-snap-opt

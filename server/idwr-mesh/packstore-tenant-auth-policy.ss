@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
 
 (.def (MeshPackstoreTenantAuthPolicy. self)
   cache-engine: 'emmu-cache
@@ -43,8 +44,8 @@
     (lambda ()
       (and (string? path)
            (> (string-length path) 0)
-           (file-exists? path)
-           (call-with-input-file path
+           (host-storage-file-exists? path)
+           (host-storage-call-with-input-file path
              (lambda (p)
                (let ((out (open-output-string)))
                  (let lp ()

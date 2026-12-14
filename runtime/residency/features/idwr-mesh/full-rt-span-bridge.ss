@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/effects
         :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -599,7 +600,7 @@
                                             (rss0 : :fixnum) step-cnt-box
                                             (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum))
   (let* ((rt    (full-rt-worker-ctx-rt st))
-         (t-sp0 (time->seconds (current-time)))
+         (t-sp0 (host-clock-now-s))
          (sup   (or (full-rt-worker-ctx-span-sup st)
                     (let ((s (start-span-kernel-supervisor!)))
                       (set! (full-rt-worker-ctx-span-sup st) s)
@@ -636,7 +637,7 @@
                     plan (SpanEmitterIface em-raw) (WaveActuatorIface act-raw)
                     dec-fn #f #f cnc-b eoss '()
                     2300000000 0 36 0 10.0 2.0 0.5)))
-         (sp-ms (inexact->exact (round (* (- (time->seconds (current-time)) t-sp0) 1000.0))))
+         (sp-ms (inexact->exact (round (* (- (host-clock-now-s) t-sp0) 1000.0))))
          (gtoks (span-turn-receipt-total-tokens rcpt))
          (gwvs  (span-turn-receipt-gpu-waves rcpt))
          (r2acc (span-turn-receipt-r2-draft-accepted rcpt))

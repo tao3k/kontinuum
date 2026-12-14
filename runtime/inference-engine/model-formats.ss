@@ -12,7 +12,8 @@
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
-        :tao3k/kontinuum/runtime/inference-engine/model-objects)
+        :tao3k/kontinuum/runtime/inference-engine/model-objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file))
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -24,7 +25,7 @@
 
 ;; ── Directory & GGML DType Helpers (LE/GGUF I/O delegated to `std/ops/binary-cursor-ops`) ──
 
-(def (%ensure-dir! dir) (unless (file-exists? dir) (create-directory* dir)))
+(def (%ensure-dir! dir) (unless (host-storage-file-exists? dir) (host-storage-create-directory* dir)))
 
 (def (%kont-dtype->ggml dt)
   (cond ((fx= dt +dtype-f32+) 0) ((fx= dt +dtype-f16+) 1) ((fx= dt +dtype-q4-0+) 2) ((fx= dt +dtype-q8-0+) 8)
@@ -218,7 +219,7 @@
                         (list 'f32 "kontinuum.embed_scale" (model-embed-scale m))
                         (list 'f32 "kontinuum.attn_logit_softcap" (model-attn-logit-softcap m))
                         (list 'f32 "kontinuum.final_logit_softcap" (model-final-logit-softcap m)))))
-          (call-with-output-file (list path: path create: 'maybe truncate: #t)
+          (host-storage-call-with-output-file (list path: path create: 'maybe truncate: #t)
             (lambda (op)
               (let ((written 0))
                 (def (put-u8v! u) (write-subu8vector u 0 (u8vector-length u) op) (set! written (+ written (u8vector-length u))))
@@ -271,10 +272,10 @@
 ;; Bounded chunked reader preventing Darwin `read(2)` EINVAL on `>= 2 GiB` GGUFs
 ;; and avoiding multi-GB Gambit heap allocation when only the GGUF header is needed.
 (def (%read-file-u8-prefix path max-bytes)
-  (let* ((fsz  (file-info-size (file-info path)))
+  (let* ((fsz  (file-info-size (host-storage-file-info path)))
          (want (min fsz max-bytes))
          (buf  (make-u8vector want 0))
-         (p    (open-input-file (list path: path))))
+         (p    (host-storage-open-input-file (list path: path))))
     (try
       (let lp ((off 0))
         (if (>= off want)
@@ -502,7 +503,7 @@
             ts)
           (let* ((hdr-u8 (string->bytes (json->string hdr)))
                  (st-path (path-expand "model.safetensors" out-dir)))
-            (call-with-output-file (list path: st-path create: 'maybe truncate: #t)
+            (host-storage-call-with-output-file (list path: st-path create: 'maybe truncate: #t)
               (lambda (op)
                 (write-subu8vector (u64->u8v-le (u8vector-length hdr-u8)) 0 8 op)
                 (write-subu8vector hdr-u8 0 (u8vector-length hdr-u8) op)
@@ -532,22 +533,22 @@
                             ("linear_num_value_heads" (model-ssm-n-heads m)) ("linear_key_head_dim" (model-ssm-head-k-dim m))
                             ("linear_value_head_dim" (model-ssm-head-v-dim m)) ("linear_conv_kernel_dim" (model-ssm-conv-kernel m))))
                  (cfg-path (path-expand "config.json" out-dir)))
-            (call-with-output-file (list path: cfg-path create: 'maybe truncate: #t)
+            (host-storage-call-with-output-file (list path: cfg-path create: 'maybe truncate: #t)
               (lambda (op) (display (json->string cfg) op)))))
         1))))
 
 (def (%load-safetensors-dir dir-or-file tpb)
-  (let* ((is-dir? (and (file-exists? dir-or-file) (eq? (file-type dir-or-file) 'directory)))
+  (let* ((is-dir? (and (host-storage-file-exists? dir-or-file) (eq? (host-storage-file-type dir-or-file) 'directory)))
          (dir     (if is-dir? dir-or-file (path-directory dir-or-file)))
          (cfg-p   (path-expand "config.json" dir))
-         (cfg     (if (file-exists? cfg-p)
+         (cfg     (if (host-storage-file-exists? cfg-p)
                     (with-catch (lambda (_e) (make-hash-table))
-                      (lambda () (call-with-input-file cfg-p (lambda (p) (read-json p %st-json-opts)))))
+                      (lambda () (host-storage-call-with-input-file cfg-p (lambda (p) (read-json p %st-json-opts)))))
                     (make-hash-table)))
          (st-files (if is-dir?
                      (map (lambda (f) (path-expand f dir))
                           (filter (lambda (f) (string-suffix? ".safetensors" f))
-                                  (directory-files dir)))
+                                  (host-storage-directory-files dir)))
                      (list dir-or-file))))
     (if (null? st-files)
       #f
@@ -729,9 +730,9 @@
 ;; ── Unified `model-load` Entrypoint ──────────────────────────────────────────
 
 (def (model-load path fmt dtype-name tpb)
-  (if (or (not (string? path)) (not (file-exists? path)))
+  (if (or (not (string? path)) (not (host-storage-file-exists? path)))
     #f
-    (let* ((is-dir? (eq? (file-type path) 'directory))
+    (let* ((is-dir? (eq? (host-storage-file-type path) 'directory))
            (m       (cond
                       ((or (string=? fmt "gguf")
                            (and (not is-dir?) (string-suffix? ".gguf" path)))

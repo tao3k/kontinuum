@@ -6,7 +6,7 @@
 ;;; IDWR Engine & Speculative Orchestrator
 ;;; (`runtime/emmu-kv/emmu-wave-runtime.ss`, ADR-0191).
 ;;;
-;;; Replaces all 9 excised FFI sidecars (`ffi-idwr-emmu`, `ffi-vpt-megawave`,
+;;; Replaces all 9 excised legacy C/FFI sidecars (`vpt-megawave`,
 ;;; `ffi-convergence-zerospill-wave`, `ffi-unified-end-to-end-wave`,
 ;;; `ffi-tiered-pyramid-ring`, `ffi-superwave`, `ffi-escape-residency-wave`,
 ;;; `ffi-ctx-governed-wave`, `ffi-graded-sparse-serving`) and all excised C

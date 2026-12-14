@@ -31,7 +31,8 @@
                  exact-lmhead-pruner-submit!
                  exact-lmhead-pruner-last-margin
                  exact-lmhead-pruner-out-tok-buf)
-        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner)
+        :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out cegar-wave-telemetry)
@@ -70,7 +71,7 @@
   final: #t
   id: tao3k/kontinuum#cegar-wave-telemetry)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Model-blind scan over compiled graph ops: locates `(values exit-op total-layers head-start-op)`
 ;; where `exit-op` is the exact op index immediately after `target-layer` completes,

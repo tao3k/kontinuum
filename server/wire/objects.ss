@@ -8,7 +8,6 @@
 (def module-runtime-plane 'actor-plane)
 (def library-roots
   '("route-contract"
-    "sidecar-capabilities"
     "epistemic-wire-codec"
     "http-json"
     "http-framing"

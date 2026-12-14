@@ -21,7 +21,8 @@
         (only-in :std/os/signal SIGHUP kill)
         (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
         (only-in :std/os/pid getpid)
-        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain)
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export audit-chain-policy-reload-caps
         emmu-has-audit-chain-policy-reload?
@@ -289,9 +290,9 @@
       #f)))
 
 (def (%read-file-lines (path : :string))
-  (if (not (file-exists? path))
+  (if (not (host-storage-file-exists? path))
     '()
-    (call-with-input-file path
+    (host-storage-call-with-input-file path
       (lambda (port)
         (let loop ((acc '()))
           (let ((line (read-line port)))
@@ -302,8 +303,8 @@
                 (loop acc)))))))))
 
 (def (%ensure-dir! (dir : :string))
-  (unless (file-exists? dir)
-    (create-directory* dir)))
+  (unless (host-storage-file-exists? dir)
+    (host-storage-create-directory* dir)))
 
 (def (%active-audit-path (dir : :string))
   (path-expand "emmu-audit.jsonl" dir))
@@ -401,7 +402,7 @@
     (let wait ((i 0))
       (when (and (= (poll-emmu-sighup-count) before) (< i 100))
         (%completion-wait-deadline!
-          wait-c (+ (exact->inexact (time->seconds (current-time))) 0.001) sentinel)
+          wait-c (+ (exact->inexact (host-clock-now-s)) 0.001) sentinel)
         (wait (+ i 1))))
     #t))
 
@@ -452,11 +453,11 @@
                  (rot-p      (%rotated-audit-path dir)))
             (%ensure-dir! dir)
             (when should-rot
-              (when (file-exists? rot-p)
-                (delete-file rot-p))
-              (when (file-exists? active-p)
-                (rename-file active-p rot-p)))
-            (call-with-output-file [path: active-p create: 'maybe append: #t]
+              (when (host-storage-file-exists? rot-p)
+                (host-storage-delete-file rot-p))
+              (when (host-storage-file-exists? active-p)
+                (host-storage-rename-file active-p rot-p)))
+            (host-storage-call-with-output-file [path: active-p create: 'maybe append: #t]
               (lambda (port)
                 (display line port)
                 (force-output port)))

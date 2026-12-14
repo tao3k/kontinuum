@@ -16,7 +16,8 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
-        :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu)
+        :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export vpt-megawave-open
         vpt-megawave-close!
@@ -61,7 +62,7 @@
   (call-with-completion-fifo-gate *wave-mu* (lambda () (hash-remove! *wave-handles* h))))
 
 (def (%now-ms)
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (defstruct wave-ctx
   ((n-layers       : :fixnum)

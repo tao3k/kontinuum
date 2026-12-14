@@ -10,7 +10,8 @@
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
-        :tao3k/kontinuum/models/profile/decision-head-profile)
+        :tao3k/kontinuum/models/profile/decision-head-profile
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists? host-storage-file-info))
 
 (export
   (struct-out decision-head-block)
@@ -62,7 +63,7 @@
    device-lease-fn)
   final: #t)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%strip-trailing-slash p)
   (let ((n (string-length p)))
@@ -78,7 +79,7 @@
   (and (string? model-dir)
        (fx> (string-length model-dir) 0)
        (let ((cand (string-append (%strip-trailing-slash model-dir) "/" (.@ profile weight-file))))
-         (and (file-exists? cand) cand))))
+         (and (host-storage-file-exists? cand) cand))))
 
 ;; Infer tensor shape list from safetensors JSON header entry.
 (def (%hdr-tensor-shape hdr name)
@@ -130,13 +131,13 @@
 ;; Load any `decision_head.safetensors` driven by a POO `DecisionHeadProfile`
 ;; across all three `DecisionHeadKindSymbol` architectures.
 (def (decision-head-load safetensors-path (profile DecisionHeadProfile.) (temp-override #f))
-  (unless (file-exists? safetensors-path)
+  (unless (host-storage-file-exists? safetensors-path)
     (error "decision-head-load: file does not exist" safetensors-path))
-  (let* ((fbytes (file-info-size (file-info safetensors-path)))
+  (let* ((fbytes (file-info-size (host-storage-file-info safetensors-path)))
          (_      (when (< fbytes 16)
                    (error "decision-head-load: truncated safetensors file" safetensors-path fbytes)))
          (raw    (make-u8vector fbytes 0)))
-    (call-with-input-file (list path: safetensors-path buffering: #f)
+    (host-storage-call-with-input-file (list path: safetensors-path buffering: #f)
       (lambda (p)
         (let ((nread (read-subu8vector raw 0 fbytes p)))
           (unless (= nread fbytes)

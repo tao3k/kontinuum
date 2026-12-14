@@ -30,7 +30,8 @@
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ rc-opt-exact-int)
         "trace-jit-gossip-wire.ss"
-        "byzantine-gossip-peer-client.ss")
+        "byzantine-gossip-peer-client.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +anti-entropy-default-base-backoff-ms+
@@ -52,7 +53,7 @@
 (def +anti-entropy-default-max-backoff-ms+  8000)
 
 (def (%now-ms) => :integer
-  (:- (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))) :integer))
+  (:- (inexact->exact (floor (* (host-clock-now-s) 1000.0))) :integer))
 
 (def (%peer-key (host : :string) (port : :fixnum)) => :string
   (string-append host ":" (number->string port)))

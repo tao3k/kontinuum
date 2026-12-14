@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-ab-rotation missing key" k))))
@@ -47,12 +48,12 @@
   (string-append mpath ".prev"))
 
 (def (packstore-ab-read-file-string path)
-  (if (not (file-exists? path))
+  (if (not (host-storage-file-exists? path))
     #f
     (with-exception-catcher
       (lambda (_e) #f)
       (lambda ()
-        (call-with-input-file path
+        (host-storage-call-with-input-file path
           (lambda (p)
             (let ((out (open-output-string)))
               (let lp ()
@@ -70,7 +71,7 @@
 ;; corrupted, tampered, or generation-stale `primary` into Slot B!
 (def (packstore-ab-rotate-before-write! mpath pack-stats-alist)
   (let ((prev-path (packstore-ab-prev-path mpath)))
-    (if (not (file-exists? mpath))
+    (if (not (host-storage-file-exists? mpath))
       `((rotated . #f) (prev-path . ,prev-path) (prev-seal-hex . ""))
       (let* ((raw (packstore-ab-read-file-string mpath))
              (doc (and raw (packstore-manifest-parse-strict raw)))

@@ -25,7 +25,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile
@@ -147,7 +148,7 @@
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (unless (file-exists? dir) (create-directory* dir))
+      (unless (host-storage-file-exists? dir) (host-storage-create-directory* dir))
       #t)))
 
 (def %ks-tmp-seq-b (make-atomic-fxbox 0))
@@ -162,13 +163,13 @@
 (def (%ks-cleanup-tmp! tmp)
   (with-catch (lambda (_e) (void))
     (lambda ()
-      (when (file-exists? tmp)
-        (delete-file tmp)))))
+      (when (host-storage-file-exists? tmp)
+        (host-storage-delete-file tmp)))))
 
 (def (write-cas-msl-artifact! (cache-dir : :string) (k : staged-msl-kernel)) => :boolean
   (using (sk k :- staged-msl-kernel)
     (let* ((msl-path (string-append cache-dir "/" sk.cache-key ".msl"))
-           (hit?     (file-exists? msl-path)))
+           (hit?     (host-storage-file-exists? msl-path)))
       (unless hit?
         (when (ensure-staging-cache-dir! cache-dir)
           (let ((tmp (%ks-next-tmp-path msl-path)))
@@ -180,8 +181,8 @@
               (lambda ()
                 (try
                   (begin
-                    (call-with-output-file tmp (lambda (p) (display sk.msl-source p) (force-output p)))
-                    (rename-file tmp msl-path))
+                    (host-storage-call-with-output-file tmp (lambda (p) (display sk.msl-source p) (force-output p)))
+                    (host-storage-rename-file tmp msl-path))
                   (finally (%ks-cleanup-tmp! tmp))))))))
       hit?)))
 
@@ -199,7 +200,7 @@
           (lambda ()
             (try
               (begin
-                (call-with-output-file tmp
+                (host-storage-call-with-output-file tmp
                   (lambda (p)
                     (display "op=" p) (display sk.op p) (newline p)
                     (display "fn=" p) (display sk.fn-name p) (newline p)
@@ -208,7 +209,7 @@
                     (display "baseline_us=" p) (display base-us p) (newline p)
                     (display "candidate_us=" p) (display cand-us p) (newline p)
                     (force-output p)))
-                (rename-file tmp rcpt-path))
+                (host-storage-rename-file tmp rcpt-path))
               (finally (%ks-cleanup-tmp! tmp)))))))))
 
 ;;; =========================================================================

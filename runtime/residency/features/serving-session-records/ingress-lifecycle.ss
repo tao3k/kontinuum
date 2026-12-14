@@ -19,7 +19,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        ./records.ss)
+        ./records.ss
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +serve-ingress-default-max-entries+
         enqueue-request!
@@ -214,7 +215,7 @@
                        #t)
                       (else
                        (let ((dl (if (flonum? deadline-opt)
-                                   (##fl+ (##current-time-point) (:- deadline-opt :flonum))
+                                   (##fl+ (host-clock-now-s) (:- deadline-opt :flonum))
                                    #f)))
                          (not (eq? (%completion-wait-deadline! comp dl %ingress-timeout-sentinel)
                                    %ingress-timeout-sentinel)))))))

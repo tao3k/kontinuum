@@ -23,7 +23,8 @@
         (only-in :clan/poo/object .def .o .@ .mix)
         (only-in :clan/poo/type define-type Record)
         "types.ss"
-        "capability-mop.ss")
+        "capability-mop.ss"
+        "host-io-clock-port-capability.ss")
 
 (export
   ;; Contracts & Prototypes
@@ -243,7 +244,7 @@
   (cond
     ((fx= (string-length name) 0) #f)
     ((and (fx> (string-length name) 0) (char=? (string-ref name 0) #\/))
-     (and (file-exists? name) name))
+     (and (host-storage-file-exists? name) name))
     (else
      (let* ((path-env (host-env-get "PATH" ""))
             (dirs (append (if (string? path-env) (%split-colon path-env) '())
@@ -252,8 +253,8 @@
          (if (null? xs)
            #f
            (let ((cand (string-append (car xs) "/" name)))
-             (if (and (file-exists? cand)
-                      (not (eq? (file-type cand) 'directory)))
+             (if (and (host-storage-file-exists? cand)
+                      (not (eq? (host-storage-file-type cand) 'directory)))
                cand
                (lp (cdr xs))))))))))
 

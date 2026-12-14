@@ -27,7 +27,8 @@
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
                  dock-native-blind-gpu-device-capability!)
-        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
+        :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?))
 
 (export metal-eval-reset-worker!
         metal-eval-is-healthy
@@ -66,7 +67,7 @@
 (def *gen-msl-cache*        (make-hash-table))
 
 (def (%now-us)
-  (inexact->exact (floor (* (real-time) 1000000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000000.0))))
 
 (def (metal-eval-reset-worker!)
   (atomic-fxbox-set! *eval-healthy-b* 1)
@@ -121,7 +122,7 @@
 (def (%generated-header-path family)
   (and (%valid-shader-family? family)
        (let ((p1 (string-append ".gerbil/runtime/generated/shaders_" family ".gen.h")))
-         (and (file-exists? p1) p1))))
+         (and (host-storage-file-exists? p1) p1))))
 
 (def (metal-generated-shader-digest family)
   (if (not (%valid-shader-family? family))
@@ -135,7 +136,7 @@
             0
             (let ((dig (with-catch (lambda (_e) 0)
                          (lambda ()
-                           (call-with-input-file hdr
+                           (host-storage-call-with-input-file hdr
                              (lambda (p)
                                (let lp ((i 0))
                                  (if (fx>= i 24)
@@ -158,7 +159,7 @@
              (hash-ref *gen-msl-cache* family #f))
            (let ((hdr (%generated-header-path family)))
              (and hdr
-                  (let* ((raw (call-with-input-file hdr (lambda (p) (read-line p #f))))
+                  (let* ((raw (host-storage-call-with-input-file hdr (lambda (p) (read-line p #f))))
                          (a   (and (string? raw) (str-find-sub raw "R\"KONT_AST(" 0)))
                          (b   (and (fixnum? a) (str-find-sub raw ")KONT_AST\"" (fx+ a 11)))))
                     (if (and (fixnum? a) (fixnum? b))

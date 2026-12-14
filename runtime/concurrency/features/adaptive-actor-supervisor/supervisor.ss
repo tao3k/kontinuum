@@ -27,7 +27,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        "./actor-types.ss")
+        "./actor-types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (import: :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
@@ -72,7 +73,7 @@
   adaptive-actor-nursery-fanout!)
 
 (def (%now-ms) => :fixnum
-  (:- (##flonum->fixnum (##flfloor (##fl* (##current-time-point) 1000.0))) :fixnum))
+  (:- (##flonum->fixnum (##flfloor (##fl* (host-clock-now-s) 1000.0))) :fixnum))
 
 (def (%spawn-in-tgroup name (thunk : :procedure) tgroup)
   (let ((th (make-thread thunk name tgroup)))

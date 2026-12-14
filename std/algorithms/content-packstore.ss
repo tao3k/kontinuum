@@ -20,7 +20,8 @@
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
-        "stratified-quant.ss")
+        "stratified-quant.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export
   crc32c-subu8vector
@@ -84,7 +85,7 @@
 (def +packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read ceiling
 
 (def (%lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (%read-file-u8 (path : :string))
   (let ((info (%lstat-info path)))
@@ -98,7 +99,7 @@
         (lambda ()
           (let* ((sz  (file-info-size info))
                  (buf (make-u8vector sz 0)))
-            (call-with-input-file path
+            (host-storage-call-with-input-file path
               (lambda (p)
                 (let ((n (read-subu8vector buf 0 sz p)))
                   (and (fx= n sz) buf))))))))))
@@ -116,14 +117,14 @@
       (let ((tmp (%next-tmp-path path tag)))
         (with-catch
           (lambda (_)
-            (with-catch (lambda (_2) #f) (lambda () (when (file-exists? tmp) (delete-file tmp))))
+            (with-catch (lambda (_2) #f) (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
-            (call-with-output-file tmp
+            (host-storage-call-with-output-file tmp
               (lambda (p)
                 (for-each (lambda (c) (write-subu8vector c 0 (u8vector-length c) p)) chunks)
                 (force-output p)))
-            (rename-file tmp path)
+            (host-storage-rename-file tmp path)
             #t))))))
 
 ;; --- Crash-Atomic Write-Once 4 KiB-Aligned Cartridge (`KEMMUC1\0`) ---

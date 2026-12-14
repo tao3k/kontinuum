@@ -30,7 +30,8 @@
         "eagle-safetensors-loader.ss"
         "dflash-tree-builder.ss"
         "features/jacobi-lookahead/types.ss"
-        "features/jacobi-lookahead/engine.ss")
+        "features/jacobi-lookahead/engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-read-file-u8vector))
 
 (export
   +dflash-max-ram-mb+
@@ -64,7 +65,7 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%pso1 prog fn) (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0))
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%pack2d! tape ci pso gx gy bx bufs imms)
   (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ pso gx gy 1 bx 1 1 bufs imms))
 (def (%pack1d! tape ci pso gx bx bufs imms)
@@ -267,7 +268,7 @@
 ;; `model.` prefix + optional per-head `q_norm`/`k_norm`, `hd <= 256`, zero-bloat `Q4_0_GPU` pack!).
 (def (dflash-engine-load-safetensors! (eng : dflash-block-engine) path-or-u8) => :boolean
   (using (e eng :- dflash-block-engine)
-    (let* ((u8  (if (u8vector? path-or-u8) path-or-u8 (read-file-u8vector path-or-u8)))
+    (let* ((u8  (if (u8vector? path-or-u8) path-or-u8 (host-storage-read-file-u8vector path-or-u8)))
            (idx (and (u8vector? u8) (safetensors-parse-index u8))))
       (if (not idx)
         #f

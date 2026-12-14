@@ -32,7 +32,8 @@
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func
                  agentic-ai-lab-temporal-dependency-index
                  agentic-ai-lab-temporal-reverse-dependency-plan)
-        "./bitemporal-cone-eval.ss")
+        "./bitemporal-cone-eval.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out fact-entry)
         (struct-out write-receipt)
@@ -72,7 +73,7 @@
 
 (def (%now-ms)
   => :integer
-  (:- (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))) :integer))
+  (:- (inexact->exact (floor (* (host-clock-now-s) 1000.0))) :integer))
 
 (def (%dedup-strings (xs : :list))
   => :list

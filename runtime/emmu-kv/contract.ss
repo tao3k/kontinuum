@@ -13,7 +13,8 @@
         (only-in :clan/poo/type define-type Record String List validate)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-type))
 
 (export
   HardwareActuatorBoundaryContract
@@ -50,7 +51,7 @@
     (get-output-string out)))
 
 (def (%read-file-text (path : :string))
-  (call-with-input-file path
+  (host-storage-call-with-input-file path
     (lambda (p)
       (let lp ((acc '()))
         (let ((ln (read-line p)))
@@ -74,7 +75,7 @@
         (else (lp (+ i 1) #f #f))))))
 
 (def (%read-code-text-no-comments (path : :string))
-  (call-with-input-file path
+  (host-storage-call-with-input-file path
     (lambda (p)
       (let lp ((acc '()))
         (let ((ln (read-line p)))
@@ -83,18 +84,18 @@
             (lp (cons (%strip-scheme-comment ln) acc))))))))
 
 (def (%for-each-ss-file (dir : :string) (rel-pfx : :string) proc)
-  (when (file-exists? dir)
+  (when (host-storage-file-exists? dir)
     (for-each
       (lambda (name)
         (let ((full (path-expand name dir))
               (rel  (string-append rel-pfx "/" name)))
-          (when (file-exists? full)
+          (when (host-storage-file-exists? full)
             (cond
-              ((eq? (file-type full) 'directory)
+              ((eq? (host-storage-file-type full) 'directory)
                (%for-each-ss-file full rel proc))
               ((string-suffix? ".ss" name)
                (proc full rel))))))
-      (directory-files dir))))
+      (host-storage-directory-files dir))))
 
 (def (%count-occurrences (hay : :string) (needle : :string))
   (let ((nlen (string-length needle)))
@@ -106,31 +107,31 @@
 
 (def (%check-dir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list)
                            (ext-filter : :t) violations)
-  (if (not (file-exists? dir))
+  (if (not (host-storage-file-exists? dir))
     violations
     (let ((v violations))
       (for-each
         (lambda (name)
           (let ((full (path-expand name dir)))
-            (when (and (file-exists? full)
-                       (not (eq? (file-type full) 'directory))
+            (when (and (host-storage-file-exists? full)
+                       (not (eq? (host-storage-file-type full) 'directory))
                        (or (not ext-filter) (string-suffix? ext-filter name)))
               (unless (member name allowed)
                 (set! v (cons (string-append "UNALLOWLISTED_CSRC_FILE: " rel-pfx "/" name) v))))))
-        (directory-files dir))
+        (host-storage-directory-files dir))
       v)))
 
 (def (%check-subdir-allowlist (dir : :string) (rel-pfx : :string) (allowed : :list) violations)
-  (if (not (file-exists? dir))
+  (if (not (host-storage-file-exists? dir))
     violations
     (let ((v violations))
       (for-each
         (lambda (name)
           (let ((full (path-expand name dir)))
-            (when (and (file-exists? full) (eq? (file-type full) 'directory))
+            (when (and (host-storage-file-exists? full) (eq? (host-storage-file-type full) 'directory))
               (unless (member name allowed)
                 (set! v (cons (string-append "UNALLOWLISTED_CSRC_SUBDIR: " rel-pfx "/" name) v))))))
-        (directory-files dir))
+        (host-storage-directory-files dir))
       v)))
 
 (.def (ActuatorBoundaryPolicy. self [ActuatorBoundaryJson])
@@ -165,13 +166,13 @@
        ;; 2. Monotonic ceiling on explicit FFI bindings across allowlisted `csrc/ffi*.ss`.
        (let ((csrc-dir (path-expand "csrc" root-dir))
              (ffi-cnt  0))
-         (when (file-exists? csrc-dir)
+         (when (host-storage-file-exists? csrc-dir)
            (for-each
              (lambda (name)
                (when (and (string-prefix? "ffi" name) (string-suffix? ".ss" name))
                  (let ((full (path-expand name csrc-dir)))
-                   (when (file-exists? full)
-                     (call-with-input-file full
+                   (when (host-storage-file-exists? full)
+                     (host-storage-call-with-input-file full
                        (lambda (p)
                          (let lp ()
                            (let ((ln (read-line p)))
@@ -188,12 +189,12 @@
                                   (number->string ffi-cnt) " > " (number->string max-ffi))
                    violations))))
        ;; 3. Metal actuator directory cap & 0 hardcoded `kernel void` shaders.
-       (when (file-exists? metal-dir)
+       (when (host-storage-file-exists? metal-dir)
          (let ((file-count 0) (kern-count 0))
            (for-each
              (lambda (name)
                (let ((full (path-expand name metal-dir)))
-                 (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
+                 (when (and (host-storage-file-exists? full) (not (eq? (host-storage-file-type full) 'directory)))
                    (set! file-count (+ file-count 1))
                    (let ((nk (%count-occurrences (%read-file-text full) "kernel void")))
                      (when (> nk 0)
@@ -202,7 +203,7 @@
                          (cons (string-append "HARDCODED_C_METAL_SHADER in " name
                                               ": " (number->string nk))
                                violations)))))))
-             (directory-files metal-dir))
+             (host-storage-directory-files metal-dir))
            (when (> kern-count max-kernels)
              (set! violations
                (cons (string-append "METAL_DIR_KERNEL_CAP_EXCEEDED: "
@@ -217,11 +218,11 @@
        (for-each
          (lambda (sub)
            (let ((dir (path-expand sub root-dir)))
-             (when (file-exists? dir)
+             (when (host-storage-file-exists? dir)
                (for-each
                  (lambda (name)
                    (let ((full (path-expand name dir)))
-                     (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
+                     (when (and (host-storage-file-exists? full) (not (eq? (host-storage-file-type full) 'directory)))
                        (when (let has-digit? ((i 0))
                                (and (< i (string-length name))
                                     (let ((ch (string-ref name i)))
@@ -235,7 +236,7 @@
                          (set! violations
                            (cons (string-append "RAW_MSL_STRING_IN_SCHEME_AST: " sub "/" name)
                                  violations))))))
-                 (directory-files dir)))))
+                 (host-storage-directory-files dir)))))
          '("kernel/tile-pipeline/features/graph-ast"
            "kernel/tile-pipeline/features/vpt-shaders"
            "kernel/tile-pipeline/profiles"
@@ -271,7 +272,7 @@
          (for-each
            (lambda (rel)
              (let ((full (path-expand rel root-dir)))
-               (when (file-exists? full)
+               (when (host-storage-file-exists? full)
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
                      (lambda (vt)

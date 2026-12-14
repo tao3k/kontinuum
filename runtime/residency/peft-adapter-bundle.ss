@@ -28,7 +28,8 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
-        :tao3k/kontinuum/runtime/residency/delta-strata-safetensors)
+        :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file))
 
 (export bf16-bits->flonum
         flonum->bf16-bits
@@ -274,7 +275,7 @@
                                   alpha-pattern: (apat #f)
                                   rank-pattern: (rpat #f)
                                   target-modules: (tmods '("q_proj" "o_proj" "gate_proj" "lm_head")))
-  (create-directory* dir)
+  (host-storage-create-directory* dir)
   (let* ((cfg-path (path-expand "adapter_config.json" dir))
          (st-path  (path-expand "adapter_model.safetensors" dir))
          (cfg      (let ((h (make-hash-table)))
@@ -356,15 +357,15 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (writer p)
           (force-output p)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%resolve-pattern-number pat (prefix : :string) (tmod-s : :string) default-val)
   (if (not (hash-table? pat))
@@ -383,11 +384,11 @@
     (lambda ()
       (let* ((cfg-path (path-expand "adapter_config.json" dir))
              (st-path  (path-expand "adapter_model.safetensors" dir))
-             (cfg (if (file-exists? cfg-path)
-                    (call-with-input-file cfg-path
+             (cfg (if (host-storage-file-exists? cfg-path)
+                    (host-storage-call-with-input-file cfg-path
                       (lambda (p) (read-json p %peft-json-read-opts)))
                     (make-hash-table)))
-             (buf  (read-file-u8vector st-path))
+             (buf  (host-storage-read-file-u8vector st-path))
              (flen (u8vector-length buf)))
         (cond
          ((not (and (integer? domain-tag) (> domain-tag 0))) (values #f 'invalid-domain-tag))
@@ -757,7 +758,7 @@
   (with-catch
     (lambda (_) (values #f 'io-or-parse-error))
     (lambda ()
-      (let* ((raw (read-file-string path))
+      (let* ((raw (host-storage-read-file-string path))
              (m   (string->json raw %peft-json-read-opts)))
         (let-values (((ok? res) (verify-peft-bundle-manifest m)))
           (if (not ok?)

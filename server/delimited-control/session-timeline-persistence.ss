@@ -14,7 +14,8 @@
 (import :std/sync/atomic
         :std/sync/concurrent
         (only-in :clan/poo/object .@ .has? object?)
-        :tao3k/kontinuum/server/delimited-control/session-timeline-dag)
+        :tao3k/kontinuum/server/delimited-control/session-timeline-dag
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   timeline-next-atomic-tmp-nonce!
@@ -55,14 +56,14 @@
                              (number->string seq) ".tmp"))
          (ok? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (p) (write rec p) (newline p) (force-output p)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! ok? #t)
       (finally
         (unless ok?
           (with-catch (lambda (_e) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%store-record-key! store sid)
   (let ((kb (and (object? store) (.has? store keys-box) (.@ store keys-box))))
@@ -124,7 +125,7 @@
         (%store-bump-atomic! store 'seal-rejects)
         #f)
       (lambda ()
-        (let ((rec (call-with-input-file path read)))
+        (let ((rec (host-storage-call-with-input-file path read)))
           (if (and (list? rec)
                    (= (length rec) 2)
                    (list? (car rec))

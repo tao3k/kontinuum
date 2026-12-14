@@ -17,7 +17,8 @@
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/features/policy-timeline/timeline
-        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit)
+        :tao3k/kontinuum/runtime/residency/features/policy-proof-audit/audit
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
 
 (export make-snapshot-audit-cache
         snapshot-audit-cache-stats
@@ -257,9 +258,9 @@
      ((fx= (string-length src) 0)
       (values #f 400 (hash ("error" "empty-snapshot-path") ("side" label)) #f))
      ((snapshot-audit-cache-rec? audit-cache)
-      (if (not (file-exists? src))
+      (if (not (host-storage-file-exists? src))
         (values #f 404 (hash ("error" "snapshot-not-found") ("side" label) ("path" src)) #f)
-        (let ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string src)))))
+        (let ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string src)))))
           (if (not (string? raw))
             (values #f 422 (hash ("error" "snapshot-read-failed") ("side" label) ("path" src)) #f)
             (let* ((ckey   (%snapshot-content-cache-key src raw dtag-filter))
@@ -270,7 +271,7 @@
                               (%load-and-audit-snapshot-disk src label dtag-filter)))
                   ;; Re-hash guard against concurrent on-disk rewrite while auditing.
                   (when ok?
-                    (let ((raw2 (with-catch (lambda (_) #f) (lambda () (read-file-string src)))))
+                    (let ((raw2 (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string src)))))
                       (when (and (string? raw2) (string=? raw raw2))
                         (%cache-insert! audit-cache ckey rep))))
                   (values ok? code rep #f))))))))

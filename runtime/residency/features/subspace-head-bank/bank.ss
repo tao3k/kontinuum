@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (import: "./types.ss")
         (struct-out i8mm-head-slot)
@@ -60,7 +61,7 @@
   final: #t)
 
 (def (%default-clock-ms)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
 
 (def (%default-open-fn v hd mr mc)
   (e2e-head-open v hd mr mc))

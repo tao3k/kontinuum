@@ -23,7 +23,8 @@
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
-                 vocab-bitset? vocab-bitset-vocab-size vocab-bitset-ban!))
+                 vocab-bitset? vocab-bitset-vocab-size vocab-bitset-ban!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
 
 (export
   BpeTokenizerProto. GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.
@@ -184,7 +185,7 @@
 
 ;; HuggingFace `tokenizer.json` loader via Gerbil stdlib `:std/encoding/json`
 (def (%load-hf-json-table path)
-  (let* ((root  (call-with-input-file path (lambda (p) (read-json p +json-read-opts+))))
+  (let* ((root  (host-storage-call-with-input-file path (lambda (p) (read-json p +json-read-opts+))))
          (model (and (hash-table? root) (hash-get root "model")))
          (vocab (and (hash-table? model) (hash-get model "vocab"))))
     (and (hash-table? vocab)
@@ -456,9 +457,9 @@
 (def *tok-cache*    (make-hash-table))
 
 (def (%resolve-tok-path path)
-  (and (string? path) (fx> (string-length path) 0) (file-exists? path)
-       (if (eq? (file-type path) 'directory)
-         (let ((p (path-expand "tokenizer.json" path))) (and (file-exists? p) p))
+  (and (string? path) (fx> (string-length path) 0) (host-storage-file-exists? path)
+       (if (eq? (host-storage-file-type path) 'directory)
+         (let ((p (path-expand "tokenizer.json" path))) (and (host-storage-file-exists? p) p))
          path)))
 
 (def (%file-is-gguf? path)

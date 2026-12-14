@@ -44,7 +44,8 @@
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront)
+        :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 ;; Strong-Typed POO `Record` Contracts (100% `json-proto` roundtrip capable).
 (def SchemeModelBundleConfig
@@ -92,7 +93,7 @@
   (let ((p (assoc k a))) (if p (cdr p) (error "scheme-model-bundle missing key" k))))
 
 (def (%now-ms)
-  (* 1000.0 (time->seconds (current-time))))
+  (* 1000.0 (host-clock-now-s)))
 
 ;; Open ALL runtime actuators for one model from a SINGLE AOT Scheme GGUF header parse!
 ;; Maintains 100% slot compatibility with `mesh-gateway.ss` (`id`, `label`, `gguf`,

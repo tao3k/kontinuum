@@ -23,7 +23,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .cc)
         (only-in :clan/poo/type Record Bool Exactly String Symbol)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export
   +control-sync-max-sexp-bytes+
@@ -221,10 +222,10 @@
       (and (string? path)
            (fx> (string-length path) 0)
            (fx> max-bytes 0)
-           (let ((fi (file-info path #f)))
+           (let ((fi (host-storage-file-info path #f)))
              (and (eq? (file-info-type fi) 'regular)
                   (<= (file-info-size fi) max-bytes)
-                  (call-with-input-file path read)))))))
+                  (host-storage-call-with-input-file path read)))))))
 
 ;; Wait-free PID+atomic-seq temporary file writer with atomic rename and
 ;; unwind-safe temporary unlink on failure.
@@ -234,17 +235,17 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (port)
           (write form port)
           (newline port)
           (force-output port)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       (finally
         (unless renamed?
           (with-catch (lambda (_) (void))
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))
     (void)))
 
 ;; ============================================================================

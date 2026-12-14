@@ -34,7 +34,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation)
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-restart-recovery missing key" k))))
@@ -43,7 +44,7 @@
 (def (%hex->u8 s)      (hex-decode-safe s))
 
 (def (%read-file-string path)
-  (call-with-input-file path
+  (host-storage-call-with-input-file path
     (lambda (p)
       (let ((out (open-output-string)))
         (let lp ()
@@ -173,7 +174,7 @@
         (retracted-entries     . ,retr)))))
 
 (def (%try-verify-manifest-slot slot-path ps)
-  (if (not (file-exists? slot-path))
+  (if (not (host-storage-file-exists? slot-path))
     `((ok . #f) (status . 404) (error . "manifest_not_found") (path . ,slot-path))
     (let* ((raw (or (packstore-ab-read-file-string slot-path) ""))
            (doc (packstore-manifest-parse-strict raw)))
@@ -293,7 +294,7 @@
       (%apply-verified-manifest!
         gw mpath mpath "primary" 0 "" 0
         (%alist-ref pr 'doc) (%alist-ref pr 'vres) ps))
-     ((and p-allow-fb? (file-exists? prev-path))
+     ((and p-allow-fb? (host-storage-file-exists? prev-path))
       (let ((br (%try-verify-manifest-slot prev-path ps)))
         (if (%alist-ref br 'ok)
           (let ((healed (if (packstore-ab-self-heal-primary! mpath prev-path) 1 0)))
@@ -321,7 +322,7 @@
 (def (packstore-auto-rehydrate-startup! gw manifest-path: (p-mpath #f))
   (let* ((mpath     (or p-mpath (%default-manifest-path gw)))
          (prev-path (packstore-ab-prev-path mpath)))
-    (if (and (not (file-exists? mpath)) (not (file-exists? prev-path)))
+    (if (and (not (host-storage-file-exists? mpath)) (not (host-storage-file-exists? prev-path)))
       `((ok . #t) (mode . "fresh-empty") (status . 200)
         (manifest-path . ,mpath) (rehydrated-clusters . 0)
         (active-ram-after-rehydrate . 0) (fallback-used . 0) (primary-self-healed . 0))

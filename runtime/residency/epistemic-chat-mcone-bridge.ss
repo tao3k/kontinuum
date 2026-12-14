@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
         "cross-turn-cartridge.ss"
-        "epistemic-chat-session.ss")
+        "epistemic-chat-session.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   epistemic-chat-execute-schema-mcone-turn!
@@ -45,7 +46,7 @@
   EpistemicChatNaturalForkSession.)
 
 (def (%now-ms) => :flonum
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (def (%filtered-eos-ids sess) => :list
   (let ((vsz (model-session-vocab-size sess)))

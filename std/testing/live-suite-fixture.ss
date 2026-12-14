@@ -13,7 +13,9 @@
         :std/misc/ports
         :std/os/pid
         (only-in :clan/poo/type element?)
-        "live-suite-contract.ss")
+        "live-suite-contract.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export
   %ls-json-opts
@@ -55,16 +57,16 @@
       url)))
 
 (def (%file-mtime-sec path)
-  (if (file-exists? path)
-    (time->seconds (file-info-last-modification-time (file-info path #t)))
+  (if (host-storage-file-exists? path)
+    (time->seconds (file-info-last-modification-time (host-storage-file-info path #t)))
     -1.0))
 
 (def (%atomic-write-proc! path writer)
   (let ((tmp (format "%a.tmp.%a" path (getpid))))
-    (call-with-output-file
+    (host-storage-call-with-output-file
       (list path: tmp create: 'maybe truncate: #t)
       (lambda (p) (writer p) (force-output p)))
-    (rename-file tmp path)
+    (host-storage-rename-file tmp path)
     path))
 
 (def (%atomic-write-string! path content)
@@ -80,7 +82,7 @@
   (let ((prev (%file-mtime-sec path)))
     (%atomic-write-proc! path writer)
     (when (and (>= prev 0.0) (<= (%file-mtime-sec path) prev))
-      (let ((target (seconds->time (+ (max prev (time->seconds (current-time))) 1.0))))
+      (let ((target (seconds->time (+ (max prev (host-clock-now-s)) 1.0))))
         (file-last-access-and-modification-times-set! path target target)))
     path))
 
@@ -121,10 +123,10 @@
     `(config-interface ,@base-entries ,@case-entries)))
 
 (def (%snapshot-config-dir config-dir)
-  (if (and (string? config-dir) (file-exists? config-dir))
+  (if (and (string? config-dir) (host-storage-file-exists? config-dir))
     (let ((ifile (path-expand "interface.ss" config-dir)))
-      (if (file-exists? ifile)
-        (let ((form (with-catch (lambda (_e) #f) (lambda () (call-with-input-file ifile read)))))
+      (if (host-storage-file-exists? ifile)
+        (let ((form (with-catch (lambda (_e) #f) (lambda () (host-storage-call-with-input-file ifile read)))))
           (cons #t form))
         (cons #f #f)))
     (cons #f #f)))
@@ -176,11 +178,11 @@
     ht))
 
 (def (%read-fixture-doc path)
-  (unless (file-exists? path)
+  (unless (host-storage-file-exists? path)
     (error "live fixture schema file not found" path))
   (cond
     ((or (string-suffix? ".ss" path) (string-suffix? ".scm" path))
-     (let ((form (call-with-input-file path read)))
+     (let ((form (host-storage-call-with-input-file path read)))
        (cond
          ((and (pair? form) (memq (car form) '(live-suite test-case dynamic-config)))
           (let* ((rest (cdr form))
@@ -192,7 +194,7 @@
          ((pair? form) (%sexp-clauses->hash form))
          (else (error "invalid Scheme fixture document" path form)))))
     (else
-     (let ((datum (string->json (read-file-string path) %ls-json-opts)))
+     (let ((datum (string->json (host-storage-read-file-string path) %ls-json-opts)))
        (unless (hash-table? datum)
          (error "live fixture JSON root must be an object" path))
        datum))))
@@ -245,14 +247,14 @@
                          prompt sysp msgs conv-id dreq fupd dcfg extra asserts tags)))
 
 (def (%list-sorted-case-files dir)
-  (if (not (and (file-exists? dir) (eq? (file-type dir) 'directory)))
+  (if (not (and (host-storage-file-exists? dir) (eq? (host-storage-file-type dir) 'directory)))
     '()
     (list-sort string<?
                (filter (lambda (f)
                          (or (string-suffix? ".ss" f)
                              (string-suffix? ".scm" f)
                              (string-suffix? ".json" f)))
-                       (directory-files dir)))))
+                       (host-storage-directory-files dir)))))
 
 ;; Dynamically load a fixture suite folder from disk (`suite.ss` or `suite.json`,
 ;; `dynamic-config.json`, and ordered `cases/*.{ss,json}`) with ZERO caching across runs.
@@ -260,18 +262,18 @@
   (let* ((fdir       (%strip-trailing-slash fixture-dir))
          (ss-path    (path-expand "suite.ss" fdir))
          (js-path    (path-expand "suite.json" fdir))
-         (suite-path (if (file-exists? ss-path) ss-path js-path))
+         (suite-path (if (host-storage-file-exists? ss-path) ss-path js-path))
          (sdoc       (%read-fixture-doc suite-path))
          (sid        (or (%hget sdoc "suite_id") (%hget sdoc "id") (path-strip-directory fdir)))
          (title      (or (%hget sdoc "title") sid))
          (desc       (or (%hget sdoc "description") ""))
-         (tmodel     (or (getenv "KONTINUUM_TEST_MODEL" #f)
+         (tmodel     (or (host-env-get "KONTINUUM_TEST_MODEL" #f)
                          (%hget sdoc "model")
                          (%hget sdoc "target_model")
                          "openjev-4b"))
          (proto-s    (or (%hget sdoc "protocol") "openai"))
          (dcfg-rel   (or (%hget sdoc "dynamic_config_file") "dynamic-config.json"))
-         (dcfg-path  (let ((p (path-expand dcfg-rel fdir))) (and (file-exists? p) p)))
+         (dcfg-path  (let ((p (path-expand dcfg-rel fdir))) (and (host-storage-file-exists? p) p)))
          (dcfg       (cond
                        ((hash-table? (%hget sdoc "dynamic_config")) (%hget sdoc "dynamic_config"))
                        (dcfg-path (%read-fixture-doc dcfg-path))
@@ -310,7 +312,7 @@
                                    dynamic-config-doc
                                    case-file-alist)
   (let ((cdir (path-expand "cases" fixture-dir)))
-    (create-directory* cdir)
+    (host-storage-create-directory* cdir)
     (when (hash-table? dynamic-config-doc)
       (%atomic-write-string! (path-expand "dynamic-config.json" fixture-dir)
                              (json->string dynamic-config-doc)))

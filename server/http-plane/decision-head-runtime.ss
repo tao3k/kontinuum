@@ -38,7 +38,8 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
-        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-type))
 
 (export
   +dh-default-max-sessions+
@@ -105,19 +106,19 @@
 
 ;; Generic, zero-hardcode discovery of `<model-dir>` GGUF backbone and tokenizer.
 (def (discover-decision-head-gguf-and-tok (model-dir : :string) (dtype-req : :string := "q4_0"))
-  (if (or (fx= (string-length model-dir) 0) (not (file-exists? model-dir)))
+  (if (or (fx= (string-length model-dir) 0) (not (host-storage-file-exists? model-dir)))
     (values #f #f)
-    (let* ((base (if (eq? (file-type model-dir) 'directory) (%strip-slash model-dir) #f)))
+    (let* ((base (if (eq? (host-storage-file-type model-dir) 'directory) (%strip-slash model-dir) #f)))
       (if (not base)
         (values (and (string-suffix? ".gguf" model-dir) model-dir) #f)
         (let* ((pref-req (string-append base "/backbone-" dtype-req ".gguf"))
                (pref-def (string-append base "/backbone-q4_0.gguf"))
                (gguf
                 (cond
-                 ((file-exists? pref-req) pref-req)
-                 ((file-exists? pref-def) pref-def)
+                 ((host-storage-file-exists? pref-req) pref-req)
+                 ((host-storage-file-exists? pref-def) pref-def)
                  (else
-                  (let lp ((fs (directory-files base)))
+                  (let lp ((fs (host-storage-directory-files base)))
                     (cond
                      ((null? fs) #f)
                      ((string-suffix? ".gguf" (car fs))
@@ -127,8 +128,8 @@
                (tok-top (string-append base "/tokenizer.json"))
                (tok-path
                 (cond
-                 ((file-exists? tok-sub) tok-sub)
-                 ((file-exists? tok-top) tok-top)
+                 ((host-storage-file-exists? tok-sub) tok-sub)
+                 ((host-storage-file-exists? tok-top) tok-top)
                  (else #f))))
           (values gguf tok-path))))))
 
@@ -309,7 +310,7 @@
       (let-values (((disc-gguf disc-tok) (discover-decision-head-gguf-and-tok model-dir dtype-req)))
         (let ((gguf (or gguf-override disc-gguf))
               (tokp (or tok-override disc-tok)))
-          (if (not (and (string? gguf) (file-exists? gguf)))
+          (if (not (and (string? gguf) (host-storage-file-exists? gguf)))
             #f
             (let* ((sess  (open-model-session gguf max-seq tokp))
                    (_pool (model-session-attach-gdn-pool! sess (fxmax 4 (fxmin 32 gdn-slots))))
@@ -391,7 +392,7 @@
             (else
              (let* ((hs   (%dh-hib-state-for rt))
                     (gguf (and hs (%dh-hib-state-gguf-path hs))))
-               (if (not (and (string? gguf) (file-exists? gguf)))
+               (if (not (and (string? gguf) (host-storage-file-exists? gguf)))
                  #f
                  ;; Close newly opened Metal session if pool/backend mount throws!
                  (let ((opened-sess #f))

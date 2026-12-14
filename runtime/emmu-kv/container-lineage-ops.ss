@@ -20,7 +20,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-plas-capability
-                 register-substrate-plas-capability!))
+                 register-substrate-plas-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -612,7 +613,7 @@
 (def (epoch-ledger-read path)
   (if (or (not (string? path)) (= (string-length path) 0))
     -1
-    (let ((fi (with-catch (lambda (_) #f) (lambda () (file-info path #f)))))
+    (let ((fi (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f)))))
       (if (not fi)
         0
         (if (or (not (eq? (file-info-type fi) 'regular))
@@ -622,7 +623,7 @@
             (lambda (_) -1)
             (lambda ()
               (let ((buf (make-u8vector 24 0)))
-                (call-with-input-file (list path: path)
+                (host-storage-call-with-input-file (list path: path)
                   (lambda (port)
                     (let ((n (read-subu8vector buf 0 24 port)))
                       (if (not (= n 24))
@@ -654,14 +655,14 @@
             (u8vector-u64-set! buf 16 (bitwise-and (bitwise-not new-epoch) +u64-max+) little)
             (with-catch
               (lambda (_)
-                (with-catch (lambda (_) (void)) (lambda () (delete-file tmp)))
+                (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file tmp)))
                 -1)
               (lambda ()
-                (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+                (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
                   (lambda (port)
                     (write-subu8vector buf 0 24 port)
                     (force-output port)))
-                (rename-file tmp path)
+                (host-storage-rename-file tmp path)
                 new-epoch)))))))))
 
 ;; ---------------------------------------------------------------------------

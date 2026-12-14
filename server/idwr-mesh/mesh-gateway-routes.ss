@@ -43,7 +43,8 @@
         :tao3k/kontinuum/server/wire/features/route-dispatch/objects
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -465,7 +466,7 @@
           (raise e))
         (lambda ()
           (let* ((port (.@ gw port))
-                 (srv  (open-tcp-server (list port-number: port reuse-address: #t char-encoding: 'UTF-8))))
+                 (srv  (host-transport-open-tcp-server (list port-number: port reuse-address: #t char-encoding: 'UTF-8))))
             (set-box! (.@ gw server-box) srv)
             (set-box! (.@ gw running-box) #t)
             (if (not (mesh-gateway-finish-start! ctrl))

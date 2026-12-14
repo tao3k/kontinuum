@@ -41,7 +41,8 @@
         :tao3k/kontinuum/std/protocols/objects
         "epistemic-tlb-slab.ss"
         "epistemic-slab-packstore.ss"
-        "epistemic-decision-collapse.ss")
+        "epistemic-decision-collapse.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
 
 (export
   +EDC-PACKSTORE-ABI-DIGEST+
@@ -119,8 +120,8 @@
 
 (def (%next-paired-disk-gen (store-dir : :string)) => :fixnum
   (let lp ((g (epistemic-slab-store-next-disk-gen store-dir)))
-    (if (or (file-exists? (epistemic-slab-pack-path store-dir g))
-            (file-exists? (decision-packstore-texts-path store-dir g)))
+    (if (or (host-storage-file-exists? (epistemic-slab-pack-path store-dir g))
+            (host-storage-file-exists? (decision-packstore-texts-path store-dir g)))
       (lp (fx+ g 1))
       g)))
 
@@ -299,7 +300,7 @@
                            (lp (fx+ i 1) (fx+ off 8 blen))))))))))))))))
 
 (def (%decision-lstat-info (path : :string))
-  (with-catch (lambda (_e) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_e) #f) (lambda () (host-storage-file-info path #f))))
 
 ;; Wait-free atomic staging with lstat no-follow target verification.
 (def (%write-atomic-file! (path : :string) (bytes : :u8vector)) => :boolean
@@ -311,16 +312,16 @@
         (with-catch
           (lambda (_e)
             (with-catch (lambda (_e2) #f)
-              (lambda () (when (file-exists? tmp) (delete-file tmp))))
+              (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
-            (let ((p (open-output-file (list path: tmp create: 'maybe truncate: #t))))
+            (let ((p (host-storage-open-output-file (list path: tmp create: 'maybe truncate: #t))))
               (unwind-protect
                 (begin
                   (write-subu8vector bytes 0 (u8vector-length bytes) p)
                   (force-output p))
                 (close-output-port p)))
-            (rename-file tmp path)
+            (host-storage-rename-file tmp path)
             #t))))))
 
 (def (%read-file-bytes (path : :string))
@@ -335,7 +336,7 @@
         (lambda ()
           (let* ((sz   (file-info-size info))
                  (buf  (make-u8vector sz 0))
-                 (p    (open-input-file path)))
+                 (p    (host-storage-open-input-file path)))
             (unwind-protect
               (let ((n (read-subu8vector buf 0 sz p)))
                 (if (fx= n sz) buf #f))
@@ -352,7 +353,7 @@
                                  (model-id : :string)
                                  (head-kind : :string)
                                  (simulate-crash-stage 'none))
-  (create-directory* store-dir)
+  (host-storage-create-directory* store-dir)
   (%with-store-dir-lock store-dir
     (lambda ()
       (let-values (((cap words cnt texts snap-pol) (%slab->words-with-policy dc)))

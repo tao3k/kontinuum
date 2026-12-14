@@ -91,7 +91,8 @@
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
-        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects)
+        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def proto:/kontinuum-evolution-gossip "/tao3k/kontinuum/evolution-gossip/v1")
 (def +evolution-gossip-actor-name+     "evolution-gossip")
@@ -274,7 +275,7 @@
        epoch: (ep 1)
        ttl-s: (ttl-s 600)
        lease-id: (lid #f))
-  (let* ((now-s (inexact->exact (floor (current-time-seconds))))
+  (let* ((now-s (inexact->exact (floor (host-clock-now-s))))
          (exp-s (+ now-s ttl-s))
          (id    (or lid (string-append "lease-" subcluster-id "-" (number->string ep))))
          (dig   (%compute-lease-digest id issuer-did subject-did subcluster-id cap ep exp-s)))
@@ -461,7 +462,7 @@
             (when (and (pair? issuers)
                        (not (%list-has? issuers (.@ lease issuer_did))))
               (abort-to-control-prompt tag (cons #f "ucan-untrusted-issuer")))
-            (let ((now-s (inexact->exact (floor (current-time-seconds)))))
+            (let ((now-s (inexact->exact (floor (host-clock-now-s)))))
               (when (<= (.@ lease expires_epoch_s) now-s)
                 (abort-to-control-prompt tag (cons #f "ucan-lease-expired"))))
             (cons #t lease))))

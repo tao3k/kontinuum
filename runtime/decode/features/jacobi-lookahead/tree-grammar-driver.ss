@@ -36,7 +36,8 @@
         "engine.ss"
         "device-driver.ss"
         "draft-federation-arbiter.ss"
-        "suffix-tree-drafter.ss")
+        "suffix-tree-drafter.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +mb-pool-max-branches+ +mb-pool-max-chain+ +mb-pool-default-cap+
@@ -53,7 +54,7 @@
   EpistemicWaveDriver.)
 
 (def (%now-us) => :flonum
-  (fl* (time->seconds (current-time)) 1000000.0))
+  (fl* (host-clock-now-s) 1000000.0))
 
 ;; ============================================================================
 ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)

@@ -57,7 +57,8 @@
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out epistemic-chat-driver)
@@ -85,7 +86,7 @@
   EpistemicChatSession.)
 
 (def (%now-ms) => :flonum
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (def (%list->s32 xs) => :s32vector
   (let* ((n (length xs)) (v (make-s32vector n 0)))

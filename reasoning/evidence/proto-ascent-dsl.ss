@@ -26,7 +26,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        "proto-slot-slab.ss")
+        "proto-slot-slab.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +PATC-MAX-WEIGHT-DELTA-BP+
@@ -513,11 +514,11 @@
                                  (golden-snapshots : :list := '())
                                  (compiler : :t := StrictFourGateCompiler.))
   (using (rg reg :- proto-rule-registry)
-    (let* ((t0 (##current-time-point))
+    (let* ((t0 (host-clock-now-s))
            (rid (proto-causal-rule-rule-id rule)))
       (let-values (((ok? failed-gate reason comb)
                     (meta-compiler-check-gates compiler reg rule golden-snapshots)))
-        (let* ((t1 (##current-time-point))
+        (let* ((t1 (host-clock-now-s))
                (us (inexact->exact (round (* (- t1 t0) 1000000.0)))))
           (if (not ok?)
             (begin

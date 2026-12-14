@@ -24,7 +24,8 @@
         (only-in :tao3k/kontinuum/std/contracts/types
                  make-feature-scope-contract)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/std/contracts/protocols)
+        :tao3k/kontinuum/std/contracts/protocols
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out event-latch)
@@ -71,7 +72,7 @@
 (def %latch-timeout-sentinel '#(kont-event-latch-timeout))
 
 (def (%now-s) => :flonum
-  (:- (exact->inexact (time->seconds (current-time))) :flonum))
+  (:- (exact->inexact (host-clock-now-s)) :flonum))
 
 (def (create-event-latch (name : :symbol := 'kont-event-latch)) => event-latch
   (make-event-latch

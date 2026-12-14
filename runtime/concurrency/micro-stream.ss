@@ -23,7 +23,8 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        "./ws-steal-pool.ss")
+        "./ws-steal-pool.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export ;; Low-level lock-free LFQueue & eq? ConcurrentTable facade
         new-lf-queue
@@ -60,7 +61,7 @@
 (def %mstream-timeout-sentinel '#(kont-mstream-timeout))
 
 (def (%ms-now-s) => :flonum
-  (:- (exact->inexact (time->seconds (current-time))) :flonum))
+  (:- (exact->inexact (host-clock-now-s)) :flonum))
 
 (def (new-lf-queue) (make-lf-queue))
 (def (lfq-enqueue! q val) (lf-queue-enqueue! q val))

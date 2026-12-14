@@ -24,7 +24,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        "./crucible.ss")
+        "./crucible.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   CrystallizedWinnerEntryContract
@@ -432,13 +433,13 @@
   (let ((tmp (string-append target-path ".tmp." (number->string (%next-crystallize-nonce!)))))
     (with-catch
       (lambda (exn)
-        (when (file-exists? tmp)
-          (with-catch void (lambda () (delete-file tmp))))
+        (when (host-storage-file-exists? tmp)
+          (with-catch void (lambda () (host-storage-delete-file tmp))))
         (raise exn))
       (lambda ()
-        (call-with-output-file tmp
+        (host-storage-call-with-output-file tmp
           (lambda (port)
             (display (.@ artifact module-source) port)
             (force-output port)))
-        (rename-file tmp target-path)
+        (host-storage-rename-file tmp target-path)
         target-path))))

@@ -14,7 +14,8 @@
                  +gguf-magic+ gguf-scalar-bytes
                  u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
                  str-prefix? str-find-sub)
-        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file))
 
 (export
   (struct-out gguf-mmap-store)
@@ -249,8 +250,8 @@
   (with-catch
     (lambda (_) #f)
     (lambda ()
-      (let* ((fsize (file-info-size (file-info path #t)))
-             (port  (and (>= fsize 128) (open-input-file path))))
+      (let* ((fsize (file-info-size (host-storage-file-info path #t)))
+             (port  (and (>= fsize 128) (host-storage-open-input-file path))))
         (if (not port)
           #f
           (if (not (%parse-shard! port fsize si parse-meta? metas tensors))

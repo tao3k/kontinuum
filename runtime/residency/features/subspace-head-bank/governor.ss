@@ -13,7 +13,8 @@
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         "./bank.ss"
-        "./scorer.ss")
+        "./scorer.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out head-bank-governor)
         new-head-bank-governor
@@ -222,7 +223,7 @@
                   ("bank_telemetry" stel))))))))
 
 (def (%now-ms-fl)
-  (* (time->seconds (current-time)) 1000.0))
+  (* (host-clock-now-s) 1000.0))
 
 ;; Isolated real-hardware ARM64 I8MM Q6_K cold-vs-warm amortization benchmark.
 (def (benchmark-resident-subspace-head-amortization!

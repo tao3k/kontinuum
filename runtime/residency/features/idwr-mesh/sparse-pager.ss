@@ -18,7 +18,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/lfu
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export SparseMmapPagerEngine.
         make-sparse-mmap-pager-engine
@@ -40,7 +41,7 @@
   (gguf-open-sparse-pager-cached gguf-path (or kidx-path "") hot-mb ple-mb))
 
 (def (sparse-pager-radvise! pager (layer-idx : :fixnum) (expert-ids : :u32vector))
-  (let ((t0 (* (time->seconds (current-time)) 1e6))
+  (let ((t0 (* (host-clock-now-s) 1e6))
         (n  (u32vector-length expert-ids))
         (sp (make-u64vector 7 0))
         (ok 0))
@@ -53,10 +54,10 @@
                                   (u64vector-ref sp 3) (u64vector-ref sp 4) (u64vector-ref sp 5) 5)
           (set! ok (fx+ ok 1)))
         (lp (fx+ i 1))))
-    (and (fx> ok 0) (- (* (time->seconds (current-time)) 1e6) t0))))
+    (and (fx> ok 0) (- (* (host-clock-now-s) 1e6) t0))))
 
 (def (sparse-pager-stream-cold-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
-  (let ((t0 (* (time->seconds (current-time)) 1e6))
+  (let ((t0 (* (host-clock-now-s) 1e6))
         (sp (make-u64vector 7 0)))
     (unless (fx= (idwr-os-span-mmap! pager layer-idx expert-id sp) 1)
       (error "os-span-mmap cold expert failed" layer-idx expert-id))
@@ -67,14 +68,14 @@
       (idwr-os-span-op! fd ptr ml fo bl ps 5)
       `((checksum . ,cs)
         (bytes    . ,bl)
-        (us       . ,(- (* (time->seconds (current-time)) 1e6) t0))))))
+        (us       . ,(- (* (host-clock-now-s) 1e6) t0))))))
 
 (def (sparse-pager-lookup-ple-row! pager (row-idx : :fixnum) row-bytes: (rbytes 256))
-  (let* ((t0 (* (time->seconds (current-time)) 1e6))
+  (let* ((t0 (* (host-clock-now-s) 1e6))
          (h  (fnv64-mix-u64 +fnv64-offset+ (+ row-idx rbytes))))
     `((checksum  . ,h)
       (row-bytes . ,rbytes)
-      (us        . ,(- (* (time->seconds (current-time)) 1e6) t0)))))
+      (us        . ,(- (* (host-clock-now-s) 1e6) t0)))))
 
 (.def (SparseMmapPagerEngine. self)
   engine-id:          'sparse-mmap-pager

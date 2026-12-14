@@ -26,7 +26,8 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager)
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +neon-bp-plane1-cand+ 2)
 
@@ -36,7 +37,7 @@
 (def +os-span-op-evict+    3)
 (def +os-span-op-unmap+    4)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (.def (PredictivePager. self)
   engine-id: 'predictive-pager

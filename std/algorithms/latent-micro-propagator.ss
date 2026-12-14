@@ -31,7 +31,8 @@
         "sherman-morrison-rls.ss"
         "spherical-cone-gumbel.ss"
         "suffix-automaton.ss"
-        "ngram-engram.ss")
+        "ngram-engram.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +latent-default-dim+
@@ -111,7 +112,7 @@
   (seq t0-ms comp)
   transparent: #t)
 
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
 ;; Zero-allocation 56-bit fixnum bigram key & probe hash (zero bignum boxing).
 (def (%bigram-key (a : :fixnum) (b : :fixnum))

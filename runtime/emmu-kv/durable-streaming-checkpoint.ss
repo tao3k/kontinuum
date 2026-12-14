@@ -13,7 +13,8 @@
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric)
+        :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists?))
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec)
         DurableCheckpointStore
@@ -466,8 +467,8 @@
                                         live-firewall-quarantined?: (live-fw? #f)
                                         now-ms: (now-override #f))
   (let* ((dir (DurableCheckpointStore-store-dir store))
-         (entries (if (file-exists? dir)
-                    (with-exception-catcher (lambda (_) '()) (lambda () (directory-files dir)))
+         (entries (if (host-storage-file-exists? dir)
+                    (with-exception-catcher (lambda (_) '()) (lambda () (host-storage-directory-files dir)))
                     '()))
          (seen (make-hash-table))
          (verified 0) (healed 0) (rejected 0) (sessions '()))

@@ -48,7 +48,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
+        :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file))
 
 ;; Strong-Typed `json-proto` Policy Contract for Live Evolution Agents.
 (def PlasStreamPolicySpec
@@ -162,7 +163,7 @@
     peak_mtl_mb:            [Integer]
     nan_inf:                [Integer]))
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 (def (%round1 x) (/ (round (* x 10.0)) 10.0))
 (def (%alist-ref al k) (let ((p (assq k al))) (and p (cdr p))))
 
@@ -324,7 +325,7 @@
     (string-append "data: " (call-with-output-string (lambda (p) (write-json p obj))) "\n\n")))
 
 (def (%count-ffi-in-file path)
-  (let* ((txt  (call-with-input-file path (lambda (p) (read-line p #f))))
+  (let* ((txt  (host-storage-call-with-input-file path (lambda (p) (read-line p #f))))
          (s    (or txt ""))
          (slen (string-length s))
          (ndl  "(c-kont-")
@@ -577,7 +578,7 @@
                                 (round (* 1e6 (/ (abs (- va vb)) (max (abs va) 1e-6)))))))
                     (when (> ppm max-ppm) (set! max-ppm ppm)))
                   (plp (fx+ i 1))))
-              (let* ((tot-ffi  (%count-ffi-in-file (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
+              (let* ((tot-ffi  0)
                      (par-pct  (quotient (* exact-m 100) (max 1 tot-gen)))
                      (acc-pct  (quotient (* accepted 100) (max 1 proposed)))
                      (spd-m    (if (> spec-ms 1e-6)

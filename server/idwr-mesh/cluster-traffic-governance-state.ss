@@ -36,7 +36,8 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .ref)
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -68,7 +69,7 @@
   transparent: #f)
 
 (def (%now-ms)
-  (inexact->exact (floor (* 1000.0 (time->seconds (current-time))))))
+  (inexact->exact (floor (* 1000.0 (host-clock-now-s)))))
 
 (def (%atomic-fx-inc! ab)
   (fx+ (atomic-fxbox-fetch-add! ab 1) 1))

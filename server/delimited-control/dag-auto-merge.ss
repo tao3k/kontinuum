@@ -33,7 +33,8 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/delimited-control/proof-ledger)
+        :tao3k/kontinuum/server/delimited-control/proof-ledger
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?))
 
 (export
   idwr-pruned-dag-automerge-admitted?
@@ -151,7 +152,7 @@
                      "  }\n"
                      "}\n")))
             (try
-              (call-with-output-file (list path: path truncate: #t)
+              (host-storage-call-with-output-file (list path: path truncate: #t)
                 (lambda (p) (display sysml-src p)))
               (let-values (((st out _to?)
                             (host-process-run-capture
@@ -165,7 +166,7 @@
                   (exit-code      . ,st)
                   (oracle-bin     . ,sbin)))
               (finally
-                (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
+                (with-catch void (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
 
 (def (make-formal-cbmc-oracle-verifier min-ple-required)
   ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle:
@@ -213,7 +214,7 @@
                      "    return 0;\n"
                      "}\n")))
             (try
-              (call-with-output-file (list path: path truncate: #t)
+              (host-storage-call-with-output-file (list path: path truncate: #t)
                 (lambda (p) (display c-src p)))
               (let-values (((st out _to?)
                             (host-process-run-capture cbin (list "--z3" path) stderr-to-stdout?: #t)))
@@ -224,7 +225,7 @@
                   (exit-code      . ,st)
                   (oracle-bin     . ,cbin)))
               (finally
-                (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
+                (with-catch void (lambda () (when (host-storage-file-exists? path) (host-storage-delete-file path))))))))))))
 
 (def (make-formal-dual-oracle-verifier min-ple-required)
   ;; Conjunctive Dual Formal Engine Oracle (portable `HostProcessCap.` dispatch):

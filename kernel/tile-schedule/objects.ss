@@ -15,7 +15,8 @@
         (only-in :clan/poo/type Type. Record define-type String Bool Symbol Or Exactly element?)
         (only-in :clan/poo/number Integer)
         :gerbil-ascent/program/api
-        "./funcs.ss")
+        "./funcs.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export KernelBackendTier
         DeterminismFlag
@@ -569,7 +570,7 @@
 
 (def (verify-schedule-legality (prog : sched-program))
   => legality-report
-  (let ((t0 (time->seconds (current-time))))
+  (let ((t0 (host-clock-now-s)))
     (using (p prog :- sched-program)
       (let* ((reg-tbl (make-table))
              (op-rows
@@ -674,7 +675,7 @@
                           (null? bad-replays)
                           (null? non-dets)
                           budget-ok?))
-             (us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0))))))
+             (us (max 1 (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0))))))
         (make-legality-report
           legal? acyclic? hazards bad-replays non-dets budget-ok?
           (if (null? waves) 0 (fx+ max-w 1))

@@ -45,7 +45,8 @@
                  execute-sparse-expert-routed-waves!)
         (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
                  create-engine-state-index engine-state-index-register!
-                 engine-state-index-unregister! engine-state-index-lookup))
+                 engine-state-index-unregister! engine-state-index-lookup)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export ;; Re-exported POO backend prototypes (`execution-engine-protos.ss`)
         ExecutionEngineProto. CpuExecutionEngineProto. MetalExecutionEngineProto.
@@ -562,7 +563,7 @@
   (let ((model (engine-runtime-state-model est)))
     (if (not (%plan-matches-model-schedule? plan model))
       0
-      (let* ((t0    (real-time))
+      (let* ((t0    (host-clock-now-s))
              (lmu   (engine-runtime-state-logits-mu est))
              (lrows (engine-runtime-state-logits-rows est))
              (lfnv  (engine-runtime-state-logits-fnv64 est))
@@ -574,7 +575,7 @@
                           (with-completion-fifo-gate lmu
                             (vector-set! lrows i logits)
                             (u64vector-set! lfnv i fnv))))))
-             (dt    (max 0.001 (* (- (real-time) t0) 1000.0))))
+             (dt    (max 0.001 (* (- (host-clock-now-s) t0) 1000.0))))
         (atomic-fxbox-fetch-add! (engine-runtime-state-gpu-cmds-box est) 1 (memory-order relaxed))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                      (engine-runtime-state-ts-batch est) n)

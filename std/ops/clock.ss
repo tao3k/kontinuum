@@ -6,21 +6,34 @@
 ;;; (`std/ops/clock.ss`).
 ;;;
 ;;; Zero C/FFI, zero server dependencies, zero heap-allocating time structs:
-;;; directly wraps Gambit's `##current-time-point` with compiler-verified
-;;; return types so `runtime/*` and `server/*` share one canonical clock.
+;;; delegates strictly through the Tier-1 POO CLOS-MOP `HostClockCap.` port
+;;; (`std/contracts/host-io-clock-port-capability.ss`) so every caller in
+;;; `std/*`, `compiler/*`, `kernel/*`, `reasoning/*`, `runtime/*`, and
+;;; `server/*` automatically supports deterministic virtual clocks.
+
+(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-clock-now-s
+                 host-clock-now-ms
+                 host-clock-now-epoch-s
+                 host-clock-cpu-s))
 
 (export now-s
         now-ms
-        now-epoch-s)
+        now-epoch-s
+        now-cpu-s)
 
 (def (now-s)
   => :flonum
-  (:- (##current-time-point) :flonum))
+  (host-clock-now-s))
 
 (def (now-ms)
   => :integer
-  (:- (inexact->exact (floor (* (now-s) 1000.0))) :integer))
+  (host-clock-now-ms))
 
 (def (now-epoch-s)
   => :integer
-  (:- (inexact->exact (floor (now-s))) :integer))
+  (host-clock-now-epoch-s))
+
+(def (now-cpu-s)
+  => :flonum
+  (host-clock-cpu-s))

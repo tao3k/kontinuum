@@ -20,9 +20,9 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (.def (CegarMicrosliceCbf. self)
   engine-id: 'cegar-microslice-cbf
@@ -37,7 +37,7 @@
   (let ((p (assoc k a))) (if p (cdr p) (error "cegar-microslice-cbf missing key" k))))
 
 (def (%now-ms)
-  (* 1000.0 (time->seconds (current-time))))
+  (* 1000.0 (host-clock-now-s)))
 
 (def (%collect-dirty-indices (dirty-mask : :fixnum) (full-b : :fixnum))
   (let ((idx (make-u32vector full-b 0))
@@ -75,8 +75,32 @@
         (llp (fx+ L 1))))
     (values sub-eids sub-wts)))
 
+(def (%wavefront-upload-act! hw-handle active-tokens act-f32)
+  (let ((n  (f32vector-length act-f32))
+        (f1 (make-f64vector 1 0.0))
+        (u3 (make-u64vector 3 0)))
+    (unless (= 1 (slda-hw-act-io! hw-handle 1 active-tokens 0 act-f32 n f1 u3))
+      (error "wavefront-upload-act! failed" active-tokens n))
+    #t))
+
+(def (%wavefront-park-act! hw-handle wave-tokens parked-layer parity frame-f32)
+  (let* ((cap (f32vector-length frame-f32))
+         (f1  (make-f64vector 1 0.0))
+         (u3  (make-u64vector 3 0))
+         (ok  (slda-hw-act-io! hw-handle 2 wave-tokens (bitwise-and parity 1) frame-f32 cap f1 u3)))
+    (unless (= 1 ok)
+      (error "wavefront-park-act! failed" parked-layer parity cap))
+    (let* ((hdim  (u64vector-ref u3 1))
+           (elems (* wave-tokens hdim))
+           (fp32b (* elems 4))
+           (fp16b (* elems 2)))
+      (.o parked-layer:     parked-layer
+          parity:           (bitwise-and parity 1)
+          fp32-frame-bytes: fp32b
+          fp16-equiv-bytes: fp16b))))
+
 (def (continuation-park! sw parked-layer parity frame-f32)
-  (cap-metal-wavefront-park-act! (%sw-handle sw) (.@ sw wave) parked-layer parity frame-f32))
+  (%wavefront-park-act! (%sw-handle sw) (.@ sw wave) parked-layer parity frame-f32))
 
 ;; 100% AOT Scheme CEGAR Counterexample Micro-Slice Surgical Tail Escalation (`B -> B_bad`).
 (def (cegar-microslice-resume! sw parked-frame-f32 dirty-mask-u32
@@ -111,7 +135,7 @@
                   (f32vector-set! in-dirty (fx+ dst d) (f32vector-ref parked-frame-f32 (fx+ src d)))
                   (clp (fx+ d 1)))))
             (dlp (fx+ i 1))))
-        (cap-metal-wavefront-upload-act! h n-dirty in-dirty)
+        (%wavefront-upload-act! h n-dirty in-dirty)
         ;; 2. Gather ONLY `n-dirty` router slices & run 100% Scheme Wavefront Runtime!
         (let-values (((sub-eids sub-wts)
                       (%gather-router-slices layers start-layer end-layer full-b k-max
@@ -233,7 +257,7 @@
                 (iters   0))
             (let ilp ((it 0))
               (when (and (fx< it max-iters) (= nan-inf 0))
-                (cap-metal-wavefront-upload-act! h n-dirty h-cur)
+                (%wavefront-upload-act! h n-dirty h-cur)
                 (let ((wf (scheme-run-wavefront-range!
                             sw sub-eids sub-wts
                             k-max: k-max k-min: k-min tau-milli: tau-milli

@@ -38,7 +38,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/epistemic-slab-packstore
                  epistemic-provenance-seal-create
                  epistemic-provenance-seal-equal?)
-        :tao3k/kontinuum/reasoning/temporal-causality/store)
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out producer-digest)
         (struct-out evidence-entry)
@@ -61,7 +62,7 @@
         evidence-store-execute-or-bypass!)
 
 (def (%now-s)
-  (time->seconds (current-time)))
+  (host-clock-now-s))
 
 (def (%as-fx v (d : :fixnum)) => :fixnum (if (fixnum? v) v d))
 (def (%as-str v (d : :string)) => :string (if (string? v) v d))

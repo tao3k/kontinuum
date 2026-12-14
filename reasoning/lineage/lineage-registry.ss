@@ -61,7 +61,8 @@
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
-        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle)
+        :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 ;; ============================================================================
 ;; Domain 3: Declarative `EvolvableTelemetryGuard.` (`:: @ [TelemetryGuard. Evolvable.]`)
@@ -320,14 +321,14 @@
   (let ((tmp (%next-manifest-tmp-path path))
         (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (p) (write-json p (proto->json-hash LineageRegistryManifest manifest))))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       path
       (finally
-        (when (and (not renamed?) (file-exists? tmp))
-          (with-catch void (lambda () (delete-file tmp))))))))
+        (when (and (not renamed?) (host-storage-file-exists? tmp))
+          (with-catch void (lambda () (host-storage-delete-file tmp))))))))
 
 (def (%notify-activate reg tid proto)
   (let ((fn (hash-get reg 'on-activate)))
@@ -500,7 +501,7 @@
   ;; decode, validate every generation against `contract` + `base`, and prove
   ;; lineage DAG acyclicity / root-connectivity / active-generation validity via
   ;; `:gerbil-ascent` (`ascent-verify-lineage-dag`) BEFORE mutating live `reg`!
-  (unless (and (string? path) (> (string-length path) 0) (file-exists? path))
+  (unless (and (string? path) (> (string-length path) 0) (host-storage-file-exists? path))
     (error "lineage-registry-hydrate!: missing or invalid manifest path" path))
   (let* ((contract (hash-get reg 'contract))
          (seeds    (hash-get reg 'seeds))

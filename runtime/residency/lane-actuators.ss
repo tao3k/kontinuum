@@ -20,7 +20,8 @@
         :std/sync/atomic
         :std/time/time
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/residency/composable-residency-mesh)
+        :tao3k/kontinuum/runtime/residency/composable-residency-mesh
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export LaneActuatorProto.
         compute-safe-kv-dram-cap-blocks
@@ -175,7 +176,7 @@
                          (live  (:- (radix-live-entries radix) :integer))
                          (now-m (if (procedure? now-ms-fn)
                                   (:- (now-ms-fn) :integer)
-                                  (inexact->exact (floor (* (current-time-seconds) 1000.0))))))
+                                  (inexact->exact (floor (* (host-clock-now-s) 1000.0))))))
                     (atomic-fxbox-set! last-cap-b (:- cap :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (> live cap)

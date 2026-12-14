@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-state)
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -87,7 +88,7 @@
                       '())
                 (let* ((seq (standard-responses-next-seq! gw))
                        (rid (string-append "resp_" (gateway-node-id gw) "_" (number->string seq)))
-                       (created-at (inexact->exact (floor (time->seconds (current-time)))))
+                       (created-at (inexact->exact (floor (host-clock-now-s))))
                        (cross-model? (and parent
                                           (not (string=? (standard-model-family
                                                            (standard-alist-ref parent 'model ""))

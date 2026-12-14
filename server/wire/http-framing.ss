@@ -20,7 +20,8 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr))
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -232,7 +233,7 @@
                                          preserve-query?: (preserve-query? #f))
   (unless (and (fixnum? max-conns) (fx>= max-conns 1))
     (error "start-byte-framed-loopback-server!: max-conns must be >= 1" max-conns))
-  (let* ((srv       (open-tcp-server (list server-address: "127.0.0.1"
+  (let* ((srv       (host-transport-open-tcp-server (list server-address: "127.0.0.1"
                                            port-number: port
                                            reuse-address: #t)))
          (pnum      (socket-info-port-number (tcp-server-socket-info srv)))

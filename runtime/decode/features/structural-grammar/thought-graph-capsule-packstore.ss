@@ -35,7 +35,8 @@
         "thought-graph-ast.ss"
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
-        "thought-graph-lemma-capsule.ss")
+        "thought-graph-lemma-capsule.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
 
 (export
   +CAPSULE-PACKSTORE-ABI-DIGEST+
@@ -309,17 +310,17 @@
          (tmp   (string-append path ".tmp." (number->string (getpid)) "." (number->string nonce))))
     (:- (with-catch
           (lambda (_e)
-            (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp))))
+            (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
             #f)
           (lambda ()
-            (let ((p (open-output-file (list path: tmp create: 'maybe truncate: #t))))
+            (let ((p (host-storage-open-output-file (list path: tmp create: 'maybe truncate: #t))))
               (dynamic-wind
                 void
                 (lambda ()
                   (write-subu8vector bytes 0 (u8vector-length bytes) p)
                   (force-output p))
                 (lambda () (close-output-port p))))
-            (rename-file tmp path)
+            (host-storage-rename-file tmp path)
             #t))
         :boolean)))
 
@@ -327,14 +328,14 @@
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (let ((info (file-info path #f)))
+      (let ((info (host-storage-file-info path #f)))
         (if (not (and (eq? (file-info-type info) 'regular)
                       (>= (file-info-size info) 12)
                       (<= (file-info-size info) 16777216)))
           #f
           (let* ((sz  (file-info-size info))
                  (buf (make-u8vector sz 0))
-                 (p   (open-input-file path)))
+                 (p   (host-storage-open-input-file path)))
             (dynamic-wind
               void
               (lambda ()
@@ -348,8 +349,8 @@
 
 (def (%next-paired-gen (store-dir : :string)) => :fixnum
   (:- (let lp ((g (epistemic-slab-store-next-disk-gen store-dir)))
-        (if (or (file-exists? (epistemic-slab-pack-path store-dir g))
-                (file-exists? (capsule-packstore-wires-path store-dir g)))
+        (if (or (host-storage-file-exists? (epistemic-slab-pack-path store-dir g))
+                (host-storage-file-exists? (capsule-packstore-wires-path store-dir g)))
           (lp (fx+ g 1))
           g))
       :fixnum))
@@ -360,7 +361,7 @@
        (model-family-id : :string := "Kontinuum-Hybrid-Ascend")
        simulate-crash-stage: (simulate-crash-stage 'none))
   => capsule-packstore-commit-receipt
-  (create-directory* store-dir)
+  (host-storage-create-directory* store-dir)
   (using (cc cache :- thought-capsule-cache)
     (let* ((cap   cc.capacity-slots)
            (words (make-u64vector (fx* cap +words-per-cell+) 0))

@@ -21,7 +21,8 @@
         "dynamic-config-codec.ss"
         "dynamic-config-state.ss"
         "dynamic-config-coupled.ss"
-        "dynamic-config-introspect.ss")
+        "dynamic-config-introspect.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
 
 (export
   dynamic-config-export-json-hash
@@ -72,11 +73,11 @@
 
 (def (%dcio-read-json-file path)
   (and (string? path)
-       (file-exists? path)
+       (host-storage-file-exists? path)
        (with-catch
          (lambda (_e) #f)
          (lambda ()
-           (let ((obj (string->json (read-file-string path) %dc-json-read-opts)))
+           (let ((obj (string->json (host-storage-read-file-string path) %dc-json-read-opts)))
              (and (hash-table? obj) obj))))))
 
 (def (%dcio-fnv64-seal-str? v)
@@ -224,7 +225,7 @@
       (config-atomic-write-string! (path-expand ".synced-domains.json" dir)
                                    (json->string manifest))
       (let ((ifile (path-expand "interface.ss" dir)))
-        (unless (file-exists? ifile)
+        (unless (host-storage-file-exists? ifile)
           (config-atomic-write-string!
             ifile
             (call-with-output-string
@@ -249,7 +250,7 @@
 (def (dynamic-config-load-dir! rt (dir-override #f))
   (let ((dir (or dir-override (dynamic-config-dir rt)))
         (loaded 0))
-    (when (and (string? dir) (file-exists? dir))
+    (when (and (string? dir) (host-storage-file-exists? dir))
       (let* ((ifile   (path-expand "interface.ss" dir))
              (entries (dynamic-config-parse-dir-interface dir)))
         (dynamic-config-set-dir! rt dir)
@@ -274,13 +275,13 @@
                 (lambda (b)
                   (let ((kind (car b))
                         (path (cdr b)))
-                    (when (file-exists? path)
+                    (when (host-storage-file-exists? path)
                       (let-values (((ok? _g _i)
                                     (case kind
                                       ((json)      (dynamic-config-reload-json-file! rt did path hot-swap?: #f))
                                       ((scheme)    (dynamic-config-reload-scheme-file! rt did path hot-swap?: #f))
-                                      ((evolution) (dynamic-config-reload-evolution-json! rt did (read-file-string path) path))
-                                      ((case)      (dynamic-config-reload-case-json! rt did (read-file-string path) path))
+                                      ((evolution) (dynamic-config-reload-evolution-json! rt did (host-storage-read-file-string path) path))
+                                      ((case)      (dynamic-config-reload-case-json! rt did (host-storage-read-file-string path) path))
                                       (else (values #f 0 "unknown binding kind")))))
                         (when ok? (set! loaded (fx+ loaded 1)))))))
                 bindings)))
@@ -290,7 +291,7 @@
 ;; Watch `<config-dir>/interface.ss` AND every file declared inside it (atomic watch lists!).
 (def (dynamic-config-watch-dir! rt (dir-override #f))
   (let ((dir (or dir-override (dynamic-config-dir rt))))
-    (when (and (string? dir) (file-exists? dir))
+    (when (and (string? dir) (host-storage-file-exists? dir))
       (let* ((ifile   (path-expand "interface.ss" dir))
              (entries (dynamic-config-parse-dir-interface dir)))
         (dynamic-config-set-dir! rt dir)
@@ -322,7 +323,7 @@
 (def (dynamic-config-poll-watched! rt)
   (let* ((dir     (dynamic-config-dir rt))
          (applied 0))
-    (when (and (string? dir) (file-exists? dir))
+    (when (and (string? dir) (host-storage-file-exists? dir))
       (let* ((ifile (path-expand "interface.ss" dir))
              (cur-m (dc-file-mtime-sec ifile)))
         (when (> cur-m (dynamic-config-dir-interface-mtime rt))
@@ -344,8 +345,8 @@
                                   (case kind
                                     ((json)      (dynamic-config-reload-json-file! rt did path hot-swap?: #t))
                                     ((scheme)    (dynamic-config-reload-scheme-file! rt did path))
-                                    ((evolution) (dynamic-config-reload-evolution-json! rt did (read-file-string path) path))
-                                    ((case)      (dynamic-config-reload-case-json! rt did (read-file-string path) path))
+                                    ((evolution) (dynamic-config-reload-evolution-json! rt did (host-storage-read-file-string path) path))
+                                    ((case)      (dynamic-config-reload-case-json! rt did (host-storage-read-file-string path) path))
                                     (else (values #f 0 "unknown kind")))))
                       (when ok? (set! applied (fx+ applied 1)))))))
               ws))))

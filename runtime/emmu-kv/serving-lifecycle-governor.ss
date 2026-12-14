@@ -29,7 +29,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-info))
 
 (export
   ;; Constants
@@ -221,13 +222,13 @@
 ;; follows symlinks and never raises on concurrent unlink races.
 (def (serving-safe-unlink-regular! (path : :string)) => :symbol
   (let ((info (with-catch (lambda (_) #f)
-                (lambda () (file-info path #f)))))
+                (lambda () (host-storage-file-info path #f)))))
     (cond
       ((not info) 'skipped-missing)
       ((eq? (file-info-type info) 'regular)
        (:- (with-catch (lambda (_) 'skipped-missing)
              (lambda ()
-               (delete-file path)
+               (host-storage-delete-file path)
                'unlinked))
            :symbol))
       (else 'rejected-non-regular))))

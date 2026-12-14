@@ -26,7 +26,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-host-capability
-                 register-substrate-host-capability!))
+                 register-substrate-host-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?))
 
 (export (struct-out host-memory-telemetry)
         host-os-telemetry-u64!
@@ -84,8 +85,8 @@
   transparent: #t
   final: #t)
 
-(def +macos?+ (file-exists? "/System/Library/Frameworks/Metal.framework"))
-(def +linux?+ (and (not +macos?+) (file-exists? "/proc/meminfo")))
+(def +macos?+ (host-storage-file-exists? "/System/Library/Frameworks/Metal.framework"))
+(def +linux?+ (and (not +macos?+) (host-storage-file-exists? "/proc/meminfo")))
 
 (def (%run-cmd-str cmd)
   (with-catch
@@ -101,7 +102,7 @@
   (with-catch
     (lambda (_) "")
     (lambda ()
-      (call-with-input-file path
+      (host-storage-call-with-input-file path
         (lambda (p)
           (let ((s (read-line p #f)))
             (if (string? s) s "")))))))
@@ -392,7 +393,7 @@
       now-ts pswpout pgmaj (%host-os-dyn-state-prev-decomp prev) eff-mib)))
 
 (def (%get-dyn-telemetry-pair st page-b mem-b)
-  (let* ((now (time->seconds (current-time)))
+  (let* ((now (host-clock-now-s))
          (cur (:- (atomic-box-ref %dyn-state-box (memory-order acquire)) %host-os-dyn-state)))
     ;; Wait-free fast-path on warm 200ms TTL cache hits (zero gate acquisition).
     (if (and (%host-os-dyn-state-dyn-cache cur)

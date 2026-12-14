@@ -37,7 +37,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
         (only-in :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
-                 register-semantic-decision-head-scorer!))
+                 register-semantic-decision-head-scorer!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (import: "decision-head-core.ss")
@@ -57,7 +58,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def *dh-zero-copy-handoffs*  (make-fx-counter 0))
 (def *dh-async-handoffs*      (make-fx-counter 0))

@@ -18,7 +18,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/runtime/residency/features/request-cascade/cascade
-        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler)
+        :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +idwr-profile-stage0-symbolic+
         +idwr-profile-spec-3b+
@@ -504,7 +505,7 @@
     (fx> ok 0)))
 
 (def (idwr-sparse-pager-touch-expert! pager (layer-idx : :fixnum) (expert-id : :fixnum))
-  (let ((t0 (* (time->seconds (current-time)) 1e6))
+  (let ((t0 (* (host-clock-now-s) 1e6))
         (sp (make-u64vector 7 0)))
     (unless (fx= (idwr-os-span-mmap! pager layer-idx expert-id sp) 1)
       (error "os-span-mmap touch expert failed" layer-idx expert-id))
@@ -514,6 +515,6 @@
       (idwr-os-span-op! fd ptr ml fo bl ps 4)
       (idwr-os-span-op! fd ptr ml fo bl ps 5)
       `((checksum . ,cs) (bytes . ,bl)
-        (us . ,(- (* (time->seconds (current-time)) 1e6) t0))))))
+        (us . ,(- (* (host-clock-now-s) 1e6) t0))))))
 
 (def (idwr-sparse-pager-evict-cold! pager) => :boolean #t)

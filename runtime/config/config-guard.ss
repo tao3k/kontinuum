@@ -9,7 +9,8 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object
-                 .@ .ref .slot? .all-slots object?))
+                 .@ .ref .slot? .all-slots object?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   config-safe-identifier-symbol?
@@ -98,7 +99,7 @@
 (def (%deepest-existing-ancestor p)
   (let lp ((cur p))
     (cond
-     ((file-exists? cur) cur)
+     ((host-storage-file-exists? cur) cur)
      ((or (string=? cur "/") (string=? cur "")) #f)
      (else
       (let ((parent (%strip-trailing-slashes (path-directory cur))))
@@ -124,7 +125,7 @@
     (unless (%has-dir-prefix? expanded abs-base)
       (error "Runtime.config: path escapes configured root directory" context-label raw-path))
     ;; If base-dir exists on disk, also guard against symlink escapes in existing ancestors.
-    (when (file-exists? abs-base)
+    (when (host-storage-file-exists? abs-base)
       (let* ((norm-base (%strip-trailing-slashes (path-normalize abs-base)))
              (anc       (%deepest-existing-ancestor expanded)))
         (when anc
@@ -141,16 +142,16 @@
          (seq  (atomic-fxbox-fetch-add! *config-atomic-write-seq-b* 1 (memory-order relaxed)))
          (tmp  (string-append target-path ".tmp." (number->string seq)))
          (committed? #f))
-    (unless (file-exists? pdir)
-      (create-directory* pdir))
+    (unless (host-storage-file-exists? pdir)
+      (host-storage-create-directory* pdir))
     (unwind-protect
       (begin
-        (call-with-output-file tmp (lambda (p) (display content p)))
-        (rename-file tmp target-path)
+        (host-storage-call-with-output-file tmp (lambda (p) (display content p)))
+        (host-storage-rename-file tmp target-path)
         (set! committed? #t)
         target-path)
-      (when (and (not committed?) (file-exists? tmp))
-        (with-catch void (lambda () (delete-file tmp)))))))
+      (when (and (not committed?) (host-storage-file-exists? tmp))
+        (with-catch void (lambda () (host-storage-delete-file tmp)))))))
 
 ;; Reject retired slot tombstones present anywhere in a compiled Scheme POO layer.
 (def (config-verify-scheme-layer-retired! domain-obj scheme-layer)

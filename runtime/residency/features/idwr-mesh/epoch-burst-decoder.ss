@@ -17,7 +17,8 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   idwr-epoch-burst-decode-admitted?
@@ -45,7 +46,7 @@
     max-epoch-tokens: p-max-epoch))
 
 (def (%burst-now-us)
-  (inexact->exact (round (* 1000000.0 (time->seconds (current-time))))))
+  (inexact->exact (round (* 1000000.0 (host-clock-now-s)))))
 
 (def (epoch-burst-decode-run! decoder host swap-fn step-fn vm-probe-fn
                               seed-token task-kind epoch-tokens-raw

@@ -18,7 +18,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile)
-        "config-guard.ss")
+        "config-guard.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-create-directory* host-storage-file-exists? host-storage-file-info))
 
 (export
   %dc-json-read-opts
@@ -38,16 +39,16 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def (dc-now-us)
-  (* (time->seconds (current-time)) 1000000.0))
+  (* (host-clock-now-s) 1000000.0))
 
 (def (dc-file-mtime-sec path)
-  (if (file-exists? path)
-    (time->seconds (file-info-last-modification-time (file-info path #t)))
+  (if (host-storage-file-exists? path)
+    (time->seconds (file-info-last-modification-time (host-storage-file-info path #t)))
     -1.0))
 
 (def (dc-ensure-dir! dir)
-  (unless (file-exists? dir)
-    (create-directory* dir)))
+  (unless (host-storage-file-exists? dir)
+    (host-storage-create-directory* dir)))
 
 (def (dc-compose-opt base layer)
   (cond
@@ -185,9 +186,9 @@
 ;; Parse `<config-dir>/interface.ss` declarative domain bindings with zero rigid folder rules.
 (def (dynamic-config-parse-dir-interface dir)
   (let ((ifile (path-expand "interface.ss" dir)))
-    (if (not (file-exists? ifile))
+    (if (not (host-storage-file-exists? ifile))
       '()
-      (let ((form (call-with-input-file ifile read)))
+      (let ((form (host-storage-call-with-input-file ifile read)))
         (unless (and (pair? form) (eq? (car form) 'config-interface))
           (error "Runtime.config: <config-dir>/interface.ss must be (config-interface (domain ...) ...)" ifile))
         (map (lambda (clause)

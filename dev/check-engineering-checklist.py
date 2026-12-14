@@ -120,13 +120,6 @@ def main() -> int:
     rx_getenv = re.compile(r"\(getenv\b")
     allowed_getenv_files = {
         "std/contracts/host-os-port-capability.ss",
-        "std/ops/runtime-paths.ss",
-        "std/testing/live-suite-fixture.ss",
-        "std/testing/live-suite-runner.ss",
-        "server/http-plane/kontinuum.ss",
-        "server/http-plane/kontinuum-serve.ss",
-        "server/http-plane/serve-boot-config.ss",
-        "server/actor-protocol/serve-ensemble.ss",
     }
     rx_os_proc_spawn = re.compile(r"\((?:open-process|open-input-process|run-process|shell-command)\b")
     allowed_os_proc_files = {
@@ -135,6 +128,22 @@ def main() -> int:
     rx_ffi_import = re.compile(r":tao3k/kontinuum/csrc/ffi\b")
     allowed_ffi_adapter_files = {
         "runtime/substrate-bridge/blind-gpu-device-adapter.ss",
+    }
+    rx_raw_clock = re.compile(
+        r"\((?:current-time|current-time-seconds|##current-time-point|real-time|cpu-time|current-second)(?=[\s\)])"
+    )
+    rx_raw_file_io = re.compile(
+        r"\((?:call-with-input-file|call-with-output-file|open-input-file|open-output-file|open-file|"
+        r"read-file-string|read-file-u8vector|read-file-lines|write-file-u8vector|"
+        r"file-exists\?|file-info|file-size|file-type|delete-file|rename-file|"
+        r"create-directory\*?|directory-files|copy-file)(?=[\s\)])"
+    )
+    rx_raw_net_io = re.compile(
+        r"\((?:open-tcp-client|open-tcp-server|tcp-connect|tcp-listen|http-get|http-post)(?=[\s\)])"
+    )
+    rx_obsolete_sidecar = re.compile(r"(sidecar-capabilities|ffi-idwr-emmu)")
+    allowed_io_clock_port_files = {
+        "std/contracts/host-io-clock-port-capability.ss",
     }
     rx_silent_catch = re.compile(
         r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|-1|\"\"|'none|'error)\s*\)"
@@ -147,7 +156,7 @@ def main() -> int:
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
         r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
-        r"open-input|open-output|open-process|open-file-device|host-process-run-capture|\(kill\s|"
+        r"open-input|open-output|open-process|open-file-device|host-process-run-capture|host-storage-|host-transport-|\(kill\s|"
         r"call-with-input-file|read\s+srv|import-module|"
         r"apply-span-edits/verified|fold-thought-source->holes|lex-source-with-grammar-entry|prepare-thought-region-source|"
         r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
@@ -227,6 +236,10 @@ def main() -> int:
     bare_string_contains = []
     raw_ffi_imports_outside_adapter = []
     raw_os_proc_spawns_outside_port = []
+    raw_clock_outside_port = []
+    raw_file_io_outside_port = []
+    raw_net_io_outside_port = []
+    obsolete_sidecar_refs = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -376,6 +389,15 @@ def main() -> int:
                         raw_ffi_imports_outside_adapter.append((p, idx))
                     if rx_os_proc_spawn.search(code) and p not in allowed_os_proc_files:
                         raw_os_proc_spawns_outside_port.append((p, idx))
+                    if p not in allowed_io_clock_port_files:
+                        if rx_raw_clock.search(code):
+                            raw_clock_outside_port.append((p, idx))
+                        if rx_raw_file_io.search(code) and not re.search(r"\(file-size\s*:", code):
+                            raw_file_io_outside_port.append((p, idx))
+                        if rx_raw_net_io.search(code):
+                            raw_net_io_outside_port.append((p, idx))
+                    if rx_obsolete_sidecar.search(raw):
+                        obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
                         pair = " ".join(
                             strip_comments(x).strip()
@@ -687,7 +709,11 @@ def main() -> int:
         f"PKG_MISSING_BUILD_SS={len(pkg_missing_build_ss)} "
         f"BARE_STRING_CONTAINS={len(bare_string_contains)} "
         f"RAW_FFI_IMPORTS_OUTSIDE_ADAPTER={len(raw_ffi_imports_outside_adapter)} "
-        f"RAW_OS_PROCESS_SPAWNS_OUTSIDE_PORT={len(raw_os_proc_spawns_outside_port)}"
+        f"RAW_OS_PROCESS_SPAWNS_OUTSIDE_PORT={len(raw_os_proc_spawns_outside_port)} "
+        f"RAW_PHYSICAL_CLOCK_OUTSIDE_PORT={len(raw_clock_outside_port)} "
+        f"RAW_FILE_IO_OUTSIDE_PORT={len(raw_file_io_outside_port)} "
+        f"RAW_NET_IO_OUTSIDE_PORT={len(raw_net_io_outside_port)} "
+        f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
@@ -801,6 +827,22 @@ def main() -> int:
     if raw_os_proc_spawns_outside_port:
         hard_failures.append(
             f"RAW_OS_PROCESS_SPAWNS_OUTSIDE_PORT={raw_os_proc_spawns_outside_port[:10]}"
+        )
+    if raw_clock_outside_port:
+        hard_failures.append(
+            f"RAW_PHYSICAL_CLOCK_OUTSIDE_PORT={raw_clock_outside_port[:10]}"
+        )
+    if raw_file_io_outside_port:
+        hard_failures.append(
+            f"RAW_FILE_IO_OUTSIDE_PORT={raw_file_io_outside_port[:10]}"
+        )
+    if raw_net_io_outside_port:
+        hard_failures.append(
+            f"RAW_NET_IO_OUTSIDE_PORT={raw_net_io_outside_port[:10]}"
+        )
+    if obsolete_sidecar_refs:
+        hard_failures.append(
+            f"OBSOLETE_SIDECAR_REFS={obsolete_sidecar_refs[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

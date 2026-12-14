@@ -34,7 +34,8 @@
                  evolve-policy-safe
                  policy-within-envelope?
                  make-default-sealed-policy)
-        :tao3k/kontinuum/reasoning/evolution/overclock-pareto)
+        :tao3k/kontinuum/reasoning/evolution/overclock-pareto
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export (struct-out overclock-telemetry-window)
         (struct-out self-evolution-step-result)
@@ -538,7 +539,7 @@
 (def %evo-loop-atomic-seq (make-atomic-fxbox 0))
 
 (def (%evo-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (self-evolution-controller-snapshot (ctrl : self-evolution-controller))
   (with-completion-fifo-gate (self-evolution-controller-mu ctrl)
@@ -589,7 +590,7 @@
                                   (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (op)
           (write-json op snap)
           (newline op)
@@ -597,12 +598,12 @@
       (let ((cur (%evo-lstat-info path)))
         (when (and cur (not (eq? (file-info-type cur) 'regular)))
           (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       (void)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (self-evolution-load-lineage (path : :string))
   (let ((info (%evo-lstat-info path)))
@@ -611,7 +612,7 @@
                  (>= (file-info-size info) 0)
                  (<= (file-info-size info) +evo-lineage-max-file-bytes+))
       (error "self-evolution-load-lineage: refusing non-regular or oversize lineage file" path))
-    (call-with-input-file path
+    (host-storage-call-with-input-file path
       (lambda (ip) (read-json ip %evo-json-read-opts)))))
 
 ;; Cross-restart fail-closed warm-start recovery for arbitrary N-lane lineages (Lean Thms 28 & 29).

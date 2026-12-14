@@ -35,7 +35,8 @@
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/reasoning/decision-head/decision-head)
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-file-info))
 
 (export (struct-out single-machine-residency-binding)
         bootstrap-single-machine-residency!
@@ -68,8 +69,8 @@
   (with-catch
     (lambda (_e) 0)
     (lambda ()
-      (if (and (string? p) (file-exists? p))
-        (file-info-size (file-info p))
+      (if (and (string? p) (host-storage-file-exists? p))
+        (file-info-size (host-storage-file-info p))
         0))))
 
 ;; Bootstrap single-authority `MemoryFloorGovernor`, admit `'primary-gen`, and wire
@@ -261,7 +262,7 @@
        (values #f #f 'residency-guard-unavailable))
       (else
        (let-values (((gguf _tok) (discover-decision-head-gguf-and-tok model-dir dtype-req)))
-         (if (not (and (string? gguf) (file-exists? gguf)))
+         (if (not (and (string? gguf) (host-storage-file-exists? gguf)))
            (begin
              (set! (single-machine-residency-binding-aux-admitted? binding) #f)
              (set! (single-machine-residency-binding-aux-reason binding) 'aux-gguf-missing)

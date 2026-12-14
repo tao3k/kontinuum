@@ -17,7 +17,8 @@
 (import (only-in :clan/poo/object .def .cc .o .@ .mix object? object<-alist)
         (only-in :clan/poo/type define-type Type. Or Exactly Symbol String Bool element?)
         (only-in :clan/poo/types/object-contract ObjectContract. diagnose)
-        :std/encoding/json)
+        :std/encoding/json
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists?))
 
 (export
   DecisionHeadKindSymbol
@@ -178,12 +179,12 @@
       p)))
 
 (def (%read-json-file-opt path)
-  (if (not (file-exists? path))
+  (if (not (host-storage-file-exists? path))
     #f
     (with-catch
       (lambda (_e) #f)
       (lambda ()
-        (let ((txt (call-with-input-file path (lambda (p) (read-line p #f)))))
+        (let ((txt (host-storage-call-with-input-file path (lambda (p) (read-line p #f)))))
           (and (string? txt)
                (parameterize ((current-json-read-options %dhp-json-opts))
                  (string->json txt))))))))

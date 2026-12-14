@@ -34,7 +34,8 @@
         "device-program.ss"
         "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
-        "exact-lmhead-pruner.ss")
+        "exact-lmhead-pruner.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +moe-sparse-max-batch+
@@ -65,7 +66,7 @@
 (def +moe-sparse-default-min-margin+   2.6)
 (def +moe-sparse-default-margin-slack+ 7.5)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Lean Theorem 10 (`bt2b_router_mass_certified_expert_skip_preserves_argmax`):
 ;; Fail-closed router-mass margin certification predicate.

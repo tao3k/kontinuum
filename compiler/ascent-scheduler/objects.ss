@@ -13,7 +13,8 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :gerbil-ascent/program/api)
+        :gerbil-ascent/program/api
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +status-ready+
         +status-suspended+
@@ -298,7 +299,7 @@
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))
   => :list
   (let* ((sched (create-ascent-scheduler))
-         (t0 (time->seconds (current-time)))
+         (t0 (host-clock-now-s))
          (affine-total 0)
          (spillover-total 0)
          (offload-total 0)
@@ -350,7 +351,7 @@
             (set! prefetch-total (+ prefetch-total (length (cdr (assq 'prefetch plan)))))
             (set! reclaim-total (+ reclaim-total (length (cdr (assq 'reclaim plan)))))))
         (loop (+ tick 1))))
-    (let* ((elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+    (let* ((elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
            (us-per-tick (/ (* elapsed-s 1000000.0) (exact->inexact num-ticks))))
       `((ticks . ,num-ticks)
         (continuations-per-tick . ,num-conts)

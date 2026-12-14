@@ -24,7 +24,8 @@
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner)
+        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +hw-super-layers+ 8)
 (def +hw-super-strata+ 48)
@@ -34,7 +35,7 @@
   role:      'pure-aot-scheme-wavefront-scheduler-over-atomic-metal-hw)
 
 (def (%now-ms)
-  (* 1000.0 (time->seconds (current-time))))
+  (* 1000.0 (host-clock-now-s)))
 
 (def (%find-next-cold-layer (meta : :u32vector) (from-l : :fixnum) (lim-l : :fixnum))
   (let lp ((nl from-l))

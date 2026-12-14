@@ -47,7 +47,8 @@
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
-        :tao3k/kontinuum/server/delimited-control/http-sse)
+        :tao3k/kontinuum/server/delimited-control/http-sse
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-info))
 
 (export
   idwr-desktop-cli-admitted?
@@ -579,9 +580,9 @@
 
 (def (%discover-first-gguf-in-dir dir)
   (and (string? dir)
-       (file-exists? dir)
-       (eq? (file-info-type (file-info dir)) 'directory)
-       (let lp ((entries (directory-files dir)))
+       (host-storage-file-exists? dir)
+       (eq? (file-info-type (host-storage-file-info dir)) 'directory)
+       (let lp ((entries (host-storage-directory-files dir)))
          (cond
           ((null? entries) #f)
           ((%gguf-file? (car entries))
@@ -590,9 +591,9 @@
 
 (def (%discover-gguf-under-root root-dir match-substr)
   (and (string? root-dir)
-       (file-exists? root-dir)
-       (eq? (file-info-type (file-info root-dir)) 'directory)
-       (let lp ((entries (directory-files root-dir)))
+       (host-storage-file-exists? root-dir)
+       (eq? (file-info-type (host-storage-file-info root-dir)) 'directory)
+       (let lp ((entries (host-storage-directory-files root-dir)))
          (if (null? entries)
            #f
            (let* ((name (car entries))

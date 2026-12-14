@@ -28,7 +28,8 @@
                  u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +q4gpu-wire-dtype+
@@ -53,7 +54,7 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%pso1 prog fn) (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0))
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%valid-w? (wid : :fixnum)) => :boolean (and (fx>= wid 0) (fx< wid #x80000000)))
 
 ;; Model-blind admission: admits ANY dense or MoE shared-dense `Q4_0` backbone

@@ -51,7 +51,8 @@
                  mimo-discover-min-kv-cap
                  mimo-live-root-reuse-admissible?)
         "thought-graph-mcone-live-engine.ss"
-        "thought-graph-schema-mcone-compiler.ss")
+        "thought-graph-schema-mcone-compiler.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Open POO Prototypes (ZERO `defstruct`!)
@@ -70,7 +71,7 @@
   execute-streaming-natural-fork!)
 
 (def (%now-ms) => :flonum
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (def (%json-obj->alist obj) => :list
   (cond

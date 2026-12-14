@@ -14,7 +14,8 @@
         (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le ascii-string->u8))
+                 u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le ascii-string->u8)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export +dsc-cap-all+
         +dsc-format-tag+
@@ -85,7 +86,7 @@
   final: #t)
 
 (def (dsc-now-ms)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
 
 (def (dsc-exact-nonneg-int? x)
   (and (integer? x) (exact? x) (>= x 0)))
@@ -123,15 +124,15 @@
     (get-output-string out)))
 
 (def (dsc-ensure-dir! dir)
-  (unless (file-exists? dir)
-    (with-exception-catcher (lambda (_e) #f) (lambda () (create-directory* dir)))))
+  (unless (host-storage-file-exists? dir)
+    (with-exception-catcher (lambda (_e) #f) (lambda () (host-storage-create-directory* dir)))))
 
 (def +dsc-max-file-bytes+ 1048576)
 
 (def (%dsc-lstat-info path)
   (with-exception-catcher
     (lambda (_e) #f)
-    (lambda () (file-info path #f))))
+    (lambda () (host-storage-file-info path #f))))
 
 (def (dsc-read-file-string path)
   (let ((info (%dsc-lstat-info path)))
@@ -142,7 +143,7 @@
       (with-exception-catcher
         (lambda (_e) #f)
         (lambda ()
-          (call-with-input-file path
+          (host-storage-call-with-input-file path
             (lambda (p)
               (let ((out (open-output-string)))
                 (let lp ((count 0))
@@ -162,15 +163,15 @@
          (tmp (string-append dst ".dsc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (p) (display raw-str p) (force-output p)))
-      (rename-file tmp dst)
+      (host-storage-rename-file tmp dst)
       (set! ok? #t)
       (string-length raw-str)
       (finally
         (unless ok?
           (with-exception-catcher (lambda (_) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (dsc-decode-slot-status code)
   (case code

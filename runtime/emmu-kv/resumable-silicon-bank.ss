@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-engine
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler)
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
         +rsb-cap-pressure-autopark+ +rsb-cap-firewall-resume+
@@ -104,8 +105,8 @@
    rejected-tenant rejected-capacity rejected-state)
   final: #t)
 
-(def (%now-ms) (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
-(def (%mono-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
+(def (%mono-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%with-mutex mu thunk)
   (with-completion-fifo-gate mu (thunk)))

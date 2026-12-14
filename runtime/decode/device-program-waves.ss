@@ -13,7 +13,8 @@
                  pack-gpu-blit-copy-256b!)
         :tao3k/kontinuum/std/contracts/blind-gpu-device-capability
         "ple-host-gather.ss"
-        "device-program.ss")
+        "device-program.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   gpu-prog-begin-wave!
@@ -26,7 +27,7 @@
   gpu-prog-commit-wave-1cb!)
 
 (def +emmu-kv-plan-bytes+ 1120)
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
 (def (%write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
   (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))

@@ -41,7 +41,8 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop)
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; 1. Pressure-Adaptive Desktop-Smooth Wave Budget Record & Pure Math
@@ -358,7 +359,7 @@
   (void))
 
 (def (%now-us) => :fixnum
-  (:- (inexact->exact (floor (* (:- (##current-time-point) :flonum) 1000000.0))) :fixnum))
+  (:- (inexact->exact (floor (* (:- (host-clock-now-s) :flonum) 1000000.0))) :fixnum))
 
 ;; Single-authority RAII GPU wave execution gate:
 ;;   - Denies immediately & triggers single-flight reclaim when pressure is

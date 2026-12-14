@@ -49,7 +49,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -328,7 +329,7 @@
       (let-values (((res pieces)
                     (mesh-gateway-with-gpu-lock gw
                       (lambda ()
-                        (let* ((t0   (time->seconds (current-time)))
+                        (let* ((t0   (host-clock-now-s))
                                (slot (mesh-gateway-select-slot gw model-str)))
                           (if (and p-paged?
                                    (not (paged-multiturn-check-tenant!
@@ -432,7 +433,7 @@
                                        (mtl    (%req-key ma 'mtl-alloc-mb))
                                        (hr     (%req-key ma 'darwin-headroom-mb))
                                        (resm   (%req-key ma 'resident-mb))
-                                       (wall-ms (* 1000.0 (- (time->seconds (current-time)) t0)))
+                                       (wall-ms (* 1000.0 (- (host-clock-now-s) t0)))
                                        (anon-d (+ (%req-key em 'anon-weight-slab-bytes)
                                                   (%req-key lm 'anon-weight-slab-bytes)
                                                   eg-anb)))

@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
-        :tao3k/kontinuum/server/delimited-control/control-plane)
+        :tao3k/kontinuum/server/delimited-control/control-plane
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   idwr-resilient-pruned-admitted?
@@ -45,7 +46,7 @@
          max-active-big coord-gpu total-nan)))
 
 (def (%now-ms)
-  (* 1000.0 (time->seconds (current-time))))
+  (* 1000.0 (host-clock-now-s)))
 
 (def (session-worker-pid sess)
   (let ((p (unbox (.@ sess proc-box))))

@@ -36,7 +36,8 @@
         :tao3k/kontinuum/server/epistemic-plane/byzantine-gossip-plane
         :tao3k/kontinuum/server/http-plane/byzantine-gossip-wire-serving
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
 
 (export
   +byzantine-gossip-peer-default-timeout-sec+
@@ -259,7 +260,7 @@
                         "Connection: close\r\n\r\n"))
              (req-u8  (string->bytes req-str))
              (timed-out? (box #f))
-             (conn (open-tcp-client (list server-address: host
+             (conn (host-transport-open-tcp-client (list server-address: host
                                           port-number: port))))
         (unwind-protect
           (begin

@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +vpt-megawave-cap-merkle-4096+
         +vpt-megawave-cap-spine-join+
@@ -255,7 +256,7 @@
        online-exfold?:  (online-exfold? : :boolean := #f))
   (when (fx<= n-waves 0)
     (error "execute-vpt-megawave-2bank-overlapped-fanout!: n-waves must be > 0" n-waves))
-  (let ((t0 (time->seconds (current-time)))
+  (let ((t0 (host-clock-now-s))
         (exfold-ms 0.0)
         (results '())
         (prev-rcpt #f))
@@ -303,5 +304,5 @@
                        eng (vpt-megawave-submit-receipt-slot prev-rcpt)
                        layer-start layer-count)))
             (when ems (set! exfold-ms ems))))))
-    (let ((wall-ms (* 1000.0 (- (time->seconds (current-time)) t0))))
+    (let ((wall-ms (* 1000.0 (- (host-clock-now-s) t0))))
       (values (reverse results) exfold-ms wall-ms))))

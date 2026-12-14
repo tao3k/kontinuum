@@ -7,7 +7,8 @@
 ;;; (`std/contracts/substrate-capability.ss`, Lean 4 Theorems 59–61) so
 ;;; `kernel/substrate` maintains ZERO upward `runtime/` dependencies.
 
-(import :tao3k/kontinuum/std/contracts/substrate-capability)
+(import :tao3k/kontinuum/std/contracts/substrate-capability
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export backend-symbol
         hardware-topology
@@ -301,9 +302,9 @@
 
 (def (benchmark-c11-ring (ops : :fixnum := 5000000))
   => :list
-  (let* ((t0 (time->seconds (current-time)))
+  (let* ((t0 (host-clock-now-s))
          (acc (substrate-cap-ring-bench ops))
-         (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+         (elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
          (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
          (mops (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))
     `((ops . ,ops)
@@ -313,9 +314,9 @@
 
 (def (benchmark-c11-cow (ops : :fixnum := 2000000))
   => :list
-  (let* ((t0 (time->seconds (current-time)))
+  (let* ((t0 (host-clock-now-s))
          (acc (substrate-cap-arena-bench-cow-ops ops))
-         (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+         (elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
          (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
          (mops (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))
     `((ops . ,ops)

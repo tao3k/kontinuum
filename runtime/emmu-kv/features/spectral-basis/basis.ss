@@ -24,7 +24,8 @@
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire)
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +neon-gemm-trans-b+ 1)
 (def +neon-gemm-sub+     4)
@@ -45,7 +46,7 @@
   et-file-off:          0
   et-dtype:             0)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Pure-Scheme Jacobi PCA + Stateless 8-Thread ARM64 NEON Q4_0 Quotient Projection
 ;; (`C_e = W_e V_r^T`, ZERO opaque C struct, ZERO C `malloc`/`free`!).

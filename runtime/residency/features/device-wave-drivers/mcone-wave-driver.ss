@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        "./telemetry.ss")
+        "./telemetry.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   device-exec-tree-wave!
@@ -146,7 +147,7 @@
                                              ((and (fx>= dn 16) (fx<= dn 26)) 15)
                                              (else dn)))))
                              (else raw-n)))
-                 (tw0      (time->seconds (current-time)))
+                 (tw0      (host-clock-now-s))
                  (next-sd  (fx+ step-seed 1)))
             (cond
               ((fx<= eff-n 0)
@@ -176,7 +177,7 @@
                        (vector 0 -1 0 #f 0 #f))
                      (begin
                        (when gov-ok?
-                         (let ((wus (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
+                         (let ((wus (inexact->exact (round (* (- (host-clock-now-s) tw0) 1000000.0)))))
                            (epistemic-wave-governor-observe-wave! wave-gov-opt cap-ep 1 0 wus)))
                        (set-state-fn! nt (cons cur-pend cur-rev) (fx+ cur-len 1) next-sd)
                        (telemetry-sink-record-slot! default-device-span-actuator-telemetry-sink 1 1)
@@ -215,7 +216,7 @@
                               (bonus-tok (s32vector-ref toks-out acc-draft))
                               (acc-vec   (if (fx> acc-draft 0) (make-s32vector acc-draft 0) #f)))
                          (when gov-ok?
-                           (let ((wus (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
+                           (let ((wus (inexact->exact (round (* (- (host-clock-now-s) tw0) 1000000.0)))))
                              (epistemic-wave-governor-observe-wave! wave-gov-opt cap-ep eff-n acc-draft wus)))
                          ;; Exact winning-path KV history commit: `[cur-pend, toks-out[0], ..., toks-out[acc-draft-1]]`
                          (set! cur-rev (cons cur-pend cur-rev))

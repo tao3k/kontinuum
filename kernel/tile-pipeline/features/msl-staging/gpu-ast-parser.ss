@@ -29,7 +29,8 @@
                  parse-artifact-valid-for-source?
                  parse-artifact-roundtrip)
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file))
 
 (export c-language
         c-language-grammar
@@ -177,7 +178,7 @@
           (else (lp (fx+ i 1))))))))
 
 (def (%read-file-text (path : :string)) => :string
-  (call-with-input-file path
+  (host-storage-call-with-input-file path
     (lambda (p)
       (let ((out (open-output-string)))
         (let lp ((c (read-char p)))

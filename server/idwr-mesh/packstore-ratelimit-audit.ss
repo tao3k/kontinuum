@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file))
 
 (def AUDIT-GENESIS-HASH
   "0000000000000000000000000000000000000000000000000000000000000000")
@@ -75,8 +76,8 @@
   (with-exception-catcher
     (lambda (_e) '())
     (lambda ()
-      (if (and (string? path) (file-exists? path))
-        (call-with-input-file path
+      (if (and (string? path) (host-storage-file-exists? path))
+        (host-storage-call-with-input-file path
           (lambda (p)
             (let lp ((acc '()))
               (let ((line (read-line p)))
@@ -123,13 +124,13 @@
 
 (def (%maybe-rotate-locked! lc path)
   (let ((maxb (unbox (.@ lc audit-max-bytes-box))))
-    (when (and (> maxb 0) (file-exists? path))
+    (when (and (> maxb 0) (host-storage-file-exists? path))
       (let ((sz (with-exception-catcher (lambda (_e) 0)
-                  (lambda () (file-info-size (file-info path))))))
+                  (lambda () (file-info-size (host-storage-file-info path))))))
         (when (>= sz maxb)
           (let ((rot (%audit-rotated-path path)))
-            (when (file-exists? rot) (delete-file rot))
-            (rename-file path rot)
+            (when (host-storage-file-exists? rot) (host-storage-delete-file rot))
+            (host-storage-rename-file path rot)
             (set-box! (.@ lc audit-rotations-box)
                       (+ (unbox (.@ lc audit-rotations-box)) 1))))))))
 
@@ -140,7 +141,7 @@
     (if (not path)
       #f
       (let* ((mtx      (.@ lc mtx))
-             (ts       (inexact->exact (floor (* 1000.0 (time->seconds (current-time))))))
+             (ts       (inexact->exact (floor (* 1000.0 (host-clock-now-s)))))
              (ver      (unbox (.@ lc auth-policy-version-box)))
              (route-s  (%clean-route rl))
              (mask-s   (ratelimit-mask-token bearer-tok))
@@ -175,7 +176,7 @@
                                     ("detail"         . ,det-s)
                                     ("policy_version" . ,ver)
                                     ("cache_engine"   . ,engine-s))))))
-                  (let ((p (open-output-file (list path: path append: #t create: 'maybe))))
+                  (let ((p (host-storage-open-output-file (list path: path append: #t create: 'maybe))))
                     (unwind-protect
                       (begin
                         (display line p)
@@ -280,8 +281,8 @@
       (let* ((snap (mesh-with-owned-lock mtx
                      (lambda ()
                        (let* ((rot    (%audit-rotated-path path))
-                              (has-r  (file-exists? rot))
-                              (has-a  (file-exists? path))
+                              (has-r  (host-storage-file-exists? rot))
+                              (has-a  (host-storage-file-exists? path))
                               (rlines (if has-r (map (lambda (l) (cons rot l)) (%read-all-lines rot)) '()))
                               (alines (if has-a (map (lambda (l) (cons path l)) (%read-all-lines path)) '())))
                          (list (+ (if has-r 1 0) (if has-a 1 0))
@@ -306,7 +307,7 @@
            (buckets (unbox (.@ lc rate-buckets-box)))
            (cap     (exact->inexact (max 1 (if (> burst 0) burst rpm))))
            (rate-s  (/ (exact->inexact rpm) 60.0))
-           (now     (time->seconds (current-time))))
+           (now     (host-clock-now-s)))
       (mesh-with-owned-lock mtx
         (lambda ()
           (let* ((st       (hash-get buckets tok))

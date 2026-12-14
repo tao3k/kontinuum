@@ -12,7 +12,8 @@
 (import (only-in :clan/poo/object .ref)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file))
 
 (export
   %str-has-prefix?
@@ -204,8 +205,8 @@
         (lp (cdr s) (cddr f) (cons (car s) a))))))
 
 (def (gguf-parse-header-scheme (path : :string) (taxonomy : :t := +default-gguf-taxonomy+))
-  (let* ((fsize   (file-info-size (file-info path)))
-         (port    (open-input-file (list path: path)))
+  (let* ((fsize   (file-info-size (host-storage-file-info path)))
+         (port    (host-storage-open-input-file (list path: path)))
          (r       (%make-bin-rdr port))
          (align-k (.ref taxonomy 'alignment_key))
          (blk-pfx (.ref taxonomy 'block_prefix))
@@ -319,7 +320,7 @@
            (nb (* ne 4))
            (raw (make-u8vector nb 0))
            (out (make-f32vector ne 0.0))
-           (port (open-input-file (list path: (gguf-index-path idx)))))
+           (port (host-storage-open-input-file (list path: (gguf-index-path idx)))))
       (try
         (input-port-byte-position port (gguf-tensor-abs-off t))
         (let ((got (read-subu8vector raw 0 nb port)))

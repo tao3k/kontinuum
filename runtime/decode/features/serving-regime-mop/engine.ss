@@ -21,7 +21,8 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (import: "types.ss")
@@ -158,14 +159,14 @@
             (fx<= clen 0) (fx<= lim 0))
       0
       (let* ((ltok (s32vector-ref (suffix-automaton-span-drafter-ctx-ring d) (fx- clen 1)))
-             (t0   (time->seconds (current-time)))
+             (t0   (host-clock-now-s))
              (toks (with-catch
                      (lambda (e)
                        (display "[serving-regime-mop] neural drafter error: " (current-error-port))
                        (display-exception e (current-error-port))
                        '())
                      (lambda () (nfn ltok (fxmin 6 lim)))))
-             (dtus (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0))))
+             (dtus (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0))))
              (cnt  (let lp ((xs toks) (i 0 :- :fixnum)) => :fixnum
                      (if (or (not (pair? xs)) (fx>= i lim)) i
                        (begin (s32vector-set! out-s32 i (:- (car xs) :fixnum))

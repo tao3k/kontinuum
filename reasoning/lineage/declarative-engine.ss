@@ -59,7 +59,8 @@
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
-        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 ;; Declarative Mutable Gene Descriptor (stored in `Evolvable.evolvable_genes`).
 (def EvolutionGeneSpec
@@ -283,7 +284,7 @@
 (def %evo-decl-atomic-seq (make-atomic-fxbox 0))
 
 (def (%evo-decl-lstat (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (evolution-save-snapshot! contract path proto)
   (let ((existing (%evo-decl-lstat path)))
@@ -297,7 +298,7 @@
                                   (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (display js p)
           (newline p)
@@ -305,12 +306,12 @@
       (let ((cur (%evo-decl-lstat path)))
         (when (and cur (not (eq? (file-info-type cur) 'regular)))
           (error "evolution-save-snapshot!: refusing non-regular target path" path)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       path
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (evolution-load-snapshot contract path base-proto)
   (let ((info (%evo-decl-lstat path)))

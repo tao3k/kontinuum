@@ -25,7 +25,9 @@
         :tao3k/kontinuum/std/contracts/objects
         "live-suite-contract.ss"
         "live-suite-fixture.ss"
-        "semantic-judge.ss")
+        "semantic-judge.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-transport-http-get host-transport-http-post host-transport-tcp-connect)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export
   (import: "live-suite-fixture.ss")
@@ -42,7 +44,7 @@
   run-live-fixture-suite-in-test-suite!
   LiveTestingSuiteEngine.)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%str-contains? hay needle)
   (and (string? hay) (string? needle)
@@ -118,9 +120,9 @@
 ;; -------------------------------------------------------------------------
 
 (def (make-default-live-server-target
-       base-url: (base-url (or (getenv "KONTINUUM_LIVE_SERVER_URL" #f) "http://127.0.0.1:8080"))
-       config-dir: (config-dir (getenv "KONTINUUM_CONFIG_DIR" #f))
-       api-key: (api-key (getenv "OPENAI_API_KEY" #f))
+       base-url: (base-url (or (host-env-get "KONTINUUM_LIVE_SERVER_URL" #f) "http://127.0.0.1:8080"))
+       config-dir: (config-dir (host-env-get "KONTINUUM_CONFIG_DIR" #f))
+       api-key: (api-key (host-env-get "OPENAI_API_KEY" #f))
        timeout-sec: (timeout-sec 60)
        require-zero-restarts?: (require-zero-restarts? #t))
   (let ((t (make-live-server-target
@@ -147,8 +149,8 @@
          (hdrs     (append base-hdr auth-hdr))
          (t0       (%now-ms))
          (req      (cond
-                     ((string=? method "GET")  (http-get url headers: hdrs))
-                     ((string=? method "POST") (http-post url headers: hdrs body: body-u8))
+                     ((string=? method "GET")  (host-transport-http-get url headers: hdrs))
+                     ((string=? method "POST") (host-transport-http-post url headers: hdrs body: body-u8))
                      (else (error "unsupported live-suite HTTP method" method))))
          (status   (Request-status req))
          (raw-body (utf8->string (Request-content req)))
@@ -178,7 +180,7 @@
                        (make-InetAddress localhost4 port)
                        (cons host port)))
            (t0       (%now-ms))
-           (sock     (tcp-connect addr))
+           (sock     (host-transport-tcp-connect addr))
            (wtr      (open-buffered-writer (StreamSocket-writer sock)))
            (rdr      (open-buffered-reader (StreamSocket-reader sock)))
            (status   0)
@@ -243,11 +245,11 @@
 ;; -------------------------------------------------------------------------
 
 (def (restore-live-dynamic-config! config-dir snapshot (target #f))
-  (when (and (string? config-dir) (file-exists? config-dir) (pair? snapshot))
+  (when (and (string? config-dir) (host-storage-file-exists? config-dir) (pair? snapshot))
     (let ((ifile (path-expand "interface.ss" config-dir)))
       (if (and (car snapshot) (pair? (cdr snapshot)))
         (%atomic-write-advancing-mtime! ifile (lambda (p) (pretty-print (cdr snapshot) p)))
-        (when (file-exists? ifile) (delete-file ifile)))
+        (when (host-storage-file-exists? ifile) (host-storage-delete-file ifile)))
       (when (live-server-target? target)
         (with-catch void (lambda () (live-http-request-json target "GET" "/health"))))))
   #t)
@@ -260,7 +262,7 @@
     (if (not (and (string? cdir) (fx> (string-length cdir) 0)))
       #f
       (begin
-        (unless (file-exists? cdir) (create-directory* cdir))
+        (unless (host-storage-file-exists? cdir) (host-storage-create-directory* cdir))
         (let* ((pairs     (%normalize-dynamic-config-domains cfg-ht))
                (dom-files (map (lambda (p)
                                  (let* ((dom   (car p))

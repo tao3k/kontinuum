@@ -60,7 +60,8 @@
         "thought-graph-decode-hook.ss"
         "thought-graph-speculative-scheduler.ss"
         "thought-graph-frame-batch-driver.ss"
-        "thought-graph-byzantine-capsule-mesh.ss")
+        "thought-graph-byzantine-capsule-mesh.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file host-storage-open-output-file))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -491,13 +492,13 @@
 ;; ============================================================================
 
 (def (%flip-sidecar-byte! (path : :string) (offset : :fixnum))
-  (let* ((sz  (file-info-size (file-info path #f)))
+  (let* ((sz  (file-info-size (host-storage-file-info path #f)))
          (buf (make-u8vector sz 0)))
-    (let ((in (open-input-file path)))
+    (let ((in (host-storage-open-input-file path)))
       (dynamic-wind void (lambda () (read-subu8vector buf 0 sz in)) (lambda () (close-input-port in))))
     (let ((idx (fxmin (fxmax 0 offset) (fx- sz 1))))
       (u8vector-set! buf idx (bitwise-xor (u8vector-ref buf idx) #xFF)))
-    (let ((out (open-output-file (list path: path create: 'maybe truncate: #t))))
+    (let ((out (host-storage-open-output-file (list path: path create: 'maybe truncate: #t))))
       (dynamic-wind
         void
         (lambda () (write-subu8vector buf 0 sz out) (force-output out))

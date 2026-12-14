@@ -31,7 +31,8 @@
 ;;;      `finally` orphan temp-file cleanup.
 
 (import :gerbil-ascent/program/api
-        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export ascent-verify-cluster-rollout-drain
         ascent-verify-cluster-snapshot
@@ -495,8 +496,8 @@
   (with-exception-catcher
     (lambda (_e) #f)
     (lambda ()
-      (when (file-exists? tmp)
-        (delete-file tmp)))))
+      (when (host-storage-file-exists? tmp)
+        (host-storage-delete-file tmp)))))
 
 ;; Write `text` atomically to `dst-path` via PID+seq unique temp file + POSIX
 ;; atomic `rename-file` (ZERO pre-delete gap, `finally` orphan temp cleanup).
@@ -504,11 +505,11 @@
   (let ((tmp (%next-atomic-tmp-path dst-path tag)))
     (try
       (begin
-        (call-with-output-file tmp
+        (host-storage-call-with-output-file tmp
           (lambda (p)
             (display text p)
             (force-output p)))
-        (rename-file tmp dst-path)
+        (host-storage-rename-file tmp dst-path)
         (string-length text))
       (finally
         (%cleanup-tmp-silent! tmp)))))
@@ -519,16 +520,16 @@
 ;; `dst-path` via POSIX `rename-file`. ZERO crash-gap where `dst-path` disappears.
 (def (cluster-write-atomic-ab! dst-path text keep-backup? (tag "ss"))
   (let* ((bak-path (string-append dst-path ".prev"))
-         (had-prev (file-exists? dst-path))
+         (had-prev (host-storage-file-exists? dst-path))
          (bak-made #f))
     (when (and keep-backup? had-prev)
       (let ((prev-raw (with-exception-catcher
                         (lambda (_e) #f)
                         (lambda ()
-                          (call-with-input-file dst-path
+                          (host-storage-call-with-input-file dst-path
                             (lambda (p) (read-line p #f)))))))
         (when (and (string? prev-raw) (> (string-length prev-raw) 0))
           (cluster-write-atomic-file! bak-path prev-raw (string-append tag "b"))
-          (set! bak-made (file-exists? bak-path)))))
+          (set! bak-made (host-storage-file-exists? bak-path)))))
     (cluster-write-atomic-file! dst-path text tag)
     bak-made))

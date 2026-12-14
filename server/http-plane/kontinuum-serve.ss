@@ -77,7 +77,8 @@
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/objects
-        :tao3k/kontinuum/reasoning/decision-head/decision-head)
+        :tao3k/kontinuum/reasoning/decision-head/decision-head
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -672,7 +673,7 @@
                   (fxmin take-mib (fx+ m1 m2))))))
            (_ (start-fanout-post-worker! st))
            (_ (configure-kv-dram-pool! st))
-           (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
+           (_ (let ((disk-dir (host-env-get "KONTINUUM_KV_DISK_DIR" #f))
                     (disk-mb  (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024))
                     (disk-fs  (fx> (env-int "KONTINUUM_KV_DISK_FSYNC" 0) 0)))
                 (when (and (string? disk-dir) (fx> (string-length disk-dir) 0))

@@ -26,7 +26,8 @@
         :std/crypto/cipher
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
-        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire)
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-listen))
 
 (export (struct-out tcp-data-server)
         open-tcp-data-server!
@@ -42,7 +43,7 @@
 
 (def (%srv-deadline-from-ms (timeout-ms : :fixnum))
   (let ((eff-ms (fxmax 0 timeout-ms)))
-    (##fl+ (##current-time-point)
+    (##fl+ (host-clock-now-s)
            (##fl/ (##fixnum->flonum eff-ms) 1000.0))))
 
 (defstruct tcp-data-server
@@ -221,7 +222,7 @@
                 (let lp ((i 0) (acc '()))
                   (if (fx>= i n-lanes)
                     (reverse acc)
-                    (let* ((ls (tcp-listen (InetAddress ip-addr 0)))
+                    (let* ((ls (host-transport-tcp-listen (InetAddress ip-addr 0)))
                            (pt (InetAddress-port (ServerSocket-address ls))))
                       (vector-set! listeners i ls)
                       (set! opened (fx+ i 1))
@@ -282,7 +283,7 @@
            (cond
              ((>= cur target-count) #t)
              ((%server-closed-inline? s) #f)
-             ((##fl>= (##current-time-point) dl-fl) #f)
+             ((##fl>= (host-clock-now-s) dl-fl) #f)
              (else
               (let ((comp (%server-arm-rx-wait! s)))
                 ;; Dekker re-check after publishing Completion in rx-wake-slot.

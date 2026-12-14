@@ -9,7 +9,8 @@
 ;;; strictly below the 800-line ceiling (`RUNTIME_IMPORTS_SERVER=0`).
 
 (import :std/encoding/json
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export c4-manifest-write!
         c4-manifest-read-digests)
@@ -28,16 +29,16 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (display content p)
           (newline p)
           (force-output p)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (c4-manifest-write! (load-order : :list)
                          (unload-order : :list)
@@ -57,7 +58,7 @@
     (:- manifest-path :string)))
 
 (def (c4-manifest-read-digests (manifest-path : :string))
-  (let* ((raw-str (call-with-input-file manifest-path (lambda (p) (read-line p #f))))
+  (let* ((raw-str (host-storage-call-with-input-file manifest-path (lambda (p) (read-line p #f))))
          (doc     (string->json raw-str %c4-manifest-json-read-opts))
          (entries (hash-get doc "entries"))
          (digests (make-hash-table)))

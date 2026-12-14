@@ -23,7 +23,8 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has? force-object)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/profiles/inference/openjev-compact
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
 
 (export EpistemicEngine.
         ModelProposerEngine.
@@ -399,7 +400,7 @@
                                  (parked? #f) (sealed? #f) (feedback '()))
                         (if (or (null? rem) (fx>= attempt max-tries))
                           (begin
-                            (when (file-exists? cpath) (delete-file cpath))
+                            (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                             `((verified?       . #f)
                               (escaped?        . #f)
                               (winning-idx     . -1)
@@ -419,7 +420,7 @@
                                  (prov (vector-ref prov-vec ci)))
                             (when parked?
                               (unless (idwr-emmu-scope-recall-cartridge! parent-scope dom cpath)
-                                (when (file-exists? cpath) (delete-file cpath))
+                                (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                                 (error "Tier-3 Cartridge backtrack recall failed" cpath)))
                             (let* ((child (idwr-emmu-scope-fork parent-scope cslot))
                                    (ctoks (%slice-cand-tokens cand-flat cand-lens ci))
@@ -427,12 +428,12 @@
                                    (sig   (string->bytes (string-append "mesh-cand-" (number->string ci)))))
                               (unless (idwr-emmu-scope-publish! child sig delta child-ghost segment-role: 2)
                                 (idwr-emmu-scope-close! child)
-                                (when (file-exists? cpath) (delete-file cpath))
+                                (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                                 (error "Child CoW delta publish failed" ci))
                               (let-values (((passed? vnotes) (%run-verifiers verifiers child ci probs prov par-fanout?)))
                                 (if passed?
                                   (begin
-                                    (when (file-exists? cpath) (delete-file cpath))
+                                    (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                                     `((verified?       . #t)
                                       (escaped?        . #f)
                                       (winning-idx     . ,ci)
@@ -463,10 +464,10 @@
                                         (when will-bt?
                                           (if sealed?
                                             (unless (idwr-emmu-scope-repark-symbolic! parent-scope)
-                                              (when (file-exists? cpath) (delete-file cpath))
+                                              (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                                               (error "Tier-3 Cartridge parent symbolic repark failed" cpath))
                                             (unless (idwr-emmu-scope-park-cartridge! parent-scope cpath verify-and-escape?: #t)
-                                              (when (file-exists? cpath) (delete-file cpath))
+                                              (when (host-storage-file-exists? cpath) (host-storage-delete-file cpath))
                                               (error "Tier-3 Cartridge parent park failed" cpath))))
                                         (loop next-rem (fx+ attempt 1)
                                               (if will-bt? (fx+ backtracks 1) backtracks)

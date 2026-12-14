@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
-        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
         (interface-out SpecTreeActorsIface)
@@ -216,7 +217,7 @@
 (def proto:/kontinuum-spec-tree "/tao3k/kontinuum/spec-tree/v1")
 
 (def (%spec-tree-expiry-epoch-s (timeo : :real)) => :integer
-  (inexact->exact (ceiling (+ (time->seconds (current-time)) (exact->inexact timeo)))))
+  (inexact->exact (ceiling (+ (host-clock-now-s) (exact->inexact timeo)))))
 
 ;; 128-byte cache-line-isolated zero-thread `DirectReplyPeer` gather target.
 ;; Uses exact-once fixnum bitmask CAS (`settled-mask`, `branch-count <= 58`) or

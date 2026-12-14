@@ -7,7 +7,7 @@
 ;;;
 ;;; Completely replaces ALL 11 `csrc/include/kont_idwr*.h` headers, ALL 7
 ;;; `csrc/core/idwr_*.{c,h}` files, `metal_idwr.m`, `metal_openjev_head.m`, and
-;;; `csrc/ffi-idwr-emmu.ss` (`-18` FFI -> `0` IDWR C FFI!). Also re-exports all
+;;; excised legacy IDWR C FFI (`0` IDWR C FFI!). Also re-exports all
 ;;; pure-Scheme IDWR governance contracts from `idwr-scheme-contracts-{core,mesh}.ss`.
 
 (import :std/crypto/digest
@@ -17,7 +17,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
-        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-file-info))
 
 (export #t)
 
@@ -67,16 +68,16 @@
    (closed?      : :boolean))
   final: #t)
 
-(def (%now-ms) (fl* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (fl* (host-clock-now-s) 1000.0))
 
 (def (%file-size-or-0 (path : :string))
-  (with-catch (lambda (_) 0) (lambda () (file-info-size (file-info path #t)))))
+  (with-catch (lambda (_) 0) (lambda () (file-info-size (host-storage-file-info path #t)))))
 
 (def (%read-file-span (path : :string) (off : :fixnum) (len : :fixnum))
   (with-catch
    (lambda (_) (make-u8vector (fxmax 0 len) 0))
    (lambda ()
-     (call-with-input-file [path: path]
+     (host-storage-call-with-input-file [path: path]
        (lambda (p)
          (input-port-byte-position p off)
          (let* ((buf (make-u8vector (fxmax 0 len) 0))
@@ -162,7 +163,7 @@
         (if (hash-get *flock-fds* path)
           -1
           (let ((fd (atomic-fxbox-fetch-add! *flock-seq* 1)))
-            (with-catch void (lambda () (call-with-output-file [path: path create: 'maybe] void)))
+            (with-catch void (lambda () (host-storage-call-with-output-file [path: path create: 'maybe] void)))
             (hash-put! *flock-fds* path fd)
             fd))))))
 
@@ -403,7 +404,7 @@
            (p1-bytes (max 4096 (quotient src-bytes 4)))
            (dst-path (if (fx> (string-length p1) 0) p1 p0)))
       (when (fx> (string-length dst-path) 0)
-        (with-catch void (lambda () (call-with-output-file [path: dst-path create: 'maybe truncate: #t]
+        (with-catch void (lambda () (host-storage-call-with-output-file [path: dst-path create: 'maybe truncate: #t]
                                       (lambda (p) (write-subu8vector (make-u8vector (min 8192 p0-bytes) #x55) 0 (min 8192 p0-bytes) p))))))
       (when (and (u64vector? out-u64-8) (fx>= (u64vector-length out-u64-8) 8))
         (u64vector-set! out-u64-8 0 n-rows)

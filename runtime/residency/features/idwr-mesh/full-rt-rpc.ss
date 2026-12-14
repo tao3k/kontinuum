@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        "full-rt-span-bridge.ss")
+        "full-rt-span-bridge.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-transport-open-tcp-client))
 
 (export
   +op-idwr-full-prefill+
@@ -90,7 +91,7 @@
           (if (or (not (number? k)) (<= k 0)) #f (lp (+ got k))))))))
 
 (def (%now-us)
-  (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
+  (inexact->exact (round (* (host-clock-now-s) 1000000.0))))
 
 (def (%ensure-slot-session-locked! host (st : full-rt-worker-ctx) (slot : :fixnum) gguf close-moe-fn)
   (let ((cur-slot (full-rt-worker-ctx-active-slot st))
@@ -108,7 +109,7 @@
       (let* ((gdir (path-directory gguf))
              (t1   (path-expand "tokenizer/tokenizer.json" gdir))
              (t2   (path-expand "tokenizer.json" gdir))
-             (tokp (cond ((file-exists? t1) t1) ((file-exists? t2) t2) (else #f)))
+             (tokp (cond ((host-storage-file-exists? t1) t1) ((host-storage-file-exists? t2) t2) (else #f)))
              (new-rt (if tokp (open-model-session gguf 2048 tokp) (open-model-session gguf 2048))))
         (unless new-rt (error "open-model-session failed" gguf))
         (set! (full-rt-worker-ctx-rt st) new-rt)
@@ -389,7 +390,7 @@
          (pbytes (string->utf8 turns-str))
          (plen (u8vector-length pbytes))
          (hdr (%enc-frame +op-idwr-full-prefill+ seq 0 (list slot plen)))
-         (conn (open-tcp-client (list server-address: (.@ client host-addr)
+         (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                       port-number: (.@ client tcp-port)
                                       coalesce: #f))))
     (try
@@ -412,7 +413,7 @@
          (_ (set-box! (.@ client seq-box) seq))
          (tm (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (hdr (%enc-frame +op-idwr-full-step+ seq 0 (list tm (max 1 seed))))
-         (conn (open-tcp-client (list server-address: (.@ client host-addr)
+         (conn (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                       port-number: (.@ client tcp-port)
                                       coalesce: #f))))
     (try
@@ -449,7 +450,7 @@
          (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
                    (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen)))
-         (conn   (open-tcp-client (list server-address: (.@ client host-addr)
+         (conn   (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                         port-number: (.@ client tcp-port)
                                         coalesce: #f))))
     (let ((pkt (make-u8vector (+ 64 tlen slen) 0)))

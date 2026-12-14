@@ -24,7 +24,8 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   NativeActorDispatchPolicy.
@@ -96,7 +97,7 @@
              (thread-state-abnormally-terminated? st)))))
 
 (def (%expiry-epoch-sec (timeo : :real)) => :integer
-  (+ (inexact->exact (truncate (+ (time->seconds (current-time)) (exact->inexact timeo)))) 1))
+  (+ (inexact->exact (truncate (+ (host-clock-now-s) (exact->inexact timeo)))) 1))
 
 ;; ============================================================================
 ;; 2. 128B-Isolated Persistent Native `spawn-actor` Dispatch Pool
@@ -508,7 +509,7 @@
     (actor-call-async peer msg protocol timeout: timeo)))
 
 (def (%direct-call-deadline-fl (timeo : :real)) => :flonum
-  (:- (+ (exact->inexact (time->seconds (current-time))) (exact->inexact timeo)) :flonum))
+  (:- (+ (exact->inexact (host-clock-now-s)) (exact->inexact timeo)) :flonum))
 
 ;; Zero-thread synchronous direct call (`formal contract`) bypassing caller-mailbox
 ;; scanning via `%completion-wait-deadline!` (32-iter actor spin-before-park).

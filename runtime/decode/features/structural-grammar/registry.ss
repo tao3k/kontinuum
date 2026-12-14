@@ -37,7 +37,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/cli-bridge
-        "packs.ss")
+        "packs.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Built-in compiled `gerbil-parser` language packs
@@ -181,7 +182,7 @@
   final: #t)
 
 (def (%now-us) => :fixnum
-  (:- (inexact->exact (truncate (fl* (time->seconds (current-time)) 1000000.0))) :fixnum))
+  (:- (inexact->exact (truncate (fl* (host-clock-now-s) 1000000.0))) :fixnum))
 
 (def (%symbol-or-string->string x) => :string
   (cond

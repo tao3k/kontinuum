@@ -26,7 +26,8 @@
         "./hardware-timing.ss"
         "./wave-timing.ss"
         "./residency-tier-timing.ss"
-        "./presets.ss")
+        "./presets.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   CalibrationCaptureSourceSymbol
@@ -296,20 +297,20 @@
     (error "write-hardware-calibration-snapshot!: invalid HardwareCalibrationSnapshotContract" snap))
   (let* ((dir (path-directory target-path))
          (tmp (string-append target-path ".tmp." (number->string (%next-cal-nonce!)))))
-    (when (and (string? dir) (> (string-length dir) 0) (not (file-exists? dir)))
-      (create-directory* dir))
+    (when (and (string? dir) (> (string-length dir) 0) (not (host-storage-file-exists? dir)))
+      (host-storage-create-directory* dir))
     (with-catch
       (lambda (e)
-        (when (file-exists? tmp)
-          (with-catch void (lambda () (delete-file tmp))))
+        (when (host-storage-file-exists? tmp)
+          (with-catch void (lambda () (host-storage-delete-file tmp))))
         (raise e))
       (lambda ()
-        (call-with-output-file tmp
+        (host-storage-call-with-output-file tmp
           (lambda (p)
             (display (hardware-calibration-snapshot->json snap) p)
             (newline p)
             (force-output p)))
-        (rename-file tmp target-path)
+        (host-storage-rename-file tmp target-path)
         target-path))))
 
 (def (try-load-hardware-calibration-snapshot (path-or-json : :string))
@@ -319,8 +320,8 @@
       (let* ((raw (if (and (> (string-length path-or-json) 0)
                            (char=? (string-ref path-or-json 0) #\{))
                     path-or-json
-                    (and (file-exists? path-or-json)
-                         (call-with-input-file path-or-json (lambda (p) (read-line p #f))))))
+                    (and (host-storage-file-exists? path-or-json)
+                         (host-storage-call-with-input-file path-or-json (lambda (p) (read-line p #f))))))
              (ht  (and (string? raw) (string->json raw %cal-json-opts))))
         (if (not (and (hash-table? ht)
                       (equal? (hash-get ht "schema") "dsl/crucible-hardware-calibration")))

@@ -51,7 +51,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena)
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file))
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create
@@ -149,7 +150,7 @@
 
 ;; Non-following lstat probe: never dereferences symbolic links.
 (def (%lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (%regular-file-exists? (path : :string))
   (let ((fi (%lstat-info path)))
@@ -162,10 +163,10 @@
       -1)))
 
 (def (%unlink-quiet! (path : :string))
-  (with-catch void (lambda () (delete-file path))))
+  (with-catch void (lambda () (host-storage-delete-file path))))
 
 (def (%ensure-dir! (dir : :string))
-  (with-catch void (lambda () (create-directory* dir)))
+  (with-catch void (lambda () (host-storage-create-directory* dir)))
   (let ((fi (%lstat-info dir)))
     (and fi (eq? (file-info-type fi) 'directory))))
 
@@ -185,7 +186,7 @@
         (lambda (_)
           (if (%lstat-info path) 'corrupt 'missing))
         (lambda ()
-          (call-with-input-file [path: path]
+          (host-storage-call-with-input-file [path: path]
             (lambda (p)
               (let* ((buf (make-u8vector expected-size 0))
                      (n (read-subu8vector buf 0 expected-size p)))
@@ -214,7 +215,7 @@
          (lambda ()
            (unwind-protect
              (begin
-               (call-with-output-file [path: tmp create: 'maybe truncate: #t]
+               (host-storage-call-with-output-file [path: tmp create: 'maybe truncate: #t]
                  (lambda (p)
                    (write-subu8vector hdr 0 (u8vector-length hdr) p)
                    (write-subu8vector payload 0 (u8vector-length payload) p)
@@ -291,7 +292,7 @@
             (lp)))))))
 
 (def (%scan-shard-dir-locked! (st : emmu-disk-store) (shard-name : :string) (shard-path : :string))
-  (let ((fns (with-catch (lambda (_) '()) (lambda () (directory-files shard-path)))))
+  (let ((fns (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files shard-path)))))
     (for-each
      (lambda (fn)
        (let ((full (string-append shard-path "/" fn)))
@@ -335,7 +336,7 @@
                                       0 0 0 0 0 0 (make-atomic-fxbox 0))))
         ;; Sweep root `.tmp.*`, scan 2-hex-char shard subdirs, and trim to `max-bytes`.
         (with-disk-store-lock (emmu-disk-store-mu st)
-          (let ((fns (with-catch (lambda (_) '()) (lambda () (directory-files dir)))))
+          (let ((fns (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files dir)))))
             (for-each
              (lambda (fn)
                (let ((full (string-append dir "/" fn)))
@@ -479,7 +480,7 @@
                                      (let ((ren-ok?
                                             (with-catch
                                              (lambda (_) #f)
-                                             (lambda () (rename-file tmp path) #t))))
+                                             (lambda () (host-storage-rename-file tmp path) #t))))
                                        (if (not ren-ok?)
                                          -1
                                          (begin

@@ -8,7 +8,8 @@
 (import :std/interface
         "types.ss"
         :std/crypto/digest
-        :std/sync/atomic)
+        :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export (import: "types.ss")
         make-emmu-scope-runtime-iface
@@ -144,9 +145,9 @@
           (not (fx= req-domain (idwr-emmu-scope-domain scope)))
           (fx< num-options 2) (fx> num-options 20))
     (values #f (make-f32vector 21 0.0) (make-u32vector 3 0) '())
-    (let ((t0 (* (time->seconds (current-time)) 1e6)))
+    (let ((t0 (* (host-clock-now-s) 1e6)))
       (let-values (((op om) (%emmu-score-options q-tokens opt-tokens-flat opt-lens num-options temp)))
-        (let ((dt (max 0.1 (- (* (time->seconds (current-time)) 1e6) t0))))
+        (let ((dt (max 0.1 (- (* (host-clock-now-s) 1e6) t0))))
           (values #t op om
                   `((path-kind        . 2) (layers-ran . ,(if (fx> eel 0) eel 16))
                     (early-exited     . ,(if (fx> eel 0) 1 0)) (escalated-clean . 0)
@@ -165,7 +166,7 @@
         (om (make-u32vector (fx* n-trees 3) 0)))
     (if (or (not (idwr-emmu-scope? scope)) (not (fx= req-domain (idwr-emmu-scope-domain scope))))
       (values #f op om '())
-      (let ((t0 (* (time->seconds (current-time)) 1e6)))
+      (let ((t0 (* (host-clock-now-s) 1e6)))
         (let lp ((t 0) (qoff 0) (ooff 0) (loff 0))
           (when (fx< t n-trees)
             (let* ((ql (u32vector-ref q-lens t))
@@ -178,7 +179,7 @@
                 (let cp ((i 0)) (when (fx< i 21) (f32vector-set! op (fx+ (fx* t 21) i) (f32vector-ref p1 i)) (cp (fx+ i 1))))
                 (let cm ((i 0)) (when (fx< i 3)  (u32vector-set! om (fx+ (fx* t 3) i)  (u32vector-ref m1 i)) (cm (fx+ i 1)))))
               (lp (fx+ t 1) (fx+ qoff ql) (fx+ ooff ol-tot) (fx+ loff k)))))
-        (let ((dt (max 0.1 (- (* (time->seconds (current-time)) 1e6) t0))))
+        (let ((dt (max 0.1 (- (* (host-clock-now-s) 1e6) t0))))
           (values #t op om `((path-kind . 2) (layers-ran . 16) (early-exited . 0) (escalated-clean . 0)
                              (ssm-clones-saved . ,n-trees) (ssm-bytes-saved . 0)
                              (backbone-us . ,dt) (head-gpu-us . 0.0) (total-us . ,dt))))))))
@@ -211,7 +212,7 @@
   (when (idwr-emmu-scope? scope) (idwr-emmu-scope-closed?-set! scope #t)))
 
 (def (%emmu-hier-traverse scope req-domain q-tokens meta-u32 guard-u32 num-nodes root temp)
-  (let ((t0 (* (time->seconds (current-time)) 1e6))
+  (let ((t0 (* (host-clock-now-s) 1e6))
         (pruned 0) (expanded 0) (depth 0))
     (if (not (fx= req-domain (idwr-emmu-scope-domain scope)))
       `((chosen-leaf-id . #xffffffff) (escaped? . #t) (depth-traversed . 0)
@@ -224,7 +225,7 @@
                (fc     (u32vector-ref meta-u32 (fx+ base 2)))
                (nc     (u32vector-ref meta-u32 (fx+ base 3))))
           (if leaf?
-            (let ((dt (max 0.1 (- (* (time->seconds (current-time)) 1e6) t0))))
+            (let ((dt (max 0.1 (- (* (host-clock-now-s) 1e6) t0))))
               `((chosen-leaf-id . ,lid) (escaped? . #f) (depth-traversed . ,depth)
                 (nodes-expanded . ,expanded) (beam2-triggers . 0) (early-exits . 0)
                 (pruned-leaves . ,pruned) (joint-prob . ,jp)
@@ -245,7 +246,7 @@
                         (when (fx< ci num-nodes) (set! alive (cons ci alive)))))
                     (clp (fx+ j 1))))
                 (if (null? alive)
-                  (let ((dt (max 0.1 (- (* (time->seconds (current-time)) 1e6) t0))))
+                  (let ((dt (max 0.1 (- (* (host-clock-now-s) 1e6) t0))))
                     `((chosen-leaf-id . #xffffffff) (escaped? . #t) (depth-traversed . ,depth)
                       (nodes-expanded . ,expanded) (beam2-triggers . 0) (early-exits . 0)
                       (pruned-leaves . ,pruned) (joint-prob . 0.0)
@@ -291,15 +292,15 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (write form p)
           (force-output p)))
-      (rename-file tmp cart-path)
+      (host-storage-rename-file tmp cart-path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%u8-byte-list? xs) => :boolean
   (if (and (list? xs)
@@ -333,10 +334,10 @@
   (if (or (not (idwr-emmu-scope? scope))
           (idwr-emmu-scope-closed? scope)
           (fx= (string-length cart-path) 0)
-          (not (file-exists? cart-path)))
+          (not (host-storage-file-exists? cart-path)))
     #f
     (let ((rec (with-catch (lambda (_) #f)
-                 (lambda () (call-with-input-file cart-path read)))))
+                 (lambda () (host-storage-call-with-input-file cart-path read)))))
       (if (and (list? rec)
                (fx>= (length rec) 3)
                (fixnum? (car rec))

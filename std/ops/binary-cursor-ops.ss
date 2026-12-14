@@ -16,7 +16,8 @@
         :std/vector/u8vector
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8)
-        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice))
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info))
 
 (export
   ;; MOP receiver generics
@@ -200,7 +201,7 @@
 ;;; ============================================================================
 
 (def (read-file-u8-prefix (path : :string) (cap-bytes : :integer)) => :u8vector
-  (let* ((fsz (file-info-size (file-info path)))
+  (let* ((fsz (file-info-size (host-storage-file-info path)))
          (n   (min fsz cap-bytes))
          (buf (make-u8vector (max 0 n) 0)))
     (when (> n 0)
@@ -215,7 +216,7 @@
     buf))
 
 (def (read-file-u8-all (path : :string)) => :u8vector
-  (read-file-u8-prefix path (file-info-size (file-info path))))
+  (read-file-u8-prefix path (file-info-size (host-storage-file-info path))))
 
 ;;; ============================================================================
 ;;; 5. Single-Source GGUF v2/v3 Binary Header & KV Scanner

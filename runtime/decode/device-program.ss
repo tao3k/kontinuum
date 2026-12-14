@@ -35,7 +35,8 @@
                  active-execution-platform)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"
-        "unified-wave-compiler.ss")
+        "unified-wave-compiler.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Pure-Scheme op-kind constants (ZERO C enum coupling!)
@@ -190,7 +191,7 @@
 (def (%ensure-f32-cap vec need)
   (if (<= need (f32vector-length vec)) vec (make-f32vector need 0.0)))
 
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Pure-Scheme `gpu-program` Struct & Tiny Blind Tape Builder

@@ -18,7 +18,9 @@
         :tao3k/kontinuum/profiles/config/presets
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/residency/serving-manifest-proto)
+        :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export
   ServeBootConfigBase.
@@ -248,7 +250,7 @@
 ;; Returns `(values ok? plan-hash rt-or-f)`.
 ;; When `dry-run?` is `#t`, NEVER mutates any global live serving runtime or atomic caches.
 (def (resolve-serve-boot-plan
-       env-lookup: (env-fn (lambda (k) (getenv k #f)))
+       env-lookup: (env-fn (lambda (k) (host-env-get k #f)))
        config-dir: (config-dir-opt #f)
        preset: (preset-opt #f)
        strict-doctor?: (strict-doctor? #t)
@@ -436,8 +438,8 @@
                                    ((not (%sbc-nonempty? model-dir))
                                     "model_dir must be non-empty")
                                    ((and (%sbc-nonempty? tc-dir)
-                                         (not (and (file-exists? (path-expand "catalog-manifest.json" tc-dir))
-                                                   (file-exists? (path-expand "hardware-calibration.json" tc-dir)))))
+                                         (not (and (host-storage-file-exists? (path-expand "catalog-manifest.json" tc-dir))
+                                                   (host-storage-file-exists? (path-expand "hardware-calibration.json" tc-dir)))))
                                     "tile_catalog_dir must contain sealed catalog-manifest.json and hardware-calibration.json")
                                    ((and strict-doctor? (not doctor-ok?))
                                     "cross-domain coupled doctor preflight failed")
@@ -494,7 +496,7 @@
 ;; Zero-GPU scientific `--dry-run-boot` runner: prints deterministic JSON boot plan
 ;; and returns exit code `0` (admitted) or `2` (rejected).
 (def (run-serve-dry-run-boot!
-       env-lookup: (env-fn (lambda (k) (getenv k #f)))
+       env-lookup: (env-fn (lambda (k) (host-env-get k #f)))
        config-dir: (config-dir-opt #f)
        preset: (preset-opt #f)
        strict-doctor?: (strict-doctor? #t)

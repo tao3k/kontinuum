@@ -85,7 +85,8 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
-        :tao3k/kontinuum/reasoning/evolution/disagg-cluster)
+        :tao3k/kontinuum/reasoning/evolution/disagg-cluster
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file))
 
 ;; ============================================================================
 ;; 1. Helpers & Cryptographic Hash-Chain Digest Construction
@@ -630,7 +631,7 @@
                                          prev_checkpoint_digest: prev-ckpt
                                          chain_digest:           cdig
                                          entries:                kept))))
-            (call-with-output-file snapshot-path
+            (host-storage-call-with-output-file snapshot-path
               (lambda (p) (write-json p (proto->json-hash LineageCheckpointSnapshot snap))))
             (with-completion-fifo-gate (%lineage-replay-guard-mtx g)
               (set-box! (%lineage-replay-guard-ckpt-seq-box g) cseq)

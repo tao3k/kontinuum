@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
+        :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-transport-open-tcp-client host-transport-open-tcp-server))
 
 (export +idwr-tcp-max-frame-bytes+
         idwr-tcp-frame-length-valid?
@@ -99,13 +100,13 @@
                              (if inc (list "-I" inc) '())
                              (list path))))
           (try
-            (call-with-output-file path (lambda (p) (display src p)))
+            (host-storage-call-with-output-file path (lambda (p) (display src p)))
             (let-values (((st out _to?)
                           (host-process-run-capture resolved-cbin args stderr-to-stdout?: #t)))
               (if (and (fx= st 0) (%substr? out "VERIFICATION SUCCESSFUL"))
                 (values #t 'cbmc-z3-proven)
                 (values #f (%classify-cbmc-output out))))
-            (finally (when (file-exists? path) (delete-file path)))))))))
+            (finally (when (host-storage-file-exists? path) (host-storage-delete-file path)))))))))
 
 (def (make-sysml-verifier-engine eid cand-sysml-fn
                                  sysml-path: (sbin :? :string := #f)
@@ -121,7 +122,7 @@
                              (if cexpr (list "-calc" cexpr) '())
                              (list path))))
           (try
-            (call-with-output-file path (lambda (p) (display src p)))
+            (host-storage-call-with-output-file path (lambda (p) (display src p)))
             (let-values (((st out _to?)
                           (host-process-run-capture resolved-sbin args stderr-to-stdout?: #t)))
               (cond
@@ -131,7 +132,7 @@
                  (values #f 'sysml-audit-false))
                 (else
                  (values #t 'sysml-strict-valid))))
-            (finally (when (file-exists? path) (delete-file path)))))))))
+            (finally (when (host-storage-file-exists? path) (host-storage-delete-file path)))))))))
 
 ;;; =========================================================================
 ;;; 3. Closed-Loop Self-Learning `EMMU-MemTree` Consolidation (`REQ-IDWR-16`)
@@ -235,7 +236,7 @@
   (let* ((cap     (if (and (fx> max-bytes 0) (fx<= max-bytes +idwr-tcp-max-frame-bytes+))
                     max-bytes
                     +idwr-tcp-max-frame-bytes+))
-         (srv     (open-tcp-server (list port-number: port-num
+         (srv     (host-transport-open-tcp-server (list port-number: port-num
                                          local-address: "127.0.0.1"
                                          reuse-address: #t)))
          (run-box (box #t))
@@ -261,7 +262,7 @@
 
 (def (idwr-tcp-exchange-frame (port-num : :fixnum) req-framed-pair
                               max-frame-bytes: (max-bytes : :fixnum := +idwr-tcp-max-frame-bytes+))
-  (let ((conn (open-tcp-client (list server-address: "127.0.0.1" port-number: port-num))))
+  (let ((conn (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port-num))))
     (try
       (let ((raw (cdr req-framed-pair)))
         (write-subu8vector raw 0 (u8vector-length raw) conn)

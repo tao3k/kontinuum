@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner)
+        :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   idwr-proof-merkle-dag-admitted?
@@ -563,13 +564,13 @@
              (tmp     (string-append path ".pl." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
              (renamed? #f))
         (try
-          (call-with-output-file (list path: tmp truncate: #t)
+          (host-storage-call-with-output-file (list path: tmp truncate: #t)
             (lambda (p) (write (list payload eseal) p) (newline p)))
-          (rename-file tmp path)
+          (host-storage-rename-file tmp path)
           (set! renamed? #t)
           (finally
-            (when (and (not renamed?) (file-exists? tmp))
-              (with-catch void (lambda () (delete-file tmp))))))
+            (when (and (not renamed?) (host-storage-file-exists? tmp))
+              (with-catch void (lambda () (host-storage-delete-file tmp))))))
         `((saved         . #t)
           (path          . ,path)
           (entries-saved . ,(length rows))
@@ -582,7 +583,7 @@
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (let ((rec (call-with-input-file path read)))
+      (let ((rec (host-storage-call-with-input-file path read)))
         (if (not (and (list? rec) (= (length rec) 2) (list? (car rec)) (integer? (cadr rec))))
           #f
           (let* ((payload      (car rec))

@@ -27,7 +27,8 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
                  exec-residency-live-mcone-stratum-width)
         "types.ss"
-        "scheduler.ss")
+        "scheduler.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (import: "types.ss")
@@ -172,7 +173,7 @@
                                  (dep-edges : :list)
                                  (policy : mcone-execution-policy := (make-strict-sequential-policy #t)))
   => mcone-stratum-run-receipt
-  (let* ((t0       (time->seconds (current-time)))
+  (let* ((t0       (host-clock-now-s))
          (act      (:- actuator StratumWaveActuatorIface))
          (raw-pol  (%bind-policy-to-actuator act policy))
          (req-cap  (mcone-policy-effective-cap raw-pol))
@@ -183,7 +184,7 @@
       (make-mcone-stratum-run-receipt
         'residency-breaker-open (mcone-execution-policy-mode raw-pol) #f
         0 0 0 #f 0 0 per-hole '() initial-seed-tok
-        (* (- (time->seconds (current-time)) t0) 1000.0))
+        (* (- (host-clock-now-s) t0) 1000.0))
       (let* ((eff-pol  (if (and (mcone-execution-policy-spec-parallelizable? raw-pol)
                                 (fx< gov-cap req-cap))
                          (if (fx<= gov-cap 1)
@@ -200,7 +201,7 @@
           (make-mcone-stratum-run-receipt
             'dag-rejected (mcone-execution-policy-mode eff-pol) #f
             0 0 0 #f 0 0 per-hole '() initial-seed-tok
-            (* (- (time->seconds (current-time)) t0) 1000.0))
+            (* (- (host-clock-now-s) t0) 1000.0))
           (using (a act :- StratumWaveActuatorIface)
             (let* ((st      (create-mcone-stratum-exec-state plan))
                    (strata  (mcone-stratum-plan-strata plan))
@@ -305,7 +306,7 @@
                 per-hole
                 (reverse canon-rev)
                 cur-sd
-                (* (- (time->seconds (current-time)) t0) 1000.0))))))))))
+                (* (- (host-clock-now-s) t0) 1000.0))))))))))
 
 ;; ============================================================================
 ;; 2. Concrete `MconeStratumSchedulerIface` Runtime Adapter

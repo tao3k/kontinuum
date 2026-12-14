@@ -21,7 +21,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint)
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export observability-quota-drain-caps
         emmu-has-observability-quota-drain?
@@ -277,7 +278,7 @@
           (let wait ((i 0))
             (when (and (= (%oqd-poll-signal-count) before) (< i 100))
               (%completion-wait-deadline!
-                wait-c (+ (exact->inexact (time->seconds (current-time))) 0.001) sentinel)
+                wait-c (+ (exact->inexact (host-clock-now-s)) 0.001) sentinel)
               (wait (+ i 1))))
           #t)))))
 

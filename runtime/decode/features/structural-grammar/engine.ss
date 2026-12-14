@@ -27,7 +27,8 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
                  active-execution-platform)
         "types.ss"
-        "registry.ss")
+        "registry.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Closure & turn-overlay interface adapters
@@ -116,7 +117,7 @@
   (void))
 
 (def (%now-us) => :fixnum
-  (:- (inexact->exact (truncate (fl* (time->seconds (current-time)) 1000000.0))) :fixnum))
+  (:- (inexact->exact (truncate (fl* (host-clock-now-s) 1000000.0))) :fixnum))
 
 ;; ============================================================================
 ;; 2. Concrete Interface Implementations (BPE Codec & Immutable Turn Overlay)

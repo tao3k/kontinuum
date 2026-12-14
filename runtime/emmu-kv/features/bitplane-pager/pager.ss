@@ -18,7 +18,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/types
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/parser
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-info host-storage-open-input-file))
 
 (export BitplanePager.
         default-bitplane-worker-threads
@@ -50,7 +51,7 @@
   hdr-u64:       #f
   kbp-path:      "")
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 ;; Hardware-dynamic worker thread count derived from active Gambit VM processors.
 (def (default-bitplane-worker-threads) => :fixnum
@@ -75,9 +76,9 @@
 
 ;; Pure-Scheme `.kbp` header reader via `:std/vector/u8vector`.
 (def (open-bitplane-pager! p-kbp-path)
-  (let* ((fsz (file-info-size (file-info p-kbp-path)))
+  (let* ((fsz (file-info-size (host-storage-file-info p-kbp-path)))
          (buf (make-u8vector 80 0))
-         (p   (open-input-file (list path: p-kbp-path)))
+         (p   (host-storage-open-input-file (list path: p-kbp-path)))
          (got (try (read-subu8vector buf 0 80 p)
                    (finally (close-input-port p)))))
     (unless (and (>= fsz +kbp-page-align+) (= got 80))

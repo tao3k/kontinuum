@@ -21,7 +21,8 @@
         :std/sync/nursery
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
-        :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx)
+        :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
 
 (export plan-mesh-residency
         make-savepoint-workspace
@@ -72,7 +73,7 @@
     (string-append ".sp." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
 
 (def (%sp-read-file (path : :string))
-  (let ((p (open-input-file path)))
+  (let ((p (host-storage-open-input-file path)))
     (let lp ((acc '()))
       (let ((ch (read-char p)))
         (if (eof-object? ch)
@@ -81,17 +82,17 @@
 
 (def (%sp-write-atomic! (path : :string) (content : :string))
   (let ((tmp (string-append path (%next-sp-tmp-suffix))))
-    (let ((p (open-output-file tmp)))
+    (let ((p (host-storage-open-output-file tmp)))
       (display content p)
       (force-output p)
       (close-output-port p))
-    (rename-file tmp path)
+    (host-storage-rename-file tmp path)
     #t))
 
 ;; Vector layout: #(savepoint-ws root-dir stack-of-frames)
 ;; Each frame is `(cons snaps-ht posts-ht)`.
 (def (make-savepoint-workspace (root-dir : :string))
-  (unless (file-exists? root-dir) (create-directory* root-dir))
+  (unless (host-storage-file-exists? root-dir) (host-storage-create-directory* root-dir))
   (vector 'savepoint-ws (%sp-canonical-root root-dir) '()))
 
 (def (sp-ws-depth spws)
@@ -114,10 +115,10 @@
            (posts (cdr top))
            (full (tx-workspace-resolve-path root rel-path))
            (parent (path-directory full)))
-      (unless (file-exists? parent)
-        (create-directory* parent))
+      (unless (host-storage-file-exists? parent)
+        (host-storage-create-directory* parent))
       (unless (hash-get snaps rel-path)
-        (if (file-exists? full)
+        (if (host-storage-file-exists? full)
           (let ((orig (%sp-read-file full)))
             (hash-put! snaps rel-path (list #t orig (tx-string-fnv64 orig))))
           (hash-put! snaps rel-path (list #f "" #f))))
@@ -151,8 +152,8 @@
                 (when (equal? (tx-file-fnv64 full) orig-dig)
                   (set! exact (fx+ exact 1))))
               (begin
-                (when (file-exists? full) (delete-file full))
-                (unless (file-exists? full)
+                (when (host-storage-file-exists? full) (host-storage-delete-file full))
+                (unless (host-storage-file-exists? full)
                   (set! exact (fx+ exact 1)))))))
         entries)
       (vector-set! spws 2 (cdr stk))

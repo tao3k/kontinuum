@@ -37,7 +37,8 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         "decision-head.ss"
-        "decision-head-backend-profiles.ss")
+        "decision-head-backend-profiles.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out decision-head-device-mount)
@@ -50,7 +51,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%align-to n align)
   (let ((m (fx- align 1)))

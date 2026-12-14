@@ -17,7 +17,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export dispatch-emmu-resumable-silicon-route
         reset-emmu-resumable-silicon-serving!
@@ -316,7 +317,7 @@
                        (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
                        (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
                        (now-ms   (rc-opt-exact-int j "now_ms"
-                                   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))
+                                   (inexact->exact (floor (* (host-clock-now-s) 1000.0)))
                                    0 +rc-max-ts-ms+)))
                   (if (rc-any-invalid? (list ov-avail ov-press now-ms))
                       (%rsb-json #f 400 (hash ("error" "invalid-resume-parameter")))

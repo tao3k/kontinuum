@@ -22,7 +22,8 @@
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
-        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main)))
+        (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export parse-kontinuum-cli-command
         apply-serve-cli-flags!
@@ -30,7 +31,7 @@
         main)
 
 (def (main . args)
-  (let ((model-env (getenv "KONTINUUM_MODEL_DIR" #f)))
+  (let ((model-env (host-env-get "KONTINUUM_MODEL_DIR" #f)))
     (let-values (((mode rest)
                   (parse-kontinuum-cli-command
                     args
@@ -52,12 +53,12 @@
              (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
              (exit 2))
             (else
-             (if (serve-boot-truthy-string? (getenv "KONTINUUM_DRY_RUN_BOOT" #f))
+             (if (serve-boot-truthy-string? (host-env-get "KONTINUUM_DRY_RUN_BOOT" #f))
                (let ((rc (run-serve-dry-run-boot!)))
                  (unless (fx= rc 0) (exit rc)))
                (begin
-                 (let ((cdir   (getenv "KONTINUUM_CONFIG_DIR" #f))
-                       (preset (getenv "KONTINUUM_PRESET" #f)))
+                 (let ((cdir   (host-env-get "KONTINUUM_CONFIG_DIR" #f))
+                       (preset (host-env-get "KONTINUUM_PRESET" #f)))
                    (when (or (and (string? cdir) (fx> (string-length cdir) 0))
                              (and (string? preset) (fx> (string-length preset) 0)))
                      (bootstrap-serve-dynamic-config! cdir preset: preset)))

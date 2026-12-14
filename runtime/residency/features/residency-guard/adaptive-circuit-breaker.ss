@@ -40,7 +40,8 @@
         (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         "objects.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor)
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; 1. Pure Hardware-Adaptive Sizing & Watermark Math (Lean 4 Exact)
@@ -286,7 +287,7 @@
 ;; ============================================================================
 
 (def (%cb-now-us) => :fixnum
-  (:- (inexact->exact (floor (* (:- (##current-time-point) :flonum) 1000000.0))) :fixnum))
+  (:- (inexact->exact (floor (* (:- (host-clock-now-s) :flonum) 1000000.0))) :fixnum))
 
 (defstruct residency-breaker
   ((mu                   : :t)

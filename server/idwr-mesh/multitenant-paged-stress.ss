@@ -17,7 +17,8 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
 
 (.def (MeshMultitenantPagedStress. self)
   cache-engine: 'emmu-cache
@@ -46,7 +47,7 @@
     (if i (substring raw (+ i 4) (string-length raw)) raw)))
 
 (def (multitenant-http-get! port path)
-  (let ((c (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+  (let ((c (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
     (display (string-append "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") c)
     (force-output c)
     (let ((raw (%read-all-str c)))
@@ -56,7 +57,7 @@
 (def (multitenant-http-post-json! port path payload-ht)
   (let* ((body (http-json-encode payload-ht))
          (blen (u8vector-length (string->bytes body)))
-         (c    (open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+         (c    (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
     (display (string-append
                "POST " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: "
                (number->string blen) "\r\nConnection: close\r\n\r\n" body)

@@ -36,7 +36,8 @@
                  cache-store-insert!
                  cache-store-invalidate-epoch!
                  cache-store-reset-stats!
-                 cache-store-stats-alist))
+                 cache-store-stats-alist)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-size host-storage-rename-file))
 
 (export
   FormalGatePolicySymbol
@@ -116,7 +117,7 @@
 (def %formal-l1-make-store (.@ TileFormalL1CacheDomain. make-store))
 
 (def (%now-ms) => :integer
-  (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
+  (:- (inexact->exact (round (* (:- (host-clock-now-s) :flonum) 1000.0))) :integer))
 
 (def (%next-nonce!) => :fixnum
   (fx+ 1 (:- (atomic-fxbox-fetch-add! +formal-write-nonce-box+ 1 (memory-order acquire-release))
@@ -228,17 +229,17 @@
 
 (def (%ensure-cas-nodes-dir! (cas-dir : :string)) => :void
   (let ((ndir (string-append cas-dir "/nodes")))
-    (unless (file-exists? ndir)
-      (create-directory* ndir)))
+    (unless (host-storage-file-exists? ndir)
+      (host-storage-create-directory* ndir)))
   (void))
 
 (def (formal-cas-disk-hit? (cas-dir : :string) (id : :symbol) (fp : :string)) => :boolean
   (let ((p (formal-cas-node-path cas-dir fp)))
-    (and (file-exists? p)
+    (and (host-storage-file-exists? p)
          (with-catch
            (lambda (_) #f)
            (lambda ()
-             (let ((rec (call-with-input-file p read)))
+             (let ((rec (host-storage-call-with-input-file p read)))
                (and (list? rec)
                     (equal? (assq 'id rec) (cons 'id id))
                     (equal? (assq 'fingerprint rec) (cons 'fingerprint fp))
@@ -250,16 +251,16 @@
          (tmp (string-append dst ".tmp." (number->string (%next-nonce!)))))
     (with-catch
       (lambda (exn)
-        (when (file-exists? tmp)
-          (with-catch void (lambda () (delete-file tmp))))
+        (when (host-storage-file-exists? tmp)
+          (with-catch void (lambda () (host-storage-delete-file tmp))))
         (raise exn))
       (lambda ()
-        (call-with-output-file tmp
+        (host-storage-call-with-output-file tmp
           (lambda (port)
             (write rec port)
             (newline port)
             (force-output port)))
-        (rename-file tmp dst)
+        (host-storage-rename-file tmp dst)
         dst))))
 
 ;; ---------------------------------------------------------------------------
@@ -293,11 +294,11 @@
       (else (lp (cdr rem) acc)))))
 
 (def (%file-sha256 (path : :string)) => :string
-  (if (not (file-exists? path))
+  (if (not (host-storage-file-exists? path))
     (string-append "missing:" path)
-    (let* ((sz  (file-size path))
+    (let* ((sz  (host-storage-file-size path))
            (buf (make-u8vector sz)))
-      (call-with-input-file (list path: path)
+      (host-storage-call-with-input-file (list path: path)
         (lambda (in)
           (when (> sz 0)
             (read-subu8vector buf 0 sz in))))
@@ -400,7 +401,7 @@
                   (exe    (car c))
                   (args   (cadr c))
                   (exp-rc (caddr c)))
-             (if (not (and (string? exe) (file-exists? exe)))
+             (if (not (and (string? exe) (host-storage-file-exists? exe)))
                (values 'prover-binary-missing -1 (max 0 (- (%now-ms) t0)))
                (let-values (((rc _out _to?)
                              (host-process-run-capture exe args stderr-to-stdout?: #t)))
@@ -461,7 +462,7 @@
                    (let lp-f ((fs (.@ (car us) proof-files)))
                      (cond
                        ((null? fs) (lp-u (cdr us)))
-                       ((not (file-exists? (car fs))) (car fs))
+                       ((not (host-storage-file-exists? (car fs))) (car fs))
                        (else (lp-f (cdr fs)))))))))
          (if missing-file?
            (.cc FormalGateReceiptBase.

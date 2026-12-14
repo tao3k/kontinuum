@@ -33,7 +33,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory*))
 
 (export EmmuDistributedNodeBundle
         EmmuDistributedNodeBundle?
@@ -101,7 +102,7 @@
        max-sessions: (max-sessions 8)
        max-handoff-hops: (max-hops 4)
        policy-epoch: (policy-epoch 1))
-  (create-directory* dir)
+  (host-storage-create-directory* dir)
   (let* ((store (make-durable-checkpoint-store dir))
          (bank  (make-dual-silicon-bank))
          (mesh  (make-distributed-handoff-mesh node-id max-handoff-hops: max-hops))

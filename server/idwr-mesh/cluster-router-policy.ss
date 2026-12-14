@@ -32,7 +32,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
 
 (def RoutingStrategyType
   (Union (Exactly "cache-affinity-load-aware")
@@ -158,7 +159,7 @@
     (lambda ()
       (let* ((host (router-aref backend 'host "127.0.0.1"))
              (port (router-aref backend 'port 80))
-             (p    (open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
+             (p    (host-transport-open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
              (blen (u8vector-length (string->utf8 body))))
         (dynamic-wind
           (lambda () #t)

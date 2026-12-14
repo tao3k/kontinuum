@@ -14,7 +14,8 @@
         (only-in :std/source this-source-path)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
-        :tao3k/kontinuum/runtime/config/config-guard)
+        :tao3k/kontinuum/runtime/config/config-guard
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-read-file-string))
 
 (export
   tile-crucible-openapi-manifest-path
@@ -46,7 +47,7 @@
 
 (def (%ensure-openapi-bundle!)
   (or (atomic-box-ref %openapi-cache-ab (memory-order acquire))
-      (let* ((raw (read-file-string %openapi-manifest-path))
+      (let* ((raw (host-storage-read-file-string %openapi-manifest-path))
              (ht  (string->json raw %openapi-json-opts)))
         (unless (and (hash-table? ht)
                      (equal? (hash-get ht "openapi") "3.1.0")

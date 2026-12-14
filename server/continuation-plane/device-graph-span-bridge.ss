@@ -39,7 +39,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "device-span-wave-actuator.ss"
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
-        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator)
+        :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-file-info))
 
 (export
   (struct-out device-graph-span-handle)
@@ -280,7 +281,7 @@
       (begin
         (telemetry-sink-record-slot! default-device-span-actuator-telemetry-sink 7 1)
         #f)
-      (let* ((sess (if (and (string? tok-path-opt) (file-exists? tok-path-opt))
+      (let* ((sess (if (and (string? tok-path-opt) (host-storage-file-exists? tok-path-opt))
                      (open-model-session gguf-path max-seq tok-path-opt)
                      (open-model-session gguf-path max-seq))))
         (if (not sess)
@@ -295,7 +296,7 @@
                            (apply model-session-mtp-advance! sess na lslot rest))
                          require-0ulp?))
                  (wb   (with-catch (lambda (_e) 200000000)
-                         (lambda () (max 1048576 (file-info-size (file-info gguf-path))))))
+                         (lambda () (max 1048576 (file-info-size (host-storage-file-info gguf-path))))))
                  (seq-n (atomic-fxbox-fetch-add! %dg-hook-seq-b 1 (memory-order relaxed)))
                  (sid-s (string-append "dg-prefix-" (number->string seq-n)))
                  (hid  (string->symbol sid-s))
@@ -387,7 +388,7 @@
                                    (budget (residency-wave-guard-snapshot-budget #f #f #f dh.fg-opt dh.track-id)))
                               (if (not (residency-wave-budget-admit-gpu-wave? budget))
                                 (begin (%dg-trec! 7 1) (values #f ev-d? #f))
-                                (let* ((t-beg0     (time->seconds (current-time)))
+                                (let* ((t-beg0     (host-clock-now-s))
                                        (clen       (length dh.prefix-pf-toks))
                                        (mt-len     (length dh.mt-pf-toks))
                                        (exact-hit? (and (eq? enable-thinking? dh.prefix-think?)
@@ -469,7 +470,7 @@
                                           dh.fg-opt dh.track-id #f waves-box))
                                        (ntok  (:- (car res) :fixnum))
                                        (saved (:- (cdr res) :fixnum))
-                                       (beg-ms (* (- (time->seconds (current-time)) t-beg0) 1000.0)))
+                                       (beg-ms (* (- (host-clock-now-s) t-beg0) 1000.0)))
                                   (if (fx<= ntok 0)
                                     (values #f ev-d? #f)
                                     (let* ((out-pids (model-session-last-prompt-ids dh.sess))
@@ -560,7 +561,7 @@
                                (%dg-trec! 7 1) (values #f ev-d?))
                               ((not (fx= cur-pos dh.live-kv-len)) (values #f ev-d?))
                               (else
-                               (let* ((t0       (time->seconds (current-time)))
+                               (let* ((t0       (host-clock-now-s))
                                       (ctoks    (if enable-thinking? dh.close-toks-th dh.close-toks-nt))
                                       (u-enc    (model-session-encode-chat-tokens dh.sess (string-append "\x01;user\x02;" user-text) enable-thinking?))
                                       (u-delta  (if (and (fx> dh.bos-len 0) (pair? u-enc)) (cdr u-enc) u-enc))
@@ -576,7 +577,7 @@
                                                       (cegar-live-flush-tail! dh.cegar-ctx))
                                                     (when (fx> pf-cnt 0) (model-session-forward-hidden! dh.sess pf-delta 64)) #t)
                                                   (lambda (_d) (%dg-trec! 7 1) #f) dh.fg-opt dh.track-id #f wbox))
-                                      (beg-ms   (* (- (time->seconds (current-time)) t0) 1000.0)))
+                                      (beg-ms   (* (- (host-clock-now-s) t0) 1000.0)))
                                  (if (not rok?)
                                    (values #f ev-d?)
                                    (let* ((saved dh.live-kv-len)
@@ -743,11 +744,11 @@
 (def (%run-dg-seq-loop! (h : device-graph-span-handle) (max-tokens : :fixnum) (t0 : :flonum))
   (using (dh h :- device-graph-span-handle)
     (let* ((bk (:- dh.backend decode-backend)) (step-fn (decode-backend-step-fn bk))
-           (dec-fn (device-graph-span-decode-piece-fn h)) (eoss dh.eos-ids) (t-dec0 (time->seconds (current-time))))
+           (dec-fn (device-graph-span-decode-piece-fn h)) (eoss dh.eos-ids) (t-dec0 (host-clock-now-s)))
       (let lp ((step 0 :- :fixnum) (in-tok dh.pending-tok :- :fixnum) (ids-rev '()) (parts-rev '()))
         (if (fx>= step max-tokens)
           (values (apply string-append (reverse parts-rev)) (reverse ids-rev) step
-                  (* (- (time->seconds (current-time)) t-dec0) 1000.0) (* (- (time->seconds (current-time)) t0) 1000.0))
+                  (* (- (host-clock-now-s) t-dec0) 1000.0) (* (- (host-clock-now-s) t0) 1000.0))
           (let* ((step-res
                   (%with-dg-turn-gate dh
                     (if (not (%dg-live-locked? dh)) (cons -1 1)
@@ -761,11 +762,11 @@
                  (nt (:- (car step-res) :fixnum)) (nanf (:- (cdr step-res) :fixnum)))
             (if (or (fx< nt 0) (not (fx= nanf 0)) (and (memv nt eoss) #t))
               (values (apply string-append (reverse parts-rev)) (reverse ids-rev) (fx+ step 1)
-                      (* (- (time->seconds (current-time)) t-dec0) 1000.0) (* (- (time->seconds (current-time)) t0) 1000.0))
+                      (* (- (host-clock-now-s) t-dec0) 1000.0) (* (- (host-clock-now-s) t0) 1000.0))
               (lp (fx+ step 1) nt (cons nt ids-rev) (cons (dec-fn nt) parts-rev)))))))))
 
 (def (run-device-graph-sequential-baseline-encoded! (h : device-graph-span-handle) (pids : :list) (max-tokens : :fixnum))
-  (let ((t0 (time->seconds (current-time))))
+  (let ((t0 (host-clock-now-s)))
     (using (dh h :- device-graph-span-handle)
       (%with-dg-turn-gate dh
         (unless (%dg-live-locked? dh) (error "run-device-graph-sequential-baseline-encoded!: handle closed"))
@@ -780,7 +781,7 @@
 
 (def (run-device-graph-sequential-baseline-wire! (h : device-graph-span-handle) (turns-wire : :string)
                                                  (max-tokens : :fixnum) (enable-thinking? : :boolean := #f))
-  (let ((t0 (time->seconds (current-time))))
+  (let ((t0 (host-clock-now-s)))
     (unless (device-graph-span-begin-turn-wire! h turns-wire enable-thinking?)
       (error "run-device-graph-sequential-baseline-wire!: begin-turn failed"))
     (%run-dg-seq-loop! h max-tokens t0)))

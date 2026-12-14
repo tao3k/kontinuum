@@ -25,7 +25,8 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
-        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
+        :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export store-subblock-prompt-prefix!
         lookup-subblock-prompt-prefix!
@@ -40,7 +41,7 @@
 
 ;; Monotonic wall-clock milliseconds for TTL-first eviction.
 (def (%prefix-now-ms) => :integer
-  (:- (inexact->exact (floor (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
+  (:- (inexact->exact (floor (* (:- (host-clock-now-s) :flonum) 1000.0))) :integer))
 
 (def +subblock-ttl-ms+ +frg-subblock-ttl-normal-ms+)
 (def *sb-pressure-suppressions* (make-atomic-fxbox 0))

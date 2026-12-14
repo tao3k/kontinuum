@@ -37,7 +37,8 @@
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/telemetry
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/speculative-plane/spec-verify
-        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor)
+        :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; 1. Platform-Agnostic Device Span Session Protocol (`:std/interface`)
@@ -649,7 +650,7 @@
                                              (max-tokens : :fixnum)
                                              (max-seq-len : :fixnum := 2048)
                                              (det-gemm : :fixnum := 1))
-  (let* ((t0   (time->seconds (current-time)))
+  (let* ((t0   (host-clock-now-s))
          (pvec (:- (c-kont-tok-encode-vector tok prompt-str) :vector))
          (plen (vector-length pvec))
          (eos      (:- (c-kont-tok-eos-id tok) :fixnum))
@@ -675,7 +676,7 @@
                   (push (fx+ i 1))))
               (exec1! 0)
               (pf hi))))
-        (let ((t-dec0 (time->seconds (current-time))))
+        (let ((t-dec0 (host-clock-now-s)))
           (let lp ((step 0 :- :fixnum)
                    (pos (fx- plen 1) :- :fixnum)
                    (in-tok (:- (vector-ref pvec (fx- plen 1)) :fixnum) :- :fixnum)
@@ -685,8 +686,8 @@
               (values (apply string-append (reverse parts-rev))
                       (reverse ids-rev)
                       step
-                      (* (- (time->seconds (current-time)) t-dec0) 1000.0)
-                      (* (- (time->seconds (current-time)) t0) 1000.0))
+                      (* (- (host-clock-now-s) t-dec0) 1000.0)
+                      (* (- (host-clock-now-s) t0) 1000.0))
               (begin
                 (c-kont-batch-reset bctx)
                 (c-kont-batch-push-unmasked bctx seq pos in-tok)
@@ -696,8 +697,8 @@
                     (values (apply string-append (reverse parts-rev))
                             (reverse ids-rev)
                             (fx+ step 1)
-                            (* (- (time->seconds (current-time)) t-dec0) 1000.0)
-                            (* (- (time->seconds (current-time)) t0) 1000.0))
+                            (* (- (host-clock-now-s) t-dec0) 1000.0)
+                            (* (- (host-clock-now-s) t0) 1000.0))
                     (let ((piece (:- (c-kont-tok-decode-piece tok nt) :string)))
                       (lp (fx+ step 1) (fx+ pos 1) nt
                           (cons nt ids-rev) (cons piece parts-rev)))))))))))))

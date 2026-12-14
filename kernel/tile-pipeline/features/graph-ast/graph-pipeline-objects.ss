@@ -31,7 +31,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-batch-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-moe-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
 
 (export
   GraphKernelPipelineContract
@@ -217,7 +218,7 @@
     GraphKernelPipelineBase.)
    ((hash-get (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire))
               name-or-path) => values)
-   ((file-exists? name-or-path)
+   ((host-storage-file-exists? name-or-path)
     (register-graph-pipeline-json-file! name-or-path GraphKernelPipelineBase. "."))
    (else
     (error "resolve-graph-pipeline-profile: unknown profile or missing JSON file"

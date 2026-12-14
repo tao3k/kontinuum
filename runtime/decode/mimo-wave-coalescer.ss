@@ -30,7 +30,8 @@
         "graph-dispatch-encoder.ss"
         "concurrent-batch-server.ss"
         "mimo-dark-slot-scheduler.ss"
-        "banked-gdn-pool.ss")
+        "banked-gdn-pool.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +mimo-coalescer-max-streams+
@@ -50,7 +51,7 @@
 (def +mimo-coalescer-max-streams+ 8)
 (def +mimo-coalescer-max-streams-non-recurrent+ 64) ;; Lean Theorem 28: 0 B bank RAM on pure-attention/MoE models!
 (def +mimo-gdn-max-bank-bytes+ 536870912) ;; 512 MiB (Lean Theorem 23)
-(def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum (fxquotient (fx+ a (fx- b 1)) b))

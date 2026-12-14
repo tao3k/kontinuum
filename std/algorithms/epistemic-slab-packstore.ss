@@ -41,7 +41,8 @@
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
-        "epistemic-tlb-slab.ss")
+        "epistemic-tlb-slab.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
 
 (export
   +slab-pack-header-bytes+
@@ -191,7 +192,7 @@
 (def +slab-packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read cap
 
 (def (%slab-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (%read-file-u8 (path : :string))
   (let ((info (%slab-lstat-info path)))
@@ -205,7 +206,7 @@
         (lambda ()
           (let* ((sz  (file-info-size info))
                  (buf (make-u8vector sz 0)))
-            (call-with-input-file path
+            (host-storage-call-with-input-file path
               (lambda (p)
                 (let ((n (read-subu8vector buf 0 sz p)))
                   (and (fx= n sz) buf))))))))))
@@ -220,10 +221,10 @@
   (with-catch
     (lambda (_)
       (with-catch (lambda (_e) #f)
-        (lambda () (when (file-exists? tmp-path) (delete-file tmp-path))))
+        (lambda () (when (host-storage-file-exists? tmp-path) (host-storage-delete-file tmp-path))))
       #f)
     (lambda ()
-      (call-with-output-file tmp-path
+      (host-storage-call-with-output-file tmp-path
         (lambda (p)
           (for-each (lambda (c) (write-subu8vector c 0 (##u8vector-length c) p)) chunks)
           (force-output p)))
@@ -238,10 +239,10 @@
              (with-catch
                (lambda (_)
                  (with-catch (lambda (_e) #f)
-                   (lambda () (when (file-exists? tmp) (delete-file tmp))))
+                   (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))
                  #f)
                (lambda ()
-                 (rename-file tmp path)
+                 (host-storage-rename-file tmp path)
                  #t)))))))
 
 (def (epistemic-slab-pack-path (store-dir : :string) (gen : :fixnum)) => :string
@@ -345,7 +346,7 @@
          (gb (if (slab-superblock-info-valid? sb) (slab-superblock-info-generation sb) 0))
          (base (fx+ (fxmax ga gb) 1)))
     (let lp ((g base))
-      (if (file-exists? (epistemic-slab-pack-path store-dir g))
+      (if (host-storage-file-exists? (epistemic-slab-pack-path store-dir g))
         (lp (fx+ g 1))
         g))))
 
@@ -402,7 +403,7 @@
                                        (seal : epistemic-provenance-seal)
                                        (simulate-crash-stage 'none)
                                        (explicit-gen #f))
-  (create-directory* store-dir)
+  (host-storage-create-directory* store-dir)
   (let ((payload (%serialize-raw-words cap words pad)))
     (if (not payload)
       (make-slab-commit-result #f 0 0 "" "" 0 'invalid-word)
@@ -417,7 +418,7 @@
              (sblk-path  (epistemic-slab-superblock-path store-dir parity))
              (sblk-bytes (%encode-superblock gen parity cap +slab-pack-header-bytes+ seal pay-crc)))
         ;; Stage 1: write-once immutable `slab_<gen>.pack` via tmp + flush + rename.
-        (if (or (file-exists? pack-path)
+        (if (or (host-storage-file-exists? pack-path)
                 (not (%write-atomic-u8s! pack-path "pack" (list pack-hdr payload))))
           (make-slab-commit-result #f gen parity pack-path sblk-path pay-crc 'pack-write-failed)
           (cond

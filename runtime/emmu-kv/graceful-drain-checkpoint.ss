@@ -22,7 +22,8 @@
         (only-in :std/error Timeout?)
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank)
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-directory-files host-storage-file-exists? host-storage-rename-file))
 
 (export graceful-drain-checkpoint-caps
         emmu-has-graceful-drain-checkpoint?
@@ -353,12 +354,12 @@
     (thunk)))
 
 (def (%read-committed-epoch epoch-path)
-  (if (not (file-exists? epoch-path))
+  (if (not (host-storage-file-exists? epoch-path))
     0
     (with-catch
       (lambda (_) 0)
       (lambda ()
-        (let* ((raw (call-with-input-file epoch-path (lambda (p) (read-line p))))
+        (let* ((raw (host-storage-call-with-input-file epoch-path (lambda (p) (read-line p))))
                (n   (and (string? raw) (string->number raw))))
           (if (and (integer? n) (> n 0)) n 0))))))
 
@@ -369,17 +370,17 @@
          (tmp (string-append epoch-path ".gdc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (p)
           (display (number->string epoch) p)
           (newline p)
           (force-output p)))
-      (rename-file tmp epoch-path)
+      (host-storage-rename-file tmp epoch-path)
       (set! ok? #t)
       (finally
         (unless ok?
           (with-catch (lambda (_) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%seal-ticket-bytes (t : GracefulHandoffTicket))
   (graceful-drain-seal-ticket t))
@@ -646,8 +647,8 @@
 
 (def (%verify-and-rehydrate-all-tenants! (target-store : DurableCheckpointStore))
   (let* ((dir     (DurableCheckpointStore-store-dir target-store))
-         (entries (if (file-exists? dir)
-                    (with-catch (lambda (_) '()) (lambda () (directory-files dir)))
+         (entries (if (host-storage-file-exists? dir)
+                    (with-catch (lambda (_) '()) (lambda () (host-storage-directory-files dir)))
                     '()))
          (seen    (make-hash-table))
          (verified 0)

@@ -15,7 +15,8 @@
 (import :std/interface
         "types.ss"
          (only-in :clan/poo/object .o .ref .+)
-        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (import: "types.ss")
         make-expert-planner-iface
@@ -222,7 +223,7 @@
                                        (eids-in : :u32vector)
                                        (wts-in : :f32vector)
                                        (policy : :t := +default-expert-planner-policy+))
-  (let* ((t0           (time->seconds (current-time)))
+  (let* ((t0           (host-clock-now-s))
          (k-max        (.ref policy 'k_max))
          (k-min        (.ref policy 'k_min))
          (tau          (fl/ (exact->inexact (.ref policy 'tau_milli)) 1000.0))
@@ -422,7 +423,7 @@
                 (set! spine-total (+ spine-total n-sp))
                 (set! cold-total  (+ cold-total n-cold))))))
         (llp (fx+ L 1))))
-    (let ((plan-us (* 1e6 (- (time->seconds (current-time)) t0))))
+    (let ((plan-us (* 1e6 (- (host-clock-now-s) t0))))
       (values plan-meta packed-ids packed-wts pruned-total spine-total cold-total raw-cold-tot max-alpha plan-us))))
 
 ;; Full-depth convenience wrapper preserving 8-value return contract.

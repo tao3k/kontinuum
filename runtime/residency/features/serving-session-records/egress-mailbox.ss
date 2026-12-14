@@ -22,7 +22,8 @@
 (import :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        ./records.ss)
+        ./records.ss
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export fanout-push-event!
         fanout-pop-event-timeout!
@@ -151,7 +152,7 @@
 
 (def (%ev-wait-comp! (comp : Completion) (timeout-s :? :flonum)) => :boolean
   (let ((dl (if (flonum? timeout-s)
-              (##fl+ (##current-time-point) (:- timeout-s :flonum))
+              (##fl+ (host-clock-now-s) (:- timeout-s :flonum))
               #f)))
     (not (eq? (%completion-wait-deadline! comp dl %egress-timeout-sentinel)
               %egress-timeout-sentinel))))
@@ -243,7 +244,7 @@
       (let-values (((ok? item) (lfq-try-dequeue! st.q)))
         (if ok?
           (:- item :pair)
-          (let ((dl (##fl+ (##current-time-point) timeout-s)))
+          (let ((dl (##fl+ (host-clock-now-s) timeout-s)))
             (%ev-add-waiters! st 1)
             (:- (with-unwind-protect
                   (lambda ()
@@ -252,7 +253,7 @@
                         (let-values (((ok2? it2) (lfq-try-dequeue! st.q)))
                           (if ok2?
                             it2
-                            (let ((rem (##fl- dl (##current-time-point))))
+                            (let ((rem (##fl- dl (host-clock-now-s))))
                               (if (##fl<= rem 0.0)
                                 (cons -1 (cons 'timeout #f))
                                 (let ((woke? (%ev-wait-comp! comp rem)))
@@ -317,7 +318,7 @@
          ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
           (%ev-closed-drain st))
          (else
-          (let ((dl (##fl+ (##current-time-point) timeout-s)))
+          (let ((dl (##fl+ (host-clock-now-s) timeout-s)))
             (%ev-add-waiters! st 1)
             (let ((res
                    (with-unwind-protect
@@ -330,7 +331,7 @@
                               ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
                                (%ev-closed-drain st))
                               (else
-                               (let ((rem (##fl- dl (##current-time-point))))
+                               (let ((rem (##fl- dl (host-clock-now-s))))
                                  (if (##fl<= rem 0.0)
                                    (cons 'timeout #f)
                                    (let ((woke? (%ev-wait-comp! comp rem)))

@@ -55,7 +55,8 @@
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
-        :tao3k/kontinuum/server/actor-protocol/serve-ensemble)
+        :tao3k/kontinuum/server/actor-protocol/serve-ensemble
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export default-live-server-lane-weights
         compute-dynamic-host-reserve-bytes
@@ -226,7 +227,7 @@
                                     (* (c-kont-engine-mmap-resident-kb s.engine) 1024)
                                     0)))))
            (eff-epoch    (or epoch-fn
-                             (lambda () (inexact->exact (floor (current-time-seconds))))))
+                             (lambda () (inexact->exact (floor (host-clock-now-s))))))
            (init-lw      (cond
                           ((pair? lane-weights) lane-weights)
                           (emmu-vm '((amx-pretrans   . 25)

@@ -29,7 +29,8 @@
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "device-wave-actuator.ss"
         "causal-spec.ss"
-        "continuation-batch.ss")
+        "continuation-batch.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -540,7 +541,7 @@
             (s32vector-set! pars-in idx par)
             (lp (cdr rem) (+ idx 1) idx)))))))
 
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 
 ;; Execute the complete verified decode loop starting from `first-tok` after prefill.
 ;; Calls `(on-token-fn tok)` for each verified target token in exact causal order.

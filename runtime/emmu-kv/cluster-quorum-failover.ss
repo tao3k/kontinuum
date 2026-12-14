@@ -17,7 +17,8 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  +fnv32-offset+ +fnv32-prime+ hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
-        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload)
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   cluster-quorum-failover-caps
@@ -197,7 +198,7 @@
             (loop (+ i 1) m)))))))
 
 (def (cluster-quorum-now-ms)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
+  (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
 
 (def (%lease-status->sym code)
   (case code

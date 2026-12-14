@@ -10,7 +10,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         "types.ss"
-        "parser.ss")
+        "parser.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists?))
 
 (export
   (import: "types.ss")
@@ -120,7 +121,7 @@
   (let ((out-us  (make-f64vector 1 0.0))
         (out-hit (make-u32vector 1 0)))
     (let ((fast (and (string? kidx-path) (> (string-length kidx-path) 0)
-                     (file-exists? kidx-path)
+                     (host-storage-file-exists? kidx-path)
                      (idwr-pager-open-table gguf-path kidx-path
                                             hot-mb ple-mb '#u64() 0 out-us out-hit))))
       (if fast
@@ -263,7 +264,7 @@
       (ld (fx+ d 1)))))
 
 (def (scheme-jacobi-orthonormal-basis g-f32 n-rows h-dim rank-r)
-  (let* ((t0 (time->seconds (current-time)))
+  (let* ((t0 (host-clock-now-s))
          (n  n-rows)
          (K  (make-f64vector (fx* n n) 0.0))
          (U  (make-f64vector (fx* n n) 0.0)))
@@ -384,7 +385,7 @@
               (li (fx+ i 1))))
           (values vr oerr
                   (if (fl> tot-e 1e-12) (fl* 100.0 (fl/ top-e tot-e)) 0.0)
-                  (fl* (fl- (time->seconds (current-time)) t0) 1000.0)))))))
+                  (fl* (fl- (host-clock-now-s) t0) 1000.0)))))))
 
 ;; Spectral Basis pair wire: 10 u64 words.
 (def (gguf-index->spectral-meta-wire (idx : gguf-index) (router-name : :string) (exps-name : :string))
@@ -419,7 +420,7 @@
       (let* ((w      (gguf-index->spectral-meta-wire idx router-name exps-name))
              (et-off (u64vector-ref w 5)) (H (u64vector-ref w 6)) (R-exp (u64vector-ref w 7))
              (rb     (* (quotient H 32) 18)) (eb (* R-exp rb))
-             (t0     (* (time->seconds (current-time)) 1000.0))
+             (t0     (* (host-clock-now-s) 1000.0))
              (coeffs (make-f32vector (* n-exp rpe rank-r) 0.0)))
         (let lp ((e 0))
           (when (< e n-exp)
@@ -428,7 +429,7 @@
                            R-exp H vr-f32 rank-r 0 rpe 8 2 coeffs (* e rpe rank-r)))
               (error "kont_idwr_neon_file_quant_matmul failed" router-name exps-name e))
             (lp (+ e 1))))
-        (let* ((pms (- (* (time->seconds (current-time)) 1000.0) t0))
+        (let* ((pms (- (* (host-clock-now-s) 1000.0) t0))
                (fp16-b (* rpe rank-r 2)) (q4-b (* rpe rb))
                (outf (f64vector (+ pms pca-ms) oerr epct (if (> fp16-b 0) (/ (* 1.0 q4-b) (* 1.0 fp16-b)) 1.0)))
                (outu (u64vector rank-r H rpe n-exp (quotient (+ fp16-b 1023) 1024) (quotient (+ q4-b 1023) 1024))))

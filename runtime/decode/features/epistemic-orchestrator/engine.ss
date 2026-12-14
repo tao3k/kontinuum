@@ -35,7 +35,8 @@
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         "../../continuation-batch.ss"
-        "../../engine.ss")
+        "../../engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out epistemic-decode-hooks)
@@ -149,7 +150,7 @@
          (fx> slice-us 0)
          (fx<= slice-us +vsync-slice-max-us+))))
 
-(def (%now-ms) (fl* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (fl* 1000.0 (host-clock-now-s)))
 
 (def (%eos? (tok : :fixnum) eos-ids)
   (and (memv tok eos-ids) #t))

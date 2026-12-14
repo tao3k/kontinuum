@@ -10,7 +10,8 @@
 ;;; using Gambit built-in `cond-expand` and `(system-type)`. Zero FFI imports.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
-                 +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32))
+                 +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
 
 (export
   host-os-name
@@ -233,11 +234,11 @@
 ;; Returns 2 (GGUF), 1 (SafeTensors), or 0 (auto/unknown).
 (def (probe-model-format-kind (path : :string)) => :fixnum
   (cond
-    ((or (fx= (string-length path) 0) (not (file-exists? path))) +fmt-auto+)
-    ((eq? (file-type path) 'directory)
-     (if (or (file-exists? (path-expand "config.json" path))
-             (file-exists? (path-expand "model.safetensors" path))
-             (file-exists? (path-expand "model.safetensors.index.json" path)))
+    ((or (fx= (string-length path) 0) (not (host-storage-file-exists? path))) +fmt-auto+)
+    ((eq? (host-storage-file-type path) 'directory)
+     (if (or (host-storage-file-exists? (path-expand "config.json" path))
+             (host-storage-file-exists? (path-expand "model.safetensors" path))
+             (host-storage-file-exists? (path-expand "model.safetensors.index.json" path)))
        +fmt-safetensors+
        +fmt-auto+))
     (else
@@ -245,7 +246,7 @@
        (lambda (_e) +fmt-auto+)
        (lambda ()
          (let ((hdr (make-u8vector 4 0)))
-           (call-with-input-file (list path: path)
+           (host-storage-call-with-input-file (list path: path)
              (lambda (ip)
                (let ((n (read-subu8vector hdr 0 4 ip)))
                  (if (and (fx= n 4)

@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
-        :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles)
+        :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
 
 (export tx-string-fnv64
         tx-file-fnv64
@@ -62,7 +63,7 @@
 (def (tx-string-fnv64 (s : :string)) (fnv64-string s))
 
 (def (%read-file-string (path : :string))
-  (let ((p (open-input-file path)))
+  (let ((p (host-storage-open-input-file path)))
     (let lp ((acc '()))
       (let ((ch (read-char p)))
         (if (eof-object? ch)
@@ -77,15 +78,15 @@
 
 (def (%write-file-atomic! (path : :string) (content : :string))
   (let ((tmp (string-append path (%next-tx-tmp-suffix))))
-    (let ((p (open-output-file tmp)))
+    (let ((p (host-storage-open-output-file tmp)))
       (display content p)
       (force-output p)
       (close-output-port p))
-    (rename-file tmp path)
+    (host-storage-rename-file tmp path)
     #t))
 
 (def (tx-file-fnv64 (path : :string))
-  (if (file-exists? path)
+  (if (host-storage-file-exists? path)
     (tx-string-fnv64 (%read-file-string path))
     #f))
 
@@ -130,7 +131,7 @@
 (def (%path-is-symlink? (p : :string)) => :boolean
   (if (with-catch
         (lambda (_) #f)
-        (lambda () (eq? (file-info-type (file-info p #f)) 'symbolic-link)))
+        (lambda () (eq? (file-info-type (host-storage-file-info p #f)) 'symbolic-link)))
     #t #f))
 
 ;; Resolve `rel` strictly inside `root-dir`, rejecting traversal and symlink escapes.
@@ -148,7 +149,7 @@
         (let ((next (string-append cur "/" (car ps))))
           (when (%path-is-symlink? next)
             (error "tx-workspace: symlink escape rejected fail-closed" rel next))
-          (when (file-exists? next)
+          (when (host-storage-file-exists? next)
             (set! deepest next))
           (lp (cdr ps) next))))
     (let ((norm-anc (%canonical-dir-no-slash deepest)))
@@ -159,7 +160,7 @@
       (string-append prefix rel))))
 
 (def (make-tx-workspace (root-dir : :string))
-  (unless (file-exists? root-dir) (create-directory* root-dir))
+  (unless (host-storage-file-exists? root-dir) (host-storage-create-directory* root-dir))
   (vector 'tx-workspace (%canonical-dir-no-slash root-dir) (make-hash-table) (make-hash-table)))
 
 (def (tx-workspace-write! ws rel-path (content : :string))
@@ -168,10 +169,10 @@
          (posts (vector-ref ws 3))
          (full (tx-workspace-resolve-path root rel-path))
          (parent (path-directory full)))
-    (unless (file-exists? parent)
-      (create-directory* parent))
+    (unless (host-storage-file-exists? parent)
+      (host-storage-create-directory* parent))
     (unless (hash-get snaps rel-path)
-      (if (file-exists? full)
+      (if (host-storage-file-exists? full)
         (let ((orig (%read-file-string full)))
           (hash-put! snaps rel-path (list #t orig (tx-string-fnv64 orig))))
         (hash-put! snaps rel-path (list #f "" #f))))
@@ -200,8 +201,8 @@
               (when (equal? (tx-file-fnv64 full) orig-dig)
                 (set! exact (fx+ exact 1))))
             (begin
-              (when (file-exists? full) (delete-file full))
-              (unless (file-exists? full)
+              (when (host-storage-file-exists? full) (host-storage-delete-file full))
+              (unless (host-storage-file-exists? full)
                 (set! exact (fx+ exact 1)))))))
       entries)
     (vector-set! ws 2 (make-hash-table))

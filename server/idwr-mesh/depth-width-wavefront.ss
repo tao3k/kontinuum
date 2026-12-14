@@ -8,7 +8,6 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
 
@@ -56,12 +55,20 @@
                openjev-conf-milli (.@ ctrl exit-conf-threshold)
                #t 0 release-cold? out-act-f32))
 
+(def (%wavefront-upload-act! hw-handle active-tokens act-f32)
+  (let ((n  (f32vector-length act-f32))
+        (f1 (make-f64vector 1 0.0))
+        (u3 (make-u64vector 3 0)))
+    (unless (= 1 (slda-hw-act-io! hw-handle 1 active-tokens 0 act-f32 n f1 u3))
+      (error "wavefront-upload-act! failed" active-tokens n))
+    #t))
+
 (def (run-depth-gated-from-embd! ctrl emb-f32 eids-u32 wts-f32 k-max k-min tau-milli max-cold
                                  align-mode openjev-conf-milli
                                  (release-cold? #t) (out-act-f32 #f))
   (let* ((sw ( .@ ctrl spine-wavefront))
          (h  (unbox (.@ sw handle-box))))
-    (cap-metal-wavefront-upload-act! h (.@ sw wave) emb-f32)
+    (%wavefront-upload-act! h (.@ sw wave) emb-f32)
     (%run-range! ctrl eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode
                  0 (.@ ctrl total-layers) (.@ ctrl min-exit-layer)
                  openjev-conf-milli (.@ ctrl exit-conf-threshold)

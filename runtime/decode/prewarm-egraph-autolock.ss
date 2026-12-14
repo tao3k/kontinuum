@@ -38,7 +38,8 @@
         "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         "persistent-megakernel-matcher.ss"
-        "persistent-megakernel-rewriter.ss")
+        "persistent-megakernel-rewriter.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   +prewarm-autolock-default-budget-ms+
@@ -59,7 +60,7 @@
 (def +op-rmsnorm+ 1)
 
 (def (%now-us) => :flonum
-  (fl* (exact->inexact (time->seconds (current-time))) 1000000.0))
+  (fl* (exact->inexact (host-clock-now-s)) 1000000.0))
 
 (def (%canonical-pvm-tile-ir)
   '(epilogue-swiglu

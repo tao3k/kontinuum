@@ -9,7 +9,8 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out coalesced-batch-report)
         (struct-out radix-plas-report)
@@ -141,8 +142,8 @@
 ;;; intersection + word-skipping logit masking & argmax.
 (def (run-152k-vocab-bitset-benchmark (iters : :fixnum := 200))
   => bitset-152k-report
-  (let* ((t0 (time->seconds (current-time)))
+  (let* ((t0 (host-clock-now-s))
          (acc (bitset-bench-152k iters))
-         (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+         (elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
          (us-per-step (/ (* elapsed-s 1000000.0) (exact->inexact iters))))
     (make-bitset-152k-report 151936 iters us-per-step (> acc 0))))

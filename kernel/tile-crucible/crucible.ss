@@ -26,7 +26,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        "./formal-cas.ss")
+        "./formal-cas.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   CacheRegimeSymbol TileBottleneckSymbol
@@ -137,7 +138,7 @@
 (def +default-inv-l1-store-box+ (make-atomic-box #f))
 
 (def (%now-ms) => :integer
-  (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
+  (:- (inexact->exact (round (* (:- (host-clock-now-s) :flonum) 1000.0))) :integer))
 
 (def %inv-l1-make-store (.@ TileInvariantL1CacheDomain. make-store))
 

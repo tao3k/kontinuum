@@ -29,7 +29,8 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/types
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        "types.ss")
+        "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (import: "types.ss")
@@ -269,14 +270,14 @@
                                      (fx> n3 2)
                                      (fx>= n3 tree-cap))
                                n3
-                               (let* ((t0   (time->seconds (current-time)))
+                               (let* ((t0   (host-clock-now-s))
                                       (toks (with-catch
                                               (lambda (e)
                                                 (display "[structural-cone-spec] neural drafter error: " (current-error-port))
                                                 (display-exception e (current-error-port))
                                                 '())
                                               (lambda () (d.neural-fn root-tok (fxmin 4 (fx- tree-cap n3))))))
-                                      (dtus (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
+                                      (dtus (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0)))))
                                  (if (not (pair? toks))
                                    n3
                                    (let ((tmp (make-s32vector (length toks) 0)))

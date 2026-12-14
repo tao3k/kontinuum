@@ -17,7 +17,8 @@
         :std/sync/atomic
         :tao3k/kontinuum/std/contracts/active-dynamic-config-capability
         :tao3k/kontinuum/profiles/config/objects
-        "dynamic-config.ss")
+        "dynamic-config.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
 
 (export
   install-active-serve-dynamic-config!
@@ -637,8 +638,8 @@
               (dynamic-config-load-dir! rt dir)
               (let ((payload (cond
                               ((string? patch-json) patch-json)
-                              ((and (string? patch-file) (file-exists? patch-file))
-                               (read-file-string patch-file))
+                              ((and (string? patch-file) (host-storage-file-exists? patch-file))
+                               (host-storage-read-file-string patch-file))
                               (else #f))))
                 (if (not payload)
                   (begin
@@ -654,8 +655,8 @@
               (dynamic-config-load-dir! rt dir)
               (let ((payload (cond
                               ((string? patch-json) patch-json)
-                              ((and (string? patch-file) (file-exists? patch-file))
-                               (read-file-string patch-file))
+                              ((and (string? patch-file) (host-storage-file-exists? patch-file))
+                               (host-storage-read-file-string patch-file))
                               (else #f))))
                 (if (or (not dom) (not payload))
                   (begin

@@ -28,7 +28,8 @@
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile)
         "config-guard.ss"
-        "dynamic-config-codec.ss")
+        "dynamic-config-codec.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
 
 (export
   (struct-out dc-domain-entry)
@@ -315,8 +316,8 @@
     hot-swap?))
 
 (def (dynamic-config-reload-json-file! rt domain-id path hot-swap?: (hot-swap? #t))
-  (if (file-exists? path)
-    (dynamic-config-reload-json! rt domain-id (read-file-string path) path hot-swap?: hot-swap?)
+  (if (host-storage-file-exists? path)
+    (dynamic-config-reload-json! rt domain-id (host-storage-read-file-string path) path hot-swap?: hot-swap?)
     (values #f 0 (string-append "json file not found: " path))))
 
 ;; Reload Evolution Layer (below UserCase override, above Domain base/scheme)
@@ -348,11 +349,11 @@
     hot-swap?))
 
 (def (dynamic-config-reload-scheme-file! rt domain-id path hot-swap?: (hot-swap? #t))
-  (if (file-exists? path)
+  (if (host-storage-file-exists? path)
     (%update-domain-layers!
       rt domain-id
       (lambda (dom _cur-p cj _cs ce cc)
-        (let ((sl (dc-compile-scheme-layer (read-file-string path))))
+        (let ((sl (dc-compile-scheme-layer (host-storage-read-file-string path))))
           (config-verify-scheme-layer-retired! dom sl)
           (values cj sl ce cc '())))
       hot-swap?)

@@ -12,20 +12,18 @@
 (def %repo-root
   (path-normalize (this-source-path this-source-path "../..")))
 
-;; Resolve native C-sidecar directory from standard `(gerbil-path)` (zero hardcoded `.gerbil/runtime`).
-(def %runtime-dir
-  (let* ((gp (gerbil-path))
-         (d  (path-expand "runtime" gp)))
-    (if (file-exists? d) d (path-normalize (path-expand "../runtime" gp)))))
-
+;; Resolve native C-sidecar search paths from standard `(gerbil-path)` (zero hardcoded `.gerbil/runtime`, zero build-time disk probe).
 (def %exe-cc-opts
   (string-append "-I" (path-expand "csrc/include" %repo-root) " -D___SINGLE_HOST_LIMIT=512"
                  (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization") (else ""))))
 
 (def %exe-ld-opts
-  (string-append "-L" %runtime-dir " -lkontinuum_substrate"
-                 (cond-expand (darwin " -Wl,-rpath,@loader_path/../runtime -Wl,-no_compact_unwind")
-                              (else   " -Wl,-rpath,$ORIGIN/../runtime"))))
+  (let ((gp (gerbil-path)))
+    (string-append "-L" (path-expand "runtime" gp)
+                   " -L" (path-normalize (path-expand "../runtime" gp))
+                   " -lkontinuum_substrate"
+                   (cond-expand (darwin " -Wl,-rpath,@loader_path/../runtime -Wl,-no_compact_unwind")
+                                (else   " -Wl,-rpath,$ORIGIN/../runtime")))))
 
 (.def Build
   defbuild-script:

@@ -8,7 +8,6 @@
   defbuild-script:
   (.o spec:
       '("route-contract"
-        "sidecar-capabilities"
         "epistemic-wire-codec"
         "http-json"
         "http-framing"

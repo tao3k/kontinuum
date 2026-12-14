@@ -7,7 +7,8 @@
 
 (import :std/sync/atomic
         :std/sync/threads
-        (only-in :clan/poo/object .def .o object?))
+        (only-in :clan/poo/object .def .o object?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory))
 
 (export LockFreeArenaDirectoryPolicy.
         (struct-out lockfree-arena-directory)
@@ -161,7 +162,7 @@
       (implementation := 'wait-free-cow-arena-directory-and-reader-borrow-fence)
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/interface)
       (policy := LockFreeArenaDirectoryPolicy.)
-      (create-directory := create-arena-directory)
+      (host-storage-create-directory := create-arena-directory)
       (alloc-id! := arena-dir-alloc-id!)
       (register! := arena-dir-register!)
       (unregister! := arena-dir-unregister!)

@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/server/actor-protocol/cluster-placement)
+        :tao3k/kontinuum/server/actor-protocol/cluster-placement
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export cluster-set-fast-ctrl!
         cluster-fast-ctrl?
@@ -94,7 +95,7 @@
              (thread-state-abnormally-terminated? st)))))
 
 (def (%expiry-epoch-s (timeo : :real)) => :integer
-  (inexact->exact (ceiling (+ (time->seconds (current-time)) (exact->inexact timeo)))))
+  (inexact->exact (ceiling (+ (host-clock-now-s) (exact->inexact timeo)))))
 
 (defstruct %race-direct-target
   ((arb         : stream-race-arbiter)

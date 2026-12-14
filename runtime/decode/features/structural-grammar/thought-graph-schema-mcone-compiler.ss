@@ -47,7 +47,8 @@
         :tao3k/kontinuum/std/contracts/objects
         "../../device-program.ss"
         "thought-graph-ast.ss"
-        "thought-graph-mcone-live-engine.ss")
+        "thought-graph-mcone-live-engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Open Field-Type Prototype Lattice & CLOS-MOP Generics
@@ -91,7 +92,7 @@
   stratify-cone-specs->dag)
 
 (def (%now-ms) => :flonum
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (def (%trim-ascii (s : :string)) => :string
   (let* ((n   (string-length s))

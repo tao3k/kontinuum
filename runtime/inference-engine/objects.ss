@@ -11,7 +11,8 @@
         :tao3k/kontinuum/runtime/concurrency/objects
         :tao3k/kontinuum/runtime/continuation/objects
         :tao3k/kontinuum/runtime/recurrent-state/objects
-        :tao3k/kontinuum/compiler/ascent-scheduler/objects)
+        :tao3k/kontinuum/compiler/ascent-scheduler/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def (list-fold (f : :procedure) init (xs : :list))
   (if (null? xs) init (list-fold f (f (car xs) init) (cdr xs))))
@@ -142,7 +143,7 @@
                                  (depth : :fixnum)
                                  (branching : :fixnum))
   => deep-tree-report
-  (let* ((t0 (time->seconds (current-time)))
+  (let* ((t0 (host-clock-now-s))
          (prompt (let loop ((i 0) (acc '()))
                    (if (>= i prefix-len)
                      (reverse acc)
@@ -212,7 +213,7 @@
           (state-reclaim! st))))
 
     (explore-node root-st 0 0)
-    (let* ((elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+    (let* ((elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
            (stats (kv-pool-stats pool))
            (physical (cdr (assq 'total-allocs stats)))
            (live (cdr (assq 'live-blocks stats)))

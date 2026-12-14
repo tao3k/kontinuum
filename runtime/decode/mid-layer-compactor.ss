@@ -29,7 +29,8 @@
         "device-program.ss"
         "device-program-waves.ss"
         "cegar-early-exit-driver.ss"
-        "exact-lmhead-pruner.ss")
+        "exact-lmhead-pruner.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out mid-layer-compaction-site)
@@ -56,7 +57,7 @@
   (W m exit-layer total-layers contiguous? prefix-ms compact-ms tail-ms lm-ms total-ms surv-idx)
   transparent: #t)
 
-(def (%now-ms) (* 1000.0 (time->seconds (current-time))))
+(def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%cdiv a b) (quotient (+ a (- b 1)) b))
 
 (def (%put-u32! u off v) (u8-put-u32-le! u off v))

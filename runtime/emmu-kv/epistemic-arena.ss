@@ -15,7 +15,8 @@
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
-                 exec-residency-live-dram-restore-admit?))
+                 exec-residency-live-dram-restore-admit?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out emmu-native-arena)
         +emmu-native-phase-free+
@@ -681,7 +682,7 @@
               (fl<= cal-raw-tps 0.0)
               (fl< tgt-eff-tps 0.0))
         0
-        (let* ((t0 (time->seconds (current-time)))
+        (let* ((t0 (host-clock-now-s))
                ;; 1-2. Single atomic Plane-A + Firewall + Verified snapshot (eliminates 4-lock TOCTOU!)
                (snap (%with-arena-lock a
                        (lambda ()
@@ -760,7 +761,7 @@
                    (saved  (fx+ elided jump))
                    (resid  (if (fx> total-toks saved) (fx- total-toks saved) 1))
                    ;; 7. Honest dual-metric accounting
-                   (ctrl-us (fl* (fl- (time->seconds (current-time)) t0) 1e6))
+                   (ctrl-us (fl* (fl- (host-clock-now-s) t0) 1e6))
                    (neural-s (fl/ (exact->inexact resid) cal-raw-tps))
                    (tot-s    (fl+ neural-s (fl* ctrl-us 1e-6)))
                    (emitted  (if (fx> total-toks elided) (fx- total-toks elided) 1))

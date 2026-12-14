@@ -28,7 +28,8 @@
         "graph-dispatch-encoder.ss"
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
-        "eagle-tree-draft-engine.ss")
+        "eagle-tree-draft-engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-write-file-u8vector))
 
 (export
   +eagle-distill-max-workspace-bytes+
@@ -58,7 +59,7 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%pso1 prog fn) (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0))
-(def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 (def (%u32-le (n : :fixnum)) => :u8vector (u32s->u8v-le (list n)))
 
 (def (%pack-tg! tape ci pso gx gy bx bufs imms)
@@ -676,7 +677,7 @@
             (do ((i 0 (fx+ i 1))) ((fx>= i fcnt))
               (%wr-u32! out (+ p (* i 4)) (u32vector-ref ftbl i)))
             (and (eagle-keg3-parse-header out H)
-                 (begin (when (string? out-path) (write-file-u8vector out-path out)) out))))))))
+                 (begin (when (string? out-path) (host-storage-write-file-u8vector out-path out)) out))))))))
 
 ;; Seed `p-norm-ffn`, `p-gate`, `p-up`, `p-down` from Target Layer `L-1`'s pretrained
 ;; SwiGLU FFN (top-`I_d` highest-L2-energy `w_down` columns, `< 80 ms`, 0 permanent RAM).

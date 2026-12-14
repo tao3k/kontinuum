@@ -18,7 +18,8 @@
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le f32->u8v-le)
         :tao3k/kontinuum/std/contracts/objects
-        "eagle-keg3-codec.ss")
+        "eagle-keg3-codec.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-u8vector))
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -345,7 +346,7 @@
                                        (n-q-opt : :fixnum := 0) (n-kv-opt : :fixnum := 0)
                                        (hd-opt : :fixnum := 128) (rope-theta : :flonum := 1000000.0))
   (let* ((u8 (cond ((u8vector? path-or-u8v) path-or-u8v)
-                   ((and (string? path-or-u8v) (file-exists? path-or-u8v)) (read-file-u8vector path-or-u8v))
+                   ((and (string? path-or-u8v) (host-storage-file-exists? path-or-u8v)) (host-storage-read-file-u8vector path-or-u8v))
                    (else #f)))
          (idx (and u8 (safetensors-parse-index u8))))
     (if (not idx)

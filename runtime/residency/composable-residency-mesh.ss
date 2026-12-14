@@ -18,7 +18,8 @@
 ;;;       hardcoded model names, and zero closed 2-tier/3-tier cardinality locks.
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
-        :tao3k/kontinuum/runtime/residency/pressure-vpt-policy)
+        :tao3k/kontinuum/runtime/residency/pressure-vpt-policy
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file))
 
 (export +plane-2-scheme-policy+
         +plane-3-native-actuator+
@@ -252,7 +253,7 @@
         (lambda (file-path)
           ;; Static guard ensuring Plane-3 native sources stay free of Scheme callbacks,
           ;; hardcoded model names, and env-var policy leaks.
-          (let* ((text (call-with-input-file file-path (lambda (p) (read-line p #f))))
+          (let* ((text (host-storage-call-with-input-file file-path (lambda (p) (read-line p #f))))
                  (lc   (if (string? text) (string-downcase text) "")))
             (for-each
               (lambda (forbidden)

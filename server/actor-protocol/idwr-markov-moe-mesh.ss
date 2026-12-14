@@ -15,11 +15,12 @@
 (import (only-in :clan/poo/object .def .o .@ .call)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export
   idwr-metal-moe-markov-admitted?
@@ -181,21 +182,21 @@
          (tmp (string-append path ".mj." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (p) (write doc p) (newline p) (force-output p)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! ok? #t)
       `((seal . ,seal) (domain . ,domain-tag) (path . ,path))
       (finally
         (unless ok?
           (with-catch (lambda (_) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+            (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (markov-predictor-load-journal! pred expected-domain path)
-  (if (not (file-exists? path))
+  (if (not (host-storage-file-exists? path))
     (values #f 'missing)
     (let ((doc (with-catch (lambda (_) #f)
-                 (lambda () (call-with-input-file path read)))))
+                 (lambda () (host-storage-call-with-input-file path read)))))
       (if (not (and (pair? doc) (eq? (car doc) 'markov-journal) (list? (cdr doc))))
         (values #f 'malformed)
         (let* ((seal-cell (assq 'seal (cdr doc)))
@@ -353,7 +354,7 @@
             (set! total-warmed (+ total-warmed pin-n))))
         (loop (+ L 1))))
     `((warmed     . ,total-warmed)
-      (l1-used-mb . ,(quotient (cap-darwin-phys-footprint-kb) 1024)))))
+      (l1-used-mb . ,(quotient (host-os-port-footprint-kb) 1024)))))
 
 (def (metal-moe-actuator-run-wave! act layer-expert-lists
                                    (overlap? #t) (promote-l1? #t))
@@ -372,7 +373,7 @@
              (tot    (max 1 (+ hits misses)))
              (hit-p  (/ (* 100.0 hits) tot))
              (nan-i  (cdr (assq 'nan-inf r)))
-             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024)))
+             (rss-mb (quotient (host-os-port-footprint-kb) 1024)))
         `((wall-ms      . ,(cdr (assq 'wall-ms r)))
           (gpu-ms       . ,(cdr (assq 'gpu-ms r)))
           (io-wait-ms   . ,(cdr (assq 'wait-ms r)))
@@ -411,7 +412,7 @@
              (hit-p  (/ (* 100.0 hits) tot))
              (nan-i  (cdr (assq 'nan-inf r)))
              (cbs    (max 1 (cdr (assq 'superblock-cbs r))))
-             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024)))
+             (rss-mb (quotient (host-os-port-footprint-kb) 1024)))
         `((wall-ms             . ,(cdr (assq 'wall-ms r)))
           (gpu-ms              . ,(cdr (assq 'gpu-ms r)))
           (io-wait-ms          . ,(cdr (assq 'wait-ms r)))
@@ -520,7 +521,7 @@
                   align-mode: 0 active-tokens: bt start-layer: 0 end-layer: nl
                   init-act?: #t release-cold?: (not (eq? mode 'full-1cb))))
              (nan-i  (cdr (assq 'nan-inf r)))
-             (rss-mb (quotient (cap-darwin-phys-footprint-kb) 1024))
+             (rss-mb (quotient (host-os-port-footprint-kb) 1024))
              (cbs    (max 1 (if (eq? mode 'full-1cb) 1 (quotient (+ nl (max 1 win-layers) -1) (max 1 win-layers)))))
              (req23  (idwr-full-depth-sliding-window-admitted?
                        1 nl (max 1 (min nl win-layers)) 0 1 (* (max 1 (min nl win-layers)) tk)

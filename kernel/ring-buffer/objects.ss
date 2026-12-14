@@ -11,7 +11,8 @@
 
 (import :clan/poo/object
         (only-in :clan/poo/type define-type Type. Or Exactly)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +op-decode-step+
         +op-cow-fork+
@@ -113,14 +114,14 @@
 (def (benchmark-ring-throughput (ops : :fixnum := 100000))
   => :list
   (let* ((ring (create-command-ring 1024))
-         (t0 (time->seconds (current-time)))
+         (t0 (host-clock-now-s))
          (acc 0))
     (let loop ((i 0 :- :fixnum))
       (when (fx< i ops)
         (ring-enqueue! ring +op-decode-step+ i (fx+ i 7))
         (set! acc (+ acc (ring-dequeue-checksum! ring)))
         (loop (fx+ i 1))))
-    (let* ((elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+    (let* ((elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
            (ns-per-op (/ (* elapsed-s 1000000000.0) (exact->inexact ops)))
            (mops-per-s (/ (/ (exact->inexact ops) 1000000.0) elapsed-s)))
       `((ops . ,ops)

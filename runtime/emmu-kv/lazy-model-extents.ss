@@ -17,7 +17,8 @@
                  +gguf-magic+ gguf-scalar-bytes str-prefix? str-suffix? str-find-sub
                  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
-        :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload)
+        :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-size host-storage-file-type))
 
 (export LazyModelBacking.
         GgufExtentBacking.
@@ -153,13 +154,13 @@
 ;; Resolve directory -> primary GGUF file (preferring `*-00001-of-*.gguf`).
 (def (%resolve-primary-gguf-path path)
   (cond
-    ((not (and (string? path) (file-exists? path))) #f)
-    ((not (eq? (file-type path) 'directory)) path)
+    ((not (and (string? path) (host-storage-file-exists? path))) #f)
+    ((not (eq? (host-storage-file-type path) 'directory)) path)
     (else
      (with-catch
        (lambda (_e) #f)
        (lambda ()
-         (let* ((fs (directory-files path))
+         (let* ((fs (host-storage-directory-files path))
                 (ggufs (filter (lambda (f) (%str-suffix? f ".gguf")) fs))
                 (s1    (filter (lambda (f) (str-find-sub f "-00001-of-" 0)) ggufs)))
            (cond
@@ -182,16 +183,16 @@
               (if (fx> k total)
                 (reverse acc)
                 (let ((sp (string-append pre "-" (%pad5 k) "-of-" (%pad5 total) ".gguf")))
-                  (lp (fx+ k 1) (if (file-exists? sp) (cons sp acc) acc)))))))))))
+                  (lp (fx+ k 1) (if (host-storage-file-exists? sp) (cons sp acc) acc)))))))))))
 
 (def (%parse-one-gguf-shard! path si tbl)
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (let ((fsize (file-size path)))
+      (let ((fsize (host-storage-file-size path)))
         (if (< fsize 24)
           #f
-          (call-with-input-file (list path: path)
+          (host-storage-call-with-input-file (list path: path)
             (lambda (ip)
               (let* ((r     (%rdr-make ip fsize))
                      (magic (%read-u32-le r)))
@@ -434,9 +435,9 @@
                            (sp  (%seg-path seg def-p))
                            (off (%seg-off seg))
                            (len (%seg-len seg)))
-                      (unless (and (string? sp) (file-exists? sp))
+                      (unless (and (string? sp) (host-storage-file-exists? sp))
                         (error "gguf-shard-missing" sp))
-                      (call-with-input-file (list path: sp)
+                      (host-storage-call-with-input-file (list path: sp)
                         (lambda (ip)
                           (input-port-byte-position ip off)
                           (let ((got (read-subu8vector buf cur (+ cur len) ip)))

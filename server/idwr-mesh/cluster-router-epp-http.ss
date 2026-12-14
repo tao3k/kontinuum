@@ -30,7 +30,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server))
 
 (def (cluster-router-probe-all-backends r policy model prev-id cache-key bearer-tok)
   (let* ((probe-path (.ref policy 'probe-endpoint))
@@ -134,7 +135,7 @@
              (port    (router-aref backend 'port 80))
              (bidx    (router-aref backend 'idx 0))
              (fwd-tok (if (.ref policy 'forward-auth-header) bearer-tok #f))
-             (p       (open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
+             (p       (host-transport-open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
              (blen    (u8vector-length (string->utf8 body))))
         (dynamic-wind
           (lambda () #t)
@@ -559,7 +560,7 @@
           (cluster-router-abort-start! r)
           (raise e))
         (lambda ()
-          (let* ((srv (open-tcp-server (list port-number: (.@ r port)
+          (let* ((srv (host-transport-open-tcp-server (list port-number: (.@ r port)
                                              server-address: (.@ r host)
                                              reuse-address: #t
                                              char-encoding: 'UTF-8)))

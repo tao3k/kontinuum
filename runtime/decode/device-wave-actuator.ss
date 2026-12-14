@@ -37,7 +37,8 @@
                  mimo-coalescer-run-heterogeneous-sessions!)
         "persistent-megakernel-rewriter.ss"
         "composable-rewriter-stack.ss"
-        "prewarm-egraph-autolock.ss")
+        "prewarm-egraph-autolock.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   make-metal-tape-encoder
@@ -582,12 +583,12 @@
                                         (prn (and (not cal-force-base?)
                                                   (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                                                   (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
-                                        (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
+                                        (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (host-clock-now-s) 0.0))
                                         (s32 (and (unbox s32-on?) (unbox s32-bank)))
                                         (r   (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4 s32)))
                                    (when (and (= r 0) (unbox prn-on?) (< rs 8))
                                      (when (>= rs 2)
-                                       (let ((dt (- (time->seconds (current-time)) t0)))
+                                       (let ((dt (- (host-clock-now-s) t0)))
                                          (if (<= rs 4)
                                            (set-box! roi-base-s (+ (unbox roi-base-s) dt))
                                            (set-box! roi-prn-s (+ (unbox roi-prn-s) dt)))))

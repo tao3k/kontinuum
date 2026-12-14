@@ -18,7 +18,8 @@
                  fnv64-string)
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file))
 
 (export +gdn-cartridge-disk-schema+
         +emmu-effect-mount-cartridge+
@@ -102,15 +103,15 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (p)
           (display payload p)
           (force-output p)))
-      (rename-file tmp out-path)
+      (host-storage-rename-file tmp out-path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def +gdn-cartridge-top-keys+
   '("schema" "cartridge_id" "domain_tag" "policy_seal" "n_heads" "dk" "dv"
@@ -148,10 +149,10 @@
    ((not (and (integer? expected-domain) (> expected-domain 0)
               (string? expected-policy-seal) (> (string-length expected-policy-seal) 0)))
     (values #f 400 (hash ("error" "invalid-expected-policy-binding"))))
-   ((not (file-exists? in-path))
+   ((not (host-storage-file-exists? in-path))
     (values #f 404 (hash ("error" "cartridge-not-found") ("path" in-path))))
    (else
-    (let* ((raw (with-catch (lambda (_) #f) (lambda () (read-file-string in-path))))
+    (let* ((raw (with-catch (lambda (_) #f) (lambda () (host-storage-read-file-string in-path))))
            (doc (and (string? raw) (tl-parse-json raw))))
       (if (not (and doc (%verify-cartridge-top-keys doc)))
         (values #f 422 (hash ("error" "corrupt-cartridge-json") ("path" in-path)))

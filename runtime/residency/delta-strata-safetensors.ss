@@ -23,7 +23,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-ref-u64-le u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops l2-norm-sq-f32)
-        :tao3k/kontinuum/runtime/residency/quantized-delta-strata)
+        :tao3k/kontinuum/runtime/residency/quantized-delta-strata
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-u8vector host-storage-rename-file))
 
 (export f32-bits->flonum
         flonum->f32-bits
@@ -209,15 +210,15 @@
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (port)
           (write-subu8vector out 0 (u8vector-length out) port)
           (force-output port)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       (finally
         (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+          (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
 (def (%ends-with? (s : :string) (sfx : :string)) => :boolean
   (let ((sl (string-length s)) (xl (string-length sfx)))
@@ -241,7 +242,7 @@
     (lambda ()
       (if (not (and (integer? domain-tag) (> domain-tag 0)))
         (values #f 'invalid-domain-tag)
-        (let* ((buf  (read-file-u8vector path))
+        (let* ((buf  (host-storage-read-file-u8vector path))
                (flen (u8vector-length buf)))
         (if (< flen 8)
           (values #f 'truncated-header-len)

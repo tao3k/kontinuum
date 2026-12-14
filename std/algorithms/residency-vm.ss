@@ -18,7 +18,8 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-info))
 
 (export
   +vm-max-shards+
@@ -115,7 +116,7 @@
   (with-completion-fifo-gate (residency-vm-mtx vm) body ...))
 
 (def (%vm-lstat-info (path : :string))
-  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+  (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f))))
 
 (def (%fault-in-slot! (vm : residency-vm) (s : vm-slot-rec))
   (unless (u8vector? (vm-slot-rec-buf s))
@@ -126,7 +127,7 @@
       (with-catch
         (lambda (_) #f)
         (lambda ()
-          (call-with-input-file (vm-shard-rec-path sh)
+          (host-storage-call-with-input-file (vm-shard-rec-path sh)
             (lambda (p)
               (input-port-byte-position p off)
               (read-subu8vector buf 0 len p)))

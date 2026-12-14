@@ -43,7 +43,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
         (interface-out CheckpointProtocolIface)
@@ -634,7 +635,7 @@
                (else (values #t 'ok)))))))))))
 
 (def (%ckpt-now-s) => :flonum
-  (:- (##current-time-point) :flonum))
+  (:- (host-clock-now-s) :flonum))
 
 (defstruct %checkpoint-protocol-adapter () final: #t)
 

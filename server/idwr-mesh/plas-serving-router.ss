@@ -44,7 +44,6 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/wire/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
@@ -687,34 +686,6 @@
                                    slc_working_set_mib: slc
                                    wy_parity_ppm:       ppm))))
             (cons "200 OK" (proto->json-hash PlasEpistemicSearchResponse rec))))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/sidecar/audit")
-      (let ((rep (audit-sidecar-capability-boundary ".")))
-        (cons "200 OK" (proto->json-hash NativeSidecarBoundaryReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/ffi/audit")
-      (let ((rep (audit-ffi-surface-convergence ".")))
-        (cons "200 OK" (proto->json-hash FfiSurfaceConvergenceReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/emmu-deffi/audit")
-      (let ((rep (audit-emmu-ffi-eradication ".")))
-        (cons "200 OK" (proto->json-hash EmmuFfiEradicationReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/zero-c-gguf/audit")
-      (let ((rep (audit-zero-c-gguf-parser ".")))
-        (cons "200 OK" (proto->json-hash ZeroCGgufParserReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/scheme-bpe/audit")
-      (let ((rep (audit-scheme-bpe-tokenizer ".")))
-        (cons "200 OK" (proto->json-hash SchemeBpeTokenizerReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/shell-excision/audit")
-      (let ((rep (audit-component-shell-excision ".")))
-        (cons "200 OK" (proto->json-hash ComponentShellExcisionReport. rep))))
-
-     ((http-rl-match? rl "GET" "/v1/plas/neon-sidecar/audit")
-      (let ((rep (audit-stateless-neon-sidecar ".")))
-        (cons "200 OK" (proto->json-hash StatelessNeonSidecarReport. rep))))
 
      ((http-rl-match? rl "POST" "/v1/plas/stream/decode")
       (let* ((obj    (http-json-parse body))

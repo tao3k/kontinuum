@@ -33,7 +33,8 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-predicate!)
-        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
+        :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (.def (MeshPackstoreDaemonLifecycle. self)
   cache-engine: 'emmu-cache
@@ -155,7 +156,7 @@
     draining-gate: (.@ lc draining-gate)))
 
 (def (gateway-lifecycle-wait-drain! lc timeout-sec: (p-timeout 30.0))
-  (let ((deadline (+ (time->seconds (current-time)) (max 0.1 p-timeout))))
+  (let ((deadline (+ (host-clock-now-s) (max 0.1 p-timeout))))
     (let lp ()
       (let ((drain-latch (create-event-latch 'packstore-daemon-drain)))
         (event-latch-wait-predicate!
@@ -169,7 +170,7 @@
                             (.@ lc drained-total-box)
                             (.@ lc drain-503-box))))
               (<= rem 0)))
-          (max 0.0 (- deadline (time->seconds (current-time))))
+          (max 0.0 (- deadline (host-clock-now-s)))
           0.02)
         (let-values (((_dr rem drained-tot rej-503)
                       (mesh-drain-snapshot

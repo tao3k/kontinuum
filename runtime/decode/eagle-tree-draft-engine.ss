@@ -20,7 +20,8 @@
         "eagle-keg3-codec.ss"
         "eagle-bottleneck-runtime.ss"
         "eagle-safetensors-loader.ss"
-        "features/jacobi-lookahead/types.ss")
+        "features/jacobi-lookahead/types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-read-file-u8vector))
 
 (export (import: "eagle-keg3-codec.ss") (import: "eagle-safetensors-loader.ss")
         +eagle-frspec-default-k+
@@ -39,7 +40,7 @@
 (def (%h-w   (wid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-weight+ wid))
 (def (%pso0 prog fn) (gpu-prog-resolve-pso! prog 0 fn -1 0 0 0 0))
 (def (%pso1 prog fn) (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0))
-(def (%now-ms) => :flonum (fl* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Endogenous `Eagle3FrSpecTreeEngine.` Runtime Structure
@@ -349,7 +350,7 @@
     (let* ((H-exp (eagle-hidden-taps-hidden-dim e.taps))
            (V-exp (eagle-hidden-taps-vocab-size e.taps))
            (raw   (cond ((u8vector? path-or-u8v) path-or-u8v)
-                        ((and (string? path-or-u8v) (file-exists? path-or-u8v)) (read-file-u8vector path-or-u8v))
+                        ((and (string? path-or-u8v) (host-storage-file-exists? path-or-u8v)) (host-storage-read-file-u8vector path-or-u8v))
                         (else #f)))
            (u8    (if (and raw (safetensors-buffer? raw))
                     (eagle-safetensors->keg3-u8vector raw H-exp V-exp)

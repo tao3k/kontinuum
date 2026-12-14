@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-decode
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
 (export make-fanout-engine-mesh
         make-epistemic-amb-ctx
@@ -117,7 +118,7 @@
     (max-ssm-slots  . ,(vector-ref ctx 3))))
 
 (def (%amb-cleanup-carts! ctx)
-  (for-each (lambda (p) (when (file-exists? p) (delete-file p))) (vector-ref ctx 8))
+  (for-each (lambda (p) (when (host-storage-file-exists? p) (host-storage-delete-file p))) (vector-ref ctx 8))
   (vector-set! ctx 8 '()))
 
 ;; Fail the current neuro-symbolic branch: learns optional `conflict-tag` into the live
@@ -364,26 +365,26 @@
          (tmp     (%next-memtree-tmp-path path))
          (renamed? #f))
     (try
-      (call-with-output-file (list path: tmp truncate: #t)
+      (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (port)
           (write `((fnv1a-64 . ,digest) (payload . ,payload)) port)))
-      (rename-file tmp path)
+      (host-storage-rename-file tmp path)
       (set! renamed? #t)
       #t
       (finally
-        (when (and (not renamed?) (file-exists? tmp))
-          (with-catch void (lambda () (delete-file tmp))))))))
+        (when (and (not renamed?) (host-storage-file-exists? tmp))
+          (with-catch void (lambda () (host-storage-delete-file tmp))))))))
 
 (def (memtree-journal-load (path : :string))
   ;; Fail-closed structural schema, bounds & FNV-1a integrity validator
   ;; (`ADR-0177`, `REQ-JPROTO-94`): rejects malformed S-exprs, non-v1 versions,
   ;; out-of-range vector elements, or `node-domains`/`num-nodes` mismatches
   ;; BEFORE vector allocation.
-  (unless (and (string? path) (> (string-length path) 0) (file-exists? path))
+  (unless (and (string? path) (> (string-length path) 0) (host-storage-file-exists? path))
     (error "memtree-journal-load: missing journal path (fail-closed)" path))
   (let ((rec (with-catch
                (lambda (e) (error "memtree-journal-load: unreadable journal (fail-closed)" path e))
-               (lambda () (call-with-input-file path read)))))
+               (lambda () (host-storage-call-with-input-file path read)))))
     (unless (and (list? rec) (andmap pair? rec))
       (error "memtree-journal-load: invalid top-level journal envelope (fail-closed)"))
     (let ((stored  (%alist-ref-checked rec 'fnv1a-64))

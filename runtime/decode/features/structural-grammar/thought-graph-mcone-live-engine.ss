@@ -45,7 +45,8 @@
         "thought-graph-fold.ss"
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
-        "thought-graph-mcone-actor.ss")
+        "thought-graph-mcone-actor.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   (struct-out thought-mcone-live-report)
@@ -56,7 +57,7 @@
   MconeLiveSubgoalEngine.)
 
 (def (%now-ms) => :flonum
-  (fl* (time->seconds (current-time)) 1000.0))
+  (fl* (host-clock-now-s) 1000.0))
 
 (defstruct thought-mcone-live-report
   ((converged?                 : :boolean)

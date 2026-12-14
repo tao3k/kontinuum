@@ -21,7 +21,8 @@
         "types.ss"
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire)
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (def +zdr-layer-words+ 17)
 (def +zdr-page-align+  16384)
@@ -40,7 +41,7 @@
   total-dense-bytes: 0
   layers-wire-u64:   #f)
 
-(def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+(def (%now-ms) (* (host-clock-now-s) 1000.0))
 
 (def (%page-round-up bytes)
   (let ((ps +zdr-page-align+))

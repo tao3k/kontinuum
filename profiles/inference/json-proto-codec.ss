@@ -36,7 +36,9 @@
                  Record String Bool List Union Exactly OrFalse Enum
                  validate element? TypeError?
                  <-json json<- sexp<- :sexp)
-        (only-in :clan/poo/number Integer Real))
+        (only-in :clan/poo/number Integer Real)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info)
+        (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file)))
 
 (export Record
         String
@@ -393,7 +395,7 @@
 
 (def (json-proto-at contract (path : :string) (directory : :string))
   (let* ((file (path-expand path directory))
-         (text (call-with-input-file file (lambda (p) (read-line p #f)))))
+         (text (host-storage-call-with-input-file file (lambda (p) (read-line p #f)))))
     (unless (string? text)
       (error "json-proto: failed to read JSON file" file))
     (json-proto-text contract text source: file)))
@@ -409,7 +411,7 @@
        (unless (and (string? rel) dir)
          (raise-syntax-error #f "json-proto requires string literal path with source location" stx))
        (let* ((file (path-expand rel dir))
-              (text (call-with-input-file file (lambda (p) (read-line p #f)))))
+              (text (host-storage-call-with-input-file file (lambda (p) (read-line p #f)))))
          (unless (string? text)
            (raise-syntax-error #f (string-append "json-proto: cannot read " file) stx))
          (with-syntax ((txt text) (src file))
@@ -476,8 +478,8 @@
         (scan-json-proto! (cdr expr) src-dir acc-box)))))
 
 (def (%jp-file-mtime (p : :string))
-  (and (file-exists? p)
-       (time->seconds (file-info-last-modification-time (file-info p)))))
+  (and (host-storage-file-exists? p)
+       (time->seconds (file-info-last-modification-time (host-storage-file-info p)))))
 
 (def (%jp-entry-mod entry)
   (cond ((string? entry) entry)
@@ -488,13 +490,13 @@
 
 ;; Collect deduped absolute `.json` paths embedded by `(json-proto ...)` in `src`.
 (def (%module-json-proto-files (src : :string))
-  (if (not (file-exists? src))
+  (if (not (host-storage-file-exists? src))
     '()
     (let ((incs (box '()))
           (sdir (path-directory src)))
       (with-catch void
         (lambda ()
-          (call-with-input-file src
+          (host-storage-call-with-input-file src
             (lambda (p)
               (let lp ()
                 (let ((form (read p)))
@@ -519,7 +521,7 @@
             (when ssi-t
               (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
                            (%module-json-proto-files src))
-                (with-catch void (lambda () (delete-file ssi)))))))))
+                (with-catch void (lambda () (host-storage-delete-file ssi)))))))))
     spec))
 
 ;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for Actor-Fanout CAS

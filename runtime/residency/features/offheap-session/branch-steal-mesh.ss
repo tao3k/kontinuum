@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
-        :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix)
+        :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export branch-steal-victim
         branch-steal-victim?
@@ -82,7 +83,7 @@
   (:- (struct-atomic-ref %bs-telemetry %bs-tel pressure-suppressions acquire) :fixnum))
 
 (def (%now-ns)
-  (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
+  (inexact->exact (floor (* (host-clock-now-s) 1e9))))
 
 (defstruct branch-steal-victim
   ((ehost           : ensemble-actor-host)

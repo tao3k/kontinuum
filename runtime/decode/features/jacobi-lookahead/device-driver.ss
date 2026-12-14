@@ -29,7 +29,8 @@
         "../../exact-lmhead-pruner.ss"
         "../../canonical-quotient-verifier.ss"
         "types.ss"
-        "engine.ss")
+        "engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   ;; Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver (`REQ-DELC-65`)
@@ -61,7 +62,7 @@
 ;; ============================================================================
 
 (def (%now-us) => :flonum
-  (fl* (time->seconds (current-time)) 1000000.0))
+  (fl* (host-clock-now-s) 1000000.0))
 
 ;; Disjoint 30-bit positive bigram key (`[#x40000000 .. #x7FFFFFFF]`) fitting in
 ;; `jacobi-ngram-pool`'s `s32vector` ring without ever colliding with raw token IDs.

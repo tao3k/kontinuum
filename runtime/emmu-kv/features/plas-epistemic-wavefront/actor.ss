@@ -29,7 +29,8 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
   proto:/kontinuum-plas-wavefront
@@ -153,12 +154,12 @@
       (lp (fx+ w 1)))))
 
 (def (plas-spatial-coalesce-waves (sketches-vec : :vector) (wave-size : :fixnum))
-  (let* ((t0      (time->seconds (current-time)))
+  (let* ((t0      (host-clock-now-s))
          (n       (vector-length sketches-vec))
          (wsz     (fxmax 1 wave-size))
          (n-waves (quotient n wsz)))
     (if (fx<= n-waves 0)
-      (values (vector) (vector) 0.0 0.0 0 (* 1e6 (- (time->seconds (current-time)) t0)))
+      (values (vector) (vector) 0.0 0.0 0 (* 1e6 (- (host-clock-now-s) t0)))
       (let* ((naive-sum
               (let wlp ((w 0) (acc 0))
                 (if (fx>= w n-waves)
@@ -202,7 +203,7 @@
               (vector-set! wsks  w wsk)
               (set! coal-sum (+ coal-sum (expert-sketch-popcnt wsk))))
             (wlp (fx+ w 1))))
-        (let* ((plan-us   (* 1e6 (- (time->seconds (current-time)) t0)))
+        (let* ((plan-us   (* 1e6 (- (host-clock-now-s) t0)))
                (naive-avg (/ (exact->inexact naive-sum) (exact->inexact n-waves)))
                (coal-avg  (/ (exact->inexact coal-sum)  (exact->inexact n-waves)))
                (red-pct   (if (> naive-sum 0)

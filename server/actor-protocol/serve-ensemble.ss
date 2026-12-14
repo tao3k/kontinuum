@@ -34,7 +34,8 @@
         :tao3k/kontinuum/server/wire/metrics-hooks
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
-        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge)
+        :tao3k/kontinuum/runtime/residency/features/expert-mesh/bridge
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export serve-ensemble-handle
         make-serve-ensemble-handle
@@ -75,14 +76,14 @@
 ;; Start the native `:std/ensemble/network` `EngineActor` listener if
 ;; `KONTINUUM_ENSEMBLE_LISTEN` is configured. Returns `#f` when disabled.
 (def (start-serve-ensemble-listener! (st : server-state))
-  (let ((listen-str (getenv "KONTINUUM_ENSEMBLE_LISTEN" #f)))
+  (let ((listen-str (host-env-get "KONTINUUM_ENSEMBLE_LISTEN" #f)))
     (if (not (and (string? listen-str) (fx> (string-length listen-str) 0)))
       #f
-      (let* ((ks-dir (getenv "KONTINUUM_ENSEMBLE_KEYSTORE_DIR" #f))
-             (ucan-db (getenv "KONTINUUM_ENSEMBLE_UCAN_DB" #f))
-             (pass-str (or (getenv "KONTINUUM_ENSEMBLE_PASSPHRASE" #f)
+      (let* ((ks-dir (host-env-get "KONTINUUM_ENSEMBLE_KEYSTORE_DIR" #f))
+             (ucan-db (host-env-get "KONTINUUM_ENSEMBLE_UCAN_DB" #f))
+             (pass-str (or (host-env-get "KONTINUUM_ENSEMBLE_PASSPHRASE" #f)
                            "kontinuum-ensemble-default-pass"))
-             (actor-name (or (getenv "KONTINUUM_ENSEMBLE_ACTOR_NAME" #f)
+             (actor-name (or (host-env-get "KONTINUUM_ENSEMBLE_ACTOR_NAME" #f)
                              "kontinuum-engine")))
         (unless (and (string? ks-dir) (fx> (string-length ks-dir) 0)
                      (string? ucan-db) (fx> (string-length ucan-db) 0))
@@ -157,7 +158,7 @@
 
 ;; Parse optional comma-separated peer DIDs from `KONTINUUM_ENSEMBLE_FEDERATED_PEERS`.
 (def (parse-ensemble-federated-peers-env (raw #f)) => :list
-  (let ((s (or raw (getenv "KONTINUUM_ENSEMBLE_FEDERATED_PEERS" #f))))
+  (let ((s (or raw (host-env-get "KONTINUUM_ENSEMBLE_FEDERATED_PEERS" #f))))
     (if (not (and (string? s) (fx> (string-length s) 0)))
       '()
       (:- (filter (lambda (x) (fx> (string-length x) 0))

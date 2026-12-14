@@ -14,7 +14,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/objects
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring)
+        :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export (struct-out tile-pipeline-comparison-report)
         (struct-out metal-tile-execution-report)
@@ -45,7 +46,7 @@
         (pfill (+ p 1) (c-kont-model-decode-step model dctx root p tok 0))))
     (let* ((base-seqs (make-vector batch-size #f))
            (base-toks (make-vector batch-size 1))
-           (t0 (time->seconds (current-time))))
+           (t0 (host-clock-now-s)))
       (let init ((b 0)) (when (< b batch-size) (vector-set! base-seqs b (emmu-seq-fork root)) (init (+ b 1))))
       (let sloop ((s 0))
         (when (< s decode-steps)
@@ -63,7 +64,7 @@
                (uni-toks (make-vector batch-size 1))
                (mask-ok? #t)
                (total-toks 0)
-               (t1 (time->seconds (current-time))))
+               (t1 (host-clock-now-s)))
           (let init ((b 0))
             (when (< b batch-size)
               (let ((bs (emmu-bitset-create vocab-size))
@@ -146,7 +147,7 @@
                      (toks (make-vector batch-size 1))
                      (mask-ok? #t)
                      (total 0)
-                     (t0 (time->seconds (current-time))))
+                     (t0 (host-clock-now-s)))
                  (let init ((b 0))
                    (when (< b batch-size)
                      (let ((bs (emmu-bitset-create vocab-size))
