@@ -198,6 +198,10 @@
     (recurrent-state)
     (inference-engine
       +execution-policy)
+    (inference-context
+      +dynamic-parser-plugins
+      +structural-kv-hit-lattice
+      +org-gql-jump-materializer)
     (config
       +governed-reload)
     (evolution
