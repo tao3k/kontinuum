@@ -12,7 +12,8 @@
         "./hit-lattice.ss"
         "./pyramidal-index.ss"
         "./thermodynamic-router.ss"
-        "./cross-layer-allocator.ss")
+        "./cross-layer-allocator.ss"
+        "./selective-fallback-gate.ss")
 
 (export
   StructuralKvHitLattice.
@@ -67,7 +68,11 @@
   gqa-group-shift-invariant-leaf-scores: ics-gqa-group-shift-invariant-leaf-scores
   allocate-cross-layer-waterfilling: ics-allocate-cross-layer-waterfilling
   stage-one-route-gqa: ics-pyramidal-stage-one-route-gqa
-  certify-gqa-group-route: ics-certify-gqa-group-thermodynamic-route)
+  certify-gqa-group-route: ics-certify-gqa-group-thermodynamic-route
+  gpu-topm-sentinel-kept-cnt: ics-gpu-topm-sentinel-kept-cnt
+  layer-est-l1-from-scores: ics-layer-est-l1-from-scores
+  plan-selective-fallback: ics-plan-selective-fallback-with-recycling
+  eval-selective-fallback: ics-eval-selective-fallback-over-snapshots)
 
 (.def structural-kv-hit-lattice-feature
   feature: 'structural-kv-hit-lattice

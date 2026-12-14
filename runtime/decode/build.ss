@@ -169,6 +169,7 @@
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"
+        "super-topm-rewriter"
         "tile-pipeline-runner"
         "types"
         "unified-wave-compiler"
