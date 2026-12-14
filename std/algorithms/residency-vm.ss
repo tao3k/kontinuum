@@ -19,7 +19,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-file-info))
 
 (export
   +vm-max-shards+
@@ -225,11 +225,11 @@
 
 (def (residency-vm-attach-shard! (vm : residency-vm) (path : :string))
   (let ((info (and (fx> (string-length path) 0) (%vm-lstat-info path))))
-    (if (not (and info (eq? (file-info-type info) 'regular)))
+    (if (not (and info (eq? (host-file-info-type info) 'regular)))
       -1
       (%with-vm-lock vm
         (let ((ns  (residency-vm-n-shards vm))
-              (len (file-info-size info)))
+              (len (host-file-info-size info)))
           (if (or (residency-vm-closed? vm) (fx>= ns +vm-max-shards+) (<= len 0))
             -1
             (begin

@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-file-info))
 
 (export #t)
 
@@ -72,7 +72,7 @@
 (def (%now-ms) (fl* (host-clock-now-s) 1000.0))
 
 (def (%file-size-or-0 (path : :string))
-  (with-catch (lambda (_) 0) (lambda () (file-info-size (host-storage-file-info path #t)))))
+  (with-catch (lambda (_) 0) (lambda () (host-file-info-size (host-storage-file-info path #t)))))
 
 (def (%read-file-span (path : :string) (off : :fixnum) (len : :fixnum))
   (with-catch

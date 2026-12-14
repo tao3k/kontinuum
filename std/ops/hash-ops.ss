@@ -11,7 +11,7 @@
 
 (import (only-in :clan/poo/object .def)
         (only-in :std/crypto/digest sha256 blake2s256 blake2b512)
-        (only-in :std/crypto/random random-bytes)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
 
 (export sha256
@@ -322,6 +322,9 @@
 ;; ============================================================================
 ;; 4. POO Prototype (Zero Slot Self-Shadowing)
 ;; ============================================================================
+
+(def (random-bytes (len : :fixnum)) => :u8vector
+  (host-entropy-bytes len))
 
 (def %ho-sha256 sha256)
 (def %ho-blake2s256 blake2s256)

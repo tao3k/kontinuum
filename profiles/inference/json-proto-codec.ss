@@ -37,7 +37,7 @@
                  validate element? TypeError?
                  <-json json<- sexp<- :sexp)
         (only-in :clan/poo/number Integer Real)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-mtime-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info)
         (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file)))
 
 (export Record
@@ -479,7 +479,7 @@
 
 (def (%jp-file-mtime (p : :string))
   (and (host-storage-file-exists? p)
-       (time->seconds (file-info-last-modification-time (host-storage-file-info p)))))
+       (host-file-info-mtime-s (host-storage-file-info p))))
 
 (def (%jp-entry-mod entry)
   (cond ((string? entry) entry)

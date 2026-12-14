@@ -8,7 +8,6 @@
 ;;; and physical 4-tuple KV scope isolation.
 
 (import :std/sync/atomic
-        :std/net/http/server
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
@@ -28,7 +27,7 @@
 (export serve-causal-req!)
 
 (def (serve-causal-req! (st : server-state)
-                        (resp : ResponseHandler)
+                        resp
                         (ev-store : evidence-store)
                         (causal-bypass-hits : AtomicFxBox)
                         (ep :~ hash-table?)

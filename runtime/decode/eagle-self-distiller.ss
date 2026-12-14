@@ -18,8 +18,7 @@
 ;;;     target weights are read-only; output is a validated `<= 110 MiB` `KEG3`
 ;;;     binary (`Q8_0` or `Q4_0`) with embedded corpus Frequency-Ranked FR-Spec.
 
-(import (only-in :std/misc/ports write-file-u8vector)
-        (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects

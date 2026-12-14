@@ -11,7 +11,8 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports.
 
-(import :std/net/http/server
+(import (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-response-write!)
         :std/sync/atomic
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/contracts/epistemic-lane-b-observer-capability
@@ -471,8 +472,8 @@
             (void)))))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` BEFORE `submit-and-serve!`.
-;; Uses zero-hash-alloc wire codec (`ResponseHandler-write!` 1-shot `u8vector`).
-(def (try-serve-epistemic-short-circuit! (resp : ResponseHandler)
+;; Uses zero-hash-alloc wire codec (`host-http-response-write!` 1-shot `u8vector`).
+(def (try-serve-epistemic-short-circuit! resp
                                          (is-chat? : :boolean)
                                          (stream? : :boolean)
                                          (req-id : :string)
@@ -495,11 +496,11 @@
         #f
         (begin
           (if stream?
-            (ResponseHandler-write! resp OK
+            (host-http-response-write! resp OK
               '(("Content-Type" . "text/event-stream")
                 ("Cache-Control" . "no-cache"))
               wire-u8)
-            (ResponseHandler-write! resp OK
+            (host-http-response-write! resp OK
               '(("Content-Type" . "application/json"))
               wire-u8))
           #t)))))

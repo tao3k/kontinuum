@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/models/profile/decision-head-profile
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-file-exists? host-storage-file-info))
 
 (export
   (struct-out decision-head-block)
@@ -133,7 +133,7 @@
 (def (decision-head-load safetensors-path (profile DecisionHeadProfile.) (temp-override #f))
   (unless (host-storage-file-exists? safetensors-path)
     (error "decision-head-load: file does not exist" safetensors-path))
-  (let* ((fbytes (file-info-size (host-storage-file-info safetensors-path)))
+  (let* ((fbytes (host-file-info-size (host-storage-file-info safetensors-path)))
          (_      (when (< fbytes 16)
                    (error "decision-head-load: truncated safetensors file" safetensors-path fbytes)))
          (raw    (make-u8vector fbytes 0)))

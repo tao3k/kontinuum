@@ -40,7 +40,7 @@
         "device-span-wave-actuator.ss"
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-exists? host-storage-file-info))
 
 (export
   (struct-out device-graph-span-handle)
@@ -296,7 +296,7 @@
                            (apply model-session-mtp-advance! sess na lslot rest))
                          require-0ulp?))
                  (wb   (with-catch (lambda (_e) 200000000)
-                         (lambda () (max 1048576 (file-info-size (host-storage-file-info gguf-path))))))
+                         (lambda () (max 1048576 (host-file-info-size (host-storage-file-info gguf-path))))))
                  (seq-n (atomic-fxbox-fetch-add! %dg-hook-seq-b 1 (memory-order relaxed)))
                  (sid-s (string-append "dg-prefix-" (number->string seq-n)))
                  (hid  (string->symbol sid-s))

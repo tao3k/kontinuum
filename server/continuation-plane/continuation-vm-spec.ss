@@ -27,7 +27,6 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
-        :std/net/http/server
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/wire/http-json
@@ -596,7 +595,7 @@
     (when ret-lps? (hash-put! ht "token_logprobs" (reverse rev-lps)))
     ht))
 
-(def (vm-write-program-http-response! (st : server-state) (resp : ResponseHandler)
+(def (vm-write-program-http-response! (st : server-state) resp
                                       (is-chat? : :boolean) (req-id : :string)
                                       (strategy : :string) (producer-key : :string)
                                       (c4-receipt :~ opt-hash-table?) (res :~ hash-table?))

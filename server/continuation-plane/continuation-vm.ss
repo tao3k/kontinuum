@@ -24,7 +24,6 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/control
         :std/sync/atomic
-        :std/net/http/server
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
@@ -723,7 +722,7 @@
         (execute-continuation-program-direct! st req-id prompt-str spec producer-key scope req-cdfa c4-receipt #f)
         (vm-unregister-active! st)))))
 
-(def (serve-continuation-program! (st : server-state) (resp : ResponseHandler) (is-chat? : :boolean)
+(def (serve-continuation-program! (st : server-state) resp (is-chat? : :boolean)
                                   (req-id : :string) (prompt-str : :string) (spec : program-spec)
                                   (c4-receipt :~ opt-hash-table?) (producer-key : :string)
                                   (scope : kv-scope) (cdfa :? :t := #f) (dfa-owned? : :boolean := #f))

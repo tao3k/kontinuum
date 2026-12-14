@@ -13,7 +13,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         "types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file))
 
 (export
   %str-has-prefix?
@@ -205,7 +205,7 @@
         (lp (cdr s) (cddr f) (cons (car s) a))))))
 
 (def (gguf-parse-header-scheme (path : :string) (taxonomy : :t := +default-gguf-taxonomy+))
-  (let* ((fsize   (file-info-size (host-storage-file-info path)))
+  (let* ((fsize   (host-file-info-size (host-storage-file-info path)))
          (port    (host-storage-open-input-file (list path: path)))
          (r       (%make-bin-rdr port))
          (align-k (.ref taxonomy 'alignment_key))

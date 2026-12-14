@@ -10,10 +10,9 @@
 
 (import :std/encoding/json
         :std/format
-        :std/misc/ports
-(only-in :clan/poo/type element?)
+        (only-in :clan/poo/type element?)
         "live-suite-contract.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-read-file-string host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
 (export
@@ -57,7 +56,7 @@
 
 (def (%file-mtime-sec path)
   (if (host-storage-file-exists? path)
-    (time->seconds (file-info-last-modification-time (host-storage-file-info path #t)))
+    (host-file-info-mtime-s (host-storage-file-info path #t))
     -1.0))
 
 (def (%atomic-write-proc! path writer)

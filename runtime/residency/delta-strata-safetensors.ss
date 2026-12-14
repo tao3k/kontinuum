@@ -17,7 +17,6 @@
 ;;;     malicious `__metadata__.norm_bps` cannot bypass the FP16 AMX norm cap!
 
 (import :std/encoding/json
-        :std/misc/ports
         :std/sync/atomic
         :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops

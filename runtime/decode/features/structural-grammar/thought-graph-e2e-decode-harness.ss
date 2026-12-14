@@ -61,7 +61,7 @@
         "thought-graph-speculative-scheduler.ss"
         "thought-graph-frame-batch-driver.ss"
         "thought-graph-byzantine-capsule-mesh.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file host-storage-open-output-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -492,7 +492,7 @@
 ;; ============================================================================
 
 (def (%flip-sidecar-byte! (path : :string) (offset : :fixnum))
-  (let* ((sz  (file-info-size (host-storage-file-info path #f)))
+  (let* ((sz  (host-file-info-size (host-storage-file-info path #f)))
          (buf (make-u8vector sz 0)))
     (let ((in (host-storage-open-input-file path)))
       (dynamic-wind void (lambda () (read-subu8vector buf 0 sz in)) (lambda () (close-input-port in))))

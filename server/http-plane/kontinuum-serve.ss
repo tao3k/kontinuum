@@ -23,8 +23,10 @@
                  host-wake-pipe-open host-wake-pipe-close!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-env-get host-signal-install-handler! host-process-exit!)
-        :std/net/http/server
-        :std/time/timeout
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-server-make-static-mux
+                 host-http-server-start!
+                 host-http-server-stop!)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
@@ -84,7 +86,7 @@
   (if (or (not x) (hash-table? x)) #t #f))
 
 (def (submit-and-serve! (st : server-state)
-                        (resp : ResponseHandler)
+                        resp
                         (is-chat? : :boolean)
                         (req-id : :string)
                         (prompt-str : :string)
@@ -132,7 +134,6 @@
           (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec on-complete-fn))))))
 
 (def (make-http-router (st : server-state) (evo-engine : evolution-engine))
-  => ServerMux
   (using (s st :- server-state)
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
@@ -142,7 +143,7 @@
       (unless (epistemic-serving-online? br)
         (epistemic-boot-serving-plane! br 1))
       (epistemic-sync-dynamic-config! br))
-    (def (handle-health (_req : Request) (resp : ResponseHandler))
+    (def (handle-health _req resp)
       => :void
       (let ((ep (evolution-engine-epoch-snapshot evo-engine)))
         (write-json-response! resp OK
@@ -150,11 +151,11 @@
             (evidence-store-count ev-store)
             (atomic-fxbox-ref causal-bypass-hits (memory-order acquire))))))
 
-    (def (handle-models (_req : Request) (resp : ResponseHandler))
+    (def (handle-models _req resp)
       => :void
       (write-json-response! resp OK (build-models-payload s)))
 
-    (def (handle-metrics (_req : Request) (resp : ResponseHandler))
+    (def (handle-metrics _req resp)
       => :void
       (write-json-response! resp OK (build-metrics-payload s)))
 
@@ -172,8 +173,8 @@
     ;; Unified 0-GPU pressure rescue across L0 Exact, L1 Fast-Weight,
     ;; 0-GPU `decision_request` Tier-0 collapse, and 0-GPU `causal_context`
     ;; Tier-0 evidence bypass (zero GPU borrows, zero Metal lock wait).
-    (def (try-serve-zero-gpu-pressure-rescue! (req : Request)
-                                              (resp : ResponseHandler)
+    (def (try-serve-zero-gpu-pressure-rescue! req
+                                              resp
                                               (is-chat? : :boolean))
       => :boolean
       (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
@@ -239,7 +240,7 @@
     ;; Zero-Thinking Bypass behind a fail-closed typed contract.
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
-      (lambda ((req : Request) (resp : ResponseHandler))
+      (lambda (req resp)
         (let* ((rwg-bud (residency-wave-guard-snapshot-budget))
                (rwg-ok? (residency-wave-budget-admit-gpu-wave? rwg-bud))
                (gpu-ok? (wave-arbiter-gpu-admissible?
@@ -458,12 +459,12 @@
                                                   stop-seqs include-usage? sampling prio-boost scope
                                                   l2-distill-cb))))))))))))))))))))))))))))
 
-    (new-static-mux
-      path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
-      path: (assert-admitted-server-route! "/v1/models") (new-closure-handler handle-models)
-      path: (assert-admitted-server-route! "/metrics") (new-closure-handler handle-metrics)
-      path: (assert-admitted-server-route! "/v1/chat/completions") (new-closure-handler (handle-generate #t))
-      path: (assert-admitted-server-route! "/v1/completions") (new-closure-handler (handle-generate #f)))))
+    (host-http-server-make-static-mux
+      (list (cons (assert-admitted-server-route! "/health") handle-health)
+            (cons (assert-admitted-server-route! "/v1/models") handle-models)
+            (cons (assert-admitted-server-route! "/metrics") handle-metrics)
+            (cons (assert-admitted-server-route! "/v1/chat/completions") (handle-generate #t))
+            (cons (assert-admitted-server-route! "/v1/completions") (handle-generate #f))))))
 
 (def (main . _args)
   (let-values (((boot-ok? boot-plan boot-rt)
@@ -703,18 +704,16 @@
            (_ (init-online-cut-solver! st))
            (ens-hdl (start-serve-ensemble-listener! st))
            (_ (start-live-server-cadence-evolution! st ens-hdl))
-           (httpd (new-http-server
-                    (ServerConfig
-                      mux: (make-http-router st evo-engine)
-                      log: (make-quiet-http-log-sink)
-                      listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
-                      max-connections: 512
-                      request-timeout: (IOTimeout 30)
-                      response-timeout: (IOTimeout 300)))))
-      (reset-server-shutdown!)
-      (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st)))
-      (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st)))
-      (Server-start! httpd)
+           (_ (reset-server-shutdown!))
+           (_ (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st))))
+           (_ (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st))))
+           (httpd (host-http-server-start!
+                    mux: (make-http-router st evo-engine)
+                    log: (make-quiet-http-log-sink)
+                    listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
+                    max-connections: 512
+                    request-timeout-s: 30
+                    response-timeout-s: 300)))
       (displayln
         (format-serve-ready-banner
           (hash ("port" port-num) ("model" model-name)
@@ -746,7 +745,7 @@
       (scheduler-loop! st)
       ;; Graceful SIGINT/SIGTERM drain: stop HTTP & Ensemble BEFORE arena teardown.
       (for-each (lambda (f) (f))
-                (list (lambda () (with-catch void (lambda () (Server-stop! httpd))))
+                (list (lambda () (with-catch void (lambda () (host-http-server-stop! httpd))))
                       (lambda () (stop-serve-ensemble-listener! ens-hdl))
                       shutdown-live-server-cadence-evolution!
                       (lambda () (shutdown-default-moe-strata! model))

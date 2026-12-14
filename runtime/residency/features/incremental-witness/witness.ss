@@ -12,7 +12,6 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/algorithm/graph
         :std/algorithm/witness
-        :std/misc/ports
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

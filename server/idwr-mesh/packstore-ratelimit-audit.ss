@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file))
 
 (def AUDIT-GENESIS-HASH
   "0000000000000000000000000000000000000000000000000000000000000000")
@@ -126,7 +126,7 @@
   (let ((maxb (unbox (.@ lc audit-max-bytes-box))))
     (when (and (> maxb 0) (host-storage-file-exists? path))
       (let ((sz (with-exception-catcher (lambda (_e) 0)
-                  (lambda () (file-info-size (host-storage-file-info path))))))
+                  (lambda () (host-file-info-size (host-storage-file-info path))))))
         (when (>= sz maxb)
           (let ((rot (%audit-rotated-path path)))
             (when (host-storage-file-exists? rot) (host-storage-delete-file rot))

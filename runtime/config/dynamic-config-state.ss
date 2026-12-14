@@ -21,7 +21,6 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :std/misc/ports read-file-string)
         (only-in :clan/poo/object .@ .call .slot? object? force-object)
         :tao3k/kontinuum/profiles/config/types
         :tao3k/kontinuum/profiles/config/objects

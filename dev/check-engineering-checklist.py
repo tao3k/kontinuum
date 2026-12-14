@@ -153,8 +153,16 @@ def main() -> int:
     rx_raw_command_line = re.compile(r"\(command-line(?=[\s\)])")
     rx_raw_process_exit = re.compile(r"\(exit(?=[\s\)])")
     rx_raw_cond_expand_os = re.compile(r"\(cond-expand\b[\s\S]{0,160}?\((?:darwin|linux)\b")
+    rx_raw_http_server = re.compile(r"(:std/net/http/server\b|\((?:new-http-server|Server-start!|Server-stop!)(?=[\s\)]))")
+    rx_raw_http_client = re.compile(r":std/net/http/client\b")
+    rx_raw_os_entropy = re.compile(r":std/crypto/random\b")
+    rx_raw_file_info_accessor = re.compile(r"\(file-info-(?:type|size|last-modification-time)(?=[\s\)])")
+    rx_raw_misc_ports = re.compile(r":std/misc/ports\b")
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
+    }
+    allowed_http_port_files = {
+        "std/contracts/host-http-port-capability.ss",
     }
     allowed_std_os_port_files = {
         "std/contracts/host-os-port-capability.ss",
@@ -265,6 +273,11 @@ def main() -> int:
     raw_command_line_outside_port = []
     raw_process_exit_outside_port = []
     raw_cond_expand_os_outside_port = []
+    raw_http_server_outside_port = []
+    raw_http_client_outside_port = []
+    raw_os_entropy_outside_port = []
+    raw_file_info_accessors_outside_port = []
+    raw_misc_ports_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -443,6 +456,17 @@ def main() -> int:
                             raw_file_io_outside_port.append((p, idx))
                         if rx_raw_net_io.search(code):
                             raw_net_io_outside_port.append((p, idx))
+                        if rx_raw_http_client.search(code):
+                            raw_http_client_outside_port.append((p, idx))
+                        if rx_raw_file_info_accessor.search(code):
+                            raw_file_info_accessors_outside_port.append((p, idx))
+                        if rx_raw_misc_ports.search(code):
+                            raw_misc_ports_outside_port.append((p, idx))
+                    if p not in allowed_http_port_files:
+                        if rx_raw_http_server.search(code):
+                            raw_http_server_outside_port.append((p, idx))
+                        if rx_raw_os_entropy.search(code):
+                            raw_os_entropy_outside_port.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -769,6 +793,11 @@ def main() -> int:
         f"RAW_COMMAND_LINE_OUTSIDE_PORT={len(raw_command_line_outside_port)} "
         f"RAW_PROCESS_EXIT_OUTSIDE_PORT={len(raw_process_exit_outside_port)} "
         f"RAW_COND_EXPAND_OS_OUTSIDE_PORT={len(raw_cond_expand_os_outside_port)} "
+        f"RAW_STD_NET_HTTP_SERVER_OUTSIDE_PORT={len(raw_http_server_outside_port)} "
+        f"RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT={len(raw_http_client_outside_port)} "
+        f"RAW_OS_ENTROPY_OUTSIDE_PORT={len(raw_os_entropy_outside_port)} "
+        f"RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT={len(raw_file_info_accessors_outside_port)} "
+        f"RAW_STD_MISC_PORTS_OUTSIDE_PORT={len(raw_misc_ports_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -935,6 +964,26 @@ def main() -> int:
     if raw_cond_expand_os_outside_port:
         hard_failures.append(
             f"RAW_COND_EXPAND_OS_OUTSIDE_PORT={raw_cond_expand_os_outside_port[:10]}"
+        )
+    if raw_http_server_outside_port:
+        hard_failures.append(
+            f"RAW_STD_NET_HTTP_SERVER_OUTSIDE_PORT={raw_http_server_outside_port[:10]}"
+        )
+    if raw_http_client_outside_port:
+        hard_failures.append(
+            f"RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT={raw_http_client_outside_port[:10]}"
+        )
+    if raw_os_entropy_outside_port:
+        hard_failures.append(
+            f"RAW_OS_ENTROPY_OUTSIDE_PORT={raw_os_entropy_outside_port[:10]}"
+        )
+    if raw_file_info_accessors_outside_port:
+        hard_failures.append(
+            f"RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT={raw_file_info_accessors_outside_port[:10]}"
+        )
+    if raw_misc_ports_outside_port:
+        hard_failures.append(
+            f"RAW_STD_MISC_PORTS_OUTSIDE_PORT={raw_misc_ports_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le ascii-string->u8)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export +dsc-cap-all+
@@ -138,8 +138,8 @@
 (def (dsc-read-file-string path)
   (let ((info (%dsc-lstat-info path)))
     (if (not (and info
-                  (eq? (file-info-type info) 'regular)
-                  (<= (file-info-size info) +dsc-max-file-bytes+)))
+                  (eq? (host-file-info-type info) 'regular)
+                  (<= (host-file-info-size info) +dsc-max-file-bytes+)))
       #f
       (with-exception-catcher
         (lambda (_e) #f)
@@ -158,7 +158,7 @@
 
 (def (dsc-write-atomic-string! dst raw-str)
   (let ((existing (%dsc-lstat-info dst)))
-    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+    (when (and existing (not (eq? (host-file-info-type existing) 'regular)))
       (error "Refusing atomic checkpoint write onto non-regular or symlink target" dst)))
   (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %dsc-tmp-seq 1 (memory-order acquire-release))))
          (tmp (string-append dst ".dsc." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))

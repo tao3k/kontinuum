@@ -3,15 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Native Gerbil v0.19 HTTP/1.1 + RFC-8259 JSON + OpenAI Chat/SSE Helpers
-;;; built directly on `:std/net/http/server`, `:std/encoding/json`, `:std/io`,
-;;; `:std/log`, and Gerbil v0.19 compiler-integrated type/contract annotations
-;;; (ADR-0005).
+;;; routed strictly through Tier-1 `HostHttpServerCap.` (`host.http-server`),
+;;; `:std/encoding/json`, `:std/io`, and compiler-integrated type/contract
+;;; annotations (ADR-0005).
 
-(import :std/interface
-        :std/io
-        :std/log
+(import :std/io
         :std/encoding/json
-        :std/net/http/server
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 OK Created No-Content
+                 Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
+                 Conflict Internal-Server-Error Service-Unavailable Gateway-Timeout
+                 host-http-request-body
+                 host-http-response-write!
+                 host-http-response-begin!
+                 host-http-server-make-quiet-log-sink)
         (only-in :tao3k/kontinuum/std/ops/clock now-s now-ms now-epoch-s)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
         (only-in :tao3k/kontinuum/std/codec/objects
@@ -51,6 +56,9 @@
         write-sse-event!
         write-sse-done!
         make-quiet-http-log-sink
+        OK Created No-Content
+        Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
+        Conflict Internal-Server-Error Service-Unavailable Gateway-Timeout
         (struct-out chat-dialect)
         +chat-dialect-chatml+
         +chat-dialect-llama3+
@@ -234,29 +242,29 @@
       (let ((obj (string->json text %json-read-opts)))
         (hash-table? obj)))))
 
-(def (read-request-json (req : Request))
-  (let ((body (Request-body req)))
+(def (read-request-json req)
+  (let ((body (host-http-request-body req)))
     (if (eof-object? (BufferedReader-peek-u8 body))
       (make-hash-table)
       (let ((obj (read-json body %json-read-opts)))
         (if (hash-table? obj) obj (make-hash-table))))))
 
-(def (write-json-response! (resp : ResponseHandler) (status : Status) obj)
+(def (write-json-response! resp status obj)
   => :void
-  (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
-                          (json->u8vector obj)))
+  (host-http-response-write! resp status '(("Content-Type" . "application/json"))
+                             (json->u8vector obj)))
 
-(def (write-json-response-with-headers! (resp : ResponseHandler)
-                                        (status : Status)
+(def (write-json-response-with-headers! resp
+                                        status
                                         (extra-headers : :list)
                                         obj)
   => :void
-  (ResponseHandler-write! resp status
-                          (cons '("Content-Type" . "application/json") extra-headers)
-                          (json->u8vector obj)))
+  (host-http-response-write! resp status
+                             (cons '("Content-Type" . "application/json") extra-headers)
+                             (json->u8vector obj)))
 
-(def (write-openai-error! (resp : ResponseHandler)
-                          (status : Status)
+(def (write-openai-error! resp
+                          status
                           (message : :string)
                           (err-type : :string)
                           (code : :string)
@@ -265,8 +273,8 @@
   => :void
   (if (and (not param) (null? extra))
     ;; `ADR-0203`: Zero hash-table allocation staged `Std.Codec` fast path!
-    (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
-                            (encode-openai-error-json-u8 message err-type code))
+    (host-http-response-write! resp status '(("Content-Type" . "application/json"))
+                               (encode-openai-error-json-u8 message err-type code))
     (let* ((err-obj (hash ("message" message)
                           ("type" err-type)
                           ("param" (or param #!void))
@@ -275,7 +283,7 @@
       (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
       (write-json-response! resp status body))))
 
-(def (write-completion-response! (resp : ResponseHandler)
+(def (write-completion-response! resp
                                  (is-chat? : :boolean)
                                  (req-id : :string)
                                  (model-name : :string)
@@ -339,7 +347,7 @@
                              ("total_tokens" (fx+ plen n-gen))))
               ("kontinuum" kont-meta)))))))
 
-(def (write-multi-choice-completion-response! (resp : ResponseHandler)
+(def (write-multi-choice-completion-response! resp
                                               (is-chat? : :boolean)
                                               (req-id : :string)
                                               (model-name : :string)
@@ -359,11 +367,11 @@
                          ("total_tokens" (fx+ plen total-gen))))
           ("kontinuum" kont-meta))))
 
-(def (begin-sse-stream! (resp : ResponseHandler))
+(def (begin-sse-stream! resp)
   => BufferedWriter
-  (ResponseHandler-begin! resp OK
-                          '(("Content-Type" . "text/event-stream")
-                            ("Cache-Control" . "no-cache"))))
+  (host-http-response-begin! resp OK
+                             '(("Content-Type" . "text/event-stream")
+                               ("Cache-Control" . "no-cache"))))
 
 ;; RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
 ;; Falls back to private `fallback-fn` when the ring is saturated or overflows,
@@ -492,23 +500,9 @@
     (BufferedWriter-write writer dn 0 (u8vector-length dn))
     (BufferedWriter-flush writer)))
 
-;;; Lightweight LogSink for `:std/net/http/server` that suppresses per-request
-;;; INFO chatter during benchmarks while retaining ERROR diagnostics on stderr.
-(defstruct (quiet-http-sink BasicLogger) () final: #t)
-
-(defmethod {log quiet-http-sink}
-  (lambda (self record)
-    (when (<= (Record-level record) ERROR)
-      (displayln "[kontinuum-http ERROR] " (Record-msg record) (current-error-port))))
-  interface: Logger)
-(defmethod {start! quiet-http-sink} void interface: LogSink)
-(defmethod {stop! quiet-http-sink} void interface: LogSink)
-(@implement Logger quiet-http-sink)
-(@implement LogSink quiet-http-sink)
-
+;;; Quiet HTTP log sink delegated strictly through Tier-1 `HostHttpServerCap.`.
 (def (make-quiet-http-log-sink)
-  => LogSink
-  (LogSink (make-quiet-http-sink "/kontinuum/httpd" ERROR)))
+  (host-http-server-make-quiet-log-sink))
 
 ;;; Extract plain text from either a string or an OpenAI content-part list
 ;;; (`[{"type": "text", "text": "..."}, ...]`).

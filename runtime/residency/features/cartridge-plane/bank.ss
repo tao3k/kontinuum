@@ -11,7 +11,6 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :std/misc/ports
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  u32->hex8 f32vector->hex-be hex-be->f32vector)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle

@@ -603,7 +603,7 @@
   (let ((g (lambda (k d) (if (hash-key? info k) (hash-ref info k) d))))
     (string-append
       "  READY on http://127.0.0.1:" (number->string (g "port" 8080))
-      " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
+      " (HostHttpServerCap. + v0.19 Typed MOP)"
       " | Model: " (g "model" "")
       " | Backend: " (g "backend" "")
       " | Device: " (g "device" "")

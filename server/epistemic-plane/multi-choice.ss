@@ -22,7 +22,6 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
-        :std/net/http/server
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
         (only-in :clan/poo/object .call)
@@ -329,7 +328,7 @@
       (hash-put! kont-meta "per_choice_verify_passes" per-passes)
       kont-meta)))
 
-(def (%serve-multi-sync! (st : server-state) (resp : ResponseHandler)
+(def (%serve-multi-sync! (st : server-state) resp
                          (is-chat? : :boolean) (req-id : :string)
                          (fg : fanout-group) (leader : gen-req) (plen : :fixnum)
                          c4-receipt tool-spec rf-spec)
@@ -397,7 +396,7 @@
           (write-multi-choice-completion-response!
             resp is-chat? req-id s.model-name choices plen total-gen kont-meta)))))))
 
-(def (%serve-multi-sse! (st : server-state) (resp : ResponseHandler)
+(def (%serve-multi-sse! (st : server-state) resp
                         (is-chat? : :boolean) (req-id : :string)
                         (fg : fanout-group) (leader : gen-req) (plen : :fixnum)
                         c4-receipt tool-spec rf-spec (include-usage? : :boolean) (stop-seqs : :list))
@@ -528,7 +527,7 @@
 ;; Shares one read-only compiled `cdfa` across all `n` choices and frees it
 ;; strictly ONCE in `finally` after every choice has drained from the scheduler.
 (def (submit-and-serve-multi! (st : server-state)
-                              (resp : ResponseHandler)
+                              resp
                               (is-chat? : :boolean)
                               (req-id : :string)
                               (prompt-str : :string)

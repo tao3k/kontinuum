@@ -21,7 +21,7 @@
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-plas-capability
                  register-substrate-plas-capability!)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-kind host-process-current-pid))
 
@@ -618,8 +618,8 @@
     (let ((fi (with-catch (lambda (_) #f) (lambda () (host-storage-file-info path #f)))))
       (if (not fi)
         0
-        (if (or (not (eq? (file-info-type fi) 'regular))
-                (not (= (file-info-size fi) 24)))
+        (if (or (not (eq? (host-file-info-type fi) 'regular))
+                (not (= (host-file-info-size fi) 24)))
           -1
           (with-catch
             (lambda (_) -1)

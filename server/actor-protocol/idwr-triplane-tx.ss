@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
 
 (export tx-string-fnv64
         tx-file-fnv64
@@ -130,7 +130,7 @@
 (def (%path-is-symlink? (p : :string)) => :boolean
   (if (with-catch
         (lambda (_) #f)
-        (lambda () (eq? (file-info-type (host-storage-file-info p #f)) 'symbolic-link)))
+        (lambda () (eq? (host-file-info-type (host-storage-file-info p #f)) 'symbolic-link)))
     #t #f))
 
 ;; Resolve `rel` strictly inside `root-dir`, rejecting traversal and symlink escapes.

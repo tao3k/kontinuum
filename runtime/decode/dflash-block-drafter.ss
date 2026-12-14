@@ -18,8 +18,7 @@
 ;;;   - Strictly ZERO engine-side training/distillation, ZERO Python, ZERO C/FFI,
 ;;;     ZERO silent catches, ZERO `Any`, ZERO raw mutex.
 
-(import (only-in :std/misc/ports read-file-u8vector)
-        (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects

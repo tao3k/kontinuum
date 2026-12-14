@@ -15,7 +15,6 @@
 
 (import :std/encoding/json
         :std/format
-        :std/net/http/client
         :std/net/address
         :std/io
         :std/string/misc
@@ -26,7 +25,7 @@
         "live-suite-contract.ss"
         "live-suite-fixture.ss"
         "semantic-judge.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-transport-http-get host-transport-http-post host-transport-tcp-connect)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-transport-http-get host-transport-http-post host-transport-tcp-connect)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
 
 (export
@@ -152,8 +151,8 @@
                      ((string=? method "GET")  (host-transport-http-get url headers: hdrs))
                      ((string=? method "POST") (host-transport-http-post url headers: hdrs body: body-u8))
                      (else (error "unsupported live-suite HTTP method" method))))
-         (status   (Request-status req))
-         (raw-body (utf8->string (Request-content req)))
+         (status   (host-http-client-response-status req))
+         (raw-body (utf8->string (host-http-client-response-content req)))
          (dt-ms    (- (%now-ms) t0))
          (parsed   (with-catch
                      (lambda (_e) (hash ("raw" raw-body)))

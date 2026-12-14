@@ -9,7 +9,6 @@
 ;;; Strictly ZERO C/FFI, ZERO `c-ast`/`gpu-dsl` imports, ZERO `Any`, ZERO raw locks.
 
 (import :std/interface
-        (only-in :std/misc/ports read-file-u8vector)
         (only-in :clan/poo/object .def .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)

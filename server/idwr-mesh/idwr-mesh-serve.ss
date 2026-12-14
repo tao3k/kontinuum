@@ -39,7 +39,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-info host-transport-open-tcp-client))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-transport-open-tcp-client))
 
 (def (%mesh-gguf-file? name)
   (let ((n (string-length name)))
@@ -49,7 +49,7 @@
 (def (%mesh-discover-gguf-in-root root-dir family-substr)
   (and (string? root-dir)
        (host-storage-file-exists? root-dir)
-       (eq? (file-info-type (host-storage-file-info root-dir)) 'directory)
+       (eq? (host-file-info-type (host-storage-file-info root-dir)) 'directory)
        (let lp ((entries (host-storage-directory-files root-dir)))
          (if (null? entries)
            #f
@@ -57,7 +57,7 @@
                   (sub  (path-expand name root-dir))
                   (hit  (and (str-find-sub (string-downcase name) family-substr)
                              (host-storage-file-exists? sub)
-                             (eq? (file-info-type (host-storage-file-info sub)) 'directory)
+                             (eq? (host-file-info-type (host-storage-file-info sub)) 'directory)
                              (let lp2 ((fs (host-storage-directory-files sub)))
                                (cond
                                 ((null? fs) #f)

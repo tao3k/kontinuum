@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes))
 
 (export tcp-aead-available?
         tcp-aead-version-num
@@ -317,7 +318,7 @@
                             (tcp-derive-subkeys key32)
                             (values #f #f))))
       (let* ((ip-addr (tcp-parse-ipv-addr host-ip))
-             (salt4 (random-bytes 4))
+             (salt4 (host-entropy-bytes 4))
              (socks (make-vector nl #f))
              (seqs (make-vector nl 0))
              (actors (make-vector nl #f))

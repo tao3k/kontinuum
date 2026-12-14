@@ -35,7 +35,7 @@
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-lemma-capsule.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
@@ -329,11 +329,11 @@
     (lambda (_e) #f)
     (lambda ()
       (let ((info (host-storage-file-info path #f)))
-        (if (not (and (eq? (file-info-type info) 'regular)
-                      (>= (file-info-size info) 12)
-                      (<= (file-info-size info) 16777216)))
+        (if (not (and (eq? (host-file-info-type info) 'regular)
+                      (>= (host-file-info-size info) 12)
+                      (<= (host-file-info-size info) 16777216)))
           #f
-          (let* ((sz  (file-info-size info))
+          (let* ((sz  (host-file-info-size info))
                  (buf (make-u8vector sz 0))
                  (p   (host-storage-open-input-file path)))
             (dynamic-wind

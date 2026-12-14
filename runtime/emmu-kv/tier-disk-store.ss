@@ -52,7 +52,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export (struct-out emmu-disk-store)
@@ -155,12 +155,12 @@
 
 (def (%regular-file-exists? (path : :string))
   (let ((fi (%lstat-info path)))
-    (and fi (eq? (file-info-type fi) 'regular))))
+    (and fi (eq? (host-file-info-type fi) 'regular))))
 
 (def (%regular-file-size (path : :string))
   (let ((fi (%lstat-info path)))
-    (if (and fi (eq? (file-info-type fi) 'regular))
-      (file-info-size fi)
+    (if (and fi (eq? (host-file-info-type fi) 'regular))
+      (host-file-info-size fi)
       -1)))
 
 (def (%unlink-quiet! (path : :string))
@@ -169,7 +169,7 @@
 (def (%ensure-dir! (dir : :string))
   (with-catch void (lambda () (host-storage-create-directory* dir)))
   (let ((fi (%lstat-info dir)))
-    (and fi (eq? (file-info-type fi) 'directory))))
+    (and fi (eq? (host-file-info-type fi) 'directory))))
 
 ;; Fail-closed regular-file read without following symlinks.
 ;; Returns:
@@ -180,8 +180,8 @@
   (let ((fi (%lstat-info path)))
     (cond
       ((not fi) 'missing)
-      ((not (eq? (file-info-type fi) 'regular)) 'corrupt)
-      ((not (fx= (file-info-size fi) expected-size)) 'corrupt)
+      ((not (eq? (host-file-info-type fi) 'regular)) 'corrupt)
+      ((not (fx= (host-file-info-size fi) expected-size)) 'corrupt)
       (else
        (with-catch
         (lambda (_)
@@ -307,8 +307,8 @@
                          (char=? (string-ref khex 0) (string-ref shard-name 0))
                          (char=? (string-ref khex 1) (string-ref shard-name 1)))
                 (let ((fi (%lstat-info full)))
-                  (when (and fi (eq? (file-info-type fi) 'regular))
-                    (let ((sz (file-info-size fi)))
+                  (when (and fi (eq? (host-file-info-type fi) 'regular))
+                    (let ((sz (host-file-info-size fi)))
                       (when (fx= sz (fx+ +hdr-bytes+ (emmu-disk-store-block-bytes-f st)))
                         (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
                           (set! (emmu-disk-store-lru-clock st) tk)
@@ -346,7 +346,7 @@
                     (%unlink-quiet! full))
                    ((%valid-hex-str? fn 2)
                     (let ((fi (%lstat-info full)))
-                      (when (and fi (eq? (file-info-type fi) 'directory))
+                      (when (and fi (eq? (host-file-info-type fi) 'directory))
                         (%scan-shard-dir-locked! st fn full)))))))
              fns))
           (%evict-for-bytes-locked! st 0))

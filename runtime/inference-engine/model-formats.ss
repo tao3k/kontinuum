@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file))
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -272,7 +272,7 @@
 ;; Bounded chunked reader preventing Darwin `read(2)` EINVAL on `>= 2 GiB` GGUFs
 ;; and avoiding multi-GB Gambit heap allocation when only the GGUF header is needed.
 (def (%read-file-u8-prefix path max-bytes)
-  (let* ((fsz  (file-info-size (host-storage-file-info path)))
+  (let* ((fsz  (host-file-info-size (host-storage-file-info path)))
          (want (min fsz max-bytes))
          (buf  (make-u8vector want 0))
          (p    (host-storage-open-input-file (list path: path))))

@@ -35,7 +35,7 @@
                  policy-within-envelope?
                  make-default-sealed-policy)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export (struct-out overclock-telemetry-window)
@@ -583,7 +583,7 @@
 
 (def (self-evolution-save-lineage! (ctrl : self-evolution-controller) (path : :string)) => :void
   (let ((existing (%evo-lstat-info path)))
-    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+    (when (and existing (not (eq? (host-file-info-type existing) 'regular)))
       (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
   (let* ((snap     (self-evolution-controller-snapshot ctrl))
          (seq      (fx+ 1 (atomic-fxbox+/fetch! %evo-loop-atomic-seq 1 (memory-order acquire-release))))
@@ -597,7 +597,7 @@
           (newline op)
           (force-output op)))
       (let ((cur (%evo-lstat-info path)))
-        (when (and cur (not (eq? (file-info-type cur) 'regular)))
+        (when (and cur (not (eq? (host-file-info-type cur) 'regular)))
           (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
       (host-storage-rename-file tmp path)
       (set! renamed? #t)
@@ -609,9 +609,9 @@
 (def (self-evolution-load-lineage (path : :string))
   (let ((info (%evo-lstat-info path)))
     (unless (and info
-                 (eq? (file-info-type info) 'regular)
-                 (>= (file-info-size info) 0)
-                 (<= (file-info-size info) +evo-lineage-max-file-bytes+))
+                 (eq? (host-file-info-type info) 'regular)
+                 (>= (host-file-info-size info) 0)
+                 (<= (host-file-info-size info) +evo-lineage-max-file-bytes+))
       (error "self-evolution-load-lineage: refusing non-regular or oversize lineage file" path))
     (host-storage-call-with-input-file path
       (lambda (ip) (read-json ip %evo-json-read-opts)))))
@@ -623,9 +623,9 @@
   => :boolean
   (let ((info (and (string? path) (%evo-lstat-info path))))
     (if (not (and info
-                  (eq? (file-info-type info) 'regular)
-                  (>= (file-info-size info) 0)
-                  (<= (file-info-size info) +evo-lineage-max-file-bytes+)))
+                  (eq? (host-file-info-type info) 'regular)
+                  (>= (host-file-info-size info) 0)
+                  (<= (host-file-info-size info) +evo-lineage-max-file-bytes+)))
       #f
       (let ((loaded (with-catch
                       (lambda (e)

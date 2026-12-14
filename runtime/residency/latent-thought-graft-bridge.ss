@@ -41,7 +41,7 @@
                  gdn-hex64
                  gdn-fnv64-f32vector
                  gdn-u32-low)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export +kltc-version+
@@ -392,7 +392,7 @@
       (lambda ()
         (if (not (host-storage-file-exists? dest))
           (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest)))
-          (let ((sz (file-info-size (host-storage-file-info dest))))
+          (let ((sz (host-file-info-size (host-storage-file-info dest))))
             (if (> sz +kltc-max-bytes+)
               (values #f 413 (hash ("error" "capsule-file-too-large")
                                    ("size_bytes" sz)

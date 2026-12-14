@@ -17,7 +17,7 @@
         (only-in :clan/poo/object .o .ref .slot? .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file))
 
 (export (import: "types.ss")
         make-tensor-abi-iface
@@ -150,7 +150,7 @@
 ;; Verifies exact file bounds and reads finite F32 probes via `:std/vector/u8vector`.
 (def (openjev-head-verify-f32-spans (path : :string))
   (let-values (((data-base spans) (openjev-head-extract-spans path)))
-    (let* ((fsz (file-info-size (host-storage-file-info path)))
+    (let* ((fsz (host-file-info-size (host-storage-file-info path)))
            (tmp (make-u8vector 16 0))
            (p   (host-storage-open-input-file (list path: path)))
            (sum 0.0))

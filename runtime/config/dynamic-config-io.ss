@@ -13,7 +13,6 @@
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
 (import :std/encoding/json
-        (only-in :std/misc/ports read-file-string)
         (only-in :clan/poo/object .@ .slot? object?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/config/objects

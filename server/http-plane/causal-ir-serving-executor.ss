@@ -13,7 +13,6 @@
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!` calls.
 
 (import :std/format
-        :std/net/http/server
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl

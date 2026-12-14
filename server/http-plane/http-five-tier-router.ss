@@ -17,7 +17,6 @@
 
 (import :std/io
         :std/interface
-        :std/net/http/server
         :std/sync/atomic
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/telemetry/objects

@@ -8,7 +8,6 @@
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/atomic
-        :std/net/http/server
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/wire/http-json
@@ -461,7 +460,7 @@
       (if (fx> (string-length b) 0) (string-append a b) a))))
 
 (def (serve-sse-req! (st : server-state)
-                     (resp : ResponseHandler)
+                     resp
                      (is-chat? : :boolean)
                      (req-id : :string)
                      (req : gen-req)
@@ -597,7 +596,7 @@
                           (lambda () (on-complete-fn reason text)))))))))))))))))
 
 (def (serve-sync-req! (st : server-state)
-                      (resp : ResponseHandler)
+                      resp
                       (is-chat? : :boolean)
                       (req-id : :string)
                       (req : gen-req)

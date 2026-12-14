@@ -12,7 +12,6 @@
 
 (import :std/io
         :std/interface
-        :std/net/http/server
         :std/sync/atomic
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/types
@@ -508,7 +507,7 @@
 ;; Fast-Weight / explicit `hole_template` -> M-Cone hole fill), Tier 3 (Byte-DFA
 ;; forced-span + suffix drafter), and Tier 4 (progressive `.kbp` bit-plane) when
 ;; mounted, and returns `(values served? compiled-plan signal-summary)`.
-(def (try-serve-openai-span-fast-path! (resp : ResponseHandler)
+(def (try-serve-openai-span-fast-path! resp
                                        (is-chat? : :boolean)
                                        (stream? : :boolean)
                                        (req-id : :string)
@@ -763,7 +762,7 @@
 (def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor) (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
   (serve-live-convergence-turn! sup treq))
 
-(def (try-serve-openai-zero-gpu-under-pressure! (req : Request) (resp : ResponseHandler) (is-chat? : :boolean)
+(def (try-serve-openai-zero-gpu-under-pressure! req resp (is-chat? : :boolean)
                                                 (model-name : :string) (parsed-obj #f)) => :boolean
   (let ((obj (if (hash-table? parsed-obj) parsed-obj
                (with-catch (lambda (_e) #f) (lambda () (read-request-json req))))))

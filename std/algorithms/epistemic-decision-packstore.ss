@@ -41,7 +41,7 @@
         "epistemic-tlb-slab.ss"
         "epistemic-slab-packstore.ss"
         "epistemic-decision-collapse.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
@@ -305,7 +305,7 @@
 ;; Wait-free atomic staging with lstat no-follow target verification.
 (def (%write-atomic-file! (path : :string) (bytes : :u8vector)) => :boolean
   (let ((existing (%decision-lstat-info path)))
-    (if (and existing (not (eq? (file-info-type existing) 'regular)))
+    (if (and existing (not (eq? (host-file-info-type existing) 'regular)))
       #f
       (let* ((nonce (fx+ (atomic-fxbox-fetch-add! *packstore-tmp-nonce* 1 (memory-order acquire-release)) 1))
              (tmp   (string-append path ".tmp." (number->string (host-process-current-pid)) "." (number->string nonce))))
@@ -327,14 +327,14 @@
 (def (%read-file-bytes (path : :string))
   (let ((info (%decision-lstat-info path)))
     (if (not (and info
-                  (eq? (file-info-type info) 'regular)
-                  (>= (file-info-size info) 0)
-                  (<= (file-info-size info) +packstore-max-sidecar-bytes+)))
+                  (eq? (host-file-info-type info) 'regular)
+                  (>= (host-file-info-size info) 0)
+                  (<= (host-file-info-size info) +packstore-max-sidecar-bytes+)))
       #f
       (with-catch
         (lambda (_e) #f)
         (lambda ()
-          (let* ((sz   (file-info-size info))
+          (let* ((sz   (host-file-info-size info))
                  (buf  (make-u8vector sz 0))
                  (p    (host-storage-open-input-file path)))
             (unwind-protect

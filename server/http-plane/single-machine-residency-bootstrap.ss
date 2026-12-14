@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/reasoning/decision-head/decision-head
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-exists? host-storage-file-info))
 
 (export (struct-out single-machine-residency-binding)
         bootstrap-single-machine-residency!
@@ -70,7 +70,7 @@
     (lambda (_e) 0)
     (lambda ()
       (if (and (string? p) (host-storage-file-exists? p))
-        (file-info-size (host-storage-file-info p))
+        (host-file-info-size (host-storage-file-info p))
         0))))
 
 ;; Bootstrap single-authority `MemoryFloorGovernor`, admit `'primary-gen`, and wire

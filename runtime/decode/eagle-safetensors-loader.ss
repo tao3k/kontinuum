@@ -13,8 +13,7 @@
 ;;;   - Enforces strict bounds validation and `<= 110 MiB` unified-memory headroom
 ;;;     (`eagle-budget-admissible?`) before emitting a canonical `KEG3` byte buffer.
 
-(import (only-in :std/misc/ports read-file-u8vector)
-        (only-in :std/encoding/json string->json JSONReadOptions)
+(import (only-in :std/encoding/json string->json JSONReadOptions)
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le f32->u8v-le)
         :tao3k/kontinuum/std/contracts/objects

@@ -22,7 +22,6 @@
 ;;;   - Tamper-evident FNV-64 sealed hibernation manifest (`:std/encoding/json`).
 
 (import :std/encoding/json
-        :std/misc/ports
         :std/sync/atomic
         :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)

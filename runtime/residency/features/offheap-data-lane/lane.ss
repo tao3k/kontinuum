@@ -19,6 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :std/sync/atomic
         :std/sync/threads
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes)
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
 
 (export offheap-aead-available?
@@ -114,7 +115,7 @@
 
 (def (offheap-random-bytes (len : :fixnum)) => :u8vector
   (when (fx< len 0) (error "negative random length" len))
-  (if (fx= len 0) (make-u8vector 0) (random-bytes len)))
+  (if (fx= len 0) (make-u8vector 0) (host-entropy-bytes len)))
 
 (def (offheap-hkdf-sha256 (salt : :u8vector) (ikm : :u8vector)
                           (info : :u8vector) (okm-len : :fixnum)) => :u8vector

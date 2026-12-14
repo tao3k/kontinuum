@@ -15,6 +15,7 @@
         "host-io-clock-port-capability"
         "host-os-port-capability"
         "host-device-port-capability"
+        "host-http-port-capability"
         "compiler-exec-capability"
         "gpu-tape-capability"
         "quiescent-catalog-capability"

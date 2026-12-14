@@ -60,7 +60,7 @@
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 ;; Declarative Mutable Gene Descriptor (stored in `Evolvable.evolvable_genes`).
@@ -289,7 +289,7 @@
 
 (def (evolution-save-snapshot! contract path proto)
   (let ((existing (%evo-decl-lstat path)))
-    (when (and existing (not (eq? (file-info-type existing) 'regular)))
+    (when (and existing (not (eq? (host-file-info-type existing) 'regular)))
       (error "evolution-save-snapshot!: refusing non-regular target path" path)))
   (let* ((vproto   (validate contract proto))
          (js       (call-with-output-string
@@ -305,7 +305,7 @@
           (newline p)
           (force-output p)))
       (let ((cur (%evo-decl-lstat path)))
-        (when (and cur (not (eq? (file-info-type cur) 'regular)))
+        (when (and cur (not (eq? (host-file-info-type cur) 'regular)))
           (error "evolution-save-snapshot!: refusing non-regular target path" path)))
       (host-storage-rename-file tmp path)
       (set! renamed? #t)
@@ -317,9 +317,9 @@
 (def (evolution-load-snapshot contract path base-proto)
   (let ((info (%evo-decl-lstat path)))
     (unless (and info
-                 (eq? (file-info-type info) 'regular)
-                 (>= (file-info-size info) 0)
-                 (<= (file-info-size info) +evo-decl-max-snapshot-bytes+))
+                 (eq? (host-file-info-type info) 'regular)
+                 (>= (host-file-info-size info) 0)
+                 (<= (host-file-info-size info) +evo-decl-max-snapshot-bytes+))
       (error "evolution-load-snapshot: refusing non-regular or oversize snapshot file" path))
     (validate contract (json-proto-decode contract path base: base-proto file?: #t))))
 

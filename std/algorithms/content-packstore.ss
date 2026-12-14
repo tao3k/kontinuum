@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
@@ -90,14 +90,14 @@
 (def (%read-file-u8 (path : :string))
   (let ((info (%lstat-info path)))
     (if (not (and info
-                  (eq? (file-info-type info) 'regular)
-                  (>= (file-info-size info) 0)
-                  (<= (file-info-size info) +packstore-max-file-bytes+)))
+                  (eq? (host-file-info-type info) 'regular)
+                  (>= (host-file-info-size info) 0)
+                  (<= (host-file-info-size info) +packstore-max-file-bytes+)))
       #f
       (with-catch
         (lambda (_) #f)
         (lambda ()
-          (let* ((sz  (file-info-size info))
+          (let* ((sz  (host-file-info-size info))
                  (buf (make-u8vector sz 0)))
             (host-storage-call-with-input-file path
               (lambda (p)
@@ -112,7 +112,7 @@
 
 (def (%write-atomic-u8s! (path : :string) (tag : :string) (chunks : :list)) => :boolean
   (let ((existing (%lstat-info path)))
-    (if (and existing (not (eq? (file-info-type existing) 'regular)))
+    (if (and existing (not (eq? (host-file-info-type existing) 'regular)))
       #f
       (let ((tmp (%next-tmp-path path tag)))
         (with-catch
@@ -519,9 +519,9 @@
     #f
     (let ((existing (%lstat-info path)))
       (cond
-        ((and existing (not (eq? (file-info-type existing) 'regular)))
+        ((and existing (not (eq? (host-file-info-type existing) 'regular)))
          #f)
-        ((and existing (> (file-info-size existing) 0))
+        ((and existing (> (host-file-info-size existing) 0))
          (let ((buf (%read-file-u8 path)))
            (and buf (%pack-hydrate-from-bytes path buf))))
         (else

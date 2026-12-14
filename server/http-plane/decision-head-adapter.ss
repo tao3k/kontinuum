@@ -13,8 +13,10 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO `:t`/`Any`.
 
-(import :std/net/http/server
-        :std/time/timeout
+(import (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-response-write!
+                 host-http-server-make-static-mux
+                 host-http-server-start!)
         :std/sync/atomic
         (only-in :clan/poo/object .def .call)
         :tao3k/kontinuum/std/contracts/objects
@@ -46,7 +48,7 @@
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
 ;; Validates `decision_request` BEFORE opening SSE headers so malformed payloads
 ;; return clean HTTP 400 JSON without ever touching `rt.mu`.
-(def (%emit-decision-head-payload! (resp : ResponseHandler)
+(def (%emit-decision-head-payload! resp
                                    (is-chat? : :boolean)
                                    (stream? : :boolean)
                                    (req-id : :string)
@@ -85,7 +87,7 @@
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
 ;; Validates `decision_request`, tries 0-GPU Tier-0 collapse first, and
 ;; checks GPU/breaker/hibernation admission BEFORE committing HTTP 200 SSE headers.
-(def (try-serve-decision-head-request! (resp : ResponseHandler)
+(def (try-serve-decision-head-request! resp
                                        (is-chat? : :boolean)
                                        (stream? : :boolean)
                                        (req-id : :string)
@@ -150,26 +152,26 @@
 ;; Sealed 5-Route OpenAI Live HTTP Server Mux over `live-decision-head-runtime`.
 ;; HTTP 400 validation failures increment `rejected-count` atomically without
 ;; acquiring `rt.mu` so invalid requests never stall behind GPU execution.
-(def (make-live-decision-head-http-mux (rt : live-decision-head-runtime)) => ServerMux
+(def (make-live-decision-head-http-mux (rt : live-decision-head-runtime))
   (let ((seq (make-atomic-fxbox 0))
         (mname (live-decision-head-runtime-model-name rt)))
-    (def (handle-health (_req : Request) (resp : ResponseHandler))
+    (def (handle-health _req resp)
       (poll-serve-dynamic-config-throttled!)
       (write-json-response! resp OK
         (hash ("status" "ok")
               ("model" mname)
               ("admitted_routes" 5)
               ("decision_head" (live-decision-head-runtime-telemetry rt)))))
-    (def (handle-models (_req : Request) (resp : ResponseHandler))
-      (ResponseHandler-write! resp OK '(("Content-Type" . "application/json"))
-                              (encode-openai-model-list-json-u8 mname (now-epoch-s) "kontinuum")))
-    (def (handle-metrics (_req : Request) (resp : ResponseHandler))
+    (def (handle-models _req resp)
+      (host-http-response-write! resp OK '(("Content-Type" . "application/json"))
+                                 (encode-openai-model-list-json-u8 mname (now-epoch-s) "kontinuum")))
+    (def (handle-metrics _req resp)
       (poll-serve-dynamic-config-throttled!)
       (write-json-response! resp OK
         (hash ("model" mname)
               ("decision_head" (live-decision-head-runtime-telemetry rt)))))
     (def (handle-gen (is-chat? : :boolean))
-      (lambda ((req : Request) (resp : ResponseHandler))
+      (lambda (req resp)
         (poll-serve-dynamic-config-throttled!)
         (if (live-decision-head-runtime-closed? rt)
           (write-openai-error! resp Service-Unavailable
@@ -201,14 +203,14 @@
                         "server_error"
                         "memory_budget_exceeded"))
                     (decision-head-generate-chat! rt req-id mname is-chat? stream? resp obj)))))))))
-    (new-static-mux
-      path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
-      path: (assert-admitted-server-route! "/v1/models") (new-closure-handler handle-models)
-      path: (assert-admitted-server-route! "/metrics") (new-closure-handler handle-metrics)
-      path: (assert-admitted-server-route! "/v1/chat/completions") (new-closure-handler (handle-gen #t))
-      path: (assert-admitted-server-route! "/v1/completions") (new-closure-handler (handle-gen #f)))))
+    (host-http-server-make-static-mux
+      (list (cons (assert-admitted-server-route! "/health") handle-health)
+            (cons (assert-admitted-server-route! "/v1/models") handle-models)
+            (cons (assert-admitted-server-route! "/metrics") handle-metrics)
+            (cons (assert-admitted-server-route! "/v1/chat/completions") (handle-gen #t))
+            (cons (assert-admitted-server-route! "/v1/completions") (handle-gen #f))))))
 
-;; Start a live `:std/net/http/server` bound to `127.0.0.1:<port>` on the sealed 5 routes.
+;; Start an HTTP server bound to `127.0.0.1:<port>` via Tier-1 `HostHttpServerCap.`.
 (def (start-live-decision-head-http-server! (model-dir : :string)
                                             (port-num : :fixnum)
                                             (dtype-req : :string := "q4_0")
@@ -217,15 +219,13 @@
     (unless (live-decision-head-runtime? rt)
       (error "start-live-decision-head-http-server!: failed to mount DecisionHead runtime" model-dir))
     (set-default-live-decision-head-runtime! rt)
-    (let ((httpd (new-http-server
-                   (ServerConfig
-                     mux: (make-live-decision-head-http-mux rt)
-                     log: (make-quiet-http-log-sink)
-                     listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
-                     max-connections: 128
-                     request-timeout: (IOTimeout 30)
-                     response-timeout: (IOTimeout 120)))))
-      (Server-start! httpd)
+    (let ((httpd (host-http-server-start!
+                   mux: (make-live-decision-head-http-mux rt)
+                   log: (make-quiet-http-log-sink)
+                   listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
+                   max-connections: 128
+                   request-timeout-s: 30
+                   response-timeout-s: 120)))
       (values httpd rt))))
 
 ;; ============================================================================

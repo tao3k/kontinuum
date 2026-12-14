@@ -30,7 +30,7 @@
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-delete-file host-storage-file-info))
 
 (export
   ;; Constants
@@ -225,7 +225,7 @@
                 (lambda () (host-storage-file-info path #f)))))
     (cond
       ((not info) 'skipped-missing)
-      ((eq? (file-info-type info) 'regular)
+      ((eq? (host-file-info-type info) 'regular)
        (:- (with-catch (lambda (_) 'skipped-missing)
              (lambda ()
                (host-storage-delete-file path)

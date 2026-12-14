@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile)
         "config-guard.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-create-directory* host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-create-directory* host-storage-file-exists? host-storage-file-info))
 
 (export
   %dc-json-read-opts
@@ -43,7 +43,7 @@
 
 (def (dc-file-mtime-sec path)
   (if (host-storage-file-exists? path)
-    (time->seconds (file-info-last-modification-time (host-storage-file-info path #t)))
+    (host-file-info-mtime-s (host-storage-file-info path #t))
     -1.0))
 
 (def (dc-ensure-dir! dir)

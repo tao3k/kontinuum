@@ -14,7 +14,6 @@
 (import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :std/sync/threads
-        :std/net/http/server
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
@@ -501,7 +500,7 @@
                                    (model-name : :string)
                                    (is-chat? : :boolean)
                                    (stream? : :boolean)
-                                   (resp : ResponseHandler)
+                                   resp
                                    obj)
   (let* ((msgs (json-get obj "messages"))
          (et-raw (json-get obj "enable_thinking"))

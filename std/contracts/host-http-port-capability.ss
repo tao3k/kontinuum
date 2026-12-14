@@ -1,0 +1,446 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Tier-1 POO CLOS-MOP Host HTTP Server & Host Entropy Capability Ports
+;;; (`std/contracts/host-http-port-capability.ss`).
+;;;
+;;; Completes Kontinuum's 12-Slice Orthogonal Physical-World Port Architecture
+;;; alongside `blind-gpu-device-capability.ss`, `host-os-port-capability.ss`,
+;;; `host-io-clock-port-capability.ss`, and `host-device-port-capability.ss`:
+;;;   11. `HostHttpServerCap.` (`host.http-server`) — HTTP server lifecycle,
+;;;       static route mux, quiet log sink, and polymorphic request/response wire
+;;;   12. `HostEntropyCap.`    (`host.entropy`)     — OS CSPRNG & deterministic
+;;;       seeded hermetic SplitMix64 PRNG
+;;;
+;;; This module is the SOLE production module across all 8 pure-Scheme planes
+;;; permitted to import `:std/net/http/server` or `:std/crypto/random`.
+;;; Proven in `dev/proofs/lean/TotalHttpEntropyStorageDecouplingSafety.lean`.
+;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
+
+(import :std/sync/atomic
+        :std/interface
+        :std/io
+        :std/log
+        :std/time/timeout
+        :std/net/http/server
+        (only-in :std/crypto/random random-bytes)
+        (only-in :clan/poo/object .def .o .@ .mix)
+        (rename-in (only-in :clan/poo/type define-type Record) (Record PooRecord))
+        "types.ss"
+        "capability-mop.ss")
+
+(export
+  ;; HTTP Status Constants & Status Code Extractor
+  OK Created No-Content
+  Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
+  Conflict
+  Internal-Server-Error Service-Unavailable Gateway-Timeout
+  host-http-status-code
+  ;; Slice #11: HostHttpServerCap. (`host.http-server`)
+  HostHttpServerContract HostHttpServerCap. PosixHostHttpServerCap.
+  make-host-http-server-capability
+  make-hermetic-host-http-server-capability
+  host-http-server-capability?
+  register-host-http-server-capability!
+  unregister-host-http-server-capability!
+  active-host-http-server-capability
+  with-host-http-server-capability
+  ;; Host HTTP Server Lifecycle & Wire Facade
+  host-http-server-make-static-mux
+  host-http-server-make-quiet-log-sink
+  host-http-server-start!
+  host-http-server-stop!
+  host-http-request-body
+  host-http-response-write!
+  host-http-response-begin!
+  ;; Hermetic HTTP Request / Response / Server Inspection & Dispatch
+  make-hermetic-http-request
+  hermetic-http-request?
+  hermetic-http-request-method
+  hermetic-http-request-path
+  hermetic-http-request-headers
+  make-hermetic-http-response
+  hermetic-http-response?
+  hermetic-http-response-status
+  hermetic-http-response-headers
+  hermetic-http-response-body
+  hermetic-http-response-body-string
+  hermetic-http-mux?
+  hermetic-http-server?
+  hermetic-http-server-listen
+  hermetic-http-server-stopped?
+  hermetic-http-server-dispatch!
+  hermetic-http-server-active-count
+  ;; Slice #12: HostEntropyCap. (`host.entropy`)
+  HostEntropyContract HostEntropyCap. OsHostEntropyCap.
+  make-host-entropy-capability
+  make-hermetic-host-entropy-capability
+  host-entropy-capability?
+  register-host-entropy-capability!
+  unregister-host-entropy-capability!
+  active-host-entropy-capability
+  with-host-entropy-capability
+  host-entropy-bytes)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; ── Shared Lock-Free CAS-COW Helpers ───────────────────────────────────────
+
+(def (%http-cas-update-box! abox fn)
+  (let lp ()
+    (let* ((old (atomic-box-ref abox (memory-order acquire)))
+           (nxt (fn old)))
+      (if (eq? (atomic-box-compare-and-swap! abox old nxt (memory-order acquire-release)) old)
+        nxt
+        (lp)))))
+
+(def (host-http-status-code st) => :fixnum
+  (cond
+    ((fixnum? st) st)
+    ((Status? st) (:- (Status-code st) :fixnum))
+    (else 500)))
+
+;; ── Quiet POSIX HTTP LogSink (Isolated Inside Tier-1 Port) ─────────────────
+
+(defstruct (%posix-quiet-http-sink BasicLogger) () final: #t)
+
+(defmethod {log %posix-quiet-http-sink}
+  (lambda (_self record)
+    (when (<= (Record-level record) ERROR)
+      (displayln "[kontinuum-http ERROR] " (Record-msg record) (current-error-port))))
+  interface: Logger)
+
+(defmethod {start! %posix-quiet-http-sink} void interface: LogSink)
+(defmethod {stop! %posix-quiet-http-sink} void interface: LogSink)
+(@implement Logger %posix-quiet-http-sink)
+(@implement LogSink %posix-quiet-http-sink)
+
+(def (%posix-make-quiet-log-sink)
+  (LogSink (make-%posix-quiet-http-sink "/kontinuum/httpd" ERROR)))
+
+;; ── Hermetic HTTP Request, Response, Mux & Server Structures ───────────────
+
+(defstruct %hermetic-http-request (method path headers body-u8) final: #t)
+
+(defstruct %hermetic-http-response (status-box headers-box body-box writer-box) final: #t)
+
+(defstruct hermetic-http-mux (routes) final: #t)
+
+(defstruct hermetic-http-server (id listen mux stopped-box active-box) final: #t)
+
+(def hermetic-http-request? %hermetic-http-request?)
+(def hermetic-http-request-method %hermetic-http-request-method)
+(def hermetic-http-request-path %hermetic-http-request-path)
+(def hermetic-http-request-headers %hermetic-http-request-headers)
+(def hermetic-http-response? %hermetic-http-response?)
+
+(def (make-hermetic-http-request (method : :string)
+                                 (path : :string)
+                                 (body-u8 '#u8())
+                                 (headers : :list := '()))
+  (let ((u8 (cond
+              ((u8vector? body-u8) body-u8)
+              ((string? body-u8)   (string->utf8 body-u8))
+              (else                '#u8()))))
+    (make-%hermetic-http-request method path headers u8)))
+
+(def (make-hermetic-http-response)
+  (make-%hermetic-http-response (make-atomic-box #f)
+                                (make-atomic-box '())
+                                (make-atomic-box '#u8())
+                                (make-atomic-box #f)))
+
+(def (hermetic-http-response-status (resp : %hermetic-http-response))
+  (atomic-box-ref (%hermetic-http-response-status-box resp) (memory-order acquire)))
+
+(def (hermetic-http-response-headers (resp : %hermetic-http-response)) => :list
+  (:- (atomic-box-ref (%hermetic-http-response-headers-box resp) (memory-order acquire)) :list))
+
+(def (hermetic-http-response-body (resp : %hermetic-http-response)) => :u8vector
+  (let ((bw (atomic-box-ref (%hermetic-http-response-writer-box resp) (memory-order acquire))))
+    (if bw
+      (begin
+        (BufferedWriter-flush bw)
+        (:- (get-memory-output-u8vector bw) :u8vector))
+      (:- (atomic-box-ref (%hermetic-http-response-body-box resp) (memory-order acquire)) :u8vector))))
+
+(def (hermetic-http-response-body-string (resp : %hermetic-http-response)) => :string
+  (utf8->string (hermetic-http-response-body resp)))
+
+(def (hermetic-http-server-stopped? (srv : hermetic-http-server)) => :boolean
+  (fx= (atomic-fxbox-ref (hermetic-http-server-stopped-box srv) (memory-order acquire)) 1))
+
+;; ── Polymorphic HTTP Request / Response Wire Facade ────────────────────────
+
+(def (host-http-request-body req) => BufferedReader
+  (if (%hermetic-http-request? req)
+    (:- (open-buffered-reader (%hermetic-http-request-body-u8 req)) BufferedReader)
+    (:- (Request-body req) BufferedReader)))
+
+(def (host-http-response-write! resp status (headers : :list) (body-u8 : :u8vector)) => :void
+  (if (%hermetic-http-response? resp)
+    (begin
+      (atomic-box-set! (%hermetic-http-response-status-box resp) status (memory-order release))
+      (atomic-box-set! (%hermetic-http-response-headers-box resp) headers (memory-order release))
+      (atomic-box-set! (%hermetic-http-response-body-box resp) body-u8 (memory-order release))
+      (void))
+    (ResponseHandler-write! resp status headers body-u8)))
+
+(def (host-http-response-begin! resp status (headers : :list)) => BufferedWriter
+  (if (%hermetic-http-response? resp)
+    (let ((bw (open-buffered-writer #f)))
+      (atomic-box-set! (%hermetic-http-response-status-box resp) status (memory-order release))
+      (atomic-box-set! (%hermetic-http-response-headers-box resp) headers (memory-order release))
+      (atomic-box-set! (%hermetic-http-response-writer-box resp) bw (memory-order release))
+      (:- bw BufferedWriter))
+    (:- (ResponseHandler-begin! resp status headers) BufferedWriter)))
+
+;; ── 11. HostHttpServerCap. (`host.http-server`) ────────────────────────────
+
+(define-type HostHttpServerContract
+  (.mix (PooRecord make-static-mux:     [ProcedureType]
+                   make-quiet-log-sink: [ProcedureType]
+                   start-server!:       [ProcedureType]
+                   stop-server!:        [ProcedureType])
+        CapabilitySliceContract))
+
+(.def (HostHttpServerCap. self [CapabilitySliceBase.])
+  feature-name: 'host-http-server-capability
+  slice-name:   'host.http-server
+  .contract:    HostHttpServerContract)
+
+(def (%posix-http-make-static-mux (routes : :list))
+  (let lp ((xs routes) (args '()))
+    (if (null? xs)
+      (apply new-static-mux (reverse args))
+      (let* ((entry (car xs))
+             (path  (car entry))
+             (fn    (cdr entry)))
+        (lp (cdr xs)
+            (cons (new-closure-handler fn)
+                  (cons path
+                        (cons path: args))))))))
+
+(def (%posix-http-start-server! mux listen log-sink max-conns req-to-s resp-to-s)
+  (let ((httpd (new-http-server
+                 (ServerConfig
+                   mux: mux
+                   log: (or log-sink (%posix-make-quiet-log-sink))
+                   listen: listen
+                   max-connections: max-conns
+                   request-timeout: (IOTimeout req-to-s)
+                   response-timeout: (IOTimeout resp-to-s)))))
+    (Server-start! httpd)
+    httpd))
+
+(def (%posix-http-stop-server! httpd)
+  (when httpd
+    (Server-stop! httpd))
+  (void))
+
+(.def (PosixHostHttpServerCap. self [HostHttpServerCap.])
+  provider-id:         'posix-host-http-server
+  registered?:         #t
+  make-static-mux:     %posix-http-make-static-mux
+  make-quiet-log-sink: %posix-make-quiet-log-sink
+  start-server!:       %posix-http-start-server!
+  stop-server!:        %posix-http-stop-server!)
+
+(def (make-host-http-server-capability (id : :symbol)
+                                       (%mk-mux #f)
+                                       (%mk-log #f)
+                                       (%start! #f)
+                                       (%stop! #f))
+  (.mix (.o provider-id:         id
+            registered?:         #t
+            make-static-mux:     (or %mk-mux %posix-http-make-static-mux)
+            make-quiet-log-sink: (or %mk-log %posix-make-quiet-log-sink)
+            start-server!:       (or %start! %posix-http-start-server!)
+            stop-server!:        (or %stop! %posix-http-stop-server!))
+        HostHttpServerCap.))
+
+(def (%alist-remove-id xs target-id)
+  (let lp ((cur xs) (acc '()))
+    (if (null? cur)
+      (reverse acc)
+      (if (fx= (caar cur) target-id)
+        (lp (cdr cur) acc)
+        (lp (cdr cur) (cons (car cur) acc))))))
+
+(def (make-hermetic-host-http-server-capability)
+  (let ((next-id-box (make-atomic-fxbox 1))
+        (servers-box (make-atomic-box '()))
+        (active-box  (make-atomic-fxbox 0)))
+    (.mix (.o provider-id: 'hermetic-host-http-server
+              registered?: #t
+              active-servers-box: active-box
+              registry-box: servers-box
+              make-static-mux:
+                (lambda (routes)
+                  (hermetic-http-mux (if (list? routes) routes '())))
+              make-quiet-log-sink:
+                (lambda ()
+                  (vector 'hermetic-http-log-sink))
+              start-server!:
+                (lambda (mux listen _log _max-conns _req-to-s _resp-to-s)
+                  (let* ((sid (atomic-fxbox-fetch-add! next-id-box 1 (memory-order acquire-release)))
+                         (srv (hermetic-http-server
+                                sid listen mux (make-atomic-fxbox 0) active-box)))
+                    (atomic-fxbox-fetch-add! active-box 1 (memory-order acquire-release))
+                    (%http-cas-update-box! servers-box (lambda (xs) (cons (cons sid srv) xs)))
+                    srv))
+              stop-server!:
+                (lambda (srv)
+                  (when (hermetic-http-server? srv)
+                    (let ((sbox (hermetic-http-server-stopped-box srv)))
+                      (when (fx= (atomic-fxbox-compare-and-swap! sbox 0 1 (memory-order acquire-release)) 0)
+                        (atomic-fxbox-fetch-sub! (hermetic-http-server-active-box srv) 1 (memory-order acquire-release))
+                        (let ((sid (hermetic-http-server-id srv)))
+                          (%http-cas-update-box! servers-box (lambda (xs) (%alist-remove-id xs sid)))))))
+                  (void)))
+          HostHttpServerCap.)))
+
+(def (hermetic-http-server-active-count cap) => :fixnum
+  (:- (atomic-fxbox-ref (.@ cap active-servers-box) (memory-order acquire)) :fixnum))
+
+(def (hermetic-http-server-dispatch! (srv : hermetic-http-server)
+                                     (method : :string)
+                                     (path : :string)
+                                     (body-u8 '#u8())
+                                     (headers : :list := '()))
+  => %hermetic-http-response
+  (let ((resp (make-hermetic-http-response)))
+    (cond
+      ((hermetic-http-server-stopped? srv)
+       (host-http-response-write! resp Service-Unavailable
+                                  '(("Content-Type" . "text/plain"))
+                                  (string->utf8 "hermetic-http-server stopped"))
+       resp)
+      (else
+       (let* ((mux    (hermetic-http-server-mux srv))
+              (routes (if (hermetic-http-mux? mux) (hermetic-http-mux-routes mux) '()))
+              (entry  (assoc path routes)))
+         (if (not entry)
+           (begin
+             (host-http-response-write! resp Not-Found
+                                        '(("Content-Type" . "text/plain"))
+                                        (string->utf8 "not found"))
+             resp)
+           (let ((req (make-hermetic-http-request method path body-u8 headers)))
+             ((cdr entry) req resp)
+             resp)))))))
+
+(def (host-http-server-capability? x) => :boolean
+  (capability-slice-instance? x HostHttpServerCap.))
+
+(def (register-host-http-server-capability! cap)
+  (register-capability-slice! 'host.http-server cap))
+(def (unregister-host-http-server-capability!)
+  (unregister-capability-slice! 'host.http-server))
+(def (active-host-http-server-capability)
+  (or (active-capability-slice 'host.http-server) PosixHostHttpServerCap.))
+(def (with-host-http-server-capability cap thunk)
+  (with-capability-slice 'host.http-server cap thunk))
+
+(def (host-http-server-make-static-mux (routes : :list))
+  ((.@ (active-host-http-server-capability) make-static-mux) routes))
+
+(def (host-http-server-make-quiet-log-sink)
+  ((.@ (active-host-http-server-capability) make-quiet-log-sink)))
+
+(def (host-http-server-start! mux: mux
+                              listen: listen
+                              log: (log-sink #f)
+                              max-connections: (max-conns 512)
+                              request-timeout-s: (req-to-s 30)
+                              response-timeout-s: (resp-to-s 300))
+  ((.@ (active-host-http-server-capability) start-server!)
+   mux listen log-sink max-conns req-to-s resp-to-s))
+
+(def (host-http-server-stop! httpd) => :void
+  ((.@ (active-host-http-server-capability) stop-server!) httpd)
+  (void))
+
+;; ── 12. HostEntropyCap. (`host.entropy`) ───────────────────────────────────
+
+(define-type HostEntropyContract
+  (.mix (PooRecord draw-bytes: [ProcedureType])
+        CapabilitySliceContract))
+
+(.def (HostEntropyCap. self [CapabilitySliceBase.])
+  feature-name: 'host-entropy-capability
+  slice-name:   'host.entropy
+  .contract:    HostEntropyContract)
+
+(def (%os-entropy-draw-bytes (len : :fixnum)) => :u8vector
+  (if (fx<= len 0)
+    (make-u8vector 0)
+    (:- (random-bytes len) :u8vector)))
+
+(.def (OsHostEntropyCap. self [HostEntropyCap.])
+  provider-id: 'os-host-entropy
+  registered?: #t
+  draw-bytes:  %os-entropy-draw-bytes)
+
+(def (make-host-entropy-capability (id : :symbol) (%draw #f))
+  (.mix (.o provider-id: id
+            registered?: #t
+            draw-bytes:  (or %draw %os-entropy-draw-bytes))
+        HostEntropyCap.))
+
+(def +entropy-u64-mask+ #xffffffffffffffff)
+(def +entropy-sm64-gamma+ #x9e3779b97f4a7c15)
+
+(def (%entropy-splitmix64-step (z0 : :integer)) => :integer
+  (let* ((s  (bitwise-and (+ z0 +entropy-sm64-gamma+) +entropy-u64-mask+))
+         (z1 (bitwise-and (* (bitwise-xor s (arithmetic-shift s -30)) #xbf58476d1ce4e5b9) +entropy-u64-mask+))
+         (z2 (bitwise-and (* (bitwise-xor z1 (arithmetic-shift z1 -27)) #x94d049bb133111eb) +entropy-u64-mask+)))
+    (bitwise-xor z2 (arithmetic-shift z2 -31))))
+
+(def (make-hermetic-host-entropy-capability (seed : :integer := #x517cc1b727220a95))
+  (let ((st-box (make-atomic-box (bitwise-and seed +entropy-u64-mask+))))
+    (.mix (.o provider-id: 'hermetic-host-entropy
+              registered?: #t
+              entropy-state-box: st-box
+              draw-bytes:
+                (lambda (len)
+                  (let ((n (if (and (fixnum? len) (fx> len 0)) (:- len :fixnum) 0)))
+                    (if (fx= n 0)
+                      (make-u8vector 0)
+                      (let* ((words (fxquotient (fx+ n 7) 8))
+                             (base-s
+                               (let lp ()
+                                 (let* ((old (:- (atomic-box-ref st-box (memory-order acquire)) :integer))
+                                        (nxt (bitwise-and (+ old (* words +entropy-sm64-gamma+)) +entropy-u64-mask+)))
+                                   (if (eq? (atomic-box-compare-and-swap! st-box old nxt (memory-order acquire-release)) old)
+                                     old
+                                     (lp)))))
+                             (out (make-u8vector n 0)))
+                        (let lp ((i 0) (cur base-s))
+                          (when (fx< i n)
+                            (let* ((w   (%entropy-splitmix64-step cur))
+                                   (nxt (bitwise-and (+ cur +entropy-sm64-gamma+) +entropy-u64-mask+)))
+                              (let blp ((b 0))
+                                (when (and (fx< b 8) (fx< (fx+ i b) n))
+                                  (u8vector-set! out (fx+ i b)
+                                                 (:- (bitwise-and (arithmetic-shift w (fx* -8 b)) #xff) :fixnum))
+                                  (blp (fx+ b 1))))
+                              (lp (fx+ i 8) nxt))))
+                        out)))))
+          HostEntropyCap.)))
+
+(def (host-entropy-capability? x) => :boolean
+  (capability-slice-instance? x HostEntropyCap.))
+
+(def (register-host-entropy-capability! cap)
+  (register-capability-slice! 'host.entropy cap))
+(def (unregister-host-entropy-capability!)
+  (unregister-capability-slice! 'host.entropy))
+(def (active-host-entropy-capability)
+  (or (active-capability-slice 'host.entropy) OsHostEntropyCap.))
+(def (with-host-entropy-capability cap thunk)
+  (with-capability-slice 'host.entropy cap thunk))
+
+(def (host-entropy-bytes (len : :fixnum)) => :u8vector
+  (:- ((.@ (active-host-entropy-capability) draw-bytes) len) :u8vector))

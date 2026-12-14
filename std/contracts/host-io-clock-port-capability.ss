@@ -30,7 +30,10 @@
                  write-file-u8vector)
         (only-in :std/net/http/client
                  http-get
-                 http-post)
+                 http-post
+                 Request-status
+                 Request-content
+                 Request-headers)
         (only-in :clan/poo/object .def .o .@ .mix)
         (only-in :clan/poo/type define-type Record)
         "types.ss"
@@ -82,6 +85,9 @@
   host-storage-write-file-u8vector
   host-storage-file-exists?
   host-storage-file-info
+  host-file-info-type
+  host-file-info-size
+  host-file-info-mtime-s
   host-storage-file-size
   host-storage-file-type
   host-storage-delete-file
@@ -98,7 +104,13 @@
   host-transport-tcp-connect
   host-transport-tcp-listen
   host-transport-http-get
-  host-transport-http-post)
+  host-transport-http-post
+  make-hermetic-http-client-response
+  hermetic-http-client-response?
+  host-http-client-response-status
+  host-http-client-response-content
+  host-http-client-response-headers
+  host-http-client-response-text)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -440,8 +452,11 @@
                 file-info:
                   (lambda (p _rest)
                     (let ((v (%lookup p)))
-                      (unless v (error "hermetic-host-storage: file not found" p))
-                      (vector 'hermetic-file-info 'regular (%vfs-payload-size v))))
+                      (cond
+                        (v (vector 'hermetic-file-info 'regular (%vfs-payload-size v) (host-clock-now-s)))
+                        ((%alist-get (:- (atomic-box-ref dirs-box (memory-order acquire)) :list) p)
+                         (vector 'hermetic-file-info 'directory 0 (host-clock-now-s)))
+                        (else (error "hermetic-host-storage: file not found" p)))))
                 file-size:
                   (lambda (p)
                     (let ((v (%lookup p)))
@@ -562,6 +577,19 @@
   ((.@ (active-host-storage-capability) file-exists?) p rest))
 (def (host-storage-file-info p . rest)
   ((.@ (active-host-storage-capability) file-info) p rest))
+(def (host-file-info-type fi)
+  (if (and (vector? fi) (fx>= (vector-length fi) 3) (eq? (vector-ref fi 0) 'hermetic-file-info))
+    (vector-ref fi 1)
+    (file-info-type fi)))
+(def (host-file-info-size fi) => :integer
+  (if (and (vector? fi) (fx>= (vector-length fi) 3) (eq? (vector-ref fi 0) 'hermetic-file-info))
+    (:- (vector-ref fi 2) :integer)
+    (:- (file-info-size fi) :integer)))
+(def (host-file-info-mtime-s fi) => :flonum
+  (if (and (vector? fi) (fx>= (vector-length fi) 4) (eq? (vector-ref fi 0) 'hermetic-file-info))
+    (let ((m (vector-ref fi 3)))
+      (if (flonum? m) (:- m :flonum) (:- (exact->inexact m) :flonum)))
+    (:- (exact->inexact (time->seconds (file-info-last-modification-time fi))) :flonum)))
 (def (host-storage-file-size p)
   ((.@ (active-host-storage-capability) file-size) p))
 (def (host-storage-file-type p)
@@ -657,3 +685,35 @@
   ((.@ (active-host-transport-capability) http-get) url headers))
 (def (host-transport-http-post url headers: (headers #f) body: (body #f))
   ((.@ (active-host-transport-capability) http-post) url headers body))
+
+;; Pure-Scheme Hermetic HTTP Client Response + Polymorphic Accessors
+(defstruct %hermetic-http-client-response (status headers content) final: #t)
+
+(def hermetic-http-client-response? %hermetic-http-client-response?)
+
+(def (make-hermetic-http-client-response (status : :fixnum)
+                                         (content '#u8())
+                                         (headers : :list := '()))
+  (let ((u8 (cond
+              ((u8vector? content) content)
+              ((string? content)   (string->utf8 content))
+              (else                '#u8()))))
+    (make-%hermetic-http-client-response status headers u8)))
+
+(def (host-http-client-response-status resp) => :fixnum
+  (if (%hermetic-http-client-response? resp)
+    (:- (%hermetic-http-client-response-status resp) :fixnum)
+    (:- (Request-status resp) :fixnum)))
+
+(def (host-http-client-response-content resp) => :u8vector
+  (if (%hermetic-http-client-response? resp)
+    (:- (%hermetic-http-client-response-content resp) :u8vector)
+    (:- (Request-content resp) :u8vector)))
+
+(def (host-http-client-response-headers resp) => :list
+  (if (%hermetic-http-client-response? resp)
+    (:- (%hermetic-http-client-response-headers resp) :list)
+    (:- (Request-headers resp) :list)))
+
+(def (host-http-client-response-text resp) => :string
+  (utf8->string (host-http-client-response-content resp)))

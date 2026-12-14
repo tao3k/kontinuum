@@ -10,7 +10,6 @@
 ;;; Strictly ZERO raw mutexes (`:std/sync/atomic`), ZERO `Any`, ZERO `eval`.
 
 (import :std/encoding/json
-        (only-in :std/misc/ports read-file-string)
         (only-in :std/source this-source-path)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)

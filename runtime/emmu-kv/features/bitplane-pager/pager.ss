@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/parser
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         "types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-info host-storage-open-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-info host-storage-open-input-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export BitplanePager.
@@ -77,7 +77,7 @@
 
 ;; Pure-Scheme `.kbp` header reader via `:std/vector/u8vector`.
 (def (open-bitplane-pager! p-kbp-path)
-  (let* ((fsz (file-info-size (host-storage-file-info p-kbp-path)))
+  (let* ((fsz (host-file-info-size (host-storage-file-info p-kbp-path)))
          (buf (make-u8vector 80 0))
          (p   (host-storage-open-input-file (list path: p-kbp-path)))
          (got (try (read-subu8vector buf 0 80 p)
