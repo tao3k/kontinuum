@@ -7,7 +7,8 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "six-law-routing.ss" slr.))
 
 (export EpistemicAttention)
 
@@ -31,6 +32,8 @@
           hot-tail-exfold-eligible?: impl.hot-tail-exfold-eligible?
           compute-wave-epistemic-surprisal-bps: impl.compute-wave-epistemic-surprisal-bps
           compute-spectral-replay-horizon: impl.compute-spectral-replay-horizon
+          six-law-routed-blocklist-admit?: slr.six-law-routed-blocklist-admit?
+          six-law-plan-attention-dispatch: slr.six-law-plan-attention-dispatch
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
           prototypes: (.o base-layer: impl.SequenceMixingLayer.
@@ -42,7 +45,9 @@
                           chunked-wy-gdn: impl.ChunkedWyGdnRecurrence.
                           spectral-gdn: impl.SpectralChunkedGdnRecurrence.
                           actuator-port: impl.EpistemicAttentionActuatorPort.
-                          boundary-contract: impl.EpistemicAttentionBoundaryContract.)
+                          boundary-contract: impl.EpistemicAttentionBoundaryContract.
+                          six-law-attention: slr.SixLawAttentionPolicy.)
           contracts: (.o sequence-mixing-layer: impl.SequenceMixingLayerContract
-                         dispatch-spec: impl.EpistemicAttnDispatchSpecType)))
+                         dispatch-spec: impl.EpistemicAttnDispatchSpecType
+                         six-law-dispatch-plan: slr.SixLawAttentionDispatchPlanType)))
   features: (.o))

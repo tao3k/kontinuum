@@ -370,4 +370,5 @@
         "epistemic-chat-ics-bridge"
         "epistemic-chat-ics-emmu-kv-store"
         "epistemic-chat-ics-emmu-kv"
+        "epistemic-chat-six-law-router"
         "multi-island-route-and-fingerprint-policy")))

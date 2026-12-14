@@ -22,6 +22,14 @@
                  ConvergenceDepthSkipPolicy.
                  CompactActivationPipePolicy.
                  plan-convergence-skip-compact-act)
+        (only-in :tao3k/kontinuum/runtime/oopp-prefill/six-law-prefill
+                 SixLawOoppPrefillPolicy.
+                 six-law-oopp-decision-compaction-admitted?
+                 six-law-evaluate-oopp-prefill
+                 six-law-project-org-spine-spans!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
+                 +six-law-track-flat-strict-zero-ulp+
+                 +six-law-track-star-causal-routed-top-m+)
         "device-program.ss"
         "device-program-waves.ss"
         "graph-dispatch-spec.ss"
@@ -30,6 +38,10 @@
 (export
   oopp-prefill-enabled?
   set-oopp-prefill-enabled!
+  current-oopp-verify-track
+  current-oopp-capturing-emmu-slab?
+  current-oopp-org-spine-spans
+  with-six-law-oopp-context
   (struct-out oopp-layer-desc)
   (struct-out oopp-graph-meta)
   (struct-out oopp-wave-plan)
@@ -50,9 +62,33 @@
 
 (def *oopp-prefill-enabled-box* (make-atomic-box #t))
 
+;; Thread/actor-local Six-Law OOPP governance parameters (ZERO raw globals):
+;;   - `current-oopp-verify-track`: `'auto` (legacy default) | `'flat-strict-zero-ulp`
+;;     | `'star-causal-routed-top-m`
+;;   - `current-oopp-capturing-emmu-slab?`: `#t` during `EMUU-KV` slab capture
+;;     (Theorem SL-3 / `[RED-NEG-SL-2]`: enforces uniform per-layer KV geometry!)
+;;   - `current-oopp-org-spine-spans`: list of `(lo . hi)` token spans from
+;;     `OrgContext` Stratum-0 Anchor & ISO GQL awakened Stratum-1 sections
+;;     (Theorem SL-4 / `[RED-NEG-SL-3]`: 100% immune to OOPP compaction!).
+(def current-oopp-verify-track         (make-parameter 'auto))
+(def current-oopp-capturing-emmu-slab? (make-parameter #f))
+(def current-oopp-org-spine-spans      (make-parameter '()))
+
+(def (with-six-law-oopp-context thunk
+       verify-track:         (trk +six-law-track-flat-strict-zero-ulp+)
+       capturing-emmu-slab?: (cap? #f)
+       org-spine-spans:      (spans '()))
+  (parameterize ((current-oopp-verify-track trk)
+                 (current-prefill-verify-track trk)
+                 (current-oopp-capturing-emmu-slab? (and cap? #t))
+                 (current-oopp-org-spine-spans spans))
+    (thunk)))
+
 (def (oopp-prefill-enabled?)
   (and (atomic-box-ref *oopp-prefill-enabled-box* (memory-order acquire))
-       (not (prefill-audit-exact?))))
+       (not (prefill-audit-exact?))
+       (not (current-oopp-capturing-emmu-slab?))
+       (not (eq? (current-oopp-verify-track) +six-law-track-flat-strict-zero-ulp+))))
 
 (def (set-oopp-prefill-enabled! flag)
   (atomic-box-set! *oopp-prefill-enabled-box* (and flag #t) (memory-order release)))
@@ -247,6 +283,12 @@
             ((or (>= pos tail-lo) (>= b wend-lo))
              (u32vector-set! spine b 1)
              (set! n-tail (+ n-tail 1)))))))
+    ;; Pass 1b (Theorem SL-4 & `[RED-NEG-SL-3]`): Unconditionally pin ALL tokens
+    ;; belonging to `OrgContext` Stratum-0 Anchor & ISO GQL awakened Stratum-1 spans
+    ;; BEFORE any fallback ASCII punctuation scoring!
+    (let ((org-spans (current-oopp-org-spine-spans)))
+      (when (pair? org-spans)
+        (set! n-spine (+ n-spine (six-law-project-org-spine-spans! spine c0 cb org-spans)))))
     ;; Pass 2: Contiguous 32-Token AST-Span Spine (selects whole highest-AST-density blocks,
     ;; ZERO scattered punctuation tearing! On tail waves where 256 tail tokens are already pinned,
     ;; keep pin-cap tight at `max(base-pinned, cb/4)` so the 256-tok active tail stays 100% lossless
@@ -295,10 +337,22 @@
                      (audit-exact? : :boolean)
                      (bulk-wave? #f)
                      (swa-live? #f))
-  (let ((nl (oopp-graph-meta-n-layers meta))
-        (H  (oopp-graph-meta-H meta))
-        (m  (oopp-graph-meta-mode meta)))
-    (if (or audit-exact? (not (oopp-graph-meta-eligible? meta)) (< cb 64))
+  (let* ((nl        (oopp-graph-meta-n-layers meta))
+         (H         (oopp-graph-meta-H meta))
+         (m         (oopp-graph-meta-mode meta))
+         (trk-param (current-oopp-verify-track))
+         (eff-trk   (cond
+                      (audit-exact? +six-law-track-flat-strict-zero-ulp+)
+                      ((eq? trk-param 'auto) +six-law-track-star-causal-routed-top-m+)
+                      (else trk-param)))
+         (cap-slab? (current-oopp-capturing-emmu-slab?))
+         (prot-tot  (+ n-sink n-tail n-spine))
+         (obs-u     (.call SixLawOoppPrefillPolicy. .estimate-observer-cost-units cb nl))
+         (sav-u     (.call SixLawOoppPrefillPolicy. .estimate-saved-compute-units
+                           cb prot-tot nl (if (eq? m 'pyramid-moe) 5 3)))
+         (sl-dec    (six-law-evaluate-oopp-prefill eff-trk cap-slab? cb prot-tot nl obs-u sav-u))
+         (sl-ok?    (six-law-oopp-decision-compaction-admitted? sl-dec)))
+    (if (or audit-exact? (not sl-ok?) (not (oopp-graph-meta-eligible? meta)) (< cb 64))
       (make-oopp-wave-plan 'flat cb (make-vector nl cb) 0 cb 0 0 (f32->u32-bits 1.0) 8 0)
       (let* ((py-moe?     (eq? m 'pyramid-moe))
              (use-bulk?   (and bulk-wave? (>= cb 256)))

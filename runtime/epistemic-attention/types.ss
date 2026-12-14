@@ -24,12 +24,14 @@
                chunked-wy-gdn: [Object]
                spectral-gdn: [Object]
                actuator-port: [Object]
-               boundary-contract: [Object])
+               boundary-contract: [Object]
+               six-law-attention: [Object])
        sealed: #t))
 
 (define-type EpistemicAttentionContractsType
   (.cc (Record sequence-mixing-layer: [Type]
-               dispatch-spec: [Type])
+               dispatch-spec: [Type]
+               six-law-dispatch-plan: [Type])
        sealed: #t))
 
 (define-type EpistemicAttentionScopeType
@@ -46,6 +48,8 @@
                hot-tail-exfold-eligible?: [ProcedureType]
                compute-wave-epistemic-surprisal-bps: [ProcedureType]
                compute-spectral-replay-horizon: [ProcedureType]
+               six-law-routed-blocklist-admit?: [ProcedureType]
+               six-law-plan-attention-dispatch: [ProcedureType]
                make-super32-attention-stage:
                  [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
                make-chunked-gdn-stage:

@@ -16,6 +16,7 @@
         "megawave-pyramid"
         "objects"
         "parallel-coalesce-zerospill"
+        "six-law-prefill"
         "tiered-vpt-ring"
         "types"
         "vpt-migration-dag")))

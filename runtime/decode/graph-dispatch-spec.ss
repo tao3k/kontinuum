@@ -23,6 +23,11 @@
                  head-role-split-plan-retrieval-head-mask
                  head-role-split-plan-sink-blocks
                  head-role-split-plan-local-blocks)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
+                 +six-law-track-flat-strict-zero-ulp+
+                 +six-law-track-star-causal-routed-top-m+
+                 six-law-head-role-split-allowed?
+                 six-law-strict-zero-ulp-flag?)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "epistemic-wave-governor.ss"
         "unified-wave-compiler.ss")
@@ -50,6 +55,8 @@
   graph-dispatch-spec-cache-stats
   prefill-audit-exact?
   set-prefill-audit-exact!
+  current-prefill-verify-track
+  effective-prefill-strict-zero-ulp?
   prefill-post-softcap-mu2
   set-prefill-post-softcap-mu2!
   epistemic-attn-dispatch-plan)
@@ -80,7 +87,16 @@
   (shape-plan-memo-stats %graph-dispatch-spec-memo))
 
 (def *prefill-audit-exact?* (make-parameter #f))
-(def (prefill-audit-exact?) (*prefill-audit-exact?*))
+(def current-prefill-verify-track (make-parameter 'auto))
+
+(def (effective-prefill-strict-zero-ulp?) => :boolean
+  (let ((trk (current-prefill-verify-track)))
+    (cond
+      ((eq? trk 'auto) (not (not (*prefill-audit-exact?*))))
+      (else (or (not (not (*prefill-audit-exact?*)))
+                (six-law-strict-zero-ulp-flag? trk))))))
+
+(def (prefill-audit-exact?) (effective-prefill-strict-zero-ulp?))
 (def (set-prefill-audit-exact! (flag : :boolean))
   (*prefill-audit-exact?* flag)
   (flush-graph-dispatch-spec-cache!))
@@ -229,7 +245,10 @@
                        (else  "mg_epistemic_super32_attn_d512_b")))
               (br    (if (fx= hd 512) 16 32))
               (full? (and (fx= swa-w 0) (fx> max-blks 0)))
-              (ae?   (prefill-audit-exact?)))
+              (trk   (current-prefill-verify-track))
+              (ae?   (or (effective-prefill-strict-zero-ulp?)
+                         (and (not (eq? trk 'auto))
+                              (not (six-law-head-role-split-allowed? trk))))))
          (if (not full?)
            ;; Lossless Q-Tiled AMX FlashAttention for SWA (`16x..32x` fewer KV reads!)
            (list pso br 2 4 #xFFFFFFFF #xFFFFFFFF 2 #x41900000)

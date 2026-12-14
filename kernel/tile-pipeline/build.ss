@@ -30,6 +30,7 @@
         "features/msl-staging/msl-staging-core"
         "features/msl-staging/cps-persistent-ffn-ast"
         "features/msl-staging/super-block-annihilation-ast"
+        "features/msl-staging/super-block-routed-attn-ast"
         "features/tile-op-lattice/paired-k-dequant-helpers"
         "features/tile-op-lattice/spec-quant-formats"
         "features/tile-op-lattice/tile-op-ports-and-prologue"

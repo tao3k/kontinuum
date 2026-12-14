@@ -22,6 +22,13 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+                 with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
+                 +six-law-track-flat-strict-zero-ulp+
+                 +six-law-track-star-causal-routed-top-m+)
+        (only-in :tao3k/kontinuum/runtime/oopp-prefill/six-law-prefill
+                 six-law-compute-prefill-bpat)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
                  jacobi-metal-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
@@ -49,10 +56,16 @@
   epistemic-chat-emmu-kv-run-org-turn!
   epistemic-chat-emmu-kv-run-org-layer!
   epistemic-chat-emmu-kv-dual-gql-jump
+  epistemic-chat-emmu-kv-report-bpat
   EpistemicChatIcsEmmuKv.)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
+
+(def (%emmu-verify-track->six-law (vtrack : :symbol)) => :symbol
+  (if (eq? vtrack 'strict-bit-zero-ulp)
+    +six-law-track-flat-strict-zero-ulp+
+    +six-law-track-star-causal-routed-top-m+))
 
 (def (%list->s32 (xs : :list)) => :s32vector
   (let* ((n (length xs)) (v (make-s32vector n 0)))
@@ -298,7 +311,11 @@
                  (len  (length toks))
                  (s32  (%list->s32 toks)))
             (model-session-reset! sess)
-            (model-session-prefill-delta! sess s32 len)
+            ;; Theorem SL-3 & `[RED-NEG-SL-2]`: slab capture MUST enforce uniform per-layer KV geometry!
+            (with-six-law-oopp-context
+              (lambda () (model-session-prefill-delta! sess s32 len))
+              verify-track: (%emmu-verify-track->six-law e.verify-track)
+              capturing-emmu-slab?: #t)
             (let* ((pfms (flmax 0.0 (fl- (%now-ms) tp0)))
                    (tb0  (%now-ms))
                    (gsb  (ics-capture-emmu-kv-slab! prog topo 0 len))
@@ -357,7 +374,11 @@
                      (toks (model-session-encode-text sess (ics-org-section-slice-raw-text sec)))
                      (slen (length toks))
                      (s32  (%list->s32 toks)))
-                (model-session-prefill-delta! sess s32 (fx+ p-anc slen))
+                ;; Theorem SL-3 & `[RED-NEG-SL-2]`: slab capture MUST enforce uniform per-layer KV geometry!
+                (with-six-law-oopp-context
+                  (lambda () (model-session-prefill-delta! sess s32 (fx+ p-anc slen)))
+                  verify-track: (%emmu-verify-track->six-law e.verify-track)
+                  capturing-emmu-slab?: #t)
                 (let* ((pm1 (flmax 0.0 (fl- (%now-ms) tp0)))
                        (tb1 (%now-ms))
                        (gsb (ics-capture-emmu-kv-slab! prog topo p-anc slen))
@@ -417,7 +438,10 @@
                (n-pf     (fx- n 1))
                (s32      (%list->s32 (%take-first all-toks n-pf))))
           (model-session-reset! sess)
-          (model-session-prefill-delta! sess s32 n-pf)
+          (with-six-law-oopp-context
+            (lambda () (model-session-prefill-delta! sess s32 n-pf))
+            verify-track: (%emmu-verify-track->six-law e.verify-track)
+            capturing-emmu-slab?: #f)
           (let ((pfms (flmax 0.0 (fl- (%now-ms) tp0))))
             (set! (epistemic-chat-driver-cur-tok drv) (list-ref all-toks n-pf))
             (set! (epistemic-chat-driver-tape-ids drv) all-toks)
@@ -488,9 +512,23 @@
                       (lp (cdr xs) (fx+ cursor len)))))
                 (gpu-prog-set-pos! prog tot-ctx)
                 (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0)))))
-              (let* ((q-s32 (%list->s32 (%take-first q-toks q-pf-n)))
-                     (tp0   (%now-ms)))
-                (model-session-prefill-delta! sess q-s32 tot-all)
+              (let* ((q-s32     (%list->s32 (%take-first q-toks q-pf-n)))
+                     ;; Theorem SL-4 & `[RED-NEG-SL-3]`: Stratum-0 Anchor `[0, p-anc)` & mounted
+                     ;; awakened `L3` Stratum-1 spans are unconditionally pinned in OOPP spine masks!
+                     (org-spans (let lp-sp ((xs ordered-bns) (cur p-anc) (acc (list (cons 0 p-anc))))
+                                  (if (null? xs)
+                                    (reverse acc)
+                                    (let* ((bn (car xs))
+                                           (ln (ics-emmu-kv-slot-binding-token-len bn))
+                                           (lv (ics-emmu-kv-slot-binding-disclosure-level bn)))
+                                      (lp-sp (cdr xs) (fx+ cur ln)
+                                             (if (eq? lv 'l3) (cons (cons cur (fx+ cur ln)) acc) acc))))))
+                     (tp0       (%now-ms)))
+                (with-six-law-oopp-context
+                  (lambda () (model-session-prefill-delta! sess q-s32 tot-all))
+                  verify-track: (%emmu-verify-track->six-law e.verify-track)
+                  capturing-emmu-slab?: #f
+                  org-spine-spans: org-spans)
                 (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
                 (set! pf-tot (fx+ pf-tot q-pf-n))
                 (let ((full-tape (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
@@ -565,6 +603,27 @@
   ((.@ OrgGqlJumpMaterializer. org-graph-dual-channel-jump)
    (ics-emmu-kv-turn-plan-org-element-graph plan)
    seed-ids allowed-relations max-hops pyramidal-wake-ids k-cap writeback-src))
+
+;; Law 1 (`BPAT`) Exact Prefill Receipt for any `ics-emmu-kv-turn-report`.
+(def (epistemic-chat-emmu-kv-report-bpat
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (rep : ics-emmu-kv-turn-report)
+       (model-weight-bytes : :integer)
+       observer-bytes: (observer-bytes : :integer := 0))
+  (let* ((topo    (epistemic-chat-ics-emmu-kv-topology-opt ekv))
+         (kv-bpt  (if (ics-gpu-topology? topo)
+                    (ics-topology-emmu-kv-slab-byte-size (:- topo ics-gpu-topology) 1)
+                    0))
+         (sk-toks (ics-emmu-kv-turn-report-skipped-prefill-toks rep))
+         (blit-b  (* sk-toks kv-bpt)))
+    (six-law-compute-prefill-bpat
+      (ics-emmu-kv-turn-report-logical-prompt-toks rep)
+      (ics-emmu-kv-turn-report-prefill-toks rep)
+      sk-toks
+      model-weight-bytes
+      kv-bpt
+      blit-b
+      observer-bytes)))
 
 (.def (EpistemicChatIcsEmmuKv. self [AlgorithmEngineBase.])
   feature-name:           'residency-epistemic-chat-ics-native-emmu-kv

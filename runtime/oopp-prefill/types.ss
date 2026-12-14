@@ -44,13 +44,16 @@
                conv-novelty-pyramid: [Object]
                shared-gate-warmup-compact: [Object]
                protected-spine-mask: [Object]
-               exfold-table: [Object])
+               exfold-table: [Object]
+               six-law-oopp-prefill: [Object]
+               scale-free-residency-governor: [Object])
        sealed: #t))
 
 (define-type OoppPrefillContractsType
   (.cc (Record scheduler: [Type]
                chunk-plan: [Type]
-               hybrid-schedule: [Type])
+               hybrid-schedule: [Type]
+               six-law-oopp-decision: [Type])
        sealed: #t))
 
 (define-type OoppPrefillScopeType
@@ -93,6 +96,9 @@
                plan-conv-novelty-pyramid-schedule: [ProcedureType]
                evaluate-shared-gate-warmup-policy: [ProcedureType]
                resolve-compact-bucket-energy-slot: [ProcedureType]
+               six-law-evaluate-oopp-prefill: [ProcedureType]
+               six-law-scale-free-residency-plan: [ProcedureType]
+               six-law-compute-prefill-bpat: [ProcedureType]
                make-protected-spine-mask: [ProcedureType]
                make-exfold-table: [ProcedureType]
                verify-oopp-prefill-plan!:

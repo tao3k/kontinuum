@@ -10,4 +10,5 @@
   (.o spec:
       '("interface"
         "objects"
+        "six-law-routing"
         "types")))

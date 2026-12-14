@@ -15,7 +15,8 @@
         (prefix-in "convergence-skip-compact-act.ss" csc.)
         (prefix-in "graded-k-block-sparse.ss" gkb.)
         (prefix-in "active-shared-ctx-governor.ss" asg.)
-        (prefix-in "conv-pyramid-gate-compact.ss" cpg.))
+        (prefix-in "conv-pyramid-gate-compact.ss" cpg.)
+        (prefix-in "six-law-prefill.ss" slp.))
 
 (export OoppPrefill)
 
@@ -57,6 +58,9 @@
           plan-conv-novelty-pyramid-schedule: cpg.plan-conv-novelty-pyramid-schedule
           evaluate-shared-gate-warmup-policy: cpg.evaluate-shared-gate-warmup-policy
           resolve-compact-bucket-energy-slot: cpg.resolve-compact-bucket-energy-slot
+          six-law-evaluate-oopp-prefill: slp.six-law-evaluate-oopp-prefill
+          six-law-scale-free-residency-plan: slp.six-law-scale-free-residency-plan
+          six-law-compute-prefill-bpat: slp.six-law-compute-prefill-bpat
           make-protected-spine-mask: impl.make-protected-spine-mask
           make-exfold-table: impl.make-exfold-table
           verify-oopp-prefill-plan!: impl.verify-oopp-prefill-plan!
@@ -89,8 +93,11 @@
                           conv-novelty-pyramid: cpg.ConvergenceNoveltyPyramidPolicy.
                           shared-gate-warmup-compact: cpg.SharedGateWarmupCompactPolicy.
                           protected-spine-mask: impl.ProtectedSpineMaskProto.
-                          exfold-table: impl.ExFoldTableProto.)
+                          exfold-table: impl.ExFoldTableProto.
+                          six-law-oopp-prefill: slp.SixLawOoppPrefillPolicy.
+                          scale-free-residency-governor: slp.ScaleFreeResidencyPrefillGovernor.)
           contracts: (.o scheduler: impl.OoppPrefillSchedulerContract
                          chunk-plan: impl.OoppChunkPlanType
-                         hybrid-schedule: impl.OoppHybridScheduleType)))
+                         hybrid-schedule: impl.OoppHybridScheduleType
+                         six-law-oopp-decision: slp.SixLawOoppDecisionType)))
   features: (.o))
