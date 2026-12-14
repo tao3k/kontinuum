@@ -381,6 +381,7 @@
             (emmu-arena-destroy! put-arena)
             (rm-rf! dir))))
       (probe-inplace-corruption-self-heal! tag)
+      (displayln "[REFUTE-PROBE] kind=fault id=tier-disk-store:inplace-corrupt-self-heal")
       (displayln "CONFORMANCE-OK steps=" n-states))))
 
 (def (main . args)

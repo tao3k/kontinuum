@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Six Live Real-Code `CodeBoundProtocol`s (Zero Boilerplate) -/
+/-! ## 1. Seven Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -40,44 +40,38 @@ bind_code_protocol turnQuiescentProtocol (Nat × Nat, Bool)
   entry:    turnQuiescentConfigGovernorEntry
 
 bind_code_protocol bankedGdnQuotientProtocol (Nat, Bool)
-  protocol:     bankedGdnBaseSpec
-  entry:        bankedGdnPoolAndSafeQuotientEntry
-  extra_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance"]
+  protocol:       bankedGdnBaseSpec
+  entry:          bankedGdnPoolAndSafeQuotientEntry
+  require_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance"]
 
 bind_code_protocol branchStealProtocol (Nat × Nat, Bool)
   protocol: conservationBaseSpec
   entry:    emmuKvBranchStealTableEntry
 
 bind_code_protocol tierDramBankProtocol (Nat × Nat, Bool)
-  protocol:     conservationBaseSpec
-  entry:        emmuKvTierDramBankEntry
-  extra_probes: [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+  protocol:       conservationBaseSpec
+  entry:          emmuKvTierDramBankEntry
+  require_probes: [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
 
 bind_code_protocol tierDiskStoreProtocol (Nat × Nat, Bool)
-  protocol:     conservationBaseSpec
-  entry:        emmuKvTierDiskStoreEntry
-  extra_probes: [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+  protocol:       conservationBaseSpec
+  entry:          emmuKvTierDiskStoreEntry
+  require_probes: [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
 
 bind_code_protocol fabricSessionProtocol (Nat × Nat, Bool)
-  protocol:     conservationBaseSpec
-  entry:        emmuKvFabricSessionEntry
-  extra_probes: [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+  protocol:       conservationBaseSpec
+  entry:          emmuKvFabricSessionEntry
+  require_probes: [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Six Live Subsystems -/
+bind_code_protocol actorDataPlaneLifecycleProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          actorDataPlaneLifecycleEntry
+  require_probes: [concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
-  entries: [
-    turnQuiescentConfigGovernorEntry,
-    bankedGdnPoolAndSafeQuotientEntry.withExtraProbes
-      [permutationKillProbe "canonical-quotient:sibling-order-invariance"],
-    emmuKvBranchStealTableEntry,
-    emmuKvTierDramBankEntry.withExtraProbes
-      [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"],
-    emmuKvTierDiskStoreEntry.withExtraProbes
-      [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"],
-    emmuKvFabricSessionEntry.withExtraProbes
-      [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
-  ]
+  entries: allLiveEntries
 
 /-! ## 3. Direct Re-Exports of `LeanPoo` Kernel Drift & Patch-Invalidation Laws -/
 

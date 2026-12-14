@@ -267,7 +267,8 @@
                       (exit 1)))
                   (emmu-offload-seq-destroy! probe-off))
                 (emmu-seq-release-all! probe-seq)
-                (emmu-arena-destroy! probe-arena))))
+                (emmu-arena-destroy! probe-arena)
+                (displayln "[REFUTE-PROBE] kind=boundary id=tier-dram-bank:unallocated-slab-fail-closed"))))
           ;; When a committed offload exists, also probe real cross-arena restore (`arena1`)
           ;; to verify byte-exact data restoration with zero contamination of `arena0` mirror map!
           (do ((o 0 (fx+ o 1))) ((fx>= o +max-offloads+))

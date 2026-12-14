@@ -774,7 +774,7 @@ theorem fabricZeroForcedOobAlways (tr : List FabricAction) :
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.emmuKvFabricSessionEntry
-  extra_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+  entry:          Kontinuum.LiveRefutationReceipts.emmuKvFabricSessionEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
 
 end EmmuKvFabricSessionSafety

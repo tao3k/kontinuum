@@ -50,20 +50,22 @@ def bankedGdnPoolAndSafeQuotientSubject : CodeSubject :=
       "runtime/decode/canonical-quotient-verifier.ss" @@ "ea331a081220589e10445830e5d289b0"
     ]
     spec:    ("dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt" @@ "e1ddc74716798dbba1ec4d40170fc038")
-    oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "882b24421017676216688376d0371272")
+    oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "dcc7cd79d63ffda29bb8f1f2415830cb")
 
 def bankedGdnPoolAndSafeQuotientDigest : String :=
-  "c3b11e5cddab68f7243e9f42642ac805"
+  "5f88ea86b6b524d217c78417dcbc0022"
 
 def bankedGdnPoolAndSafeQuotientProbes : List AdversarialProbe :=
   [ conformanceProbe "banked-gdn-pool-and-safe-quotient:itf-conformance",
-    faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill" ]
+    faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill",
+    permutationKillProbe "canonical-quotient:sibling-order-invariance" ]
 
 def bankedGdnPoolAndSafeQuotientReceipt : RefutationReceipt :=
   code_bound_receipt bankedGdnPoolAndSafeQuotientSubject
     digest:       bankedGdnPoolAndSafeQuotientDigest
     observations: [ observedPass (conformanceProbe "banked-gdn-pool-and-safe-quotient:itf-conformance") bankedGdnPoolAndSafeQuotientDigest,
-                    observedPass (faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill") bankedGdnPoolAndSafeQuotientDigest ]
+                    observedPass (faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill") bankedGdnPoolAndSafeQuotientDigest,
+                    observedPass (permutationKillProbe "canonical-quotient:sibling-order-invariance") bankedGdnPoolAndSafeQuotientDigest ]
 
 theorem bankedGdnPoolAndSafeQuotient_receipt_admitted :
     bankedGdnPoolAndSafeQuotientReceipt.admitted bankedGdnPoolAndSafeQuotientSubject bankedGdnPoolAndSafeQuotientDigest = true := by
@@ -114,20 +116,22 @@ def emmuKvTierDramBankSubject : CodeSubject :=
       "std/lease/emmu-slab-storage.ss" @@ "45a933f37fda92fdb8c7919bf1b56f20"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt" @@ "56bc516ad4d3885cacfb9bd065a5110b")
-    oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "5c2b5ab412881f7e2d2c2fa68aeb06cd")
+    oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "7371d860fdabe5311ef5a4e4e04dca46")
 
 def emmuKvTierDramBankDigest : String :=
-  "8230e3ed49aaed2bafd255ebbe402010"
+  "dd930981888fa80b6e118d14333d1c24"
 
 def emmuKvTierDramBankProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-tier-dram-bank:itf-conformance",
-    faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill" ]
+    faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill",
+    boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed" ]
 
 def emmuKvTierDramBankReceipt : RefutationReceipt :=
   code_bound_receipt emmuKvTierDramBankSubject
     digest:       emmuKvTierDramBankDigest
     observations: [ observedPass (conformanceProbe "emmu-kv-tier-dram-bank:itf-conformance") emmuKvTierDramBankDigest,
-                    observedPass (faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill") emmuKvTierDramBankDigest ]
+                    observedPass (faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill") emmuKvTierDramBankDigest,
+                    observedPass (boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed") emmuKvTierDramBankDigest ]
 
 theorem emmuKvTierDramBank_receipt_admitted :
     emmuKvTierDramBankReceipt.admitted emmuKvTierDramBankSubject emmuKvTierDramBankDigest = true := by
@@ -148,20 +152,22 @@ def emmuKvTierDiskStoreSubject : CodeSubject :=
       "std/lease/emmu-slab-storage.ss" @@ "45a933f37fda92fdb8c7919bf1b56f20"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt" @@ "4452f96e1f457ef03413be429ec6324d")
-    oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "45311f8e495fea49249ec9899e5cca8a")
+    oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "294b27f4d38671e931a48739a557f83b")
 
 def emmuKvTierDiskStoreDigest : String :=
-  "118113f307dce94101fe866775c30857"
+  "92c9d01cbc13d2bfc2b74528cdbeb5b7"
 
 def emmuKvTierDiskStoreProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-tier-disk-store:itf-conformance",
-    faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill" ]
+    faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill",
+    faultKillProbe "tier-disk-store:inplace-corrupt-self-heal" ]
 
 def emmuKvTierDiskStoreReceipt : RefutationReceipt :=
   code_bound_receipt emmuKvTierDiskStoreSubject
     digest:       emmuKvTierDiskStoreDigest
     observations: [ observedPass (conformanceProbe "emmu-kv-tier-disk-store:itf-conformance") emmuKvTierDiskStoreDigest,
-                    observedPass (faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill") emmuKvTierDiskStoreDigest ]
+                    observedPass (faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill") emmuKvTierDiskStoreDigest,
+                    observedPass (faultKillProbe "tier-disk-store:inplace-corrupt-self-heal") emmuKvTierDiskStoreDigest ]
 
 theorem emmuKvTierDiskStore_receipt_admitted :
     emmuKvTierDiskStoreReceipt.admitted emmuKvTierDiskStoreSubject emmuKvTierDiskStoreDigest = true := by
@@ -184,20 +190,22 @@ def emmuKvFabricSessionSubject : CodeSubject :=
       "runtime/emmu-kv/epoch-continuation-ring.ss" @@ "6993067420c49dbfb1b9cb431c2127b4"
     ]
     spec:    ("dev/proofs/quint/emmu_kv_fabric_session_spec.qnt" @@ "0aa7235f162710bcc8bd7e7d4246dba4")
-    oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "e3991b81a445869d3e98e556f1189d23")
+    oracle:  ("t/conformance/fabric-session-itf-conformance.ss" @@ "5f3bb564c0c3e8e2c21ff02c6b003172")
 
 def emmuKvFabricSessionDigest : String :=
-  "b7133c653af17fb1eca286de368085b2"
+  "b2eeeafc39d0d7d457a269114671ce43"
 
 def emmuKvFabricSessionProbes : List AdversarialProbe :=
   [ conformanceProbe "emmu-kv-fabric-session:itf-conformance",
-    faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill" ]
+    faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill",
+    concurrencyKillProbe "fabric-session:atomic-close-fence-barrier" ]
 
 def emmuKvFabricSessionReceipt : RefutationReceipt :=
   code_bound_receipt emmuKvFabricSessionSubject
     digest:       emmuKvFabricSessionDigest
     observations: [ observedPass (conformanceProbe "emmu-kv-fabric-session:itf-conformance") emmuKvFabricSessionDigest,
-                    observedPass (faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill") emmuKvFabricSessionDigest ]
+                    observedPass (faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill") emmuKvFabricSessionDigest,
+                    observedPass (concurrencyKillProbe "fabric-session:atomic-close-fence-barrier") emmuKvFabricSessionDigest ]
 
 theorem emmuKvFabricSession_receipt_admitted :
     emmuKvFabricSessionReceipt.admitted emmuKvFabricSessionSubject emmuKvFabricSessionDigest = true := by
@@ -209,11 +217,46 @@ def emmuKvFabricSessionEntry : CodeBoundEntry :=
     probes := emmuKvFabricSessionProbes
     digest := emmuKvFabricSessionDigest
     receipt := emmuKvFabricSessionReceipt }
+
+def actorDataPlaneLifecycleSubject : CodeSubject :=
+  code_subject "actor-data-plane-lifecycle"
+    sources: [
+      "runtime/emmu-kv/features/pd-slab-stage/stage.ss" @@ "2365d32c33f8ed3bcbd828267fe1d1d3",
+      "runtime/concurrency/features/adaptive-actor-supervisor/supervisor.ss" @@ "d7223f94b9affed26403cfc366744b4e"
+    ]
+    spec:    ("dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt" @@ "181e3fd2491edf48021e4b5c1a575250")
+    oracle:  ("t/conformance/actor-data-plane-lifecycle-itf-conformance.ss" @@ "bc7183e6a1fc75f03daed82e77173743")
+
+def actorDataPlaneLifecycleDigest : String :=
+  "30d056085a2129f6e68edae0d24c9b22"
+
+def actorDataPlaneLifecycleProbes : List AdversarialProbe :=
+  [ conformanceProbe "actor-data-plane-lifecycle:itf-conformance",
+    faultKillProbe "actor-data-plane-lifecycle:non-vacuity-fault-kill",
+    concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge" ]
+
+def actorDataPlaneLifecycleReceipt : RefutationReceipt :=
+  code_bound_receipt actorDataPlaneLifecycleSubject
+    digest:       actorDataPlaneLifecycleDigest
+    observations: [ observedPass (conformanceProbe "actor-data-plane-lifecycle:itf-conformance") actorDataPlaneLifecycleDigest,
+                    observedPass (faultKillProbe "actor-data-plane-lifecycle:non-vacuity-fault-kill") actorDataPlaneLifecycleDigest,
+                    observedPass (concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge") actorDataPlaneLifecycleDigest ]
+
+theorem actorDataPlaneLifecycle_receipt_admitted :
+    actorDataPlaneLifecycleReceipt.admitted actorDataPlaneLifecycleSubject actorDataPlaneLifecycleDigest = true := by
+  decide
+
+def actorDataPlaneLifecycleEntry : CodeBoundEntry :=
+  { layerName := "actor-data-plane-lifecycle"
+    subject := actorDataPlaneLifecycleSubject
+    probes := actorDataPlaneLifecycleProbes
+    digest := actorDataPlaneLifecycleDigest
+    receipt := actorDataPlaneLifecycleReceipt }
 def allLiveSubjects : List CodeSubject :=
-  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject ]
+  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject ]
 
 def allLiveEntries : List CodeBoundEntry :=
-  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry ]
+  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry ]
 
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by

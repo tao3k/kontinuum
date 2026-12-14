@@ -100,6 +100,8 @@ verify-conformance *args:
       --receipt-namespace Kontinuum.LiveRefutationReceipts \
       --spdx \
       --audit-lean dev/proofs/lean/LiveRefutationReceipts.lean \
+      --audit-proof-dir dev/proofs/lean \
+      --exclude-proof dev/proofs/lean/CodeBoundEmpiricalProtocols.lean \
       --workers "{{ formal_workers }}" {{ args }}; \
     echo "KONTINUUM_CONFORMANCE_OK"
 

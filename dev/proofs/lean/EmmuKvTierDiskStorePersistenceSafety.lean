@@ -390,7 +390,7 @@ theorem blueKeySliceBoundsSound (keyLen keyOff : Nat)
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.emmuKvTierDiskStoreEntry
-  extra_probes: [LeanPoo.Object.CodeContractSyntax.faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+  entry:          Kontinuum.LiveRefutationReceipts.emmuKvTierDiskStoreEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
 
 end EmmuKvTierDiskStorePersistenceSafety

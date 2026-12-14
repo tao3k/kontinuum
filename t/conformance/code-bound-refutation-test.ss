@@ -35,7 +35,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
-        :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index)
+        :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage)
 
 (export code-bound-refutation-regression-test)
 
@@ -174,4 +175,28 @@
             (check (epoch-ledger-read sym) => -1)
             (check (epoch-ledger-persist! sym 5) => -1)
             (check (epoch-ledger-persist! reg 5.0) => -1))
-          (%rm-rf! dir))))))
+          (%rm-rf! dir)))
+
+    (test-case "pd-slab-stage: purge-vs-put race leaves zero closed ct zombies & clamps negative plen"
+      (let* ((st-id   (string-append "gxtest-pd-slab-" (number->string (getpid))))
+             (stream  42)
+             (rel     0))
+        (pd-slab-stage-bind-release-hook! st-id (lambda (_p) (set! rel (fx+ rel 1))))
+        (unwind-protect
+          (begin
+            (check (pd-slab-stage-put-item! st-id "peer-a" stream 0 'slab-0 64 shm?: #t) => #t)
+            (check (pd-slab-stage-purge-stage! st-id) => 1)
+            (check rel => 1)
+            ;; Fresh put on the exact purged key MUST succeed (no closed ct zombie)
+            (check (pd-slab-stage-put-item! st-id "peer-b" stream 1 'slab-1 32 shm?: #t) => #t)
+            (let-values (((sl cnt bts) (pd-slab-stage-take! st-id stream 1 timeout-s: 1.0)))
+              (check (pair? sl) => #t)
+              (check cnt => 1)
+              (check bts => 32))
+            ;; Negative plen MUST NOT underflow live-bytes
+            (check (pd-slab-stage-put-item! st-id "peer-c" stream 2 'slab-neg -16 shm?: #t) => #t)
+            (check (fx>= (cdr (assoc 'live-bytes (pd-slab-stage-stats))) 0) => #t)
+            (check (pd-slab-stage-purge-stage! st-id) => 1))
+          (begin
+            (pd-slab-stage-purge-stage! st-id)
+            (pd-slab-stage-bind-release-hook! st-id #f))))))))

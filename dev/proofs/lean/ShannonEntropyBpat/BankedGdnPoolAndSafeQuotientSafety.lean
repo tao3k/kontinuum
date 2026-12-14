@@ -340,7 +340,7 @@ theorem red_neg_50_short_suffix_cannot_shadow_canonical_trace_jit :
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.bankedGdnPoolAndSafeQuotientEntry
-  extra_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance"]
+  entry:          Kontinuum.LiveRefutationReceipts.bankedGdnPoolAndSafeQuotientEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance"]
 
 end ShannonEntropyBpatRedBlue

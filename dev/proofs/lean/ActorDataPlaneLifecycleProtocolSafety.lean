@@ -36,6 +36,8 @@ import LeanPoo.Prototype.SharedCellRefinement
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Invalidation
 import LeanPoo.Functional.ComponentPublication
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.ActorDataPlaneLifecycleProtocol
 
@@ -599,5 +601,10 @@ theorem chooseDataPlaneWorkersAntitoneInPressure
             split <;> split <;> split <;> omega
         · have hLo60 : ¬ (pLo ≥ 60) := by omega
           simp [hB, hBytes, hHi80, hLo80, hHi60, hLo60]
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.actorDataPlaneLifecycleEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
 
 end Kontinuum.ActorDataPlaneLifecycleProtocol

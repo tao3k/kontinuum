@@ -178,11 +178,23 @@
           (lp (cdr ys) acc #t)
           (lp (cdr ys) (cons p acc) found?))))))
 
+(def (%entry-closed? (e : %pd-slab-entry)) => :boolean
+  (eq? (struct-atomic-ref %pd-slab-entry e slabs-slot sequentially-consistent)
+       %slab-closed-sentinel))
+
+(def (%refresh-slab-ct-entry! (k : :string) (bkt : %pd-slab-shard-bucket)) => :void
+  (let* ((head (:- (struct-atomic-ref %pd-slab-shard-bucket bkt head-slot acquire) :list))
+         (hit  (assoc k head)))
+    (if (and hit (not (%entry-closed? (:- (cdr hit) %pd-slab-entry))))
+      (concurrent-table-set! %pd-slab-stage-ct k (cdr hit))
+      (concurrent-table-delete! %pd-slab-stage-ct k)))
+  (void))
+
 (def (%get-or-create-slab-entry! (stage-id : :string) (stream-id : :fixnum) (peer-did : :string))
   => %pd-slab-entry
   (let* ((k (%pd-slab-key stage-id stream-id))
          (cur (concurrent-table-ref %pd-slab-stage-ct k #f)))
-    (if (%pd-slab-entry? cur)
+    (if (and (%pd-slab-entry? cur) (not (%entry-closed? (:- cur %pd-slab-entry))))
       (:- cur %pd-slab-entry)
       (let ((bkt  (:- (vector-ref %pd-slab-shards (%pd-slab-shard-idx k)) %pd-slab-shard-bucket))
             (cand (make-%pd-slab-entry
@@ -194,13 +206,22 @@
                  (hit  (assoc k head)))
             (if hit
               (let ((existing (:- (cdr hit) %pd-slab-entry)))
-                (concurrent-table-set! %pd-slab-stage-ct k existing)
-                existing)
+                (if (%entry-closed? existing)
+                  (begin
+                    (%drop-slab-entry-index! k existing)
+                    (cas-lp))
+                  (begin
+                    (concurrent-table-set! %pd-slab-stage-ct k existing)
+                    (when (%entry-closed? existing)
+                      (%refresh-slab-ct-entry! k bkt))
+                    existing)))
               (let* ((nxt  (cons (cons k cand) head))
                      (prev (struct-atomic-cas! %pd-slab-shard-bucket bkt head-slot head nxt acquire-release)))
                 (if (eq? prev head)
                   (begin
                     (concurrent-table-set! %pd-slab-stage-ct k cand)
+                    (when (%entry-closed? cand)
+                      (%refresh-slab-ct-entry! k bkt))
                     cand)
                   (cas-lp))))))))))
 
@@ -246,17 +267,18 @@
                               payload (plen : :fixnum)
                               shm?: (shm? : :boolean := #f))
   => :boolean
-  (let* ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did))
-         (node  (vector block-idx plen payload)))
+  (let* ((safe-len (fxmax 0 plen))
+         (entry (%get-or-create-slab-entry! stage-id stream-id peer-did))
+         (node  (vector block-idx safe-len payload)))
     (%entry-set-peer-did-if-empty! entry peer-did)
     (%tel-add! live-count 1 acquire-release)
-    (%tel-add! live-bytes plen acquire-release)
+    (%tel-add! live-bytes safe-len acquire-release)
     (let cas-lp ()
       (let ((cur (struct-atomic-ref %pd-slab-entry entry slabs-slot acquire)))
         (if (eq? cur %slab-closed-sentinel)
           (begin
             (%tel-add! live-count -1 acquire-release)
-            (%tel-add! live-bytes (fx- 0 plen) acquire-release)
+            (%tel-add! live-bytes (fx- 0 safe-len) acquire-release)
             (%release-one-staged! stage-id payload)
             #f)
           (let* ((nxt  (cons node cur))
@@ -264,7 +286,7 @@
             (if (eq? prev cur)
               (begin
                 (%tel-add! recv-total 1 relaxed)
-                (%tel-add! recv-bytes plen relaxed)
+                (%tel-add! recv-bytes safe-len relaxed)
                 (when shm? (%tel-add! shm-staged 1 relaxed))
                 (let ((new-cnt (%entry-count-inc! entry))
                       (exp (:- (struct-atomic-ref %pd-slab-entry entry expected-slot sequentially-consistent)
@@ -362,6 +384,8 @@
       (lambda (kv)
         (using (e (cdr kv) :- %pd-slab-entry)
           (let-values (((sl cnt bts) (%steal-slab-entry! e)))
+            (let ((bkt (:- (vector-ref %pd-slab-shards (%pd-slab-shard-idx e.key)) %pd-slab-shard-bucket)))
+              (%refresh-slab-ct-entry! e.key bkt))
             (when (pair? sl) (pd-slab-stage-release-slabs! e.stage-id sl))
             (set! tot-c (fx+ tot-c cnt))
             (set! tot-b (fx+ tot-b bts)))))

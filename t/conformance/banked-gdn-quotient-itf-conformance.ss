@@ -123,7 +123,8 @@
         (quotient-project-draft-tree! qs t-a p-a 3)
         (assert-no-duplicate-siblings! step-idx t-a p-a 3 'non-canon-before-canon)
         (quotient-project-draft-tree! qs t-b p-b 3)
-        (assert-no-duplicate-siblings! step-idx t-b p-b 3 'canon-before-non-canon)))))
+        (assert-no-duplicate-siblings! step-idx t-b p-b 3 'canon-before-non-canon)
+        (displayln "[REFUTE-PROBE] kind=permutation id=canonical-quotient:sibling-order-invariance")))))
 
 (def (replay-trace! path)
   (let* ((doc    (call-with-input-file path read-json))

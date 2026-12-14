@@ -379,7 +379,7 @@ theorem commitSlicedOffload_is_exact_once
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.emmuKvTierDramBankEntry
-  extra_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+  entry:          Kontinuum.LiveRefutationReceipts.emmuKvTierDramBankEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
 
 end EmmuKvTierDramBankOffloadRestoreSafety

@@ -317,6 +317,7 @@
               (epoch-ring-destroy! ring)
               (profile-bundle-reset!)))
           (probe-atomic-close-fence-and-security! tmp)
+          (displayln "[REFUTE-PROBE] kind=concurrency id=fabric-session:atomic-close-fence-barrier")
           (displayln "ITF_CONFORMANCE_OK subsystem=emmu-kv-fabric-session states=" (length states))))
       (rm-rf! tmp))))
 
