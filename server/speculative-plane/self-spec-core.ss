@@ -48,7 +48,6 @@
         record-self-spec-req-stats!
         %propose-lineage-into-ctx!
         %default-spec-ctx
-        %self-spec-mode
         %ss-coda-amortizations
         %ss-coda-amortized-rows
         %ss-multi-actor-batches
@@ -62,11 +61,21 @@
 
 (def proto:/kontinuum-spec-actor "/tao3k/kontinuum/spec-actor/v1")
 
-(def %self-spec-mode "off")
-(def %self-spec-margin 1.5)
-(def %self-spec-prob 0.70)
-(def %self-spec-window 1)
-(def %self-spec-target-passes 3)
+;; Tear-free immutable self-speculation configuration published atomically via CAS.
+(defstruct self-spec-config
+  ((mode          : :string)
+   (margin        : :flonum)
+   (prob          : :flonum)
+   (window        : :fixnum)
+   (target-passes : :fixnum))
+  final: #t)
+
+(def %self-spec-cfg-ab
+  (make-atomic-box (self-spec-config "off" 1.5 0.70 1 3)))
+
+(def (%self-spec-cfg-ref) => self-spec-config
+  (:- (atomic-box-ref %self-spec-cfg-ab (memory-order acquire))
+      self-spec-config))
 
 (def %ss-waves               (make-atomic-fxbox 0))
 (def %ss-drafted             (make-atomic-fxbox 0))
@@ -155,14 +164,29 @@
   (atomic-fxbox-set! %ss-coalesced-t1-steps 0 (memory-order release))
   (void))
 
-(def (self-spec-window) => :fixnum %self-spec-window)
+(def (self-spec-window) => :fixnum
+  (self-spec-config-window (%self-spec-cfg-ref)))
+
 (def (set-self-spec-window-cap! (win : :fixnum)) => :fixnum
   (let ((clamped (fxmax 1 (fxmin 15 win))))
-    (set! %self-spec-window clamped)
+    (let cas-loop ()
+      (let* ((cur (%self-spec-cfg-ref))
+             (nxt (using (c cur :- self-spec-config)
+                    (self-spec-config c.mode c.margin c.prob clamped c.target-passes)))
+             (prev (atomic-box-compare-and-swap!
+                     %self-spec-cfg-ab cur nxt (memory-order acquire-release))))
+        (unless (eq? prev cur)
+          (cas-loop))))
     clamped))
-(def (self-spec-margin) => :flonum %self-spec-margin)
-(def (self-spec-prob)   => :flonum %self-spec-prob)
-(def (self-spec-target-passes) => :fixnum %self-spec-target-passes)
+
+(def (self-spec-margin) => :flonum
+  (self-spec-config-margin (%self-spec-cfg-ref)))
+
+(def (self-spec-prob) => :flonum
+  (self-spec-config-prob (%self-spec-cfg-ref)))
+
+(def (self-spec-target-passes) => :fixnum
+  (self-spec-config-target-passes (%self-spec-cfg-ref)))
 
 (def (record-dynamic-depth-stats! (n-t1 : :fixnum) (n-t3 : :fixnum) (n-esc : :fixnum)) => :void
   (let ((tot (fx+ n-t1 n-t3)))
@@ -214,36 +238,41 @@
 (def (configure-self-spec! (mode : :string) (margin : :flonum) (prob : :flonum)
                            (window : :fixnum) (target-passes : :fixnum))
   => :void
-  (set! %self-spec-mode mode)
-  (set! %self-spec-margin margin)
-  (set! %self-spec-prob prob)
-  (set! %self-spec-window (fxmax 1 (fxmin 8 window)))
-  (set! %self-spec-target-passes (fxmax 1 target-passes))
+  (atomic-box-set!
+    %self-spec-cfg-ab
+    (self-spec-config mode margin prob
+                      (fxmax 1 (fxmin 8 window))
+                      (fxmax 1 target-passes))
+    (memory-order release))
   (void))
 
 (def (self-spec-mode)
   => :string
-  %self-spec-mode)
+  (self-spec-config-mode (%self-spec-cfg-ref)))
 
 (def (self-spec-enabled?)
   => :boolean
-  (or (string=? %self-spec-mode "looped")
-      (string=? %self-spec-mode "dynamic")
-      (string=? %self-spec-mode "tree")))
+  (let ((m (self-spec-mode)))
+    (or (string=? m "looped")
+        (string=? m "dynamic")
+        (string=? m "tree"))))
 
 (def (self-spec-active-for-req? (st : server-state) (req : gen-req))
   => :boolean
-  (and (self-spec-enabled?)
-       (using ((s st :- server-state)
-               (r req :- gen-req))
-         (and (fx>= r.prefill-pos r.plen)
-              (not r.contract)
-              (not r.dfa)
-              (not r.bitset)
-              (not (req-needs-host-sampler? r))
-              (null? r.stop-seqs)
-              (or (string=? %self-spec-mode "tree")
-                  (fx> (c-kont-model-loop-max-passes s.model) 1))))))
+  (let ((m (self-spec-mode)))
+    (and (or (string=? m "looped")
+             (string=? m "dynamic")
+             (string=? m "tree"))
+         (using ((s st :- server-state)
+                 (r req :- gen-req))
+           (and (fx>= r.prefill-pos r.plen)
+                (not r.contract)
+                (not r.dfa)
+                (not r.bitset)
+                (not (req-needs-host-sampler? r))
+                (null? r.stop-seqs)
+                (or (string=? m "tree")
+                    (fx> (c-kont-model-loop-max-passes s.model) 1)))))))
 
 (def (%propose-lineage-into-ctx! (req : gen-req) (max-w : :fixnum) (ctx : spec-actor-ctx))
   => :fixnum
@@ -350,15 +379,17 @@
            (has-coda? (and manage-coda? (pair? cuts) (fx> (:- (car cuts) :fixnum) 0)
                            (fx< (:- (car cuts) :fixnum) n-layers)))
            (coda-lo  (if has-coda? (:- (car cuts) :fixnum) 0)))
-      (cond
-       ((req-cancelled-now? r) 'cancelled)
-       ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
-       ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
-       ((string=? %self-spec-mode "tree")
-        ;; 54.02 Shannon Predictive Entropy Law: Pluggable `DraftProvider` chain
-        ;; (`SymbolicDFA` -> `LineageSuffix` -> endogenous drafter/`MTPHead` -> `B*=1 root-only`)
-        ;; with exact draft accounting (BUG E fix).
-        (let ((max-w (fxmin 7 (fxmax 0 (fxmin %self-spec-window rem-cap)))))
+      (let ((cfg (%self-spec-cfg-ref)))
+        (using (sc cfg :- self-spec-config)
+          (cond
+           ((req-cancelled-now? r) 'cancelled)
+           ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
+           ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
+           ((string=? sc.mode "tree")
+            ;; 54.02 Shannon Predictive Entropy Law: Pluggable `DraftProvider` chain
+            ;; (`SymbolicDFA` -> `LineageSuffix` -> endogenous drafter/`MTPHead` -> `B*=1 root-only`)
+            ;; with exact draft accounting (BUG E fix).
+            (let ((max-w (fxmin 7 (fxmax 0 (fxmin sc.window rem-cap)))))
           (let-values (((f nb exact-dr prov-id)
                         (draft-provider-propose-frontier! st req cur-pos max-w eos det 3)))
             (let* ((max-d (spec-tree-finalize! f))
@@ -393,8 +424,8 @@
                         (when (fx>= acc 2) (publish-recent-verified-slice! r (fx+ acc 2)))
                         (when (eq? res 'continue) (maybe-publish-stream-chunk! r))
                         res)))))))))
-       ((string=? %self-spec-mode "dynamic")
-        (let* ((win (fxmin %self-spec-window (fxmax 1 (fx+ rem-cap 1))))
+       ((string=? sc.mode "dynamic")
+        (let* ((win (fxmin sc.window (fxmax 1 (fx+ rem-cap 1))))
                (pf-comp
                 (if has-coda?
                   (try-perform! 'spec-coda-prefetch (vector s.engine coda-lo n-layers)
@@ -408,7 +439,7 @@
                (t0 (now-s))
                (dn (engine-dynamic-depth-s32!
                      s.engine s.bctx r.seq cur-pos r.last-tok
-                     %self-spec-target-passes win %self-spec-margin %self-spec-prob
+                     sc.target-passes win sc.margin sc.prob
                      det c.acc-buf c.dd-meta-u32 c.dd-mg-f32))
                (ms (* (- (now-s) t0) 1000.0)))
           (when (Completion? pf-comp)
@@ -443,9 +474,9 @@
         ;; Mode "looped": Hybrid Lineage n-gram + lossless T=1 -> T=target self-speculation
         ;; with Stage XVIII-1 / XIX 0-ms Lineage AMX tile-filling escalation (`W -> 11` for
         ;; `B=12` under <=4.5 GB, `W -> 15` for `B=16` full `16x32` CLUT AMX on >=5.0 GB /
-        ;; unbounded; cold `T=1` drafts strictly remain at `%self-spec-window`).
+        ;; unbounded; cold `T=1` drafts strictly remain at `sc.window`).
         (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
-          (let* ((max-w (if (fx>= rwg-lvl 2) 0 (fxmin (fxmax 1 %self-spec-window) rem-cap)))
+          (let* ((max-w (if (fx>= rwg-lvl 2) 0 (fxmin (fxmax 1 sc.window) rem-cap)))
                  (is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
                  (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl))
                  (lin-w (fxmin solo-cap rem-cap))
@@ -483,7 +514,7 @@
                (t0 (now-s))
                (acc (engine-looped-self-spec-s32!
                       s.engine s.bctx r.seq cur-pos r.last-tok
-                      1 eff-draft-w %self-spec-margin
+                      1 eff-draft-w sc.margin
                       c.pf-buf pf-len det c.acc-buf c.dr-u32))
                (ms (* (- (now-s) t0) 1000.0)))
           (when (Completion? pf-comp)
@@ -523,7 +554,7 @@
                     (publish-recent-verified-slice! r (fx+ acc 2)))
                   (when (eq? res 'continue)
                     (maybe-publish-stream-chunk! r)))
-                res))))))))))
+                res))))))))))))
 
 (def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
   => :symbol
@@ -537,17 +568,18 @@
 
 
 (def (self-spec-health-payload model)
-  (hash ("mode" %self-spec-mode)
-        ("has_mtp_head" (and model (= (model-has-mtp-head model) 1)))
-        ("loop_passes" (if model (c-kont-model-loop-passes model) 1))
-        ("loop_max_passes" (if model (c-kont-model-loop-max-passes model) 1))
-        ("margin_thresh" %self-spec-margin)
-        ("prob_thresh" %self-spec-prob)
-        ("window" %self-spec-window)
-        ("actor_isolated_ctx" #t)))
+  (using (sc (%self-spec-cfg-ref) :- self-spec-config)
+    (hash ("mode" sc.mode)
+          ("has_mtp_head" (and model (= (model-has-mtp-head model) 1)))
+          ("loop_passes" (if model (c-kont-model-loop-passes model) 1))
+          ("loop_max_passes" (if model (c-kont-model-loop-max-passes model) 1))
+          ("margin_thresh" sc.margin)
+          ("prob_thresh" sc.prob)
+          ("window" sc.window)
+          ("actor_isolated_ctx" #t))))
 
 (def (self-spec-metrics)
-  (hash ("mode" %self-spec-mode)
+  (hash ("mode" (self-spec-mode))
         ("waves" (atomic-fxbox-ref %ss-waves (memory-order acquire)))
         ("actor_waves" (atomic-fxbox-ref %ss-actor-waves (memory-order acquire)))
         ("fiber_yields" (atomic-fxbox-ref %ss-fiber-yields (memory-order acquire)))

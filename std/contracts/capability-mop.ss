@@ -42,6 +42,7 @@
   ;; Wait-free Atomic Persistent-Map & Scoped Override API
   current-capability-overrides
   register-capability-slice!
+  update-capability-slice!
   unregister-capability-slice!
   active-capability-slice
   resolve-capability-slice
@@ -170,6 +171,24 @@
         (cas-loop))))
   cap-proto)
 
+(def (update-capability-slice! (slice-name : :symbol) (updater : :procedure))
+  (let cas-loop ()
+    (let* ((cur (atomic-box-ref %capability-registry-box (memory-order acquire)))
+           (entry (assq slice-name cur))
+           (old-proto (and entry (cdr entry)))
+           (new-proto (updater old-proto)))
+      (unless (and (capability-slice-instance? new-proto)
+                   (eq? (.@ new-proto slice-name) slice-name)
+                   (engine-contract-admissible? new-proto 'register))
+        (error "update-capability-slice!: CLOS contract-and admissibility rejected provider"
+               slice-name new-proto))
+      (let* ((nxt (%alist-set cur slice-name new-proto))
+             (prev (atomic-box-compare-and-swap!
+                     %capability-registry-box cur nxt (memory-order acquire-release))))
+        (if (eq? prev cur)
+          new-proto
+          (cas-loop))))))
+
 (def (unregister-capability-slice! (slice-name : :symbol)) => :void
   (let cas-loop ()
     (let* ((cur (atomic-box-ref %capability-registry-box (memory-order acquire)))
@@ -222,6 +241,7 @@
   implementation-name: 'wait-free-atomic-persistent-map-clos-registry
   zero-ulp-exact?:     #t
   .register!:          register-capability-slice!
+  .update!:            update-capability-slice!
   .unregister!:        unregister-capability-slice!
   .active:             active-capability-slice
   .resolve:            resolve-capability-slice

@@ -146,13 +146,19 @@
     (fxmax 0 sum)))
 
 ;; Lane C SRFI-226 Delimited-Continuation scheduler for live hard-pressure preemption.
-(def %tuner-fiber-sched    (create-kont-fiber-scheduler 'kont-mem-preempt-prompt))
+(def %tuner-fiber-sched-ab
+  (make-atomic-box (create-kont-fiber-scheduler 'kont-mem-preempt-prompt)))
+
+(def (%tuner-fiber-sched-ref)
+  (atomic-box-ref %tuner-fiber-sched-ab (memory-order acquire)))
 
 (def (reset-online-profile-tuner!) => :void
   (%init-tuner-state-slab!)
   (atomic-box-set! %tuner-regime-snap-ab (%make-initial-tuner-regime-snapshot) (memory-order release))
   (atomic-box-set! %tuner-metrics-sink-ab (%make-tuner-metrics-sink) (memory-order release))
-  (set! %tuner-fiber-sched (create-kont-fiber-scheduler 'kont-mem-preempt-prompt))
+  (atomic-box-set! %tuner-fiber-sched-ab
+                   (create-kont-fiber-scheduler 'kont-mem-preempt-prompt)
+                   (memory-order release))
   (void))
 
 (def (configure-online-profile-tuner! (enabled? : :boolean := #t)
@@ -168,7 +174,7 @@
   (fx> (:- (tuner-state-enabled-ref %tuner-svec %tuner-sbase) :fixnum) 0))
 
 (def (online-tuner-preempted-count) => :fixnum
-  (actor-exec-fiber-scheduler-suspended-count %tuner-fiber-sched))
+  (actor-exec-fiber-scheduler-suspended-count (%tuner-fiber-sched-ref)))
 
 ;;; =========================================================================
 ;;; 2. Pure Policy Derivation (Telemetry Tuple -> Target Regime & POO Patch)
@@ -427,19 +433,20 @@
           (if (or (eq? r anchor) (fx> r.priority-boost 0))
             (set! kept (cons r kept))
             ;; Suspend `r` inside a genuine SRFI-226 delimited continuation fiber!
-            (let-values (((st _fb)
-                          (actor-exec-run-fiber!
-                            %tuner-fiber-sched
-                            r.priority-boost
-                            (lambda ()
-                              (let ((ev (actor-exec-maybe-preempt-on-pressure!
-                                          %tuner-fiber-sched pressure-level r.priority-boost)))
-                                (cons ev r))))))
-              (if (eq? st 'suspended)
-                (telemetry-sink-record-slot!
-                  (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
-                  %tuner-slot-preemptions 1)
-                (set! kept (cons r kept))))))
+            (let ((sched (%tuner-fiber-sched-ref)))
+              (let-values (((st _fb)
+                            (actor-exec-run-fiber!
+                              sched
+                              r.priority-boost
+                              (lambda ()
+                                (let ((ev (actor-exec-maybe-preempt-on-pressure!
+                                            sched pressure-level r.priority-boost)))
+                                  (cons ev r))))))
+                (if (eq? st 'suspended)
+                  (telemetry-sink-record-slot!
+                    (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                    %tuner-slot-preemptions 1)
+                  (set! kept (cons r kept)))))))
         active)
       (reverse kept))))
 
@@ -454,7 +461,7 @@
           (fx= (online-tuner-preempted-count) 0))
     active
     (let-values (((rc outs)
-                  (actor-exec-drain-mem-preempted! %tuner-fiber-sched pressure-level max-resume)))
+                  (actor-exec-drain-mem-preempted! (%tuner-fiber-sched-ref) pressure-level max-resume)))
       (if (fx<= rc 0)
         active
         (let ((restored '()))
@@ -478,7 +485,7 @@
     (if (fx<= n 0)
       0
       (let-values (((_rc outs)
-                    (actor-exec-drain-mem-preempted! %tuner-fiber-sched 0 (fxmax 64 n))))
+                    (actor-exec-drain-mem-preempted! (%tuner-fiber-sched-ref) 0 (fxmax 64 n))))
         (let ((dropped 0))
           (for-each
             (lambda (entry)

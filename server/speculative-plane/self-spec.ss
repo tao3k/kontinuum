@@ -237,7 +237,7 @@
              (n (length elig))
              (peers (ensure-spec-actor-pool! (fxmin 4 (fxmax 1 n))))
              (psz   (vector-length peers))
-             (looped? (and spec-ok? (string=? %self-spec-mode "looped")))
+             (looped? (and spec-ok? (string=? (self-spec-mode) "looped")))
              (comps (make-vector n #f))
              (reqs  (list->vector elig))
              (n-layers (c-kont-model-n-layers s.model))

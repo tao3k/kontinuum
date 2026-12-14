@@ -11,7 +11,7 @@
 ;;; COW forks, `vocab-bitset` / `byte-dfa` masks, and injected stateless batch
 ;;; forward callbacks (`spec-exec-ops`)!
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
+(import :std/sync/atomic
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/std/algorithms/vocab-bitset
@@ -75,11 +75,15 @@
    (count    : :fixnum))
   final: #t)
 
-;; --- Spec Policy State (replaces `spec_policy.c`) ---
-(def *spec-policy-mu* (make-completion-fifo-gate 'spec-policy))
-(def *spec-policy-digest* 0)
-(def *spec-policy-gen* 0)
-(def *spec-policy-words* #f)
+;; --- Lock-Free Atomic Spec Policy State (replaces `spec_policy.c`) ---
+(defstruct spec-policy-snapshot
+  (words
+   (digest : :integer)
+   (gen    : :fixnum))
+  final: #t)
+
+(def %spec-policy-empty-snap (spec-policy-snapshot #f 0 0))
+(def %spec-policy-snap-ab    (make-atomic-box %spec-policy-empty-snap))
 
 (def (%sp-mix-u32-le h v)
   (let* ((h0 (fnv64-mix-u8 h  (bitwise-and v #xFF)))
@@ -96,22 +100,34 @@
                  (lp (fx+ i 1) (%sp-mix-u32-le acc (u32vector-ref words-u32 i)))))))
     (if (and (not (= expected-digest 0)) (not (= dg expected-digest)))
       0
-      (call-with-completion-fifo-gate *spec-policy-mu*
-        (lambda ()
-          (set! *spec-policy-words* (u32vector-copy words-u32))
-          (set! *spec-policy-digest* (if (= expected-digest 0) dg expected-digest))
-          (set! *spec-policy-gen* (fx+ *spec-policy-gen* 1))
-          1)))))
+      (let ((wcopy (u32vector-copy words-u32))
+            (eff-dig (if (= expected-digest 0) dg expected-digest)))
+        (let cas-loop ()
+          (let* ((cur (:- (atomic-box-ref %spec-policy-snap-ab (memory-order acquire))
+                          spec-policy-snapshot))
+                 (nxt (spec-policy-snapshot
+                        wcopy
+                        eff-dig
+                        (fx+ (spec-policy-snapshot-gen cur) 1)))
+                 (prev (atomic-box-compare-and-swap!
+                         %spec-policy-snap-ab cur nxt (memory-order acquire-release))))
+            (if (eq? prev cur)
+              1
+              (cas-loop))))))))
 
 (def (spec-policy-active-digest)
-  (call-with-completion-fifo-gate *spec-policy-mu* (lambda () *spec-policy-digest*)))
+  (spec-policy-snapshot-digest
+    (:- (atomic-box-ref %spec-policy-snap-ab (memory-order acquire))
+        spec-policy-snapshot)))
 
 (def (spec-policy-active-generation)
-  (call-with-completion-fifo-gate *spec-policy-mu* (lambda () *spec-policy-gen*)))
+  (spec-policy-snapshot-gen
+    (:- (atomic-box-ref %spec-policy-snap-ab (memory-order acquire))
+        spec-policy-snapshot)))
 
 (def (spec-policy-reset!)
-  (call-with-completion-fifo-gate *spec-policy-mu*
-    (lambda () (set! *spec-policy-words* #f) (set! *spec-policy-digest* 0) (set! *spec-policy-gen* 0))))
+  (atomic-box-set! %spec-policy-snap-ab %spec-policy-empty-snap (memory-order release))
+  (void))
 
 ;; --- Pure-Scheme Logit Confidence & Top-K ---
 (def (engine-row-confidence-f32! (ops : spec-exec-ops) eng (row : :fixnum) (out-f32 : :f32vector))

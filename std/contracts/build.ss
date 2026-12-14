@@ -34,5 +34,6 @@
         "live-evolution-controller-capability"
         "serving-telemetry-provider-capability"
         "active-dynamic-config-capability"
+        "strata-qsbr-hooks-capability"
         "objects"
         "interface")))

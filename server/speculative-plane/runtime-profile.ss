@@ -55,18 +55,62 @@
         runtime-profile-metrics-payload
         RuntimeProfileTelemetryCollector.)
 
-(def *active-runtime-profile* #f)
-(def *active-spec-policy* +spec-policy-gqa-code-edit+)
-(def *active-spec-policy-gen* 0)
-(def *active-model-desc* #f)
-(def *active-hw-desc* #f)
-(def *active-kernel-rules* '())
-(def *active-serving-desc* #f)
-(def *active-concurrency-desc* +ref-concurrency-default+)
-(def *active-memory-envelope* +ref-mem-envelope-unbounded+)
-(def *active-floor-0ulp?* #f)
-(def *active-ssm-pool-slots* -1)
-(def *active-plan-digest* 0)
+;; Tear-free immutable runtime-profile snapshot published atomically via CAS.
+(defstruct runtime-profile-state
+  (active-profile
+   (spec-policy           : spec-policy-desc)
+   (spec-policy-gen       : :fixnum)
+   model-desc
+   hw-desc
+   (kernel-rules          : :list)
+   serving-desc
+   (concurrency-desc      : concurrency-profile-desc)
+   (memory-envelope       : memory-envelope-desc)
+   (floor-0ulp?           : :boolean)
+   (ssm-pool-slots        : :fixnum)
+   (plan-digest           : :integer)
+   prev-profile
+   prev-serving-desc
+   (prev-concurrency-desc : concurrency-profile-desc)
+   (prev-memory-envelope  : memory-envelope-desc))
+  final: #t)
+
+(def (%make-initial-runtime-profile-state) => runtime-profile-state
+  (runtime-profile-state
+    #f
+    +spec-policy-gqa-code-edit+
+    0
+    #f
+    #f
+    '()
+    #f
+    +ref-concurrency-default+
+    +ref-mem-envelope-unbounded+
+    #f
+    -1
+    0
+    #f
+    #f
+    +ref-concurrency-default+
+    +ref-mem-envelope-unbounded+))
+
+(def %runtime-profile-state-ab
+  (make-atomic-box (%make-initial-runtime-profile-state)))
+
+(def (%rp-state-ref) => runtime-profile-state
+  (:- (atomic-box-ref %runtime-profile-state-ab (memory-order acquire))
+      runtime-profile-state))
+
+(def (%rp-state-cas! (updater : :procedure)) => runtime-profile-state
+  (let cas-loop ()
+    (let* ((cur (%rp-state-ref))
+           (nxt (:- (updater cur) runtime-profile-state))
+           (prev (atomic-box-compare-and-swap!
+                   %runtime-profile-state-ab cur nxt (memory-order acquire-release))))
+      (if (eq? prev cur)
+        nxt
+        (cas-loop)))))
+
 (def *server-gpu-batch-cap* (make-atomic-fxbox 384))
 
 (def (set-server-gpu-batch-cap! (cap : :fixnum)) => :void
@@ -75,10 +119,6 @@
 
 (def (server-gpu-batch-cap) => :fixnum
   (:- (atomic-fxbox-ref *server-gpu-batch-cap* (memory-order acquire)) :fixnum))
-(def *prev-runtime-profile* #f)
-(def *prev-serving-desc* #f)
-(def *prev-concurrency-desc* +ref-concurrency-default+)
-(def *prev-memory-envelope* +ref-mem-envelope-unbounded+)
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for profile swap counters.
 (def %runtime-profile-tags '(runtime-profile-hotswaps runtime-profile-rollbacks))
@@ -95,10 +135,10 @@
     (fxmax 0 sum)))
 
 (def (active-runtime-profile)
-  *active-runtime-profile*)
+  (runtime-profile-state-active-profile (%rp-state-ref)))
 
 (def (active-spec-policy) => spec-policy-desc
-  *active-spec-policy*)
+  (runtime-profile-state-spec-policy (%rp-state-ref)))
 
 (def (install-c11-spec-policy! (pol : spec-policy-desc) (ring-rows : :fixnum) (gen : :fixnum)) => :boolean
   (let* ((words (spec-policy->u32vector pol ring-rows gen))
@@ -106,27 +146,37 @@
     (fx= (spec-policy-install-u32! words (u32vector-length words) dig) 1)))
 
 (def (hotswap-server-spec-policy! (pol : spec-policy-desc))
-  (let* ((cp *active-runtime-profile*)
+  (let* ((st (%rp-state-ref))
+         (cp (runtime-profile-state-active-profile st))
+         (mp (runtime-profile-state-model-desc st))
          (ring-rows (if (compiled-runtime-profile? cp)
                       (compiled-runtime-profile-ssm-ring-max-rows cp)
                       0))
-         (ssm-sb (if (model-profile-desc? *active-model-desc*)
-                   (model-profile-desc-ssm-slot-bytes *active-model-desc*)
+         (ssm-sb (if (model-profile-desc? mp)
+                   (model-profile-desc-ssm-slot-bytes mp)
                    0))
-         (next-gen (fx+ *active-spec-policy-gen* 1)))
+         (next-gen (fx+ (runtime-profile-state-spec-policy-gen st) 1)))
     (validate-spec-policy! pol ssm-sb)
     (if (install-c11-spec-policy! pol ring-rows next-gen)
       (begin
-        (set! *active-spec-policy* pol)
-        (set! *active-spec-policy-gen* next-gen)
+        (%rp-state-cas!
+          (lambda ((cur :- runtime-profile-state))
+            (using (c cur :- runtime-profile-state)
+              (runtime-profile-state
+                c.active-profile pol (fx+ c.spec-policy-gen 1)
+                c.model-desc c.hw-desc c.kernel-rules c.serving-desc
+                c.concurrency-desc c.memory-envelope c.floor-0ulp?
+                c.ssm-pool-slots c.plan-digest
+                c.prev-profile c.prev-serving-desc
+                c.prev-concurrency-desc c.prev-memory-envelope))))
         (values #t pol))
       (values #f '(invalid c11-spec-policy-rejected "C11 spec policy validator rejected install")))))
 
 (def (active-concurrency-policy) => concurrency-profile-desc
-  *active-concurrency-desc*)
+  (runtime-profile-state-concurrency-desc (%rp-state-ref)))
 
 (def (active-memory-envelope) => memory-envelope-desc
-  *active-memory-envelope*)
+  (runtime-profile-state-memory-envelope (%rp-state-ref)))
 
 (def (server-runtime-profile-hotswap-count) => :fixnum
   (%rp-slot-sum %rp-slot-hotswaps))
@@ -138,22 +188,9 @@
   (profile-bundle-reset!)
   (c-kont-kernel-dispatch-reset)
   (spec-policy-reset!)
-  (set! *active-runtime-profile* #f)
-  (set! *active-spec-policy* +spec-policy-gqa-code-edit+)
-  (set! *active-spec-policy-gen* 0)
-  (set! *active-model-desc* #f)
-  (set! *active-hw-desc* #f)
-  (set! *active-kernel-rules* '())
-  (set! *active-serving-desc* #f)
-  (set! *active-concurrency-desc* +ref-concurrency-default+)
-  (set! *active-memory-envelope* +ref-mem-envelope-unbounded+)
-  (set! *active-floor-0ulp?* #f)
-  (set! *active-ssm-pool-slots* -1)
-  (set! *active-plan-digest* 0)
-  (set! *prev-runtime-profile* #f)
-  (set! *prev-serving-desc* #f)
-  (set! *prev-concurrency-desc* +ref-concurrency-default+)
-  (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
+  (atomic-box-set! %runtime-profile-state-ab
+                   (%make-initial-runtime-profile-state)
+                   (memory-order release))
   (atomic-box-set! %runtime-profile-sink-ab (%make-runtime-profile-sink) (memory-order release))
   (unregister-frontier-lookahead-hook!)
   (actor-exec-reset!)
@@ -366,112 +403,108 @@
         (unless (install-c11-spec-policy! spec-p ring-rows 1)
           (error "Fail-closed C11 rejection installing compiled speculation policy"
                  (spec-policy-desc-id spec-p)))
-        (set! *active-spec-policy* spec-p)
-        (set! *active-spec-policy-gen* 1)
+        (atomic-box-set!
+          %runtime-profile-state-ab
+          (runtime-profile-state
+            cp spec-p 1 mp hp rules sp conc-p mem-p audit? ssm-cap plan-dig
+            #f #f +ref-concurrency-default+ +ref-mem-envelope-unbounded+)
+          (memory-order release))
         (if (fx> ne 0)
           (register-frontier-lookahead-hook!
             (lambda (_f drafted _pid)
               (moe-strata-wave-step! 0 drafted)
               (void)))
           (unregister-frontier-lookahead-hook!)))
-      (set! *active-model-desc* mp)
-      (set! *active-hw-desc* hp)
-      (set! *active-kernel-rules* rules)
-      (set! *active-serving-desc* sp)
-      (set! *active-concurrency-desc* conc-p)
-      (set! *active-memory-envelope* mem-p)
-      (set! *active-floor-0ulp?* audit?)
-      (set! *active-ssm-pool-slots* ssm-cap)
-      (set! *active-plan-digest* plan-dig)
-      (set! *prev-runtime-profile* #f)
-      (set! *prev-serving-desc* #f)
-      (set! *prev-concurrency-desc* +ref-concurrency-default+)
-      (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
-      (set! *active-runtime-profile* cp)
       (actor-exec-install-policy! conc-p mem-p)
       (apply-memory-envelope-policy! mem-p)
       cp)))
 
 ;;; Safe atomic self-tuning hot-swap: validates `patch-alist` against `hot-swappable?`
 ;;; schema slots across serving, concurrency, and memory-envelope axes, preserves
-;;; Band-5 monotonic floor, increments generation, and swaps atomically.
+;;; Band-5 monotonic floor, increments generation, and swaps atomically via CAS.
 ;;; Returns `(values #t compiled-profile)` on success or `(values #f error-reason)` fail-closed.
 (def (hotswap-server-runtime-profile! (patch-alist : :list))
-  (let ((cur *active-runtime-profile*))
+  (let* ((st  (%rp-state-ref))
+         (cur (runtime-profile-state-active-profile st)))
     (if (not (compiled-runtime-profile? cur))
       (values #f '(invalid profile-not-installed "install-server-runtime-profile! not yet called"))
       (let ((pchk (validate-profile-patch-alist patch-alist #t)))
         (if (not (eq? pchk 'ok))
           (values #f pchk)
-          (let* ((next-sp   (apply-serving-patch-alist *active-serving-desc* patch-alist))
-                 (next-conc (apply-concurrency-patch-alist *active-concurrency-desc* patch-alist))
-                 (next-mem  (apply-memory-envelope-patch-alist *active-memory-envelope* patch-alist))
-                 (next-gen  (fx+ (compiled-runtime-profile-generation cur) 1))
-                 (next-cp   (compose-runtime-profile
-                              *active-model-desc*
-                              *active-hw-desc*
-                              *active-kernel-rules*
-                              next-sp
-                              #t
-                              *active-floor-0ulp?*
-                              #f
-                              *active-ssm-pool-slots*
-                              next-gen
-                              next-conc
-                              next-mem))
-                 (vchk      (validate-compiled-runtime-profile next-cp)))
-            (if (or (not (eq? vchk 'ok))
-                    (not (install-c11-kernel-dispatch-table! next-cp *active-plan-digest*)))
-              (values #f (if (eq? vchk 'ok)
-                           '(invalid c11-bundle-install-failed "C11 unified profile bundle validator rejected install")
-                           vchk))
-              (begin
-                (set! *prev-runtime-profile* cur)
-                (set! *prev-serving-desc* *active-serving-desc*)
-                (set! *prev-concurrency-desc* *active-concurrency-desc*)
-                (set! *prev-memory-envelope* *active-memory-envelope*)
-                (set! *active-serving-desc* next-sp)
-                (set! *active-concurrency-desc* next-conc)
-                (set! *active-memory-envelope* next-mem)
-                (set! *active-runtime-profile* next-cp)
-                (actor-exec-install-policy! next-conc next-mem)
-                (apply-memory-envelope-policy! next-mem)
-                (telemetry-sink-record-slot!
-                  (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
-                  %rp-slot-hotswaps 1)
-                (values #t next-cp)))))))))
+          (using (s st :- runtime-profile-state)
+            (let* ((next-sp   (apply-serving-patch-alist s.serving-desc patch-alist))
+                   (next-conc (apply-concurrency-patch-alist s.concurrency-desc patch-alist))
+                   (next-mem  (apply-memory-envelope-patch-alist s.memory-envelope patch-alist))
+                   (next-gen  (fx+ (compiled-runtime-profile-generation cur) 1))
+                   (next-cp   (compose-runtime-profile
+                                s.model-desc
+                                s.hw-desc
+                                s.kernel-rules
+                                next-sp
+                                #t
+                                s.floor-0ulp?
+                                #f
+                                s.ssm-pool-slots
+                                next-gen
+                                next-conc
+                                next-mem))
+                   (vchk      (validate-compiled-runtime-profile next-cp)))
+              (if (or (not (eq? vchk 'ok))
+                      (not (install-c11-kernel-dispatch-table! next-cp s.plan-digest)))
+                (values #f (if (eq? vchk 'ok)
+                             '(invalid c11-bundle-install-failed "C11 unified profile bundle validator rejected install")
+                             vchk))
+                (begin
+                  (%rp-state-cas!
+                    (lambda ((latest :- runtime-profile-state))
+                      (using (l latest :- runtime-profile-state)
+                        (runtime-profile-state
+                          next-cp l.spec-policy l.spec-policy-gen
+                          l.model-desc l.hw-desc l.kernel-rules
+                          next-sp next-conc next-mem
+                          l.floor-0ulp? l.ssm-pool-slots l.plan-digest
+                          cur s.serving-desc s.concurrency-desc s.memory-envelope))))
+                  (actor-exec-install-policy! next-conc next-mem)
+                  (apply-memory-envelope-policy! next-mem)
+                  (telemetry-sink-record-slot!
+                    (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
+                    %rp-slot-hotswaps 1)
+                  (values #t next-cp))))))))))
 
 ;;; O(1) atomic rollback to the immediately prior profile bundle generation
 ;;; (restores BOTH C11 bundle/KDT and Scheme serving/concurrency/memory policies).
 (def (rollback-server-runtime-profile!)
-  (let ((cur  *active-runtime-profile*)
-        (prev *prev-runtime-profile*))
+  (let* ((st   (%rp-state-ref))
+         (cur  (runtime-profile-state-active-profile st))
+         (prev (runtime-profile-state-prev-profile st)))
     (if (or (not (compiled-runtime-profile? cur))
             (not (compiled-runtime-profile? prev)))
       (values #f '(invalid no-previous-bundle "No prior profile bundle generation available for rollback"))
       (if (not (fx= (profile-bundle-rollback!) 1))
         (values #f '(invalid c11-bundle-rollback-rejected "C11 bundle rollback refused fail-closed"))
-        (let ((prev-srv  *prev-serving-desc*)
-              (prev-conc *prev-concurrency-desc*)
-              (prev-mem  *prev-memory-envelope*))
-          (set! *prev-runtime-profile* cur)
-          (set! *prev-serving-desc* *active-serving-desc*)
-          (set! *prev-concurrency-desc* *active-concurrency-desc*)
-          (set! *prev-memory-envelope* *active-memory-envelope*)
-          (set! *active-runtime-profile* prev)
-          (set! *active-serving-desc* prev-srv)
-          (set! *active-concurrency-desc* prev-conc)
-          (set! *active-memory-envelope* prev-mem)
-          (actor-exec-install-policy! prev-conc prev-mem)
-          (apply-memory-envelope-policy! prev-mem)
-          (telemetry-sink-record-slot!
-            (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
-            %rp-slot-rollbacks 1)
-          (values #t prev))))))
+        (using (s st :- runtime-profile-state)
+          (let ((prev-srv  s.prev-serving-desc)
+                (prev-conc s.prev-concurrency-desc)
+                (prev-mem  s.prev-memory-envelope))
+            (%rp-state-cas!
+              (lambda ((latest :- runtime-profile-state))
+                (using (l latest :- runtime-profile-state)
+                  (runtime-profile-state
+                    prev l.spec-policy l.spec-policy-gen
+                    l.model-desc l.hw-desc l.kernel-rules
+                    prev-srv prev-conc prev-mem
+                    l.floor-0ulp? l.ssm-pool-slots l.plan-digest
+                    cur s.serving-desc s.concurrency-desc s.memory-envelope))))
+            (actor-exec-install-policy! prev-conc prev-mem)
+            (apply-memory-envelope-policy! prev-mem)
+            (telemetry-sink-record-slot!
+              (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
+              %rp-slot-rollbacks 1)
+            (values #t prev)))))))
 
 ;;; Zero-alloc hot-path getters for `continuation-vm-spec.ss` & `serve-types.ss`.
 (def (active-ssm-ring-max-mb) => :fixnum
-  (let ((cp *active-runtime-profile*))
+  (let ((cp (active-runtime-profile)))
     (if (compiled-runtime-profile? cp)
       (using (c cp :- compiled-runtime-profile)
         c.ssm-ring-max-mib)
@@ -483,7 +516,7 @@
     (fxmax 8 (derive-ssm-ring-max-rows (active-ssm-ring-max-mb) ssm-slot-bytes))))
 
 (def (active-spine-ssm-reserved-slots) => :fixnum
-  (let ((cp *active-runtime-profile*))
+  (let ((cp (active-runtime-profile)))
     (if (compiled-runtime-profile? cp)
       (using (c cp :- compiled-runtime-profile)
         c.reserved-active-ssm-slots)
@@ -492,7 +525,7 @@
 (def (active-kernel-dispatch-rule (op : :symbol) (dtype : :symbol)
                                   (regime : :symbol) (b : :fixnum) (n : :fixnum))
   => kernel-dispatch-rule
-  (let ((cp *active-runtime-profile*))
+  (let ((cp (active-runtime-profile)))
     (if (compiled-runtime-profile? cp)
       (using (c cp :- compiled-runtime-profile)
         (select-kernel-dispatch-rule
@@ -509,7 +542,8 @@
       (else (lp (cdr rest) acc)))))
 
 (def (runtime-profile-health-payload)
-  (let ((cp *active-runtime-profile*))
+  (let* ((st (%rp-state-ref))
+         (cp (runtime-profile-state-active-profile st)))
     (if (not (compiled-runtime-profile? cp))
       (hash ("installed" #f)
             ("generation" 0)
@@ -538,7 +572,7 @@
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))
               ("spec_policy"
-               (using (sp *active-spec-policy* :- spec-policy-desc)
+               (using (sp (runtime-profile-state-spec-policy st) :- spec-policy-desc)
                  (hash ("id" (symbol->string sp.id))
                        ("max_w" sp.max-w)
                        ("max_ngram" sp.max-ngram)

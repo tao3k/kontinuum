@@ -44,66 +44,92 @@
         record-plain-wave-feedback!
         adaptive-prefill-config-metrics)
 
-;; Hardware-calibrated `T_gemm(B)` anchor points (ms), KV-attention slope & residual EWMA.
+;; Immutable hardware-calibrated wave-curve, prefill-chunk EWMA, and Phase N1
+;; ITL self-healing snapshot published atomically via lock-free CAS.
 (def *hw-b-anchors* (vector 1 4 8 16 32 60))
-(def *hw-t-anchors* (f64vector 15.0 17.0 21.0 30.0 50.0 85.0))
-(def *hw-kv-ms-per-k* 4.0)
-(def *hw-kv-res-ms* 0.0)
-(def *hw-kv-res-r* 0)
-(def *hw-b-ridge* 12)
-(def *hw-calibrated?* #f)
-
-;; Phase L1 + M2 (Quint Specs #16-#17 & Lean Thms 54-55, 59): hardware-calibrated prefill
-;; chunk curve, ITL-bounded adaptive chunking, and closed-loop online `prefill_ms` EWMA.
 (def *hw-pf-chunks* (vector 32 64 128 256))
-(def *hw-pf-t-ms* (f64vector 25.0 35.0 60.0 110.0))
-(def *hw-pf-c-max* 256)
-(def *hw-pf-gpu-batch* 256)
-(def *hw-itl-budget-ms* 180.0)
-(def *pf-chunk-mode* "adaptive")
-(def *pf-closed-loop?* #t)
-(def *hw-pf-scale-ewma* 1.0)
-(def *hw-dec-obs-ms* 0.0)
-(def *pf-fb-updates* (make-atomic-fxbox 0))
-(def *pf-last-obs-ms* 0.0)
-(def *pf-last-pred-ms* 0.0)
 
-;; Phase N1 (Quint Spec #18 & Lean Thm 60): Online Minimum-Envelope T_1 ITL Self-Healing.
-(def *hw-itl-self-heal?* #t)
-(def *hw-itl-operator-pinned?* #f)
-(def *hw-t1-startup-ms* 15.0)
-(def *hw-t1-min-env-ms* 15.0)
+(defstruct hw-calib-state
+  ((t-anchors         : :f64vector)
+   (kv-ms-per-k       : :flonum)
+   (kv-res-ms         : :flonum)
+   (kv-res-r          : :fixnum)
+   (b-ridge           : :fixnum)
+   (calibrated?       : :boolean)
+   (pf-t-ms           : :f64vector)
+   (pf-c-max          : :fixnum)
+   (pf-gpu-batch      : :fixnum)
+   (itl-budget-ms     : :flonum)
+   (pf-chunk-mode     : :string)
+   (pf-closed-loop?   : :boolean)
+   (pf-scale-ewma     : :flonum)
+   (dec-obs-ms        : :flonum)
+   (pf-last-obs-ms    : :flonum)
+   (pf-last-pred-ms   : :flonum)
+   (itl-self-heal?    : :boolean)
+   (itl-op-pinned?    : :boolean)
+   (t1-startup-ms     : :flonum)
+   (t1-min-env-ms     : :flonum))
+  final: #t)
+
+(def (%make-initial-hw-calib-state) => hw-calib-state
+  (hw-calib-state
+    (f64vector 15.0 17.0 21.0 30.0 50.0 85.0)
+    4.0 0.0 0 12 #f
+    (f64vector 25.0 35.0 60.0 110.0)
+    256 256 180.0 "adaptive" #t 1.0 0.0 0.0 0.0
+    #t #f 15.0 15.0))
+
+(def %hw-calib-state-ab (make-atomic-box (%make-initial-hw-calib-state)))
+
+(def (%hw-calib-ref) => hw-calib-state
+  (:- (atomic-box-ref %hw-calib-state-ab (memory-order acquire))
+      hw-calib-state))
+
+(def (%hw-calib-cas! (updater : :procedure)) => hw-calib-state
+  (let cas-loop ()
+    (let* ((cur (%hw-calib-ref))
+           (nxt (:- (updater cur) hw-calib-state))
+           (prev (atomic-box-compare-and-swap!
+                   %hw-calib-state-ab cur nxt (memory-order acquire-release))))
+      (if (eq? prev cur)
+        nxt
+        (cas-loop)))))
+
+(def *pf-fb-updates* (make-atomic-fxbox 0))
 (def *hw-itl-heal-events* (make-atomic-fxbox 0))
 
-(def (hw-calibrated?) => :boolean *hw-calibrated?*)
-(def (hw-b-ridge) => :fixnum *hw-b-ridge*)
-(def (hw-kv-ms-per-k) => :flonum *hw-kv-ms-per-k*)
-(def (hw-t-anchor-ref (idx : :fixnum)) => :flonum (f64vector-ref *hw-t-anchors* idx))
+(def (hw-calibrated?) => :boolean (hw-calib-state-calibrated? (%hw-calib-ref)))
+(def (hw-b-ridge) => :fixnum (hw-calib-state-b-ridge (%hw-calib-ref)))
+(def (hw-kv-ms-per-k) => :flonum (hw-calib-state-kv-ms-per-k (%hw-calib-ref)))
+(def (hw-t-anchor-ref (idx : :fixnum)) => :flonum
+  (f64vector-ref (hw-calib-state-t-anchors (%hw-calib-ref)) idx))
 
 (def (reset-hw-calibration-stats!)
   => :void
-  (set! *hw-kv-res-ms* 0.0)
-  (set! *hw-kv-res-r* 0)
-  (set! *hw-pf-scale-ewma* 1.0)
-  (set! *hw-dec-obs-ms* 0.0)
-  (set! *pf-last-obs-ms* 0.0)
-  (set! *pf-last-pred-ms* 0.0)
+  (%hw-calib-cas!
+    (lambda ((cur :- hw-calib-state))
+      (using (c cur :- hw-calib-state)
+        (hw-calib-state
+          c.t-anchors c.kv-ms-per-k 0.0 0 c.b-ridge c.calibrated?
+          c.pf-t-ms c.pf-c-max c.pf-gpu-batch c.itl-budget-ms
+          c.pf-chunk-mode c.pf-closed-loop? 1.0 0.0 0.0 0.0
+          c.itl-self-heal? c.itl-op-pinned? c.t1-startup-ms c.t1-min-env-ms))))
   (atomic-fxbox-set! *pf-fb-updates* 0 (memory-order release))
   (atomic-fxbox-set! *hw-itl-heal-events* 0 (memory-order release)))
 
-;; Piecewise-linear interpolation of live hardware `T_wave(B)` (ms).
-(def (estimate-wave-ms (rows : :fixnum))
+(def (%estimate-wave-ms-from (t-anchors : :f64vector) (rows : :fixnum))
   => :flonum
   (let ((b (fxmax 1 rows))
         (n (vector-length *hw-b-anchors*)))
     (cond
      ((fx<= b (vector-ref *hw-b-anchors* 0))
-      (f64vector-ref *hw-t-anchors* 0))
+      (f64vector-ref t-anchors 0))
      ((fx>= b (vector-ref *hw-b-anchors* (fx- n 1)))
       (let* ((b0 (:- (vector-ref *hw-b-anchors* (fx- n 2)) :fixnum))
              (b1 (:- (vector-ref *hw-b-anchors* (fx- n 1)) :fixnum))
-             (t0 (f64vector-ref *hw-t-anchors* (fx- n 2)))
-             (t1 (f64vector-ref *hw-t-anchors* (fx- n 1)))
+             (t0 (f64vector-ref t-anchors (fx- n 2)))
+             (t1 (f64vector-ref t-anchors (fx- n 1)))
              (slope (flmax 0.05 (fl/ (fl- t1 t0) (fixnum->flonum (fxmax 1 (fx- b1 b0)))))))
         (fl+ t1 (fl* slope (fixnum->flonum (fx- b b1))))))
      (else
@@ -112,38 +138,52 @@
         (let ((b0 (:- (vector-ref *hw-b-anchors* i) :fixnum))
               (b1 (:- (vector-ref *hw-b-anchors* (fx+ i 1)) :fixnum)))
           (if (and (fx>= b b0) (fx<= b b1))
-            (let* ((t0 (f64vector-ref *hw-t-anchors* i))
-                   (t1 (f64vector-ref *hw-t-anchors* (fx+ i 1)))
+            (let* ((t0 (f64vector-ref t-anchors i))
+                   (t1 (f64vector-ref t-anchors (fx+ i 1)))
                    (frac (fl/ (fixnum->flonum (fx- b b0))
                               (fixnum->flonum (fxmax 1 (fx- b1 b0))))))
               (fl+ t0 (fl* frac (fl- t1 t0))))
             (lp (fx+ i 1)))))))))
+
+;; Piecewise-linear interpolation of live hardware `T_wave(B)` (ms).
+(def (estimate-wave-ms (rows : :fixnum))
+  => :flonum
+  (%estimate-wave-ms-from (hw-calib-state-t-anchors (%hw-calib-ref)) rows))
 
 ;; Update live context-attention residual `max(0, obs_ms - T_gemm(rows))` gently with EWMA.
 ;; Leaves startup-calibrated `T_gemm(B)` anchors intact across varying context lengths.
 (def (update-hw-curve-ewma! (rows : :fixnum) (obs-ms : :flonum) (wave-r : :fixnum := 0))
   => :void
   (when (and (fx> rows 0) (fl> obs-ms 0.2) (fl< obs-ms 5000.0))
-    (let* ((gemm (estimate-wave-ms rows))
-           (raw-res (flmax 0.0 (fl- obs-ms gemm)))
-           (clamped (flmin (fl* 2.5 gemm) raw-res)))
-      (if (fx= *hw-kv-res-r* wave-r)
-        (set! *hw-kv-res-ms* (fl+ (fl* 0.70 *hw-kv-res-ms*) (fl* 0.30 clamped)))
-        (begin
-          (set! *hw-kv-res-r* wave-r)
-          (set! *hw-kv-res-ms* clamped))))))
+    (%hw-calib-cas!
+      (lambda ((cur :- hw-calib-state))
+        (using (c cur :- hw-calib-state)
+          (let* ((gemm (%estimate-wave-ms-from c.t-anchors rows))
+                 (raw-res (flmax 0.0 (fl- obs-ms gemm)))
+                 (clamped (flmin (fl* 2.5 gemm) raw-res))
+                 (next-res (if (fx= c.kv-res-r wave-r)
+                             (fl+ (fl* 0.70 c.kv-res-ms) (fl* 0.30 clamped))
+                             clamped)))
+            (hw-calib-state
+              c.t-anchors c.kv-ms-per-k next-res wave-r c.b-ridge c.calibrated?
+              c.pf-t-ms c.pf-c-max c.pf-gpu-batch c.itl-budget-ms
+              c.pf-chunk-mode c.pf-closed-loop? c.pf-scale-ewma c.dec-obs-ms
+              c.pf-last-obs-ms c.pf-last-pred-ms
+              c.itl-self-heal? c.itl-op-pinned? c.t1-startup-ms c.t1-min-env-ms))))))
+  (void))
 
 ;; Analytical + live-residual context-KV attention floor `extra_kv_ms(R, mean_ctx)`.
 ;; All `(1 + w_r)` draft rows of request `r` reuse the same KV slabs in `lineage_cow8`,
 ;; so `extra_kv_ms` is amortized across committed tokens rather than scaling with `w_r`.
 (def (estimate-kv-extra-ms (r-cnt : :fixnum) (mean-ctx : :fixnum))
   => :flonum
-  (let* ((extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
-         (r-factor (fl+ 1.0 (fl* 0.35 (fixnum->flonum (fxmax 0 (fx- r-cnt 1))))))
-         (prior (fl* *hw-kv-ms-per-k* (fl* extra-k r-factor))))
-    (if (and (fx= *hw-kv-res-r* r-cnt) (fl> *hw-kv-res-ms* 0.05))
-      (fl+ (fl* 0.50 prior) (fl* 0.50 *hw-kv-res-ms*))
-      prior)))
+  (using (c (%hw-calib-ref) :- hw-calib-state)
+    (let* ((extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
+           (r-factor (fl+ 1.0 (fl* 0.35 (fixnum->flonum (fxmax 0 (fx- r-cnt 1))))))
+           (prior (fl* c.kv-ms-per-k (fl* extra-k r-factor))))
+      (if (and (fx= c.kv-res-r r-cnt) (fl> c.kv-res-ms 0.05))
+        (fl+ (fl* 0.50 prior) (fl* 0.50 c.kv-res-ms))
+        prior))))
 
 (def *hw-prefill-chunk-mode* (make-parameter "adaptive"))
 (def *hw-prefill-closed-loop-default* (make-parameter #t))
@@ -189,16 +229,24 @@
                                (large-slab? (fxmin 64 (fxmin gpu-batch pf-arena-toks)))
                                (else (fxmin gpu-batch pf-arena-toks))))
            (base-max-blks (fxmax 16 (fx+ (fxquotient (fx+ ctx-long (fx- tpb 1)) tpb) 8)))
-           (base-seq (if skip-calib? #f (emmu-seq-create s.arena base-max-blks))))
-      (set! *pf-chunk-mode* pf-mode)
-      (set! *pf-closed-loop?* (if (*hw-prefill-closed-loop-default*) #t #f))
-      (set! *hw-pf-scale-ewma* 1.0)
-      (set! *hw-dec-obs-ms* 0.0)
-      (set! *hw-pf-gpu-batch* gpu-batch)
+           (base-seq (if skip-calib? #f (emmu-seq-create s.arena base-max-blks)))
+           (prev-st (%hw-calib-ref))
+           (closed-loop? (if (*hw-prefill-closed-loop-default*) #t #f))
+           (loc-t-anchors (f64vector-copy (hw-calib-state-t-anchors prev-st)))
+           (loc-pf-t-ms   (f64vector-copy (hw-calib-state-pf-t-ms prev-st)))
+           (loc-kv-ms-per-k (hw-calib-state-kv-ms-per-k prev-st)))
       (when skip-calib?
-        (set! *hw-b-ridge* (fxmax 8 (fxmin gpu-batch 16)))
-        (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch (fxmin 64 pf-max-cfg))))
-        (set! *hw-calibrated?* #t))
+        (using (p prev-st :- hw-calib-state)
+          (atomic-box-set!
+            %hw-calib-state-ab
+            (hw-calib-state
+              loc-t-anchors loc-kv-ms-per-k p.kv-res-ms p.kv-res-r
+              (fxmax 8 (fxmin gpu-batch 16)) #t
+              loc-pf-t-ms (fxmax 32 (fxmin gpu-batch (fxmin 64 pf-max-cfg)))
+              gpu-batch p.itl-budget-ms pf-mode closed-loop?
+              1.0 0.0 p.pf-last-obs-ms p.pf-last-pred-ms
+              p.itl-self-heal? p.itl-op-pinned? p.t1-startup-ms p.t1-min-env-ms)
+            (memory-order release))))
       (when base-seq
         ;; Prefill `ctx-len` tokens in chunks of `gpu-batch` so attention reads realistic KV slabs.
         (let chunk-lp ((pos 0 :- :fixnum))
@@ -241,16 +289,16 @@
                               (emmu-seq-release-all! fk)))
                           (rlp-c (fx+ rep 1))))
                       (if (fl< best-ms 99999.0)
-                        (f64vector-set! *hw-t-anchors* idx best-ms)
+                        (f64vector-set! loc-t-anchors idx best-ms)
                         (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
-                               (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
+                               (prev-t (f64vector-ref loc-t-anchors (fx- idx 1)))
                                (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
-                          (f64vector-set! *hw-t-anchors* idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio)))))))
+                          (f64vector-set! loc-t-anchors idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio)))))))
                     ;; Extrapolate anchors beyond `pf-probe-cap` linearly from measured anchors.
                     (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
-                           (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
+                           (prev-t (f64vector-ref loc-t-anchors (fx- idx 1)))
                            (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
-                      (f64vector-set! *hw-t-anchors* idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio))))))
+                      (f64vector-set! loc-t-anchors idx (fl* prev-t (flmax 1.0 (fl* 0.92 ratio))))))
                   (let ((b (fxmin gpu-batch b-raw))
                         (best-ms 999999.0))
                     ;; 1 warmup + measured runs per anchor; take minimum to reject OS jitter.
@@ -280,7 +328,7 @@
                               (rel-lp (fx+ j 1)))))
                         (rlp (fx+ rep 1))))
                     (when (fl< best-ms 99999.0)
-                      (f64vector-set! *hw-t-anchors* idx best-ms)))))
+                      (f64vector-set! loc-t-anchors idx best-ms)))))
               (blp (fx+ idx 1)))))
 
         ;; Probe B=1 KV-attention slope at `ctx-long` (e.g. 640 tokens, +512 KV tokens).
@@ -309,10 +357,10 @@
                         (set! best-long dt)))
                     (emmu-seq-release-all! fk)))
                 (rlp2 (fx+ rep 1))))
-            (let* ((t1 (f64vector-ref *hw-t-anchors* 0))
+            (let* ((t1 (f64vector-ref loc-t-anchors 0))
                    (dk (fl/ (fixnum->flonum (fx- ctx-long ctx-len)) 1000.0)))
               (when (and (fl< best-long 99999.0) (fl> dk 0.1))
-                (set! *hw-kv-ms-per-k* (flmax 0.5 (flmin 25.0 (fl/ (flmax 0.0 (fl- best-long t1)) dk))))))))
+                (set! loc-kv-ms-per-k (flmax 0.5 (flmin 25.0 (fl/ (flmax 0.0 (fl- best-long t1)) dk))))))))
 
         (emmu-seq-release-all! base-seq)
 
@@ -342,108 +390,133 @@
                             (emmu-seq-release-all! pf-seq)))
                         (rlp3 (fx+ rep 1))))
                     (when (fl< best-ms 99999.0)
-                      (f64vector-set! *hw-pf-t-ms* idx best-ms)))
+                      (f64vector-set! loc-pf-t-ms idx best-ms)))
                   ;; Extrapolate linearly from previous calibrated anchor when > gpu-batch.
                   (when (fx> idx 0)
-                    (f64vector-set! *hw-pf-t-ms* idx (fl* 1.95 (f64vector-ref *hw-pf-t-ms* (fx- idx 1)))))))
+                    (f64vector-set! loc-pf-t-ms idx (fl* 1.95 (f64vector-ref loc-pf-t-ms (fx- idx 1)))))))
               (plp-c (fx+ idx 1)))))
 
         (c-kont-engine-gpu-timeline-reset s.engine)
         (emmu-arena-reset-stats! s.arena)
 
-        ;; Enforce monotonicity across anchors (reject isolated OS spikes where T(B_i) > T(B_{i+1})).
+        ;; Enforce monotonicity locally BEFORE atomic publication (reject isolated OS spikes).
         (let ((n (vector-length *hw-b-anchors*)))
           (let rpass ((i (fx- n 2) :- :fixnum))
             (when (fx>= i 0)
-              (when (fl> (f64vector-ref *hw-t-anchors* i) (f64vector-ref *hw-t-anchors* (fx+ i 1)))
-                (f64vector-set! *hw-t-anchors* i (f64vector-ref *hw-t-anchors* (fx+ i 1))))
+              (when (fl> (f64vector-ref loc-t-anchors i) (f64vector-ref loc-t-anchors (fx+ i 1)))
+                (f64vector-set! loc-t-anchors i (f64vector-ref loc-t-anchors (fx+ i 1))))
               (rpass (fx- i 1))))
           (let fpass ((i 1 :- :fixnum))
             (when (fx< i n)
-              (when (fl< (f64vector-ref *hw-t-anchors* i) (f64vector-ref *hw-t-anchors* (fx- i 1)))
-                (f64vector-set! *hw-t-anchors* i (f64vector-ref *hw-t-anchors* (fx- i 1))))
+              (when (fl< (f64vector-ref loc-t-anchors i) (f64vector-ref loc-t-anchors (fx- i 1)))
+                (f64vector-set! loc-t-anchors i (f64vector-ref loc-t-anchors (fx- i 1))))
               (fpass (fx+ i 1)))))
 
-        ;; Derive hardware `B_ridge`, throughput-optimal prefill `C_max`, and ITL budget `B_itl`.
-        (let* ((t1 (flmax 0.1 (f64vector-ref *hw-t-anchors* 0)))
+        ;; Derive hardware `B_ridge`, throughput-optimal prefill `C_max`, and ITL budget `B_itl`,
+        ;; then publish the entire calibrated snapshot atomically in one release store.
+        (let* ((t1 (flmax 0.1 (f64vector-ref loc-t-anchors 0)))
                (ridge 8))
           (let klp ((i 0 :- :fixnum))
             (when (fx< i (vector-length *hw-b-anchors*))
-              (when (fl<= (f64vector-ref *hw-t-anchors* i) (fl* 1.55 t1))
+              (when (fl<= (f64vector-ref loc-t-anchors i) (fl* 1.55 t1))
                 (set! ridge (:- (vector-ref *hw-b-anchors* i) :fixnum)))
               (klp (fx+ i 1))))
-          (set! *hw-b-ridge* (fxmax 8 (fxmin gpu-batch ridge)))
-          ;; Select largest calibrated prefill chunk `<= gpu-batch` whose ms/tok keeps improving (>= 1%).
-          (let ((best-c (fxmin gpu-batch (fxmax 32 (fxmin 64 pf-max-cfg))))
-                (best-mpt (fl/ (f64vector-ref *hw-pf-t-ms* 1) 64.0)))
+          (let* ((final-ridge (fxmax 8 (fxmin gpu-batch ridge)))
+                 (best-c (fxmin gpu-batch (fxmax 32 (fxmin 64 pf-max-cfg))))
+                 (best-mpt (fl/ (f64vector-ref loc-pf-t-ms 1) 64.0)))
             (let clp ((idx 2 :- :fixnum))
               (when (fx< idx (vector-length *hw-pf-chunks*))
                 (let ((c (:- (vector-ref *hw-pf-chunks* idx) :fixnum)))
                   (when (and (fx<= c gpu-batch) (fx<= c pf-max-cfg))
-                    (let ((mpt (fl/ (f64vector-ref *hw-pf-t-ms* idx) (fixnum->flonum c))))
+                    (let ((mpt (fl/ (f64vector-ref loc-pf-t-ms idx) (fixnum->flonum c))))
                       (when (fl<= mpt (fl* 0.99 best-mpt))
                         (set! best-c c)
                         (set! best-mpt mpt)))))
                 (clp (fx+ idx 1))))
-            (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch best-c))))
-          (let* ((itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0))
-                 (stress-num (*hw-itl-calib-stress-mult*))
-                 (stress-mult (if (and (real? stress-num) (> stress-num 1.0))
-                                (flmin 8.0 (exact->inexact stress-num))
-                                1.0))
-                 (eff-t1 (fl* t1 stress-mult)))
-            (set! *hw-itl-self-heal?* (if (*hw-itl-self-heal-default*) #t #f))
-            (set! *hw-itl-operator-pinned?* (fx> itl-env 0))
-            (set! *hw-t1-startup-ms* eff-t1)
-            (set! *hw-t1-min-env-ms* eff-t1)
-            (atomic-fxbox-set! *hw-itl-heal-events* 0 (memory-order release))
-            (set! *hw-itl-budget-ms*
-                  (if (fx> itl-env 0)
-                    (fixnum->flonum itl-env)
-                    (flmax 55.0 (flmin 220.0 (fl* 6.5 eff-t1))))))
-          (c-kont-engine-reclaim-idle-gpu-mem s.engine)
-          (set! *hw-calibrated?* #t))))))
+            (let* ((final-pf-c-max (fxmax 32 (fxmin gpu-batch best-c)))
+                   (itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0))
+                   (stress-num (*hw-itl-calib-stress-mult*))
+                   (stress-mult (if (and (real? stress-num) (> stress-num 1.0))
+                                  (flmin 8.0 (exact->inexact stress-num))
+                                  1.0))
+                   (eff-t1 (fl* t1 stress-mult))
+                   (self-heal? (if (*hw-itl-self-heal-default*) #t #f))
+                   (op-pinned? (fx> itl-env 0))
+                   (itl-budget (if op-pinned?
+                                 (fixnum->flonum itl-env)
+                                 (flmax 55.0 (flmin 220.0 (fl* 6.5 eff-t1))))))
+              (atomic-fxbox-set! *hw-itl-heal-events* 0 (memory-order release))
+              (c-kont-engine-reclaim-idle-gpu-mem s.engine)
+              (using (p prev-st :- hw-calib-state)
+                (atomic-box-set!
+                  %hw-calib-state-ab
+                  (hw-calib-state
+                    loc-t-anchors loc-kv-ms-per-k p.kv-res-ms p.kv-res-r
+                    final-ridge #t loc-pf-t-ms final-pf-c-max gpu-batch
+                    itl-budget pf-mode closed-loop? 1.0 0.0
+                    p.pf-last-obs-ms p.pf-last-pred-ms
+                    self-heal? op-pinned? eff-t1 eff-t1)
+                  (memory-order release))))))))))
+
+(def (%estimate-prefill-chunk-ms-raw-from (st : hw-calib-state) (chunk : :fixnum) (mean-ctx : :fixnum))
+  => :flonum
+  (using (c st :- hw-calib-state)
+    (let* ((t1 (flmax 0.5 (f64vector-ref c.t-anchors 0)))
+           (t32 (f64vector-ref c.pf-t-ms 0))
+           (base-ms
+            (cond
+             ((fx< chunk 32)
+              (let ((frac (fl/ (fixnum->flonum (fxmax 1 chunk)) 32.0)))
+                (fl+ t1 (fl* frac (flmax 0.0 (fl- t32 t1))))))
+             ((fx<= chunk 32)  t32)
+             ((fx<= chunk 64)  (f64vector-ref c.pf-t-ms 1))
+             ((fx<= chunk 128) (f64vector-ref c.pf-t-ms 2))
+             (else             (f64vector-ref c.pf-t-ms 3))))
+           (extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
+           (kv-tiles (fixnum->flonum (fxmax 1 (fxquotient (fx+ chunk 7) 8))))
+           (kv-scale (if (fx>= mean-ctx 4096)
+                       (fl* 0.85 kv-tiles)
+                       (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55))))
+      (fl+ base-ms (fl* kv-scale (fl* c.kv-ms-per-k extra-k))))))
 
 ;; Unscaled startup-calibrated prefill chunk duration `T_pf,raw(chunk, mean_ctx)` (ms).
 ;; ADR-0013 Stage 3A: supports sub-32 long-context slices (`4, 8, 16`) and exact
 ;; 8-row `lineage_cow8` KV-tile scaling (`ceil(chunk / 8)` KV scans per wave).
 (def (estimate-prefill-chunk-ms-raw (chunk : :fixnum) (mean-ctx : :fixnum))
   => :flonum
-  (let* ((t1 (flmax 0.5 (f64vector-ref *hw-t-anchors* 0)))
-         (t32 (f64vector-ref *hw-pf-t-ms* 0))
-         (base-ms
-          (cond
-           ((fx< chunk 32)
-            (let ((frac (fl/ (fixnum->flonum (fxmax 1 chunk)) 32.0)))
-              (fl+ t1 (fl* frac (flmax 0.0 (fl- t32 t1))))))
-           ((fx<= chunk 32)  t32)
-           ((fx<= chunk 64)  (f64vector-ref *hw-pf-t-ms* 1))
-           ((fx<= chunk 128) (f64vector-ref *hw-pf-t-ms* 2))
-           (else             (f64vector-ref *hw-pf-t-ms* 3))))
-         (extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
-         (kv-tiles (fixnum->flonum (fxmax 1 (fxquotient (fx+ chunk 7) 8))))
-         (kv-scale (if (fx>= mean-ctx 4096)
-                     (fl* 0.85 kv-tiles)
-                     (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55))))
-    (fl+ base-ms (fl* kv-scale (fl* *hw-kv-ms-per-k* extra-k)))))
+  (%estimate-prefill-chunk-ms-raw-from (%hw-calib-ref) chunk mean-ctx))
 
 ;; Phase M2 (Lean Thm 59 & Quint #17): closed-loop EWMA-calibrated prefill chunk duration.
 (def (estimate-prefill-chunk-ms (chunk : :fixnum) (mean-ctx : :fixnum))
   => :flonum
-  (let ((raw (estimate-prefill-chunk-ms-raw chunk mean-ctx)))
-    (if *pf-closed-loop?* (fl* *hw-pf-scale-ewma* raw) raw)))
+  (let* ((st (%hw-calib-ref))
+         (raw (%estimate-prefill-chunk-ms-raw-from st chunk mean-ctx)))
+    (if (hw-calib-state-pf-closed-loop? st)
+      (fl* (hw-calib-state-pf-scale-ewma st) raw)
+      raw)))
 
 ;; Feed live post-wave observed prefill latency back into bounded EWMA scale in `[0.65, 2.50]`.
 (def (record-prefill-wave-feedback! (chunk-rows : :fixnum) (mean-ctx : :fixnum) (obs-pf-ms : :flonum))
   => :void
-  (when (and *pf-closed-loop?* (fx>= chunk-rows 4) (fl> obs-pf-ms 0.5) (fl< obs-pf-ms 5000.0))
-    (let* ((raw-pred (flmax 0.5 (estimate-prefill-chunk-ms-raw chunk-rows mean-ctx)))
-           (ratio (flmax 0.50 (flmin 3.00 (fl/ obs-pf-ms raw-pred))))
-           (next-scale (flmax 0.65 (flmin 2.50 (fl+ (fl* 0.70 *hw-pf-scale-ewma*) (fl* 0.30 ratio))))))
-      (set! *hw-pf-scale-ewma* next-scale)
-      (set! *pf-last-obs-ms* obs-pf-ms)
-      (set! *pf-last-pred-ms* (fl* next-scale raw-pred))
-      (atomic-fxbox-fetch-add! *pf-fb-updates* 1 (memory-order relaxed))))
+  (when (and (fx>= chunk-rows 4) (fl> obs-pf-ms 0.5) (fl< obs-pf-ms 5000.0))
+    (let ((updated? #f))
+      (%hw-calib-cas!
+        (lambda ((cur :- hw-calib-state))
+          (using (c cur :- hw-calib-state)
+            (if (not c.pf-closed-loop?)
+              (begin (set! updated? #f) cur)
+              (let* ((raw-pred (flmax 0.5 (%estimate-prefill-chunk-ms-raw-from cur chunk-rows mean-ctx)))
+                     (ratio (flmax 0.50 (flmin 3.00 (fl/ obs-pf-ms raw-pred))))
+                     (next-scale (flmax 0.65 (flmin 2.50 (fl+ (fl* 0.70 c.pf-scale-ewma) (fl* 0.30 ratio))))))
+                (set! updated? #t)
+                (hw-calib-state
+                  c.t-anchors c.kv-ms-per-k c.kv-res-ms c.kv-res-r c.b-ridge c.calibrated?
+                  c.pf-t-ms c.pf-c-max c.pf-gpu-batch c.itl-budget-ms
+                  c.pf-chunk-mode c.pf-closed-loop? next-scale c.dec-obs-ms
+                  obs-pf-ms (fl* next-scale raw-pred)
+                  c.itl-self-heal? c.itl-op-pinned? c.t1-startup-ms c.t1-min-env-ms))))))
+      (when updated?
+        (atomic-fxbox-fetch-add! *pf-fb-updates* 1 (memory-order relaxed)))))
   (void))
 
 ;; Phase L1 + M2 + ADR-0013 Stage 3A (Quint Specs #16--#17, #23 & Lean Thms 54--55, 59, 77):
@@ -457,10 +530,11 @@
   (void))
 
 (def (adaptive-prefill-chunk-cap) => :fixnum
-  (let ((ov (atomic-fxbox-ref *hw-pf-c-max-override* (memory-order acquire))))
+  (let ((ov (atomic-fxbox-ref *hw-pf-c-max-override* (memory-order acquire)))
+        (cmax (hw-calib-state-pf-c-max (%hw-calib-ref))))
     (if (fx> ov 0)
-      (fxmin *hw-pf-c-max* ov)
-      *hw-pf-c-max*)))
+      (fxmin cmax ov)
+      cmax)))
 
 ;; ITL-Bounded Adaptive Prefill Chunk Selector with Sub-32 Long-Context Streaming Protection.
 ;; Returns `(values chosen-chunk clamped-by-itl? wide?)`.
@@ -468,9 +542,10 @@
                                     (urgent-dec? : :boolean) (mean-ctx : :fixnum)
                                     (free-slabs : :fixnum)
                                     (stream-dec? : :boolean := #f))
-  (using (s st :- server-state)
-    (if (string=? *pf-chunk-mode* "fixed")
-      (let ((c (fxmax 1 (fxmin *hw-pf-gpu-batch* s.prefill-chunk))))
+  (using ((s st :- server-state)
+          (hc (%hw-calib-ref) :- hw-calib-state))
+    (if (string=? hc.pf-chunk-mode "fixed")
+      (let ((c (fxmax 1 (fxmin hc.pf-gpu-batch s.prefill-chunk))))
         (values c #f (fx>= c 128)))
       (let*-values (((_rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-live-horizon-state)))
         (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
@@ -478,18 +553,19 @@
                (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
                (long-victim? (and (fx> r-dec 0) (or urgent-dec? stream-dec?) (fx>= mean-ctx 4096)))
                (min-chunk (if long-victim? 4 32))
-               (eff-c-max (adaptive-prefill-chunk-cap))
-               (raw-hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin *hw-pf-gpu-batch* arena-cap))))
+               (ov (atomic-fxbox-ref *hw-pf-c-max-override* (memory-order acquire)))
+               (eff-c-max (if (fx> ov 0) (fxmin hc.pf-c-max ov) hc.pf-c-max))
+               (raw-hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin hc.pf-gpu-batch arena-cap))))
                ;; Contract prefill chunk horizon smoothly under pressure or tight VSync!
                (hard-cap (wave-horizon-prefill-chunk-cap raw-hard-cap min-chunk rwg-lvl rwg-vcap))
                (_ (when (fx< hard-cap raw-hard-cap)
                     (.call (default-wave-horizon-governor) record-prefill-pressure-clamp!)))
                (itl-lim (cond
-                         (urgent-dec? (fl* 0.60 *hw-itl-budget-ms*))
-                         (long-victim? (fl* 0.62 *hw-itl-budget-ms*))
-                         (else *hw-itl-budget-ms*)))
-               (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
-                               (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
+                         (urgent-dec? (fl* 0.60 hc.itl-budget-ms))
+                         (long-victim? (fl* 0.62 hc.itl-budget-ms))
+                         (else hc.itl-budget-ms)))
+               (dec-overhead (if (and hc.pf-closed-loop? (fx> r-dec 0))
+                               (flmax (%estimate-wave-ms-from hc.t-anchors r-dec) hc.dec-obs-ms)
                                0.0)))
           (if (or (fx= r-dec 0) (and (not stream-dec?) (not urgent-dec?)))
             ;; Pure-prefill / cold-burst / non-streaming batch throughput: widen up to
@@ -509,64 +585,78 @@
                       => :fixnum
                       (cond
                        ((null? cs) min-chunk)
-                       ((let ((c (:- (car cs) :fixnum)))
+                       ((let* ((c (:- (car cs) :fixnum))
+                               (raw (%estimate-prefill-chunk-ms-raw-from hc c mean-ctx))
+                               (pf-ms (if hc.pf-closed-loop? (fl* hc.pf-scale-ewma raw) raw)))
                           (and (fx<= c hard-cap)
-                               (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
+                               (fl<= (fl+ pf-ms dec-overhead) itl-lim)))
                         (:- (car cs) :fixnum))
                        (else (lp (cdr cs)))))))
-              (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128)))))))))
+              (values chosen (fx< chosen hc.pf-c-max) (fx>= chosen 128)))))))))
 
 (def (current-active-wave-ms (r-cnt : :fixnum))
   => :flonum
-  (let ((est (estimate-wave-ms (fxmax 1 r-cnt))))
-    (flmax est *hw-dec-obs-ms*)))
+  (using (hc (%hw-calib-ref) :- hw-calib-state)
+    (let ((est (%estimate-wave-ms-from hc.t-anchors (fxmax 1 r-cnt))))
+      (flmax est hc.dec-obs-ms))))
 
 (def (current-itl-budget-ms)
   => :flonum
-  *hw-itl-budget-ms*)
+  (hw-calib-state-itl-budget-ms (%hw-calib-ref)))
 
 (def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum) (pure-decode? #t))
   => :void
   (when pure-decode?
     (update-hw-curve-ewma! wave-rows wave-ms wave-rows))
-  (when (and (fx> wave-rows 0) (fl> wave-ms 0.5) (fl< wave-ms 2000.0))
-    (when pure-decode?
-      (set! *hw-dec-obs-ms*
-            (if (fl<= *hw-dec-obs-ms* 0.1)
-              wave-ms
-              (fl+ (fl* 0.70 *hw-dec-obs-ms*) (fl* 0.30 wave-ms)))))
-    ;; Phase N1 (Quint Spec #18 & Lean Thm 60): Online minimum-envelope T_1 floor self-healing!
-    ;; Pure non-overlapped small-batch decode waves (`1 <= B <= 4`, `pure-decode? = #t`) provide
-    ;; a strict conservative upper bound on clean T_1: whenever observed latency falls below the
-    ;; noisy startup envelope, monotonically contract `*hw-t1-min-env-ms*` downward and heal
-    ;; `*hw-itl-budget-ms*` without ever overriding an explicit operator-pinned SLA budget.
-    (when (and pure-decode?
-               *hw-itl-self-heal?*
-               (not *hw-itl-operator-pinned?*)
-               (fx<= wave-rows 4)
-               (fl< wave-ms (fl* 0.97 *hw-t1-min-env-ms*)))
-      (let* ((next-env (flmax 0.5 (fl* 0.50 (fl+ *hw-t1-min-env-ms* wave-ms))))
-             (next-b (flmax 55.0 (flmin 220.0 (fl* 6.5 next-env)))))
-        (set! *hw-t1-min-env-ms* next-env)
-        (set! *hw-itl-budget-ms* next-b)
-        (atomic-fxbox-fetch-add! *hw-itl-heal-events* 1 (memory-order relaxed))))))
+  (when (and pure-decode? (fx> wave-rows 0) (fl> wave-ms 0.5) (fl< wave-ms 2000.0))
+    (let ((healed? #f))
+      (%hw-calib-cas!
+        (lambda ((cur :- hw-calib-state))
+          (using (c cur :- hw-calib-state)
+            (let* ((next-dec (if (fl<= c.dec-obs-ms 0.1)
+                               wave-ms
+                               (fl+ (fl* 0.70 c.dec-obs-ms) (fl* 0.30 wave-ms))))
+                   ;; Phase N1 (Quint Spec #18 & Lean Thm 60): Online minimum-envelope T_1
+                   ;; floor self-healing! Monotonically contract `t1-min-env-ms` downward and
+                   ;; heal `itl-budget-ms` atomically without overriding an operator-pinned SLA.
+                   (do-heal? (and c.itl-self-heal?
+                                  (not c.itl-op-pinned?)
+                                  (fx<= wave-rows 4)
+                                  (fl< wave-ms (fl* 0.97 c.t1-min-env-ms))))
+                   (next-env (if do-heal?
+                               (flmax 0.5 (fl* 0.50 (fl+ c.t1-min-env-ms wave-ms)))
+                               c.t1-min-env-ms))
+                   (next-b   (if do-heal?
+                               (flmax 55.0 (flmin 220.0 (fl* 6.5 next-env)))
+                               c.itl-budget-ms)))
+              (set! healed? do-heal?)
+              (hw-calib-state
+                c.t-anchors c.kv-ms-per-k c.kv-res-ms c.kv-res-r c.b-ridge c.calibrated?
+                c.pf-t-ms c.pf-c-max c.pf-gpu-batch next-b
+                c.pf-chunk-mode c.pf-closed-loop? c.pf-scale-ewma next-dec
+                c.pf-last-obs-ms c.pf-last-pred-ms
+                c.itl-self-heal? c.itl-op-pinned? c.t1-startup-ms next-env)))))
+      (when healed?
+        (atomic-fxbox-fetch-add! *hw-itl-heal-events* 1 (memory-order relaxed)))))
+  (void))
 
 (def (adaptive-prefill-config-metrics)
-  (hash ("chunk_mode" *pf-chunk-mode*)
-        ("closed_loop_ewma" *pf-closed-loop?*)
-        ("pf_scale_ewma" *hw-pf-scale-ewma*)
-        ("pf_feedback_updates" (atomic-fxbox-ref *pf-fb-updates* (memory-order acquire)))
-        ("pf_last_obs_ms" *pf-last-obs-ms*)
-        ("pf_last_pred_ms" *pf-last-pred-ms*)
-        ("calibrated_pf_chunk_max" *hw-pf-c-max*)
-        ("itl_budget_ms" *hw-itl-budget-ms*)
-        ("itl_self_heal_enabled" *hw-itl-self-heal?*)
-        ("itl_operator_pinned" *hw-itl-operator-pinned?*)
-        ("t1_startup_ms" *hw-t1-startup-ms*)
-        ("t1_min_env_ms" *hw-t1-min-env-ms*)
-        ("itl_heal_events" (atomic-fxbox-ref *hw-itl-heal-events* (memory-order acquire)))
-        ("calibrated_t_pf_ms"
-         (hash ("C32"  (f64vector-ref *hw-pf-t-ms* 0))
-               ("C64"  (f64vector-ref *hw-pf-t-ms* 1))
-               ("C128" (f64vector-ref *hw-pf-t-ms* 2))
-               ("C256" (f64vector-ref *hw-pf-t-ms* 3))))))
+  (using (c (%hw-calib-ref) :- hw-calib-state)
+    (hash ("chunk_mode" c.pf-chunk-mode)
+          ("closed_loop_ewma" c.pf-closed-loop?)
+          ("pf_scale_ewma" c.pf-scale-ewma)
+          ("pf_feedback_updates" (atomic-fxbox-ref *pf-fb-updates* (memory-order acquire)))
+          ("pf_last_obs_ms" c.pf-last-obs-ms)
+          ("pf_last_pred_ms" c.pf-last-pred-ms)
+          ("calibrated_pf_chunk_max" c.pf-c-max)
+          ("itl_budget_ms" c.itl-budget-ms)
+          ("itl_self_heal_enabled" c.itl-self-heal?)
+          ("itl_operator_pinned" c.itl-op-pinned?)
+          ("t1_startup_ms" c.t1-startup-ms)
+          ("t1_min_env_ms" c.t1-min-env-ms)
+          ("itl_heal_events" (atomic-fxbox-ref *hw-itl-heal-events* (memory-order acquire)))
+          ("calibrated_t_pf_ms"
+           (hash ("C32"  (f64vector-ref c.pf-t-ms 0))
+                 ("C64"  (f64vector-ref c.pf-t-ms 1))
+                 ("C128" (f64vector-ref c.pf-t-ms 2))
+                 ("C256" (f64vector-ref c.pf-t-ms 3)))))))

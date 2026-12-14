@@ -17,6 +17,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/contracts/strata-qsbr-hooks-capability
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
@@ -96,28 +97,23 @@
   => :boolean
   (qsbr-tri-domain-reclaimable? retire-ep cpu-safe-ep gpu-fence-ep min-parked-ep))
 
-(def *strata-hook-mu*         (make-completion-fifo-gate 'emmu-kv-strata-hooks))
-(def *strata-parked-cont-reg* #f)
-(def *strata-current-reg-probe* #f)
-(def *strata-fiber-ep-probe*  #f)
-
 (def (moe-strata-attach-continuation-registry! reg) => :void
-  (with-completion-fifo-gate *strata-hook-mu*
-    (set! *strata-parked-cont-reg* (if (continuation-registry? reg) reg #f)))
+  (update-strata-qsbr-hooks-slot!
+    'continuation-registry (if (continuation-registry? reg) reg #f))
   (void))
 
 (def (moe-strata-attached-continuation-registry)
-  (with-completion-fifo-gate *strata-hook-mu*
-    *strata-parked-cont-reg*))
+  (let-values (((reg _cur _fib) (active-strata-qsbr-hooks-values)))
+    reg))
 
 (def (moe-strata-attach-current-registry-probe! probe) => :void
-  (with-completion-fifo-gate *strata-hook-mu*
-    (set! *strata-current-reg-probe* (if (procedure? probe) probe #f)))
+  (update-strata-qsbr-hooks-slot!
+    'current-registry-probe (if (procedure? probe) probe #f))
   (void))
 
 (def (moe-strata-attach-fiber-min-epoch-probe! probe) => :void
-  (with-completion-fifo-gate *strata-hook-mu*
-    (set! *strata-fiber-ep-probe* (if (procedure? probe) probe #f)))
+  (update-strata-qsbr-hooks-slot!
+    'fiber-min-epoch-probe (if (procedure? probe) probe #f))
   (void))
 
 (def (%combine-min-epoch a b)
@@ -131,10 +127,7 @@
   (let-values (((attached-reg cur-probe fib-probe)
                 (if reg-override
                   (values #f #f #f)
-                  (with-completion-fifo-gate *strata-hook-mu*
-                    (values *strata-parked-cont-reg*
-                            *strata-current-reg-probe*
-                            *strata-fiber-ep-probe*)))))
+                  (active-strata-qsbr-hooks-values))))
     (let* ((dyn-reg (and (procedure? cur-probe) ((:- cur-probe :procedure))))
            (r       (or reg-override dyn-reg attached-reg))
            (reg-min (and (continuation-registry? r) (registry-min-parked-epoch r)))
