@@ -15,7 +15,7 @@
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO digits in filename.
 
 (import :std/encoding/json
-        :std/sync/spinlock
+        :std/sync/atomic
         (only-in :clan/poo/object .o .@ .cc .call object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List Or Exactly element?)
         :tao3k/kontinuum/std/contracts/types
@@ -71,15 +71,11 @@
                calibration-digest:        [String])
        identity: 'kontinuum.kernel.tile-crucible.hardware-calibration-snapshot))
 
-(def +cal-write-lock+  (SpinLock))
-(def +cal-write-nonce+ 0)
+(def +cal-write-nonce-box+ (make-atomic-fxbox 0))
 
 (def (%next-cal-nonce!) => :fixnum
-  (:- (with-spin-lock +cal-write-lock+
-        (lambda ()
-          (set! +cal-write-nonce+ (fx+ +cal-write-nonce+ 1))
-          +cal-write-nonce+))
-      :fixnum))
+  (fx+ 1 (:- (atomic-fxbox-fetch-add! +cal-write-nonce-box+ 1 (memory-order acquire-release))
+             :fixnum)))
 
 (def %cal-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))

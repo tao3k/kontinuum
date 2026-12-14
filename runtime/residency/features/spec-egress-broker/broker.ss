@@ -46,12 +46,21 @@
 (def *post-inline-fallbacks* (make-atomic-fxbox 0))
 (def *post-worker-restarts* (make-atomic-fxbox 0))
 (def *post-worker-stops* (make-atomic-fxbox 0))
-(def *stream-tail-live* (make-atomic-fxbox 0))
 (def *stream-tail-discards* (make-atomic-fxbox 0))
-(def *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
+(defstruct %stream-tail-state
+  (table
+   live-box)
+  final: #t)
+(def *stream-utf8-tail-box*
+  (make-atomic-box
+    (%stream-tail-state (make-concurrent-table 256 equal? equal?-hash)
+                        (make-atomic-fxbox 0))))
 
 (def (fanout-post-stream-tail-count) => :fixnum
-  (fxmax 0 (:- (atomic-fxbox-ref *stream-tail-live* (memory-order acquire)) :fixnum)))
+  (let ((st (:- (atomic-box-ref *stream-utf8-tail-box* (memory-order acquire))
+                %stream-tail-state)))
+    (fxmax 0 (:- (atomic-fxbox-ref (%stream-tail-state-live-box st) (memory-order acquire))
+                 :fixnum))))
 
 (def (fanout-post-worker-active? (st : server-state)) => :boolean
   (using (s st :- server-state)
@@ -83,18 +92,24 @@
              (lp (fx+ i 1))))))
 
 (def (%stream-tail-put! (rid : :string) (rem : :u8vector)) => :void
-  (let ((had? (u8vector? (concurrent-table-ref *stream-utf8-tail* rid #f))))
-    (concurrent-table-set! *stream-utf8-tail* rid rem)
+  (let* ((st   (:- (atomic-box-ref *stream-utf8-tail-box* (memory-order acquire))
+                   %stream-tail-state))
+         (tbl  (%stream-tail-state-table st))
+         (had? (u8vector? (concurrent-table-ref tbl rid #f))))
+    (concurrent-table-set! tbl rid rem)
     (unless had?
-      (atomic-fxbox-fetch-add! *stream-tail-live* 1 (memory-order release))))
+      (atomic-fxbox-fetch-add! (%stream-tail-state-live-box st) 1 (memory-order release))))
   (void))
 
 (def (%stream-tail-delete! (rid : :string)) => :boolean
-  (let ((prev (concurrent-table-ref *stream-utf8-tail* rid #f)))
+  (let* ((st   (:- (atomic-box-ref *stream-utf8-tail-box* (memory-order acquire))
+                   %stream-tail-state))
+         (tbl  (%stream-tail-state-table st))
+         (prev (concurrent-table-ref tbl rid #f)))
     (if prev
       (begin
-        (concurrent-table-delete! *stream-utf8-tail* rid)
-        (atomic-fxbox-fetch-add! *stream-tail-live* -1 (memory-order release))
+        (concurrent-table-delete! tbl rid)
+        (atomic-fxbox-fetch-add! (%stream-tail-state-live-box st) -1 (memory-order release))
         #t)
       #f)))
 
@@ -106,8 +121,11 @@
     #f))
 
 (def (fanout-post-clear-stream-tails!) => :void
-  (set! *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
-  (atomic-fxbox-set! *stream-tail-live* 0 (memory-order release))
+  (atomic-box-set!
+    *stream-utf8-tail-box*
+    (%stream-tail-state (make-concurrent-table 256 equal? equal?-hash)
+                        (make-atomic-fxbox 0))
+    (memory-order release))
   (void))
 
 (def (%emit-stream-utf8-token! tok (req : gen-req) (tok-id : :fixnum) (scratch #f)) => :void
@@ -123,7 +141,9 @@
                     (let ((v (:- (c-kont-tok-decode-piece-u8 tok tok-id) :u8vector)))
                       (values v (u8vector-length v))))))
       (when (fx> rlen 0)
-        (let ((prev (concurrent-table-ref *stream-utf8-tail* r.id #f)))
+        (let* ((st   (:- (atomic-box-ref *stream-utf8-tail-box* (memory-order acquire))
+                         %stream-tail-state))
+               (prev (concurrent-table-ref (%stream-tail-state-table st) r.id #f)))
           (if (and (not prev) (%u8-all-ascii? raw rlen))
             (begin
               (atomic-fxbox-fetch-add! *post-ascii-fast* 1 (memory-order relaxed))
@@ -149,7 +169,9 @@
 
 (def (%flush-stream-utf8-tail! (req : gen-req)) => :void
   (using (r req :- gen-req)
-    (let ((prev (concurrent-table-ref *stream-utf8-tail* r.id #f)))
+    (let* ((st   (:- (atomic-box-ref *stream-utf8-tail-box* (memory-order acquire))
+                     %stream-tail-state))
+           (prev (concurrent-table-ref (%stream-tail-state-table st) r.id #f)))
       (when prev
         (%stream-tail-delete! r.id))
       (when (and (u8vector? prev) (fx> (u8vector-length (:- prev :u8vector)) 0))

@@ -12,7 +12,8 @@
 ;;;   - `SharedGateWarmupCompactPolicy.`   (REQ-EMMU-83 non-Spine router mass)
 ;;;   - Single-CB OOPP prefill wave emission over `graph-dispatch-encoder.ss`.
 
-(import (only-in :clan/poo/object .@ .o .+ .call)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .@ .o .+ .call)
         (only-in :tao3k/kontinuum/runtime/oopp-prefill/conv-pyramid-gate-compact
                  ConvergenceNoveltyPyramidPolicy.
                  SharedGateWarmupCompactPolicy.
@@ -47,13 +48,14 @@
 (def BulkWavePyramidPolicy.
   (.+ ConvergenceNoveltyPyramidPolicy. (.o min-retention-floor-bps: 625)))
 
-(def *oopp-prefill-enabled* #t)
+(def *oopp-prefill-enabled-box* (make-atomic-box #t))
 
 (def (oopp-prefill-enabled?)
-  (and *oopp-prefill-enabled* (not (prefill-audit-exact?))))
+  (and (atomic-box-ref *oopp-prefill-enabled-box* (memory-order acquire))
+       (not (prefill-audit-exact?))))
 
 (def (set-oopp-prefill-enabled! flag)
-  (set! *oopp-prefill-enabled* (and flag #t)))
+  (atomic-box-set! *oopp-prefill-enabled-box* (and flag #t) (memory-order release)))
 
 (def (%clamp-int val lo hi)
   (max lo (min hi val)))

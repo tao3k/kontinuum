@@ -337,8 +337,9 @@
 (def (kick-sliced-offload-for-headroom! (st : server-state) (need-free : :fixnum) (slice-sz : :fixnum))
   => :boolean
   (using (s st :- server-state)
-    (if (or (fx= (c-kont-model-ssm-decoupled s.model) 1)
-            (not (and (kv-tiering-enabled?) *kv-pf-chan* (fx> slice-sz 0))))
+    (let ((pf-ch (kv-pf-channel)))
+      (if (or (fx= (c-kont-model-ssm-decoupled s.model) 1)
+              (not (and (kv-tiering-enabled?) pf-ch (fx> slice-sz 0))))
       #f
       (let ((in-flight? #f)
             (cands '()))
@@ -404,9 +405,9 @@
                                 (set! p.off-is-session? is-sess?)
                                 (atomic-fxbox-set! p.off-state 1 (memory-order release))
                                 (kv-mark-scan-needed!)
-                                (channel-put *kv-pf-chan*
+                                (channel-put pf-ch
                                   (vector 'offload-slice p off p.seq 0 (fxmin slice-sz nblks) nblks comp)))
-                              #f))))))))))))))))))
+                              #f)))))))))))))))))))
 
 ;; Pressure-driven GPU-quiescent LRU offload across BOTH `s.session-seqs` and `s.spine-seqs`
 ;; until at least `need-free` HBM slabs are available (or no HBM-resident caches remain).

@@ -14,7 +14,8 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/drain/admit`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/drain/telemetry`
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
@@ -31,7 +32,7 @@
         acquire-emmu-graceful-drain-serving!)
 
 (def *gdc-serving-mu* (make-completion-fifo-gate 'gdc-serving-state))
-(def *gdc-serving-coord* #f)
+(def *gdc-serving-coord-box* (make-atomic-box #f))
 
 (def (%gdc-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
@@ -44,14 +45,15 @@
     default))
 
 (def (current-emmu-graceful-drain-coordinator)
-  (with-completion-fifo-gate *gdc-serving-mu*
-    *gdc-serving-coord*))
+  (atomic-box-ref *gdc-serving-coord-box* (memory-order acquire)))
 
 (def (reset-emmu-graceful-drain-serving! coord: (custom-coord #f))
-  (with-completion-fifo-gate *gdc-serving-mu*
-    (when (GracefulDrainCoordinator? *gdc-serving-coord*)
-      (release-graceful-drain-coordinator! *gdc-serving-coord*))
-    (set! *gdc-serving-coord* custom-coord)))
+  (let ((prev (with-completion-fifo-gate *gdc-serving-mu*
+                (atomic-box-swap! *gdc-serving-coord-box* custom-coord
+                                  (memory-order acquire-release)))))
+    (when (GracefulDrainCoordinator? prev)
+      (release-graceful-drain-coordinator! prev)))
+  custom-coord)
 
 (def (acquire-emmu-graceful-drain-serving! store-dir)
   (let-values (((ok? code coord-or-err) (acquire-graceful-drain-coordinator! store-dir)))

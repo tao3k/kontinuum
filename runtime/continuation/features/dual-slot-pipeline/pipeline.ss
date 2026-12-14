@@ -86,7 +86,7 @@
    lane-b-peer)               ;; Peer | #f (Lane-B CPU prep/lookahead/retire actor)
   final: #t)
 
-(def *ds-default-pipe*      #f)
+(def *ds-default-pipe-box*  (make-atomic-box #f))
 
 (def (%pipe-try-claim-gpu-owner! (p : dual-slot-pipeline) (s : :fixnum)) => :boolean
   (fx= (atomic-fxbox-compare-and-swap!
@@ -425,18 +425,19 @@
 ;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (architectural contract Step 1) ──
 
 (def (ensure-default-dual-slot-pipeline!) => dual-slot-pipeline
-  (:- (with-completion-fifo-gate *ds-default-pipe-mu*
-        (or *ds-default-pipe*
-            (let ((np (create-dual-slot-pipeline)))
-              (set! *ds-default-pipe* np)
-              np)))
-      dual-slot-pipeline))
+  (let ((cur (atomic-box-ref *ds-default-pipe-box* (memory-order acquire))))
+    (if (dual-slot-pipeline? cur)
+      cur
+      (:- (with-completion-fifo-gate *ds-default-pipe-mu*
+            (or (atomic-box-ref *ds-default-pipe-box* (memory-order acquire))
+                (let ((np (create-dual-slot-pipeline)))
+                  (atomic-box-set! *ds-default-pipe-box* np (memory-order release))
+                  np)))
+          dual-slot-pipeline))))
 
 (def (shutdown-default-dual-slot-pipeline!) => :void
   (let ((p (with-completion-fifo-gate *ds-default-pipe-mu*
-             (let ((cur *ds-default-pipe*))
-               (set! *ds-default-pipe* #f)
-               cur))))
+             (atomic-box-swap! *ds-default-pipe-box* #f (memory-order acquire-release)))))
     (when p
       (dual-slot-pipeline-close! p)
       (stop-dual-slot-actors! p)

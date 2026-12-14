@@ -201,7 +201,7 @@
 
 (def +machine-registry-lock+ (SpinLock))
 (def +machine-registry+      (make-hash-table))
-(def +universal-base-box+    #f)
+(def +universal-base-cell+   (make-atomic-box #f))
 
 (def (%as-sym v)
   (cond
@@ -211,17 +211,16 @@
 
 (def (register-universal-machine-base! base)
   (validate-machine-profile! base)
-  (with-spin-lock +machine-registry-lock+
-    (lambda () (set! +universal-base-box+ base)))
+  (atomic-box-set! +universal-base-cell+ base (memory-order release))
   base)
 
 (def (%universal-base)
-  (let ((b (with-spin-lock +machine-registry-lock+ (lambda () +universal-base-box+))))
+  (let ((b (atomic-box-ref +universal-base-cell+ (memory-order acquire))))
     (unless b (error "UniversalMachine. base prototype not initialized"))
     b))
 
 (def *active-machine-profile* (make-parameter #f))
-(def +default-active-machine+ #f)
+(def +default-active-machine-box+ (make-atomic-box #f))
 (def +authoritative-active-machine-box+ (make-atomic-box #f))
 
 (def (register-machine-profile! mach)
@@ -229,9 +228,9 @@
   (let ((pid (.@ mach platform-id)))
     (with-spin-lock +machine-registry-lock+
       (lambda ()
-        (hash-put! +machine-registry+ pid mach)
-        (when (eq? pid 'macos-apple-pro)
-          (set! +default-active-machine+ mach))))
+        (hash-put! +machine-registry+ pid mach)))
+    (when (eq? pid 'macos-apple-pro)
+      (atomic-box-set! +default-active-machine-box+ mach (memory-order release)))
     mach))
 
 (def (resolve-machine-profile name-or-sym)
@@ -458,7 +457,7 @@
 
 (def (authoritative-machine-profile)
   (or (atomic-box-ref +authoritative-active-machine-box+ (memory-order acquire))
-      +default-active-machine+
+      (atomic-box-ref +default-active-machine-box+ (memory-order acquire))
       (resolve-machine-profile 'macos-apple-pro)
       (%universal-base)))
 
@@ -480,7 +479,7 @@
 (def (active-machine-profile)
   (or (*active-machine-profile*)
       (atomic-box-ref +authoritative-active-machine-box+ (memory-order acquire))
-      +default-active-machine+
+      (atomic-box-ref +default-active-machine-box+ (memory-order acquire))
       (resolve-machine-profile 'macos-apple-pro)
       (%universal-base)))
 

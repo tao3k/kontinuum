@@ -48,10 +48,10 @@
       (string-append g.fn-name "-" g.digest-hex)
       g.source '(typed-gpu-ast) promotable?)))
 
-(def *staged-kernels-state* #f)
+(def *staged-kernels-state-box* (make-atomic-box #f))
 
 (def (reset-staged-kernels-state!) => :void
-  (set! *staged-kernels-state* #f)
+  (atomic-box-set! *staged-kernels-state-box* #f (memory-order release))
   (void))
 
 ;;; =========================================================================
@@ -325,7 +325,7 @@
                            (cons 'n-heads n-heads)))
          (summary    (stage-and-promote-kernel-profile!
                        kp evo-engine geom enable-promote? cache-dir 0 backend)))
-    (set! *staged-kernels-state* summary)
+    (atomic-box-set! *staged-kernels-state-box* summary (memory-order release))
     summary))
 
 ;;; Delegating convenience wrapper onto immutable `+kernel-profile-apple8-q2t+` overlay.
@@ -348,7 +348,7 @@
       (:- (*kernel-stage-msl-cache-dir*) :string))))
 
 (def (staged-kernels-health-payload)
-  (or *staged-kernels-state*
+  (or (atomic-box-ref *staged-kernels-state-box* (memory-order acquire))
       (hash ("enabled" #f)
             ("synthesized" 0)
             ("promoted" 0)

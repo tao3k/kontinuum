@@ -23,7 +23,7 @@
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO `eval`, ZERO digits in filename.
 
 (import :std/encoding/json
-        :std/sync/spinlock
+        :std/sync/atomic
         (only-in :clan/poo/object .o .@ .cc object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
@@ -93,15 +93,11 @@
                torn-reads:                   [NonNegativeInt])
        identity: 'kontinuum.kernel.tile-crucible.catalog-recovery-drill-receipt))
 
-(def +bundle-lock+  (SpinLock))
-(def +bundle-nonce+ 0)
+(def +bundle-nonce-box+ (make-atomic-fxbox 0))
 
 (def (%next-bundle-nonce!) => :fixnum
-  (:- (with-spin-lock +bundle-lock+
-        (lambda ()
-          (set! +bundle-nonce+ (fx+ +bundle-nonce+ 1))
-          +bundle-nonce+))
-      :fixnum))
+  (fx+ 1 (:- (atomic-fxbox-fetch-add! +bundle-nonce-box+ 1 (memory-order acquire-release))
+             :fixnum)))
 
 (def %bundle-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))

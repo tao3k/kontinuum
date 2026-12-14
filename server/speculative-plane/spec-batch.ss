@@ -17,6 +17,8 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/profiles/inference/spec-profile
@@ -102,7 +104,8 @@
 (def *wave-max-reqs* +spec-alloc-max-reqs+)
 (def *wave-max-w* +spec-alloc-max-w+)
 (def *wave-max-stride* +spec-alloc-stride+)
-(def *shared-spec-wave* #f)
+(def *shared-spec-wave-gate* (make-completion-fifo-gate 'shared-spec-wave))
+(def *shared-spec-wave-box*  (make-atomic-box #f))
 (def *shared-draft-buf* (make-s32vector *wave-max-stride* 0))
 (def *fanout-wave-drafts* (make-s32vector (* *wave-max-reqs* *wave-max-stride*) 0))
 (def *fanout-wave-draft-lens* (make-s32vector *wave-max-reqs* 0))
@@ -129,9 +132,12 @@
   (atomic-fxbox-ref *coalesced-spec-reqs* (memory-order acquire)))
 
 (def (ensure-spec-wave!)
-  (unless *shared-spec-wave*
-    (set! *shared-spec-wave* (spec-wave-create *wave-max-reqs* *wave-max-w*)))
-  *shared-spec-wave*)
+  (or (atomic-box-ref *shared-spec-wave-box* (memory-order acquire))
+      (with-completion-fifo-gate *shared-spec-wave-gate*
+        (or (atomic-box-ref *shared-spec-wave-box* (memory-order acquire))
+            (let ((w (spec-wave-create *wave-max-reqs* *wave-max-w*)))
+              (atomic-box-set! *shared-spec-wave-box* w (memory-order release))
+              w)))))
 
 ;; Per-request staged metadata for one coalesced speculative wave.
 (defstruct wave-entry

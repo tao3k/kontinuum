@@ -526,13 +526,13 @@
 
 ;; ── Generic Native Metal Capability Primitives over Blind GPU Device ─────────
 
-(def *cap-mu*  (make-completion-fifo-gate 'mtl-cap))
-(def *cap-dev* #f)
+(def *cap-mu*      (make-completion-fifo-gate 'mtl-cap))
+(def *cap-dev-box* (make-atomic-box #f))
 
 (def (%cap-dev!)
-  (or *cap-dev*
+  (or (atomic-box-ref *cap-dev-box* (memory-order acquire))
       (let ((d (c-kont-gpu-dev-create)))
-        (set! *cap-dev* d)
+        (atomic-box-set! *cap-dev-box* d (memory-order release))
         d)))
 
 (def (%cap-ops-u32-valid? ops-u32 n-ops)
@@ -573,7 +573,7 @@
   (if (or (not (fixnum? buf-id)) (fx< buf-id 0))
     -1
     (with-completion-fifo-gate *cap-mu*
-      (let ((d *cap-dev*))
+      (let ((d (atomic-box-ref *cap-dev-box* (memory-order acquire))))
         (if (not d) -1 (c-kont-gpu-dev-alloc-buf d 0 buf-id))))))
 
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
@@ -635,10 +635,10 @@
     ((fx= kind 1)
      (if (fx= (mtl-cap-buf-free! handle-id) 0) 1 0))
     ((fx= kind 2)
-     (with-completion-fifo-gate *cap-mu*
-       (when *cap-dev*
-         (c-kont-gpu-dev-close *cap-dev*)
-         (set! *cap-dev* #f)))
+     (let ((d (with-completion-fifo-gate *cap-mu*
+                (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release)))))
+       (when d
+         (c-kont-gpu-dev-close d)))
      1)
     (else 1)))
 

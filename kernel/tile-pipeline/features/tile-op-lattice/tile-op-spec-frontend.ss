@@ -22,6 +22,7 @@
         :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
+        :std/sync/atomic
         :std/sync/spinlock
         :tao3k/kontinuum/std/contracts/types
         (only-in :tao3k/kontinuum/std/ops/transform-algebra
@@ -148,29 +149,41 @@
 ;; 2. Content-Addressed Operator Synthesis CAS (SpinLock, Zero Raw Mutex)
 ;; ---------------------------------------------------------------------------
 
-(def +tile-op-cas-lock+   (SpinLock))
-(def +tile-op-cas-table+  (make-hash-table))
-(def +tile-op-cas-hits+   0)
-(def +tile-op-cas-misses+ 0)
+(defstruct %tile-op-cas-snapshot
+  (table
+   hits-box
+   misses-box)
+  final: #t)
+
+(def +tile-op-cas-lock+ (SpinLock))
+(def +tile-op-cas-box+
+  (make-atomic-box
+    (%tile-op-cas-snapshot (make-hash-table) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (tile-op-cas-lookup (key : :string))
   (with-spin-lock +tile-op-cas-lock+
-    (lambda () (hash-get +tile-op-cas-table+ key))))
+    (lambda ()
+      (let ((snap (:- (atomic-box-ref +tile-op-cas-box+ (memory-order acquire))
+                      %tile-op-cas-snapshot)))
+        (hash-get (%tile-op-cas-snapshot-table snap) key)))))
 
 (def (tile-op-cas-clear!) => :void
   (with-spin-lock +tile-op-cas-lock+
     (lambda ()
-      (set! +tile-op-cas-table+ (make-hash-table))
-      (set! +tile-op-cas-hits+ 0)
-      (set! +tile-op-cas-misses+ 0)))
+      (atomic-box-set!
+        +tile-op-cas-box+
+        (%tile-op-cas-snapshot (make-hash-table) (make-atomic-fxbox 0) (make-atomic-fxbox 0))
+        (memory-order release))))
   (void))
 
 (def (tile-op-cas-stats) => :list
   (:- (with-spin-lock +tile-op-cas-lock+
         (lambda ()
-          `((entries . ,(hash-length +tile-op-cas-table+))
-            (hits    . ,+tile-op-cas-hits+)
-            (misses  . ,+tile-op-cas-misses+))))
+          (let ((snap (:- (atomic-box-ref +tile-op-cas-box+ (memory-order acquire))
+                          %tile-op-cas-snapshot)))
+            `((entries . ,(hash-length (%tile-op-cas-snapshot-table snap)))
+              (hits    . ,(atomic-fxbox-ref (%tile-op-cas-snapshot-hits-box snap) (memory-order acquire)))
+              (misses  . ,(atomic-fxbox-ref (%tile-op-cas-snapshot-misses-box snap) (memory-order acquire)))))))
       :list))
 
 ;; ---------------------------------------------------------------------------
@@ -427,8 +440,10 @@
                              (let ((cached (tile-op-cas-lookup ckey)))
                                (if (and cached (element? TileOpResultContract cached))
                                  (begin
-                                   (with-spin-lock +tile-op-cas-lock+
-                                     (lambda () (set! +tile-op-cas-hits+ (fx+ +tile-op-cas-hits+ 1))))
+                                   (let ((snap (:- (atomic-box-ref +tile-op-cas-box+ (memory-order acquire))
+                                                   %tile-op-cas-snapshot)))
+                                     (atomic-fxbox-fetch-add! (%tile-op-cas-snapshot-hits-box snap)
+                                                              1 (memory-order relaxed)))
                                    cached)
                                  (if (and (.@ limits verify-5-backends?)
                                           (not (%verify-5-backend-lowering? op*)))
@@ -445,8 +460,11 @@
                                                    sram-bytes: sram live-mmas: live)))
                                      (with-spin-lock +tile-op-cas-lock+
                                        (lambda ()
-                                         (set! +tile-op-cas-misses+ (fx+ +tile-op-cas-misses+ 1))
-                                         (hash-put! +tile-op-cas-table+ ckey res)))
+                                         (let ((snap (:- (atomic-box-ref +tile-op-cas-box+ (memory-order acquire))
+                                                         %tile-op-cas-snapshot)))
+                                           (atomic-fxbox-fetch-add! (%tile-op-cas-snapshot-misses-box snap)
+                                                                    1 (memory-order relaxed))
+                                           (hash-put! (%tile-op-cas-snapshot-table snap) ckey res))))
                                      res)))))))))))))))))))))
 
 (def (synthesize-fused-pair-from-specs prod-spec cons-spec

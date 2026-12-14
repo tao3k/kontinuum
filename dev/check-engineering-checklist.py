@@ -166,12 +166,15 @@ def main() -> int:
         re.IGNORECASE,
     )
     rx_top_level_raw_box = re.compile(r"^\s*\(def\s+[A-Za-z0-9_?!*%/<>=+-]+\s+\(box\b")
+    rx_top_level_def = re.compile(r'^\((?:def|define)\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
+    rx_set_bang = re.compile(r'\(set!\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
 
     prod_files = 0
     sleep_hits = []
     mutex_hits = []
     mutex_guard_imports = 0
     top_level_raw_box_globals = []
+    top_level_mutated_globals = []
     host_path_hits = []
     over_800 = []
     getenv_boundary = 0
@@ -286,8 +289,21 @@ def main() -> int:
                                     yuanxu_requires_invalid.append((p, item, "unknown-feature"))
                 if len(lines) > 800:
                     over_800.append((p, len(lines)))
+                top_defs = set()
+                seen_mutated = set()
+                for raw in lines:
+                    code0 = strip_comments(raw)
+                    m_def = rx_top_level_def.match(code0)
+                    if m_def and not m_def.group(1).startswith("("):
+                        top_defs.add(m_def.group(1))
                 for idx, raw in enumerate(lines, 1):
                     code = strip_comments(raw)
+                    if top_defs and "(set!" in code:
+                        for m_set in rx_set_bang.finditer(code):
+                            nm = m_set.group(1)
+                            if nm in top_defs and nm not in seen_mutated:
+                                seen_mutated.add(nm)
+                                top_level_mutated_globals.append((p, idx, nm))
                     if rx_sleep.search(code):
                         sleep_hits.append((p, idx))
                     if rx_mutex.search(code):
@@ -585,7 +601,8 @@ def main() -> int:
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
     print(
         f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports} "
-        f"TOP_LEVEL_RAW_BOX_GLOBALS={len(top_level_raw_box_globals)}"
+        f"TOP_LEVEL_RAW_BOX_GLOBALS={len(top_level_raw_box_globals)} "
+        f"TOP_LEVEL_MUTATED_GLOBALS={len(top_level_mutated_globals)}"
     )
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
@@ -636,6 +653,8 @@ def main() -> int:
         hard_failures.append(f"RAW_MUTEX={len(mutex_hits)}/{mutex_guard_imports}")
     if top_level_raw_box_globals:
         hard_failures.append(f"TOP_LEVEL_RAW_BOX_GLOBALS={top_level_raw_box_globals[:10]}")
+    if top_level_mutated_globals:
+        hard_failures.append(f"TOP_LEVEL_MUTATED_GLOBALS={top_level_mutated_globals[:10]}")
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:

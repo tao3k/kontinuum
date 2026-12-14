@@ -10,7 +10,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
-        :std/sync/spinlock
+        :std/sync/atomic
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/cache/domains define-cache-domain)
@@ -134,19 +134,19 @@
   (ttl-ms: 0)
   (policy: LruEvictionPolicy.))
 
-(def +inv-l1-lock+ (SpinLock))
-(def +default-inv-l1-store+ #f)
+(def +default-inv-l1-store-box+ (make-atomic-box #f))
 
 (def (%now-ms) => :integer
   (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
 
 (def (default-tile-invariant-l1-store)
-  (with-spin-lock +inv-l1-lock+
-    (lambda ()
-      (unless (and +default-inv-l1-store+ (bounded-cache-store? +default-inv-l1-store+))
-        (set! +default-inv-l1-store+
-              ((.@ TileInvariantL1CacheDomain. make-store) 512 name: 'tile-invariant-l1-cas)))
-      +default-inv-l1-store+)))
+  (let ((cur (atomic-box-ref +default-inv-l1-store-box+ (memory-order acquire))))
+    (if (and cur (bounded-cache-store? cur))
+      cur
+      (let* ((fresh ((.@ TileInvariantL1CacheDomain. make-store) 512 name: 'tile-invariant-l1-cas))
+             (prev  (atomic-box-compare-and-swap!
+                      +default-inv-l1-store-box+ #f fresh (memory-order acquire-release))))
+        (if (and prev (bounded-cache-store? prev)) prev fresh)))))
 
 (def (reset-tile-invariant-l1-cache! (store #f)) => :void
   (let ((s (or store (default-tile-invariant-l1-store))))

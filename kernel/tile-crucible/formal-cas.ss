@@ -11,7 +11,7 @@
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
-        :std/sync/spinlock
+        :std/sync/atomic
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  PureCAS.
                  ParallelFrontierStrategy.
@@ -109,29 +109,25 @@
   (ttl-ms: 0)
   (policy: LruEvictionPolicy.))
 
-(def +formal-l1-lock+ (SpinLock))
-(def +default-formal-l1-store+ #f)
-(def +formal-write-nonce+ 0)
+(def +default-formal-l1-store-box+ (make-atomic-box #f))
+(def +formal-write-nonce-box+ (make-atomic-fxbox 0))
 
 (def (%now-ms) => :integer
   (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
 
 (def (%next-nonce!) => :fixnum
-  (:- (with-spin-lock +formal-l1-lock+
-        (lambda ()
-          (set! +formal-write-nonce+ (fx+ +formal-write-nonce+ 1))
-          +formal-write-nonce+))
-      :fixnum))
+  (fx+ 1 (:- (atomic-fxbox-fetch-add! +formal-write-nonce-box+ 1 (memory-order acquire-release))
+             :fixnum)))
 
 (def (default-tile-formal-l1-store)
-  (with-spin-lock +formal-l1-lock+
-    (lambda ()
-      (unless (and +default-formal-l1-store+
-                   (bounded-cache-store? +default-formal-l1-store+))
-        (set! +default-formal-l1-store+
-              ((.@ TileFormalL1CacheDomain. make-store) 256
-               name: 'tile-formal-l1-cas)))
-      +default-formal-l1-store+)))
+  (let ((cur (atomic-box-ref +default-formal-l1-store-box+ (memory-order acquire))))
+    (if (and cur (bounded-cache-store? cur))
+      cur
+      (let* ((fresh ((.@ TileFormalL1CacheDomain. make-store) 256
+                     name: 'tile-formal-l1-cas))
+             (prev  (atomic-box-compare-and-swap!
+                      +default-formal-l1-store-box+ #f fresh (memory-order acquire-release))))
+        (if (and prev (bounded-cache-store? prev)) prev fresh)))))
 
 (def (make-tile-formal-l1-telemetry (store #f))
   (make-cache-telemetry-collector

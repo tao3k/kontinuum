@@ -63,7 +63,7 @@
                                 (producer-key :? :string := #f))
   => :void
   (when (and (not (delc-kv-transfer-closed?))
-             (kv-async-prefetch-enabled?) *kv-pf-chan*
+             (kv-async-prefetch-enabled?) (kv-pf-channel)
              (or (and (string? sid) (fx> (string-length sid) 0))
                  (and (integer? spine-hash) (> spine-hash 0))))
     (when (channel-try-put *kv-pf-hint-ch* (vector sid spine-hash producer-key))
@@ -135,44 +135,46 @@
   => :boolean
   (using ((s st :- server-state)
           (ps entry :- pinned-session))
-    (if (not (and (kv-async-prefetch-enabled?) *kv-pf-chan*
-                  (not ps.seq) ps.offload
-                  (emmu-dram-slice-can-begin-restore?
-                    (delc-kv-transfer-closed?)
-                    (atomic-fxbox-ref ps.off-state (memory-order acquire))
-                    (atomic-fxbox-ref ps.pf-state (memory-order acquire)))))
-      #f
-      (let* ((need (emmu-offload-seq-block-count ps.offload))
-             (new-need (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
-             (headroom (fx+ new-need extra-reserve 2)))
-        (when (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) headroom)
-          (if (and has-victim? (fx> slice-sz 0))
-            (kick-sliced-offload-for-headroom! s headroom slice-sz)
-            (offload-cold-kv-for-headroom! s headroom)))
-        (if (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) (fx+ new-need extra-reserve))
-          #f
-          (let ((res (emmu-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
-            (if (not res)
-              #f
-              (let ((comp (make-completion))
-                    (first-cnt (if (and has-victim? (fx> slice-sz 0)) (fxmin slice-sz need) need)))
-                (set! ps.pf-seq res)
-                (set! ps.pf-done comp)
-                (set! ps.pf-cursor 0)
-                (set! ps.pf-total need)
-                (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
-                (kv-mark-scan-needed!)
-                (atomic-fxbox-fetch-add! *kv-pf-started* 1 (memory-order relaxed))
-                (channel-put *kv-pf-chan*
-                  (vector 'restore-slice ps res ps.offload 0 first-cnt need comp))
-                #t))))))))
+    (let ((pf-ch (kv-pf-channel)))
+      (if (not (and (kv-async-prefetch-enabled?) pf-ch
+                    (not ps.seq) ps.offload
+                    (emmu-dram-slice-can-begin-restore?
+                      (delc-kv-transfer-closed?)
+                      (atomic-fxbox-ref ps.off-state (memory-order acquire))
+                      (atomic-fxbox-ref ps.pf-state (memory-order acquire)))))
+        #f
+        (let* ((need (emmu-offload-seq-block-count ps.offload))
+               (new-need (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
+               (headroom (fx+ new-need extra-reserve 2)))
+          (when (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) headroom)
+            (if (and has-victim? (fx> slice-sz 0))
+              (kick-sliced-offload-for-headroom! s headroom slice-sz)
+              (offload-cold-kv-for-headroom! s headroom)))
+          (if (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) (fx+ new-need extra-reserve))
+            #f
+            (let ((res (emmu-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
+              (if (not res)
+                #f
+                (let ((comp (make-completion))
+                      (first-cnt (if (and has-victim? (fx> slice-sz 0)) (fxmin slice-sz need) need)))
+                  (set! ps.pf-seq res)
+                  (set! ps.pf-done comp)
+                  (set! ps.pf-cursor 0)
+                  (set! ps.pf-total need)
+                  (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
+                  (kv-mark-scan-needed!)
+                  (atomic-fxbox-fetch-add! *kv-pf-started* 1 (memory-order relaxed))
+                  (channel-put pf-ch
+                    (vector 'restore-slice ps res ps.offload 0 first-cnt need comp))
+                  #t)))))))))
 
 ;; Drain HTTP arrival prefetch hints & queued requests on the scheduler thread,
 ;; advancing bounded-slice HBM<->DRAM transfers (at most 1 slice/wave under streaming victim)
 ;; and committing ready sliced offloads in O(1) (< 15 us).
 (def (drive-async-prefetches! (st : server-state) (active : :list))
   => :void
-  (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*)
+  (let ((pf-ch (kv-pf-channel)))
+    (when (and (kv-async-prefetch-enabled?) pf-ch)
     (using (s st :- server-state)
       ;; O(1) wait-free skip (~10 ns) when zero async transfers, hints, or queued requests exist.
       (let ((need-scan? (fx> (atomic-fxbox-ref *kv-scan-needed* (memory-order acquire)) 0))
@@ -208,7 +210,7 @@
                             (begin
                               (set! ps.off-done comp)
                               (atomic-fxbox-set! ps.off-state 1 (memory-order release))
-                              (channel-put *kv-pf-chan*
+                              (channel-put pf-ch
                                 (vector 'offload-slice ps ps.off-pending ps.seq ps.off-cursor cnt ps.off-total comp))
                               (set! dispatched-slice? #t)
                               (set! any-active? #t))))
@@ -234,7 +236,7 @@
                             (begin
                               (set! ps.pf-done comp)
                               (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
-                              (channel-put *kv-pf-chan*
+                              (channel-put pf-ch
                                 (vector 'restore-slice ps ps.pf-seq ps.offload ps.pf-cursor cnt ps.pf-total comp))
                               (set! dispatched-slice? #t)
                               (set! any-active? #t))))
@@ -285,7 +287,7 @@
                 (unless r.disable-sharing?
                   (maybe-kick! r.session-id (if (> r.spine-hash 0) r.spine-hash #f)
                                (kv-scope-composite-scope-key r.gov))))
-              pend))))))
+              pend)))))))
   (void))
 
 ;; Transparent lossless DRAM->HBM restore on session/spine resume (Lean Thms 57, 61--62, 75--76).
@@ -496,7 +498,7 @@
                (pf-defer?
                 (and (pair? active)
                      (kv-async-prefetch-enabled?)
-                     *kv-pf-chan*
+                     (kv-pf-channel)
                      (not r.disable-sharing?)
                      (let* ((max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
                             (check-entry!

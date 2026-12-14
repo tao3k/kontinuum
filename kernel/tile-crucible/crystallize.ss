@@ -17,7 +17,7 @@
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO `eval`.
 
 (import :std/encoding/json
-        :std/sync/spinlock
+        :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool List element?)
         :tao3k/kontinuum/std/contracts/types
@@ -71,15 +71,11 @@
                module-source:     [String])
        identity: 'kontinuum.kernel.tile-crucible.crystallized-module-artifact))
 
-(def +crystallize-nonce-lock+ (SpinLock))
-(def +crystallize-nonce+ 0)
+(def +crystallize-nonce-box+ (make-atomic-fxbox 0))
 
 (def (%next-crystallize-nonce!) => :fixnum
-  (:- (with-spin-lock +crystallize-nonce-lock+
-        (lambda ()
-          (set! +crystallize-nonce+ (fx+ +crystallize-nonce+ 1))
-          +crystallize-nonce+))
-      :fixnum))
+  (fx+ 1 (:- (atomic-fxbox-fetch-add! +crystallize-nonce-box+ 1 (memory-order acquire-release))
+             :fixnum)))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Canonical POO Mixin Symbol & `dsl/tile-op-spec-v1` Round-Trip Projection

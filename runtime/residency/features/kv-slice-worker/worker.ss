@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
-(export *kv-pf-chan*
+(export kv-pf-channel
         *kv-pf-hint-ch*
         *kv-pf-started*
         *kv-pf-commits*
@@ -59,7 +59,9 @@
         reset-kv-slice-worker-stats!
         make-kv-slice-worker-iface)
 
-(def *kv-pf-chan*               #f)
+(def *kv-pf-chan-box*           (make-atomic-box #f))
+(def (kv-pf-channel)
+  (atomic-box-ref *kv-pf-chan-box* (memory-order acquire)))
 (def *kv-pf-hint-ch*            (make-channel 64))
 (def *kv-pf-started*            (make-atomic-fxbox 0))
 (def *kv-pf-commits*            (make-atomic-fxbox 0))
@@ -265,7 +267,7 @@
   (actor-exec-io-register-handler! 'restore-slice %handle-restore-slice-msg!)
   (actor-exec-io-register-handler! 'offload-slice %handle-offload-slice-msg!)
   (actor-exec-start-io-lanes!)
-  (set! *kv-pf-chan* (actor-exec-io-channel))
+  (atomic-box-set! *kv-pf-chan-box* (actor-exec-io-channel) (memory-order release))
   (void))
 
 (def (reset-kv-slice-worker-stats!)

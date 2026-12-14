@@ -14,7 +14,8 @@
 ;;;   - Arm 4: Partial Rollback (`S_499` restored to `0-ULP`, `Short-Conv1D` ring left at `Conv_1098`)
 ;;;   - Arm 5: Full Invariant 2 — Ternary MVCC Restore `(S_499, Conv1D_499, KV_499)` + `B=25` `WY-Fold`
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
         (only-in :tao3k/kontinuum/std/ops/tensor-ops silu-f64))
 
 (export main
@@ -30,11 +31,15 @@
 (def +dirty-len+ 600)
 (def +concl-len+  25)
 
-(def *rng-seed* 9876543210123)
+(def *rng-seed-box* (make-atomic-box 9876543210123))
 (def (%rand-u01) => :flonum
-  (set! *rng-seed* (modulo (+ (* *rng-seed* 6364136223846793005) 1442695040888963407)
-                           18446744073709551616))
-  (fl/ (exact->inexact (modulo *rng-seed* 9007199254740992)) 9007199254740992.0))
+  (let lp ()
+    (let* ((cur (atomic-box-ref *rng-seed-box* (memory-order acquire)))
+           (nxt (modulo (+ (* cur 6364136223846793005) 1442695040888963407)
+                        18446744073709551616)))
+      (if (equal? (atomic-box-compare-and-swap! *rng-seed-box* cur nxt (memory-order acquire-release)) cur)
+        (fl/ (exact->inexact (modulo nxt 9007199254740992)) 9007199254740992.0)
+        (lp)))))
 
 (def (%rand-normal) => :flonum
   (let ((u1 (fl+ (fl* (%rand-u01) 0.9998) 0.0001))

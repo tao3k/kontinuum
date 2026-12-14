@@ -136,8 +136,11 @@
 ;; and single-entry FIFO eviction eliminating full-table wipe cliffs.
 (def +live-c4-memo-cap+ 64)
 (def %live-c4-memo-gate (make-completion-fifo-gate 'c4-ascent-live-memo))
-(def %live-c4-memo-snap-box (make-atomic-box (make-hash-table)))
-(def %live-c4-memo-order '())
+(defstruct %c4-memo-state
+  (table
+   (order : :list))
+  final: #t)
+(def %live-c4-memo-snap-box (make-atomic-box (%c4-memo-state (make-hash-table) '())))
 (def %live-c4-memo-epoch (make-atomic-fxbox 0))
 (def %live-c4-memo-hits (make-atomic-fxbox 0))
 (def %live-c4-memo-misses (make-atomic-fxbox 0))
@@ -162,8 +165,9 @@
   => :void
   (with-completion-fifo-gate %live-c4-memo-gate
     (atomic-fxbox-fetch-add! %live-c4-memo-epoch 1 (memory-order acquire-release))
-    (set! %live-c4-memo-order '())
-    (atomic-box-set! %live-c4-memo-snap-box (make-hash-table) (memory-order release)))
+    (atomic-box-set! %live-c4-memo-snap-box
+                     (%c4-memo-state (make-hash-table) '())
+                     (memory-order release)))
   (atomic-fxbox-set! %live-c4-memo-hits 0 (memory-order release))
   (atomic-fxbox-set! %live-c4-memo-misses 0 (memory-order release))
   (void))
@@ -252,7 +256,8 @@
                      nodes-tbl emit-ids mutated-ids current-spine-hash active-session-spines
                      get-stratum get-suffix? get-parents get-deps get-supersedes))
          (obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
-         (snap      (atomic-box-ref %live-c4-memo-snap-box (memory-order acquire)))
+         (snap-st   (atomic-box-ref %live-c4-memo-snap-box (memory-order acquire)))
+         (snap      (and (%c4-memo-state? snap-st) (%c4-memo-state-table snap-st)))
          (cached    (and (hash-table? snap) (hash-get snap memo-key))))
     (if (c4-ascent-analysis? cached)
       (begin
@@ -341,9 +346,14 @@
              (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
         (with-completion-fifo-gate %live-c4-memo-gate
           (when (fx= obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
-            (let ((cur-snap (atomic-box-ref %live-c4-memo-snap-box (memory-order relaxed))))
+            (let ((cur-st (:- (atomic-box-ref %live-c4-memo-snap-box (memory-order relaxed))
+                              %c4-memo-state)))
               (let-values (((next-tbl next-order)
-                            (%copy-memo-hash-with-fifo cur-snap %live-c4-memo-order memo-key ans)))
-                (set! %live-c4-memo-order next-order)
-                (atomic-box-set! %live-c4-memo-snap-box next-tbl (memory-order release))))))
+                            (%copy-memo-hash-with-fifo
+                              (%c4-memo-state-table cur-st)
+                              (%c4-memo-state-order cur-st)
+                              memo-key ans)))
+                (atomic-box-set! %live-c4-memo-snap-box
+                                 (%c4-memo-state next-tbl next-order)
+                                 (memory-order release))))))
         ans)))))))

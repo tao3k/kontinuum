@@ -15,7 +15,8 @@
 ;;;     - `GET  /v1/emmu/sessions/telemetry`  (per-tenant calibrated EMA + CEGAR state)
 ;;;
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
@@ -54,13 +55,18 @@
 
 (def +max-emmu-session-tenants+ 4096)
 (def *emmu-session-ema-mutex* (make-completion-fifo-gate 'emmu-session-ema))
-(def *emmu-session-ema-table* (make-hash-table))
-(def *emmu-session-firewall-table* (make-hash-table))
+(defstruct %emmu-session-tables
+  (ema-tbl
+   firewall-tbl)
+  final: #t)
+(def *emmu-session-tables-box*
+  (make-atomic-box (%emmu-session-tables (make-hash-table) (make-hash-table))))
 
 (def (reset-emmu-session-telemetry!)
   (with-completion-fifo-gate *emmu-session-ema-mutex*
-    (set! *emmu-session-ema-table* (make-hash-table))
-    (set! *emmu-session-firewall-table* (make-hash-table)))
+    (atomic-box-set! *emmu-session-tables-box*
+                     (%emmu-session-tables (make-hash-table) (make-hash-table))
+                     (memory-order release)))
   (reset-emmu-resumable-silicon-serving!)
   (reset-emmu-streaming-silicon-serving!)
   (reset-emmu-durable-checkpoint-serving!)
@@ -79,23 +85,31 @@
 
 (def (%tenant-firewall-quarantined? tenant)
   (with-completion-fifo-gate *emmu-session-ema-mutex*
-    (let ((fw (hash-get *emmu-session-firewall-table* tenant)))
+    (let* ((tabs (:- (atomic-box-ref *emmu-session-tables-box* (memory-order acquire))
+                     %emmu-session-tables))
+           (fw   (hash-get (%emmu-session-tables-firewall-tbl tabs) tenant)))
       (and fw (CausalFirewallState-quarantined? fw)))))
 
 ;; Bounded per-tenant state tables (`<= 4096` distinct tenants) blocking OOM DoS!
 (def (%get-or-init-tenant-ema! tenant)
-  (or (hash-get *emmu-session-ema-table* tenant)
-      (and (< (hash-length *emmu-session-ema-table*) +max-emmu-session-tenants+)
-           (let ((st (make-online-ema-telemetry-state)))
-             (hash-put! *emmu-session-ema-table* tenant st)
-             st))))
+  (let* ((tabs (:- (atomic-box-ref *emmu-session-tables-box* (memory-order acquire))
+                   %emmu-session-tables))
+         (tbl  (%emmu-session-tables-ema-tbl tabs)))
+    (or (hash-get tbl tenant)
+        (and (< (hash-length tbl) +max-emmu-session-tenants+)
+             (let ((st (make-online-ema-telemetry-state)))
+               (hash-put! tbl tenant st)
+               st)))))
 
 (def (%get-or-init-tenant-firewall! tenant)
-  (or (hash-get *emmu-session-firewall-table* tenant)
-      (and (< (hash-length *emmu-session-firewall-table*) +max-emmu-session-tenants+)
-           (let ((fw (make-causal-firewall-state tenant)))
-             (hash-put! *emmu-session-firewall-table* tenant fw)
-             fw))))
+  (let* ((tabs (:- (atomic-box-ref *emmu-session-tables-box* (memory-order acquire))
+                   %emmu-session-tables))
+         (tbl  (%emmu-session-tables-firewall-tbl tabs)))
+    (or (hash-get tbl tenant)
+        (and (< (hash-length tbl) +max-emmu-session-tenants+)
+             (let ((fw (make-causal-firewall-state tenant)))
+               (hash-put! tbl tenant fw)
+               fw)))))
 
 (def (%parse-opt-bool j key default-val)
   ;; Strict JSON boolean parser — rejects truthy strings/ints like `"false"` or `0`!
@@ -632,7 +646,9 @@
           (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain")))
           (let ((snap
                  (with-completion-fifo-gate *emmu-session-ema-mutex*
-                   (let ((st (hash-get *emmu-session-ema-table* tenant)))
+                   (let* ((tabs (:- (atomic-box-ref *emmu-session-tables-box* (memory-order acquire))
+                                    %emmu-session-tables))
+                          (st   (hash-get (%emmu-session-tables-ema-tbl tabs) tenant)))
                      (and st
                           (list (OnlineEmaTelemetryState-ema-gpu-us st)
                                 (OnlineEmaTelemetryState-ema-lmhead-us st)

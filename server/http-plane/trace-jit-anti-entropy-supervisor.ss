@@ -22,7 +22,8 @@
 ;;;     reset on recovery, and zero silent error swallowing.
 ;;;   - Strictly ZERO C/FFI imports, ZERO new CLI flags or environment variables.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
                  tl-parse-json tl-to-json)
@@ -345,19 +346,22 @@
 ;; ============================================================================
 
 (def *default-anti-entropy-gate* (make-completion-fifo-gate 'default-trace-jit-anti-entropy))
-(def *default-anti-entropy-sup*  #f)
+(def *default-anti-entropy-sup-box* (make-atomic-box #f))
 
 (def (default-trace-jit-anti-entropy-supervisor) => trace-jit-anti-entropy-supervisor
-  (:- (with-completion-fifo-gate *default-anti-entropy-gate*
-        (or *default-anti-entropy-sup*
-            (let ((sup (create-trace-jit-anti-entropy-supervisor)))
-              (set! *default-anti-entropy-sup* sup)
-              sup)))
-      trace-jit-anti-entropy-supervisor))
+  (let ((cur (atomic-box-ref *default-anti-entropy-sup-box* (memory-order acquire))))
+    (if (trace-jit-anti-entropy-supervisor? cur)
+      cur
+      (:- (with-completion-fifo-gate *default-anti-entropy-gate*
+            (or (atomic-box-ref *default-anti-entropy-sup-box* (memory-order acquire))
+                (let ((sup (create-trace-jit-anti-entropy-supervisor)))
+                  (atomic-box-set! *default-anti-entropy-sup-box* sup (memory-order release))
+                  sup)))
+          trace-jit-anti-entropy-supervisor))))
 
 (def (reset-default-trace-jit-anti-entropy-supervisor!) => :void
   (with-completion-fifo-gate *default-anti-entropy-gate*
-    (set! *default-anti-entropy-sup* #f))
+    (atomic-box-set! *default-anti-entropy-sup-box* #f (memory-order release)))
   (void))
 
 ;; Atomic all-or-nothing peer-ring batch registration under `s.gate`.

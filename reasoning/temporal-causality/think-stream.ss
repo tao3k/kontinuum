@@ -10,7 +10,8 @@
 ;;; Strictly ZERO dependency on `server/` — serving adapters only attach/detach
 ;;; request IDs and pass a tokenizer decode/encode closure.
 
-(import :tao3k/kontinuum/std/ops/atomic-cell-ops
+(import :std/sync/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :std/sync/completion
@@ -55,7 +56,7 @@
 (def *at-live-rewinds*    (make-fx-counter 0))
 (def *at-rewinds-consumed* (make-fx-counter 0))
 (def *at-live-mu*         (make-completion-fifo-gate 'kont-ascent-think-live))
-(def *at-live-actor*      #f)
+(def *at-live-actor-box*  (make-atomic-box #f))
 (def *at-streams-mu*      (make-completion-fifo-gate 'kont-ascent-think-streams))
 (def *at-streams*         (make-hash-table))
 (def *at-streams-count*   (make-fx-counter 0))
@@ -209,17 +210,19 @@
                      proto:/kontinuum-ascent-think timeout: 5.0))
 
 (def (install-live-ascent-think-coprocessor!) => :boolean
-  (:- (with-completion-fifo-gate *at-live-mu*
-        (unless *at-live-actor*
-          (set! *at-live-actor* (spawn-ascent-think-coprocessor!)))
-        #t)
-      :boolean))
+  (if (atomic-box-ref *at-live-actor-box* (memory-order acquire))
+    #t
+    (:- (with-completion-fifo-gate *at-live-mu*
+          (unless (atomic-box-ref *at-live-actor-box* (memory-order acquire))
+            (atomic-box-set! *at-live-actor-box*
+                             (spawn-ascent-think-coprocessor!)
+                             (memory-order release)))
+          #t)
+        :boolean)))
 
 (def (shutdown-live-ascent-think-coprocessor!) => :symbol
   (let ((a (with-completion-fifo-gate *at-live-mu*
-             (let ((cur *at-live-actor*))
-               (set! *at-live-actor* #f)
-               cur))))
+             (atomic-box-swap! *at-live-actor-box* #f (memory-order acquire-release)))))
     (stop-ascent-think-coprocessor! a)))
 
 ;;; =========================================================================
@@ -689,7 +692,7 @@
                ((eq? tag 'closed) 'closed)
                ((eq? tag 'continue) 'continue)
                (else
-                (let ((actor (with-completion-fifo-gate *at-live-mu* *at-live-actor*)))
+                (let ((actor (atomic-box-ref *at-live-actor-box* (memory-order acquire))))
                   (if (and actor
                            (fx= (fx-counter-cas! s.pending-state 0 1) 0))
                     (let ((comp (with-catch
@@ -750,7 +753,7 @@
               :fixnum))))))
 
 (def (ascent-think-coprocessor-telemetry)
-  (let ((live? (with-completion-fifo-gate *at-live-mu* (not (not *at-live-actor*)))))
+  (let ((live? (not (not (atomic-box-ref *at-live-actor-box* (memory-order acquire))))))
     (hash ("domain"           "reasoning/temporal-causality")
           ("hot_path_wired"   #t)
           ("live_actor"       live?)

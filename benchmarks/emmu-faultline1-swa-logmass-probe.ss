@@ -15,7 +15,8 @@
 ;;;   - Arm C*: Secondary Bomb — Delta-RoPE + `FP16 ln|C|` placed INSIDE `softcap=30.0`
 ;;;   - Arm C : Full Invariant 1 — Delta-RoPE + Post-Softcap `FP16 ln|C|` (`State-0-ULP`)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble)
 
 (export main
@@ -73,11 +74,15 @@
    (else (let ((e2x (flexp (fl* 2.0 x))))
            (fl/ (fl- e2x 1.0) (fl+ e2x 1.0))))))
 
-(def *rng-seed* 13579246813579)
+(def *rng-seed-box* (make-atomic-box 13579246813579))
 (def (%rand-u01) => :flonum
-  (set! *rng-seed* (modulo (+ (* *rng-seed* 6364136223846793005) 1442695040888963407)
-                           18446744073709551616))
-  (fl/ (exact->inexact (modulo *rng-seed* 9007199254740992)) 9007199254740992.0))
+  (let lp ()
+    (let* ((cur (atomic-box-ref *rng-seed-box* (memory-order acquire)))
+           (nxt (modulo (+ (* cur 6364136223846793005) 1442695040888963407)
+                        18446744073709551616)))
+      (if (equal? (atomic-box-compare-and-swap! *rng-seed-box* cur nxt (memory-order acquire-release)) cur)
+        (fl/ (exact->inexact (modulo nxt 9007199254740992)) 9007199254740992.0)
+        (lp)))))
 
 (def (%rand-normal) => :flonum
   (let ((u1 (fl+ (fl* (%rand-u01) 0.9998) 0.0001))

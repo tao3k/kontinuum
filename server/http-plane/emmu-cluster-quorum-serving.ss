@@ -14,7 +14,8 @@
 ;;;   - `POST /v1/protocols/quorum/tx/step`
 ;;;   - `POST /v1/protocols/quorum/failover-orchestrate`
 
-(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
@@ -40,7 +41,7 @@
         dispatch-emmu-cluster-quorum-route)
 
 (def *cqf-serving-mu* (make-completion-fifo-gate 'cqf-serving-state))
-(def *cqf-serving-coord* #f)
+(def *cqf-serving-coord-box* (make-atomic-box #f))
 
 (defstruct EmmuClusterQuorumNodeBundle
   (node-id
@@ -54,15 +55,20 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%cqf-ensure-global-coord!)
-  (with-completion-fifo-gate *cqf-serving-mu*
-    (unless (ClusterQuorumFailoverCoordinator? *cqf-serving-coord*)
-      (let ((br (current-emmu-distributed-protocol-bridge)))
-        (set! *cqf-serving-coord*
-              (make-cluster-quorum-failover-coordinator
-                (if (DistributedProtocolBridge? br)
-                  (DistributedProtocolBridge-node-id br)
-                  "kontinuum-emmu-node")))))
-    *cqf-serving-coord*))
+  (let ((cur (atomic-box-ref *cqf-serving-coord-box* (memory-order acquire))))
+    (if (ClusterQuorumFailoverCoordinator? cur)
+      cur
+      (with-completion-fifo-gate *cqf-serving-mu*
+        (let ((existing (atomic-box-ref *cqf-serving-coord-box* (memory-order acquire))))
+          (if (ClusterQuorumFailoverCoordinator? existing)
+            existing
+            (let* ((br (current-emmu-distributed-protocol-bridge))
+                   (c  (make-cluster-quorum-failover-coordinator
+                         (if (DistributedProtocolBridge? br)
+                           (DistributedProtocolBridge-node-id br)
+                           "kontinuum-emmu-node"))))
+              (atomic-box-set! *cqf-serving-coord-box* c (memory-order release))
+              c)))))))
 
 (def (current-emmu-cluster-quorum-coordinator)
   (%cqf-ensure-global-coord!))
@@ -80,7 +86,7 @@
                lease-ttl-ms: lease-ttl-ms
                failure-threshold: failure-threshold
                cooldown-ms: cooldown-ms)))
-      (set! *cqf-serving-coord* c)
+      (atomic-box-set! *cqf-serving-coord-box* c (memory-order release))
       c)))
 
 (def (make-emmu-cluster-quorum-node-bundle
