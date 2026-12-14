@@ -8,25 +8,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("host-os-probe"
-        "blind-gpu-device-adapter"
-        "dispatch-residency-governor"
-        "execution-residency-platforms"
-        "hybrid-compute-offload-router"
+      '("blind-gpu-device-adapter"
         "interface"
-        "memory-floor-governor"
-        "memory-floor-reclaim"
-        "moe-exfold-tripath"
         "objects"
-        "platform-catalog"
-        "profile-bundle"
-        "residency-headroom"
-        "shm-slab-engine"
-        "simd-kernels"
-        "slice-residency-governor"
-        "substrate-bridge"
-        "types"
-        "sparse-expert-residency"
-        "emmu-slab-storage"
-        "execution-residency-governor"
-        "emmu-slab-arena")))
+        "types")))

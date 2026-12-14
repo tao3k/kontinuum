@@ -8,7 +8,7 @@
 ;;;      `Gemma-4-26B-A4B-it` 16Q/8KV, 8K ctx, 93.75% cold skip, 0 Plane-B reads on cold).
 ;;;   2. Asynchronous Dual-Engine CPU-EMMU / GPU-VPT Overlap Wave vs Serial Execution.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+(import :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler)
 

@@ -6,7 +6,7 @@
 ;;; Lineage Planner, Persistent-Pool fan-out Batch C4 Graph-KV Linearization, &
 ;;; Scheme Compute DAG Bit 22 (`KONT_DAG_CUDA_LINEAGE_GQA`).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+(import :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer

@@ -8,7 +8,7 @@
 ;;; across Portable C11 CPU SIMD and Apple Silicon Metal GPU.
 
 (import
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :std/test)
 
 (export mla-moe-test)

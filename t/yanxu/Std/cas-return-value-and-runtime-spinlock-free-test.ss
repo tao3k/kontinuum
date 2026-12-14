@@ -14,8 +14,8 @@
         :std/sync/atomic
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        :tao3k/kontinuum/std/contracts/execution-platform-port-capability
+        :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
         :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects

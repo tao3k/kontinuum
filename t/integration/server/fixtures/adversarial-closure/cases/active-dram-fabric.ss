@@ -25,7 +25,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/active-dram-fabric

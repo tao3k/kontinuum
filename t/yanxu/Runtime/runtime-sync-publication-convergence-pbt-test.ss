@@ -27,7 +27,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/recurrent-state/objects
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint)

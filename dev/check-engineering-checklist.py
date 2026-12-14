@@ -344,11 +344,44 @@ def main() -> int:
     non_substrate_imports_substrate_isa_bridge = []
     non_substrate_imports_decoupled_substrate_modules = []
     non_substrate_imports_non_adapter_substrate_bridge = []
+    raw_processor_id_outside_port = []
+    substrate_bridge_allowlist_violations = []
+    repo_excised_substrate_shim_refs = []
     rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
     rx_sub_isa_bridge_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge\b")
     rx_sub_any_mod_imp = re.compile(
         r":tao3k/kontinuum/runtime/substrate-bridge/([A-Za-z0-9_-]+)(?=[\s()\[\]{}\";]|$)"
     )
+    rx_raw_processor_id = re.compile(
+        r"(?:^|[\s(\['`,])(?:current-processor|processor-id|system-version|system-version-string|system-type-string|machine-type)(?=$|[\s)\]])"
+    )
+    allowed_substrate_bridge_files = {
+        "blind-gpu-device-adapter.ss",
+        "build.ss",
+        "interface.ss",
+        "objects.ss",
+        "types.ss",
+    }
+    excised_substrate_modules = {
+        "dispatch-residency-governor",
+        "emmu-slab-arena",
+        "emmu-slab-storage",
+        "execution-residency-governor",
+        "execution-residency-platforms",
+        "host-os-probe",
+        "hybrid-compute-offload-router",
+        "memory-floor-governor",
+        "memory-floor-reclaim",
+        "moe-exfold-tripath",
+        "platform-catalog",
+        "profile-bundle",
+        "residency-headroom",
+        "shm-slab-engine",
+        "simd-kernels",
+        "slice-residency-governor",
+        "sparse-expert-residency",
+        "substrate-bridge",
+    }
     rx_sub_decoupled_14_imp = re.compile(
         r":tao3k/kontinuum/runtime/substrate-bridge/(?:"
         r"host-os-probe|substrate-bridge|execution-residency-platforms|"
@@ -585,6 +618,9 @@ def main() -> int:
                     if p not in allowed_vm_intrinsic_files:
                         if rx_raw_vm_intrinsic.search(code):
                             raw_vm_intrinsic_outside_port.append((p, idx))
+                    if not p.startswith("std/contracts/"):
+                        if rx_raw_processor_id.search(code):
+                            raw_processor_id_outside_port.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
                         if rx_sub_host_os_probe_imp.search(code):
                             non_substrate_imports_host_os_probe.append((p, idx))
@@ -872,6 +908,27 @@ def main() -> int:
         f"LEAN_OVER_800_LOC={len(lean_over_800)} QUINT_FILES={quint_files} "
         f"QUINT_OVER_800_LOC={len(quint_over_800)} PROOF_AUX_OVER_800_LOC={len(proof_aux_over_800)}"
     )
+    sb_dir = "runtime/substrate-bridge"
+    if os.path.isdir(sb_dir):
+        for entry in sorted(os.listdir(sb_dir)):
+            if entry not in allowed_substrate_bridge_files:
+                substrate_bridge_allowlist_violations.append(os.path.join(sb_dir, entry))
+
+    for scan_dir in ("std", "profiles", "compiler", "kernel", "models", "reasoning", "runtime", "server", "t", "benchmarks", "dev"):
+        if not os.path.isdir(scan_dir):
+            continue
+        for root_d, _dirs, files in os.walk(scan_dir):
+            for fn in files:
+                if not fn.endswith(".ss"):
+                    continue
+                fp = os.path.join(root_d, fn)
+                with open(fp, "r", encoding="utf-8", errors="ignore") as f_scan:
+                    for ln_i, ln_raw in enumerate(f_scan, 1):
+                        ln_code = strip_comments(ln_raw)
+                        for sb_m in rx_sub_any_mod_imp.finditer(ln_code):
+                            if sb_m.group(1) in excised_substrate_modules:
+                                repo_excised_substrate_shim_refs.append((fp, ln_i, sb_m.group(1)))
+
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
@@ -945,6 +1002,9 @@ def main() -> int:
         f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={len(non_substrate_imports_substrate_isa_bridge)} "
         f"NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES={len(non_substrate_imports_decoupled_substrate_modules)} "
         f"NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE={len(non_substrate_imports_non_adapter_substrate_bridge)} "
+        f"SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION={len(substrate_bridge_allowlist_violations)} "
+        f"RAW_PROCESSOR_ID_OUTSIDE_PORT={len(raw_processor_id_outside_port)} "
+        f"REPO_EXCISED_SUBSTRATE_SHIM_REFS={len(repo_excised_substrate_shim_refs)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1207,6 +1267,18 @@ def main() -> int:
     if non_substrate_imports_non_adapter_substrate_bridge:
         hard_failures.append(
             f"NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE={non_substrate_imports_non_adapter_substrate_bridge[:10]}"
+        )
+    if substrate_bridge_allowlist_violations:
+        hard_failures.append(
+            f"SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION={substrate_bridge_allowlist_violations[:10]}"
+        )
+    if raw_processor_id_outside_port:
+        hard_failures.append(
+            f"RAW_PROCESSOR_ID_OUTSIDE_PORT={raw_processor_id_outside_port[:10]}"
+        )
+    if repo_excised_substrate_shim_refs:
+        hard_failures.append(
+            f"REPO_EXCISED_SUBSTRATE_SHIM_REFS={repo_excised_substrate_shim_refs[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

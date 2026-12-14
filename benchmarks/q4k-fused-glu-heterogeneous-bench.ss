@@ -7,7 +7,7 @@
 ;;;   Fused `Gate + Up + SwiGLU / GeGLU` on `Qwen4-35B-A3B-Q4_K_M` &
 ;;;   `Gemma-4-26B/31B-Q4_K_M` shapes across Gerbil-Scheme Actor-Fanout Chase-Lev.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+(import :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph)

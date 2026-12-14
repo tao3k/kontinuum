@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 100% Pure-Scheme Cached OS Telemetry, RSS Watchdog & Gambit-Multicore Thread QoS
-;;; (`runtime/substrate-bridge/host-os-probe.ss`, ADR-0207).
+;;; (`std/lease/host-os-probe.ss`, ADR-0207).
 ;;;
 ;;; Completely replaces `c-kont-host-telemetry-u64`, `c-kont-silicon-lane-qos`,
 ;;; and `c-kont-substrate-process-rss-bytes` from deleted `csrc/ffi-shm.ss` with
@@ -574,7 +574,7 @@
 
 (def NativeHostOsProbePortCap.
   (make-host-os-probe-port-capability
-    'runtime-substrate-bridge-host-os-probe
+    'std-lease-host-os-probe
     %native-host-os-telemetry-u64!
     %native-host-os-process-rss-bytes
     %native-host-os-silicon-lane-qos
@@ -597,7 +597,7 @@
 ;; `%native-*` directly (guaranteed zero mutual recursion with `HostOsProbePortCap.`).
 (register-host-os-telemetry-capability!
   (make-host-os-telemetry-capability
-    'runtime-substrate-bridge-host-os-probe
+    'std-lease-host-os-probe
     %native-os-kind
     (lambda () (vector-ref (%get-static-topo) 9))
     (lambda () (%native-host-tel 9))
@@ -613,7 +613,7 @@
 
 (register-substrate-host-capability!
   (make-substrate-host-capability
-    'runtime-substrate-bridge-host-os-probe
+    'std-lease-host-os-probe
     (lambda () (%native-host-tel 0))
     (lambda () (%native-host-tel 1))
     (lambda () (%native-host-tel 2))

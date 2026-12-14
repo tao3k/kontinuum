@@ -7,14 +7,11 @@
 ;;;
 ;;; Verifies:
 ;;;   1. Tier-1 `std/ops/simd-kernels` SSOT capability manifest & Q8 prepack
-;;;      execution, plus exact procedure identity (`eq?`) with the thin downward
-;;;      re-export in `runtime/substrate-bridge/simd-kernels`.
-;;;   2. Tier-1 `std/lease/shm-slab-engine` SSOT struct & procedure identity
-;;;      (`eq?`) with `runtime/substrate-bridge/shm-slab-engine` and pure-Scheme
-;;;      virtual-memory slab ring lifecycle.
+;;;      execution with zero substrate-bridge shim indirection.
+;;;   2. Tier-1 `std/lease/shm-slab-engine` SSOT struct & procedure surface and
+;;;      pure-Scheme virtual-memory slab ring lifecycle.
 ;;;   3. Tier-1 `std/lease/emmu-slab-storage` & `std/lease/emmu-slab-arena` SSOT
-;;;      identity (`eq?`) with `runtime/substrate-bridge/` downward re-exports
-;;;      and live COW sequence fork/release lifecycle.
+;;;      ownership and live COW sequence fork/release lifecycle.
 ;;;   4. Full 25-slice `TotalHermeticWorldCap.` hermetic isolation + LIFO unwind
 ;;;      across all lifted Tier-1 SIMD, slab, and platform/catalog ports.
 
@@ -23,32 +20,16 @@
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/std/lease/emmu-slab-storage
-        :tao3k/kontinuum/std/lease/emmu-slab-arena
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
-                   (substrate-framework-caps-u64! sb-simd-caps!)
-                   (simd-q8-prepack-bytes sb-simd-q8-bytes)
-                   (simd-q8-prepack-acts! sb-simd-q8-acts!))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
-                   (shm-engine-open! sb-shm-open!)
-                   (shm-engine-close! sb-shm-close!)
-                   (make-shm-mmap-ops sb-make-shm-mmap-ops))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage
-                   (emmu-arena-create sb-emmu-arena-create)
-                   (emmu-arena-destroy! sb-emmu-arena-destroy!)
-                   (EmmuSlabArenaEngine. sb-EmmuSlabArenaEngine.))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
-                   (emmu-seq-create sb-emmu-seq-create)
-                   (emmu-seq-fork sb-emmu-seq-fork)
-                   (emmu-seq-release-all! sb-emmu-seq-release-all!)))
+        :tao3k/kontinuum/std/lease/emmu-slab-arena)
 
 (export total-substrate-edge-pure-physical-closure-test)
 
 (def total-substrate-edge-pure-physical-closure-test
   (test-suite "Total Substrate-Edge Pure Physical Closure (18 Lifted Modules -> Tier-1 SSOT)"
-    (test-case "1. Tier-1 std/ops/simd-kernels SSOT identity & live Q8 prepack execution"
-      (check (eq? substrate-framework-caps-u64! sb-simd-caps!) => #t)
-      (check (eq? simd-q8-prepack-bytes sb-simd-q8-bytes) => #t)
-      (check (eq? simd-q8-prepack-acts! sb-simd-q8-acts!) => #t)
+    (test-case "1. Tier-1 std/ops/simd-kernels SSOT live Q8 prepack execution"
+      (check (procedure? substrate-framework-caps-u64!) => #t)
+      (check (procedure? simd-q8-prepack-bytes) => #t)
+      (check (procedure? simd-q8-prepack-acts!) => #t)
       (let ((caps (make-u64vector 4 0)))
         (check (substrate-framework-caps-u64! caps) => 1)
         (check (u64vector-ref caps 0) => 1)
@@ -63,16 +44,16 @@
         (check need => 72)
         (check (simd-q8-prepack-acts! x m k 0 dst) => 1)))
 
-    (test-case "2. Tier-1 std/lease/{shm-slab-engine,emmu-slab-storage,emmu-slab-arena} SSOT identity"
-      (check (eq? shm-engine-open! sb-shm-open!) => #t)
-      (check (eq? shm-engine-close! sb-shm-close!) => #t)
-      (check (eq? make-shm-mmap-ops sb-make-shm-mmap-ops) => #t)
-      (check (eq? emmu-arena-create sb-emmu-arena-create) => #t)
-      (check (eq? emmu-arena-destroy! sb-emmu-arena-destroy!) => #t)
-      (check (eq? EmmuSlabArenaEngine. sb-EmmuSlabArenaEngine.) => #t)
-      (check (eq? emmu-seq-create sb-emmu-seq-create) => #t)
-      (check (eq? emmu-seq-fork sb-emmu-seq-fork) => #t)
-      (check (eq? emmu-seq-release-all! sb-emmu-seq-release-all!) => #t))
+    (test-case "2. Tier-1 std/lease/{shm-slab-engine,emmu-slab-storage,emmu-slab-arena} SSOT surface"
+      (check (procedure? shm-engine-open!) => #t)
+      (check (procedure? shm-engine-close!) => #t)
+      (check (procedure? make-shm-mmap-ops) => #t)
+      (check (procedure? emmu-arena-create) => #t)
+      (check (procedure? emmu-arena-destroy!) => #t)
+      (check (not (not EmmuSlabArenaEngine.)) => #t)
+      (check (procedure? emmu-seq-create) => #t)
+      (check (procedure? emmu-seq-fork) => #t)
+      (check (procedure? emmu-seq-release-all!) => #t))
 
     (test-case "3. Live pure-Scheme EMMU slab arena & O(1) COW sequence fork inside 25-slice hermetic world"
       (let ((outer (make-total-hermetic-world 'hermetic-closure-outer))

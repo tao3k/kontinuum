@@ -10,7 +10,7 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache

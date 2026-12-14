@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
         :tao3k/kontinuum/std/contracts/host-device-port-capability
         :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/reasoning/decision-head/decision-head-backend-profiles)
 
 (export total-os-device-wake-pipe-decoupling-test)

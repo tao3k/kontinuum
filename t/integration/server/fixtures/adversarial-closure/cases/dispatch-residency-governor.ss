@@ -12,7 +12,7 @@
         :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .@ .o .+ .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        :tao3k/kontinuum/std/lease/dispatch-residency-governor
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache

@@ -8,7 +8,7 @@
 ;;; Directly realizes:
 ;;;   - `docs/designs/epistemic-mmu-short-circuit-architecture.org`
 ;;;   - `docs/designs/emmu-seqlock-directory-and-atomic-hydrate-architecture.org`
-;;;   - `dev/proofs/lean/EmmuSeqlockDirectoryAndAtomicHydrateSafety.lean` (M38a-M38e)
+;;;   - `dev/proofs/lean/EmmuSeqlockDirectoryAndAtomicHydrateSafety.lean`
 ;;;   - `dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt`
 ;;;
 ;;; Guarantees:
@@ -23,8 +23,8 @@
 ;;;   - Single-pass atomic slab+directory hydration (`hydrate-atomic-with-dir!`)
 ;;;     and exact-once probationary graduation (`record-clean-hit-ex!`).
 
-(import :std/control
-        :std/sync/atomic
+(import :std/control :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-current-processor-id)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate))
 
 (declare (not safe) (block))
@@ -170,7 +170,7 @@
     (cons stripes pads)))
 
 (def (padded-cpu-stripe-add! (stripes : :vector) (delta : :fixnum)) => :void
-  (let ((idx (##fxand (processor-id (current-processor)) +emmu-counter-stripe-mask+)))
+  (let ((idx (##fxand (host-os-port-current-processor-id) +emmu-counter-stripe-mask+)))
     (atomic-fxbox-fetch-add! (##vector-ref stripes idx) delta (memory-order relaxed))
     (void)))
 

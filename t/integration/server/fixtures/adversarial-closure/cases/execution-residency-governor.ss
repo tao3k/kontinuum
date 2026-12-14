@@ -23,7 +23,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .def .@ .o .call object?)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
+        (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  ExecutionPlatformBase.
                  MetalAppleSiliconPlatform.
                  CudaHopperBlackwellPlatform.
@@ -40,7 +40,7 @@
                  platform-max-batch-cap
                  platform-max-gamma-cap
                  platform-max-device-bufs)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  DefaultExecutionResidencyPolicy.
                  ExecutionResidencyGovernorProto.
                  exec-residency-mode
@@ -83,7 +83,7 @@
         (only-in :tao3k/kontinuum/runtime/decode/continuation-batch
                  BatchContinuationScheduler.
                  make-wave-scheduler-state)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        (only-in :tao3k/kontinuum/std/lease/emmu-slab-arena
                  emmu-arena-create
                  emmu-arena-destroy!
                  emmu-seq-create
@@ -116,7 +116,7 @@
                  think-fact-verdict-admitted?
                  think-turn-outcome-think-steps
                  run-governed-think-loop!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/slice-residency-governor
                  slice-residency-horizon-probe
                  slice-residency-register-horizon-probe!))
 

@@ -25,7 +25,7 @@
                  register-lazy-wave-hook!
                  register-sparse-expert-controller!
                  engine-sparse-expert-controller)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
+        (only-in :tao3k/kontinuum/std/lease/sparse-expert-residency
                  create-sparse-expert-controller
                  sparse-expert-controller?)
         (only-in :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor

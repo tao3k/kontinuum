@@ -10,7 +10,7 @@
 (import :std/test
         :std/sync/threads
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill

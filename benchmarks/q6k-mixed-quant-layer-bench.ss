@@ -7,7 +7,7 @@
 ;;;   FFN Layer Wave Graph (`Q4_K_M` Fused SwiGLU/GeGLU -> `Q6_K` Fused Down+Residual)
 ;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B/31B` shapes across Actor-Fanout Chase-Lev.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+(import :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph)

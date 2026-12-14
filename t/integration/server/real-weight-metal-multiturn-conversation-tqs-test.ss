@@ -27,7 +27,7 @@
         (only-in :clan/poo/object .o)
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine

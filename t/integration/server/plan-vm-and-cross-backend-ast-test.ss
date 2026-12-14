@@ -18,7 +18,7 @@
        
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        :tao3k/kontinuum/std/lease/profile-bundle
         :std/test
         :std/os/pid
         :std/misc/ports

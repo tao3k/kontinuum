@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/decode/features/device-slab/types
         :tao3k/kontinuum/runtime/decode/features/device-slab/objects
         (prefix-in :tao3k/kontinuum/runtime/decode/features/device-slab/interface dev-slab-feat-)
-        :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
+        :tao3k/kontinuum/std/lease/sparse-expert-residency
         (prefix-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/interface ser-feat-)
         :tao3k/kontinuum/runtime/residency/interface
         :tao3k/kontinuum/runtime/decode/interface

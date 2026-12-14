@@ -7,7 +7,7 @@
 ;;;   Fused EMMU Super32 vs FP32 Plane-B 1D (`Qwen4-35B-A3B` 16Q/2KV &
 ;;;   `Gemma-4-26B-A4B-it` 16Q/8KV, 8K ctx, 16/256 kept = 256x compound DRAM cut).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+(import :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
         :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor)

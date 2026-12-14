@@ -29,7 +29,7 @@
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/host-console-port-capability
         :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/lease/host-os-probe
         :tao3k/kontinuum/server/http-plane/serve-boot-config)
 
 (export total-hermetic-world-and-os-closure-test)

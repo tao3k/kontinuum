@@ -12,8 +12,8 @@
 ;;;   2. Tier-1 `std/contracts/platform-catalog-port-capability` SSOT,
 ;;;      slot geometry (`kv-slot-bytes`, `mla-slot-bytes`), FNV-64 DAG digest,
 ;;;      and hermetic override of `probe-model-format-kind` / `resolve-linear-det-flag`.
-;;;   3. Tier-1 `std/lease/` SSOT identity (`eq?`) with thin re-exports in
-;;;      `runtime/substrate-bridge/*` across all lifted residency & policy governors.
+;;;   3. Direct Tier-1 `std/lease/` SSOT procedures across all lifted residency
+;;;      and policy governors (with all legacy substrate-bridge shims excised).
 ;;;   4. Full 25-slice `TotalHermeticWorldCap.` audit and nested LIFO restoration.
 
 (import :std/test
@@ -22,22 +22,6 @@
         :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
         :tao3k/kontinuum/std/contracts/hermetic-world-capability
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-                   (ExecutionPlatformBase. sb-plat-ExecutionPlatformBase.)
-                   (active-execution-platform sb-plat-active-execution-platform))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
-                   (kv-slot-bytes sb-cat-kv-slot-bytes)
-                   (dag-desc-compute-digest-fields sb-cat-dag-desc-compute-digest-fields))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
-                   (profile-bundle-install-atomic-u32! sb-pb-install!))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-                   (make-memory-floor-governor sb-mfg-make))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
-                   (slice-residency-live-state sb-slc-live-state))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
-                   (default-dispatch-residency-governor sb-dsp-default-gov))
-        (rename-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
-                   (new-device-handle-pool sb-erg-new-pool))
         (rename-in :tao3k/kontinuum/std/lease/profile-bundle
                    (profile-bundle-install-atomic-u32! ls-pb-install!))
         (rename-in :tao3k/kontinuum/std/lease/memory-floor-governor
@@ -96,16 +80,15 @@
       ;; Unwound back to real default
       (check (resolve-linear-det-flag "cpu" "fast" 0) => 0))
 
-    (test-case "3. Single Source of Truth identity (eq?) between Tier-1 SSOT and substrate-bridge re-exports"
-      (check (eq? ExecutionPlatformBase. sb-plat-ExecutionPlatformBase.) => #t)
-      (check (eq? active-execution-platform sb-plat-active-execution-platform) => #t)
-      (check (eq? kv-slot-bytes sb-cat-kv-slot-bytes) => #t)
-      (check (eq? dag-desc-compute-digest-fields sb-cat-dag-desc-compute-digest-fields) => #t)
-      (check (eq? ls-pb-install! sb-pb-install!) => #t)
-      (check (eq? ls-mfg-make sb-mfg-make) => #t)
-      (check (eq? ls-slc-live-state sb-slc-live-state) => #t)
-      (check (eq? ls-dsp-default-gov sb-dsp-default-gov) => #t)
-      (check (eq? ls-erg-new-pool sb-erg-new-pool) => #t))
+    (test-case "3. Direct Tier-1 SSOT ownership across all lifted residency & policy governors"
+      (check (procedure? active-execution-platform) => #t)
+      (check (procedure? kv-slot-bytes) => #t)
+      (check (procedure? dag-desc-compute-digest-fields) => #t)
+      (check (procedure? ls-pb-install!) => #t)
+      (check (procedure? ls-mfg-make) => #t)
+      (check (procedure? ls-slc-live-state) => #t)
+      (check (procedure? ls-dsp-default-gov) => #t)
+      (check (procedure? ls-erg-new-pool) => #t))
 
     (test-case "4. Full 25-slice TotalHermeticWorldCap audit & nested LIFO unwind"
       (let ((w-outer (make-total-hermetic-world 'hermetic-outer-25))

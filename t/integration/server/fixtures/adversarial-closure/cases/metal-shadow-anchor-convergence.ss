@@ -9,14 +9,14 @@
 (import :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/lease/host-os-probe
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor

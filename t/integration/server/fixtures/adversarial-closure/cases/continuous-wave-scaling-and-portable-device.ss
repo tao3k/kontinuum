@@ -7,7 +7,7 @@
 (import :tao3k/kontinuum/runtime/residency/features/memory-floor-guard/objects
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge)
 
 (def (check! cond? msg)

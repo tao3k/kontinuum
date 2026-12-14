@@ -14,7 +14,7 @@
         :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-executor
         :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor
         :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle

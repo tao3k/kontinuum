@@ -11,7 +11,7 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/quiescent-catalog-capability
         :tao3k/kontinuum/std/contracts/substrate-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/std/lease/host-os-probe
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime

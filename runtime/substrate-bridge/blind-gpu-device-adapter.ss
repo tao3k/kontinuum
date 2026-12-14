@@ -21,10 +21,10 @@
                  make-blind-gpu-device-capability
                  active-blind-gpu-device-capability
                  register-blind-gpu-device-capability!)
-        ;; Lazily dock native host-os-probe onto Tier-1 `HostOsProbePortCap.`
+        ;; Lazily dock Tier-1 `std/lease/host-os-probe` onto `HostOsProbePortCap.`
         ;; (zero OS forks at module load; overridden hermetically by
         ;; `with-host-os-probe-port-capability` / `with-total-hermetic-world`).
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        (only-in :tao3k/kontinuum/std/lease/host-os-probe
                  dock-native-host-os-probe-port-capability!))
 
 (export NativeBlindGpuDeviceCap.

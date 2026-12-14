@@ -21,11 +21,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/interface
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        :tao3k/kontinuum/std/lease/profile-bundle
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
         :tao3k/kontinuum/runtime/emmu-kv/fabric-session
         :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/types

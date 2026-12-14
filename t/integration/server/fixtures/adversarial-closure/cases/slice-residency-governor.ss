@@ -14,7 +14,7 @@
         :std/test
         :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/kv-slice-worker/worker
@@ -28,8 +28,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
-        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/reasoning/temporal-causality/store)
+        :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter)
 
 (export slice-residency-governor-test)
 

@@ -5,7 +5,7 @@
 ;;; Published Core POO Scope Object for `Runtime.substrate-bridge` DI Module (ADR-0097).
 
 (import (only-in :clan/poo/object .o)
-        "substrate-bridge.ss")
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability)
 
 (export SubstrateBridgeExports.)
 

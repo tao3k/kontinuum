@@ -20,10 +20,10 @@
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/runtime/substrate-bridge/shm-slab-engine
+        :tao3k/kontinuum/std/lease/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-storage
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
+        :tao3k/kontinuum/std/lease/emmu-slab-storage
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank)
 
 (export emmu-kv-tier-dram-bank-spec-pbt-test

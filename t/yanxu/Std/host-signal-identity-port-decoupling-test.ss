@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
         :tao3k/kontinuum/std/ops/runtime-paths
-        :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain

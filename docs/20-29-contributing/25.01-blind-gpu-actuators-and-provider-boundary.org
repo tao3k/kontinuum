@@ -209,6 +209,24 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    =with-total-hermetic-world=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
+   Completing total substrate shim excision and VM telemetry closure,
+   [[file:../../std/lease/host-os-probe.ss][std/lease/host-os-probe.ss]] is
+   lifted into Tier-1 =std/lease/=, all 18 redundant shims and pure-Scheme
+   modules are physically deleted from =runtime/substrate-bridge/= (leaving
+   strictly the 5-file positive allowlist =blind-gpu-device-adapter.ss=,
+   =build.ss=, =interface.ss=, =objects.ss=, and =types.ss=), and the final
+   raw VM processor-id primitive is encapsulated behind Tier-1
+   =HostOsTelemetryCap.= (=host-os-port-current-processor-id= in
+   [[file:../../std/contracts/host-os-port-capability.ss][std/contracts/host-os-port-capability.ss]]).
+   Proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateShimExcisionAndVmClosureSafety.lean][TotalSubstrateShimExcisionAndVmClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt][total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-substrate-shim-excision-and-vm-closure.sysml][total-substrate-shim-excision-and-vm-closure.sysml]],
+   and permanently locked by hard gates #39–#41:
+   =SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION=0=,
+   =RAW_PROCESSOR_ID_OUTSIDE_PORT=0=, and
+   =REPO_EXCISED_SUBSTRATE_SHIM_REFS=0=.
 
 ** 25.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:

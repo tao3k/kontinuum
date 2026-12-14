@@ -91,6 +91,7 @@
   host-os-port-page-size
   host-os-port-footprint-kb
   host-os-port-processor-count
+  host-os-port-current-processor-id
   host-os-port-arch-name
   host-os-port-system-os-tag
   host-os-port-memory-headroom-mb
@@ -229,6 +230,10 @@
 
 (def (%posix-processor-count) => :fixnum
   (fxmax 1 (:- (##current-vm-processor-count) :fixnum)))
+
+(def (%posix-current-processor-id) => :fixnum
+  (let ((pid (processor-id (current-processor))))
+    (if (and (fixnum? pid) (fx>= pid 0)) (:- pid :fixnum) 0)))
 
 (def (%posix-arch-name) => :symbol
   (let ((a (symbol->string (car (system-type)))))
@@ -559,6 +564,7 @@
                 page-size:            [ProcedureType]
                 footprint-kb:         [ProcedureType]
                 processor-count:      [ProcedureType]
+                current-processor-id: [ProcedureType]
                 arch-name:            [ProcedureType]
                 system-os-tag:        [ProcedureType]
                 memory-headroom-mb:   [ProcedureType]
@@ -580,6 +586,7 @@
   page-size:            %posix-page-size
   footprint-kb:         (lambda () 65536)
   processor-count:      %posix-processor-count
+  current-processor-id: %posix-current-processor-id
   arch-name:            %posix-arch-name
   system-os-tag:        %posix-system-os-tag
   memory-headroom-mb:   %posix-default-memory-headroom-mb
@@ -597,13 +604,15 @@
        (%gc-collect!          #f)
        (%vm-statistics        #f)
        (%set-thread-priority! #f)
-       (%procfs-root          #f))
+       (%procfs-root          #f)
+       (%current-processor-id #f))
   (.mix (.o provider-id:          id
             registered?:          #t
             os-kind:              %os-kind
             page-size:            %page-size
             footprint-kb:         %footprint-kb
             processor-count:      (or %processor-count %posix-processor-count)
+            current-processor-id: (or %current-processor-id %posix-current-processor-id)
             arch-name:            (or %arch-name %posix-arch-name)
             system-os-tag:        (or %system-os-tag %posix-system-os-tag)
             memory-headroom-mb:   (or %memory-headroom-mb %posix-default-memory-headroom-mb)
@@ -619,6 +628,7 @@
        page-size:          (%page-size : :fixnum := 16384)
        footprint-kb:       (%footprint-kb : :fixnum := 65536)
        processor-count:    (%processor-count : :fixnum := 8)
+       processor-id:       (%processor-id : :fixnum := 0)
        arch-name:          (%arch-name : :symbol := 'arm64)
        system-os-tag:      (%system-os-tag : :symbol := 'hermetic)
        total-mb:           (%total-mb : :fixnum := 32768)
@@ -635,6 +645,7 @@
               page-size:            (lambda () %page-size)
               footprint-kb:         (lambda () %footprint-kb)
               processor-count:      (lambda () (fxmax 1 %processor-count))
+              current-processor-id: (lambda () (fxmax 0 %processor-id))
               arch-name:            (lambda () %arch-name)
               system-os-tag:        (lambda () %system-os-tag)
               memory-headroom-mb:   (lambda () (values %total-mb (fxmin %total-mb (fxmax 0 %avail-mb))))
@@ -668,6 +679,8 @@
   (let ((kb ((.@ (active-host-os-telemetry-capability) footprint-kb)))) (if (and (fixnum? kb) (fx>= kb 0)) (:- kb :fixnum) 65536)))
 (def (host-os-port-processor-count) => :fixnum
   (let ((n ((.@ (active-host-os-telemetry-capability) processor-count)))) (if (and (fixnum? n) (fx> n 0)) (:- n :fixnum) 1)))
+(def (host-os-port-current-processor-id) => :fixnum
+  (let ((pid ((.@ (active-host-os-telemetry-capability) current-processor-id)))) (if (and (fixnum? pid) (fx>= pid 0)) (:- pid :fixnum) 0)))
 (def (host-os-port-arch-name) => :symbol
   (let ((a ((.@ (active-host-os-telemetry-capability) arch-name)))) (if (symbol? a) (:- a :symbol) 'unknown)))
 (def (host-os-port-system-os-tag) => :symbol

@@ -7,7 +7,7 @@
 ;;;   Speculative Prefix Commit + Gerbil-Scheme Dynamic GDN Chunk-Wave Compiler.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/server/speculative-plane/spec-batch)

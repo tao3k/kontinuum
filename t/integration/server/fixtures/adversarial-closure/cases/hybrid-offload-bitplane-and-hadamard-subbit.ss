@@ -13,7 +13,7 @@
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/event-latch/types
         :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
+        :tao3k/kontinuum/std/contracts/execution-platform-port-capability
         :tao3k/kontinuum/runtime/residency/interface
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/objects)

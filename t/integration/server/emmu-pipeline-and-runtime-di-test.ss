@@ -8,7 +8,7 @@
 
 (import :std/test
         :clan/poo/object
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
         :tao3k/kontinuum/server/speculative-plane/spec-batch)

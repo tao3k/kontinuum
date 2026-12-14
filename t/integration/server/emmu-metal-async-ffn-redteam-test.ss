@@ -7,7 +7,7 @@
 
 (import
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
         :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor

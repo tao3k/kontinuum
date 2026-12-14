@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/recurrent-state/objects
         :tao3k/kontinuum/runtime/residency/types
         :tao3k/kontinuum/runtime/residency/objects

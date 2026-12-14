@@ -11,7 +11,7 @@
 ;;; single-authority horizon probe.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/residency/features/triple-overlap-scheduler/scheduler
         :tao3k/kontinuum/runtime/residency/features/request-cascade/single-flight-forest

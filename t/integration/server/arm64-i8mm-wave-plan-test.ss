@@ -7,7 +7,7 @@
 ;;;   over Stateless ARM64 I8MM (`SMMLA`) / `SDOT` C Mechanism Microkernels.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
+        :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/server/speculative-plane/spec-batch)

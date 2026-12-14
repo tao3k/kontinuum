@@ -32,7 +32,7 @@
                  register-model-destroy-hook!
                  run-model-load-hooks!
                  model-destroy!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        (only-in :tao3k/kontinuum/std/lease/profile-bundle
                  register-profile-bundle-kdt-installer!)
         (only-in :tao3k/kontinuum/runtime/decode/causal-spec
                  register-causal-expert-analyzer!

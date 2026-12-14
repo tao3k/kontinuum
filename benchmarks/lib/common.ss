@@ -7,7 +7,7 @@
 
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :std/sync/atomic)
 
 (export now-s

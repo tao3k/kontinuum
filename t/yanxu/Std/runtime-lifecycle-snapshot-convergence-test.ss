@@ -15,8 +15,8 @@
 
 (import :std/test
         :std/sync/completion
-        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        :tao3k/kontinuum/std/lease/host-os-probe
+        :tao3k/kontinuum/std/lease/profile-bundle
         :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane

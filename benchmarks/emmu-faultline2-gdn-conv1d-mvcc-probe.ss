@@ -15,7 +15,7 @@
 ;;;   - Arm 5: Full Invariant 2 — Ternary MVCC Restore `(S_499, Conv1D_499, KV_499)` + `B=25` `WY-Fold`
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/simd-kernels
+        :tao3k/kontinuum/std/ops/simd-kernels
         (only-in :tao3k/kontinuum/std/ops/tensor-ops silu-f64))
 
 (export main

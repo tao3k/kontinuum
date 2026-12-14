@@ -56,7 +56,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
                  DesktopUnifiedMemoryPolicy.
                  make-residency-lease-ledger)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/lease/memory-floor-governor
                  SingleMachineFiveGigFloorPolicy.
                  SingleMachineCoResidencyFloorPolicy.
                  make-floor-model-spec

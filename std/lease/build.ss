@@ -11,6 +11,7 @@
       '("types"
         "ledger"
         "objects"
+        "host-os-probe"
         "residency-headroom"
         "memory-floor-reclaim"
         "memory-floor-governor"

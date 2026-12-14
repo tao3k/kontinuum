@@ -14,7 +14,7 @@
 ;;;      `KONT_DAG_CUDA_LOOPED_DEPTH`) Scheme-vs-C11 FNV-64 Digest Parity (50 cases).
 
 (import
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :std/test
         :clan/poo/object

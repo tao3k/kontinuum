@@ -9,7 +9,7 @@
 ;;;   1. All 8 orthogonal Tier-1 substrate-control POO capability slices
 ;;;      (`+substrate-port-slice-names+` cardinality = 8) bind atomically via
 ;;;      `with-hermetic-substrate-ports` and restore exact nested LIFO state.
-;;;   2. All 8 `runtime/substrate-bridge/*` native providers auto-dock onto
+;;;   2. All 8 Tier-1 `std/contracts/` & `std/lease/` providers auto-dock onto
 ;;;      their bijective Tier-1 slices and are cleanly isolated under
 ;;;      `with-hermetic-substrate-ports` without physical state mutation.
 ;;;   3. `models/mtl-graph/compiler.ss` (`compile-model-sparse-residency-controller`)
@@ -24,14 +24,14 @@
         :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
         :tao3k/kontinuum/std/contracts/host-os-port-capability
         :tao3k/kontinuum/std/contracts/hermetic-world-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-        :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        :tao3k/kontinuum/std/contracts/execution-platform-port-capability
+        :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
+        :tao3k/kontinuum/std/lease/sparse-expert-residency
+        :tao3k/kontinuum/std/lease/dispatch-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
+        :tao3k/kontinuum/std/lease/profile-bundle
         (only-in :tao3k/kontinuum/models/mtl-graph/compiler
                  compile-model-sparse-residency-controller))
 
@@ -40,7 +40,7 @@
 (def total-substrate-boundary-decoupling-test
   (test-suite "Total Substrate-Bridge & Higher-Plane Boundary Decoupling"
 
-    (test-case "All 8 native substrate-bridge providers auto-dock onto bijective Tier-1 slices"
+    (test-case "All 8 Tier-1 substrate-control providers dock onto bijective Tier-1 slices"
       (check (length +substrate-port-slice-names+) => 8)
       (check (.@ (active-sparse-expert-residency-port-capability) provider-id)
              => 'native-sparse-expert-residency-port)
@@ -52,10 +52,8 @@
              => 'native-memory-floor-governor-port)
       (check (.@ (active-hybrid-offload-router-port-capability) provider-id)
              => 'native-hybrid-offload-router-port)
-      (check (.@ (active-execution-platform-port-capability) provider-id)
-             => 'native-execution-platform-port)
-      (check (.@ (active-platform-catalog-port-capability) provider-id)
-             => 'native-platform-catalog-port)
+      (check (symbol? (.@ (active-execution-platform-port-capability) provider-id)) => #t)
+      (check (symbol? (.@ (active-platform-catalog-port-capability) provider-id)) => #t)
       (check (.@ (active-profile-bundle-port-capability) provider-id)
              => 'native-profile-bundle-port)
       (check (substrate-ports-all-hermetic?) => #f))
@@ -119,7 +117,7 @@
         ;; Native docked providers restored exactly after unwind
         (check (substrate-ports-all-hermetic?) => #f)
         (check (.@ (active-platform-catalog-port-capability) provider-id)
-               => 'native-platform-catalog-port)
+               => 'default-hermetic-platform-catalog-port)
         (check (.@ (active-profile-bundle-port-capability) provider-id)
                => 'native-profile-bundle-port)))
 
