@@ -2,32 +2,34 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Tier-1 POO CLOS-MOP Unified 16-Slice Physical / 26-Slice Total Hermetic
+;;; Tier-1 POO CLOS-MOP Unified 17-Slice Physical / 27-Slice Total Hermetic
 ;;; World Capability (`std/contracts/hermetic-world-capability.ss`).
 ;;;
-;;; Eliminates manual slice nesting by composing ALL 16 orthogonal
+;;; Eliminates manual slice nesting by composing ALL 17 orthogonal
 ;;; physical-world capability slices (+ 10 substrate control/probe/ISA slices =
-;;; 26 total slices) into ONE atomic POO world object with exact LIFO
-;;; `dynamic-wind` unwind and live 26/26 hermetic audit:
-;;;   01. `device.blind-gpu`  (`BlindGpuDeviceCap.`)
-;;;   02. `host.clock`        (`HostClockCap.`)
-;;;   03. `host.storage`      (`HostStorageCap.`)
-;;;   04. `host.transport`    (`HostTransportCap.`)
-;;;   05. `host.env`          (`HostEnvCap.`)
-;;;   06. `host.process`      (`HostProcessCap.`)
-;;;   07. `host.telemetry`    (`HostOsTelemetryCap.`)
-;;;   08. `host.signal`       (`HostSignalCap.`)
-;;;   09. `host.block-device` (`HostBlockDeviceCap.`)
-;;;   10. `host.wake-pipe`    (`HostWakePipeCap.`)
-;;;   11. `host.http-server`  (`HostHttpServerCap.`)
-;;;   12. `host.entropy`      (`HostEntropyCap.`)
-;;;   13. `host.console`      (`HostConsoleCap.`)
-;;;   14. `host.crypto`       (`HostCryptoCap.`)
-;;;   15. `host.ensemble`     (`HostEnsembleCap.`)
-;;;   16. `host.thread`       (`HostThreadCap.`)
+;;; 27 total slices) into ONE atomic POO world object with exact LIFO
+;;; `dynamic-wind` unwind and live 27/27 hermetic audit:
+;;;   01. `device.blind-gpu`     (`BlindGpuDeviceCap.`)
+;;;   02. `host.clock`           (`HostClockCap.`)
+;;;   03. `host.storage`         (`HostStorageCap.`)
+;;;   04. `host.transport`       (`HostTransportCap.`)
+;;;   05. `host.env`             (`HostEnvCap.`)
+;;;   06. `host.process`         (`HostProcessCap.`)
+;;;   07. `host.telemetry`       (`HostOsTelemetryCap.`)
+;;;   08. `host.signal`          (`HostSignalCap.`)
+;;;   09. `host.block-device`    (`HostBlockDeviceCap.`)
+;;;   10. `host.wake-pipe`       (`HostWakePipeCap.`)
+;;;   11. `host.http-server`     (`HostHttpServerCap.`)
+;;;   12. `host.entropy`         (`HostEntropyCap.`)
+;;;   13. `host.console`         (`HostConsoleCap.`)
+;;;   14. `host.crypto`          (`HostCryptoCap.`)
+;;;   15. `host.ensemble`        (`HostEnsembleCap.`)
+;;;   16. `host.thread`          (`HostThreadCap.`)
+;;;   17. `host.endpoints-paths` (`HostEndpointsAndPathsCap.`)
 ;;;
-;;; Proven in `dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean` and
-;;; `dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean`.
+;;; Proven in `dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean`,
+;;; `dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean`, and
+;;; `dev/proofs/lean/TotalStdIoPortAndHostTopologyClosureSafety.lean`.
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import (only-in :clan/poo/object .def .o .@ .mix)
@@ -42,6 +44,7 @@
         "host-http-port-capability.ss"
         "host-crypto-ensemble-port-capability.ss"
         "host-thread-port-capability.ss"
+        "host-endpoints-and-paths-capability.ss"
         "substrate-residency-port-capability.ss"
         "substrate-platform-port-capability.ss"
         "host-os-probe-port-capability.ss"
@@ -85,25 +88,27 @@
     host.console
     host.crypto
     host.ensemble
-    host.thread))
+    host.thread
+    host.endpoints-paths))
 
 (define-type HermeticWorldContract
-  (.mix (Record blind-gpu:    [ProcedureType]
-                clock:        [ProcedureType]
-                storage:      [ProcedureType]
-                transport:    [ProcedureType]
-                env:          [ProcedureType]
-                process:      [ProcedureType]
-                telemetry:    [ProcedureType]
-                signal:       [ProcedureType]
-                block-device: [ProcedureType]
-                wake-pipe:    [ProcedureType]
-                http-server:  [ProcedureType]
-                entropy:      [ProcedureType]
-                console:      [ProcedureType]
-                crypto:       [ProcedureType]
-                ensemble:     [ProcedureType]
-                thread:       [ProcedureType])
+  (.mix (Record blind-gpu:       [ProcedureType]
+                clock:           [ProcedureType]
+                storage:         [ProcedureType]
+                transport:       [ProcedureType]
+                env:             [ProcedureType]
+                process:         [ProcedureType]
+                telemetry:       [ProcedureType]
+                signal:          [ProcedureType]
+                block-device:    [ProcedureType]
+                wake-pipe:       [ProcedureType]
+                http-server:     [ProcedureType]
+                entropy:         [ProcedureType]
+                console:         [ProcedureType]
+                crypto:          [ProcedureType]
+                ensemble:        [ProcedureType]
+                thread:          [ProcedureType]
+                endpoints-paths: [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HermeticWorldCap. self [CapabilitySliceBase.])
@@ -127,8 +132,9 @@
        entropy:      (%ent #f)
        console:      (%con #f)
        crypto:       (%cry #f)
-       ensemble:     (%ens #f)
-       thread:       (%thr #f)
+       ensemble:        (%ens #f)
+       thread:          (%thr #f)
+       endpoints-paths: (%ep  #f)
        ;; Convenience defaults for common single-call sandbox overrides:
        start-clock-s: (start-s : :flonum := 1000.0)
        env-entries:   (env-alist : :list := '())
@@ -160,32 +166,34 @@
         (c-con (or %con (make-hermetic-host-console-capability 'hermetic-world-console stdin-lines: stdin-ls)))
         (c-cry (or %cry (make-hermetic-host-crypto-capability)))
         (c-ens (or %ens (make-hermetic-host-ensemble-capability)))
-        (c-thr (or %thr (make-hermetic-host-thread-capability 'hermetic-world-thread))))
-    (.mix (.o provider-id:  id
-              registered?:  #t
-              blind-gpu:    (lambda () c-gpu)
-              clock:        (lambda () c-clk)
-              storage:      (lambda () c-sto)
-              transport:    (lambda () c-trn)
-              env:          (lambda () c-env)
-              process:      (lambda () c-prc)
-              telemetry:    (lambda () c-tel)
-              signal:       (lambda () c-sig)
-              block-device: (lambda () c-blk)
-              wake-pipe:    (lambda () c-wkp)
-              http-server:  (lambda () c-htp)
-              entropy:      (lambda () c-ent)
-              console:      (lambda () c-con)
-              crypto:       (lambda () c-cry)
-              ensemble:     (lambda () c-ens)
-              thread:       (lambda () c-thr))
+        (c-thr (or %thr (make-hermetic-host-thread-capability 'hermetic-world-thread)))
+        (c-ep  (or %ep  (make-hermetic-host-endpoints-and-paths-capability 'hermetic-world-endpoints-paths))))
+    (.mix (.o provider-id:     id
+              registered?:     #t
+              blind-gpu:       (lambda () c-gpu)
+              clock:           (lambda () c-clk)
+              storage:         (lambda () c-sto)
+              transport:       (lambda () c-trn)
+              env:             (lambda () c-env)
+              process:         (lambda () c-prc)
+              telemetry:       (lambda () c-tel)
+              signal:          (lambda () c-sig)
+              block-device:    (lambda () c-blk)
+              wake-pipe:       (lambda () c-wkp)
+              http-server:     (lambda () c-htp)
+              entropy:         (lambda () c-ent)
+              console:         (lambda () c-con)
+              crypto:          (lambda () c-cry)
+              ensemble:        (lambda () c-ens)
+              thread:          (lambda () c-thr)
+              endpoints-paths: (lambda () c-ep))
           HermeticWorldCap.)))
 
 (def (hermetic-world? x) => :boolean
   (capability-slice-instance? x HermeticWorldCap.))
 
-;; Atomically binds all 16 orthogonal physical-world capability slices in exact
-;; LIFO `dynamic-wind` order and restores all 16 slices on return or exception.
+;; Atomically binds all 17 orthogonal physical-world capability slices in exact
+;; LIFO `dynamic-wind` order and restores all 17 slices on return or exception.
 (def (with-hermetic-world world thunk)
   (with-blind-gpu-device-capability ((.@ world blind-gpu))
     (lambda ()
@@ -218,7 +226,9 @@
                                                           (with-host-ensemble-capability ((.@ world ensemble))
                                                             (lambda ()
                                                               (with-host-thread-capability ((.@ world thread))
-                                                                thunk))))))))))))))))))))))))))))))))
+                                                                (lambda ()
+                                                                  (with-host-endpoints-and-paths-capability ((.@ world endpoints-paths))
+                                                                    thunk))))))))))))))))))))))))))))))))))
 
 (def (%slice-provider-id slice-name) => :symbol
   (let ((c (active-capability-slice slice-name)))
@@ -246,8 +256,9 @@
        (eq? (active-capability-slice 'host.entropy)      ((.@ world entropy)))
        (eq? (active-capability-slice 'host.console)      ((.@ world console)))
        (eq? (active-capability-slice 'host.crypto)       ((.@ world crypto)))
-       (eq? (active-capability-slice 'host.ensemble)     ((.@ world ensemble)))
-       (eq? (active-capability-slice 'host.thread)       ((.@ world thread)))))
+       (eq? (active-capability-slice 'host.ensemble)        ((.@ world ensemble)))
+       (eq? (active-capability-slice 'host.thread)          ((.@ world thread)))
+       (eq? (active-capability-slice 'host.endpoints-paths) ((.@ world endpoints-paths)))))
 
 (def (hermetic-world-snapshot world) => :list
   (list (cons 'world-id          (.@ world provider-id))
@@ -258,6 +269,8 @@
         (cons 'pid               (host-process-current-pid))
         (cons 'cwd               (host-process-current-directory))
         (cons 'thread-id         (host-thread-current-id))
+        (cons 'cache-root        (host-cache-root))
+        (cons 'loopback          (host-default-loopback-address))
         (cons 'gpu-stats         (hermetic-blind-gpu-stats ((.@ world blind-gpu))))
         (cons 'crypto-ops        (hermetic-host-crypto-op-count ((.@ world crypto))))
         (cons 'stdout-text       (hermetic-host-console-stdout-text ((.@ world console))))
@@ -265,7 +278,7 @@
         (cons 'active-slices     (hermetic-world-audit-active-slices))))
 
 ;;; =========================================================================
-;;; Unified 26-Slice Total Hermetic World (16 Physical + 8 Substrate Control
+;;; Unified 27-Slice Total Hermetic World (17 Physical + 8 Substrate Control
 ;;; + 2 Substrate Host-Probe & ISA Capability Slices)
 ;;; =========================================================================
 
@@ -342,7 +355,7 @@
 (def (total-hermetic-world? x) => :boolean
   (capability-slice-instance? x TotalHermeticWorldCap.))
 
-;; Atomically binds ALL 26 orthogonal slices (16 physical + 8 substrate-control
+;; Atomically binds ALL 27 orthogonal slices (17 physical + 8 substrate-control
 ;; + 2 substrate host-probe/ISA) with exact LIFO `dynamic-wind` unwind.
 (def (with-total-hermetic-world tw thunk)
   (unless (total-hermetic-world? tw)

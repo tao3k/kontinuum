@@ -20,7 +20,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export
   +fbi-caps-all+
@@ -550,7 +551,7 @@
 (def (federated-bloom-mesh-ingest-gossip!
        mesh source-node-id tenant-domain inventory-epoch
        prefix-count ttl-ms sent-ms now-ms bloom-hex seal-hex
-       host: (host "127.0.0.1")
+       host: (host (host-default-loopback-address))
        port: (port 0)
        free-kv-blocks: (free-kv-blocks 128)
        draining?: (draining? #f)

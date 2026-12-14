@@ -30,7 +30,8 @@
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-cache-subpath))
 
 (export
   +epistemic-cone-bits+
@@ -125,7 +126,7 @@
        (tlb-cap : :fixnum := 64)
        (thermal-cap-mw : :fixnum := +SILICON-TDP-CAP-MW+)
        (lpool #f)
-       (store-dir : :string := ".cache/epistemic-slab")
+       (store-dir : :string := (host-cache-subpath "epistemic-slab"))
        (model-id : :string := "kontinuum-default")
        (grammar-id : :string := "openai-canonical-v1")
        (abi-id : :string := "kontinuum-abi-v1"))
@@ -172,7 +173,7 @@
               nb))))))
 
 (def (reset-default-epistemic-bridge!
-       (store-dir : :string := ".cache/epistemic-slab"))
+       (store-dir : :string := (host-cache-subpath "epistemic-slab")))
   (with-bridge-lock %default-epistemic-bridge-mu
     (let ((nb (epistemic-bridge-create 64 +SILICON-TDP-CAP-MW+ #f store-dir)))
       (atomic-box-set! %default-epistemic-bridge-box nb (memory-order release))

@@ -38,7 +38,8 @@
         :tao3k/kontinuum/server/http-plane/trace-jit-gossip-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   +byzantine-gossip-peer-default-timeout-sec+
@@ -182,7 +183,7 @@
     (let lp ((off 0))
       (if (fx>= off n)
         buf
-        (let ((got (read-subu8vector buf off n conn)))
+        (let ((got (host-port-read-subu8vector! buf off n conn)))
           (if (or (not (integer? got)) (<= got 0))
             (subu8vector buf 0 off)
             (lp (fx+ off got))))))))
@@ -195,7 +196,7 @@
           (if (eof-object? extra)
             (subu8vector buf 0 off)
             'body-too-large))
-        (let ((got (read-subu8vector buf off max-bytes conn)))
+        (let ((got (host-port-read-subu8vector! buf off max-bytes conn)))
           (if (or (not (integer? got)) (<= got 0))
             (subu8vector buf 0 off)
             (lp (fx+ off got))))))))
@@ -268,9 +269,9 @@
             (when (and (real? timeout-sec) (> timeout-sec 0))
               (input-port-timeout-set!  conn timeout-sec (lambda () (set-box! timed-out? #t) #f))
               (output-port-timeout-set! conn timeout-sec (lambda () (set-box! timed-out? #t) #f)))
-            (write-subu8vector req-u8 0 (u8vector-length req-u8) conn)
+            (host-port-write-subu8vector! req-u8 0 (u8vector-length req-u8) conn)
             (when (> (u8vector-length body-u8) 0)
-              (write-subu8vector body-u8 0 (u8vector-length body-u8) conn))
+              (host-port-write-subu8vector! body-u8 0 (u8vector-length body-u8) conn))
             (force-output conn)
             (if (unbox timed-out?)
               (values 0 #f "write-timeout")
@@ -316,7 +317,7 @@
                                          (values code parsed raw-str)
                                          (values code #f
                                                  (string-append "non-object-json-response:" raw-str)))))))))))))))))))
-          (with-catch void (lambda () (close-port conn))))))))
+          (with-catch void (lambda () (host-port-close! conn))))))))
 
 ;; ============================================================================
 ;; 3. High-Level Cross-Node Byzantine Gossip Replication Operations

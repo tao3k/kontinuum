@@ -42,7 +42,8 @@
                  active-capability-slice)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-ps-executable host-default-shell-executable))
 
 (export (import: :tao3k/kontinuum/std/contracts/host-os-probe-port-capability)
         NativeHostOsProbePortCap.
@@ -61,12 +62,10 @@
   (eq? (host-os-port-system-os-tag) 'hermetic))
 
 (def (%sh-bin) => :string
-  (let ((p (host-process-resolve-executable "sh")))
-    (if (string? p) (:- p :string) "sh")))
+  (host-default-shell-executable))
 
 (def (%ps-bin) => :string
-  (let ((p (host-process-resolve-executable "ps")))
-    (if (string? p) (:- p :string) "ps")))
+  (host-default-ps-executable))
 
 (def (%procfs-path (rel : :string)) => :string
   (string-append (host-os-port-procfs-root) "/" rel))

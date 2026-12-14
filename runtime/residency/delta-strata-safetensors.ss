@@ -24,7 +24,8 @@
         (only-in :tao3k/kontinuum/std/ops/tensor-ops l2-norm-sq-f32)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-u8vector host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export f32-bits->flonum
         flonum->f32-bits
@@ -212,7 +213,7 @@
     (try
       (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
         (lambda (port)
-          (write-subu8vector out 0 (u8vector-length out) port)
+          (host-port-write-subu8vector! out 0 (u8vector-length out) port)
           (force-output port)))
       (host-storage-rename-file tmp path)
       (set! renamed? #t)

@@ -40,7 +40,8 @@
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root host-port-close!))
 
 (def (%mesh-gguf-file? name)
   (let ((n (string-length name)))
@@ -71,7 +72,7 @@
   cache-engine:      'emmu-cache
   module-owned:      #t
   default-port:      19480
-  default-model-root: ".cache/models"
+  default-model-root: (host-models-root)
   role:              'module-owned-co-resident-dual-model-serving-cli-daemon)
 
 (def (%read-all port)
@@ -82,11 +83,11 @@
     (get-output-string out)))
 
 (def (%http-probe port method path body)
-  (let ((p (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+  (let ((p (host-transport-open-tcp-client (list server-address: (host-default-loopback-address) port-number: port char-encoding: 'UTF-8))))
     (unwind-protect
       (begin
         (display (string-append method " " path " HTTP/1.1\r\n"
-                                "Host: 127.0.0.1\r\n"
+                                "Host: " (host-default-loopback-address) "\r\n"
                                 (if (> (string-length body) 0)
                                   (string-append "Content-Type: application/json\r\nContent-Length: "
                                                  (number->string (string-length body)) "\r\n")
@@ -96,7 +97,7 @@
                  p)
         (force-output p)
         (%read-all p))
-      (close-port p))))
+      (host-port-close! p))))
 
 (def (parse-idwr-mesh-serve-args args)
   (let ((model-root (.@ IdwrMeshServer. default-model-root)))
@@ -252,8 +253,8 @@
         (host-console-displayln "  --port PORT                  TCP bind port (default 19480)")
         (host-console-displayln "  --self-check                 Boot dual-model daemon, run HTTP self-check, exit 0")
         (host-console-displayln "  --max-seconds N              Auto-stop daemon after N seconds (0 = serve until interrupted)")
-        (host-console-displayln "  --qwen-gguf PATH             Primary MoE model GGUF path (default: discovered under .cache/models)")
-        (host-console-displayln "  --gemma-gguf PATH            Secondary MoE model GGUF path (default: discovered under .cache/models)")
+        (host-console-displayln "  --qwen-gguf PATH             Primary MoE model GGUF path (default: discovered under " (host-models-root) ")")
+        (host-console-displayln "  --gemma-gguf PATH            Secondary MoE model GGUF path (default: discovered under " (host-models-root) ")")
         (host-console-displayln "  --pack-path PATH             EMMU Tier-3 PackStore path")
         (host-console-displayln "  --manifest-path PATH         Durable sealed manifest JSON path (default <pack-path>.manifest.json)")
         (host-console-displayln "  --auto-rehydrate             Reopen existing PackStore & verify/rehydrate sealed manifest on startup")

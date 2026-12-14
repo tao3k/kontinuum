@@ -28,7 +28,8 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/blind-gpu-device-adapter
                  dock-native-blind-gpu-device-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath))
 
 (export metal-eval-reset-worker!
         metal-eval-is-healthy
@@ -121,7 +122,7 @@
 
 (def (%generated-header-path family)
   (and (%valid-shader-family? family)
-       (let ((p1 (string-append ".gerbil/runtime/generated/shaders_" family ".gen.h")))
+       (let ((p1 (host-build-runtime-subpath (string-append "runtime/generated/shaders_" family ".gen.h"))))
          (and (host-storage-file-exists? p1) p1))))
 
 (def (metal-generated-shader-digest family)

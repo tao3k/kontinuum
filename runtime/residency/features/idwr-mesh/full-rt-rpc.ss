@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   +op-idwr-full-prefill+
@@ -77,18 +78,18 @@
 (def (%write-frame+payload! conn hdr payload plen)
   ;; Single coalesced TCP write (zero Nagle / macOS Delayed-ACK 100ms stalls!)
   (if (or (not payload) (<= plen 0))
-    (write-subu8vector hdr 0 64 conn)
+    (host-port-write-subu8vector! hdr 0 64 conn)
     (let ((pkt (make-u8vector (+ 64 plen) 0)))
       (subu8vector-move! hdr 0 64 pkt 0)
       (subu8vector-move! payload 0 plen pkt 64)
-      (write-subu8vector pkt 0 (+ 64 plen) conn))))
+      (host-port-write-subu8vector! pkt 0 (+ 64 plen) conn))))
 
 (def (%read-exact-bytes port n)
   (let ((buf (make-u8vector n 0)))
     (let lp ((got 0))
       (if (= got n)
         buf
-        (let ((k (read-subu8vector buf got n port)))
+        (let ((k (host-port-read-subu8vector! buf got n port)))
           (if (or (not (number? k)) (<= k 0)) #f (lp (+ got k))))))))
 
 (def (%now-us)
@@ -125,7 +126,7 @@
       (display "[full-rt-worker] prefill error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
-        (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
+        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
       (let* ((slot (max 1 (%get-u32 req 4)))
@@ -136,7 +137,7 @@
         (if (not entry)
           (begin
             (host-console-displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
-            (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
+            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
           (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0 (%now-us))
@@ -153,8 +154,8 @@
                       (display ntoks (host-console-error-port))
                       (newline (host-console-error-port))
                       (force-output (host-console-error-port))
-                      (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
-                    (write-subu8vector
+                      (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
+                    (host-port-write-subu8vector!
                       (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss))
                       0 64 conn))
                   (force-output conn))))))))))
@@ -165,7 +166,7 @@
       (display "[full-rt-worker] step error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
-        (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
+        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -173,7 +174,7 @@
         (let ((rt (full-rt-worker-ctx-rt st)))
           (if (or (not rt) (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
             (begin
-              (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
+              (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
               (force-output conn))
             (let* ((temp (exact->inexact (/ (%get-u32 req 4) 1000.0)))
                    (seed (%get-u32 req 5))
@@ -187,7 +188,7 @@
                    (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
               (if (< plen 0)
                 (begin
-                  (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
+                  (host-port-write-subu8vector! (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
                   (force-output conn))
                 (let ((hdr (%enc-frame +op-idwr-full-step+ seq 1
                              (list (u32vector-ref out-u4 0)
@@ -214,7 +215,7 @@
       (display "[full-rt-worker] stream error: " (host-console-error-port))
       (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
-        (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
       (let* ((slot      (max 1 (%get-u32 req 4)))
@@ -230,7 +231,7 @@
              (entry     (assv slot (.@ host profile-registry))))
         (if (not entry)
           (begin
-            (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
           (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0 (%now-us))
@@ -243,7 +244,7 @@
                        (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
-                      (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+                      (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
                       (force-output conn))
                     (let* ((use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
                            (strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
@@ -277,10 +278,10 @@
                                    (with-catch
                                      (lambda (_) (set-box! broken? #t))
                                      (lambda ()
-                                       (write-subu8vector wave-buf 0 wlen conn)
+                                       (host-port-write-subu8vector! wave-buf 0 wlen conn)
                                        (force-output conn))))))))
                       ;; 1. Send initial prefill ACK frame on the single open TCP stream
-                      (write-subu8vector
+                      (host-port-write-subu8vector!
                         (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
                         0 64 conn)
                       (force-output conn)
@@ -372,7 +373,7 @@
                                     (list 0 (unbox step-box) eos-len rss-end))
                                   out-u8 eos-len))))
                           (with-catch void (lambda ()
-                            (write-subu8vector
+                            (host-port-write-subu8vector!
                               (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
                                 (list (vector-ref tel-summary 0)
                                       (vector-ref tel-summary 1)
@@ -407,7 +408,7 @@
           (prompt-tokens . ,(%get-u32 rep 6))
           (prefill-ms    . ,(/ (%get-u32 rep 7) 1000.0))
           (rss-mb        . ,(%get-u32 rep 8))))
-      (finally (with-catch void (lambda () (close-port conn)))))))
+      (finally (with-catch void (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-full-step! client (temperature 0.0) (seed 42))
   (let* ((seq (+ (unbox (.@ client seq-box)) 1))
@@ -418,7 +419,7 @@
                                       port-number: (.@ client tcp-port)
                                       coalesce: #f))))
     (try
-      (write-subu8vector hdr 0 64 conn)
+      (host-port-write-subu8vector! hdr 0 64 conn)
       (force-output conn)
       (let ((rep (%read-exact-bytes conn 64)))
         (unless (and rep (= (%get-u32 rep 0) +full-rpc-magic+)
@@ -434,7 +435,7 @@
             (step-ms . ,(/ (%get-u32 rep 7) 1000.0))
             (rss-mb  . ,(%get-u32 rep 9))
             (piece   . ,piece))))
-      (finally (with-catch void (lambda () (close-port conn)))))))
+      (finally (with-catch void (lambda () (host-port-close! conn)))))))
 
 ;; Barrier-free persistent single-TCP stream cursor (`rpcReconnects == 0`) so
 ;; callers inside `:std/control` delimited continuations can safely capture!
@@ -458,20 +459,20 @@
       (subu8vector-move! hdr 0 64 pkt 0)
       (when (> tlen 0) (subu8vector-move! tbytes 0 tlen pkt 64))
       (when (> slen 0) (subu8vector-move! sbytes 0 slen pkt (+ 64 tlen)))
-      (write-subu8vector pkt 0 (+ 64 tlen slen) conn)
+      (host-port-write-subu8vector! pkt 0 (+ 64 tlen slen) conn)
       (force-output conn))
     (let ((ack (%read-exact-bytes conn 64)))
       (unless (and ack (= (%get-u32 ack 0) +full-rpc-magic+)
                    (= (%get-u32 ack 1) +op-idwr-full-stream+)
                    (= (%get-u32 ack 2) seq) (= (%get-u32 ack 3) 1))
-        (with-catch void (lambda () (close-port conn)))
+        (with-catch void (lambda () (host-port-close! conn)))
         (error "open-remote-moe-full-stream!: worker prefill/stream open failed" slot))
       (vector conn seq (%get-u32 ack 5) (%get-u32 ack 6) 0 (%get-u32 ack 8) #f))))
 
 (def (remote-moe-full-stream-close! h)
   (when (and (vector? h) (not (vector-ref h 6)))
     (vector-set! h 6 #t)
-    (with-catch void (lambda () (close-port (vector-ref h 0))))))
+    (with-catch void (lambda () (host-port-close! (vector-ref h 0))))))
 
 ;; Reads next event from the persistent TCP stream without dynamic-wind barriers:
 ;;   - returns `(list 'token step tid piece)`

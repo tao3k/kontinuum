@@ -19,7 +19,6 @@
 ;;;     prototype `OffheapTcpLaneEngine.`.
 
 (import :gerbil/runtime/thread
-        :std/io
         :std/actor
         :std/sync/atomic
         :std/sync/completion

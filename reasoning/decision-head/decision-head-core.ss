@@ -11,7 +11,8 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/models/profile/decision-head-profile
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-file-exists? host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
 
 (export
   (struct-out decision-head-block)
@@ -139,7 +140,7 @@
          (raw    (make-u8vector fbytes 0)))
     (host-storage-call-with-input-file (list path: safetensors-path buffering: #f)
       (lambda (p)
-        (let ((nread (read-subu8vector raw 0 fbytes p)))
+        (let ((nread (host-port-read-subu8vector! raw 0 fbytes p)))
           (unless (= nread fbytes)
             (error "decision-head-load: short read" nread fbytes)))))
     (let* ((hlen (%read-u64-le raw 0))

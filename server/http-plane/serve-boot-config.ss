@@ -21,7 +21,8 @@
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-env-set!)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-output-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-output-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-model-dir-for-id))
 
 (export
   ServeBootConfigBase.
@@ -109,7 +110,7 @@
 ;; Canonical POO base prototype for production server boot parameters.
 (.def (ServeBootConfigBase. @ [])
   port:                 8080
-  model-dir:            ".cache/models/Qwen4-35B-A3B"
+  model-dir:            (host-model-dir-for-id "Qwen4-35B-A3B")
   backend:              "auto"
   linear-mode:          "audit"
   format:               "auto"
@@ -207,14 +208,14 @@
   (cond
    ((or (string=? mid "qwen4-35b-a3b-moe")
         (string=? mid "qwen4-35b-a3b"))
-    ".cache/models/Qwen4-35B-A3B")
+    (host-model-dir-for-id "Qwen4-35B-A3B"))
    ((string=? mid "gemma4-31b-dense")
-    ".cache/models/Gemma4-31B-Dense")
+    (host-model-dir-for-id "Gemma4-31B-Dense"))
    ((or (string=? mid "gemma-4-26b-a4b")
         (string=? mid "gemma4-26b-a4b-moe"))
-    ".cache/models/Gemma-4-26B-A4B")
+    (host-model-dir-for-id "Gemma-4-26B-A4B"))
    (else
-    (string-append ".cache/models/" mid))))
+    (host-model-dir-for-id mid))))
 
 (def (%sbc-domain-layer-present? rt domain-id)
   (and rt (memq domain-id (dynamic-config-domain-ids rt))
@@ -603,7 +604,7 @@
 (def (format-serve-ready-banner info)
   (let ((g (lambda (k d) (if (hash-key? info k) (hash-ref info k) d))))
     (string-append
-      "  READY on http://127.0.0.1:" (number->string (g "port" 8080))
+      "  READY on http://" (host-default-loopback-address) ":" (number->string (g "port" 8080))
       " (HostHttpServerCap. + v0.19 Typed MOP)"
       " | Model: " (g "model" "")
       " | Backend: " (g "backend" "")

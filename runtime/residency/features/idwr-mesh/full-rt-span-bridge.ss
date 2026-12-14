@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export
   (struct-out full-rt-worker-ctx)
@@ -430,7 +431,7 @@
             (atomic-fxbox-set! e.broken-b 1 (memory-order release))
             (atomic-fxbox-set! e.cancel-flag-b 1 (memory-order release)))
           (lambda ()
-            (write-subu8vector e.wave-buf 0 n e.conn)
+            (host-port-write-subu8vector! e.wave-buf 0 n e.conn)
             (force-output e.conn))))))
   (void))
 

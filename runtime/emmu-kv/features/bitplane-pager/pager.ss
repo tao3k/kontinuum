@@ -21,7 +21,8 @@
         "types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-info host-storage-open-input-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector!))
 
 (export BitplanePager.
         default-bitplane-worker-threads
@@ -81,8 +82,8 @@
   (let* ((fsz (host-file-info-size (host-storage-file-info p-kbp-path)))
          (buf (make-u8vector 80 0))
          (p   (host-storage-open-input-file (list path: p-kbp-path)))
-         (got (try (read-subu8vector buf 0 80 p)
-                   (finally (close-input-port p)))))
+         (got (try (host-port-read-subu8vector! buf 0 80 p)
+                   (finally (host-port-close-input! p)))))
     (unless (and (>= fsz +kbp-page-align+) (= got 80))
       (error "open-bitplane-pager!: truncated .kbp header" p-kbp-path))
     (let ((magic   (u8vector-u32-native-ref buf 0))

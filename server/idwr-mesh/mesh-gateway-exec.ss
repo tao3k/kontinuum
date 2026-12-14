@@ -50,7 +50,8 @@
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -258,7 +259,7 @@
       (set-box! (.@ gw running-box) #f)
       (let ((srv (unbox (.@ gw server-box))))
         (when srv
-          (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
+          (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
           (set-box! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (let* ((slot-closes

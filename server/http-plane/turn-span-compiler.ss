@@ -10,7 +10,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`.
 
-(import :std/io
+(import 
         :std/interface
         :std/sync/atomic
         (only-in :clan/poo/object .def .@)
@@ -44,7 +44,8 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec
         "epistemic-short-circuit-adapter.ss"
-        "http-five-tier-router.ss")
+        "http-five-tier-router.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write))
 
 (export
   (struct-out live-sse-span-emitter)
@@ -69,7 +70,7 @@
 
 ;; REQ-DELC-66: Wait-free CAS-drained SSE span emitter (ZERO `write-mu` mutex!).
 (defstruct live-sse-span-emitter
-  ((writer         : BufferedWriter)
+  (writer
    (span-drain     : lock-free-span-drain)
    (encoder        : :t)              ;; `LiveSseEncoderIface`
    (wire-ring      : still-wire-ring)
@@ -103,18 +104,18 @@
                                    (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
                                      (if (fx>= n 0)
                                        (begin
-                                         (BufferedWriter-write em.writer (:- sbuf :u8vector) 0 n)
-                                         (BufferedWriter-flush em.writer)
+                                         (host-transport-buffered-writer-write em.writer (:- sbuf :u8vector) 0 n)
+                                         (host-transport-buffered-writer-flush! em.writer)
                                          n)
                                        (let* ((u8 (:- (fallback-fn) :u8vector))
                                               (un (u8vector-length u8)))
-                                         (BufferedWriter-write em.writer u8 0 un)
-                                         (BufferedWriter-flush em.writer)
+                                         (host-transport-buffered-writer-write em.writer u8 0 un)
+                                         (host-transport-buffered-writer-flush! em.writer)
                                          un))))
                                  (let* ((u8 (:- (fallback-fn) :u8vector))
                                         (un (u8vector-length u8)))
-                                   (BufferedWriter-write em.writer u8 0 un)
-                                   (BufferedWriter-flush em.writer)
+                                   (host-transport-buffered-writer-write em.writer u8 0 un)
+                                   (host-transport-buffered-writer-flush! em.writer)
                                    un)))))
                   (when (fx> nb 0)
                     (atomic-fxbox-fetch-add! em.bytes-b nb (memory-order relaxed))
@@ -206,8 +207,8 @@
               (let* ((enc (:- e.encoder LiveSseEncoderIface))
                      (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
                      (dn  (u8vector-length db)))
-                (BufferedWriter-write e.writer db 0 dn)
-                (BufferedWriter-flush e.writer)
+                (host-transport-buffered-writer-write e.writer db 0 dn)
+                (host-transport-buffered-writer-flush! e.writer)
                 (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
                 (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
                 dn)))
@@ -219,7 +220,7 @@
   (emit-final!      %live-sse-emit-final!)
   (emit-done!       %live-sse-emit-done!))
 
-(def (make-live-sse-span-emitter-iface (writer : BufferedWriter)
+(def (make-live-sse-span-emitter-iface writer
                                        (choice-idx : :fixnum := 0)
                                        (encoder default-live-sse-encoder)
                                        (wire-ring default-live-sse-wire-ring))

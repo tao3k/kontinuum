@@ -7,7 +7,7 @@
 ;;; `:std/encoding/json`, `:std/io`, and compiler-integrated type/contract
 ;;; annotations (ADR-0005).
 
-(import :std/io
+(import 
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  OK Created No-Content
@@ -16,7 +16,7 @@
                  host-http-request-body
                  host-http-response-write!
                  host-http-response-begin!
-                 host-http-server-make-quiet-log-sink)
+                 host-http-server-make-quiet-log-sink host-transport-buffered-reader-peek-u8 host-transport-buffered-writer-flush! host-transport-buffered-writer-write host-transport-buffered-writer-write-string-utf8)
         (only-in :tao3k/kontinuum/std/ops/clock now-s now-ms now-epoch-s)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
         (only-in :tao3k/kontinuum/std/codec/objects
@@ -244,7 +244,7 @@
 
 (def (read-request-json req)
   (let ((body (host-http-request-body req)))
-    (if (eof-object? (BufferedReader-peek-u8 body))
+    (if (eof-object? (host-transport-buffered-reader-peek-u8 body))
       (make-hash-table)
       (let ((obj (read-json body %json-read-opts)))
         (if (hash-table? obj) obj (make-hash-table))))))
@@ -368,7 +368,6 @@
           ("kontinuum" kont-meta))))
 
 (def (begin-sse-stream! resp)
-  => BufferedWriter
   (host-http-response-begin! resp OK
                              '(("Content-Type" . "text/event-stream")
                                ("Cache-Control" . "no-cache"))))
@@ -376,23 +375,23 @@
 ;; RAII exclusive-slot borrow around encode + BufferedWriter write/flush.
 ;; Falls back to private `fallback-fn` when the ring is saturated or overflows,
 ;; guaranteeing zero mid-flight wraparound clobber across concurrent sockets.
-(def (%write-sse-borrowed! (writer : BufferedWriter) (encode-into-fn : :procedure) (fallback-fn : :procedure))
+(def (%write-sse-borrowed! writer (encode-into-fn : :procedure) (fallback-fn : :procedure))
   => :void
   (let-values (((idx buf) (still-wire-ring-try-borrow-slot! default-live-sse-wire-ring)))
     (if (fx>= idx 0)
       (unwind-protect
         (let ((len (:- (encode-into-fn (:- buf :u8vector)) :fixnum)))
           (if (fx>= len 0)
-            (BufferedWriter-write writer (:- buf :u8vector) 0 len)
+            (host-transport-buffered-writer-write writer (:- buf :u8vector) 0 len)
             (let ((fb (:- (fallback-fn) :u8vector)))
-              (BufferedWriter-write writer fb 0 (u8vector-length fb))))
-          (BufferedWriter-flush writer))
+              (host-transport-buffered-writer-write writer fb 0 (u8vector-length fb))))
+          (host-transport-buffered-writer-flush! writer))
         (still-wire-ring-release-slot! default-live-sse-wire-ring idx))
       (let ((fb (:- (fallback-fn) :u8vector)))
-        (BufferedWriter-write writer fb 0 (u8vector-length fb))
-        (BufferedWriter-flush writer)))))
+        (host-transport-buffered-writer-write writer fb 0 (u8vector-length fb))
+        (host-transport-buffered-writer-flush! writer)))))
 
-(def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
+(def (write-sse-chunk! writer (req-id : :string) (piece : :string)
                        (model-name #f) (choice-idx : :fixnum := 0) (is-chat? : :boolean := #t))
   => :void
   (let ((ts (now-epoch-s)))
@@ -403,7 +402,7 @@
           (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece)))
       (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
 
-(def (write-sse-tool-call-deltas! (writer : BufferedWriter)
+(def (write-sse-tool-call-deltas! writer
                                   (req-id : :string)
                                   (model-name : :string)
                                   (tool-calls : :list)
@@ -443,13 +442,13 @@
       (lp (cdr xs) (fx+ idx 1))))
   (write-sse-meta-chunk! writer req-id 'tool_calls kont-meta model-name usage-obj choice-idx #t))
 
-(def (write-sse-keepalive! (writer : BufferedWriter))
+(def (write-sse-keepalive! writer)
   => :void
   (let ((ka (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.keepalive-bytes))))
-    (BufferedWriter-write writer ka 0 (u8vector-length ka))
-    (BufferedWriter-flush writer)))
+    (host-transport-buffered-writer-write writer ka 0 (u8vector-length ka))
+    (host-transport-buffered-writer-flush! writer)))
 
-(def (write-sse-meta-chunk! (writer : BufferedWriter)
+(def (write-sse-meta-chunk! writer
                             (req-id : :string)
                             (reason : :symbol)
                             kont-meta
@@ -485,20 +484,20 @@
            (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
            (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
            (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
-      (BufferedWriter-write-string-utf8 writer payload)
-      (BufferedWriter-flush writer))))
+      (host-transport-buffered-writer-write-string-utf8 writer payload)
+      (host-transport-buffered-writer-flush! writer))))
 
-(def (write-sse-event! (writer : BufferedWriter) (event-name : :string) obj)
+(def (write-sse-event! writer (event-name : :string) obj)
   => :void
   (let ((payload (string-append "event: " event-name "\ndata: " (json->string obj) "\n\n")))
-    (BufferedWriter-write-string-utf8 writer payload)
-    (BufferedWriter-flush writer)))
+    (host-transport-buffered-writer-write-string-utf8 writer payload)
+    (host-transport-buffered-writer-flush! writer)))
 
-(def (write-sse-done! (writer : BufferedWriter))
+(def (write-sse-done! writer)
   => :void
   (let ((dn (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.done-bytes))))
-    (BufferedWriter-write writer dn 0 (u8vector-length dn))
-    (BufferedWriter-flush writer)))
+    (host-transport-buffered-writer-write writer dn 0 (u8vector-length dn))
+    (host-transport-buffered-writer-flush! writer)))
 
 ;;; Quiet HTTP log sink delegated strictly through Tier-1 `HostHttpServerCap.`.
 (def (make-quiet-http-log-sink)

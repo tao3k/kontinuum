@@ -97,18 +97,18 @@
           (host-transport-socket-close! vsrv))))
 
     (test-case "3. Unified 26-slice TotalHermeticWorldCap. atomic bind, audit & LIFO unwind"
-      (check (length +physical-world-slice-names+) => 16)
-      (check (length +total-hermetic-world-slice-names+) => 26)
+      (check (length +physical-world-slice-names+) => 17)
+      (check (length +total-hermetic-world-slice-names+) => 27)
       (check (not (not (memq 'host.thread +physical-world-slice-names+))) => #t)
       (let ((w-outer (make-total-hermetic-world 'world-26-outer))
             (w-inner (make-total-hermetic-world 'world-26-inner)))
         (with-total-hermetic-world w-outer
           (lambda ()
             (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 26)
+            (check (length (total-hermetic-world-audit-active-slices)) => 27)
             (let ((snap (total-hermetic-world-snapshot w-outer)))
               (check (cdr (assq 'all-hermetic? snap)) => #t)
-              (check (cdr (assq 'slice-count snap)) => 26))
+              (check (cdr (assq 'slice-count snap)) => 27))
             ;; Migrated std/lease/host-os-probe QoS routes (host-thread-current) cleanly
             (check (fixnum? (host-os-silicon-lane-qos 2)) => #t)
             ;; Nested LIFO override & restore

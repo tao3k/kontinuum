@@ -21,7 +21,8 @@
         :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   crc32c-subu8vector
@@ -101,7 +102,7 @@
                  (buf (make-u8vector sz 0)))
             (host-storage-call-with-input-file path
               (lambda (p)
-                (let ((n (read-subu8vector buf 0 sz p)))
+                (let ((n (host-port-read-subu8vector! buf 0 sz p)))
                   (and (fx= n sz) buf))))))))))
 
 (def *tmp-seq* (make-atomic-fxbox 0))
@@ -122,7 +123,7 @@
           (lambda ()
             (host-storage-call-with-output-file tmp
               (lambda (p)
-                (for-each (lambda (c) (write-subu8vector c 0 (u8vector-length c) p)) chunks)
+                (for-each (lambda (c) (host-port-write-subu8vector! c 0 (u8vector-length c) p)) chunks)
                 (force-output p)))
             (host-storage-rename-file tmp path)
             #t))))))

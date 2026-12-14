@@ -46,7 +46,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -332,7 +333,7 @@
   (with-exception-catcher
     (lambda (e)
       (display-exception e (host-console-error-port))
-      (with-exception-catcher (lambda (_) #f) (lambda () (close-port conn))))
+      (with-exception-catcher (lambda (_) #f) (lambda () (host-port-close! conn))))
     (lambda ()
       (let ((req (http-read-request conn))
             (lc  (.@ gw lifecycle)))
@@ -455,7 +456,7 @@
                                             (list->hash-table '(("error" . "not_found"))))))))))))
                             (lambda () (standard-concurrency-leave! gw conc))))))))
                 (lambda () (gateway-lifecycle-leave-request! lc))))))))
-      (close-port conn))))
+      (host-port-close! conn))))
 
 (def (start-mesh-gateway-http! gw)
   (let ((ctrl (.@ gw ctrl)))
@@ -475,7 +476,7 @@
               (begin
                 (set-box! (.@ gw running-box) #f)
                 (set-box! (.@ gw server-box) #f)
-                (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
+                (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
                 gw)
               (let ((th (host-thread-start!
                           (host-thread-make
@@ -497,7 +498,7 @@
                                             (http-write-json-response conn "503 Service Unavailable"
                                               (list->hash-table '(("ok" . #f) ("error" . "gateway_overloaded")))
                                               extra-headers: '(("Retry-After" . "1")))
-                                            (close-port conn))))
+                                            (host-port-close! conn))))
                                       (lp))))))))))
                 (set-box! (.@ gw thread-box) th)
                 gw))))))))
@@ -508,7 +509,7 @@
       (set-box! (.@ gw running-box) #f)
       (let ((srv (unbox (.@ gw server-box))))
         (when srv
-          (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
+          (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
           (set-box! (.@ gw server-box) #f)))
       (mesh-gateway-wait-drain! ctrl 200)
       (mesh-gateway-finish-stop! ctrl))))

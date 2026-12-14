@@ -96,7 +96,7 @@
         (with-total-hermetic-world w-outer
           (lambda ()
             (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 26)
+            (check (length (total-hermetic-world-audit-active-slices)) => 27)
             (check (platform-max-batch-cap) => 64)
             (with-total-hermetic-world w-inner
               (lambda ()

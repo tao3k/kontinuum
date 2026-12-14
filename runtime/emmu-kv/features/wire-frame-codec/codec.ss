@@ -17,12 +17,13 @@
 ;;; `ActorZeroGcPoolAndStripedMeshSafety.lean`, and
 ;;; `ActorFastRpcAndShmArenaSafety.lean`.
 
-(import :std/io
+(import 
         :std/string/utf8
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u16-be! u8-ref-u16-be u8-put-u32-be! u8-ref-u32-be)
-        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool)
+        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-reader-read))
 
 (export max-wire-frame-bytes
         +wire-fast-rpc-flag+
@@ -313,7 +314,7 @@
 ;; --- Symmetric buffered RX reader (drains coalesced TLS/mux bursts in 1 read!) ---
 
 (defstruct rx-buf-reader
-  ((reader  : Reader)
+  (reader
    (buf     : :u8vector)
    (cap     :- :fixnum)
    (pos     :- :fixnum)
@@ -321,7 +322,7 @@
    (reads-b : :t))
   final: #t)
 
-(def (make-rx-buf (reader : Reader) reads-box (cap : :fixnum := 524288))
+(def (make-rx-buf reader reads-box (cap : :fixnum := 524288))
   => rx-buf-reader
   (make-rx-buf-reader reader (make-u8vector cap) cap 0 0 reads-box))
 
@@ -347,7 +348,7 @@
             (cond
              ((fx<= rem 0) #t)
              ((fx>= rem br.cap)
-              (let ((n (Reader-read br.reader dst off len 0)))
+              (let ((n (host-transport-reader-read br.reader dst off len 0)))
                 (atomic-fxbox-fetch-add! br.reads-b 1 (memory-order relaxed))
                 (if (fx= n 0)
                   (if (fx= off 0)
@@ -355,7 +356,7 @@
                     (begin (error "unexpected EOF mid-frame" off len) #f))
                   (loop (fx+ off n)))))
              (else
-              (let ((n (Reader-read br.reader br.buf 0 br.cap 0)))
+              (let ((n (host-transport-reader-read br.reader br.buf 0 br.cap 0)))
                 (atomic-fxbox-fetch-add! br.reads-b 1 (memory-order relaxed))
                 (cond
                  ((fx= n 0)

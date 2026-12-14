@@ -52,7 +52,7 @@
                                       cwd: "/sandbox/inner"
                                       cpus: 24)))
         (check (hermetic-world? w1) => #t)
-        (check (length +physical-world-slice-names+) => 16)
+        (check (length +physical-world-slice-names+) => 17)
         (check (hermetic-world-all-slices-hermetic? w1) => #f)
         (with-hermetic-world w1
           (lambda ()

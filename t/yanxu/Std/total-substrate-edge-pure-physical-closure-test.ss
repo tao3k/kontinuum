@@ -61,7 +61,7 @@
         (with-total-hermetic-world outer
           (lambda ()
             (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 26)
+            (check (length (total-hermetic-world-audit-active-slices)) => 27)
             (let* ((a (emmu-arena-create 16 64 #f))
                    (s1 (emmu-seq-create a 8)))
               (check (fx>= (emmu-seq-append-new-block! s1) 0) => #t)

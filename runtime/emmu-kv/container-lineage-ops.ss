@@ -23,7 +23,8 @@
                  register-substrate-plas-capability!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-kind host-process-current-pid))
+                 host-os-port-kind host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -627,7 +628,7 @@
               (let ((buf (make-u8vector 24 0)))
                 (host-storage-call-with-input-file (list path: path)
                   (lambda (port)
-                    (let ((n (read-subu8vector buf 0 24 port)))
+                    (let ((n (host-port-read-subu8vector! buf 0 24 port)))
                       (if (not (= n 24))
                         -1
                         (if (not (%u8-prefix-eq? buf +epoch-ledger-magic+ 8))
@@ -662,7 +663,7 @@
               (lambda ()
                 (host-storage-call-with-output-file (list path: tmp create: 'maybe truncate: #t)
                   (lambda (port)
-                    (write-subu8vector buf 0 24 port)
+                    (host-port-write-subu8vector! buf 0 24 port)
                     (force-output port)))
                 (host-storage-rename-file tmp path)
                 new-epoch)))))))))

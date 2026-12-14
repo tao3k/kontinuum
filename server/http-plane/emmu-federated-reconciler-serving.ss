@@ -24,7 +24,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export EmmuFederatedReconcilerNodeBundle
         EmmuFederatedReconcilerNodeBundle?
@@ -151,11 +152,11 @@
 (def (%fqr-execute-live-assignment
        td session-id target-node-id source-meta peer-ht quorum-term)
   (let* ((src-id (or (hash-get source-meta "node_id") "source-node"))
-         (src-host (or (hash-get source-meta "host") "127.0.0.1"))
+         (src-host (or (hash-get source-meta "host") (host-default-loopback-address)))
          (src-port-v (rc-opt-exact-int source-meta "port" 0 0 +rc-max-port+))
          (src-port (if (exact-integer? src-port-v) src-port-v 0))
          (ticket-hex (or (hash-get source-meta "ticket_digest_hex") ""))
-         (dst-host (if (hash-table? peer-ht) (or (hash-get peer-ht "host") "127.0.0.1") "127.0.0.1"))
+         (dst-host (if (hash-table? peer-ht) (or (hash-get peer-ht "host") (host-default-loopback-address)) (host-default-loopback-address)))
          (dst-port-v (if (hash-table? peer-ht) (rc-opt-exact-int peer-ht "port" 0 0 +rc-max-port+) 0))
          (dst-port (if (exact-integer? dst-port-v) dst-port-v 0))
          (orch-host (or (hash-get source-meta "orchestrator_host") src-host))

@@ -42,7 +42,8 @@
                  gdn-fnv64-f32vector
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-path-expand host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export +kltc-version+
         +kltc-header-bytes+
@@ -373,7 +374,7 @@
     (try
       (host-storage-call-with-output-file (list path: tmp truncate: #t)
         (lambda (port)
-          (write-subu8vector bv 0 len port)
+          (host-port-write-subu8vector! bv 0 len port)
           (force-output port)))
       (host-storage-rename-file tmp dest)
       (set! ok? #t)
@@ -399,7 +400,7 @@
                                    ("max_bytes" +kltc-max-bytes+)))
               (let* ((bv (make-u8vector sz 0))
                      (rd (host-storage-call-with-input-file dest
-                           (lambda (port) (read-subu8vector bv 0 sz port)))))
+                           (lambda (port) (host-port-read-subu8vector! bv 0 sz port)))))
                 (if (not (= rd sz))
                   (values #f 400 (hash ("error" "short-capsule-read")))
                   (unpack-latent-capsule-u8

@@ -1,0 +1,359 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Tier-1 POO CLOS-MOP Host Endpoints, Paths, Toolchain & Binary Port Lifecycle
+;;; Capability (`std/contracts/host-endpoints-and-paths-capability.ss`).
+;;;
+;;; Implements Physical Slice #17 (`host.endpoints-paths`, world slice #27 of 27)
+;;; in Kontinuum's orthogonal physical-world port architecture:
+;;;   - Encapsulates loopback address defaults & predicates (`127.0.0.1` / `localhost`)
+;;;   - Encapsulates physical cache, build-runtime, and model-store root paths
+;;;     (`.cache/...`, `.gerbil/...`, `.cache/models/...`)
+;;;   - Encapsulates host toolchain & OS-probe executable resolution (`clang`, `sh`, `ps`)
+;;;   - Encapsulates polymorphic Gambit binary-port lifecycle & subu8vector I/O
+;;;     (`close-port`, `close-input-port`, `close-output-port`,
+;;;      `read-subu8vector`, `write-subu8vector`) with pure-Scheme hermetic byte ports.
+;;;
+;;; Proven in `dev/proofs/lean/TotalStdIoPortAndHostTopologyClosureSafety.lean`.
+;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .mix)
+        (only-in :clan/poo/type define-type Record)
+        "types.ss"
+        "capability-mop.ss"
+        "host-os-port-capability.ss")
+
+(export
+  ;; Slice #17: HostEndpointsAndPathsCap. (`host.endpoints-paths`)
+  HostEndpointsAndPathsContract
+  HostEndpointsAndPathsCap.
+  NativeHostEndpointsAndPathsCap.
+  make-host-endpoints-and-paths-capability
+  make-hermetic-host-endpoints-and-paths-capability
+  host-endpoints-and-paths-capability?
+  register-host-endpoints-and-paths-capability!
+  unregister-host-endpoints-and-paths-capability!
+  active-host-endpoints-and-paths-capability
+  with-host-endpoints-and-paths-capability
+  hermetic-host-endpoints-and-paths-query-count
+  ;; 11 Polymorphic Host Topology & Toolchain Operations
+  host-default-loopback-address
+  host-loopback-address?
+  host-cache-root
+  host-cache-subpath
+  host-build-runtime-root
+  host-build-runtime-subpath
+  host-models-root
+  host-model-dir-for-id
+  host-default-c-compiler
+  host-default-shell-executable
+  host-default-ps-executable
+  ;; Pure-Scheme Hermetic Byte Port & 5 Polymorphic Binary Port Lifecycle Ops
+  make-hermetic-byte-port
+  hermetic-byte-port?
+  hermetic-byte-port-bytes
+  hermetic-byte-port-closed?
+  host-port-close!
+  host-port-close-input!
+  host-port-close-output!
+  host-port-read-subu8vector!
+  host-port-write-subu8vector!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (%join-rel-path (root : :string) (rel : :string)) => :string
+  (let ((rlen (string-length root))
+        (plen (string-length rel)))
+    (cond
+      ((fx= plen 0) root)
+      ((and (fx> rlen 0) (char=? (string-ref root (fx- rlen 1)) #\/))
+       (if (char=? (string-ref rel 0) #\/)
+         (string-append root (substring rel 1 plen))
+         (string-append root rel)))
+      ((char=? (string-ref rel 0) #\/)
+       (string-append root rel))
+      (else
+       (string-append root "/" rel)))))
+
+(def (%native-default-loopback) => :string
+  "127.0.0.1")
+
+(def (%native-loopback-address? addr) => :boolean
+  (and (string? addr)
+       (or (string=? addr "127.0.0.1")
+           (string=? addr "localhost")
+           (string=? addr "::1"))))
+
+(def (%native-cache-root) => :string
+  ".cache")
+
+(def (%native-build-runtime-root) => :string
+  ".gerbil")
+
+(def (%native-models-root) => :string
+  (let ((env (host-env-get "KONTINUUM_MODELS_ROOT" #f)))
+    (if (and (string? env) (fx> (string-length env) 0))
+      (:- env :string)
+      (%join-rel-path (%native-cache-root) "models"))))
+
+(def (%native-default-c-compiler) => :string
+  (let ((p (host-process-resolve-executable "clang")))
+    (if (string? p) (:- p :string) "clang")))
+
+(def (%native-default-shell-executable) => :string
+  (let ((p (host-process-resolve-executable "sh")))
+    (if (string? p) (:- p :string) "sh")))
+
+(def (%native-default-ps-executable) => :string
+  (let ((p (host-process-resolve-executable "ps")))
+    (if (string? p) (:- p :string) "ps")))
+
+(define-type HostEndpointsAndPathsContract
+  (.mix (Record default-loopback-address:  [ProcedureType]
+                loopback-address?:         [ProcedureType]
+                cache-root:                [ProcedureType]
+                build-runtime-root:        [ProcedureType]
+                models-root:               [ProcedureType]
+                default-c-compiler:        [ProcedureType]
+                default-shell-executable:  [ProcedureType]
+                default-ps-executable:     [ProcedureType])
+        CapabilitySliceContract))
+
+(.def (HostEndpointsAndPathsCap. self [CapabilitySliceBase.])
+  feature-name: 'host-endpoints-and-paths-capability
+  slice-name:   'host.endpoints-paths
+  .contract:    HostEndpointsAndPathsContract)
+
+(.def (NativeHostEndpointsAndPathsCap. self [HostEndpointsAndPathsCap.])
+  provider-id:              'native-host-endpoints-and-paths
+  registered?:              #t
+  default-loopback-address: %native-default-loopback
+  loopback-address?:        %native-loopback-address?
+  cache-root:               %native-cache-root
+  build-runtime-root:       %native-build-runtime-root
+  models-root:              %native-models-root
+  default-c-compiler:       %native-default-c-compiler
+  default-shell-executable: %native-default-shell-executable
+  default-ps-executable:    %native-default-ps-executable)
+
+(def (make-host-endpoints-and-paths-capability
+       (id : :symbol)
+       default-loopback-address: (%loopback #f)
+       loopback-address?:        (%loopback? #f)
+       cache-root:               (%cache-root #f)
+       build-runtime-root:       (%build-root #f)
+       models-root:              (%models-root #f)
+       default-c-compiler:       (%cc #f)
+       default-shell-executable: (%sh #f)
+       default-ps-executable:    (%ps #f))
+  (.mix (.o provider-id:              id
+            registered?:              #t
+            default-loopback-address: (or %loopback %native-default-loopback)
+            loopback-address?:        (or %loopback? %native-loopback-address?)
+            cache-root:               (or %cache-root %native-cache-root)
+            build-runtime-root:       (or %build-root %native-build-runtime-root)
+            models-root:              (or %models-root %native-models-root)
+            default-c-compiler:       (or %cc %native-default-c-compiler)
+            default-shell-executable: (or %sh %native-default-shell-executable)
+            default-ps-executable:    (or %ps %native-default-ps-executable))
+        HostEndpointsAndPathsCap.))
+
+(def (make-hermetic-host-endpoints-and-paths-capability
+       (id : :symbol := 'hermetic-host-endpoints-and-paths)
+       loopback:           (%loopback-str   : :string := "127.0.0.1")
+       cache-root:         (%cache-str      : :string := "/hermetic/cache")
+       build-runtime-root: (%build-str      : :string := "/hermetic/runtime")
+       models-root:        (%models-str     : :string := "/hermetic/models")
+       c-compiler:         (%cc-str         : :string := "hermetic-cc")
+       shell-executable:   (%sh-str         : :string := "hermetic-sh")
+       ps-executable:      (%ps-str         : :string := "hermetic-ps"))
+  (let ((%queries-box (make-atomic-fxbox 0)))
+    (.mix (.o provider-id:  id
+              registered?:  #t
+              queries-box:  %queries-box
+              default-loopback-address:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %loopback-str)
+              loopback-address?:
+                (lambda (addr)
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  (and (string? addr)
+                       (or (string=? addr %loopback-str)
+                           (string=? addr "127.0.0.1")
+                           (string=? addr "localhost")
+                           (string=? addr "::1"))))
+              cache-root:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %cache-str)
+              build-runtime-root:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %build-str)
+              models-root:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %models-str)
+              default-c-compiler:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %cc-str)
+              default-shell-executable:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %sh-str)
+              default-ps-executable:
+                (lambda ()
+                  (atomic-fxbox-fetch-add! %queries-box 1 (memory-order relaxed))
+                  %ps-str))
+          HostEndpointsAndPathsCap.)))
+
+(def (host-endpoints-and-paths-capability? x) => :boolean
+  (capability-slice-instance? x HostEndpointsAndPathsCap.))
+
+(def (register-host-endpoints-and-paths-capability! cap)
+  (register-capability-slice! 'host.endpoints-paths cap))
+
+(def (unregister-host-endpoints-and-paths-capability!)
+  (unregister-capability-slice! 'host.endpoints-paths))
+
+(def (active-host-endpoints-and-paths-capability)
+  (or (active-capability-slice 'host.endpoints-paths)
+      NativeHostEndpointsAndPathsCap.))
+
+(def (with-host-endpoints-and-paths-capability cap thunk)
+  (with-capability-slice 'host.endpoints-paths cap thunk))
+
+(def (hermetic-host-endpoints-and-paths-query-count cap) => :fixnum
+  (let ((b (.@ cap queries-box)))
+    (if b
+      (atomic-fxbox-ref b (memory-order acquire))
+      0)))
+
+;; ── 11 Polymorphic Host Topology & Toolchain Operations ────────────────────
+
+(def (host-default-loopback-address) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) default-loopback-address)) :string))
+
+(def (host-loopback-address? addr) => :boolean
+  (and ((.@ (active-host-endpoints-and-paths-capability) loopback-address?) addr) #t))
+
+(def (host-cache-root) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) cache-root)) :string))
+
+(def (host-cache-subpath (rel : :string)) => :string
+  (%join-rel-path (host-cache-root) rel))
+
+(def (host-build-runtime-root) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) build-runtime-root)) :string))
+
+(def (host-build-runtime-subpath (rel : :string)) => :string
+  (%join-rel-path (host-build-runtime-root) rel))
+
+(def (host-models-root) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) models-root)) :string))
+
+(def (host-model-dir-for-id (model-id : :string)) => :string
+  (%join-rel-path (host-models-root) model-id))
+
+(def (host-default-c-compiler) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) default-c-compiler)) :string))
+
+(def (host-default-shell-executable) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) default-shell-executable)) :string))
+
+(def (host-default-ps-executable) => :string
+  (:- ((.@ (active-host-endpoints-and-paths-capability) default-ps-executable)) :string))
+
+;; ── Pure-Scheme Hermetic Byte Port & 5 Polymorphic Binary Port Lifecycle Ops ─
+
+(defstruct %hermetic-byte-port
+  (buf-box pos-box closed?-box)
+  final: #t)
+
+(def hermetic-byte-port? %hermetic-byte-port?)
+
+(def (make-hermetic-byte-port (initial-bytes : :u8vector := (make-u8vector 0)))
+  (let* ((n   (u8vector-length initial-bytes))
+         (cp  (make-u8vector n 0)))
+    (when (fx> n 0)
+      (subu8vector-move! initial-bytes 0 n cp 0))
+    (make-%hermetic-byte-port (make-atomic-box cp)
+                              (make-atomic-fxbox 0)
+                              (make-atomic-box #f))))
+
+(def (hermetic-byte-port-bytes port) => :u8vector
+  (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+         (n   (u8vector-length src))
+         (out (make-u8vector n 0)))
+    (when (fx> n 0)
+      (subu8vector-move! src 0 n out 0))
+    out))
+
+(def (hermetic-byte-port-closed? port) => :boolean
+  (and (atomic-box-ref (%hermetic-byte-port-closed?-box port) (memory-order acquire)) #t))
+
+(def (host-port-close! port) => :void
+  (if (%hermetic-byte-port? port)
+    (begin
+      (atomic-box-set! (%hermetic-byte-port-closed?-box port) #t (memory-order release))
+      (void))
+    (begin
+      (close-port port)
+      (void))))
+
+(def (host-port-close-input! port) => :void
+  (if (%hermetic-byte-port? port)
+    (begin
+      (atomic-box-set! (%hermetic-byte-port-closed?-box port) #t (memory-order release))
+      (void))
+    (begin
+      (close-input-port port)
+      (void))))
+
+(def (host-port-close-output! port) => :void
+  (if (%hermetic-byte-port? port)
+    (begin
+      (atomic-box-set! (%hermetic-byte-port-closed?-box port) #t (memory-order release))
+      (void))
+    (begin
+      (close-output-port port)
+      (void))))
+
+(def (host-port-read-subu8vector! (buf : :u8vector) (start : :fixnum) (end : :fixnum) port) => :fixnum
+  (if (%hermetic-byte-port? port)
+    (let* ((want (fx- end start)))
+      (if (or (fx<= want 0) (hermetic-byte-port-closed? port))
+        0
+        (let* ((src (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+               (len (u8vector-length src))
+               (pos (atomic-fxbox-ref (%hermetic-byte-port-pos-box port) (memory-order acquire)))
+               (avail (fxmax 0 (fx- len pos)))
+               (take  (fxmin want avail)))
+          (when (fx> take 0)
+            (subu8vector-move! src pos (fx+ pos take) buf start)
+            (atomic-fxbox-set! (%hermetic-byte-port-pos-box port) (fx+ pos take) (memory-order release)))
+          take)))
+    (:- (read-subu8vector buf start end port) :fixnum)))
+
+(def (host-port-write-subu8vector! (buf : :u8vector) (start : :fixnum) (end : :fixnum) port) => :fixnum
+  (if (%hermetic-byte-port? port)
+    (let ((n (fx- end start)))
+      (if (or (fx<= n 0) (hermetic-byte-port-closed? port))
+        0
+        (let lp ()
+          (let* ((old (:- (atomic-box-ref (%hermetic-byte-port-buf-box port) (memory-order acquire)) :u8vector))
+                 (olen (u8vector-length old))
+                 (nxt (make-u8vector (fx+ olen n) 0)))
+            (when (fx> olen 0)
+              (subu8vector-move! old 0 olen nxt 0))
+            (subu8vector-move! buf start end nxt olen)
+            (if (eq? (atomic-box-compare-and-swap! (%hermetic-byte-port-buf-box port)
+                                                   old nxt (memory-order acquire-release))
+                     old)
+              n
+              (lp))))))
+    (:- (write-subu8vector buf start end port) :fixnum)))

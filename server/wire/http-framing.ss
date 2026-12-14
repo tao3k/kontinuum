@@ -23,7 +23,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -110,7 +111,7 @@
     (let lp ((off 0))
       (if (fx>= off n)
         buf
-        (let ((got (read-subu8vector buf off n conn)))
+        (let ((got (host-port-read-subu8vector! buf off n conn)))
           (if (or (not (integer? got)) (<= got 0))
             (subu8vector buf 0 off)
             (lp (fx+ off got))))))))
@@ -126,9 +127,9 @@
                    "")
                  "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
                  "Connection: close\r\n\r\n"))))
-    (write-subu8vector hb 0 (u8vector-length hb) conn)
+    (host-port-write-subu8vector! hb 0 (u8vector-length hb) conn)
     (when (> (u8vector-length rb) 0)
-      (write-subu8vector rb 0 (u8vector-length rb) conn))
+      (host-port-write-subu8vector! rb 0 (u8vector-length rb) conn))
     (force-output conn)))
 
 (def (%bump-stat! bx)
@@ -235,7 +236,7 @@
                                          preserve-query?: (preserve-query? #f))
   (unless (and (fixnum? max-conns) (fx>= max-conns 1))
     (error "start-byte-framed-loopback-server!: max-conns must be >= 1" max-conns))
-  (let* ((srv       (host-transport-open-tcp-server (list server-address: "127.0.0.1"
+  (let* ((srv       (host-transport-open-tcp-server (list server-address: (host-default-loopback-address)
                                            port-number: port
                                            reuse-address: #t)))
          (pnum      (socket-info-port-number (tcp-server-socket-info srv)))
@@ -287,12 +288,12 @@
                                             (let-values (((c ct b)
                                                           (make-http-error-response 503 'too-many-connections)))
                                               (write-http-response! conn c ct b))
-                                            (close-port conn))))
+                                            (host-port-close! conn))))
                                       (let ((spawned? #f))
                                         (with-catch
                                           (lambda (_)
                                             (unless spawned?
-                                              (with-catch void (lambda () (close-port conn)))
+                                              (with-catch void (lambda () (host-port-close! conn)))
                                               (release-slot!)))
                                           (lambda ()
                                             (host-thread-start!
@@ -303,7 +304,7 @@
                                                                   to408-b trunc-b
                                                                   preserve-query?)
                                                     (begin
-                                                      (with-catch void (lambda () (close-port conn)))
+                                                      (with-catch void (lambda () (host-port-close! conn)))
                                                       (release-slot!))))))
                                             (set! spawned? #t))))))
                                   (lp))))))
@@ -314,7 +315,7 @@
   (let ((srv   (vector-ref handle 0))
         (stopb (vector-ref handle 2)))
     (atomic-fxbox-set! stopb 1 (memory-order release))
-    (with-catch void (lambda () (close-port srv)))
+    (with-catch void (lambda () (host-port-close! srv)))
     (void)))
 
 (def (loopback-server-stats handle)

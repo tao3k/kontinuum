@@ -53,7 +53,8 @@
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
-        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create
@@ -190,7 +191,7 @@
           (host-storage-call-with-input-file [path: path]
             (lambda (p)
               (let* ((buf (make-u8vector expected-size 0))
-                     (n (read-subu8vector buf 0 expected-size p)))
+                     (n (host-port-read-subu8vector! buf 0 expected-size p)))
                 (if (and (fx= n expected-size)
                          (eof-object? (read-u8 p)))
                   buf
@@ -218,8 +219,8 @@
              (begin
                (host-storage-call-with-output-file [path: tmp create: 'maybe truncate: #t]
                  (lambda (p)
-                   (write-subu8vector hdr 0 (u8vector-length hdr) p)
-                   (write-subu8vector payload 0 (u8vector-length payload) p)
+                   (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) p)
+                   (host-port-write-subu8vector! payload 0 (u8vector-length payload) p)
                    (force-output p)))
                (set! ok? #t)
                tmp)

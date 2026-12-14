@@ -36,7 +36,8 @@
         "thought-graph-wy-fold.ss"
         "thought-graph-lemma-capsule.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   +CAPSULE-PACKSTORE-ABI-DIGEST+
@@ -317,9 +318,9 @@
               (dynamic-wind
                 void
                 (lambda ()
-                  (write-subu8vector bytes 0 (u8vector-length bytes) p)
+                  (host-port-write-subu8vector! bytes 0 (u8vector-length bytes) p)
                   (force-output p))
-                (lambda () (close-output-port p))))
+                (lambda () (host-port-close-output! p))))
             (host-storage-rename-file tmp path)
             #t))
         :boolean)))
@@ -339,9 +340,9 @@
             (dynamic-wind
               void
               (lambda ()
-                (let ((n (read-subu8vector buf 0 sz p)))
+                (let ((n (host-port-read-subu8vector! buf 0 sz p)))
                   (and (fx= n sz) buf)))
-              (lambda () (close-input-port p)))))))))
+              (lambda () (host-port-close-input! p)))))))))
 
 ;; ============================================================================
 ;; 3. Crash-Atomic A/B Commit & Dual-Gen Fallback Hydrate + `L0` Warm-Boot

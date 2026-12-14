@@ -91,6 +91,29 @@
   host-transport-server-socket-accept
   host-transport-server-socket-address
   host-transport-socket-close!
+  ;; Pure-Scheme Hermetic Stream / Buffered I/O & 10 Polymorphic `:std/io` Ops
+  make-hermetic-stream-reader
+  hermetic-stream-reader?
+  make-hermetic-stream-writer
+  hermetic-stream-writer?
+  hermetic-stream-writer-bytes
+  hermetic-stream-writer-closed?
+  make-hermetic-buffered-reader
+  hermetic-buffered-reader?
+  make-hermetic-buffered-writer
+  hermetic-buffered-writer?
+  hermetic-buffered-writer-bytes
+  hermetic-buffered-writer-flushes
+  host-transport-reader-read
+  host-transport-writer-write
+  host-transport-writer-close!
+  host-transport-open-buffered-reader
+  host-transport-open-buffered-writer
+  host-transport-buffered-reader-peek-u8
+  host-transport-buffered-reader-read-line-utf8
+  host-transport-buffered-writer-write
+  host-transport-buffered-writer-write-string-utf8
+  host-transport-buffered-writer-flush!
   ;; Slice #12: HostEntropyCap. (`host.entropy`)
   HostEntropyContract HostEntropyCap. OsHostEntropyCap.
   make-host-entropy-capability
@@ -531,3 +554,169 @@
     (else
      (Closer-close sock)
      (void))))
+
+;; ── 4. Pure-Scheme Hermetic Stream / Buffered I/O & 10 Polymorphic `:std/io` Ops ─
+
+(defstruct %hermetic-stream-reader (buf pos-box closed?-box) final: #t)
+(defstruct %hermetic-stream-writer (buf-box closed?-box) final: #t)
+(defstruct %hermetic-buffered-reader (reader) final: #t)
+(defstruct %hermetic-buffered-writer (writer flushes-box) final: #t)
+
+(def hermetic-stream-reader? %hermetic-stream-reader?)
+(def hermetic-stream-writer? %hermetic-stream-writer?)
+(def hermetic-buffered-reader? %hermetic-buffered-reader?)
+(def hermetic-buffered-writer? %hermetic-buffered-writer?)
+
+(def (make-hermetic-stream-reader (data : :u8vector := (make-u8vector 0)))
+  (let* ((n  (u8vector-length data))
+         (cp (make-u8vector n 0)))
+    (when (fx> n 0)
+      (subu8vector-move! data 0 n cp 0))
+    (make-%hermetic-stream-reader cp (make-atomic-fxbox 0) (make-atomic-box #f))))
+
+(def (make-hermetic-stream-writer)
+  (make-%hermetic-stream-writer (make-atomic-box (make-u8vector 0)) (make-atomic-box #f)))
+
+(def (hermetic-stream-writer-bytes wtr) => :u8vector
+  (let* ((src (:- (atomic-box-ref (%hermetic-stream-writer-buf-box wtr) (memory-order acquire)) :u8vector))
+         (n   (u8vector-length src))
+         (out (make-u8vector n 0)))
+    (when (fx> n 0)
+      (subu8vector-move! src 0 n out 0))
+    out))
+
+(def (hermetic-stream-writer-closed? wtr) => :boolean
+  (and (atomic-box-ref (%hermetic-stream-writer-closed?-box wtr) (memory-order acquire)) #t))
+
+(def (make-hermetic-buffered-reader (rdr-or-bytes (make-u8vector 0)))
+  (make-%hermetic-buffered-reader
+    (if (%hermetic-stream-reader? rdr-or-bytes)
+      rdr-or-bytes
+      (make-hermetic-stream-reader (if (u8vector? rdr-or-bytes) rdr-or-bytes (make-u8vector 0))))))
+
+(def (make-hermetic-buffered-writer (wtr #f))
+  (make-%hermetic-buffered-writer
+    (if (%hermetic-stream-writer? wtr) wtr (make-hermetic-stream-writer))
+    (make-atomic-fxbox 0)))
+
+(def (hermetic-buffered-writer-bytes bw) => :u8vector
+  (hermetic-stream-writer-bytes (%hermetic-buffered-writer-writer bw)))
+
+(def (hermetic-buffered-writer-flushes bw) => :fixnum
+  (atomic-fxbox-ref (%hermetic-buffered-writer-flushes-box bw) (memory-order acquire)))
+
+(def (%hermetic-reader-read-into! rdr (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
+  (let ((want (fx- end start)))
+    (if (or (fx<= want 0)
+            (atomic-box-ref (%hermetic-stream-reader-closed?-box rdr) (memory-order acquire)))
+      0
+      (let* ((src   (%hermetic-stream-reader-buf rdr))
+             (len   (u8vector-length src))
+             (pos   (atomic-fxbox-ref (%hermetic-stream-reader-pos-box rdr) (memory-order acquire)))
+             (avail (fxmax 0 (fx- len pos)))
+             (take  (fxmin want avail)))
+        (when (fx> take 0)
+          (subu8vector-move! src pos (fx+ pos take) buf start)
+          (atomic-fxbox-set! (%hermetic-stream-reader-pos-box rdr) (fx+ pos take) (memory-order release)))
+        take))))
+
+(def (%hermetic-writer-append! wtr (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
+  (let ((n (fx- end start)))
+    (if (or (fx<= n 0) (hermetic-stream-writer-closed? wtr))
+      0
+      (let lp ()
+        (let* ((old  (:- (atomic-box-ref (%hermetic-stream-writer-buf-box wtr) (memory-order acquire)) :u8vector))
+               (olen (u8vector-length old))
+               (nxt  (make-u8vector (fx+ olen n) 0)))
+          (when (fx> olen 0)
+            (subu8vector-move! old 0 olen nxt 0))
+          (subu8vector-move! buf start end nxt olen)
+          (if (eq? (atomic-box-compare-and-swap! (%hermetic-stream-writer-buf-box wtr)
+                                                 old nxt (memory-order acquire-release))
+                   old)
+            n
+            (lp)))))))
+
+(def (host-transport-reader-read rdr (buf : :u8vector) (start : :fixnum := 0) (end #f) (need : :fixnum := 0)) => :fixnum
+  (let ((e (if (fixnum? end) (:- end :fixnum) (u8vector-length buf))))
+    (if (%hermetic-stream-reader? rdr)
+      (%hermetic-reader-read-into! rdr buf start e)
+      (:- (Reader-read rdr buf start e need) :fixnum))))
+
+(def (host-transport-writer-write wtr (buf : :u8vector) (start : :fixnum := 0) (end #f)) => :fixnum
+  (let ((e (if (fixnum? end) (:- end :fixnum) (u8vector-length buf))))
+    (if (%hermetic-stream-writer? wtr)
+      (%hermetic-writer-append! wtr buf start e)
+      (:- (Writer-write wtr buf start e) :fixnum))))
+
+(def (host-transport-writer-close! wtr) => :void
+  (if (%hermetic-stream-writer? wtr)
+    (begin
+      (atomic-box-set! (%hermetic-stream-writer-closed?-box wtr) #t (memory-order release))
+      (void))
+    (begin
+      (Writer-close wtr)
+      (void))))
+
+(def (host-transport-open-buffered-reader rdr)
+  (if (%hermetic-stream-reader? rdr)
+    (make-hermetic-buffered-reader rdr)
+    (open-buffered-reader rdr)))
+
+(def (host-transport-open-buffered-writer wtr)
+  (if (%hermetic-stream-writer? wtr)
+    (make-hermetic-buffered-writer wtr)
+    (open-buffered-writer wtr)))
+
+(def (host-transport-buffered-reader-peek-u8 br)
+  (if (%hermetic-buffered-reader? br)
+    (let* ((rdr (%hermetic-buffered-reader-reader br))
+           (src (%hermetic-stream-reader-buf rdr))
+           (pos (atomic-fxbox-ref (%hermetic-stream-reader-pos-box rdr) (memory-order acquire))))
+      (if (fx< pos (u8vector-length src))
+        (u8vector-ref src pos)
+        #!eof))
+    (BufferedReader-peek-u8 br)))
+
+(def (host-transport-buffered-reader-read-line-utf8 br)
+  (if (%hermetic-buffered-reader? br)
+    (let* ((rdr (%hermetic-buffered-reader-reader br))
+           (src (%hermetic-stream-reader-buf rdr))
+           (len (u8vector-length src))
+           (pos (atomic-fxbox-ref (%hermetic-stream-reader-pos-box rdr) (memory-order acquire))))
+      (if (fx>= pos len)
+        #!eof
+        (let lp ((i pos))
+          (cond
+            ((fx>= i len)
+             (atomic-fxbox-set! (%hermetic-stream-reader-pos-box rdr) len (memory-order release))
+             (utf8->string (subu8vector src pos len)))
+            ((fx= (u8vector-ref src i) 10)
+             (let ((line-end (if (and (fx> i pos) (fx= (u8vector-ref src (fx- i 1)) 13))
+                               (fx- i 1)
+                               i)))
+               (atomic-fxbox-set! (%hermetic-stream-reader-pos-box rdr) (fx+ i 1) (memory-order release))
+               (utf8->string (subu8vector src pos line-end))))
+            (else (lp (fx+ i 1)))))))
+    (BufferedReader-read-line-utf8 br)))
+
+(def (host-transport-buffered-writer-write bw (buf : :u8vector) (start : :fixnum := 0) (end #f)) => :fixnum
+  (let ((e (if (fixnum? end) (:- end :fixnum) (u8vector-length buf))))
+    (if (%hermetic-buffered-writer? bw)
+      (%hermetic-writer-append! (%hermetic-buffered-writer-writer bw) buf start e)
+      (:- (BufferedWriter-write bw buf start e) :fixnum))))
+
+(def (host-transport-buffered-writer-write-string-utf8 bw (str : :string)) => :fixnum
+  (if (%hermetic-buffered-writer? bw)
+    (let ((u8 (string->utf8 str)))
+      (%hermetic-writer-append! (%hermetic-buffered-writer-writer bw) u8 0 (u8vector-length u8)))
+    (:- (BufferedWriter-write-string-utf8 bw str) :fixnum)))
+
+(def (host-transport-buffered-writer-flush! bw) => :void
+  (if (%hermetic-buffered-writer? bw)
+    (begin
+      (atomic-fxbox-fetch-add! (%hermetic-buffered-writer-flushes-box bw) 1 (memory-order relaxed))
+      (void))
+    (begin
+      (BufferedWriter-flush bw)
+      (void))))

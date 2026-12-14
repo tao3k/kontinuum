@@ -13,7 +13,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         "types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector!))
 
 (export
   %str-has-prefix?
@@ -45,7 +46,7 @@
              (rem (fx- lim pos)))
         (when (and (fx> rem 0) (fx> pos 0))
           (subu8vector-move! buf pos lim buf 0))
-        (let ((got (read-subu8vector buf rem +buf-cap+ (bin-rdr-port r))))
+        (let ((got (host-port-read-subu8vector! buf rem +buf-cap+ (bin-rdr-port r))))
           (bin-rdr-pos-set! r 0)
           (bin-rdr-lim-set! r (fx+ rem got))
           (fx>= (fx+ rem got) need))))))
@@ -293,7 +294,7 @@
                     (gguf-tensor-byte-len-set! td blen)
                     (slp (cdr xs)))))
               (make-gguf-index path fsize align data-base tvec by-nm)))))
-      (finally (close-input-port port)))))
+      (finally (host-port-close-input! port)))))
 
 (def (gguf-index-find (idx : gguf-index) (name : :string))
   (hash-ref (gguf-index-by-name idx) name #f))
@@ -323,10 +324,10 @@
            (port (host-storage-open-input-file (list path: (gguf-index-path idx)))))
       (try
         (input-port-byte-position port (gguf-tensor-abs-off t))
-        (let ((got (read-subu8vector raw 0 nb port)))
+        (let ((got (host-port-read-subu8vector! raw 0 nb port)))
           (unless (fx= got nb)
             (error "gguf-index-read-f32-tensor: short read" tensor-name got nb)))
-        (finally (close-input-port port)))
+        (finally (host-port-close-input! port)))
       (let lp ((i 0) (o 0))
         (when (fx< i ne)
           (f32vector-set! out i (u8vector-float-native-ref raw o))

@@ -22,7 +22,6 @@
         :std/actor/serde
         :std/error
         :std/interface
-        :std/io
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -49,7 +48,7 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/rx
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address host-transport-writer-close!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
 
 (export proto:/kontinuum-actor-wire
@@ -592,7 +591,7 @@
       (when (peer-channel? ch)
         (using (c ch :- peer-channel)
           (remove-peer-channel! s c #t)
-          (with-catch void (lambda () (Writer-close c.writer)))
+          (with-catch void (lambda () (host-transport-writer-close! c.writer)))
           (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))))))
 
 (def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host) (peer-did : :string)
@@ -660,7 +659,7 @@
               (signal-channel-tx! c)
               (with-catch void (lambda () (completion-wait! c.tx-done)))
               (%wake-channel-waiters! s c)
-              (with-catch void (lambda () (Writer-close c.writer)))))
+              (with-catch void (lambda () (host-transport-writer-close! c.writer)))))
           chs)
         (for-each (lambda (dn) (with-catch void (lambda () (host-ensemble-network-close! dn)))) dnets)
         (with-catch void (lambda () (host-ensemble-network-close! s.network)))

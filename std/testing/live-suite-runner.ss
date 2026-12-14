@@ -15,7 +15,6 @@
 
 (import :std/encoding/json
         :std/format
-        :std/io
         :std/string/misc
         :std/test
         :std/test/base
@@ -26,8 +25,9 @@
         "semantic-judge.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-transport-http-get host-transport-http-post host-transport-tcp-connect)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4 host-transport-socket-close! host-transport-socket-reader host-transport-socket-writer)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display))
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4 host-transport-socket-close! host-transport-socket-reader host-transport-socket-writer host-transport-buffered-reader-read-line-utf8 host-transport-buffered-writer-flush! host-transport-buffered-writer-write host-transport-open-buffered-reader host-transport-open-buffered-writer)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-loopback-address?))
 
 (export
   (import: "live-suite-fixture.ss")
@@ -120,7 +120,7 @@
 ;; -------------------------------------------------------------------------
 
 (def (make-default-live-server-target
-       base-url: (base-url (or (host-env-get "KONTINUUM_LIVE_SERVER_URL" #f) "http://127.0.0.1:8080"))
+       base-url: (base-url (or (host-env-get "KONTINUUM_LIVE_SERVER_URL" #f) (string-append "http://" (host-default-loopback-address) ":8080")))
        config-dir: (config-dir (host-env-get "KONTINUUM_CONFIG_DIR" #f))
        api-key: (api-key (host-env-get "OPENAI_API_KEY" #f))
        timeout-sec: (timeout-sec 60)
@@ -176,13 +176,13 @@
                            (when k (fprintf p "Authorization: Bearer %a\r\n" k)))
                          (fprintf p "Connection: close\r\nContent-Type: application/json\r\nContent-Length: %a\r\n\r\n"
                                   (u8vector-length body-u8)))))
-           (addr     (if (or (string=? host "127.0.0.1") (string=? host "localhost"))
+           (addr     (if (host-loopback-address? host)
                        (host-transport-inet-address host-transport-localhost4 port)
                        (cons host port)))
            (t0       (%now-ms))
            (sock     (host-transport-tcp-connect addr))
-           (wtr      (open-buffered-writer (host-transport-socket-writer sock)))
-           (rdr      (open-buffered-reader (host-transport-socket-reader sock)))
+           (wtr      (host-transport-open-buffered-writer (host-transport-socket-writer sock)))
+           (rdr      (host-transport-open-buffered-reader (host-transport-socket-reader sock)))
            (status   0)
            (chunks   '())
            (last-kont #f)
@@ -191,16 +191,16 @@
            (saw-done? #f)
            (n-frames 0))
       (try
-        (BufferedWriter-write wtr (string->utf8 req-str))
-        (BufferedWriter-write wtr body-u8)
-        (BufferedWriter-flush wtr)
-        (set! status (%parse-http-status-line (BufferedReader-read-line-utf8 rdr)))
+        (host-transport-buffered-writer-write wtr (string->utf8 req-str))
+        (host-transport-buffered-writer-write wtr body-u8)
+        (host-transport-buffered-writer-flush! wtr)
+        (set! status (%parse-http-status-line (host-transport-buffered-reader-read-line-utf8 rdr)))
         (let hdr-lp ()
-          (let ((ln (BufferedReader-read-line-utf8 rdr)))
+          (let ((ln (host-transport-buffered-reader-read-line-utf8 rdr)))
             (when (and (string? ln) (fx> (string-length (string-trim ln)) 0))
               (hdr-lp))))
         (let sse-lp ()
-          (let ((ln (BufferedReader-read-line-utf8 rdr)))
+          (let ((ln (host-transport-buffered-reader-read-line-utf8 rdr)))
             (unless (eof-object? ln)
               (let ((s (string-trim ln)))
                 (when (string-prefix? "data: " s)

@@ -17,7 +17,6 @@
 ;;;     zero polling sleeps and zero leaked COW slabs.
 
 (import :std/actor
-        :std/io
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  host-transport-string->address host-transport-address->string)
         :std/string/utf8

@@ -17,7 +17,8 @@
         (only-in :clan/poo/object .o .ref .slot? .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector!))
 
 (export (import: "types.ss")
         make-tensor-abi-iface
@@ -99,14 +100,14 @@
   (let* ((p (host-storage-open-input-file (list path: path)))
          (len-buf (make-u8vector 8 0)))
     (try
-      (let ((n0 (read-subu8vector len-buf 0 8 p)))
+      (let ((n0 (host-port-read-subu8vector! len-buf 0 8 p)))
         (unless (= n0 8)
           (error "safetensors: truncated header length" path))
         (let* ((hdr-len (u8vector-u64-native-ref len-buf 0)))
           (when (or (<= hdr-len 0) (> hdr-len (* 64 1024 1024)))
             (error "safetensors: invalid header length" path hdr-len))
           (let* ((hdr-bytes (make-u8vector hdr-len 0))
-                 (n1 (read-subu8vector hdr-bytes 0 hdr-len p)))
+                 (n1 (host-port-read-subu8vector! hdr-bytes 0 hdr-len p)))
             (unless (= n1 hdr-len)
               (error "safetensors: truncated JSON header" path hdr-len n1))
             (let* ((txt (bytes->string hdr-bytes))
@@ -114,7 +115,7 @@
               (unless (hash-table? ht)
                 (error "safetensors: header is not JSON object" path))
               (values (+ 8 hdr-len) ht)))))
-      (finally (close-input-port p)))))
+      (finally (host-port-close-input! p)))))
 
 ;; Validate and pack all 30 OpenJev-4B F32 tensor spans into `(values data-base-off u64vector-60)`.
 (def (openjev-head-extract-spans (path : :string))
@@ -162,12 +163,12 @@
               (unless (and (>= len 16) (<= (+ off len) fsz))
                 (error "openjev-head: tensor span out of bounds" s off len fsz))
               (input-port-byte-position p off)
-              (read-subu8vector tmp 0 16 p)
+              (host-port-read-subu8vector! tmp 0 16 p)
               (let ((v (u8vector-float-native-ref tmp 0)))
                 (unless (finite? v) (error "openjev-head: non-finite F32 weight" s v))
                 (set! sum (+ sum v))))
             (lp (+ s 1))))
-        (finally (close-input-port p)))
+        (finally (host-port-close-input! p)))
       (values data-base spans sum))))
 
 ;; ============================================================================

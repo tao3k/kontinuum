@@ -26,7 +26,8 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (declare (not safe) (block))
 
@@ -247,7 +248,7 @@
                                              idx))
              (pay-off (##fx+ base +ring-frame-hdr-bytes+))
              (buf     (still-byte-ring-slab-bytes r))
-             (n       (read-subu8vector buf pay-off (##fx+ pay-off want-len) port)))
+             (n       (host-port-read-subu8vector! buf pay-off (##fx+ pay-off want-len) port)))
         (if (##fx<= n 0)
           0
           (begin
@@ -274,7 +275,7 @@
              (len     (ring-slab-get-u32-le buf base 0))
              (flags   (ring-slab-get-u32-le buf base 4)))
         (when (##fx> len 0)
-          (write-subu8vector buf pay-off (##fx+ pay-off len) port))
+          (host-port-write-subu8vector! buf pay-off (##fx+ pay-off len) port))
         (atomic-fxbox-set! (still-byte-ring-head-cursor r) (##fx+ head 1) (memory-order release))
         (atomic-fxbox-fetch-add! (still-byte-ring-dequeued-total r) 1 (memory-order relaxed))
         (values #t len flags)))))

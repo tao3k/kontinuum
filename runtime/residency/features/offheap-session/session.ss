@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export +oh-hello-flag-aead+
         +oh-hello-flag-0ulp+
@@ -117,7 +118,7 @@
                                       (dst-ring : shm-slab-ring)
                                       (shared-secret : :u8vector)
                                       actor-name: (aname : :string := "kontinuum-offheap/hello")
-                                      bind-ip: (bind-ip : :string := "127.0.0.1")
+                                      bind-ip: (bind-ip : :string := (host-default-loopback-address))
                                       max-lanes: (max-lanes : :fixnum := 8)
                                       require-aead?: (req-aead? : :boolean := #t)
                                       require-0ulp?: (req-0ulp? : :boolean := #t)
@@ -342,7 +343,7 @@
         (dynamic-wind void
           (lambda ()
             (values (connect-offheap-data-client!
-                      src-ring ports host-ip: (if (fx> (string-length host) 0) host "127.0.0.1")
+                      src-ring ports host-ip: (if (fx> (string-length host) 0) host (host-default-loopback-address))
                       key32: k32 use-aead?: raead? compute-0ulp?: r0ulp?)
                     raead? r0ulp?))
           (lambda () (u8vector-fill! k32 0)))))))

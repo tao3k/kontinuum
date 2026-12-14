@@ -11,7 +11,8 @@
                  host-env-get host-process-run-capture)
         :tao3k/kontinuum/reasoning/evolution/engine
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath))
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/engine)
         run-isolated-metal-eval
@@ -86,7 +87,7 @@
 
 (def (%find-eval-worker-bin)
   (let ((env-path (host-env-get "KONTINUUM_METAL_EVAL_WORKER" #f))
-        (default-path ".gerbil/runtime/kontinuum-metal-eval-worker"))
+        (default-path (host-build-runtime-subpath "runtime/kontinuum-metal-eval-worker")))
     (cond
       ((and (string? env-path) (host-storage-file-exists? env-path)) env-path)
       ((host-storage-file-exists? default-path) default-path)

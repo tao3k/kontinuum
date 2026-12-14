@@ -43,7 +43,8 @@
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists?)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-c-compiler))
 
 (export proto:/kontinuum-idwr-mesh
         (struct-out idwr-mesh-actor-handle)
@@ -461,7 +462,7 @@
 (def (make-clang-syntax-verifier-engine eid cand-source-fn
                                         clang-path: (cbin :? :string := #f)
                                         tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_clang_cand")))
-  (let ((resolved-cbin (or cbin (host-process-resolve-executable "clang") "clang")))
+  (let ((resolved-cbin (or cbin (host-default-c-compiler))))
     (make-verifier-engine
       eid
       (lambda (_self _child ci _probs prov)

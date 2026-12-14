@@ -20,7 +20,8 @@
         :std/sync/atomic
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes)
-        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export offheap-aead-available?
         offheap-aead-version-num
@@ -168,7 +169,7 @@
   final: #t)
 
 (def (open-offheap-data-server! (dst-ring : shm-slab-ring)
-                                bind-ip: (bind-ip : :string := "127.0.0.1")
+                                bind-ip: (bind-ip : :string := (host-default-loopback-address))
                                 lanes: (n-lanes : :fixnum := 4)
                                 key32: (key32 : :u8vector := (make-u8vector 0))
                                 require-aead?: (req-aead? : :boolean := #t)
@@ -214,7 +215,7 @@
   final: #t)
 
 (def (connect-offheap-data-client! (src-ring : shm-slab-ring) (ports : :list)
-                                   host-ip: (host-ip : :string := "127.0.0.1")
+                                   host-ip: (host-ip : :string := (host-default-loopback-address))
                                    key32: (key32 : :u8vector := (make-u8vector 0))
                                    use-aead?: (use-aead? : :boolean := #t)
                                    compute-0ulp?: (cmp-0ulp? : :boolean := #t))

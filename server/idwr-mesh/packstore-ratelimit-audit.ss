@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
 
 (def AUDIT-GENESIS-HASH
   "0000000000000000000000000000000000000000000000000000000000000000")
@@ -182,7 +183,7 @@
                         (display line p)
                         (newline p)
                         (force-output p))
-                      (close-port p)))
+                      (host-port-close! p)))
                   (set-box! (.@ lc audit-seq-box) seq)
                   (set-box! (.@ lc audit-last-hash-box) ehash)
                   (set-box! (.@ lc audit-events-box)

@@ -50,7 +50,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
         :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
-        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (def +router-lifecycle-stopped+  0)
 (def +router-lifecycle-starting+ 1)
@@ -267,7 +268,7 @@
 
 (def (make-cluster-router-epp
        port:           (p-port 19590)
-       host:           (p-host "127.0.0.1")
+       host:           (p-host (host-default-loopback-address))
        backends:       (p-backends '())
        policy-file:    (p-policy-file #f)
        admin-token:    (p-admin-token #f)

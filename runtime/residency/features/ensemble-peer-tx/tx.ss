@@ -28,7 +28,6 @@
         :std/actor
         :std/actor/state
         :std/actor/interaction
-        :std/io
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -40,7 +39,8 @@
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-current)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-writer-close! host-transport-writer-write))
 
 (export +tx-coalesce-max-frames+
         +tx-coalesce-max-bytes+
@@ -93,8 +93,8 @@
 (defstruct peer-channel
   ((peer-did         : :string)
    (stream           : :t)
-   (reader           : Reader)
-   (writer           : Writer)
+   reader
+   writer
    (tx-q             : LFQueue)
    (tx-done          : Completion)
    (inflight-done    : Completion)
@@ -208,7 +208,7 @@
     (dynamic-wind void
       (lambda ()
         (let-values (((buf n mode) (coalesce-wire-payloads-into! items scratch tot)))
-          (Writer-write c.writer (:- buf :u8vector) 0 (:- n :fixnum))
+          (host-transport-writer-write c.writer (:- buf :u8vector) 0 (:- n :fixnum))
           (atomic-fxbox-fetch-add! (vector-ref counters 2) 1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! (vector-ref counters 3) cnt (memory-order relaxed))
           (cond
@@ -348,7 +348,7 @@
                  0)
         (completion-wait! c.inflight-done))
       (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
-      (with-catch void (lambda () (Writer-close c.writer)))
+      (with-catch void (lambda () (host-transport-writer-close! c.writer)))
       (when abort? (with-catch void (lambda () (host-ensemble-connection-close! (host-ensemble-stream-connection c.stream)))))
       (let ((recycled (drain-and-recycle-tx-q! c)))
         (when (and (efg-store? fabric-opt) (fx> recycled 0))

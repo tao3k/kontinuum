@@ -19,6 +19,7 @@
         "host-console-port-capability"
         "host-http-port-capability"
         "host-crypto-ensemble-port-capability"
+        "host-endpoints-and-paths-capability"
         "substrate-residency-port-capability"
         "execution-platform-port-capability"
         "platform-catalog-port-capability"

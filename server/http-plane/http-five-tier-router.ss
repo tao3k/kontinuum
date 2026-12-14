@@ -15,7 +15,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`, ZERO raw
 ;;; `mutex-lock!`.
 
-(import :std/io
+(import 
         :std/interface
         :std/sync/atomic
         (only-in :clan/poo/object .def .@)

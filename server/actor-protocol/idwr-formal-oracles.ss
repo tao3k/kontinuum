@@ -32,7 +32,8 @@
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-transport-open-tcp-client host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export +idwr-tcp-max-frame-bytes+
         idwr-tcp-frame-length-valid?
@@ -202,7 +203,7 @@
     (let lp ((off 0))
       (if (fx>= off n)
         buf
-        (let ((got (read-subu8vector buf off n port)))
+        (let ((got (host-port-read-subu8vector! buf off n port)))
           (if (fx<= got 0)
             #f
             (lp (fx+ off got))))))))
@@ -237,7 +238,7 @@
                     max-bytes
                     +idwr-tcp-max-frame-bytes+))
          (srv     (host-transport-open-tcp-server (list port-number: port-num
-                                         local-address: "127.0.0.1"
+                                         local-address: (host-default-loopback-address)
                                          reuse-address: #t)))
          (run-box (box #t))
          (th      (host-thread-make
@@ -252,9 +253,9 @@
                                     (let* ((dec (decode-idwr-mesh-fast-rpc "tcp-peer" req-frame))
                                            (rep (on-req-fn dec))
                                            (raw (cdr rep)))
-                                      (write-subu8vector raw 0 (u8vector-length raw) conn)
+                                      (host-port-write-subu8vector! raw 0 (u8vector-length raw) conn)
                                       (force-output conn))))
-                                (finally (with-catch void (lambda () (close-port conn)))))
+                                (finally (with-catch void (lambda () (host-port-close! conn)))))
                               (loop))))))
                     (list 'kont-idwr-tcp-bridge port-num))))
     (host-thread-start! th)
@@ -262,18 +263,18 @@
 
 (def (idwr-tcp-exchange-frame (port-num : :fixnum) req-framed-pair
                               max-frame-bytes: (max-bytes : :fixnum := +idwr-tcp-max-frame-bytes+))
-  (let ((conn (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port-num))))
+  (let ((conn (host-transport-open-tcp-client (list server-address: (host-default-loopback-address) port-number: port-num))))
     (try
       (let ((raw (cdr req-framed-pair)))
-        (write-subu8vector raw 0 (u8vector-length raw) conn)
+        (host-port-write-subu8vector! raw 0 (u8vector-length raw) conn)
         (force-output conn))
       (let ((rep (%read-framed-u8 conn max-bytes)))
         (unless rep (error "idwr-tcp-exchange-frame: truncated or oversized TCP reply"))
-        (decode-idwr-mesh-fast-rpc "127.0.0.1" rep))
-      (finally (with-catch void (lambda () (close-port conn)))))))
+        (decode-idwr-mesh-fast-rpc (host-default-loopback-address) rep))
+      (finally (with-catch void (lambda () (host-port-close! conn)))))))
 
 (def (stop-idwr-tcp-bridge! bridge)
   (set-box! (vector-ref bridge 1) #f)
-  (with-catch void (lambda () (close-port (vector-ref bridge 0))))
+  (with-catch void (lambda () (host-port-close! (vector-ref bridge 0))))
   (with-catch void (lambda () (host-thread-join! (vector-ref bridge 2) 1.0)))
   'stopped)

@@ -25,7 +25,6 @@
         :std/actor
         :std/actor/serde
         :std/error
-        :std/io
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent

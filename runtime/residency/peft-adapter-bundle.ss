@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export bf16-bits->flonum
         flonum->bf16-bits
@@ -339,7 +340,7 @@
             (%encode-tensor-any! out (+ pbase b0) bf bcnt dt)))
         (reverse plan))
       (%peft-write-atomic! cfg-path (lambda (p) (write-json p cfg)))
-      (%peft-write-atomic! st-path (lambda (p) (write-subu8vector out 0 (u8vector-length out) p)))
+      (%peft-write-atomic! st-path (lambda (p) (host-port-write-subu8vector! out 0 (u8vector-length out) p)))
       (values cfg-path st-path (u8vector-length out)))))
 
 (def %peft-atomic-seq-b (make-atomic-fxbox 0))

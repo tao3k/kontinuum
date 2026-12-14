@@ -223,7 +223,7 @@ def main() -> int:
     )
     rx_probe_op = re.compile(
         r"(file-info|file-size|delete-file|close-port|close-input|close-output|create-directory|remove-file|file-exists\?|"
-        r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|host-thread-terminate!|host-thread-join!|host-thread-send|host-transport-socket-close!|"
+        r"completion-wait!|completion-post!|thread-terminate!|thread-join!|thread-send|thread-base-priority-set!|host-thread-terminate!|host-thread-join!|host-thread-send|host-transport-socket-close!|host-transport-writer-close!|host-port-close!|host-port-close-input!|host-port-close-output!|host-port-write-subu8vector!|host-transport-buffered-writer-write-string-utf8|"
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
         r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
@@ -351,6 +351,23 @@ def main() -> int:
     raw_socket_handle_io_outside_port = []
     raw_vm_object_hash_outside_port = []
     blind_gpu_adapter_caller_violations = []
+    raw_std_io_import_outside_port = []
+    raw_port_lifecycle_subu8_outside_port = []
+    hardcoded_cache_build_path_outside_port = []
+    hardcoded_loopback_addr_outside_port = []
+    hardcoded_toolchain_bin_outside_port = []
+    rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
+    rx_raw_port_lifecycle_subu8 = re.compile(
+        r"\((?:close-port|close-input-port|close-output-port|read-subu8vector|write-subu8vector)(?=[\s\)])"
+    )
+    rx_hardcoded_cache_build_path = re.compile(r'"[^"]*(?:\.cache/|\.gerbil/)[^"]*"')
+    rx_hardcoded_loopback_addr = re.compile(
+        r'"[^"]*(?:127\.0\.0\.1|0\.0\.0\.0)[^"]*"|"localhost"'
+    )
+    rx_hardcoded_toolchain_bin = re.compile(
+        r'"(?:clang|clang\+\+|gcc|g\+\+|nvcc|hipcc|xcrun)"|'
+        r'\(host-process-resolve-executable\s+"(?:sh|ps|clang)"\)'
+    )
     rx_raw_thread_lifecycle = re.compile(
         r"\((?:make-thread|make-thread-group|current-thread|thread-start!|thread-join!|"
         r"thread-terminate!|thread-yield!|thread-state|thread-state-normally-terminated\?|"
@@ -650,6 +667,16 @@ def main() -> int:
                             raw_socket_handle_io_outside_port.append((p, idx))
                         if rx_raw_vm_object_hash.search(code):
                             raw_vm_object_hash_outside_port.append((p, idx))
+                        if rx_raw_std_io_import.search(code):
+                            raw_std_io_import_outside_port.append((p, idx))
+                        if rx_raw_port_lifecycle_subu8.search(code):
+                            raw_port_lifecycle_subu8_outside_port.append((p, idx))
+                        if rx_hardcoded_cache_build_path.search(code):
+                            hardcoded_cache_build_path_outside_port.append((p, idx))
+                        if rx_hardcoded_loopback_addr.search(code):
+                            hardcoded_loopback_addr_outside_port.append((p, idx))
+                        if rx_hardcoded_toolchain_bin.search(code):
+                            hardcoded_toolchain_bin_outside_port.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
                         if rx_sub_host_os_probe_imp.search(code):
                             non_substrate_imports_host_os_probe.append((p, idx))
@@ -1040,6 +1067,11 @@ def main() -> int:
         f"RAW_SOCKET_HANDLE_IO_OUTSIDE_PORT={len(raw_socket_handle_io_outside_port)} "
         f"RAW_VM_OBJECT_HASH_OUTSIDE_PORT={len(raw_vm_object_hash_outside_port)} "
         f"BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION={len(blind_gpu_adapter_caller_violations)} "
+        f"RAW_STD_IO_IMPORT_OUTSIDE_PORT={len(raw_std_io_import_outside_port)} "
+        f"RAW_PORT_LIFECYCLE_AND_SUBU8_OUTSIDE_PORT={len(raw_port_lifecycle_subu8_outside_port)} "
+        f"HARDCODED_CACHE_BUILD_PATH_OUTSIDE_PORT={len(hardcoded_cache_build_path_outside_port)} "
+        f"HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT={len(hardcoded_loopback_addr_outside_port)} "
+        f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={len(hardcoded_toolchain_bin_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1330,6 +1362,26 @@ def main() -> int:
     if blind_gpu_adapter_caller_violations:
         hard_failures.append(
             f"BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION={blind_gpu_adapter_caller_violations[:10]}"
+        )
+    if raw_std_io_import_outside_port:
+        hard_failures.append(
+            f"RAW_STD_IO_IMPORT_OUTSIDE_PORT={raw_std_io_import_outside_port[:10]}"
+        )
+    if raw_port_lifecycle_subu8_outside_port:
+        hard_failures.append(
+            f"RAW_PORT_LIFECYCLE_AND_SUBU8_OUTSIDE_PORT={raw_port_lifecycle_subu8_outside_port[:10]}"
+        )
+    if hardcoded_cache_build_path_outside_port:
+        hard_failures.append(
+            f"HARDCODED_CACHE_BUILD_PATH_OUTSIDE_PORT={hardcoded_cache_build_path_outside_port[:10]}"
+        )
+    if hardcoded_loopback_addr_outside_port:
+        hard_failures.append(
+            f"HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT={hardcoded_loopback_addr_outside_port[:10]}"
+        )
+    if hardcoded_toolchain_bin_outside_port:
+        hard_failures.append(
+            f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={hardcoded_toolchain_bin_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export EmmuTopologyGovernorNodeBundle
         EmmuTopologyGovernorNodeBundle?
@@ -151,7 +152,7 @@
                         (healthy . ,(if (hash-key? h "healthy") (and (hash-get h "healthy") #t) #t))
                         (draining . ,(and (hash-get h "draining") #t))
                         (circuit-open . ,(and (hash-get h "circuit_open") #t))
-                        (host . ,(or (hash-get h "host") "127.0.0.1"))
+                        (host . ,(or (hash-get h "host") (host-default-loopback-address)))
                         (port . ,prt))
                       acc))))))))))
 
@@ -222,7 +223,7 @@
                     (cons
                       `((session-id . ,(or (hash-get h "session_id") ""))
                         (sla-tier . ,(or (hash-get h "sla_tier") "batch"))
-                        (source-host . ,(or (hash-get h "source_host") "127.0.0.1"))
+                        (source-host . ,(or (hash-get h "source_host") (host-default-loopback-address)))
                         (source-port . ,sprt)
                         (ticket-digest-hex . ,(or (hash-get h "ticket_digest_hex") ""))
                         (fencing-epoch . ,fep)
@@ -244,9 +245,9 @@
          (score (cdr (assoc 'affinity-score-bps assign)))
          (sess (%etg-find-alist 'session-id sid sess-alists))
          (peer (%etg-find-alist 'peer-id dst-id peer-alists))
-         (src-host (if sess (cdr (assoc 'source-host sess)) "127.0.0.1"))
+         (src-host (if sess (cdr (assoc 'source-host sess)) (host-default-loopback-address)))
          (src-port (if sess (cdr (assoc 'source-port sess)) 0))
-         (dst-host (if peer (cdr (assoc 'host peer)) "127.0.0.1"))
+         (dst-host (if peer (cdr (assoc 'host peer)) (host-default-loopback-address)))
          (dst-port (if peer (cdr (assoc 'port peer)) 0))
          (ticket-hex (if sess (cdr (assoc 'ticket-digest-hex sess)) ""))
          (term (if sess (cdr (assoc 'quorum-term sess)) 1))

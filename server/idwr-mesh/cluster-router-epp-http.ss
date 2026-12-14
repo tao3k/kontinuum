@@ -32,7 +32,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
 
 (def (cluster-router-probe-all-backends r policy model prev-id cache-key bearer-tok)
   (let* ((probe-path (.ref policy 'probe-endpoint))
@@ -132,7 +133,7 @@
   (with-exception-catcher
     (lambda (_e) `((ok . #f) (status . 502) (streamed . #f)))
     (lambda ()
-      (let* ((host    (router-aref backend 'host "127.0.0.1"))
+      (let* ((host    (router-aref backend 'host (host-default-loopback-address)))
              (port    (router-aref backend 'port 80))
              (bidx    (router-aref backend 'idx 0))
              (fwd-tok (if (.ref policy 'forward-auth-header) bearer-tok #f))
@@ -212,7 +213,7 @@
                                 (cluster-router-record-owner! r bearer-tok rid bidx))))
                           (http-write-json-response conn st-str bbody extra-headers: extra)
                           `((ok . #t) (status . ,code) (streamed . #t))))))))))
-          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (close-port p)))))))))
+          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! p)))))))))
 
 (def (%handle-responses-post! r conn req body bearer-tok)
   (cluster-router-bump-counter! r 'requests-atomic 1)
@@ -544,7 +545,7 @@
                     (list->hash-table `(("ok" . #f) ("error" . "route_not_found") ("path" . ,path))))))))))))
     (lambda ()
       (cluster-router-leave-handler! r)
-      (with-exception-catcher (lambda (_e) #f) (lambda () (close-port conn))))))
+      (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! conn))))))
 
 ;; Exact-once CAS-guarded start: prevents duplicate TCP binds & accept loops.
 (def (cluster-router-start! r)
@@ -555,7 +556,7 @@
         (lambda (e)
           (let ((srv (unbox srv-box)))
             (when srv
-              (with-exception-catcher (lambda (_e2) #f) (lambda () (close-port srv)))))
+              (with-exception-catcher (lambda (_e2) #f) (lambda () (host-port-close! srv)))))
           (set-box! (.@ r srv-port-box) #f)
           (set-box! (.@ r running-box) #f)
           (cluster-router-abort-start! r)
@@ -596,7 +597,7 @@
         (with-exception-catcher (lambda (_e) #f) (lambda () (cluster-state-snapshot-on-stop! r)))
         (let ((srv (unbox (.@ r srv-port-box))))
           (when srv
-            (with-exception-catcher (lambda (_e) #f) (lambda () (close-port srv)))
+            (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! srv)))
             (set-box! (.@ r srv-port-box) #f)))
         (let ((th (unbox (.@ r srv-thread-box))))
           (when th

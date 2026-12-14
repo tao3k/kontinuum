@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export EmmuClusterQuorumNodeBundle
         EmmuClusterQuorumNodeBundle?
@@ -387,7 +388,7 @@
              (sid (or (hash-get j "session_id") ""))
              (txid (or (hash-get j "tx_id") (string-append "tx-" sid)))
              (src-id (or (hash-get j "source_node_id") ""))
-             (src-host (or (hash-get j "source_host") "127.0.0.1"))
+             (src-host (or (hash-get j "source_host") (host-default-loopback-address)))
              (src-port (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
              (pterm (rc-opt-exact-int j "proposed_term" 1 0 +rc-max-u32+))
              (cs (rc-opt-exact-int j "cluster_size" 3 1 +rc-max-u32+))
@@ -429,7 +430,7 @@
                        ("reason" "circuit-open-or-draining")))
                (let* ((winner (car eligible))
                       (dst-id (hash-get winner "node_id"))
-                      (dst-host (or (hash-get winner "host") "127.0.0.1"))
+                      (dst-host (or (hash-get winner "host") (host-default-loopback-address)))
                       (dst-port (hash-get winner "port"))
                       (dhi (cluster-quorum-hash-id (string-append sid ":" src-id ":" dst-id)))
                       (dlo (cluster-quorum-hash-id (string-append txid ":" (number->string pterm)))))

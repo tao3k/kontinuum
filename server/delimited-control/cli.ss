@@ -49,7 +49,8 @@
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-display host-console-displayln host-console-error-port host-console-flush-stdout! host-console-read-line)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-models-root))
 
 (export
   idwr-desktop-cli-admitted?
@@ -605,7 +606,7 @@
              (or hit (lp (cdr entries))))))))
 
 (def (%parse-delimited-serve-args rest)
-  (let lp ((xs rest) (hport 19440) (model-root ".cache/models") (g-gguf #f) (q-gguf #f))
+  (let lp ((xs rest) (hport 19440) (model-root (host-models-root)) (g-gguf #f) (q-gguf #f))
     (if (null? xs)
       (values hport model-root g-gguf q-gguf)
       (let ((a (car xs)) (tl (cdr xs)))
@@ -640,7 +641,7 @@
         (try
           (session-open-worker! sess)
           (start-openai-sse-gateway! gw)
-          (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
+          (host-console-displayln "KONTINUUM_OPENAI_SSE_READY http://" (host-default-loopback-address) ":" hport " (0 MB GPU Coordinator)")
           (host-console-flush-stdout!)
           (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
           (finally

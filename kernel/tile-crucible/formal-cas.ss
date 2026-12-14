@@ -38,7 +38,8 @@
                  cache-store-stats-alist)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-size host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
+        (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-cache-subpath host-port-read-subu8vector!))
 
 (export
   FormalGatePolicySymbol
@@ -302,7 +303,7 @@
       (host-storage-call-with-input-file (list path: path)
         (lambda (in)
           (when (> sz 0)
-            (read-subu8vector buf 0 sz in))))
+            (host-port-read-subu8vector! buf 0 sz in))))
       (string-append "sha256:" (hex-encode (host-crypto-sha256 buf))))))
 
 (def (%find-exe (name : :string))
@@ -437,7 +438,7 @@
        premise-bridge: (premise-fn #f))
   (let* ((t0      (%now-ms))
          (l1      (or l1-opt (default-tile-formal-l1-store)))
-         (cas-dir (or cas-dir-opt (host-env-get "KONTINUUM_FORMAL_CAS_DIR" ".cache/formal-cas"))))
+         (cas-dir (or cas-dir-opt (host-env-get "KONTINUUM_FORMAL_CAS_DIR" (host-cache-subpath "formal-cas")))))
     (cond
       ((not (element? FormalGatePolicySymbol gate-policy))
        (.cc FormalGateReceiptBase.

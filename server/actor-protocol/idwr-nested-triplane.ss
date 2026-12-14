@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-close-output!))
 
 (export plan-mesh-residency
         make-savepoint-workspace
@@ -78,7 +79,7 @@
     (let lp ((acc '()))
       (let ((ch (read-char p)))
         (if (eof-object? ch)
-          (begin (close-input-port p) (list->string (reverse acc)))
+          (begin (host-port-close-input! p) (list->string (reverse acc)))
           (lp (cons ch acc)))))))
 
 (def (%sp-write-atomic! (path : :string) (content : :string))
@@ -86,7 +87,7 @@
     (let ((p (host-storage-open-output-file tmp)))
       (display content p)
       (force-output p)
-      (close-output-port p))
+      (host-port-close-output! p))
     (host-storage-rename-file tmp path)
     #t))
 

@@ -17,7 +17,7 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import
-        :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/io
+        :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :std/encoding/json
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
+        :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-buffered-writer-flush! host-transport-buffered-writer-write-string-utf8))
 
 (export fanout-req-is-leader?
         fanout-req-is-follower?
@@ -521,8 +522,8 @@
           (let ((payload (string-append "data: " (json->string final-chunk) "\n\n")))
             (with-catch void
               (lambda ()
-                (BufferedWriter-write-string-utf8 writer payload)
-                (BufferedWriter-flush writer)
+                (host-transport-buffered-writer-write-string-utf8 writer payload)
+                (host-transport-buffered-writer-flush! writer)
                 (write-sse-done! writer)))))))))
 
 ;; Canonical multi-choice (`n > 1`) submission & serving entrypoint.

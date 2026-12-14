@@ -19,7 +19,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-file-info-size
                  host-storage-file-info
-                 host-storage-call-with-input-file))
+                 host-storage-call-with-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
 
 (export
   ;; MOP receiver generics
@@ -211,7 +212,7 @@
         (lambda (port)
           (let lp ((off 0))
             (when (< off n)
-              (let ((got (read-subu8vector buf off n port)))
+              (let ((got (host-port-read-subu8vector! buf off n port)))
                 (when (<= got 0) (error "binary-cursor: short file read" path off n))
                 (lp (+ off got))))))))
     buf))

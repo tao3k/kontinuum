@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-size host-storage-file-type host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
 
 (export LazyModelBacking.
         GgufExtentBacking.
@@ -54,7 +55,7 @@
 (def (%read-n! r n)
   (let ((pos (vector-ref r 1)) (lim (vector-ref r 2)) (tmp (vector-ref r 3)))
     (when (> (+ pos n) lim) (error "gguf-eof"))
-    (let ((got (read-subu8vector tmp 0 n (vector-ref r 0))))
+    (let ((got (host-port-read-subu8vector! tmp 0 n (vector-ref r 0))))
       (when (< got n) (error "gguf-eof"))
       (vector-set! r 1 (+ pos n))
       tmp)))
@@ -85,7 +86,7 @@
               (lim (vector-ref r 2))
               (buf (make-u8vector len 0)))
          (when (> (+ pos len) lim) (error "gguf-eof"))
-         (let ((got (read-subu8vector buf 0 len (vector-ref r 0))))
+         (let ((got (host-port-read-subu8vector! buf 0 len (vector-ref r 0))))
            (when (< got len) (error "gguf-eof"))
            (vector-set! r 1 (+ pos len))
            (bytes->string buf)))))))
@@ -444,7 +445,7 @@
                       (host-storage-call-with-input-file (list path: sp)
                         (lambda (ip)
                           (input-port-byte-position ip off)
-                          (let ((got (read-subu8vector buf cur (+ cur len) ip)))
+                          (let ((got (host-port-read-subu8vector! buf cur (+ cur len) ip)))
                             (when (< got len) (error "gguf-short-read")))))
                       (lp (cdr xs) (+ cur len)))))
                 buf)))))))

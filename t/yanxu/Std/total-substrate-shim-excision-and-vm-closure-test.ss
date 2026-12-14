@@ -52,7 +52,7 @@
         (with-total-hermetic-world w-outer
           (lambda ()
             (check (total-hermetic-world-all-slices-hermetic? w-outer) => #t)
-            (check (length (total-hermetic-world-audit-active-slices)) => 26)
+            (check (length (total-hermetic-world-audit-active-slices)) => 27)
             (check (host-os-port-current-processor-id) => 0)
             (let ((slab (gambit-emmu-slab-create 32)))
               (check (gambit-emmu-slab? slab) => #t)

@@ -33,7 +33,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
 
 (def RoutingStrategyType
   (Union (Exactly "cache-affinity-load-aware")
@@ -157,7 +158,7 @@
     (lambda (_e)
       `((ok . #f) (status . 502) (status-str . "502 Bad Gateway") (headers . ()) (body . "")))
     (lambda ()
-      (let* ((host (router-aref backend 'host "127.0.0.1"))
+      (let* ((host (router-aref backend 'host (host-default-loopback-address)))
              (port (router-aref backend 'port 80))
              (p    (host-transport-open-tcp-client (list server-address: host port-number: port char-encoding: 'UTF-8)))
              (blen (u8vector-length (string->utf8 body))))
@@ -185,7 +186,7 @@
                        (resp (router-read-all-string p)))
                   `((ok . #t) (status . ,(car st)) (status-str . ,(cdr st))
                     (headers . ,hdrs) (body . ,resp))))))
-          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (close-port p)))))))))
+          (lambda () (with-exception-catcher (lambda (_e) #f) (lambda () (host-port-close! p)))))))))
 
 (def (router-parse-req-method-path rl)
   (let* ((sp1 (http-str-find-sub rl " " 0))

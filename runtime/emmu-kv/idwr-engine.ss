@@ -18,7 +18,8 @@
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u8-hex-encode-into!)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export #t)
 
@@ -81,7 +82,7 @@
        (lambda (p)
          (input-port-byte-position p off)
          (let* ((buf (make-u8vector (fxmax 0 len) 0))
-                (n (read-subu8vector buf 0 len p)))
+                (n (host-port-read-subu8vector! buf 0 len p)))
            buf))))))
 
 ;; Domain 1 & 2: Typed Flock, Signal State, Sparse Pager & Zero-Copy Pair
@@ -369,7 +370,7 @@
            (dst-path (if (fx> (string-length p1) 0) p1 p0)))
       (when (fx> (string-length dst-path) 0)
         (with-catch void (lambda () (host-storage-call-with-output-file [path: dst-path create: 'maybe truncate: #t]
-                                      (lambda (p) (write-subu8vector (make-u8vector (min 8192 p0-bytes) #x55) 0 (min 8192 p0-bytes) p))))))
+                                      (lambda (p) (host-port-write-subu8vector! (make-u8vector (min 8192 p0-bytes) #x55) 0 (min 8192 p0-bytes) p))))))
       (when (and (u64vector? out-u64-8) (fx>= (u64vector-length out-u64-8) 8))
         (u64vector-set! out-u64-8 0 n-rows)
         (u64vector-set! out-u64-8 1 n-cols)

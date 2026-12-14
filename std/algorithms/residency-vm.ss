@@ -19,7 +19,8 @@
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!))
 
 (export
   +vm-max-shards+
@@ -130,7 +131,7 @@
           (host-storage-call-with-input-file (vm-shard-rec-path sh)
             (lambda (p)
               (input-port-byte-position p off)
-              (read-subu8vector buf 0 len p)))
+              (host-port-read-subu8vector! buf 0 len p)))
           (vm-slot-rec-buf-set! s buf))))))
 
 (def (%evict-single-locked! (vm : residency-vm) (s : vm-slot-rec)

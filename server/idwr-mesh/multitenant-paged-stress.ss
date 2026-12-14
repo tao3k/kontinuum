@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
 
 (.def (MeshMultitenantPagedStress. self)
   cache-engine: 'emmu-cache
@@ -48,24 +49,24 @@
     (if i (substring raw (+ i 4) (string-length raw)) raw)))
 
 (def (multitenant-http-get! port path)
-  (let ((c (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
-    (display (string-append "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") c)
+  (let ((c (host-transport-open-tcp-client (list server-address: (host-default-loopback-address) port-number: port char-encoding: 'UTF-8))))
+    (display (string-append "GET " path " HTTP/1.1\r\nHost: " (host-default-loopback-address) "\r\nConnection: close\r\n\r\n") c)
     (force-output c)
     (let ((raw (%read-all-str c)))
-      (close-port c)
+      (host-port-close! c)
       (values (%parse-http-status raw) raw))))
 
 (def (multitenant-http-post-json! port path payload-ht)
   (let* ((body (http-json-encode payload-ht))
          (blen (u8vector-length (string->bytes body)))
-         (c    (host-transport-open-tcp-client (list server-address: "127.0.0.1" port-number: port char-encoding: 'UTF-8))))
+         (c    (host-transport-open-tcp-client (list server-address: (host-default-loopback-address) port-number: port char-encoding: 'UTF-8))))
     (display (string-append
-               "POST " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: "
+               "POST " path " HTTP/1.1\r\nHost: " (host-default-loopback-address) "\r\nContent-Type: application/json\r\nContent-Length: "
                (number->string blen) "\r\nConnection: close\r\n\r\n" body)
              c)
     (force-output c)
     (let ((raw (%read-all-str c)))
-      (close-port c)
+      (host-port-close! c)
       (values (%parse-http-status raw) raw))))
 
 (def (multitenant-extract-meta-hash raw stream?)

@@ -16,7 +16,6 @@
 ;;;     bound, monotonic anti-replay, IV binding, constant-time HMAC, CRC32C).
 
 (import :gerbil/runtime/thread
-        :std/io
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  host-transport-inet-address host-transport-inet-address-port host-transport-server-socket-accept host-transport-server-socket-address host-transport-socket-close! host-transport-socket-reader)
         :std/actor

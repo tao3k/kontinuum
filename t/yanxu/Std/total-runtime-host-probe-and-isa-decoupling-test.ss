@@ -107,7 +107,7 @@
               (check (substrate-framework-boundary-admissible?) => #t))))))
 
     (test-case "Unified 25-slice TotalHermeticWorldCap. atomic bind, dynamic CPU tracking & nested LIFO unwind"
-      (check (length +total-hermetic-world-slice-names+) => 26)
+      (check (length +total-hermetic-world-slice-names+) => 27)
       (let ((outer (make-total-hermetic-world
                      'hermetic-total-outer
                      os-kind:  'linux
@@ -141,7 +141,7 @@
                 (check (substrate-has-i8mm?) => #t)
                 (let ((snap (total-hermetic-world-snapshot inner)))
                   (check (cdr (assq 'all-hermetic? snap)) => #t)
-                  (check (cdr (assq 'slice-count snap)) => 26))))
+                  (check (cdr (assq 'slice-count snap)) => 27))))
             ;; Exact LIFO unwind back to outer 25-slice world
             (check (total-hermetic-world-all-slices-hermetic? outer) => #t)
             (check (host-hw-ram-mb) => 16384)

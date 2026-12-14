@@ -38,7 +38,8 @@
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   idwr-openai-sse-admitted?
@@ -103,7 +104,7 @@
     (let lp ((off 0))
       (if (>= off n)
         buf
-        (let ((k (read-subu8vector buf off n conn)))
+        (let ((k (host-port-read-subu8vector! buf off n conn)))
           (if (or (not (number? k)) (<= k 0))
             (subu8vector buf 0 off)
             (lp (+ off k))))))))
@@ -336,7 +337,7 @@
         (set-box! (.@ eng next-port-box) (+ new-port 1))
         (when old-proc
           (with-catch void (lambda () (host-process-handle-status old-proc)))
-          (with-catch void (lambda () (close-port old-proc))))
+          (with-catch void (lambda () (host-port-close! old-proc))))
         (set-box! (.@ sess proc-box) #f)
         (set-box! (.@ sess client-box) #f)
         (session-open-worker! sess (car (host-process-command-line)) new-port)
@@ -458,7 +459,7 @@
                                                     "Content-Type: text/event-stream; charset=utf-8\r\n"
                                                     "Cache-Control: no-cache\r\n"
                                                     "Connection: close\r\n\r\n"))))
-                          (write-subu8vector hdr 0 (u8vector-length hdr) conn)
+                          (host-port-write-subu8vector! hdr 0 (u8vector-length hdr) conn)
                           (force-output conn))))
                     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
                     (set-box! (.@ gw barrier-armed-box) 1)
@@ -494,7 +495,7 @@
                     (with-catch void
                       (lambda ()
                         (let ((done (string->utf8 "data: [DONE]\n\n")))
-                          (write-subu8vector done 0 (u8vector-length done) conn)
+                          (host-port-write-subu8vector! done 0 (u8vector-length done) conn)
                           (force-output conn))))))))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
@@ -614,14 +615,14 @@
                               ("worker_rss_mb" (unbox (.@ pl tool-park-rss-box)))))))))
                (else
                 (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))))
-    (finally (with-catch void (lambda () (close-port conn))))))
+    (finally (with-catch void (lambda () (host-port-close! conn))))))
 
 (def (start-openai-sse-gateway! gw)
   (start-delimited-gateway-config-actor! gw)
   (start-delimited-gateway-adaptive-pool! gw)
   (let* ((port  (.@ gw http-port))
          (srv   (host-transport-open-tcp-server (list port-number: port
-                                       local-address: "127.0.0.1"
+                                       local-address: (host-default-loopback-address)
                                        reuse-address: #t
                                        coalesce: #f)))
          (run-a (.@ gw run-atomic))
@@ -646,7 +647,7 @@
                                 (lambda ()
                                   (http-send-json! conn "503 Service Unavailable"
                                     (hash ("error" "adaptive_actor_pool_backpressure")))
-                                  (close-port conn))))))
+                                  (host-port-close! conn))))))
                         (when (delimited-gateway-flag-ref run-a) (lp))))))
                 '()
                 (list 'kont-openai-sse-gw port)
@@ -665,7 +666,7 @@
   (set-box! (.@ gw run-box) #f)
   (let ((srv (or (delimited-gateway-flag-ref (.@ gw srv-atomic))
                  (unbox (.@ gw srv-box)))))
-    (when srv (with-catch void (lambda () (close-port srv)))))
+    (when srv (with-catch void (lambda () (host-port-close! srv)))))
   (let ((th (unbox (.@ gw thread-box))))
     (when (thread? th)
       (set-box! (.@ gw thread-box) #f)

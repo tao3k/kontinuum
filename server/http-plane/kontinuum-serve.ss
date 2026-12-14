@@ -79,7 +79,8 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/decision-head/decision-head
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -711,7 +712,7 @@
            (httpd (host-http-server-start!
                     mux: (make-http-router st evo-engine)
                     log: (make-quiet-http-log-sink)
-                    listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
+                    listen: (list (string-append "inet4:" (host-default-loopback-address) ":" (number->string port-num)))
                     max-connections: 512
                     request-timeout-s: 30
                     response-timeout-s: 300)))

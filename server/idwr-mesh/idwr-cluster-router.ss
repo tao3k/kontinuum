@@ -23,7 +23,8 @@
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (def (%split-csv s)
   (let ((n (string-length s)))
@@ -39,7 +40,7 @@
 
 (def (%parse-cli-args args)
   (let lp ((xs args)
-           (host "127.0.0.1")
+           (host (host-default-loopback-address))
            (port 19590)
            (backends '())
            (policy-file #f)

@@ -21,7 +21,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!))
 
 (export
   idwr-preemptible-handoff-admitted?
@@ -91,7 +92,7 @@
         (unless (string-prefix? "MOE_WORKER_READY" line)
           (wait-ready))))
     (set-box! (.@ sess proc-box) proc)
-    (set-box! (.@ sess client-box) (make-remote-moe-worker-client port "127.0.0.1"))
+    (set-box! (.@ sess client-box) (make-remote-moe-worker-client port (host-default-loopback-address)))
     (set-box! (.@ sess closed-box) #f)
     (remote-moe-vm-telemetry (unbox (.@ sess client-box)) 6144)))
 
@@ -175,5 +176,5 @@
       (set-box! (.@ sess closed-box) #t)
       (when client (with-catch void (lambda () (remote-moe-shutdown! client))))
       (let ((st (if proc (host-process-handle-status proc) 0)))
-        (when proc (with-catch void (lambda () (close-port proc))))
+        (when proc (with-catch void (lambda () (host-port-close! proc))))
         st))))

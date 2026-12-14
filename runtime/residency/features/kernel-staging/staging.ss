@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-cache-subpath))
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile
@@ -222,7 +223,7 @@
                                         (evo-engine : evolution-engine)
                                         (geom : :list)
                                         (enable-promote? : :boolean := #t)
-                                        (cache-dir : :string := ".cache/msl-staging")
+                                        (cache-dir : :string := (host-cache-subpath "msl-staging"))
                                         (bm-override : :fixnum := 0)
                                         (backend-str : :string := ""))
   (using (k kp :- kernel-profile-desc)
@@ -323,7 +324,7 @@
                                        model
                                        (evo-engine : evolution-engine)
                                        (enable-promote? : :boolean := #t)
-                                       (cache-dir : :string := ".cache/msl-staging"))
+                                       (cache-dir : :string := (host-cache-subpath "msl-staging")))
   (let* ((backend    (c-kont-engine-backend-name engine))
          (hidden-dim (c-kont-model-hidden-dim model))
          (raw-hd     (c-kont-model-head-dim model))
@@ -343,12 +344,12 @@
 (def (stage-and-promote-27b-q2t-kernels! (evo-engine : evolution-engine)
                                          (k-dim : :fixnum := 5120)
                                          (bm : :fixnum := 8)
-                                         (cache-dir : :string := ".cache/msl-staging"))
+                                         (cache-dir : :string := (host-cache-subpath "msl-staging")))
   (stage-and-promote-kernel-profile!
     +kernel-profile-apple8-q2t+ evo-engine (list (cons 'hidden k-dim)) #t cache-dir bm "metal"))
 
 (def *kernel-stage-msl-enabled* (make-parameter #f))
-(def *kernel-stage-msl-cache-dir* (make-parameter ".cache/msl-staging"))
+(def *kernel-stage-msl-cache-dir* (make-parameter (host-cache-subpath "msl-staging")))
 
 ;;; Server startup hook controlled declaratively by `*kernel-stage-msl-enabled*`.
 (def (stage-server-kernels! (st : server-state) (evo-engine : evolution-engine))

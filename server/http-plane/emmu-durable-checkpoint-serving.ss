@@ -20,14 +20,15 @@
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-cache-subpath))
 
 (export dispatch-emmu-durable-checkpoint-route
         reset-emmu-durable-checkpoint-serving!
         simulate-durable-checkpoint-restart!
         current-emmu-durable-checkpoint-store)
 
-(def +dsc-default-store-dir+ ".cache/emmu-durable-checkpoints")
+(def +dsc-default-store-dir+ (host-cache-subpath "emmu-durable-checkpoints"))
 
 (def *dsc-serving-cell* (create-serving-singleton-cell 'dsc-serving-state 1))
 

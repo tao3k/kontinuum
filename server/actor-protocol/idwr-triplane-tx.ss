@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-c-compiler host-port-close-input! host-port-close-output!))
 
 (export tx-string-fnv64
         tx-file-fnv64
@@ -66,7 +67,7 @@
     (let lp ((acc '()))
       (let ((ch (read-char p)))
         (if (eof-object? ch)
-          (begin (close-input-port p) (list->string (reverse acc)))
+          (begin (host-port-close-input! p) (list->string (reverse acc)))
           (lp (cons ch acc)))))))
 
 (def %tx-tmp-seq (make-atomic-fxbox 0))
@@ -80,7 +81,7 @@
     (let ((p (host-storage-open-output-file tmp)))
       (display content p)
       (force-output p)
-      (close-output-port p))
+      (host-port-close-output! p))
     (host-storage-rename-file tmp path)
     #t))
 
@@ -323,7 +324,7 @@
 
 (def (make-workspace-clang-oracle eid (root-dir : :string) (rel-c-file : :string)
                                   clang-bin: (cbin #f))
-  (let ((resolved (or cbin (host-process-resolve-executable "clang") "clang")))
+  (let ((resolved (or cbin (host-default-c-compiler))))
     (make-verifier-engine
       eid
       (lambda (_self _cand-scope _cand-idx _probs _prov)

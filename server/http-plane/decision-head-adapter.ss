@@ -31,7 +31,8 @@
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/decision-head-eval
         :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
-        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export
   (import: :tao3k/kontinuum/server/http-plane/decision-head-runtime)
@@ -222,7 +223,7 @@
     (let ((httpd (host-http-server-start!
                    mux: (make-live-decision-head-http-mux rt)
                    log: (make-quiet-http-log-sink)
-                   listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
+                   listen: (list (string-append "inet4:" (host-default-loopback-address) ":" (number->string port-num)))
                    max-connections: 128
                    request-timeout-s: 30
                    response-timeout-s: 120)))

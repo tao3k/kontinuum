@@ -9,16 +9,17 @@
 ;;; IPv4 address parsing, exact stream I/O loops, and SHM ring validation
 ;;; supporting `runtime/emmu-kv/offheap-tcp-lane.ss`.
 
-(import :std/io
+(import 
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
-                 host-transport-localhost4 host-transport-ip4-address host-transport-socket-close!)
+                 host-transport-localhost4 host-transport-ip4-address host-transport-socket-close! host-transport-reader-read host-transport-writer-write)
         :std/string/utf8
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability
                  host-crypto-aead-available? host-crypto-hmac-sha256)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-be! u8-ref-u32-be u8-put-u64-be! u8-ref-u64-be)
-        :tao3k/kontinuum/std/lease/shm-slab-engine)
+        :tao3k/kontinuum/std/lease/shm-slab-engine
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-loopback-address?))
 
 (export +tcp-frame-magic+
         +tcp-hdr-bytes+
@@ -125,7 +126,7 @@
   (tcp-get-word-be iv 12))
 
 (def (tcp-parse-ipv-addr (ip-str : :string))
-  (if (or (string=? ip-str "127.0.0.1") (string=? ip-str "localhost"))
+  (if (host-loopback-address? ip-str)
     host-transport-localhost4
     (let ((parts (string-split ip-str #\.)))
       (unless (fx= (length parts) 4)
@@ -144,7 +145,7 @@
   (let lp ((off 0))
     (if (fx>= off n)
       #t
-      (let ((got (Reader-read reader buf off n)))
+      (let ((got (host-transport-reader-read reader buf off n)))
         (if (fx<= got 0)
           #f
           (lp (fx+ off got)))))))
@@ -152,7 +153,7 @@
 (def (tcp-write-all! writer (buf : :u8vector) (n : :fixnum)) => :void
   (let lp ((off 0))
     (when (fx< off n)
-      (let ((put (Writer-write writer buf off n)))
+      (let ((put (host-transport-writer-write writer buf off n)))
         (when (fx<= put 0) (error "tcp-data-lane short write"))
         (lp (fx+ off put))))))
 

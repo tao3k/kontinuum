@@ -31,7 +31,8 @@
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
-        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-write-subu8vector!))
 
 (export
   http-str-contains?
@@ -98,13 +99,13 @@
                                       "Content-Type: application/json; charset=utf-8\r\n"
                                       "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n"
                                       "Connection: close\r\n\r\n"))))
-    (write-subu8vector hdr-bytes 0 (u8vector-length hdr-bytes) conn)
-    (write-subu8vector body-bytes 0 (u8vector-length body-bytes) conn)
+    (host-port-write-subu8vector! hdr-bytes 0 (u8vector-length hdr-bytes) conn)
+    (host-port-write-subu8vector! body-bytes 0 (u8vector-length body-bytes) conn)
     (force-output conn)))
 
 (def (http-send-sse-json! conn obj)
   (let ((frame (string->utf8 (string-append "data: " (json->string obj) "\n\n"))))
-    (write-subu8vector frame 0 (u8vector-length frame) conn)
+    (host-port-write-subu8vector! frame 0 (u8vector-length frame) conn)
     (force-output conn)))
 
 (def (http-model-slot-from-req req raw-body (key "model") (gw #f))

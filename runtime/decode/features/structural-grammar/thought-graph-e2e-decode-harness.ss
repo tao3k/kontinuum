@@ -61,7 +61,8 @@
         "thought-graph-speculative-scheduler.ss"
         "thought-graph-frame-batch-driver.ss"
         "thought-graph-byzantine-capsule-mesh.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file host-storage-open-output-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath host-port-close-input! host-port-close-output! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   (struct-out unified-epistemic-turn-receipt)
@@ -495,17 +496,17 @@
   (let* ((sz  (host-file-info-size (host-storage-file-info path #f)))
          (buf (make-u8vector sz 0)))
     (let ((in (host-storage-open-input-file path)))
-      (dynamic-wind void (lambda () (read-subu8vector buf 0 sz in)) (lambda () (close-input-port in))))
+      (dynamic-wind void (lambda () (host-port-read-subu8vector! buf 0 sz in)) (lambda () (host-port-close-input! in))))
     (let ((idx (fxmin (fxmax 0 offset) (fx- sz 1))))
       (u8vector-set! buf idx (bitwise-xor (u8vector-ref buf idx) #xFF)))
     (let ((out (host-storage-open-output-file (list path: path create: 'maybe truncate: #t))))
       (dynamic-wind
         void
-        (lambda () (write-subu8vector buf 0 sz out) (force-output out))
-        (lambda () (close-output-port out))))))
+        (lambda () (host-port-write-subu8vector! buf 0 sz out) (force-output out))
+        (lambda () (host-port-close-output! out))))))
 
 (def (execute-e2e-decode-cluster-lifecycle!
-       (packstore-dir : :string := ".gerbil/e2e-unified-ab-packstore"))
+       (packstore-dir : :string := (host-build-runtime-subpath "e2e-unified-ab-packstore")))
   => unified-e2e-cluster-lifecycle-report
   (let* ((spec1 (make-ascent-think-spec
                   '() '((within certified_bound)) '((nonzero zero))
@@ -669,7 +670,7 @@
 ;;   - 4 cross-node (`Ascend-4B -> GPU-26B`) tie-band turns (`0 <= m_t <= 2 * eps_hw`)
 ;;   - 4 multi-tenant paraphrased near-neighbor turns (`0 < d_FWHT <= 16`)
 (def (benchmark-decode-engine-e2e-regimes
-       (packstore-dir : :string := ".gerbil/e2e-bench-ab-packstore"))
+       (packstore-dir : :string := (host-build-runtime-subpath "e2e-bench-ab-packstore")))
   => :list
   (let* ((lc         (execute-e2e-decode-cluster-lifecycle! packstore-dir))
          (cold-rcpt  (unified-e2e-cluster-lifecycle-report-edge-cold-receipt lc))

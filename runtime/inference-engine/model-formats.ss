@@ -14,7 +14,8 @@
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -223,7 +224,7 @@
           (host-storage-call-with-output-file (list path: path create: 'maybe truncate: #t)
             (lambda (op)
               (let ((written 0))
-                (def (put-u8v! u) (write-subu8vector u 0 (u8vector-length u) op) (set! written (+ written (u8vector-length u))))
+                (def (put-u8v! u) (host-port-write-subu8vector! u 0 (u8vector-length u) op) (set! written (+ written (u8vector-length u))))
                 (def (put-str! s) (let ((b (string->bytes s))) (put-u8v! (u64->u8v-le (u8vector-length b))) (put-u8v! b)))
                 (put-u8v! (string->bytes "GGUF"))
                 (put-u8v! (u32->u8v-le 3))
@@ -282,11 +283,11 @@
         (if (>= off want)
           (values buf fsz)
           (let* ((chunk (min 16777216 (- want off)))
-                 (got   (read-subu8vector buf off (+ off chunk) p)))
+                 (got   (host-port-read-subu8vector! buf off (+ off chunk) p)))
             (if (or (not (fixnum? got)) (<= got 0))
               (values (subu8vector buf 0 off) fsz)
               (lp (+ off got))))))
-      (finally (close-input-port p)))))
+      (finally (host-port-close-input! p)))))
 
 (def (%load-gguf-model path tpb)
   (let-values (((buf flen) (%read-file-u8-prefix path 67108864)))
@@ -506,9 +507,9 @@
                  (st-path (host-storage-path-expand "model.safetensors" out-dir)))
             (host-storage-call-with-output-file (list path: st-path create: 'maybe truncate: #t)
               (lambda (op)
-                (write-subu8vector (u64->u8v-le (u8vector-length hdr-u8)) 0 8 op)
-                (write-subu8vector hdr-u8 0 (u8vector-length hdr-u8) op)
-                (for-each (lambda (u) (write-subu8vector u 0 (u8vector-length u) op))
+                (host-port-write-subu8vector! (u64->u8v-le (u8vector-length hdr-u8)) 0 8 op)
+                (host-port-write-subu8vector! hdr-u8 0 (u8vector-length hdr-u8) op)
+                (for-each (lambda (u) (host-port-write-subu8vector! u 0 (u8vector-length u) op))
                           (reverse blobs)))))
           (let* ((sched (let ((lk (model-prop m 'layer-kinds #f)))
                           (if (not lk) ""

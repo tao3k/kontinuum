@@ -27,7 +27,8 @@
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!))
 
 (export
   idwr-resilient-pruned-admitted?
@@ -94,7 +95,7 @@
     ;; Reap dead OS worker cleanly without blocking
     (when old-proc
       (with-catch void (lambda () (host-process-handle-status old-proc)))
-      (with-catch void (lambda () (close-port old-proc))))
+      (with-catch void (lambda () (host-port-close! old-proc))))
     (set-box! (.@ sess proc-box) #f)
     (set-box! (.@ sess client-box) #f)
     (session-open-worker! sess (car (host-process-command-line)) new-port)

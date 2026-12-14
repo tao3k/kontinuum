@@ -21,7 +21,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-open-tcp-client host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!))
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export
   +moe-rpc-magic+
@@ -150,7 +151,7 @@
     (let lp ((got 0))
       (if (= got +moe-rpc-frame-bytes+)
         (if (= (%get-u32-le buf 0) +moe-rpc-magic+) buf #f)
-        (let ((n (read-subu8vector buf got +moe-rpc-frame-bytes+ port)))
+        (let ((n (host-port-read-subu8vector! buf got +moe-rpc-frame-bytes+ port)))
           (if (or (not (number? n)) (<= n 0)) #f (lp (+ got n))))))))
 
 (def (%now-us)
@@ -417,7 +418,7 @@
 
 (def (spawn-moe-fast-rpc-server! (port-num : :fixnum) host on-shutdown-fn)
   (let* ((srv (host-transport-open-tcp-server (list port-number: port-num
-                                     local-address: "127.0.0.1"
+                                     local-address: (host-default-loopback-address)
                                      reuse-address: #t
                                      coalesce: #f)))
          (run-box (box #t))
@@ -562,9 +563,9 @@
                                             (%encode-frame op seq 1 '(1)))
                                             (else
                                              (%encode-frame op seq 2 '(0))))))
-                                       (write-subu8vector rep 0 +moe-rpc-frame-bytes+ conn)
+                                       (host-port-write-subu8vector! rep 0 +moe-rpc-frame-bytes+ conn)
                                        (force-output conn)))))))
-                             (finally (with-catch void (lambda () (close-port conn)))))
+                             (finally (with-catch void (lambda () (host-port-close! conn)))))
                            (when shutdown? (on-shutdown-fn)))
                          (when (unbox run-box) (loop)))))))
                (list 'kont-moe-fast-rpc-srv port-num))))
@@ -573,16 +574,16 @@
 
 (def (stop-moe-fast-rpc-server! handle)
   (set-box! (vector-ref handle 1) #f)
-  (with-catch void (lambda () (close-port (vector-ref handle 0)))))
+  (with-catch void (lambda () (host-port-close! (vector-ref handle 0)))))
 
 (.def (RemoteMoeWorkerClient. self [EpistemicEngine.])
   engine-id: 'remote-moe-worker-client
   role:      'remote-moe-coordinator
-  host-addr: "127.0.0.1"
+  host-addr: (host-default-loopback-address)
   tcp-port:  19427
   seq-box:   #f)
 
-(def (make-remote-moe-worker-client (p-port 19427) (p-host "127.0.0.1"))
+(def (make-remote-moe-worker-client (p-port 19427) (p-host (host-default-loopback-address)))
   (.o (:: @ RemoteMoeWorkerClient.)
     host-addr: p-host
     tcp-port:  p-port
@@ -596,7 +597,7 @@
                                       port-number: (.@ client tcp-port)
                                       coalesce: #f))))
     (try
-      (write-subu8vector req 0 +moe-rpc-frame-bytes+ conn)
+      (host-port-write-subu8vector! req 0 +moe-rpc-frame-bytes+ conn)
       (force-output conn)
       (let ((rep (%read-exact-frame conn)))
         (unless rep (error "remote-moe-rpc: truncated reply" op seq))
@@ -606,7 +607,7 @@
           (unless (and (= r-op op) (= r-seq seq) (= r-st 1))
             (error "remote-moe-rpc: fail-closed header mismatch" r-op op r-seq seq r-st))
           rep))
-      (finally (with-catch void (lambda () (close-port conn)))))))
+      (finally (with-catch void (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-swap! client target-slot (slab-override 0) (win-override 0))
   (let ((rep (%rpc-call client +op-idwr-moe-swap+ (list target-slot slab-override win-override))))

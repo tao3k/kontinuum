@@ -25,7 +25,8 @@
                  +rc-max-u32+ +rc-max-u64+ +rc-max-ts-ms+ +rc-max-port+
                  rc-opt-exact-int rc-any-invalid?)
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address))
 
 (export EmmuFederatedBloomNodeBundle
         EmmuFederatedBloomNodeBundle?
@@ -145,7 +146,7 @@
                       ("bloom_hex" (cdr (assq 'bloom-hex dig)))
                       ("seal_hex" (cdr (assq 'seal-hex dig)))))))
     (map (lambda (p)
-           (let* ((ph (if (hash-table? p) (%fbi-str p "host" "127.0.0.1") "127.0.0.1"))
+           (let* ((ph (if (hash-table? p) (%fbi-str p "host" (host-default-loopback-address)) (host-default-loopback-address)))
                   (pp (if (hash-table? p) (rc-opt-exact-int p "port" 0 0 +rc-max-port+) 'invalid))
                   (pid (if (hash-table? p) (%fbi-str p "node_id" "") "")))
              (if (or (eq? pp 'invalid) (<= pp 0))
@@ -180,7 +181,7 @@
           (let* ((ttl (rc-opt-exact-int j "ttl_ms" 30000 0 +rc-max-ts-ms+))
                  (sms (rc-opt-exact-int j "sent_ms" 1000 0 +rc-max-ts-ms+))
                  (nms (if (eq? sms 'invalid) 'invalid (rc-opt-exact-int j "now_ms" sms 0 +rc-max-ts-ms+)))
-                 (lhost (%fbi-str j "source_host" "127.0.0.1"))
+                 (lhost (%fbi-str j "source_host" (host-default-loopback-address)))
                  (lport (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
                  (fkv (rc-opt-exact-int j "free_kv_blocks" 128 0 +rc-max-u32+)))
             (if (rc-any-invalid? (list ttl sms nms lport fkv))
@@ -200,7 +201,7 @@
                         ("deliveries" results)))))))
          (else
           (let* ((src (%fbi-str j "source_node_id" "peer-unknown"))
-                 (shost (%fbi-str j "source_host" "127.0.0.1"))
+                 (shost (%fbi-str j "source_host" (host-default-loopback-address)))
                  (sport (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
                  (ep (rc-opt-exact-int j "inventory_epoch" 0 0 +rc-max-ts-ms+))
                  (pc (rc-opt-exact-int j "prefix_count" 0 0 +rc-max-u32+))
@@ -321,7 +322,7 @@
                          #f))
                      (live-res
                        (if (and exec-live? (eq? act 'prewarm) (> blks 0))
-                         (let ((th (%fbi-str j "target_host" "127.0.0.1")))
+                         (let ((th (%fbi-str j "target_host" (host-default-loopback-address))))
                            (if (<= tp 0)
                              (hash ("live_executed" #f) ("error" "missing-target-port"))
                              (let* ((remote-payload

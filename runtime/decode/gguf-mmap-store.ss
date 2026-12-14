@@ -16,7 +16,8 @@
                  str-prefix? str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close-input! host-port-read-subu8vector!))
 
 (export
   (struct-out gguf-mmap-store)
@@ -68,7 +69,7 @@
   (let lp ((got 0))
     (if (fx>= got len)
       #t
-      (let ((n (read-subu8vector buf got len port)))
+      (let ((n (host-port-read-subu8vector! buf got len port)))
         (if (or (not (fixnum? n)) (fx<= n 0))
           #f
           (lp (fx+ got n)))))))
@@ -256,7 +257,7 @@
         (if (not port)
           #f
           (if (not (%parse-shard! port fsize si parse-meta? metas tensors))
-            (begin (close-input-port port) #f)
+            (begin (host-port-close-input! port) #f)
             (make-gguf-file-shard path fsize port (make-completion-fifo-gate 'gguf-shard))))))))
 
 (def (gguf-mmap-store-open (primary-path : :string))
@@ -288,7 +289,7 @@
         (let ((sh (vector-ref shs i)))
           (when (and sh (gguf-file-shard-port sh))
             (with-catch (lambda (_) (void))
-                        (lambda () (close-input-port (gguf-file-shard-port sh))))
+                        (lambda () (host-port-close-input! (gguf-file-shard-port sh))))
             (set! (gguf-file-shard-port sh) #f)))))))
 
 (def (gguf-mmap-store-meta-str store (key : :string) (default-val : :string := ""))

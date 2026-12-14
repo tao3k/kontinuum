@@ -251,6 +251,29 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    =RAW_VM_OBJECT_HASH_OUTSIDE_PORT=0=, and
    =BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION=0=.
 
+   Completing total =:std/io= excision, polymorphic binary port lifecycle
+   closure, and host path/loopback/toolchain topology decoupling, Tier-1
+   [[file:../../std/contracts/host-endpoints-and-paths-capability.ss][std/contracts/host-endpoints-and-paths-capability.ss]]
+   (=HostEndpointsAndPathsCap.=, slice #17 of =HermeticWorldCap.= and slice #27
+   of =TotalHermeticWorldCap.=) encapsulates all 11 host loopback address,
+   =.cache/=, =.gerbil/=, model-root, and toolchain executable operations plus
+   all 5 polymorphic Gambit binary-port lifecycle and subu8vector operations
+   (=close-port=, =close-input-port=, =close-output-port=, =read-subu8vector=,
+   =write-subu8vector=), while
+   [[file:../../std/contracts/host-http-port-capability.ss][std/contracts/host-http-port-capability.ss]]
+   encapsulates all 10 polymorphic =:std/io= stream and buffered-I/O operations
+   with pure-Scheme hermetic implementations. Proven in
+   [[file:../../dev/proofs/lean/TotalStdIoPortAndHostTopologyClosureSafety.lean][TotalStdIoPortAndHostTopologyClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_stdio_port_and_host_topology_negative_mutants.qnt][total_stdio_port_and_host_topology_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-stdio-port-and-host-topology-closure.sysml][total-stdio-port-and-host-topology-closure.sysml]],
+   and permanently locked by hard gates #46–#50:
+   =RAW_STD_IO_IMPORT_OUTSIDE_PORT=0=,
+   =RAW_PORT_LIFECYCLE_AND_SUBU8_OUTSIDE_PORT=0=,
+   =HARDCODED_CACHE_BUILD_PATH_OUTSIDE_PORT=0=,
+   =HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT=0=, and
+   =HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT=0=.
+
 ** 25.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:
 :CUSTOM_ID: jd-25-01-20
