@@ -83,13 +83,15 @@
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for profile swap counters.
 (def %runtime-profile-tags '(runtime-profile-hotswaps runtime-profile-rollbacks))
 (def (%make-runtime-profile-sink) (make-still-telemetry-sink 4 %runtime-profile-tags))
-(def %runtime-profile-sink-box (box (%make-runtime-profile-sink)))
+(def %runtime-profile-sink-ab (make-atomic-box (%make-runtime-profile-sink)))
 (def %rp-slot-hotswaps  0)
 (def %rp-slot-rollbacks 1)
 
 (def (%rp-slot-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %runtime-profile-sink-box) slot)))
+                (telemetry-sink-read-slot
+                  (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
+                  slot)))
     (fxmax 0 sum)))
 
 (def (active-runtime-profile)
@@ -152,7 +154,7 @@
   (set! *prev-serving-desc* #f)
   (set! *prev-concurrency-desc* +ref-concurrency-default+)
   (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
-  (set-box! %runtime-profile-sink-box (%make-runtime-profile-sink))
+  (atomic-box-set! %runtime-profile-sink-ab (%make-runtime-profile-sink) (memory-order release))
   (unregister-frontier-lookahead-hook!)
   (actor-exec-reset!)
   (void))
@@ -434,7 +436,9 @@
                 (set! *active-runtime-profile* next-cp)
                 (actor-exec-install-policy! next-conc next-mem)
                 (apply-memory-envelope-policy! next-mem)
-                (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-hotswaps 1)
+                (telemetry-sink-record-slot!
+                  (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
+                  %rp-slot-hotswaps 1)
                 (values #t next-cp)))))))))
 
 ;;; O(1) atomic rollback to the immediately prior profile bundle generation
@@ -460,7 +464,9 @@
           (set! *active-memory-envelope* prev-mem)
           (actor-exec-install-policy! prev-conc prev-mem)
           (apply-memory-envelope-policy! prev-mem)
-          (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-rollbacks 1)
+          (telemetry-sink-record-slot!
+            (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))
+            %rp-slot-rollbacks 1)
           (values #t prev))))))
 
 ;;; Zero-alloc hot-path getters for `continuation-vm-spec.ss` & `serve-types.ss`.
@@ -570,4 +576,4 @@
 
 (.defmethod (telemetry-collect (_c (prototype RuntimeProfileTelemetryCollector.)))
   (qualifier policy-append)
-  (telemetry-sink-snapshot (unbox %runtime-profile-sink-box)))
+  (telemetry-sink-snapshot (atomic-box-ref %runtime-profile-sink-ab (memory-order acquire))))

@@ -68,10 +68,34 @@
    fifo-tail-box)
   final: #t)
 
-(def %handoff-lc-mu (make-completion-fifo-gate 'state-handoff-lc-registry))
-(def %handoff-lc-tbl (make-hash-table-eq))
-(def %handoff-lc-fifo-head (box '()))
-(def %handoff-lc-fifo-tail (box '()))
+;; Pure functional amortized-O(1) Okasaki two-list FIFO published via one
+;; `atomic-box` (`ZeroRawBoxAndAtomicMopSafety.lean` Thm 5).
+(defstruct handoff-lc-fifo-queue (front back) final: #t)
+
+(def %handoff-lc-mu      (make-completion-fifo-gate 'state-handoff-lc-registry))
+(def %handoff-lc-tbl     (make-hash-table-eq))
+(def %handoff-lc-fifo-ab (make-atomic-box (make-handoff-lc-fifo-queue '() '())))
+
+(def (%handoff-lc-fifo-push! fifo-ab item)
+  (let ((q (atomic-box-ref fifo-ab (memory-order acquire))))
+    (atomic-box-set! fifo-ab
+                     (make-handoff-lc-fifo-queue (handoff-lc-fifo-queue-front q)
+                                                 (cons item (handoff-lc-fifo-queue-back q)))
+                     (memory-order release))))
+
+(def (%handoff-lc-fifo-pop! fifo-ab)
+  (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
+         (f (handoff-lc-fifo-queue-front q))
+         (b (handoff-lc-fifo-queue-back q)))
+    (if (pair? f)
+      (begin
+        (atomic-box-set! fifo-ab (make-handoff-lc-fifo-queue (cdr f) b) (memory-order release))
+        (car f))
+      (if (null? b)
+        #f
+        (let ((rev (reverse b)))
+          (atomic-box-set! fifo-ab (make-handoff-lc-fifo-queue (cdr rev) '()) (memory-order release))
+          (car rev))))))
 
 (def (%fifo-push! head-box tail-box item)
   (let ((cell (cons item '())))
@@ -124,12 +148,12 @@
             store)
           (let lp ()
             (when (fx>= (hash-length %handoff-lc-tbl) +state-handoff-max-tracked-lifecycles+)
-              (let ((old (%fifo-pop! %handoff-lc-fifo-head %handoff-lc-fifo-tail)))
+              (let ((old (%handoff-lc-fifo-pop! %handoff-lc-fifo-ab)))
                 (when old
                   (hash-remove! %handoff-lc-tbl old)
                   (lp)))))
           (hash-put! %handoff-lc-tbl lc ctrl)
-          (%fifo-push! %handoff-lc-fifo-head %handoff-lc-fifo-tail lc)
+          (%handoff-lc-fifo-push! %handoff-lc-fifo-ab lc)
           ctrl))))
 
 ;; Wait-free fast-path protocol read backed by `atomic-box`, with mutex-guarded

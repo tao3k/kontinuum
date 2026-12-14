@@ -69,10 +69,34 @@
    fifo-tail-box)
   final: #t)
 
-(def %lc-state-mu (make-completion-fifo-gate 'standard-serving-lc-state))
-(def %lc-state-tbl (make-hash-table-eq))
-(def %lc-state-fifo-head (box '()))
-(def %lc-state-fifo-tail (box '()))
+;; Pure functional amortized-O(1) Okasaki two-list FIFO published via one
+;; `atomic-box` (`ZeroRawBoxAndAtomicMopSafety.lean` Thm 5).
+(defstruct lc-fifo-queue (front back) final: #t)
+
+(def %lc-state-mu      (make-completion-fifo-gate 'standard-serving-lc-state))
+(def %lc-state-tbl     (make-hash-table-eq))
+(def %lc-state-fifo-ab (make-atomic-box (make-lc-fifo-queue '() '())))
+
+(def (%lc-fifo-push! fifo-ab item)
+  (let ((q (atomic-box-ref fifo-ab (memory-order acquire))))
+    (atomic-box-set! fifo-ab
+                     (make-lc-fifo-queue (lc-fifo-queue-front q)
+                                         (cons item (lc-fifo-queue-back q)))
+                     (memory-order release))))
+
+(def (%lc-fifo-pop! fifo-ab)
+  (let* ((q (atomic-box-ref fifo-ab (memory-order acquire)))
+         (f (lc-fifo-queue-front q))
+         (b (lc-fifo-queue-back q)))
+    (if (pair? f)
+      (begin
+        (atomic-box-set! fifo-ab (make-lc-fifo-queue (cdr f) b) (memory-order release))
+        (car f))
+      (if (null? b)
+        #f
+        (let ((rev (reverse b)))
+          (atomic-box-set! fifo-ab (make-lc-fifo-queue (cdr rev) '()) (memory-order release))
+          (car rev))))))
 
 (def (%fifo-push! head-box tail-box item)
   (let ((cell (cons item '())))
@@ -125,12 +149,12 @@
                      (box '()))))
           (let lp ()
             (when (fx>= (hash-length %lc-state-tbl) +standard-max-tracked-lifecycles+)
-              (let ((old (%fifo-pop! %lc-state-fifo-head %lc-state-fifo-tail)))
+              (let ((old (%lc-fifo-pop! %lc-state-fifo-ab)))
                 (when old
                   (hash-remove! %lc-state-tbl old)
                   (lp)))))
           (hash-put! %lc-state-tbl lc st)
-          (%fifo-push! %lc-state-fifo-head %lc-state-fifo-tail lc)
+          (%lc-fifo-push! %lc-state-fifo-ab lc)
           st))))
 
 (def (standard-protocol-configure-max-responses! gw cap)

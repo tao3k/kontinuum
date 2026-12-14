@@ -530,7 +530,7 @@
   (if (epistemic-bridge-closed? br)
     #f
     (let ((rt (or (epistemic-bridge-dynamic-config-rt br)
-                  (unbox *active-serve-dynamic-config*))))
+                  (active-serve-dynamic-config-runtime))))
       (if (not rt)
         #f
         (let ((cur-gen (dynamic-config-active-gen rt 'serving))

@@ -99,18 +99,37 @@
 
 (%init-tuner-state-slab!)
 
-(def %tuner-last-swap-ms   (box 0))
-(def %tuner-cur-regime     (box 'balanced-normal))
-(def %tuner-cand-regime    (box 'balanced-normal))
-(def %tuner-last-patch     (box '()))
-(def %tuner-base-captured? (box #f))
+;; Immutable tear-free tuner regime snapshot published via lock-free CAS
+;; (`ZeroRawBoxAndAtomicMopSafety.lean` Thm 3): rules out torn
+;; `(cur-regime, last-patch)` reads by concurrent `/metrics` and `/health` readers.
+(defstruct tuner-regime-snapshot
+  (last-swap-ms cur-regime cand-regime last-patch base-captured?)
+  final: #t)
+
+(def (%make-initial-tuner-regime-snapshot)
+  (make-tuner-regime-snapshot 0 'balanced-normal 'balanced-normal '() #f))
+
+(def %tuner-regime-snap-ab (make-atomic-box (%make-initial-tuner-regime-snapshot)))
+
+(def (%tuner-regime-snap-ref)
+  (atomic-box-ref %tuner-regime-snap-ab (memory-order acquire)))
+
+(def (%tuner-update-regime-snap! transform-fn)
+  (let lp ()
+    (let* ((cur (atomic-box-ref %tuner-regime-snap-ab (memory-order acquire)))
+           (nxt (transform-fn cur)))
+      (if (eq? (atomic-box-compare-and-swap!
+                 %tuner-regime-snap-ab cur nxt (memory-order acquire-release))
+               cur)
+        nxt
+        (lp)))))
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for tuner counters.
 (def %tuner-metric-tags
   '(tuner-ticks tuner-hotswaps tuner-hotswap-failures tuner-rollbacks
     tuner-preemptions tuner-resumes tuner-shutdown-drains))
 (def (%make-tuner-metrics-sink) (make-still-telemetry-sink 8 %tuner-metric-tags))
-(def %tuner-metrics-sink-box (box (%make-tuner-metrics-sink)))
+(def %tuner-metrics-sink-ab (make-atomic-box (%make-tuner-metrics-sink)))
 (def %tuner-slot-ticks       0)
 (def %tuner-slot-hotswaps    1)
 (def %tuner-slot-hs-fails    2)
@@ -121,7 +140,9 @@
 
 (def (%tuner-metric-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %tuner-metrics-sink-box) slot)))
+                (telemetry-sink-read-slot
+                  (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                  slot)))
     (fxmax 0 sum)))
 
 ;; Lane C SRFI-226 Delimited-Continuation scheduler for live hard-pressure preemption.
@@ -129,12 +150,8 @@
 
 (def (reset-online-profile-tuner!) => :void
   (%init-tuner-state-slab!)
-  (set-box! %tuner-last-swap-ms 0)
-  (set-box! %tuner-cur-regime 'balanced-normal)
-  (set-box! %tuner-cand-regime 'balanced-normal)
-  (set-box! %tuner-last-patch '())
-  (set-box! %tuner-base-captured? #f)
-  (set-box! %tuner-metrics-sink-box (%make-tuner-metrics-sink))
+  (atomic-box-set! %tuner-regime-snap-ab (%make-initial-tuner-regime-snapshot) (memory-order release))
+  (atomic-box-set! %tuner-metrics-sink-ab (%make-tuner-metrics-sink) (memory-order release))
   (set! %tuner-fiber-sched (create-kont-fiber-scheduler 'kont-mem-preempt-prompt))
   (void))
 
@@ -158,7 +175,7 @@
 ;;; =========================================================================
 
 (def (%capture-baseline-if-needed! (cp : compiled-runtime-profile)) => :void
-  (unless (unbox %tuner-base-captured?)
+  (unless (tuner-regime-snapshot-base-captured? (%tuner-regime-snap-ref))
     (using (c cp :- compiled-runtime-profile)
       (using ((cc c.concurrency-policy :- concurrency-profile-desc)
               (me c.memory-envelope :- memory-envelope-desc))
@@ -167,7 +184,14 @@
         (tuner-state-base-chunk-set!  %tuner-svec %tuner-sbase (fxmax 0 c.prefill-chunk-tokens))
         (tuner-state-base-slice-set!  %tuner-svec %tuner-sbase (fxmax 0 cc.kv-slice-slabs))
         (tuner-state-base-cold-l-set! %tuner-svec %tuner-sbase (fxmax 0 me.rolling-cold-layers))
-        (set-box! %tuner-base-captured? #t))))
+        (%tuner-update-regime-snap!
+          (lambda (snap)
+            (make-tuner-regime-snapshot
+              (tuner-regime-snapshot-last-swap-ms snap)
+              (tuner-regime-snapshot-cur-regime snap)
+              (tuner-regime-snapshot-cand-regime snap)
+              (tuner-regime-snapshot-last-patch snap)
+              #t))))))
   (void))
 
 ;;; Declarative O(1) Regime -> Policy-Transform Table (ADR-0066).
@@ -297,7 +321,9 @@
       (if (not (compiled-runtime-profile? cp))
         #f
         (using (s st :- server-state)
-          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-ticks 1)
+          (telemetry-sink-record-slot!
+            (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+            %tuner-slot-ticks 1)
           (%capture-baseline-if-needed! cp)
           (let* ((pressure (memory-governor-pressure-code))
                  (n-act    (length active))
@@ -310,18 +336,32 @@
                             cp pressure n-act n-q acc-m victim? has-vm-programs?)))
               (if (null? patch)
                 (begin
-                  (set-box! %tuner-cur-regime target)
-                  (set-box! %tuner-cand-regime target)
+                  (%tuner-update-regime-snap!
+                    (lambda (snap)
+                      (make-tuner-regime-snapshot
+                        (tuner-regime-snapshot-last-swap-ms snap)
+                        target
+                        target
+                        (tuner-regime-snapshot-last-patch snap)
+                        (tuner-regime-snapshot-base-captured? snap))))
                   (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase 0)
                   #f)
-                (let* ((prev-cand (unbox %tuner-cand-regime))
+                (let* ((snap0     (%tuner-regime-snap-ref))
+                       (prev-cand (tuner-regime-snapshot-cand-regime snap0))
                        (streak    (if (eq? target prev-cand)
                                     (fx+ (:- (tuner-state-cand-streak-ref %tuner-svec %tuner-sbase) :fixnum) 1)
                                     1))
                        (_         (begin
-                                    (set-box! %tuner-cand-regime target)
+                                    (%tuner-update-regime-snap!
+                                      (lambda (snap)
+                                        (make-tuner-regime-snapshot
+                                          (tuner-regime-snapshot-last-swap-ms snap)
+                                          (tuner-regime-snapshot-cur-regime snap)
+                                          target
+                                          (tuner-regime-snapshot-last-patch snap)
+                                          (tuner-regime-snapshot-base-captured? snap))))
                                     (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase streak)))
-                       (last-ms   (unbox %tuner-last-swap-ms))
+                       (last-ms   (tuner-regime-snapshot-last-swap-ms snap0))
                        (cool-ms   (:- (tuner-state-cooldown-ms-ref %tuner-svec %tuner-sbase) :fixnum))
                        (hyst-req  (:- (tuner-state-hyst-ticks-ref  %tuner-svec %tuner-sbase) :fixnum))
                        (cool-ok?  (or urgent? (<= last-ms 0) (>= (- now last-ms) cool-ms)))
@@ -331,14 +371,23 @@
                     (let-values (((ok? _res) (hotswap-server-runtime-profile! patch)))
                       (if ok?
                         (begin
-                          (set-box! %tuner-cur-regime target)
-                          (set-box! %tuner-last-swap-ms now)
-                          (set-box! %tuner-last-patch patch)
+                          (%tuner-update-regime-snap!
+                            (lambda (snap)
+                              (make-tuner-regime-snapshot
+                                now
+                                target
+                                target
+                                patch
+                                (tuner-regime-snapshot-base-captured? snap))))
                           (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase 0)
-                          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-hotswaps 1)
+                          (telemetry-sink-record-slot!
+                            (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                            %tuner-slot-hotswaps 1)
                           #t)
                         (begin
-                          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-hs-fails 1)
+                          (telemetry-sink-record-slot!
+                            (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                            %tuner-slot-hs-fails 1)
                           #f)))))))))))))
 
 ;;; =========================================================================
@@ -387,7 +436,9 @@
                                           %tuner-fiber-sched pressure-level r.priority-boost)))
                                 (cons ev r))))))
               (if (eq? st 'suspended)
-                (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-preemptions 1)
+                (telemetry-sink-record-slot!
+                  (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                  %tuner-slot-preemptions 1)
                 (set! kept (cons r kept))))))
         active)
       (reverse kept))))
@@ -412,7 +463,9 @@
               (let ((st  (cadr entry))
                     (res (caddr entry)))
                 (when (and (eq? st 'done) (pair? res) (gen-req? (cdr res)))
-                  (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-resumes 1)
+                  (telemetry-sink-record-slot!
+                    (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                    %tuner-slot-resumes 1)
                   (set! restored (cons (cdr res) restored)))))
             outs)
           (append active (reverse restored)))))))
@@ -434,7 +487,9 @@
                 (when (and (eq? s-tag 'done) (pair? res) (gen-req? (cdr res)))
                   (finish-req! st (cdr res) 'cancelled)
                   (set! dropped (fx+ dropped 1))
-                  (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-drops 1))))
+                  (telemetry-sink-record-slot!
+                    (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+                    %tuner-slot-drops 1))))
             outs)
           dropped)))))
 
@@ -454,7 +509,9 @@
       #f
       (let-values (((ok? _res) (rollback-server-runtime-profile!)))
         (when ok?
-          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-rollbacks 1))
+          (telemetry-sink-record-slot!
+            (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))
+            %tuner-slot-rollbacks 1))
         (if ok? #t #f)))))
 
 ;;; =========================================================================
@@ -462,9 +519,10 @@
 ;;; =========================================================================
 
 (def (online-profile-tuner-metrics)
-  (let ((lp (unbox %tuner-last-patch)))
+  (let* ((snap (%tuner-regime-snap-ref))
+         (lp   (tuner-regime-snapshot-last-patch snap)))
     (hash ("enabled" (online-profile-tuner-enabled?))
-          ("regime" (symbol->string (unbox %tuner-cur-regime)))
+          ("regime" (symbol->string (tuner-regime-snapshot-cur-regime snap)))
           ("ticks" (%tuner-metric-sum %tuner-slot-ticks))
           ("tuning_hotswaps" (%tuner-metric-sum %tuner-slot-hotswaps))
           ("tuning_hotswap_failures" (%tuner-metric-sum %tuner-slot-hs-fails))
@@ -486,4 +544,4 @@
 
 (.defmethod (telemetry-collect (_c (prototype OnlineProfileTunerTelemetryCollector.)))
   (qualifier policy-append)
-  (telemetry-sink-snapshot (unbox %tuner-metrics-sink-box)))
+  (telemetry-sink-snapshot (atomic-box-ref %tuner-metrics-sink-ab (memory-order acquire))))

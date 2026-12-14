@@ -487,9 +487,8 @@
     (let ((cdir (dynamic-config-dir rt)))
       (when (%sbc-nonempty? cdir)
         (dynamic-config-watch-dir! rt cdir)))
-    (set-box! *active-serve-dynamic-config* rt)
     (set-active-serve-preset-id! preset-id)
-    (refresh-serve-dynamic-config-cache! rt))
+    (install-active-serve-dynamic-config! rt))
   #t)
 
 ;; Zero-GPU scientific `--dry-run-boot` runner: prints deterministic JSON boot plan

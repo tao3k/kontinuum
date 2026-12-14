@@ -135,7 +135,7 @@
 
     (test-case "Theorem 58: wait-free snapshot gates live spec-wave-cascade and /health summary"
       (let* ((rt   (make-dynamic-config-runtime DefaultConfigInterface.))
-             (prev (unbox *active-serve-dynamic-config*))
+             (prev (active-serve-dynamic-config-runtime))
              (mdig #x4B4F4E5439393939))
         (unwind-protect
           (begin
@@ -183,5 +183,4 @@
                         (check (hash-get ea1 "trace_jit_min_distinct_sessions") => 3))))))))
           (begin
             (reset-live-spec-memo-index!)
-            (set-box! *active-serve-dynamic-config* prev)
-            (refresh-serve-dynamic-config-cache! prev)))))))
+            (install-active-serve-dynamic-config! prev)))))))

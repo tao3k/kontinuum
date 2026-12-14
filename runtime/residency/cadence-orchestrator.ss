@@ -548,10 +548,11 @@
 ;;; 4. Idempotent Process-Wide Lifecycle Hosting (`FederatedEvolutionShadowSafety.lean` Thm 4)
 ;;; =========================================================================
 
+(defstruct cadence-teardown-hooks (unreg stop!) final: #t)
+
 (def *live-cadence-lifecycle-mu* (make-completion-fifo-gate 'kont-cadence-lifecycle))
 (def *live-cadence-orchestrator* (make-atomic-box #f))
-(def *live-cadence-unregister-obs!* (box #f))
-(def *live-cadence-stop-async!* (box #f))
+(def *live-cadence-teardown-ab*  (make-atomic-box #f))
 
 (def (live-cadence-orchestrator)
   (atomic-box-ref *live-cadence-orchestrator* (memory-order acquire)))
@@ -601,20 +602,25 @@
     (when (procedure? register-wave-obs!)
       (if async?
         (let-values (((enqueue! stop!) (%spawn-async-wave-observer orch)))
-          (set-box! *live-cadence-stop-async!* stop!)
+          (atomic-box-set! *live-cadence-teardown-ab*
+                           (make-cadence-teardown-hooks #f stop!)
+                           (memory-order release))
           (register-wave-obs! enqueue!)
-          (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
+          (atomic-box-set! *live-cadence-teardown-ab*
+                           (make-cadence-teardown-hooks (lambda () (register-wave-obs! #f)) stop!)
+                           (memory-order release)))
         (begin
           (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
-          (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))))
+          (atomic-box-set! *live-cadence-teardown-ab*
+                           (make-cadence-teardown-hooks (lambda () (register-wave-obs! #f)) #f)
+                           (memory-order release)))))
     orch))
 
 (def (%shutdown-live-cadence-locked!) => :void
-  (let ((unreg (unbox *live-cadence-unregister-obs!*))
-        (stop! (unbox *live-cadence-stop-async!*))
-        (orch  (atomic-box-swap! *live-cadence-orchestrator* #f (memory-order acquire-release))))
-    (set-box! *live-cadence-unregister-obs!* #f)
-    (set-box! *live-cadence-stop-async!* #f)
+  (let* ((hooks (atomic-box-swap! *live-cadence-teardown-ab* #f (memory-order acquire-release)))
+         (unreg (and hooks (cadence-teardown-hooks-unreg hooks)))
+         (stop! (and hooks (cadence-teardown-hooks-stop! hooks)))
+         (orch  (atomic-box-swap! *live-cadence-orchestrator* #f (memory-order acquire-release))))
     (when (procedure? unreg) (with-catch void unreg))
     (when (procedure? stop!) (with-catch void stop!))
     (when orch (with-catch void (lambda () (.call orch .shutdown!))))

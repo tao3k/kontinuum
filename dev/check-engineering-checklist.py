@@ -165,11 +165,13 @@ def main() -> int:
         r"(super32|keg3|e2e|fp8|fp16|bf16|f16|f32|f64|i8|u8|u32|u64|q2|q4|q8|sha256|fnv64|qwen[0-9]+|gemma[0-9]+)",
         re.IGNORECASE,
     )
+    rx_top_level_raw_box = re.compile(r"^\s*\(def\s+[A-Za-z0-9_?!*%/<>=+-]+\s+\(box\b")
 
     prod_files = 0
     sleep_hits = []
     mutex_hits = []
     mutex_guard_imports = 0
+    top_level_raw_box_globals = []
     host_path_hits = []
     over_800 = []
     getenv_boundary = 0
@@ -292,6 +294,8 @@ def main() -> int:
                         mutex_hits.append((p, idx))
                     if ":std/sync/mutex-guard" in code:
                         mutex_guard_imports += 1
+                    if rx_top_level_raw_box.match(code):
+                        top_level_raw_box_globals.append((p, idx))
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
                     if rx_bare_sc.search(code):
@@ -579,7 +583,10 @@ def main() -> int:
     print(f"[3]  HARDCODED_HOST_PATHS={len(host_path_hits)}")
     print(f"[4]  GETENV_BOUNDARY={getenv_boundary} GETENV_NON_BOUNDARY={len(getenv_non_boundary)}")
     print(f"[5]  RAW_SILENT_CATCHES={raw_silent_catches} SILENT_NON_PROBE_CATCHES={len(silent_non_probe)}")
-    print(f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports}")
+    print(
+        f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports} "
+        f"TOP_LEVEL_RAW_BOX_GLOBALS={len(top_level_raw_box_globals)}"
+    )
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -627,6 +634,8 @@ def main() -> int:
         hard_failures.append(f"SILENT_NON_PROBE_CATCHES={silent_non_probe[:10]}")
     if mutex_hits or mutex_guard_imports:
         hard_failures.append(f"RAW_MUTEX={len(mutex_hits)}/{mutex_guard_imports}")
+    if top_level_raw_box_globals:
+        hard_failures.append(f"TOP_LEVEL_RAW_BOX_GLOBALS={top_level_raw_box_globals[:10]}")
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:

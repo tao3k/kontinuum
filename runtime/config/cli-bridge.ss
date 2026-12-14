@@ -15,11 +15,13 @@
 (import :std/encoding/json
         (only-in :std/misc/ports read-file-string)
         :std/sync/atomic
+        :tao3k/kontinuum/std/contracts/active-dynamic-config-capability
         :tao3k/kontinuum/profiles/config/objects
         "dynamic-config.ss")
 
 (export
-  *active-serve-dynamic-config*
+  install-active-serve-dynamic-config!
+  with-active-serve-dynamic-config
   bootstrap-serve-dynamic-config!
   refresh-serve-dynamic-config-cache!
   poll-serve-dynamic-config!
@@ -64,9 +66,6 @@
 ;; Immutable tear-free single-snapshot bundle published via one acquire/release atomic box.
 (defstruct serve-config-snapshot (rt gen proto desc) final: #t)
 
-;; Retained box reference for downstream `(unbox *active-serve-dynamic-config*)` callers.
-(def *active-serve-dynamic-config* (box #f))
-
 ;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
 (def *active-serving-snapshot-ab*      (make-atomic-box #f))
 (def *active-models-snapshot-ab*       (make-atomic-box #f))
@@ -80,7 +79,23 @@
 (def (active-serve-dynamic-config-runtime)
   (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
     (or (and snap (serve-config-snapshot-rt snap))
-        (unbox *active-serve-dynamic-config*))))
+        (active-dynamic-config-handle))))
+
+(def (install-active-serve-dynamic-config! rt)
+  (if rt
+    (register-active-dynamic-config-capability!
+      (make-active-dynamic-config-capability 'serve-dynamic-config rt))
+    (unregister-active-dynamic-config-capability!))
+  (%refresh-serve-hot-caches! rt)
+  rt)
+
+(def (with-active-serve-dynamic-config rt thunk)
+  (let ((prev (active-serve-dynamic-config-runtime)))
+    (unwind-protect
+      (begin
+        (install-active-serve-dynamic-config! rt)
+        (thunk))
+      (install-active-serve-dynamic-config! prev))))
 
 (def (active-serve-preset-id)
   (atomic-box-ref *active-serve-preset-ab* (memory-order acquire)))
@@ -132,9 +147,10 @@
   (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
          (rt   (or rt-override
                    (and snap (serve-config-snapshot-rt snap))
-                   (unbox *active-serve-dynamic-config*))))
+                   (active-dynamic-config-handle))))
     (when rt
-      (set-box! *active-serve-dynamic-config* rt)
+      (register-active-dynamic-config-capability!
+        (make-active-dynamic-config-capability 'serve-dynamic-config rt))
       (%refresh-serve-hot-caches! rt))
     #t))
 
@@ -164,8 +180,7 @@
           (dynamic-config-sync-dir! rt config-dir)
           (set! n (fx+ n (dynamic-config-load-dir! rt config-dir)))
           (dynamic-config-watch-dir! rt config-dir))
-        (set-box! *active-serve-dynamic-config* rt)
-        (%refresh-serve-hot-caches! rt)
+        (install-active-serve-dynamic-config! rt)
         (values rt n))
       (values #f 0))))
 
@@ -204,7 +219,7 @@
 
 (def (poll-serve-dynamic-config!)
   (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
-         (rt   (or (unbox *active-serve-dynamic-config*)
+         (rt   (or (active-dynamic-config-handle)
                    (and snap (serve-config-snapshot-rt snap)))))
     (if rt
       (let ((n (dynamic-config-poll-watched! rt)))
@@ -215,7 +230,7 @@
 
 (def (poll-serve-dynamic-config-throttled!)
   (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
-         (rt   (or (unbox *active-serve-dynamic-config*)
+         (rt   (or (active-dynamic-config-handle)
                    (and snap (serve-config-snapshot-rt snap)))))
     (if (not rt)
       0
@@ -269,7 +284,7 @@
                 (serve-config-snapshot-desc snap))
         (values -1 #f #f))))
    (else
-    (let ((rt (unbox *active-serve-dynamic-config*)))
+    (let ((rt (active-dynamic-config-handle)))
       (if rt
         (let ((s (dynamic-config-active-snapshot rt domain-id)))
           (values (vector-ref s 0) (vector-ref s 1) (vector-ref s 2)))
@@ -294,7 +309,7 @@
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
    (else
-    (let ((rt (unbox *active-serve-dynamic-config*)))
+    (let ((rt (active-dynamic-config-handle)))
       (and rt (dynamic-config-active-proto rt domain-id))))))
 
 (def (active-serve-config-desc (domain-id 'serving))
@@ -315,7 +330,7 @@
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
    (else
-    (let ((rt (unbox *active-serve-dynamic-config*)))
+    (let ((rt (active-dynamic-config-handle)))
       (and rt (dynamic-config-active-desc rt domain-id))))))
 
 (def (active-serve-models-desc)
