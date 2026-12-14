@@ -7,9 +7,9 @@
 (export FeatureContract)
 
 (define-type (FeatureContract @ Type.)
-  identity: 'idwr-mesh/darwin-governor-feature
+  identity: 'idwr-mesh/host-os-governor-feature
   .element?: (lambda (scope)
                (and (object? scope)
-                    (.slot? scope 'darwin-governor)
-                    (object? (.ref scope 'darwin-governor))
-                    (.slot? (.ref scope 'darwin-governor) 'requirement-id))))
+                    (.slot? scope 'host-os-governor)
+                    (object? (.ref scope 'host-os-governor))
+                    (.slot? (.ref scope 'host-os-governor) 'requirement-id))))

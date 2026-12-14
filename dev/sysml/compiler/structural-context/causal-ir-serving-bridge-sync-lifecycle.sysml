@@ -92,7 +92,7 @@ package CausalIrServingBridgeSyncLifecycle {
   part def CausalIrServingBridgeArchitecture {
     part codec       : CausalIrServingCodecModule;
     part bridgeState : CausalIrServingStateModule;
-    part metal       : CausalIrServingMetalModule;
+    part executor    : CausalIrServingExecutorModule;
     part facade      : CausalIrServingFacadeModule;
   }
 

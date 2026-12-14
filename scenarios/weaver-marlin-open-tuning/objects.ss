@@ -423,4 +423,4 @@
         ("torn_reads"                         (.@ r torn-reads))))
 
 (def (weaver-marlin-fixture-report->json r) => :string
-  (json->string (weaver-marlin-fixture-report->hash r)))
+  (:- (json->string (weaver-marlin-fixture-report->hash r)) :string))

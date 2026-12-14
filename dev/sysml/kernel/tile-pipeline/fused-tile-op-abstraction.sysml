@@ -81,7 +81,7 @@ package FusedTileOpAbstraction {
         if bp.identityPrologue and bp.denseUnquantized and
            bp.linearStoreEpilogue and bp.epilogueTransformCount == 0
             ? ExecutionTrack::vendorBlasPrimitive
-            : ExecutionTrack::portableTileAst
+            else ExecutionTrack::portableTileAst
     }
 
     calc def FusionBlueprintAdmissible {

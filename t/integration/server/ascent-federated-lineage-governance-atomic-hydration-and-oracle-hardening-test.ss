@@ -500,10 +500,12 @@
             (check (%raises? (lambda () (memtree-journal-load p-bad3))) => #t))
 
           ;; 2. Concurrent proof-cache atomic PID+seq saves leave zero `.tmp` leftovers & reload cleanly
-          (let ((pc (make-proof-oracle-cache)))
-            (let* ((k (list "sysml" 1 1 8 8 0))
-                   (tbl (.@ pc tbl)))
-              (hash-put! tbl k '((passed . #t) (oracle-bin . "/opt/homebrew/bin/sysml") (proof-cert . "cert-ok"))))
+          (let* ((pc (make-proof-oracle-cache))
+                 (wrapped (wrap-verifier-with-proof-cache
+                            pc "sysml" 1
+                            (lambda (_b _s _m _r)
+                              '((passed . #t) (oracle-bin . "/opt/homebrew/bin/sysml") (proof-cert . "cert-ok"))))))
+            (wrapped "b0" 1 "m0" '((total-tokens . 8) (total-ple-lookups . 8) (total-nan-inf . 0)))
             (let ((ths (map (lambda (_i)
                               (spawn (lambda () (proof-cache-save-disk! pc ppath))))
                             '(1 2 3 4))))

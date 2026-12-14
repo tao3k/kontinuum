@@ -7,6 +7,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type Function. Object Record Bool)
         (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/types ProcedureType)
         "./objects.ss")
 
 (export EpistemicAttentionPrototypesType
@@ -16,7 +17,12 @@
 (define-type EpistemicAttentionPrototypesType
   (.cc (Record base-layer: [Object]
                super32-attn: [Object]
+               anchor-first-super32: [Object]
+               head-role-split: [Object]
+               epistemic-epilogue: [Object]
+               intensional-predicate: [Object]
                chunked-wy-gdn: [Object]
+               spectral-gdn: [Object]
                actuator-port: [Object]
                boundary-contract: [Object])
        sealed: #t))
@@ -33,6 +39,13 @@
                make-chunked-gdn-spec:
                  [(.cc Function. inputs: [Integer Integer Integer Integer Integer Bool]
                        outputs: [EpistemicAttnDispatchSpecType])]
+               make-batched-gdn-spec: [ProcedureType]
+               plan-head-role-split: [ProcedureType]
+               evaluate-epistemic-epilogue: [ProcedureType]
+               intensional-token-visible?: [ProcedureType]
+               hot-tail-exfold-eligible?: [ProcedureType]
+               compute-wave-epistemic-surprisal-bps: [ProcedureType]
+               compute-spectral-replay-horizon: [ProcedureType]
                make-super32-attention-stage:
                  [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
                make-chunked-gdn-stage:

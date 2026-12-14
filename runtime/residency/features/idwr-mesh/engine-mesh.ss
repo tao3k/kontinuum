@@ -20,7 +20,7 @@
 ;;;       (compiler, CBMC, Lean, SysML, test sandbox, or model critic; 0..N compose fail-closed).
 ;;;     - Custom roles (`'critic`, `'repairer`, `'planner`, ...) plug directly into `EpistemicEngineMesh.`.
 
-(import (only-in :clan/poo/object .def .o .@ .call .has?)
+(import (only-in :clan/poo/object .def .o .@ .call .has? force-object)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router)
@@ -222,17 +222,25 @@
 ;; Run 0..N Verifier engines fail-closed (optionally Actor-Fanout parallel with deterministic order).
 (def (%run-verifiers verifiers child ci probs prov (parallel? : :boolean := #f))
   (if (and parallel? (fx> (length verifiers) 1))
-    (let ((outcomes (%fanout-ordered-map
-                      #t
-                      (lambda (v)
-                        (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
-                          (cons ok? (cons (.@ v engine-id) note))))
-                      verifiers)))
-      (let loop ((os outcomes) (all-ok? #t) (notes '()))
-        (if (null? os)
-          (values all-ok? (reverse notes))
-          (let ((o (car os)))
-            (loop (cdr os) (and all-ok? (car o)) (cons (cdr o) notes))))))
+    (begin
+      ;; Eagerly materialize POO lazy slots before concurrent OS-thread fanout
+      ;; to prevent `object changed during slot computation` races across threads.
+      (for-each (lambda (v)
+                  (force-object v)
+                  (.@ v verify-candidate)
+                  (.@ v engine-id))
+                verifiers)
+      (let ((outcomes (%fanout-ordered-map
+                        #t
+                        (lambda (v)
+                          (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
+                            (cons ok? (cons (.@ v engine-id) note))))
+                        verifiers)))
+        (let loop ((os outcomes) (all-ok? #t) (notes '()))
+          (if (null? os)
+            (values all-ok? (reverse notes))
+            (let ((o (car os)))
+              (loop (cdr os) (and all-ok? (car o)) (cons (cdr o) notes)))))))
     (let loop ((vs verifiers) (notes '()))
       (if (null? vs)
         (values #t (reverse notes))
@@ -466,31 +474,39 @@
                                               (cons (list ci prov vnotes) feedback))))))))))))))))))))
 
 (def (make-proposer-engine eid mprof pfn)
-  (.o (:: @ ModelProposerEngine.)
-      engine-id:  eid
-      profile:    mprof
-      propose-fn: pfn))
+  (let ((e (.o (:: @ ModelProposerEngine.)
+               engine-id:  eid
+               profile:    mprof
+               propose-fn: pfn)))
+    (force-object e)
+    e))
 
 (def (make-evaluator-engine eid
                             decision-profile: (dp OpenJev4bDecisionProfile.)
                             temperature:      (temp : :real := 1.0))
-  (.o (:: @ IdwrEvaluatorEngine.)
-      engine-id:   eid
-      profile:     dp
-      temperature: temp))
+  (let ((e (.o (:: @ IdwrEvaluatorEngine.)
+               engine-id:   eid
+               profile:     dp
+               temperature: temp)))
+    (force-object e)
+    e))
 
 (def (make-retriever-engine eid
                             decision-profile: (dp OpenJev4bDecisionProfile.)
                             temperature:      (temp : :real := 1.0))
-  (.o (:: @ MemTreeRetrieverEngine.)
-      engine-id:   eid
-      profile:     dp
-      temperature: temp))
+  (let ((e (.o (:: @ MemTreeRetrieverEngine.)
+               engine-id:   eid
+               profile:     dp
+               temperature: temp)))
+    (force-object e)
+    e))
 
 (def (make-verifier-engine eid ofn)
-  (.o (:: @ OracleVerifierEngine.)
-      engine-id: eid
-      oracle-fn: ofn))
+  (let ((e (.o (:: @ OracleVerifierEngine.)
+               engine-id: eid
+               oracle-fn: ofn)))
+    (force-object e)
+    e))
 
 (def (make-engine-mesh engs
                        weaver-domain:       (dom : :fixnum := 42)

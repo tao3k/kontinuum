@@ -7,9 +7,9 @@
 (export FeatureContract)
 
 (define-type (FeatureContract @ Type.)
-  identity: 'idwr-mesh/metal-amx-feature
+  identity: 'idwr-mesh/host-simd-fabric-feature
   .element?: (lambda (scope)
                (and (object? scope)
-                    (.slot? scope 'metal-amx)
-                    (object? (.ref scope 'metal-amx))
-                    (.slot? (.ref scope 'metal-amx) 'requirement-id))))
+                    (.slot? scope 'host-simd-fabric)
+                    (object? (.ref scope 'host-simd-fabric))
+                    (.slot? (.ref scope 'host-simd-fabric) 'requirement-id))))

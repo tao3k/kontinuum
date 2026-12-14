@@ -20,14 +20,14 @@
 :SDD_PARENT: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
 :SYSML_PACKAGE: KontinuumPostBandwidthComponents
 :IMPL_INTERFACE: profiles/platforms/types.ss::MachineProfileSpecContract
-:LEAN_PROOF: dev/proofs/lean/ActorServiceClock.lean
+:LEAN_PROOF: dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean
 :END:
 
 :RELATIONS:
 - UPSTREAM_AUTHORITY :: [[id:kont-adr-0081][53.01 EMMU PackStore & Residency Strata Decisions]]
 - PEER_SECTION :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology]]
 - CODE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
-- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorServiceClock.lean][ActorServiceClock.lean]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean][ClockTurnBudgetAndMaskNotification.lean]]
 :END:
 
 Consolidates 11 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
@@ -55,7 +55,7 @@ Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-ent
 :CUSTOM_ID: jd-31-04-30
 :END:
 
-- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorServiceClock.lean][ActorServiceClock.lean]]
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorServiceClock/ClockTurnBudgetAndMaskNotification.lean][ClockTurnBudgetAndMaskNotification.lean]] & [[file:../../dev/proofs/lean/ActorServiceClock/CohortCoverageAndDeadlineSafety.lean][CohortCoverageAndDeadlineSafety.lean]]
 - [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean][ContinuationRegionDemand.lean]]
 - [[file:../../dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean][GambitZeroFfiEmmuSlabSafety.lean]]
 - [[file:../../dev/proofs/lean/GraphKvChoiceRelations.lean][GraphKvChoiceRelations.lean]]

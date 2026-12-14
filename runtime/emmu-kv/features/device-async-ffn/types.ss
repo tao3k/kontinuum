@@ -10,9 +10,9 @@
 (export EmmuMetalAsyncFfnFeatureContract)
 
 (define-type (EmmuMetalAsyncFfnFeatureContract @ Type.)
-  identity: 'emmu/metal-async-ffn-feature
+  identity: 'emmu/device-async-ffn-feature
   .element?: (lambda (scope)
                (and (object? scope)
-                    (.slot? scope 'metal-async-ffn)
-                    (object? (.ref scope 'metal-async-ffn))
-                    (eq? (.ref (.ref scope 'metal-async-ffn) 'feature) 'metal-async-ffn))))
+                    (.slot? scope 'device-async-ffn)
+                    (object? (.ref scope 'device-async-ffn))
+                    (eq? (.ref (.ref scope 'device-async-ffn) 'feature) 'device-async-ffn))))

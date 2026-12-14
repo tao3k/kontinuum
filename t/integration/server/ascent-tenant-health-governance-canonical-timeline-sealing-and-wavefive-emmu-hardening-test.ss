@@ -26,6 +26,7 @@
         :std/interface
         :std/misc/ports
         (only-in :clan/poo/object .o .@ .call)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
@@ -77,7 +78,7 @@
 
 (def (%make-mock-router backends)
   (let ((bvec (list->vector backends)))
-    (.o mtx:                  (make-mutex 'p106-router)
+    (.o mtx:                  (make-completion-fifo-gate)
         policy-box:           (box (cluster-router-policy-default))
         handoff-proto-box:    (box (state-handoff-proto-default))
         membership-proto-box: (box (cluster-membership-proto-default))

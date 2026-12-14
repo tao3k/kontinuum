@@ -48,6 +48,4 @@
               fiber-continuation-lane
               actor-executor
               event-latch
-              topic-directory
-              spec-egress-broker
-              quant-dispatch))
+              topic-directory))

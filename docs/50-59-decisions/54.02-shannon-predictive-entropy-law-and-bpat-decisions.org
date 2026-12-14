@@ -16,7 +16,7 @@
 :CONTRACT_REF: kontinuum.adr-strict.v1
 :SDD_KIND: decision
 :SDD_STATUS: accepted
-:SDD_VIEWPOINT: decode
+:SDD_VIEWPOINT: runtime
 :SDD_PARENT: [[id:kont-adr-0097][54.01 OOPP Pyramidal Prefill, Mega-Wave SLC Scheduling, Super32 & Chunked-WY GDN Decisions]]
 :SYSML_PACKAGE: KontinuumShannonEntropyBpatRedBlue
 :FORMAL_SCOPE: hybrid-disjoint

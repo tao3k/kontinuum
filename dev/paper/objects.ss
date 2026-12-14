@@ -29,21 +29,26 @@
     (if expr [validate (check-command (append ["sysml" "-strict" "-no-record-cache" "-e" expr] sources) ["= true"])]
         [validate])))
 (def (formal l q ns)
-  (def lp (.@ l path))
+  (def ls (if (list? l) l [l]))
   (def qs (if (list? q) q [q]))
   (def (declared-name decl) (cadr (string-split decl #\space)))
-  (milestone 'formally-verified (cons lp (map (lambda (r) (.@ r path)) qs))
-    (cons (check-command ["lean" "+v4.36.0" "-DwarningAsError=true" lp]
-            (map (lambda (decl) (string-append "'Kontinuum." ns "." (declared-name decl) "'"))
-                 (.@ l declarations)))
-          (apply append
-            (map (lambda (r)
-                   (let (qp (.@ r path))
-                     [(check-command ["quint" "typecheck" qp] [])
-                      (check-command ["quint" "test" "--backend=typescript" qp]
-                        (map (lambda (decl) (string-append (declared-name decl) " passed"))
-                             (.@ r declarations)))]))
-                 qs)))))
+  (milestone 'formally-verified
+    (append (map (lambda (r) (.@ r path)) ls)
+            (map (lambda (r) (.@ r path)) qs))
+    (append
+      (map (lambda (r)
+             (check-command ["lean" "+v4.36.0" "-DwarningAsError=true" (.@ r path)]
+               (map (lambda (decl) (string-append "'Kontinuum." ns "." (declared-name decl) "'"))
+                    (.@ r declarations))))
+           ls)
+      (apply append
+        (map (lambda (r)
+               (let (qp (.@ r path))
+                 [(check-command ["quint" "typecheck" qp] [])
+                  (check-command ["quint" "test" "--backend=typescript" qp]
+                    (map (lambda (decl) (string-append (declared-name decl) " passed"))
+                         (.@ r declarations)))]))
+             qs)))))
 (def (study key name url question scope pending sys l q package expr (ns #f))
   (.o id: key title: name source: url claim: question coverage: scope next: pending
       sysml: sys lean: l quint: q
@@ -291,57 +296,67 @@
                "requirement def AddressedVerifierReturns" "calc def ReturnCutComplete" "calc def ReturnWriterFits" "calc def ReturnPullFits"
                "requirement def ProjectedComparatorReview" "calc def MayProjectComparator" "calc def ProjectedWorkerFits" "calc def ProjectedCollectorFits"
                "requirement def DirectFamilyAlignment" "calc def DirectFamilyCheaper")
-     (proof "EntropyBranchGovernor" "entropy_edges" "paid_within_cap" "strict_gain_iff" "overlap_threshold" "worth_iff"
-            "conservative_admission" "admitted_improves" "identical_entropy_opposite_choice" "selected_history_ambiguous" "unpaired_overlap_unidentified"
-            "streaming_band" "sealed_minimal" "pending_membership_necessary" "selected_tail_exact" "one_tail_risk" "chosen_history_coverage"
-            "chosen_discordance" "high_beats_low" "budget_after_history"
-            "strict_reuse_cutoff" "no_reuse_gain" "deployment_within_cap" "fully_funded_visits" "direct_keep_capacity" "direct_frontier"
-            "direct_defer_capacity" "campaign_funded_value" "no_unconditional_purchase" "first_paid_reuse"
-            "constrained_reversal" "prior_floor" "reuse_sensitivity"
-            "external_tail_risk" "forecast_test_nulls" "external_family_coverage" "archive_capital_counts"
-            "factual_forecast_side" "external_history_witness" "joined_counts_exact" "paired_window_margin"
-            "qualified_window_purchase" "before_expiry_floor" "marginals_hide_purchase" "forecast_can_lose_before_read" "value_of_direct_receipt"
-            "direct_receipt_reverses" "authorized_direct_dominates" "authorized_single_probe_dominates" "forecast_path_budget"
-            "chosen_factorization" "chosen_order_irrelevant" "noisy_query_minimum" "receipt_policy_bound"
-            "receipt_policy_attains" "noisy_policy_scale" "noisy_value_scale" "noisy_first_fork"
-            "likelihood_envelope" "weak_posterior_ceiling" "weak_history_cap"
-            "adaptive_wait_envelope" "weak_wait_step" "weak_wait_leaf" "weak_first_action_bound"
-            "weak_panel_strict_margin" "shadow_panel_cost" "partial_factual_bounds" "partial_corners_attained" "unresolved_polarity_matters"
-            "binomial_calibration_moment" "cell_error_control" "partial_joint_coverage" "population_defer_floor"
-            "unread_order" "one_followup_read" "partial_keep_guarantee" "partial_first_reversal"
-            "long_indistinguishable" "one_label_panel_ceiling" "paired_error_balance" "bounded_ref_projection"
-            "paired_receipt_rates" "paired_margin_parity" "disagreement_only_ambiguity"
-            "paired_short_reversal" "paired_defer_floor" "paired_population_floor" "paired_panel_separation"
-            "audit_uniform_mass" "audit_exact_coverage" "audit_zero_mass" "audit_reference_bridge" "audit_short_cold"
-            "audit_short_pivot" "audit_long_one_root" "audit_margin_transport" "audit_fixed_minima" "audit_two_looks"
-            "audit_split_priority" "audit_purchase_frontier" "routed_capacity" "routed_short_loss"
-            "routed_exact_cell" "routed_fill" "routed_adverse_completion" "routed_campaign_loss" "routed_opposite_worlds"
-            "routed_rare_positions" "routed_first_cost" "routed_clean_bound" "routed_joint_risk"
-            "routed_screen_risks" "routed_screen_rates" "routed_screen_margin"
-            "joint_oracle_null" "joint_direct_step" "joint_cover" "joint_rate_floor" "joint_fork_cell" "joint_direct_cell"
-            "joint_risk_table" "joint_product_cap" "joint_false_grant" "joint_first_frame" "joint_ledger" "joint_commission"
-            "commission_randomized_pair" "commission_transport" "commission_missing" "commission_stopping"
-            "commission_false_launch" "commission_selection_witness" "commission_paid_looks" "commission_budget"
-            "commission_acquisition_loss" "commission_archive_reuse"
-            "offer_pointwise_max" "offer_score_envelope" "offer_count_bound" "offer_counts_attained" "offer_archive_loss"
-            "offer_archive_fold" "offer_direct_binding" "offer_budget_frontier" "offer_expiry_target" "offer_reuse_frontier"
-            "offer_expiring_reservations" "offer_study_residual" "offer_expiry_cost"
-            "prepaid_possible" "prepaid_forced_failure" "prepaid_same_archive" "prepaid_no_credit" "prepaid_duplicate"
-            "prepaid_credit_bound" "prepaid_reader_capacity" "prepaid_reader_ledger" "prepaid_payback" "prepaid_border"
-            "settlement_post_exact" "settlement_post_update" "settlement_guard_index" "settlement_blind_transcript"
-            "settlement_blind_floor" "settlement_blind_frontier"
-            "settlement_source_frontier" "settlement_source_quotes" "settlement_reserved_prefix" "settlement_reader_frontier" "settlement_comparison"
-            "summary_original_budget" "summary_shared_freshness" "summary_word_verdict" "summary_count_exact"
-            "summary_slot_bijection" "summary_reader_limit" "summary_joint_warrant" "summary_concentrated_ledger"
-            "scalar_receipt_query_floor" "scalar_last_pivot" "scalar_custody_boundary" "scalar_separate_ledgers"
-            "scalar_pin_units" "scalar_concentrated_min" "scalar_frontiers" "scalar_audit_prices"
-            "shard_authority" "shard_closed" "shard_spend" "shard_merge_exact" "shard_delivery_count"
-            "shard_replay_flag" "shard_per_book" "shard_sensitivity" "shard_repayment"
-            "return_first_wins" "return_distinct_commute" "return_schedule" "return_collection_exact" "return_unseen"
-            "return_observed_sound" "return_late_transcript" "return_writer_budget" "return_pull_budget" "return_ingress_budget" "return_campaign_prices"
-            "decision_path_peak" "decision_compile_cover" "decision_count_subset" "decision_project_loss" "decision_guard_example"
-            "decision_projection_limits" "decision_capacity_limits" "decision_minimum_roster" "decision_campaign_tariff"
-            "decision_shared_suffix" "decision_class_histogram" "decision_hidden_offer" "decision_family_price" "decision_ablation")
+     (list
+       (proof "EntropyBranchGovernor/EntropyGateAndLedger"
+              "entropy_edges" "paid_within_cap" "strict_gain_iff" "overlap_threshold" "worth_iff"
+              "conservative_admission" "admitted_improves" "identical_entropy_opposite_choice" "selected_history_ambiguous" "unpaired_overlap_unidentified"
+              "streaming_band" "sealed_minimal" "pending_membership_necessary" "selected_tail_exact" "one_tail_risk" "chosen_history_coverage"
+              "chosen_discordance" "high_beats_low" "budget_after_history"
+              "strict_reuse_cutoff" "no_reuse_gain" "deployment_within_cap" "fully_funded_visits" "direct_keep_capacity" "direct_frontier"
+              "direct_defer_capacity" "campaign_funded_value")
+       (proof "EntropyBranchGovernor/NoisyReceiptPolicy"
+              "no_unconditional_purchase" "first_paid_reuse"
+              "constrained_reversal" "prior_floor" "reuse_sensitivity"
+              "external_tail_risk" "forecast_test_nulls" "external_family_coverage" "archive_capital_counts"
+              "factual_forecast_side" "external_history_witness" "joined_counts_exact" "paired_window_margin"
+              "qualified_window_purchase" "before_expiry_floor" "marginals_hide_purchase" "forecast_can_lose_before_read" "value_of_direct_receipt"
+              "direct_receipt_reverses" "authorized_direct_dominates" "authorized_single_probe_dominates" "forecast_path_budget"
+              "chosen_factorization" "chosen_order_irrelevant" "noisy_query_minimum" "receipt_policy_bound"
+              "receipt_policy_attains" "noisy_policy_scale" "noisy_value_scale" "noisy_first_fork"
+              "likelihood_envelope" "weak_posterior_ceiling" "weak_history_cap"
+              "adaptive_wait_envelope" "weak_wait_step" "weak_wait_leaf" "weak_first_action_bound"
+              "weak_panel_strict_margin" "shadow_panel_cost")
+       (proof "EntropyBranchGovernor/PartialAuditAndPairedPanel"
+              "partial_factual_bounds" "partial_corners_attained" "unresolved_polarity_matters"
+              "binomial_calibration_moment" "cell_error_control" "partial_joint_coverage" "population_defer_floor"
+              "unread_order" "one_followup_read" "partial_keep_guarantee" "partial_first_reversal"
+              "long_indistinguishable" "one_label_panel_ceiling" "paired_error_balance" "bounded_ref_projection"
+              "paired_receipt_rates" "paired_margin_parity" "disagreement_only_ambiguity"
+              "paired_short_reversal" "paired_defer_floor" "paired_population_floor" "paired_panel_separation"
+              "audit_uniform_mass" "audit_exact_coverage" "audit_zero_mass" "audit_reference_bridge" "audit_short_cold"
+              "audit_short_pivot" "audit_long_one_root" "audit_margin_transport" "audit_fixed_minima" "audit_two_looks"
+              "audit_split_priority" "audit_purchase_frontier")
+       (proof "EntropyBranchGovernor/RoutedCampaignAndOffers"
+              "routed_capacity" "routed_short_loss"
+              "routed_exact_cell" "routed_fill" "routed_adverse_completion" "routed_campaign_loss" "routed_opposite_worlds"
+              "routed_rare_positions" "routed_first_cost" "routed_clean_bound" "routed_joint_risk"
+              "routed_screen_risks" "routed_screen_rates" "routed_screen_margin"
+              "joint_oracle_null" "joint_direct_step" "joint_cover" "joint_rate_floor" "joint_fork_cell" "joint_direct_cell"
+              "joint_risk_table" "joint_product_cap" "joint_false_grant" "joint_first_frame" "joint_ledger" "joint_commission"
+              "commission_randomized_pair" "commission_transport" "commission_missing" "commission_stopping"
+              "commission_false_launch" "commission_selection_witness" "commission_paid_looks" "commission_budget"
+              "commission_acquisition_loss" "commission_archive_reuse"
+              "offer_pointwise_max" "offer_score_envelope" "offer_count_bound" "offer_counts_attained" "offer_archive_loss"
+              "offer_archive_fold" "offer_direct_binding" "offer_budget_frontier" "offer_expiry_target" "offer_reuse_frontier"
+              "offer_expiring_reservations" "offer_study_residual" "offer_expiry_cost")
+       (proof "EntropyBranchGovernor/PrepaidSettlementAndShards"
+              "prepaid_possible" "prepaid_forced_failure" "prepaid_same_archive" "prepaid_no_credit" "prepaid_duplicate"
+              "prepaid_credit_bound" "prepaid_reader_capacity" "prepaid_reader_ledger" "prepaid_payback" "prepaid_border"
+              "settlement_post_exact" "settlement_post_update" "settlement_guard_index" "settlement_blind_transcript"
+              "settlement_blind_floor" "settlement_blind_frontier"
+              "settlement_source_frontier" "settlement_source_quotes" "settlement_reserved_prefix" "settlement_reader_frontier" "settlement_comparison"
+              "summary_original_budget" "summary_shared_freshness" "summary_word_verdict" "summary_count_exact"
+              "summary_slot_bijection" "summary_reader_limit" "summary_joint_warrant" "summary_concentrated_ledger"
+              "scalar_receipt_query_floor" "scalar_last_pivot" "scalar_custody_boundary" "scalar_separate_ledgers"
+              "scalar_pin_units" "scalar_concentrated_min" "scalar_frontiers" "scalar_audit_prices"
+              "shard_authority" "shard_closed" "shard_spend" "shard_merge_exact" "shard_delivery_count"
+              "shard_replay_flag" "shard_per_book" "shard_sensitivity" "shard_repayment")
+       (proof "EntropyBranchGovernor/ReturnCollectionAndDecisionTariff"
+              "return_first_wins" "return_distinct_commute" "return_schedule" "return_collection_exact" "return_unseen"
+              "return_observed_sound" "return_late_transcript" "return_writer_budget" "return_pull_budget" "return_ingress_budget" "return_campaign_prices"
+              "decision_path_peak" "decision_compile_cover" "decision_count_subset" "decision_project_loss" "decision_guard_example"
+              "decision_projection_limits" "decision_capacity_limits" "decision_minimum_roster" "decision_campaign_tariff"
+              "decision_shared_suffix" "decision_class_histogram" "decision_hidden_offer" "decision_family_price" "decision_ablation"))
      (list
        (rollback "entropy_branch_budget_forecast" "entropyGateTest" "certificateTest" "fixedBudgetTest" "correlationTest"
                  "overlapThresholdTest" "upkeepTest" "admissionTest" "chosenOnlyAmbiguityTest" "chosenConfidenceTest"
@@ -456,7 +471,7 @@
      "Lean covers COW write isolation. Quint checks nested multi-shot checkpoints."
      "Extend both to force-before-fork versus force-after-fork with memoized values and branch-local effects."
      (obligation "NestedStoreIsolation" "SiblingPreserved")
-     (proof "ContinuationTreeContract" "cow_write_isolation_safety")
+     (proof "ContinuationTreeContract/MergeKeyAndPlasSchedulingSafety" "cow_write_isolation_safety")
      (rollback "execution_checkpoint" "nestedMultiShotRefinementTest")
      "ContinuationPaperObligations" "ContinuationPaperObligations::SiblingPreserved(3,3) and not ContinuationPaperObligations::SiblingPreserved(3,4)")
    (study 'multi-resumption-state
@@ -655,7 +670,9 @@
   (display "\n  Source  " out) (display (.@ item source) out)
   (display "\n  Claim   " out) (display (.@ item claim) out)
   (show-reference out "SysML" (.@ item sysml))
-  (show-reference out "Lean " (.@ item lean))
+  (if (list? (.@ item lean))
+    (for-each (lambda (r) (show-reference out "Lean " r)) (.@ item lean))
+    (show-reference out "Lean " (.@ item lean)))
   (if (list? (.@ item quint))
     (for-each (lambda (r) (show-reference out "Quint" r)) (.@ item quint))
     (show-reference out "Quint" (.@ item quint)))

@@ -22,8 +22,14 @@
       (def paper (.get Dev paper))
       (def output ((.@ paper report) ""))
       (for-each (lambda (item)
-                  (for-each (lambda (s) (check (and (string-contains output s) #t) => #t))
-                            [(.@ item title) (.@ item source) (.@ item claim) (.@ item coverage)
-                             (.@ item next) (.@ (.@ item sysml) path)
-                             (.@ (.@ item lean) path) (.@ (.@ item quint) path)]))
+                  (let* ((l  (.@ item lean))
+                         (ls (if (list? l) l [l]))
+                         (q  (.@ item quint))
+                         (qs (if (list? q) q [q])))
+                    (for-each (lambda (s) (check (and (string-contains output s) #t) => #t))
+                              (append
+                                [(.@ item title) (.@ item source) (.@ item claim) (.@ item coverage)
+                                 (.@ item next) (.@ (.@ item sysml) path)]
+                                (map (lambda (r) (.@ r path)) ls)
+                                (map (lambda (r) (.@ r path)) qs)))))
                 (.@ paper ideas)))))

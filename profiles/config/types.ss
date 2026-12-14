@@ -15,7 +15,8 @@
 ;;; Zero runtime I/O, zero FFI, zero imperative migration scripts.
 
 (import (only-in :clan/poo/object .cc .def .o .@ .slot? object?)
-        (only-in :clan/poo/type define-type Record Function. Object Symbol List))
+        (only-in :clan/poo/type define-type Record Function. Object Symbol List)
+        (only-in :tao3k/kontinuum/std/contracts/types ProcedureType))
 
 (export
   ConfigDomainBase.
@@ -113,6 +114,11 @@
                EpistemicAnnihilationConfigDomain.: [Object]
                DefaultConfigInterface.: [Object]
                config-interface-domain-ids: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
-               resolve-config-domain-entry: [(.cc Function. inputs: [Object Symbol] outputs: [Object])])
+               resolve-config-domain-entry: [(.cc Function. inputs: [Object Symbol] outputs: [Object])]
+               WorkloadPresetBase.: [Object]
+               DefaultWorkloadPresetCatalog.: [Object]
+               list-workload-presets: [ProcedureType]
+               resolve-workload-preset: [ProcedureType]
+               workload-preset->bundle-json: [ProcedureType])
        identity: 'profiles/config-scope
        sealed: #t))

@@ -29,5 +29,4 @@
               mixed-quant
               vocab-head
               gdn-chunk
-              dynamic-pipeline
-              kernel-staging))
+              dynamic-pipeline))

@@ -48,5 +48,4 @@
               demand-ascent
               effect-handlers
               dual-slot-pipeline
-              dag-effects
-              layer-stream-coherency))
+              dag-effects))
