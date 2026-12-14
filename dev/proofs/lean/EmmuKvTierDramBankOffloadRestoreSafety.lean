@@ -29,6 +29,8 @@
        trigger false abort cascades.
 -/
 
+import LiveRefutationReceipts
+
 namespace EmmuKvTierDramBankOffloadRestoreSafety
 
 /-! ### 1. Red-Team Counterexamples Exposing Legacy Tier-2 DRAM Bank Defects -/
@@ -374,5 +376,10 @@ theorem commitSlicedOffload_is_exact_once
     (st : SlicedOffloadState) (hAlready : st.committed = true) :
     (commitSlicedOffload st).2 = 0 ∧ (commitSlicedOffload st).1 = st := by
   simp [commitSlicedOffload, hAlready]
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.emmuKvTierDramBankEntry
+  extra_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
 
 end EmmuKvTierDramBankOffloadRestoreSafety

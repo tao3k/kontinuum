@@ -1,6 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import TurnQuiescentConfig.ConfigSlotsAndTransitionModel
+import LiveRefutationReceipts
 
 namespace Kontinuum.TurnQuiescentConfigSafety
 open LeanPoo.Proof
@@ -428,5 +429,9 @@ theorem arbitrary_trace_preserves_inv (physCap initWeight : Nat) (s : GovState)
     | trans hStep _ ih => intro ha; exact ih (step_preserves_inv _ _ initWeight ha hStep)
   exact hAux _ _ hReach (init_satisfies_inv physCap initWeight)
 
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.turnQuiescentConfigGovernorEntry
 
 end Kontinuum.TurnQuiescentConfigSafety

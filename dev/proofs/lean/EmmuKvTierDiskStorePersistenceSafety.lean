@@ -29,6 +29,8 @@
        write/rename fault rollback, concurrent close abort, and dedup abort.
 -/
 
+import LiveRefutationReceipts
+
 namespace EmmuKvTierDiskStorePersistenceSafety
 
 /-- Abstract state of the Tier-3 persistent disk KV store and attached HBM slab count. -/
@@ -385,5 +387,10 @@ theorem blueKeySliceBoundsSound (keyLen keyOff : Nat)
     keyOff + 32 ≤ keyLen := by
   unfold keySliceInBounds at hOk
   exact of_decide_eq_true hOk
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.emmuKvTierDiskStoreEntry
+  extra_probes: [LeanPoo.Object.CodeContractSyntax.faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
 
 end EmmuKvTierDiskStorePersistenceSafety

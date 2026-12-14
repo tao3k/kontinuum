@@ -5,11 +5,13 @@
 -- Regenerate via `leanpoo-quint --refute-suite ... --emit-receipts ...`.
 
 import LeanPoo.Functional.EmpiricalRefutation
+import LeanPoo.Object.CodeBoundModule
 import LeanPoo.Object.CodeContractSyntax
 
 namespace Kontinuum.LiveRefutationReceipts
 
 open LeanPoo.Functional.EmpiricalRefutation
+open LeanPoo.Object
 open LeanPoo.Object.CodeContractSyntax
 def turnQuiescentConfigGovernorSubject : CodeSubject :=
   code_subject "turn-quiescent-config-governor"
@@ -33,6 +35,13 @@ def turnQuiescentConfigGovernorReceipt : RefutationReceipt :=
 theorem turnQuiescentConfigGovernor_receipt_admitted :
     turnQuiescentConfigGovernorReceipt.admitted turnQuiescentConfigGovernorSubject turnQuiescentConfigGovernorDigest = true := by
   decide
+
+def turnQuiescentConfigGovernorEntry : CodeBoundEntry :=
+  { layerName := "turn-quiescent-config-governor"
+    subject := turnQuiescentConfigGovernorSubject
+    probes := turnQuiescentConfigGovernorProbes
+    digest := turnQuiescentConfigGovernorDigest
+    receipt := turnQuiescentConfigGovernorReceipt }
 
 def bankedGdnPoolAndSafeQuotientSubject : CodeSubject :=
   code_subject "banked-gdn-pool-and-safe-quotient"
@@ -60,6 +69,13 @@ theorem bankedGdnPoolAndSafeQuotient_receipt_admitted :
     bankedGdnPoolAndSafeQuotientReceipt.admitted bankedGdnPoolAndSafeQuotientSubject bankedGdnPoolAndSafeQuotientDigest = true := by
   decide
 
+def bankedGdnPoolAndSafeQuotientEntry : CodeBoundEntry :=
+  { layerName := "banked-gdn-pool-and-safe-quotient"
+    subject := bankedGdnPoolAndSafeQuotientSubject
+    probes := bankedGdnPoolAndSafeQuotientProbes
+    digest := bankedGdnPoolAndSafeQuotientDigest
+    receipt := bankedGdnPoolAndSafeQuotientReceipt }
+
 def emmuKvBranchStealTableSubject : CodeSubject :=
   code_subject "emmu-kv-branch-steal-table"
     sources: ["runtime/emmu-kv/branch-steal-table.ss" @@ "d6ee25e613c6b412ed1a164ec3823eff"]
@@ -82,6 +98,13 @@ def emmuKvBranchStealTableReceipt : RefutationReceipt :=
 theorem emmuKvBranchStealTable_receipt_admitted :
     emmuKvBranchStealTableReceipt.admitted emmuKvBranchStealTableSubject emmuKvBranchStealTableDigest = true := by
   decide
+
+def emmuKvBranchStealTableEntry : CodeBoundEntry :=
+  { layerName := "emmu-kv-branch-steal-table"
+    subject := emmuKvBranchStealTableSubject
+    probes := emmuKvBranchStealTableProbes
+    digest := emmuKvBranchStealTableDigest
+    receipt := emmuKvBranchStealTableReceipt }
 
 def emmuKvTierDramBankSubject : CodeSubject :=
   code_subject "emmu-kv-tier-dram-bank"
@@ -110,6 +133,13 @@ theorem emmuKvTierDramBank_receipt_admitted :
     emmuKvTierDramBankReceipt.admitted emmuKvTierDramBankSubject emmuKvTierDramBankDigest = true := by
   decide
 
+def emmuKvTierDramBankEntry : CodeBoundEntry :=
+  { layerName := "emmu-kv-tier-dram-bank"
+    subject := emmuKvTierDramBankSubject
+    probes := emmuKvTierDramBankProbes
+    digest := emmuKvTierDramBankDigest
+    receipt := emmuKvTierDramBankReceipt }
+
 def emmuKvTierDiskStoreSubject : CodeSubject :=
   code_subject "emmu-kv-tier-disk-store"
     sources: [
@@ -136,6 +166,13 @@ def emmuKvTierDiskStoreReceipt : RefutationReceipt :=
 theorem emmuKvTierDiskStore_receipt_admitted :
     emmuKvTierDiskStoreReceipt.admitted emmuKvTierDiskStoreSubject emmuKvTierDiskStoreDigest = true := by
   decide
+
+def emmuKvTierDiskStoreEntry : CodeBoundEntry :=
+  { layerName := "emmu-kv-tier-disk-store"
+    subject := emmuKvTierDiskStoreSubject
+    probes := emmuKvTierDiskStoreProbes
+    digest := emmuKvTierDiskStoreDigest
+    receipt := emmuKvTierDiskStoreReceipt }
 
 def emmuKvFabricSessionSubject : CodeSubject :=
   code_subject "emmu-kv-fabric-session"
@@ -165,11 +202,25 @@ def emmuKvFabricSessionReceipt : RefutationReceipt :=
 theorem emmuKvFabricSession_receipt_admitted :
     emmuKvFabricSessionReceipt.admitted emmuKvFabricSessionSubject emmuKvFabricSessionDigest = true := by
   decide
+
+def emmuKvFabricSessionEntry : CodeBoundEntry :=
+  { layerName := "emmu-kv-fabric-session"
+    subject := emmuKvFabricSessionSubject
+    probes := emmuKvFabricSessionProbes
+    digest := emmuKvFabricSessionDigest
+    receipt := emmuKvFabricSessionReceipt }
 def allLiveSubjects : List CodeSubject :=
   [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject ]
 
+def allLiveEntries : List CodeBoundEntry :=
+  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry ]
+
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by
+  decide
+
+theorem all_live_entries_admitted :
+    allLiveEntries.all CodeBoundEntry.admitted = true := by
   decide
 
 end Kontinuum.LiveRefutationReceipts

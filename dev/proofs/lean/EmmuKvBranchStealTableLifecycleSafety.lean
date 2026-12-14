@@ -10,6 +10,8 @@
 -- Zero imports; compiles cleanly with `lean -DwarningAsError=true`.
 -- Zero custom axioms; every theorem is proved constructively.
 
+import LiveRefutationReceipts
+
 namespace EmmuKvBranchStealTableLifecycleSafety
 
 /-- Three-bit branch lease state packed in bits `[63:61]` of the lease word. -/
@@ -383,7 +385,7 @@ private theorem countParked_updateSlotAt (es : List SlotEntry) (idx : Nat) (old 
         clear ih hget hrec
         induction tl with
         | nil => cases hmem
-        | cons a as iha =>
+        | cons a rest iha =>
           simp only [countParked]
           rcases List.mem_cons.mp hmem with rfl | htail
           · cases holdsQsbrPin old.word <;> omega
@@ -753,5 +755,9 @@ theorem blueTeam_post_destroy_firewall_freezes_table
     applySlotStep (safeDestroy t) idx step = safeDestroy t := by
   unfold applySlotStep safeDestroy
   simp
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.emmuKvBranchStealTableEntry
 
 end EmmuKvBranchStealTableLifecycleSafety

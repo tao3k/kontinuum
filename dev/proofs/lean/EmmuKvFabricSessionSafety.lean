@@ -18,6 +18,8 @@
        across unbounded interleaved actor action traces.
 -/
 
+import LiveRefutationReceipts
+
 namespace EmmuKvFabricSessionSafety
 
 -- ============================================================================
@@ -769,5 +771,10 @@ theorem fabricZeroUnownedUnlinkAlways (tr : List FabricAction) :
 theorem fabricZeroForcedOobAlways (tr : List FabricAction) :
     (applyFabricTrace fabricInitState tr).forcedOobCount = 0 :=
   (applyFabricTracePreservesAll tr).2.2.2.2.2.2.2.2.2.2
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.emmuKvFabricSessionEntry
+  extra_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
 
 end EmmuKvFabricSessionSafety

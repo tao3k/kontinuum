@@ -21,6 +21,8 @@
 --      proves `V_N` closure for both federation winners, and proves bit-exact parity
 --      between the O(1) Maxwell observer fastpath and CLOS-MOP generic dispatch.
 
+import LiveRefutationReceipts
+
 namespace ShannonEntropyBpatRedBlue
 
 /-! ## 1. Reusable UMA-Bounded `BankedGdnPool.` Safety (Theorem 50 + [RED-NEG 48]) -/
@@ -335,5 +337,10 @@ theorem red_neg_50_short_suffix_cannot_shadow_canonical_trace_jit :
     arbitrateFed 3 0 10 FedTier.hi6 = FedWinner.traceJit ∧
     arbitrateFed 3 0 10 FedTier.hi6 ≠ FedWinner.suffix := by
   decide
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry: Kontinuum.LiveRefutationReceipts.bankedGdnPoolAndSafeQuotientEntry
+  extra_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance"]
 
 end ShannonEntropyBpatRedBlue
