@@ -47,6 +47,8 @@
   create-trace-jit-wave-bridge
   trace-jit-bridge-reset-context!
   trace-jit-bridge-seed-tokens!
+  trace-jit-bridge-peek-chain!
+  trace-jit-bridge-stage-proposal!
   trace-jit-bridge-propose-chain!
   trace-jit-bridge-observe-committed!
   trace-jit-bridge-trim-ring!
@@ -370,28 +372,24 @@
       keep)))
 
 ;; Query the relocatable L2 Trace-JIT cascade (`W_hi = 6` -> Maxwell-gated `W_lo = 4`,
-;; `Lean Theorem 45`). Writes a valid linear verification chain bounded by hardware
-;; wave caps into `out-toks`/`out-pars` — ALWAYS verified on GPU (`0-ULP`!).
-(def (trace-jit-bridge-propose-chain! (bridge : trace-jit-wave-bridge)
-                                      (cur-tok : :fixnum)
-                                      (out-toks : :s32vector)
-                                      (out-pars : :s32vector)
-                                      (room : :fixnum)
-                                      (has-rec? : :boolean)
-                                      (has-moe? : :boolean)
-                                      (hot? : :boolean := #f))
+;; `Lean Theorem 45`) WITHOUT mutating caller wave buffers or hit counters.
+;; Returns `(values wave-len draft-u32-or-#f tier max-len)` so `DraftFederationArbiter.`
+;; can arbitrate against `SuffixTreeDrafter` before staging (`FourDimFederationAndComposedPvmClosure.lean`).
+(def (trace-jit-bridge-peek-chain! (bridge : trace-jit-wave-bridge)
+                                   (cur-tok : :fixnum)
+                                   (room : :fixnum)
+                                   (has-rec? : :boolean)
+                                   (has-moe? : :boolean)
+                                   (hot? : :boolean := #f)
+                                   (buf-cap : :fixnum := 64))
   (using (b bridge :- trace-jit-wave-bridge)
     (%bridge-ensure-tail-tok! b cur-tok)
-    (set! b.last-hit-tier 'miss)
     (let* ((aw      b.anchor-window)
            (lo-w    b.lo-window)
-           (cap     (fxmin (trace-jit-linear-wave-cap has-rec? has-moe? hot? room)
-                           (fxmin (s32vector-length out-toks) (s32vector-length out-pars))))
+           (cap     (fxmin (trace-jit-linear-wave-cap has-rec? has-moe? hot? room) buf-cap))
            (max-len (fx- cap 1)))
-      (s32vector-set! out-toks 0 cur-tok)
-      (s32vector-set! out-pars 0 -1)
       (if (or (fx<= max-len 0) (and (fx< b.ring-len aw) (or (fx<= lo-w 0) (fx< b.ring-len lo-w))))
-        (values 1 #f)
+        (values 1 #f 'miss max-len)
         (let* ((_p   (set! b.live-proposals (fx+ b.live-proposals 1)))
                (hi-d (if (fx>= b.ring-len aw)
                        (let ((st (fx- b.ring-len aw)) (anc b.anchor-scratch))
@@ -412,15 +410,57 @@
           (let-values (((draft tier)
                         (trace-jit-select-cascade-proposal b.cascade-policy hi-d lo-d allow-lo?)))
             (if (not (u32vector? draft))
-              (values 1 #f)
-              (let ((dn (fxmin max-len (u32vector-length draft))))
-                (do ((i 0 (fx+ i 1))) ((fx>= i dn))
-                  (s32vector-set! out-toks (fx+ i 1) (u32vector-ref draft i))
-                  (s32vector-set! out-pars (fx+ i 1) i))
-                (set! b.last-hit-tier tier)
-                (set! b.live-hits (fx+ b.live-hits 1))
-                (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1)))
-                (values (fx+ 1 dn) #t)))))))))
+              (values 1 #f 'miss max-len)
+              (let ((dn (fxmin max-len (u32vector-length (:- draft :u32vector)))))
+                (if (fx<= dn 0)
+                  (values 1 #f 'miss max-len)
+                  (values (fx+ 1 dn) draft tier max-len))))))))))
+
+;; Commit a winning Trace-JIT proposal returned by `trace-jit-bridge-peek-chain!`
+;; into `out-toks`/`out-pars` and record hit telemetry (ALWAYS GPU `0-ULP` verified).
+(def (trace-jit-bridge-stage-proposal! (bridge : trace-jit-wave-bridge)
+                                       (cur-tok : :fixnum)
+                                       draft
+                                       (tier : :symbol)
+                                       (out-toks : :s32vector)
+                                       (out-pars : :s32vector)
+                                       (max-len : :fixnum))
+  (using (b bridge :- trace-jit-wave-bridge)
+    (s32vector-set! out-toks 0 cur-tok)
+    (s32vector-set! out-pars 0 -1)
+    (if (not (u32vector? draft))
+      (begin
+        (set! b.last-hit-tier 'miss)
+        (values 1 #f))
+      (let* ((dv  (:- draft :u32vector))
+             (cap (fxmin max-len (fx- (fxmin (s32vector-length out-toks) (s32vector-length out-pars)) 1)))
+             (dn  (fxmin cap (u32vector-length dv))))
+        (if (fx<= dn 0)
+          (begin
+            (set! b.last-hit-tier 'miss)
+            (values 1 #f))
+          (begin
+            (do ((i 0 (fx+ i 1))) ((fx>= i dn))
+              (s32vector-set! out-toks (fx+ i 1) (u32vector-ref dv i))
+              (s32vector-set! out-pars (fx+ i 1) i))
+            (set! b.last-hit-tier tier)
+            (set! b.live-hits (fx+ b.live-hits 1))
+            (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1)))
+            (values (fx+ 1 dn) #t)))))))
+
+;; Query & immediately stage a linear macro-draft chain bounded by hardware wave caps.
+(def (trace-jit-bridge-propose-chain! (bridge : trace-jit-wave-bridge)
+                                      (cur-tok : :fixnum)
+                                      (out-toks : :s32vector)
+                                      (out-pars : :s32vector)
+                                      (room : :fixnum)
+                                      (has-rec? : :boolean)
+                                      (has-moe? : :boolean)
+                                      (hot? : :boolean := #f))
+  (let ((bcap (fxmin (s32vector-length out-toks) (s32vector-length out-pars))))
+    (let-values (((_wn draft tier max-len)
+                  (trace-jit-bridge-peek-chain! bridge cur-tok room has-rec? has-moe? hot? bcap)))
+      (trace-jit-bridge-stage-proposal! bridge cur-tok draft tier out-toks out-pars max-len))))
 
 ;; Observe GPU-committed target-verified tokens `[out-accepted[0 .. n-acc-1]]`.
 (def (trace-jit-bridge-observe-committed! (bridge : trace-jit-wave-bridge)
@@ -559,6 +599,8 @@
   create:              create-trace-jit-wave-bridge
   reset-context!:      trace-jit-bridge-reset-context!
   seed-tokens!:        trace-jit-bridge-seed-tokens!
+  peek-chain!:         trace-jit-bridge-peek-chain!
+  stage-proposal!:     trace-jit-bridge-stage-proposal!
   propose-chain!:      trace-jit-bridge-propose-chain!
   observe-committed!:  trace-jit-bridge-observe-committed!
   trim-ring!:          trace-jit-bridge-trim-ring!

@@ -52,6 +52,7 @@
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/draft-federation-arbiter
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
 
 (export live-session-trace-jit-metal-bench-test)
@@ -407,7 +408,7 @@
                                   ;; Target GPU verification rejects poisoned tokens and commits exact 0-ULP!
                                   (check poison-toks => exact-toks)))
 
-                              ;; Opt-In `Canonical-Quotient-0-ULP` live Metal 3 compatibility check
+                              ;; Opt-In `Canonical-Quotient-0-ULP` live Metal 3 parity check
                               (let* ((qs (make-bpe-quotient-session
                                            64 (lambda (t) (string-append "tok_" (number->string t)))
                                            policy: 'prose-lexical)))
@@ -417,10 +418,38 @@
                                               (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 32)))
                                   (check q-toks => exact-toks)
                                   (check q-waves => 2)
-                                  (check q-tj => 2))))))))))
+                                  (check q-tj => 2)))
+                              ;; Wave D6: Live anti-shadowing on Metal 3 (`[RED-NEG 56]`):
+                              ;; Prompt embeds a short verbatim repeat `(21 22)` that triggers
+                              ;; `SuffixTreeDrafter` mid-turn (`sx-n = 2`), while `W6` holds
+                              ;; a promoted `16`-token cartridge -> `DraftFederationArbiter.`
+                              ;; lets `W6` win and still completes `32` tokens in `2` waves!
+                              (jacobi-metal-set-quotient! jdrv-b #f)
+                              (let ((shadow-p (s32vector 21 22 54 55 0 1 2 3 4 5)))
+                                (let-values (((s-toks s-waves s-tj)
+                                              (%run-live-session-turn! ws-b prog-b tenc-b shadow-p 32)))
+                                  (check s-toks => exact-toks)
+                                  (check s-waves => 2)
+                                  (check s-tj => 2))))))))))
                 (lambda ()
                   (gpu-prog-close! prog-a) (gguf-mmap-store-close! st-a)
                   (gpu-prog-close! prog-b) (gguf-mmap-store-close! st-b)))))
           (lambda ()
             (when (file-exists? p-a) (delete-file p-a))
-            (when (file-exists? p-b) (delete-file p-b))))))))
+            (when (file-exists? p-b) (delete-file p-b))))))
+    (test-case "2. Wave D6 Length/ROI Draft-Federation Arbitration ([RED-NEG 56..58])"
+      ;; [RED-NEG 56]: Promoted `W6` `16`-token macro-draft beats short suffix repeats
+      (check (draft-federation-arbitrate DraftFederationArbiter. 2 0 16 'hi6) => 'trace-jit)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 4 1 16 'hi6) => 'trace-jit)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 8 2 16 'hi6) => 'trace-jit)
+      ;; Equal or shorter `W6` yields to in-context `SuffixTree`
+      (check (draft-federation-arbitrate DraftFederationArbiter. 8 0 8 'hi6) => 'suffix)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 8 2 10 'hi6) => 'suffix)
+      ;; [RED-NEG 57]: `W4` never overrides branched suffix trees and requires 2x margin on linear
+      (check (draft-federation-arbitrate DraftFederationArbiter. 8 0 10 'lo4) => 'suffix)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 4 0 8 'lo4) => 'trace-jit)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 2 1 16 'lo4) => 'suffix)
+      ;; Cold fallback (`sx <= 1`): any valid hit wins, miss returns `'none`
+      (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 8 'hi6) => 'trace-jit)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 8 'lo4) => 'trace-jit)
+      (check (draft-federation-arbitrate DraftFederationArbiter. 1 0 1 'miss) => 'none))))

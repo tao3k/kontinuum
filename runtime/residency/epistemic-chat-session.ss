@@ -176,6 +176,9 @@
                                  trace-jit-opt:   (trace-jit-opt #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
+         ;; Eagerly trigger topology scan so `gpu-program-has-moe?` is exact before
+         ;; `Q4_0_GPU` mode selection, PVM bank creation, Super32, and warmup (`[RED-NEG 59]`).
+         (_topo  (when g (gpu-prog-has-recurrent? g)))
          (tenc   (make-metal-tape-encoder g))
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))

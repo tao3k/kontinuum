@@ -84,6 +84,7 @@
         "features/gguf-tokenizer/tokenizer"
         "features/gguf-tokenizer/types"
         "features/jacobi-lookahead/device-driver"
+        "features/jacobi-lookahead/draft-federation-arbiter"
         "features/jacobi-lookahead/engine"
         "features/jacobi-lookahead/interface"
         "features/jacobi-lookahead/objects"

@@ -35,6 +35,7 @@
         "types.ss"
         "engine.ss"
         "device-driver.ss"
+        "draft-federation-arbiter.ss"
         "suffix-tree-drafter.ss")
 
 (export
@@ -606,24 +607,16 @@
                                        s.entropy-gov sx-ml sx-n hot? #f)))
                      (sx-n-eff  (if sx-admit? sx-n 1))
                      (sx-br-eff (if sx-admit? sx-br 0)))
-              (let-values (((tj-n tj-hit?)
-                            (if (and (fx<= sx-n-eff 1) s.trace-jit-opt)
-                              (trace-jit-bridge-propose-chain!
-                                s.trace-jit-opt cur-tok s.v-toks-buf s.v-pars-buf
-                                room has-r? has-m? hot?)
-                              (values 1 #f))))
+              (let-values (((fed-win fed-n fed-br tj-hit?)
+                            (draft-federation-select-wave!
+                              DraftFederationArbiter. s.suffix-drv ring tlen cur-tok
+                              sx-n-eff sx-br-eff wave-cap cold-cap hot?
+                              s.turn-tokens-emitted s.trace-jit-opt
+                              s.v-toks-buf s.v-pars-buf room has-r? has-m?)))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
-                              ((fx> sx-n-eff 1)
-                               (if (and has-r? (fx> sx-br-eff 0) (fx> sx-n-eff 8))
-                                 (let-values (((n8 b8 _m8)
-                                               (suffix-drafter-propose-from-root!
-                                                 s.suffix-drv ring tlen cur-tok 0
-                                                 s.v-toks-buf s.v-pars-buf 1 (fxmin 8 wave-cap) 2 #t cold-cap hot?
-                                                 s.turn-tokens-emitted)))
-                                   (values n8 b8 0))
-                                 (values sx-n-eff sx-br-eff 0)))
-                              (tj-hit? (values tj-n 0 0))
+                              ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
+                               (values fed-n fed-br 0))
                               ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
                                     (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                (let-values (((en el _hb)
