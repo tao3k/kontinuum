@@ -138,14 +138,16 @@
 ;; Hash ONLY the trailing `window` tokens of `context-tokens`, completely
 ;; independent of global prefix `[0 .. len - window - 1]` or absolute position.
 (def (trace-jit-anchor-hash context-tokens (window : :fixnum := 6)) => :integer
-  (let* ((u32   (%seq->u32v context-tokens))
-         (n     (u32vector-length u32))
-         (w     (fxmax 1 (fxmin window n)))
-         (start (fx- n w)))
-    (let lp ((i start) (h (%fnv63-step +jit-fnv-offset+ w)))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1) (%fnv63-step h (u32vector-ref u32 i)))))))
+  (let* ((u32 (%seq->u32v context-tokens))
+         (n   (u32vector-length u32)))
+    (if (fx= n 0)
+      (%fnv63-step +jit-fnv-offset+ 0)
+      (let* ((w     (fxmin (fxmax 1 window) n))
+             (start (fx- n w)))
+        (let lp ((i start) (h (%fnv63-step +jit-fnv-offset+ w)))
+          (if (fx>= i n)
+            h
+            (lp (fx+ i 1) (%fnv63-step h (u32vector-ref u32 i)))))))))
 
 ;; ── Relocatable Macro-Draft Cartridge & L2 Trace JIT Table ──────────────────
 
@@ -200,11 +202,11 @@
 (def (%evict-lru-table-if-full! (tbl : :t) (cap : :fixnum) (sess-tbl : :t))
   (when (fx>= (hash-length tbl) cap)
     (let ((oldest-k #f)
-          (oldest-t #x3FFFFFFF))
+          (oldest-t 0))
       (hash-for-each
         (lambda (k c)
           (let ((tk (trace-cartridge-last-tick c)))
-            (when (fx< tk oldest-t)
+            (when (or (not oldest-k) (fx< tk oldest-t))
               (set! oldest-t tk)
               (set! oldest-k k))))
         tbl)
@@ -307,7 +309,7 @@
                           (hash-put! act ah fresh)
                           'promoted)
                         (begin
-                          (%evict-candidates-if-full! jit)
+                          (unless c-entry (%evict-candidates-if-full! jit))
                           (hash-put! cand ah fresh)
                           'staged-new))))))))))))))
 
@@ -445,7 +447,7 @@
       (%put-u64-le! buf 8  model-fingerprint)
       (%put-u64-le! buf 16 (trace-cartridge-anchor-hash cartridge))
       (%put-u16-le! buf 24 n)
-      (%put-u16-le! buf 26 (fxmin 65535 (trace-cartridge-k-anonymity cartridge)))
+      (%put-u16-le! buf 26 (fxmax 0 (fxmin 65535 (trace-cartridge-k-anonymity cartridge))))
       (let lp ((i 0))
         (when (fx< i n)
           (%put-u32-le! buf (fx+ 28 (fx* i 4)) (u32vector-ref toks i))
@@ -542,24 +544,45 @@
          (values #f 'non-idempotent-canonical-frame))
         (else
          (let* ((act      (epistemic-trace-jit-active jit))
+                (cand     (epistemic-trace-jit-candidates jit))
                 (ah       (trace-cartridge-anchor-hash cart))
-                (existing (hash-get act ah)))
-           (if (and existing
-                    (not (trace-cartridge-from-gossip? existing))
-                    (not (%u32v-equal? (trace-cartridge-tokens existing)
-                                       (trace-cartridge-tokens cart))))
-             (begin
-               (epistemic-trace-jit-gossip-rejected-set! jit
-                 (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
-               (values #f 'local-verified-conflict))
-             (let ((tick (fx+ (epistemic-trace-jit-clock-tick jit) 1)))
-               (epistemic-trace-jit-clock-tick-set! jit tick)
-               (trace-cartridge-last-tick-set! cart tick)
-               (%evict-lru-if-full! jit)
-               (hash-put! act ah cart)
-               (epistemic-trace-jit-gossip-admitted-set! jit
-                 (fx+ (epistemic-trace-jit-gossip-admitted jit) 1))
-               (values #t 'admitted)))))))))
+                (existing (hash-get act ah))
+                (frame-w  (trace-jit-gossip-frame-window frame)))
+           (cond
+             ((and existing
+                   (not (trace-cartridge-from-gossip? existing))
+                   (not (%u32v-equal? (trace-cartridge-tokens existing)
+                                      (trace-cartridge-tokens cart))))
+              (epistemic-trace-jit-gossip-rejected-set! jit
+                (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
+              (values #f 'local-verified-conflict))
+             ((not (fx= frame-w (epistemic-trace-jit-anchor-window jit)))
+              (epistemic-trace-jit-gossip-rejected-set! jit
+                (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
+              (values #f 'anchor-window-mismatch))
+             ;; Preserve local verified authority (`from-gossip? = #f`): never downgrade
+             ;; a locally verified cartridge to gossip-origin on matching tokens, blocking
+             ;; two-step Byzantine overwrite attacks.
+             ((and existing (not (trace-cartridge-from-gossip? existing)))
+              (let ((tick (fx+ (epistemic-trace-jit-clock-tick jit) 1)))
+                (epistemic-trace-jit-clock-tick-set! jit tick)
+                (trace-cartridge-last-tick-set! existing tick)
+                (trace-cartridge-k-anonymity-set! existing
+                  (fxmax (trace-cartridge-k-anonymity existing)
+                         (trace-cartridge-k-anonymity cart)))
+                (epistemic-trace-jit-gossip-admitted-set! jit
+                  (fx+ (epistemic-trace-jit-gossip-admitted jit) 1))
+                (values #t 'admitted)))
+             (else
+              (let ((tick (fx+ (epistemic-trace-jit-clock-tick jit) 1)))
+                (epistemic-trace-jit-clock-tick-set! jit tick)
+                (trace-cartridge-last-tick-set! cart tick)
+                (hash-remove! cand ah)
+                (unless existing (%evict-lru-if-full! jit))
+                (hash-put! act ah cart)
+                (epistemic-trace-jit-gossip-admitted-set! jit
+                  (fx+ (epistemic-trace-jit-gossip-admitted jit) 1))
+                (values #t 'admitted))))))))))
 
 (def (trace-jit-stats (jit : epistemic-trace-jit))
   (let* ((props (epistemic-trace-jit-proposals jit))

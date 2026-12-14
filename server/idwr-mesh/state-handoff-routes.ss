@@ -100,7 +100,9 @@
                     (list->hash-table '(("ok" . #f) ("error" . "export_disabled_while_sleeping")))
                     '()))
              ((or (not rec)
-                  (and (> exp-dom 0)
+                  (not (fixnum? exp-dom))
+                  (fx< exp-dom 0)
+                  (and (fx> exp-dom 0)
                        (.ref hproto 'strict-tenant-domain-match)
                        (not (= (state-handoff-alist-ref rec 'tenant-domain -1) exp-dom))))
               (list "404 Not Found"
@@ -198,31 +200,35 @@
                         (migrated-from        . ,src)
                         (children-box         . ,(box 0))))
                  (status (state-handoff-store-import! gw rid dom rec)))
-            (if (eq? status 'tenant-conflict)
-              (begin
-                (audit-trail-record-event! gw "state_handoff_tenant_conflict_409" 409 rl "cluster-handoff" dom rid)
-                (list "409 Conflict"
-                      (list->hash-table
-                        `(("ok"          . #f)
-                          ("error"       . "tenant_domain_conflict")
-                          ("response_id" . ,rid)))
-                      '()))
-              (begin
-                (audit-trail-record-event! gw "state_handoff_import" 200 rl "cluster-handoff" dom rid)
-                (list "200 OK"
-                      (list->hash-table
-                        `(("ok"              . #t)
-                          ("migrated"        . #t)
-                          ("reimported"      . ,(eq? status 'reimported))
-                          ("cache_engine"    . "emmu-cache")
-                          ("response_id"     . ,rid)
-                          ("tenant_domain"   . ,dom)
-                          ("source_node_id"  . ,src)
-                          ("target_node_id"  . ,(state-handoff-node-id gw))
-                          ("envelope_sha256" . ,seal)))
-                      `((,(.ref hproto 'state-migrated-header) . "true")
-                        (,(.ref hproto 'source-node-header)    . ,src)
-                        (,(.ref hproto 'envelope-seal-header)  . ,seal))))))))))))
+            (cond
+             ((eq? status 'invalid-tenant-domain)
+              (list "400 Bad Request"
+                    (list->hash-table '(("ok" . #f) ("error" . "invalid_handoff_envelope")))
+                    '()))
+             ((eq? status 'tenant-conflict)
+              (audit-trail-record-event! gw "state_handoff_tenant_conflict_409" 409 rl "cluster-handoff" dom rid)
+              (list "409 Conflict"
+                    (list->hash-table
+                      `(("ok"          . #f)
+                        ("error"       . "tenant_domain_conflict")
+                        ("response_id" . ,rid)))
+                    '()))
+             (else
+              (audit-trail-record-event! gw "state_handoff_import" 200 rl "cluster-handoff" dom rid)
+              (list "200 OK"
+                    (list->hash-table
+                      `(("ok"              . #t)
+                        ("migrated"        . #t)
+                        ("reimported"      . ,(eq? status 'reimported))
+                        ("cache_engine"    . "emmu-cache")
+                        ("response_id"     . ,rid)
+                        ("tenant_domain"   . ,dom)
+                        ("source_node_id"  . ,src)
+                        ("target_node_id"  . ,(state-handoff-node-id gw))
+                        ("envelope_sha256" . ,seal)))
+                    `((,(.ref hproto 'state-migrated-header) . "true")
+                      (,(.ref hproto 'source-node-header)    . ,src)
+                      (,(.ref hproto 'envelope-seal-header)  . ,seal))))))))))))
 
 (def (%handle-state-evict! gw rl body)
   (if (not (state-handoff-body-within-limit? body +state-handoff-default-max-control-bytes+))

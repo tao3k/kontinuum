@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Fourteen Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Seventeen Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -110,7 +110,25 @@ bind_code_protocol counterfactualCausalRefutationProtocol (Nat × Nat, Bool)
   require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
                    concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Fourteen Live Subsystems -/
+bind_code_protocol stateHandoffSyncAndSealProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          stateHandoffSyncAndSealEntry
+  require_probes: [boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink",
+                   concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress"]
+
+bind_code_protocol epistemicTraceJitGossipProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          epistemicTraceJitGossipEntry
+  require_probes: [boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor",
+                   faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence"]
+
+bind_code_protocol prewarmEgraphAutolockProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          prewarmEgraphAutolockEntry
+  require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
+                   faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seventeen Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries

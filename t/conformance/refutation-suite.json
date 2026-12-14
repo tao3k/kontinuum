@@ -264,6 +264,63 @@
         "anchor": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 1 else preExecRefutations,",
         "mutant": "preExecRefutations' = if (not(alreadyForbidden) and isDoomed) preExecRefutations + 2 else preExecRefutations,"
       }
+    },
+    {
+      "name": "state-handoff-sync-and-seal",
+      "spec": "dev/proofs/quint/state_handoff_sync_seal_spec.qnt",
+      "main": "state_handoff_sync_seal_spec",
+      "traces": 10,
+      "maxSteps": 30,
+      "sources": [
+        "server/idwr-mesh/state-handoff-state.ss",
+        "server/idwr-mesh/state-handoff-routes.ss",
+        "server/idwr-mesh/state-handoff-codec.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/state-handoff-sync-seal-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "tenantConflictRejects' = tenantConflictRejects + 1,",
+        "mutant": "tenantConflictRejects' = tenantConflictRejects + 2,"
+      }
+    },
+    {
+      "name": "epistemic-trace-jit-gossip",
+      "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/persistent_cps_mimo_trace_jit.qnt",
+      "main": "persistent_cps_mimo_trace_jit",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "runtime/decode/epistemic-trace-jit.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/epistemic-trace-jit-gossip-itf-conformance.ss"
+      ],
+      "fault": {
+        "anchor": "totalVerifiedSteps' = (totalVerifiedSteps + 1),",
+        "mutant": "totalVerifiedSteps' = (totalVerifiedSteps + 2),"
+      }
+    },
+    {
+      "name": "prewarm-egraph-autolock",
+      "spec": "dev/proofs/quint/persistent-cps-mimo-trace-jit/prewarm_egraph_autolock.qnt",
+      "main": "prewarm_egraph_autolock",
+      "traces": 10,
+      "maxSteps": 25,
+      "sources": [
+        "runtime/decode/prewarm-egraph-autolock.ss"
+      ],
+      "implCmd": "gxi",
+      "implArgs": [
+        "t/conformance/prewarm-egraph-autolock-itf-conformance.ss"
+      ],
+      "batchTraces": true,
+      "fault": {
+        "anchor": "progPos' = initProgPos,",
+        "mutant": "progPos' = initProgPos + 1,"
+      }
     }
   ]
 }

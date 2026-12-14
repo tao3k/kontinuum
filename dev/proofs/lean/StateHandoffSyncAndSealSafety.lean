@@ -15,8 +15,11 @@
     5. Synchronized sleep-state export gating (eliminating TOCTOU exports while
        sleeping when disabled).
 
-  Zero imports, complete machine-checked proofs, zero ASCII digits in public IDs.
+  Complete machine-checked proofs, zero ASCII digits in public IDs.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Proofs.Lean.Server.IdwrMesh.StateHandoffSyncAndSealSafety
 
@@ -438,5 +441,19 @@ theorem protoEpoch_monotonic (st : HandoffState) (act : HandoffAction) :
     st.protoEpoch ≤ (applyHandoffAction st act).protoEpoch := by
   cases act <;> simp only [applyHandoffAction] <;>
     repeat (first | split | exact Nat.le_refl _ | exact Nat.le_succ _)
+
+/-! ### 5. Code-Bound Empirical Contract Grounding (`LeanPoo.Verification`) -/
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  stateHandoffSyncAndSealEntry
+  proves: [inventoryReturnedCount_bounded,
+           initHandoffState_satisfiesInv,
+           reachableHandoffState_satisfiesInv,
+           crossTenantImport_neverOverwritesOwner,
+           tamperedImport_neverMutatesStore,
+           sleepingExportDisabled_blocksExport,
+           protoEpoch_monotonic]
 
 end Proofs.Lean.Server.IdwrMesh.StateHandoffSyncAndSealSafety

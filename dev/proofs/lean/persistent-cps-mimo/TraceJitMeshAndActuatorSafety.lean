@@ -15,6 +15,8 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.PersistentCpsMimo.TraceJitMeshAndActuator
 
@@ -457,5 +459,18 @@ theorem unified_plane_anti_entropy_lifecycle_and_quarantine_isolation
     by_cases hG : ((tenantDomain == 0) || tenantQuarantined) = true
     · simp [hG, hCleanSt]
     · simp [hG, hCleanSt, hMesh.1]
+
+/-! ## 4. Code-Bound Empirical Contract Grounding (`LeanPoo.Verification`) -/
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  epistemicTraceJitGossipEntry
+  proves: [gossip_cartridge_admission_fail_closed,
+           gossip_rejects_oversized_or_unsealed_or_cross_model,
+           strict_trace_jit_always_commits_exact_target_and_demotes_on_mismatch,
+           quotient_trace_jit_commits_canonical_class_on_match,
+           post_compaction_trace_hit_requires_zero_prefix_and_zero_kv_splice,
+           tcp_trace_gossip_wire_fail_closed_and_replay_safe]
 
 end Kontinuum.PersistentCpsMimo.TraceJitMeshAndActuator

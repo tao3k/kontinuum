@@ -26,6 +26,8 @@ import LeanPoo.C4.VerifiedOrder
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
 import LeanPoo.Proof.Invalidation
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.PersistentCpsMimo.PrewarmEgraphAutoLock
 
@@ -361,5 +363,17 @@ theorem runBoundedTopKProbes_bounds_and_restores
     · rename_i hCond
       exact ih _ (Nat.succ_le_of_lt hCond.1) hCond.2
     · exact ⟨hK, hT, rfl, rfl, rfl, rfl⟩
+
+/-! ## 5. Code-Bound Empirical Contract Grounding (`LeanPoo.Verification`) -/
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry:  prewarmEgraphAutolockEntry
+  proves: [prewarm_autolock_preserves_frozen_weights_and_kv,
+           prewarm_autolock_invalidation_exact,
+           prewarm_autolock_winner_zero_ulp_and_strict_speedup,
+           prewarm_autolock_fails_closed_when_no_faster_zero_ulp,
+           runBoundedTopKProbes_bounds_and_restores]
 
 end Kontinuum.PersistentCpsMimo.PrewarmEgraphAutoLock
