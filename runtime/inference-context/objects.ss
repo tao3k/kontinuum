@@ -305,19 +305,19 @@
     (else #f)))
 
 (.def OrgContextIrEngine.
-  create-snapshot: make-empty-org-context-snapshot
-  find-atom: org-snapshot-find-atom
+  snapshot-factory: make-empty-org-context-snapshot
+  atom-lookup: org-snapshot-find-atom
   atom-count: org-snapshot-atom-count
   total-bytes: org-snapshot-total-bytes
   edge-count: org-snapshot-edge-count
   scc-zero?: org-snapshot-scc-zero?
-  has-edge?: org-snapshot-has-edge?
-  add-atom: org-context-add-atom
-  extend-causal-branch: org-context-extend-causal-branch
-  add-certified-edge: org-context-add-certified-edge
-  retract-epoch: org-context-retract-epoch
+  edge-membership: org-snapshot-has-edge?
+  atom-admission: org-context-add-atom
+  causal-branch-extension: org-context-extend-causal-branch
+  certified-edge-admission: org-context-add-certified-edge
+  epoch-retraction: org-context-retract-epoch
   mvcc-commit: org-context-mvcc-commit
-  pin-reader-epoch: org-context-pin-reader-epoch
-  release-reader-epoch: org-context-release-reader-epoch
-  qsbr-can-reclaim?: org-context-qsbr-can-reclaim?
-  qsbr-reclaim-slab: org-context-qsbr-reclaim-slab)
+  reader-epoch-pin: org-context-pin-reader-epoch
+  reader-epoch-release: org-context-release-reader-epoch
+  qsbr-reclaim-predicate: org-context-qsbr-can-reclaim?
+  qsbr-slab-reclamation: org-context-qsbr-reclaim-slab)

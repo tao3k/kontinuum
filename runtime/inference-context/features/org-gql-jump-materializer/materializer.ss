@@ -60,13 +60,13 @@
                                      (max-hops : :fixnum))
   => :list
   (using (s snap :- org-context-snapshot)
-    (let ((dedup-add (lambda (id acc) (if (member id acc) acc (cons id acc)))))
+    (let ((dedup-add (lambda (id (acc : :list)) => :list (if (member id acc) acc (cons id acc)))))
       (let lp ((hop 0 :- :fixnum)
                (frontier seed-ids :- :list)
                (visited seed-ids :- :list))
         => :list
         (if (or (fx>= hop max-hops) (null? frontier))
-          (c4-stable-sort visited string<?)
+          (:- (c4-stable-sort visited string<?) :list)
           (let ((next-frontier
                  (let lp-e ((es s.edges) (nf '() :- :list))
                    => :list
@@ -118,7 +118,7 @@
             (let lp ((xs sem-scored) (acc '() :- :list))
               => :list
               (if (null? xs)
-                (c4-stable-sort acc string<?)
+                (:- (c4-stable-sort acc string<?) :list)
                 (let ((aid (caar xs)))
                   (if (member aid sym-ids)
                     (lp (cdr xs) acc)

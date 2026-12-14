@@ -211,7 +211,7 @@
                (visited  (list target-id) :- :list))
         => :list
         (if (null? frontier)
-          (c4-stable-sort visited string<?)
+          (:- (c4-stable-sort visited string<?) :list)
           (let ((next-f
                  (let lp-e ((es s.edges) (acc '() :- :list)) => :list
                    (if (null? es)

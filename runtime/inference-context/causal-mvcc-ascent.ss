@@ -185,10 +185,16 @@
 ;; 3. F7: Wait-Free CAS-COW MVCC Multi-Agent Store & Epoch/QSBR Reclamation
 ;; ============================================================================
 
+;; Unified immutable snapshot for linearizable single-atom CAS-COW MVCC + QSBR
+;; (`UnifiedAtomicIcsStoresSafety.lean` Theorems 1..2 & `[RED-NEG-QSBR-SPLIT]`).
+(defstruct ics-mvcc-qsbr-state
+  ((snap    : ics-mvcc-snapshot) ;; immutable MVCC snapshot
+   (readers : :list)             ;; immutable alist `((reader-id . pinned-epoch) ...)`
+   (retired : :list))            ;; immutable list of `ics-qsbr-slab-entry`
+  final: #t)
+
 (defstruct ics-mvcc-qsbr-store
-  ((snap-box    :~ atomic-box?)  ;; holds `ics-mvcc-snapshot`
-   (readers-box :~ atomic-box?)  ;; holds alist `((reader-id . pinned-epoch) ...)`
-   (retired-box :~ atomic-box?)) ;; holds list of `ics-qsbr-slab-entry`
+  ((state-box :~ atomic-box?)) ;; single atomic-box holding `ics-mvcc-qsbr-state`
   final: #t)
 
 (def (%copy-ht-add (ht :~ hash-table?) (k : :string) (v : :string)) => :t
@@ -199,12 +205,15 @@
 
 (def (create-ics-mvcc-qsbr-store (anchor-digest : :string)) => ics-mvcc-qsbr-store
   (make-ics-mvcc-qsbr-store
-    (make-atomic-box (make-ics-mvcc-snapshot 1 anchor-digest (make-hash-table) "root"))
-    (make-atomic-box '())
-    (make-atomic-box '())))
+    (make-atomic-box
+      (make-ics-mvcc-qsbr-state
+        (make-ics-mvcc-snapshot 1 anchor-digest (make-hash-table) "root")
+        '()
+        '()))))
 
 (def (ics-mvcc-current-snapshot (store : ics-mvcc-qsbr-store)) => ics-mvcc-snapshot
-  (atomic-box-ref (ics-mvcc-qsbr-store-snap-box store) (memory-order acquire)))
+  (ics-mvcc-qsbr-state-snap
+    (atomic-box-ref (ics-mvcc-qsbr-store-state-box store) (memory-order acquire))))
 
 ;; Fork an isolated copy-on-write agent view atop a base snapshot (`0` cross-agent bleed).
 (def (ics-mvcc-fork-agent-view
@@ -219,42 +228,57 @@
       (%copy-ht-add s.stratum-one atom-id new-digest)
       agent-id)))
 
-;; Wait-free CAS-COW Stratum-1 commit preserving immutable Stratum-0 `anchor-digest`.
+;; Single-atom wait-free CAS-COW Stratum-1 commit preserving immutable Stratum-0 `anchor-digest`.
 (def (ics-mvcc-commit-stratum-one!
        (store : ics-mvcc-qsbr-store)
        (agent-id : :string)
        (atom-id : :string)
        (new-digest : :string)) => ics-mvcc-snapshot
-  (let ((box (ics-mvcc-qsbr-store-snap-box store)))
+  (let ((sbox (ics-mvcc-qsbr-store-state-box store)))
     (let loop ()
-      (let* ((old (atomic-box-ref box (memory-order acquire)))
-             (nxt (ics-mvcc-fork-agent-view old agent-id atom-id new-digest)))
-        (if (eq? (atomic-box-compare-and-swap! box old nxt (memory-order acquire-release)) old)
-          nxt
+      (let* ((old (atomic-box-ref sbox (memory-order acquire)))
+             (nxt-snap (ics-mvcc-fork-agent-view
+                         (ics-mvcc-qsbr-state-snap old) agent-id atom-id new-digest))
+             (nxt (make-ics-mvcc-qsbr-state
+                    nxt-snap
+                    (ics-mvcc-qsbr-state-readers old)
+                    (ics-mvcc-qsbr-state-retired old))))
+        (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
+          nxt-snap
           (loop))))))
 
+;; Single-atom pin: reads `cur.snap.epoch` and pins `(reader-id . epoch)` in ONE CAS
+;; so a reader can never pin a stale epoch whose slabs were already reclaimed.
 (def (ics-mvcc-pin-reader!
        (store : ics-mvcc-qsbr-store)
        (reader-id : :string)) => :fixnum
-  (let* ((snap  (ics-mvcc-current-snapshot store))
-         (ep    (ics-mvcc-snapshot-epoch snap))
-         (rbox  (ics-mvcc-qsbr-store-readers-box store)))
+  (let ((sbox (ics-mvcc-qsbr-store-state-box store)))
     (let loop ()
-      (let* ((old (atomic-box-ref rbox (memory-order acquire)))
-             (flt (filter (lambda (p) (not (string=? (car p) reader-id))) old))
-             (nxt (cons (cons reader-id ep) flt)))
-        (if (eq? (atomic-box-compare-and-swap! rbox old nxt (memory-order acquire-release)) old)
+      (let* ((old (atomic-box-ref sbox (memory-order acquire)))
+             (ep  (ics-mvcc-snapshot-epoch (ics-mvcc-qsbr-state-snap old)))
+             (flt (filter (lambda (p) (not (string=? (car p) reader-id)))
+                          (ics-mvcc-qsbr-state-readers old)))
+             (nxt (make-ics-mvcc-qsbr-state
+                    (ics-mvcc-qsbr-state-snap old)
+                    (cons (cons reader-id ep) flt)
+                    (ics-mvcc-qsbr-state-retired old))))
+        (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
           ep
           (loop))))))
 
 (def (ics-mvcc-unpin-reader!
        (store : ics-mvcc-qsbr-store)
        (reader-id : :string)) => :boolean
-  (let ((rbox (ics-mvcc-qsbr-store-readers-box store)))
+  (let ((sbox (ics-mvcc-qsbr-store-state-box store)))
     (let loop ()
-      (let* ((old (atomic-box-ref rbox (memory-order acquire)))
-             (nxt (filter (lambda (p) (not (string=? (car p) reader-id))) old)))
-        (if (eq? (atomic-box-compare-and-swap! rbox old nxt (memory-order acquire-release)) old)
+      (let* ((old (atomic-box-ref sbox (memory-order acquire)))
+             (nxt-r (filter (lambda (p) (not (string=? (car p) reader-id)))
+                            (ics-mvcc-qsbr-state-readers old)))
+             (nxt (make-ics-mvcc-qsbr-state
+                    (ics-mvcc-qsbr-state-snap old)
+                    nxt-r
+                    (ics-mvcc-qsbr-state-retired old))))
+        (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
           #t
           (loop))))))
 
@@ -262,13 +286,16 @@
        (store : ics-mvcc-qsbr-store)
        (slab-id : :string)
        (byte-size : :fixnum)) => ics-qsbr-slab-entry
-  (let* ((ep    (ics-mvcc-snapshot-epoch (ics-mvcc-current-snapshot store)))
-         (entry (make-ics-qsbr-slab-entry slab-id ep byte-size))
-         (tbox  (ics-mvcc-qsbr-store-retired-box store)))
+  (let ((sbox (ics-mvcc-qsbr-store-state-box store)))
     (let loop ()
-      (let* ((old (atomic-box-ref tbox (memory-order acquire)))
-             (nxt (cons entry old)))
-        (if (eq? (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release)) old)
+      (let* ((old   (atomic-box-ref sbox (memory-order acquire)))
+             (ep    (ics-mvcc-snapshot-epoch (ics-mvcc-qsbr-state-snap old)))
+             (entry (make-ics-qsbr-slab-entry slab-id ep byte-size))
+             (nxt   (make-ics-mvcc-qsbr-state
+                      (ics-mvcc-qsbr-state-snap old)
+                      (ics-mvcc-qsbr-state-readers old)
+                      (cons entry (ics-mvcc-qsbr-state-retired old)))))
+        (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
           entry
           (loop))))))
 
@@ -278,25 +305,33 @@
        (active-reader-epochs : :list)) => :boolean
   (org-context-qsbr-can-reclaim? retire-epoch active-reader-epochs))
 
-;; Reclaims strictly those retired slabs cleared by ALL currently pinned readers.
+;; Single-atom QSBR reclamation: validates `retire-epoch < cur-epoch` AND every
+;; active pinned reader's epoch from the SAME atomic state snapshot inside the CAS loop.
 ;; Returns `(cons reclaimed-entries still-pinned-entries)`.
 (def (ics-qsbr-reclaim-safe-slabs! (store : ics-mvcc-qsbr-store)) => :pair
-  (let* ((readers (atomic-box-ref (ics-mvcc-qsbr-store-readers-box store) (memory-order acquire)))
-         (r-eps   (map cdr readers))
-         (tbox    (ics-mvcc-qsbr-store-retired-box store)))
+  (let ((sbox (ics-mvcc-qsbr-store-state-box store)))
     (let loop ()
-      (let* ((old  (atomic-box-ref tbox (memory-order acquire)))
-             (free '())
-             (keep '()))
+      (let* ((old     (atomic-box-ref sbox (memory-order acquire)))
+             (cur-ep  (ics-mvcc-snapshot-epoch (ics-mvcc-qsbr-state-snap old)))
+             (r-eps   (map cdr (ics-mvcc-qsbr-state-readers old)))
+             (retired (ics-mvcc-qsbr-state-retired old))
+             (free    '())
+             (keep    '()))
         (for-each
           (lambda (e)
-            (if (ics-qsbr-can-reclaim? (ics-qsbr-slab-entry-retire-epoch e) r-eps)
-              (set! free (cons e free))
-              (set! keep (cons e keep))))
-          old)
-        (if (eq? (atomic-box-compare-and-swap! tbox old (reverse keep) (memory-order acquire-release)) old)
-          (cons (reverse free) (reverse keep))
-          (loop))))))
+            (let ((rep (ics-qsbr-slab-entry-retire-epoch e)))
+              (if (and (fx< rep cur-ep)
+                       (ics-qsbr-can-reclaim? rep r-eps))
+                (set! free (cons e free))
+                (set! keep (cons e keep)))))
+          retired)
+        (let ((nxt (make-ics-mvcc-qsbr-state
+                     (ics-mvcc-qsbr-state-snap old)
+                     (ics-mvcc-qsbr-state-readers old)
+                     (reverse keep))))
+          (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
+            (cons (reverse free) (reverse keep))
+            (loop)))))))
 
 ;; ============================================================================
 ;; 4. F8: Epoch-Fenced SCC=0 `:gerbil-ascent` Relational Closure

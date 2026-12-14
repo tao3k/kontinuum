@@ -21,10 +21,10 @@
 
 (.def SiliconPyramidalBridge.
   model-blind?: #t
-  discover-topology: ics-discover-gpu-topology
-  extract-layer-keys: ics-extract-live-layer-keys-f32
-  extract-layer-query: ics-extract-live-layer-query-f32
-  build-live-pyramid: ics-build-live-layer-pyramid)
+  topology-discovery: ics-discover-gpu-topology
+  layer-keys-extractor: ics-extract-live-layer-keys-f32
+  layer-query-extractor: ics-extract-live-layer-query-f32
+  live-pyramid-builder: ics-build-live-layer-pyramid)
 
 (.def InferenceContextSystem.
   ir: ContextC4AlgebraLibrary.

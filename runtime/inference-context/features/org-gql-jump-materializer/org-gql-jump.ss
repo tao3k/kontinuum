@@ -68,11 +68,16 @@
   ics-zero-llm-incremental-index-step
   ics-endorse-hot-trigger-proposal!)
 
-;; Wait-free CAS-COW Scale-Free Lossless OrgContext + ISO GQL Store.
+;; Unified immutable snapshot for linearizable single-atom CAS-COW OrgContext + ISO GQL
+;; (`UnifiedAtomicIcsStoresSafety.lean` Theorems 3..4 & `[RED-NEG-GQL-SPLIT]`).
+(defstruct ics-org-gql-state
+  ((nodes :~ hash-table?) ;; immutable hash-table `id -> ics-org-gql-node`
+   (edges : :list)        ;; immutable list of `ics-org-gql-edge`
+   (epoch : :fixnum))     ;; monotonic fixnum epoch
+  final: #t)
+
 (defstruct ics-org-gql-store
-  ((nodes-box :~ atomic-box?)  ;; immutable hash-table `id -> ics-org-gql-node`
-   (edges-box :~ atomic-box?)  ;; immutable list of `ics-org-gql-edge`
-   (epoch-box :~ atomic-box?)) ;; monotonic fixnum epoch
+  ((state-box :~ atomic-box?)) ;; single atomic-box holding `ics-org-gql-state`
   final: #t)
 
 (def (%copy-node-ht-with (ht :~ hash-table?) (k : :string) (v : ics-org-gql-node)) => :t
@@ -81,82 +86,116 @@
     (hash-put! cp k v)
     cp))
 
+(def (%incident-edges-preserve-rank?
+       (nodes :~ hash-table?)
+       (edges : :list)
+       (nid : :string)
+       (new-rank : :fixnum)) => :boolean
+  (let loop ((rem edges))
+    (if (null? rem)
+      #t
+      (using (ed (car rem) :- ics-org-gql-edge)
+        (cond
+          ((string=? ed.src-id nid)
+           (let ((dn (hash-ref nodes ed.dst-id #f)))
+             (and dn
+                  (fx< new-rank (ics-org-gql-node-c4-rank dn))
+                  (loop (cdr rem)))))
+          ((string=? ed.dst-id nid)
+           (let ((sn (hash-ref nodes ed.src-id #f)))
+             (and sn
+                  (fx< (ics-org-gql-node-c4-rank sn) new-rank)
+                  (loop (cdr rem)))))
+          (else
+           (loop (cdr rem))))))))
+
 (def (create-ics-org-gql-store) => ics-org-gql-store
   (make-ics-org-gql-store
-    (make-atomic-box (make-hash-table))
-    (make-atomic-box '())
-    (make-atomic-box 1)))
+    (make-atomic-box (make-ics-org-gql-state (make-hash-table) '() 1))))
 
-(def (%bump-store-epoch! (store : ics-org-gql-store)) => :fixnum
-  (let ((ebox (ics-org-gql-store-epoch-box store)))
-    (let loop ()
-      (let* ((old (atomic-box-ref ebox (memory-order acquire)))
-             (nxt (fx+ old 1)))
-        (if (eq? (atomic-box-compare-and-swap! ebox old nxt (memory-order acquire-release)) old)
-          nxt
-          (loop))))))
-
+;; Single-atom guarded node upsert: rejects rank mutations that would invert any
+;; incident edge (`rank(src) < rank(dst)` -> global `SCC = 0`, fail-closed).
 (def (ics-org-gql-upsert-node!
        (store : ics-org-gql-store)
        (node : ics-org-gql-node)) => :string
-  (let ((nbox (ics-org-gql-store-nodes-box store))
-        (nid  (ics-org-gql-node-id node)))
+  (let ((sbox (ics-org-gql-store-state-box store))
+        (nid  (ics-org-gql-node-id node))
+        (nrk  (ics-org-gql-node-c4-rank node)))
     (let loop ()
-      (let* ((old (atomic-box-ref nbox (memory-order acquire)))
-             (nxt (%copy-node-ht-with old nid node)))
-        (if (eq? (atomic-box-compare-and-swap! nbox old nxt (memory-order acquire-release)) old)
-          (begin (%bump-store-epoch! store) nid)
-          (loop))))))
+      (let* ((old   (atomic-box-ref sbox (memory-order acquire)))
+             (nodes (ics-org-gql-state-nodes old))
+             (edges (ics-org-gql-state-edges old))
+             (prev  (hash-ref nodes nid #f)))
+        (when (and prev
+                   (not (fx= (ics-org-gql-node-c4-rank prev) nrk))
+                   (not (%incident-edges-preserve-rank? nodes edges nid nrk)))
+          (error "ics-org-gql-upsert-node!: rank mutation violates C4 SCC=0 incident edge order"
+                 nid nrk))
+        (let ((nxt (make-ics-org-gql-state
+                     (%copy-node-ht-with nodes nid node)
+                     edges
+                     (fx+ (ics-org-gql-state-epoch old) 1))))
+          (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
+            nid
+            (loop)))))))
 
 (def (ics-org-gql-node-count (store : ics-org-gql-store)) => :fixnum
-  (hash-length (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire))))
+  (hash-length
+    (ics-org-gql-state-nodes
+      (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire)))))
 
 (def (ics-org-gql-edges (store : ics-org-gql-store)) => :list
-  (atomic-box-ref (ics-org-gql-store-edges-box store) (memory-order acquire)))
+  (ics-org-gql-state-edges
+    (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire))))
 
 (def (ics-org-gql-edge-count (store : ics-org-gql-store)) => :fixnum
   (length (ics-org-gql-edges store)))
 
-(def (ics-org-gql-durable-bytes (store : ics-org-gql-store)) => :integer
-  (let ((ht  (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire)))
-        (tot 0))
+(def (%nodes-durable-bytes (ht :~ hash-table?)) => :integer
+  (let ((tot 0))
     (hash-for-each
       (lambda (_k n)
         (set! tot (+ tot (u8vector-length (string->utf8 (ics-org-gql-node-raw-text n))))))
       ht)
     tot))
 
-;; Certify strict C4 rank monotonicity (`rank(src) < rank(dst)` -> global `SCC = 0`)
-;; and existential endpoints before admitting any edge into the OrgContext GQL graph.
+(def (ics-org-gql-durable-bytes (store : ics-org-gql-store)) => :integer
+  (%nodes-durable-bytes
+    (ics-org-gql-state-nodes
+      (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire)))))
+
+;; Single-atom edge admission certifying strict C4 rank monotonicity (`rank(src) < rank(dst)`)
+;; and existential endpoints against the SAME atomic state committed into `state-box`.
 (def (ics-org-gql-add-edge!
        (store : ics-org-gql-store)
        (src-id : :string)
        (dst-id : :string)
        (label : :symbol)
        (provenance : :symbol)) => :boolean
-  (let* ((nodes (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire)))
-         (sn    (hash-ref nodes src-id #f))
-         (dn    (hash-ref nodes dst-id #f)))
-    (if (and sn dn
-             (fx< (ics-org-gql-node-c4-rank sn)
-                  (ics-org-gql-node-c4-rank dn)))
-      (let* ((ep   (%bump-store-epoch! store))
-             (edge (make-ics-org-gql-edge src-id dst-id label ep provenance))
-             (ebox (ics-org-gql-store-edges-box store)))
-        (let loop ()
-          (let* ((old (atomic-box-ref ebox (memory-order acquire)))
-                 (dup? (ormap (lambda (e)
-                                (and (string=? (ics-org-gql-edge-src-id e) src-id)
-                                     (string=? (ics-org-gql-edge-dst-id e) dst-id)
-                                     (eq? (ics-org-gql-edge-label e) label)))
-                              old)))
+  (let ((sbox (ics-org-gql-store-state-box store)))
+    (let loop ()
+      (let* ((old   (atomic-box-ref sbox (memory-order acquire)))
+             (nodes (ics-org-gql-state-nodes old))
+             (edges (ics-org-gql-state-edges old))
+             (sn    (hash-ref nodes src-id #f))
+             (dn    (hash-ref nodes dst-id #f)))
+        (if (not (and sn dn
+                      (fx< (ics-org-gql-node-c4-rank sn)
+                           (ics-org-gql-node-c4-rank dn))))
+          #f
+          (let ((dup? (ormap (lambda (e)
+                               (and (string=? (ics-org-gql-edge-src-id e) src-id)
+                                    (string=? (ics-org-gql-edge-dst-id e) dst-id)
+                                    (eq? (ics-org-gql-edge-label e) label)))
+                             edges)))
             (if dup?
               #t
-              (let ((nxt (cons edge old)))
-                (if (eq? (atomic-box-compare-and-swap! ebox old nxt (memory-order acquire-release)) old)
+              (let* ((ep   (fx+ (ics-org-gql-state-epoch old) 1))
+                     (edge (make-ics-org-gql-edge src-id dst-id label ep provenance))
+                     (nxt  (make-ics-org-gql-state nodes (cons edge edges) ep)))
+                (if (eq? (atomic-box-compare-and-swap! sbox old nxt (memory-order acquire-release)) old)
                   #t
-                  (loop)))))))
-      #f)))
+                  (loop))))))))))
 
 ;; ============================================================================
 ;; 1. F10: Six-Guard Numerical EMUU-KV Witness (Theorem ICS-14a, [RED-NEG ICS-15a])
@@ -178,16 +217,13 @@
 ;; 2. F9: Dual-Channel Graph Jump (`ISO GQL + ASCENT` U `Pyramidal`) & Writeback
 ;; ============================================================================
 
-;; Execute bounded multi-hop symbolic traversal from `seed-ids` matching `allowed-labels`
-;; (empty `allowed-labels` matches all typed ISO GQL edge labels).
-(def (ics-org-gql-symbolic-jump
-       (store : ics-org-gql-store)
+(def (%symbolic-jump-from-state
+       (nodes :~ hash-table?)
+       (edges : :list)
        (seed-ids : :list)
        (allowed-labels : :list)
        (max-hops : :fixnum)) => :list
-  (let* ((nodes   (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire)))
-         (edges   (ics-org-gql-edges store))
-         (visited (make-hash-table)))
+  (let ((visited (make-hash-table)))
     (let loop ((frontier (filter (lambda (id) (hash-key? nodes id)) seed-ids))
                (hop 0))
       (for-each (lambda (id) (hash-put! visited id #t)) frontier)
@@ -209,6 +245,18 @@
             frontier)
           (loop next-f (fx+ hop 1)))))))
 
+;; Execute bounded multi-hop symbolic traversal from a single atomic snapshot.
+(def (ics-org-gql-symbolic-jump
+       (store : ics-org-gql-store)
+       (seed-ids : :list)
+       (allowed-labels : :list)
+       (max-hops : :fixnum)) => :list
+  (let ((st (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire))))
+    (%symbolic-jump-from-state
+      (ics-org-gql-state-nodes st)
+      (ics-org-gql-state-edges st)
+      seed-ids allowed-labels max-hops)))
+
 ;; Fuse symbolic ISO GQL + ASCENT jump with O(log |V_Org|) Pyramidal semantic wake-up
 ;; (`pyramidal-wake-ids`), enforce `k-cap` active GPU residency bound (Theorem ICS-12a),
 ;; gate strict `0-ULP` KV mounting on all 6 `KvNumericalWitness` guards (F10), and
@@ -221,8 +269,10 @@
        (pyramidal-wake-ids : :list)
        (k-cap : :fixnum)
        (writeback-source-id : :string)) => ics-dual-jump-result
-  (let* ((nodes    (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire)))
-         (sym-ids  (ics-org-gql-symbolic-jump store seed-ids allowed-labels max-hops))
+  (let* ((st       (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire)))
+         (nodes    (ics-org-gql-state-nodes st))
+         (edges    (ics-org-gql-state-edges st))
+         (sym-ids  (%symbolic-jump-from-state nodes edges seed-ids allowed-labels max-hops))
          (pyr-ids  (c4-stable-sort (filter (lambda (id) (hash-key? nodes id)) pyramidal-wake-ids) string<?))
          (seen     (make-hash-table))
          (union-l  '()))
@@ -364,7 +414,8 @@
        (store : ics-org-gql-store)
        (prop : ics-hot-trigger-proposal)) => ics-hot-trigger-verdict
   (using (p prop :- ics-hot-trigger-proposal)
-    (let* ((nodes (atomic-box-ref (ics-org-gql-store-nodes-box store) (memory-order acquire)))
+    (let* ((st    (atomic-box-ref (ics-org-gql-store-state-box store) (memory-order acquire)))
+           (nodes (ics-org-gql-state-nodes st))
            (sn    (hash-ref nodes p.src-id #f))
            (dn    (hash-ref nodes p.dst-id #f)))
       (cond

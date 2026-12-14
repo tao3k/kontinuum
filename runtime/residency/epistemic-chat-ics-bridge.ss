@@ -115,16 +115,23 @@
   transparent: #t
   final: #t)
 
+;; Unified immutable bridge state committed via ONE linearizable CAS-COW `state-box`
+;; (`UnifiedAtomicIcsStoresSafety.lean` Theorems 5..6 & `[RED-NEG-BRIDGE-POISON]`).
+(defstruct epistemic-chat-ics-state
+  ((snap            : org-context-snapshot)
+   (packstore       : org-packstore)
+   (tail-id         : :string)
+   (turn-seq        : :fixnum)
+   (retracted-atoms : :fixnum)
+   (last-audit      : :t))
+  final: #t)
+
 (defstruct epistemic-chat-ics-bridge
   ((chat-drv-opt    : :t)       ;; `#f` (headless/PBT) or live `epistemic-chat-driver`
    (topology-opt    : :t)       ;; `#f` or auto-discovered `ics-gpu-topology`
    (budget          : hardware-context-budget)
-   (snap-box        : :t)       ;; wait-free CAS-COW atomic-box of `(cons org-context-snapshot org-packstore)`
+   (state-box       : :t)       ;; single wait-free CAS-COW atomic-box of `epistemic-chat-ics-state`
    (bus             : ics-resonance-bus)
-   (tail-id-box     : :t)       ;; wait-free CAS-COW atomic-box of latest causal anchor ID
-   (turn-box        : :t)       ;; wait-free CAS-COW atomic-box of monotonic turn seq
-   (retracted-box   : :t)       ;; wait-free CAS-COW atomic-box of retracted atom count
-   (audits-box      : :t)       ;; wait-free CAS-COW atomic-box of last silicon audit
    (extra-llm-calls : :fixnum)) ;; strictly `0` (Zero-LLM Maxwell invariant)
   final: #t)
 
@@ -171,25 +178,25 @@
       chat-drv-opt
       topo
       budget
-      (make-atomic-box (cons snap0 (make-empty-org-packstore)))
+      (make-atomic-box
+        (make-epistemic-chat-ics-state snap0 (make-empty-org-packstore) "root" 0 0 #f))
       bus
-      (make-atomic-box "root")
-      (make-atomic-box 0)
-      (make-atomic-box 0)
-      (make-atomic-box #f)
       0)))
 
 (def (epistemic-chat-ics-topology (bridge : epistemic-chat-ics-bridge))
   (epistemic-chat-ics-bridge-topology-opt bridge))
 
 (def (epistemic-chat-ics-snapshot (bridge : epistemic-chat-ics-bridge)) => org-context-snapshot
-  (car (atomic-box-ref (epistemic-chat-ics-bridge-snap-box bridge) (memory-order acquire))))
+  (epistemic-chat-ics-state-snap
+    (atomic-box-ref (epistemic-chat-ics-bridge-state-box bridge) (memory-order acquire))))
 
 (def (epistemic-chat-ics-packstore (bridge : epistemic-chat-ics-bridge)) => org-packstore
-  (cdr (atomic-box-ref (epistemic-chat-ics-bridge-snap-box bridge) (memory-order acquire))))
+  (epistemic-chat-ics-state-packstore
+    (atomic-box-ref (epistemic-chat-ics-bridge-state-box bridge) (memory-order acquire))))
 
-;; Lossless causal turn ingestion (`parent -> Q_t -> A_t`) preserving `SCC = 0`
-;; and exact byte conservation with `0` extra LLM calls.
+;; Lossless single-atom causal turn ingestion (`parent -> Q_t -> A_t`) preserving `SCC = 0`,
+;; exact byte conservation, linear causal tail anchor, and fail-closed non-poisoning on error
+;; (`UnifiedAtomicIcsStoresSafety.lean` Theorem 5 & `[RED-NEG-BRIDGE-POISON]`).
 ;; Optional `parent-id:` allows creating orthogonal sibling causal branches (e.g. `"root"`).
 (def (epistemic-chat-ics-ingest-turn!
        (bridge : epistemic-chat-ics-bridge)
@@ -197,28 +204,39 @@
        (reply-text : :string)
        parent-id: (parent-id-opt #f))
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let* ((tseq  (%cas-update! b.turn-box (lambda (n) (fx+ (:- n :fixnum) 1))))
-           (qid   (string-append "turn-q-" (number->string tseq)))
-           (aid   (string-append "turn-a-" (number->string tseq)))
-           (parent-id (if (string? parent-id-opt)
-                        parent-id-opt
-                        (atomic-box-ref b.tail-id-box (memory-order acquire)))))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let ((cur  (car state))
-                (pack (cdr state)))
-            (let-values (((ok1 _w1 s1)
-                          (org-context-extend-causal-branch
-                            cur parent-id qid 1 prompt-text 'FOLLOWS)))
-              (if (not ok1)
-                state
-                (let-values (((ok2 _w2 s2)
-                              (org-context-extend-causal-branch
-                                s1 qid aid 1 reply-text 'DERIVED_FROM)))
-                  (cons (if ok2 s2 s1) pack)))))))
-      (%cas-update! b.tail-id-box (lambda (_old) aid))
-      (values tseq qid aid))))
+    (let loop ()
+      (let* ((old       (atomic-box-ref b.state-box (memory-order acquire)))
+             (cur-snap  (epistemic-chat-ics-state-snap old))
+             (parent-id (if (string? parent-id-opt)
+                          parent-id-opt
+                          (epistemic-chat-ics-state-tail-id old)))
+             (tseq      (fx+ (epistemic-chat-ics-state-turn-seq old) 1))
+             (qid       (string-append "turn-q-" (number->string tseq)))
+             (aid       (string-append "turn-a-" (number->string tseq))))
+        (let-values (((ok1 why1 s1)
+                      (org-context-extend-causal-branch
+                        cur-snap parent-id qid 1 prompt-text 'FOLLOWS)))
+          (unless ok1
+            (error "epistemic-chat-ics-ingest-turn!: prompt causal extension failed (tail anchor preserved)"
+                   why1 parent-id qid))
+          (let-values (((ok2 why2 s2)
+                        (org-context-extend-causal-branch
+                          s1 qid aid 1 reply-text 'DERIVED_FROM)))
+            (unless ok2
+              (error "epistemic-chat-ics-ingest-turn!: reply causal extension failed (tail anchor preserved)"
+                     why2 qid aid))
+            (let ((nxt (make-epistemic-chat-ics-state
+                         s2
+                         (epistemic-chat-ics-state-packstore old)
+                         aid
+                         tseq
+                         (epistemic-chat-ics-state-retracted-atoms old)
+                         (epistemic-chat-ics-state-last-audit old))))
+              (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                                     (memory-order acquire-release))
+                       old)
+                (values tseq qid aid)
+                (loop)))))))))
 
 ;; F14: Non-destructive atomic demotion of a quiet-past atom from hot Tier-1 residency
 ;; into lossless Tier-3 PackStore (`hot_bytes' + pack_bytes' == hot_bytes + pack_bytes`).
@@ -227,19 +245,28 @@
        (bridge : epistemic-chat-ics-bridge)
        (atom-id : :string))
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let ((ok-out #f)
-          (why-out 'uninitialized))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let-values (((ok? why ns np)
-                        (org-context-demote-atom-to-packstore (car state) (cdr state) atom-id)))
-            (set! ok-out ok?)
-            (set! why-out why)
-            (cons ns np))))
-      (when ok-out
-        (ics-resonance-bus-step! b.bus atom-id 0 100 1000))
-      (values ok-out why-out))))
+    (let loop ()
+      (let ((old (atomic-box-ref b.state-box (memory-order acquire))))
+        (let-values (((ok? why ns np)
+                      (org-context-demote-atom-to-packstore
+                        (epistemic-chat-ics-state-snap old)
+                        (epistemic-chat-ics-state-packstore old)
+                        atom-id)))
+          (let ((nxt (make-epistemic-chat-ics-state
+                       ns
+                       np
+                       (epistemic-chat-ics-state-tail-id old)
+                       (epistemic-chat-ics-state-turn-seq old)
+                       (epistemic-chat-ics-state-retracted-atoms old)
+                       (epistemic-chat-ics-state-last-audit old))))
+            (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                                   (memory-order acquire-release))
+                     old)
+              (begin
+                (when ok?
+                  (ics-resonance-bus-step! b.bus atom-id 0 100 1000))
+                (values ok? why))
+              (loop))))))))
 
 ;; F14: Exact 0-regret lossless cold recall from Tier-3 PackStore back into hot residency
 ;; on a non-stationary query shift (`[REFUTE-LIT-2]` / Theorem ICS-17b).
@@ -247,21 +274,28 @@
        (bridge : epistemic-chat-ics-bridge)
        (atom-id : :string))
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let ((ok-out #f)
-          (why-out 'uninitialized)
-          (atom-out #f))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let-values (((ok? why woken ns np)
-                        (org-context-wake-atom-from-packstore (car state) (cdr state) atom-id)))
-            (set! ok-out ok?)
-            (set! why-out why)
-            (set! atom-out woken)
-            (cons ns np))))
-      (when ok-out
-        (ics-resonance-bus-step! b.bus atom-id 100 100 1000))
-      (values ok-out why-out atom-out))))
+    (let loop ()
+      (let ((old (atomic-box-ref b.state-box (memory-order acquire))))
+        (let-values (((ok? why woken ns np)
+                      (org-context-wake-atom-from-packstore
+                        (epistemic-chat-ics-state-snap old)
+                        (epistemic-chat-ics-state-packstore old)
+                        atom-id)))
+          (let ((nxt (make-epistemic-chat-ics-state
+                       ns
+                       np
+                       (epistemic-chat-ics-state-tail-id old)
+                       (epistemic-chat-ics-state-turn-seq old)
+                       (epistemic-chat-ics-state-retracted-atoms old)
+                       (epistemic-chat-ics-state-last-audit old))))
+            (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                                   (memory-order acquire-release))
+                     old)
+              (begin
+                (when ok?
+                  (ics-resonance-bus-step! b.bus atom-id 100 100 1000))
+                (values ok? why woken))
+              (loop))))))))
 
 ;; F15: Selective Copy-on-Write MVCC `Cone+(target-id)` causal retraction (`O(blast_radius)`):
 ;; removes strictly `Cone+(target-id)` atoms/edges (`0` ghosts), retires strictly `|Cone+|`
@@ -270,23 +304,27 @@
        (bridge : epistemic-chat-ics-bridge)
        (target-id : :string))
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let ((ok-out #f)
-          (why-out 'uninitialized)
-          (blast-out 0)
-          (ids-out '()))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let-values (((ok? why blast ids ns)
-                        (org-context-retract-causal-cone (car state) target-id)))
-            (set! ok-out ok?)
-            (set! why-out why)
-            (set! blast-out blast)
-            (set! ids-out ids)
-            (cons ns (cdr state)))))
-      (when (and ok-out (fx> blast-out 0))
-        (%cas-update! b.retracted-box (lambda (n) (fx+ (:- n :fixnum) blast-out))))
-      (values ok-out why-out blast-out ids-out))))
+    (let loop ()
+      (let ((old (atomic-box-ref b.state-box (memory-order acquire))))
+        (let-values (((ok? why blast ids ns)
+                      (org-context-retract-causal-cone
+                        (epistemic-chat-ics-state-snap old)
+                        target-id)))
+          (let* ((next-retracted (if (and ok? (fx> blast 0))
+                                   (fx+ (epistemic-chat-ics-state-retracted-atoms old) blast)
+                                   (epistemic-chat-ics-state-retracted-atoms old)))
+                 (nxt (make-epistemic-chat-ics-state
+                        ns
+                        (epistemic-chat-ics-state-packstore old)
+                        (epistemic-chat-ics-state-tail-id old)
+                        (epistemic-chat-ics-state-turn-seq old)
+                        next-retracted
+                        (epistemic-chat-ics-state-last-audit old))))
+            (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                                   (memory-order acquire-release))
+                     old)
+              (values ok? why blast ids)
+              (loop))))))))
 
 ;; Model-blind live Metal 3 Hybrid Frequency-Split 3-Level Pyramidal audit over
 ;; ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
@@ -384,7 +422,16 @@
                       live-positions audited tot-blks box-surv hyb-surv tot-fs dom-cnt
                       (fl* sum-box-slack inv-b)
                       (fl* sum-hyb-slack inv-b))))
-          (%cas-update! b.audits-box (lambda (_old) rep))
+          (%cas-update!
+            b.state-box
+            (lambda (old)
+              (make-epistemic-chat-ics-state
+                (epistemic-chat-ics-state-snap old)
+                (epistemic-chat-ics-state-packstore old)
+                (epistemic-chat-ics-state-tail-id old)
+                (epistemic-chat-ics-state-turn-seq old)
+                (epistemic-chat-ics-state-retracted-atoms old)
+                rep)))
           rep)))))
 
 ;; Evaluate one `(routing-track top-m score-mode ucb-beta)` configuration across
@@ -518,30 +565,45 @@
        (bridge : epistemic-chat-ics-bridge)
        (query : gql-jump-query)) => gql-jump-plan
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let ((plan-out #f))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let ((pl (org-gql-execute-dual-channel-jump (car state) query b.budget)))
-            (set! plan-out pl)
-            (cons (gql-jump-plan-updated-snapshot pl) (cdr state)))))
-      (:- plan-out gql-jump-plan))))
+    (let loop ()
+      (let* ((old (atomic-box-ref b.state-box (memory-order acquire)))
+             (pl  (org-gql-execute-dual-channel-jump
+                    (epistemic-chat-ics-state-snap old) query b.budget))
+             (nxt (make-epistemic-chat-ics-state
+                    (gql-jump-plan-updated-snapshot pl)
+                    (epistemic-chat-ics-state-packstore old)
+                    (epistemic-chat-ics-state-tail-id old)
+                    (epistemic-chat-ics-state-turn-seq old)
+                    (epistemic-chat-ics-state-retracted-atoms old)
+                    (epistemic-chat-ics-state-last-audit old))))
+        (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                               (memory-order acquire-release))
+                 old)
+          pl
+          (loop))))))
 
 ;; Evaluate F12 Hot-Turn R1/AST Trigger under SSOT `Proposer != Endorser`.
 (def (epistemic-chat-ics-endorse-trigger!
        (bridge : epistemic-chat-ics-bridge)
        (proposal : hot-r1-trigger-proposal))
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let ((ok-out #f)
-          (why-out 'uninitialized))
-      (%cas-update!
-        b.snap-box
-        (lambda (state)
-          (let-values (((ok? why nxt) (org-gql-endorse-hot-trigger-proposal (car state) proposal)))
-            (set! ok-out ok?)
-            (set! why-out why)
-            (cons nxt (cdr state)))))
-      (values ok-out why-out))))
+    (let loop ()
+      (let ((old (atomic-box-ref b.state-box (memory-order acquire))))
+        (let-values (((ok? why nxt-snap)
+                      (org-gql-endorse-hot-trigger-proposal
+                        (epistemic-chat-ics-state-snap old) proposal)))
+          (let ((nxt (make-epistemic-chat-ics-state
+                       nxt-snap
+                       (epistemic-chat-ics-state-packstore old)
+                       (epistemic-chat-ics-state-tail-id old)
+                       (epistemic-chat-ics-state-turn-seq old)
+                       (epistemic-chat-ics-state-retracted-atoms old)
+                       (epistemic-chat-ics-state-last-audit old))))
+            (if (eq? (atomic-box-compare-and-swap! b.state-box old nxt
+                                                   (memory-order acquire-release))
+                     old)
+              (values ok? why)
+              (loop))))))))
 
 ;; Execute a complete closed-loop live turn on `EpistemicChatSession.`:
 ;;   1. Real Metal 3 prefill (`epistemic-chat-begin-turn!`) + decode (`epistemic-chat-generate-turn!`)
@@ -598,14 +660,15 @@
 
 (def (epistemic-chat-ics-stats (bridge : epistemic-chat-ics-bridge)) => :list
   (using (b bridge :- epistemic-chat-ics-bridge)
-    (let* ((st   (atomic-box-ref b.snap-box (memory-order acquire)))
-           (snap (car st))
-           (pack (cdr st))
+    (let* ((st     (atomic-box-ref b.state-box (memory-order acquire)))
+           (snap   (epistemic-chat-ics-state-snap st))
+           (pack   (epistemic-chat-ics-state-packstore st))
            (hbytes (org-snapshot-total-bytes snap))
            (pbytes (org-packstore-total-bytes pack))
-           (topo b.topology-opt)
-           (aud  (atomic-box-ref b.audits-box (memory-order acquire))))
-      `((turns               . ,(atomic-box-ref b.turn-box (memory-order acquire)))
+           (topo   b.topology-opt)
+           (aud    (epistemic-chat-ics-state-last-audit st)))
+      `((turns               . ,(epistemic-chat-ics-state-turn-seq st))
+        (tail-id             . ,(epistemic-chat-ics-state-tail-id st))
         (extra-llm-calls     . ,b.extra-llm-calls)
         (atom-count          . ,(org-snapshot-atom-count snap))
         (edge-count          . ,(org-snapshot-edge-count snap))
@@ -613,7 +676,7 @@
         (packstore-count     . ,(org-packstore-count pack))
         (packstore-bytes     . ,pbytes)
         (total-durable-bytes . ,(fx+ hbytes pbytes))
-        (retracted-atoms     . ,(atomic-box-ref b.retracted-box (memory-order acquire)))
+        (retracted-atoms     . ,(epistemic-chat-ics-state-retracted-atoms st))
         (scc-zero?           . ,(org-snapshot-scc-zero? snap))
         (snapshot-epoch      . ,(org-context-snapshot-epoch snap))
         (topology            . ,(and (ics-gpu-topology? topo)
