@@ -42,11 +42,14 @@
   trace-jit-select-cascade-proposal    trace-jit-select-cascade-proposal$clos-generic
   trace-jit-model-fingerprint-from-graph
   trace-jit-linear-wave-cap
+  trace-jit-tile-aligned-wave-width
+  trace-jit-tile-aligned-span-len
   create-trace-jit-wave-bridge
   trace-jit-bridge-reset-context!
   trace-jit-bridge-seed-tokens!
   trace-jit-bridge-propose-chain!
   trace-jit-bridge-observe-committed!
+  trace-jit-bridge-trim-ring!
   trace-jit-bridge-flush-tail!
   trace-jit-bridge-export-gossip-frames
   trace-jit-bridge-admit-gossip-frame!
@@ -105,6 +108,25 @@
               (has-rec? 16)
               (else 32))))
     (fxmax 1 (fxmin hw room))))
+
+;; AMX / Simdgroup `8x8` tile-aligned Trace-JIT wave width `B*`
+;; (`TileAlignedTraceJitWarmupSafety.lean` Theorems 2 & 3):
+;;   - Cold MoE: `8` (`mg_qmm_q4gpu_m8`, zero Coupon-Collector blowup)
+;;   - Dense / GDN / Hot MoE: `16` (`mg_qmm_q4gpu_m16`, zero dark-row waste)
+(def (trace-jit-tile-aligned-wave-width (has-rec? : :boolean)
+                                        (has-moe? : :boolean)
+                                        (hot? : :boolean := #f)) => :fixnum
+  (cond
+    (has-moe? (if hot? 16 8))
+    (has-rec? 16)
+    (else 16)))
+
+;; Hardware-derived tile-aligned cartridge span length `L* = B* - 1`:
+;; `15` for dense/GDN (`1 + 15 = B = 16`), `7` for cold MoE (`1 + 7 = B = 8`).
+(def (trace-jit-tile-aligned-span-len (has-rec? : :boolean)
+                                      (has-moe? : :boolean)
+                                      (hot? : :boolean := #f)) => :fixnum
+  (fx- (trace-jit-tile-aligned-wave-width has-rec? has-moe? hot?) 1))
 
 ;; ============================================================================
 ;; Open POO + CLOS-MOP Hierarchical Cascade Policy (`Lean Theorem 45`)
@@ -192,14 +214,22 @@
        cascade-policy:    (cascade-policy TraceJitCascadePolicy.)
        promote-hits:      (promote-hits : :fixnum := 2)
        max-entries:       (max-entries : :fixnum := 512)
-       learn-span-len:    (learn-span-len : :fixnum := 12)
+       learn-span-len:    (learn-span-len 'auto)
        learn-stride:      (learn-stride : :fixnum := 1)
        auto-learn?:       (auto-learn? : :boolean := #t)
        jit-opt:           (jit-opt #f))
   => trace-jit-wave-bridge
-  (let* ((aw   (fxmax 2 (fxmin 16 anchor-window)))
-         (slen (fxmax 4 (fxmin 48 learn-span-len)))
-         (strd (fxmax 1 learn-stride))
+  (let* ((aw       (fxmax 2 (fxmin 16 anchor-window)))
+         (raw-slen (if (fixnum? learn-span-len)
+                     (:- learn-span-len :fixnum)
+                     (if prog-opt
+                       (trace-jit-tile-aligned-span-len
+                         (gpu-prog-has-recurrent? prog-opt)
+                         (gpu-program-has-moe? prog-opt)
+                         #f)
+                       15)))
+         (slen     (fxmax 4 (fxmin 48 raw-slen)))
+         (strd     (fxmax 1 learn-stride))
          (mfp  (cond
                  ((integer? model-fingerprint) model-fingerprint)
                  ((epistemic-trace-jit? jit-opt)
@@ -260,6 +290,15 @@
         (set! b.spans-harvested (fx+ b.spans-harvested 1))
         (when (eq? st 'promoted)
           (set! b.spans-promoted (fx+ b.spans-promoted 1))))))
+  (void))
+
+;; Trim `n-extra` trailing post-EOS tokens from the rolling anchor ring so
+;; speculative waves that accept past EOS never shift `flush-tail!` alignment!
+(def (trace-jit-bridge-trim-ring! (bridge : trace-jit-wave-bridge) (n-extra : :fixnum)) => :void
+  (using (b bridge :- trace-jit-wave-bridge)
+    (when (fx> n-extra 0)
+      (set! b.ring-len (fxmax 0 (fx- b.ring-len n-extra)))
+      (set! b.gen-in-turn (fxmax 0 (fx- b.gen-in-turn n-extra)))))
   (void))
 
 ;; Flush trailing tail spans (`4 <= tail-len < learn-span-len`) at turn end /
@@ -513,13 +552,16 @@
   feature-name:        'decode-live-gpu-trace-jit-wave-bridge
   implementation-name: 'relocatable-nonprefix-w6-w4-cascade-byzantine-gossip-gpu-wave-bridge
   zero-ulp-exact?:     #t
-  model-fingerprint:   trace-jit-model-fingerprint-from-graph
-  linear-wave-cap:     trace-jit-linear-wave-cap
+  model-fingerprint:       trace-jit-model-fingerprint-from-graph
+  linear-wave-cap:         trace-jit-linear-wave-cap
+  tile-aligned-wave-width: trace-jit-tile-aligned-wave-width
+  tile-aligned-span-len:   trace-jit-tile-aligned-span-len
   create:              create-trace-jit-wave-bridge
   reset-context!:      trace-jit-bridge-reset-context!
   seed-tokens!:        trace-jit-bridge-seed-tokens!
   propose-chain!:      trace-jit-bridge-propose-chain!
   observe-committed!:  trace-jit-bridge-observe-committed!
+  trim-ring!:          trace-jit-bridge-trim-ring!
   export-gossip:       trace-jit-bridge-export-gossip-frames
   admit-gossip!:       trace-jit-bridge-admit-gossip-frame!
   stats:               trace-jit-bridge-stats)

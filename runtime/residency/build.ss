@@ -337,6 +337,7 @@
         "features/offheap-session/pd-delta-stream"
         "features/request-cascade/cascade"
         "features/triple-overlap-scheduler/scheduler"
+        "epistemic-session-warmup"
         "epistemic-chat-session"
         "epistemic-chat-mcone-bridge"
         "microkernel-cogov-async-policy"

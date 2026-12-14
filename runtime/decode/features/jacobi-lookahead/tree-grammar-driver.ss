@@ -716,9 +716,14 @@
                              (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-metal-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
                            (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt n-acc))
+                           ;; Exact dense/GDN hardware weight sweep: frozen dense weights are streamed
+                           ;; ONCE per wave (`1 * b1-bytes`) regardless of compute-bound latency ratio
+                           ;; (`TileAlignedTraceJitWarmupSafety.lean` Thm 10 & `[RED-NEG 55]`).
                            (entropy-governor-observe-wave!
                              s.entropy-gov v-n n-acc (flmax 1.0 (fl- (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0) s.last-eagle-obs))
-                             s.last-eagle-obs -1.0 0.0 s.last-eagle-el)
+                             s.last-eagle-obs
+                             (if has-m? -1.0 (entropy-tree-governor-b1-bytes s.entropy-gov))
+                             0.0 s.last-eagle-el)
                            (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (when (fx> jn 0)
                              (let* ((st (jacobi-metal-driver-kv-tree d))

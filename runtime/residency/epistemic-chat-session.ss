@@ -43,6 +43,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
+        :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
@@ -131,71 +132,6 @@
    (total-dec-toks  : :fixnum))
   transparent: #t
   final: #t)
-
-;; Pre-resolve decode PSOs & warm GPU shader residency so first-touch live decode
-;; waves never stall on Metal JIT compilation or binary residency activation.
-(def (%warmup-decode-psos! prog tenc (bs '(1 2 4 8 16 32))) => :void
-  (let ((nops (gpu-prog-op-count prog)))
-    (when (fx> nops 0)
-      (for-each
-        (lambda (B)
-          (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0))
-        bs)
-      (when (fx> nops 1)
-        (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0))
-      (let ((pso-names
-              (append
-                '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
-                  "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b" "mg_gqa_attn_d512_b"
-                  "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b" "mg_gqa_vgrp_d512_b")
-                (if (gpu-prog-has-recurrent? prog)
-                  '("mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
-                    "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1"
-                    "mg_gdn_recurrence_narrow_b" "mg_gdn_recurrence_tree_narrow_b")
-                  '())
-                (if (gpu-program-has-moe? prog)
-                  '("mg_router_sel_mass_b")
-                  '()))))
-        (for-each
-          (lambda (nm)
-            (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0))
-          pso-names))))
-  (void))
-
-(def (%warmup-decode-gpu-residency! sess prog tenc prn) => :void
-  (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
-    (dynamic-wind
-      void
-      (lambda ()
-        (let ((m4 (make-u32vector 4 0)) (nops (gpu-prog-op-count prog)))
-          (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
-          ;; Warm narrow-batch `B=4` (linear + snapshot/replay) and `B=8` (readonly tree `ro=2`)
-          ;; so live speculative waves never stall on Metal PSO JIT or snapshot buffer allocation.
-          (gpu-prog-ensure-batch-capacity! prog 8)
-          (let* ((tok4 (make-s32vector 4 0)) (out4 (make-s32vector 4 -1))
-                 (tok8 (make-s32vector 8 0)) (out8 (make-s32vector 8 -1))
-                 (st4  (make-u32vector 4 0))
-                 (par8 (s32vector -1 0 1 2 0 1 2 3))
-                 (kst  (make-emmu-kv-tree 64)))
-            (when (fx= (gpu-prog-begin-wave! prog tok4 4 1 #f) 0)
-              (let ((tk (graph-tape-submit-range! tenc 0 nops 4 0 1 0)))
-                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                (gpu-prog-release-tickets! prog)
-                (gpu-prog-end-wave! prog 4 1 0 out4 st4)
-                (when (gpu-prog-has-recurrent? prog)
-                  (gpu-prog-recur-restore-and-replay! prog 2))))
-            (emmu-kv-stage-tree! kst 0 tok8 par8 8 #f #f 8)
-            (emmu-kv-pack-plan-u8! kst 0 1)
-            (when (fx= (gpu-prog-begin-wave! prog tok8 8 1 (emmu-kv-tree-state-plan-u8 kst)) 0)
-              (let ((tk (graph-tape-submit-range! tenc 0 nops 8 0 1 0)))
-                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                (gpu-prog-release-tickets! prog)
-                (gpu-prog-end-wave! prog 8 1 0 out8 st4)
-                (when (gpu-prog-has-recurrent? prog)
-                  (gpu-prog-recur-restore-and-replay! prog 2)))))))
-      (lambda ()
-        (model-session-reset! sess))))
-  (void))
 
 ;; Zero-training adapter wiring GGUF-native `MTP` (`model-session-mtp-draft-fn` /
 ;; `model-session-mtp-advance!`) directly into `SubMsDraftSlotIface` (Lean Theorem 33).
@@ -288,12 +224,14 @@
                              (bank (super32-layer-bank-discover! g sdrv)))
                         (c4-rewriter-stack-set-super32! c4stk tenc bank)
                         bank)))
-         (_warm  (%warmup-decode-psos! g tenc))
+         (_warm  (epistemic-session-warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
          (prn    (and enable-pruner? (exact-lmhead-pruner-create g #t)))
          (_wprn  (when prn (exact-lmhead-pruner-warmup-psos! prn)))
-         (_wgpu  (%warmup-decode-gpu-residency! sess g tenc prn))
+         (_wgpu  (epistemic-session-warmup-gpu-residency!
+                   sess g tenc prn
+                   enable-trace-jit?: (or enable-trace-jit? (trace-jit-wave-bridge? trace-jit-opt))))
          (moe-sp (and enable-moe-sp? prn (moe-sparse-driver-create g tenc prn moe-active-k)))
          (qsess  (cond
                    ((canonical-quotient-session? quotient-opt) quotient-opt)
@@ -510,9 +448,9 @@
           (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
           ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
           (when (fx= eff-st 0)
-            (%warmup-decode-psos! (model-session-graph d.sess)
-                                  (jacobi-metal-driver-tenc d.jdrv)
-                                  '(1 2 4 8 16))))
+            (epistemic-session-warmup-decode-psos! (model-session-graph d.sess)
+                                                   (jacobi-metal-driver-tenc d.jdrv)
+                                                   '(1 2 4 8 16))))
         (let ((seed-tok (s32vector-ref s32 n-pf)))
           (set! d.cur-tok seed-tok)
           (set! d.turn-seq (fx+ d.turn-seq 1))
@@ -715,7 +653,11 @@
                         (lp em cnt nan-c tr-closed?))
                       (let ((tk (s32vector-ref acc i)))
                         (if (memv tk eos-ids)
-                          (%finish-turn! d em cnt t0 nan-c #t)
+                          (begin
+                            (let ((extra (fx- (fx- n-acc 1) i)))
+                              (when (and (fx> extra 0) (trace-jit-wave-bridge? d.trace-jit))
+                                (trace-jit-bridge-trim-ring! (:- d.trace-jit trace-jit-wave-bridge) extra)))
+                            (%finish-turn! d em cnt t0 nan-c #t))
                           (scan (fx+ i 1) (cons tk em) (fx+ cnt 1) (cons tk chunk-ids)))))))))))))))
 
 ;; Execute a SINGLE (`K = 1`) user request whose `Thought-Graph-AST` decomposes into `W >= 1`

@@ -1,0 +1,150 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Cold-Peer Zero-Stall Power-of-2 GPU Residency & PSO Warmup
+;;; (`runtime/residency/epistemic-session-warmup.ss`).
+;;;
+;;; Implements the formally proved warmup lifecycle
+;;; (`TileAlignedTraceJitWarmupSafety.lean` Theorems 1, 6, 7, 9, `[RED-NEG 52..53]`):
+;;;   1. Pre-compiles decode PSOs & tapes for the power-of-2 batch set
+;;;      `'(1 2 4 8 16 32)` and resolves recurrent / MoE / LM-head / compact PSOs.
+;;;   2. Derives target GPU batch capacity from model topology + Trace-JIT state
+;;;      (`16` for dense/GDN with Trace-JIT, `8` for MoE cold — zero hardcoding).
+;;;   3. Executes live GPU residency warmup for `B = 1`, `B = 4` linear, `B = 8`
+;;;      readonly tree, and (when `cap >= 16`) `B = 16` linear (`save-rec = 1`)
+;;;      so Cold Peer B Turn 1 Wave 1 hits 100% resident Metal PSOs & pre-sized
+;;;      batch buffers with ZERO first-touch JIT compilation stall.
+;;;   4. Wraps all GPU residency steps in unconditional `dynamic-wind` calling
+;;;      `model-session-reset!` so `kvPos = 0` and `recPos = 0` always hold.
+;;;
+;;; Strictly pure Gerbil Scheme + native POO: ZERO C/FFI, ZERO `server/` imports,
+;;; ZERO `Any`, ZERO raw mutexes.
+
+(import (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree)
+
+(export
+  +epistemic-warmup-pow2-batches+
+  epistemic-session-target-warmup-batch-cap
+  epistemic-session-warmup-decode-psos!
+  epistemic-session-warmup-gpu-residency!
+  EpistemicSessionWarmup.)
+
+(def +epistemic-warmup-pow2-batches+ '(1 2 4 8 16 32))
+
+;; Hardware-derived target GPU batch capacity for residency warmup
+;; (`TileAlignedTraceJitWarmupSafety.lean` `targetWarmupBatchCap`):
+;;   - Dense / GDN with Trace-JIT enabled: `16` (`mg_qmm_q4gpu_m16` linear chain)
+;;   - MoE cold or Trace-JIT disabled:      `8` (`mg_qmm_q4gpu_m8` / readonly tree)
+(def (epistemic-session-target-warmup-batch-cap prog
+                                                (enable-trace-jit? : :boolean := #t))
+  => :fixnum
+  ;; Trigger lazy topology scan (`gpu-prog-has-recurrent?`) before reading
+  ;; `gpu-program-has-moe?` so fresh MoE `gpu-program` instances always report `#t`.
+  (when prog (gpu-prog-has-recurrent? prog))
+  (if (and enable-trace-jit? prog (not (gpu-program-has-moe? prog)))
+    16
+    8))
+
+;; Pre-resolve decode PSOs & warm CPU tape cache for power-of-2 batch widths
+;; so first-touch live decode waves never stall on Metal JIT compilation.
+(def (epistemic-session-warmup-decode-psos! prog tenc
+                                            (bs : :list := +epistemic-warmup-pow2-batches+))
+  => :void
+  (let ((nops (gpu-prog-op-count prog)))
+    (when (fx> nops 0)
+      (for-each
+        (lambda (B)
+          (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0))
+        bs)
+      (when (fx> nops 1)
+        (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0))
+      (let ((pso-names
+              (append
+                '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
+                  "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b" "mg_gqa_attn_d512_b"
+                  "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b" "mg_gqa_vgrp_d512_b")
+                (if (gpu-prog-has-recurrent? prog)
+                  '("mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
+                    "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1"
+                    "mg_gdn_recurrence_narrow_b" "mg_gdn_recurrence_tree_narrow_b")
+                  '())
+                (if (gpu-program-has-moe? prog)
+                  '("mg_router_sel_mass_b")
+                  '()))))
+        (for-each
+          (lambda (nm)
+            (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0))
+          pso-names))))
+  (void))
+
+(def (%warm-linear-wave! prog tenc (nops : :fixnum) (B : :fixnum) (st4 : :u32vector)) => :void
+  (let ((toks (make-s32vector B 0))
+        (outs (make-s32vector B -1)))
+    (when (fx= (gpu-prog-begin-wave! prog toks B 1 #f) 0)
+      (let ((tk (graph-tape-submit-range! tenc 0 nops B 0 1 0)))
+        (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+        (gpu-prog-release-tickets! prog)
+        (gpu-prog-end-wave! prog B 1 0 outs st4)
+        (when (gpu-prog-has-recurrent? prog)
+          (gpu-prog-recur-restore-and-replay! prog 2)))))
+  (void))
+
+;; Warm live GPU shader residency & batch buffers (`B=1`, `B=4` linear, `B=8`
+;; readonly tree, plus `B=16` linear `save-rec=1` when `cap >= 16`) under an
+;; unconditional `dynamic-wind` `model-session-reset!` guard (`[RED-NEG 53]`).
+;; Returns the target warmed batch capacity.
+(def (epistemic-session-warmup-gpu-residency! sess prog tenc prn
+                                              enable-trace-jit?: (enable-trace-jit? : :boolean := #t))
+  => :fixnum
+  (let ((cap (epistemic-session-target-warmup-batch-cap prog enable-trace-jit?)))
+    (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
+      (dynamic-wind
+        void
+        (lambda ()
+          (let ((m4   (make-u32vector 4 0))
+                (st4  (make-u32vector 4 0))
+                (nops (gpu-prog-op-count prog)))
+            (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
+            (gpu-prog-ensure-batch-capacity! prog cap)
+            (%warm-linear-wave! prog tenc nops 4 st4)
+            (let ((tok8 (make-s32vector 8 0))
+                  (out8 (make-s32vector 8 -1))
+                  (par8 (s32vector -1 0 1 2 0 1 2 3))
+                  (kst  (make-emmu-kv-tree 64)))
+              (emmu-kv-stage-tree! kst 0 tok8 par8 8 #f #f 8)
+              (emmu-kv-pack-plan-u8! kst 0 1)
+              (when (fx= (gpu-prog-begin-wave! prog tok8 8 1 (emmu-kv-tree-state-plan-u8 kst)) 0)
+                (let ((tk (graph-tape-submit-range! tenc 0 nops 8 0 1 0)))
+                  (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                  (gpu-prog-release-tickets! prog)
+                  (gpu-prog-end-wave! prog 8 1 0 out8 st4)
+                  (when (gpu-prog-has-recurrent? prog)
+                    (gpu-prog-recur-restore-and-replay! prog 2)))))
+            ;; Warm `B = 16` linear (`save-rec = 1`) after a clean mid-reset so peak
+            ;; warmup KV length stays `<= 17` even on small synthetic test graphs,
+            ;; eliminating Cold Peer B's Turn-1 Metal PSO & buffer allocation stall!
+            (when (fx>= cap 16)
+              (model-session-reset! sess)
+              (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
+              (%warm-linear-wave! prog tenc nops 16 st4))))
+        (lambda ()
+          (model-session-reset! sess))))
+    cap))
+
+(.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])
+  feature-name:        'residency-pow2-gpu-session-warmup
+  implementation-name: 'zero-stall-dynamic-wind-pow2-residency-warmup
+  zero-ulp-exact?:     #t
+  pow2-batches:        +epistemic-warmup-pow2-batches+
+  target-batch-cap:    epistemic-session-target-warmup-batch-cap
+  warmup-psos!:        epistemic-session-warmup-decode-psos!
+  warmup-residency!:   epistemic-session-warmup-gpu-residency!)

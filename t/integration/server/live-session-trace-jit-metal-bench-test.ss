@@ -50,6 +50,7 @@
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+        :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver)
 
@@ -274,6 +275,13 @@
             (check (trace-jit-linear-wave-cap #f #t #t 1024) => 16)  ;; MoE hot <= 16
             (check (trace-jit-linear-wave-cap #t #f #f 1024) => 16)  ;; GDN linear <= 16
             (check (trace-jit-linear-wave-cap #f #f #f 1024) => 32)  ;; Dense <= 32
+            ;; Verify Wave D5 (`TileAlignedTraceJitWarmupSafety.lean` Thm 2..5, `[RED-NEG 51..54]`)
+            (check (trace-jit-tile-aligned-wave-width #f #f #f) => 16)
+            (check (trace-jit-tile-aligned-wave-width #t #f #f) => 16)
+            (check (trace-jit-tile-aligned-wave-width #f #t #f) => 8)
+            (check (trace-jit-tile-aligned-wave-width #f #t #t) => 16)
+            (check (trace-jit-tile-aligned-span-len #t #f #f) => 15)
+            (check (trace-jit-tile-aligned-span-len #f #t #f) => 7)
 
             (let-values (((st-a prog-a tenc-a _q4-a) (%open-live-synthetic-decoder p-a 256 512 64 0.002))
                          ((st-b prog-b tenc-b _q4-b) (%open-live-synthetic-decoder p-b 256 512 64 0.002)))
@@ -286,35 +294,41 @@
                     ;; Independent sessions loading identical frozen model structure derive exact same fingerprint!
                     (check fp-a => fp-b)
                     (check (not (= fp-a fp-alien)) => #t)
+                    ;; Verify Wave D5 residency warmup batch-cap derivation (`16` with Trace-JIT, `8` without)
+                    (check (epistemic-session-target-warmup-batch-cap prog-b #t) => 16)
+                    (check (epistemic-session-target-warmup-batch-cap prog-b #f) => 8)
+                    (epistemic-session-warmup-decode-psos! prog-b tenc-b)
+                    (check (gpu-prog-pos prog-b) => 0)
 
                     ;; Disjoint prompts with 0% prefix overlap sharing only trailing 6-token anchor `[0..5]`
                     (let* ((prompt-p1 (s32vector 40 41 42 43 0 1 2 3 4 5))
                            (prompt-p2 (s32vector 52 53 54 55 0 1 2 3 4 5))
-                           ;; Baseline cold `B=1` without Trace-JIT
+                           ;; Baseline cold `B=1` without Trace-JIT (`32` tokens = `2 x B=16` exact tiles!)
                            (jdrv-base (create-jacobi-metal-driver prog-a tenc-a max-j: 0 init-budget: 0))
                            (ws-base   (create-epistemic-wave-session jdrv-base trace-jit-opt: #f)))
                       (let-values (((exact-toks base-waves base-tj)
-                                    (%run-live-session-turn! ws-base prog-a tenc-a prompt-p1 24)))
-                        (check (length exact-toks) => 24)
+                                    (%run-live-session-turn! ws-base prog-a tenc-a prompt-p1 32)))
+                        (check (length exact-toks) => 32)
                         (check base-tj => 0)
-                        (check base-waves => 24)
+                        (check base-waves => 32)
 
-                        ;; Peer A runs 8 distinct sessions on live Metal 3 GPU, resetting context
-                        ;; between sessions (Lean Theorem 3: cartridges survive context reset!),
+                        ;; Peer A runs 8 distinct sessions on live Metal 3 GPU with default `'auto`
+                        ;; tile-aligned `learn-span-len = 15` (`B = 1 + 15 = 16`, 0 AMX dark-row waste!),
                         ;; reaching `k-anonymity = 8` for privacy-preserving `< 256 B` gossip!
                         (let* ((tjb-a  (create-trace-jit-wave-bridge
                                          prog-opt: prog-a anchor-window: 6 promote-hits: 2
-                                         learn-span-len: 12 learn-stride: 1))
+                                         learn-stride: 1))
                                (jdrv-a (create-jacobi-metal-driver prog-a tenc-a max-j: 0 init-budget: 0))
                                (ws-a   (create-epistemic-wave-session jdrv-a trace-jit-opt: tjb-a)))
+                          (check (trace-jit-wave-bridge-learn-span-len tjb-a) => 15)
                           (do ((sess-i 0 (fx+ sess-i 1))) ((fx>= sess-i 8))
                             (let ((disjoint-p (s32vector (fx+ 32 sess-i) (fx+ 40 sess-i) 0 1 2 3 4 5)))
                               (let-values (((toks-i w-i tj-i)
-                                            (%run-live-session-turn! ws-a prog-a tenc-a disjoint-p 24)))
+                                            (%run-live-session-turn! ws-a prog-a tenc-a disjoint-p 32)))
                                 (check toks-i => exact-toks)
                                 (when (fx>= sess-i 2)
                                   (check (fx> tj-i 0) => #t)
-                                  (check (fx< w-i 6) => #t)))))
+                                  (check (fx<= w-i 2) => #t)))))
 
                           ;; Export `< 256 B` Byzantine gossip frames from Peer A (`k >= 8`)
                           (let ((frames (trace-jit-bridge-export-gossip-frames tjb-a)))
@@ -324,12 +338,13 @@
                             ;; Cold Peer B (`0` prior turns, `0%` prefix overlap on `prompt-p2`)!
                             (let* ((tjb-b  (create-trace-jit-wave-bridge
                                              prog-opt: prog-b anchor-window: 6 promote-hits: 2
-                                             learn-span-len: 12 learn-stride: 1))
+                                             learn-stride: 1))
                                    (tjb-alien (create-trace-jit-wave-bridge
                                                 model-fingerprint: fp-alien anchor-window: 6))
                                    (jdrv-b (create-jacobi-metal-driver prog-b tenc-b max-j: 0 init-budget: 0))
                                    (ws-b   (create-epistemic-wave-session jdrv-b trace-jit-opt: tjb-b))
                                    (f0     (car frames)))
+                              (check (trace-jit-wave-bridge-learn-span-len tjb-b) => 15)
                               ;; [RED-NEG 46]: Cross-model alien fingerprint rejected fail-closed
                               (let-values (((ok? rsn) (trace-jit-bridge-admit-gossip-frame! tjb-alien f0)))
                                 (check ok? => #f)
@@ -355,17 +370,23 @@
 
                               ;; Run Cold Peer B on `0%`-prefix-overlap `prompt-p2`!
                               (let-values (((peer-b-toks peer-b-waves peer-b-tj)
-                                            (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 24)))
-                                (let ((tpw (fl/ 24.0 (exact->inexact (fxmax 1 peer-b-waves)))))
+                                            (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 32)))
+                                (let* ((tpw   (fl/ 32.0 (exact->inexact (fxmax 1 peer-b-waves))))
+                                       (est   (cdr (assq 'entropy (pb-session-stats ws-b))))
+                                       (redx  (cdr (assq 'bpat-reduction-x est))))
                                   ;; LITERAL 0-ULP EXACT IDENTITY vs cold B=1 baseline!
                                   (check peer-b-toks => exact-toks)
-                                  (check (fx>= peer-b-tj 2) => #t)
-                                  (check (fl>= tpw 8.0) => #t)
+                                  (check peer-b-waves => 2)
+                                  (check peer-b-tj => 2)
+                                  (check (fl>= tpw 16.0) => #t)
+                                  ;; Exact dense BPAT reduction `= 16.0x` (`[RED-NEG 55]` fixed!)
+                                  (check (fl>= redx 15.9) => #t)
                                   (displayln
                                     "[LIVE-METAL3-TRACE-JIT] base_waves=" base-waves
                                     " peer_b_waves=" peer-b-waves
                                     " peer_b_tj_waves=" peer-b-tj
                                     " tok_per_wave=" tpw
+                                    " bpat_red_x=" redx
                                     " gossip_frames=" (length frames)
                                     " frame_bytes=" (u8vector-length f0)
                                     " zero_ulp_exact=#t")))
@@ -381,7 +402,7 @@
                                      (ws-p   (create-epistemic-wave-session jdrv-p trace-jit-opt: tjb-poison)))
                                 (hash-put! (epistemic-trace-jit-active jit-p) ah bad-c)
                                 (let-values (((poison-toks _pw p-tj)
-                                              (%run-live-session-turn! ws-p prog-b tenc-b prompt-p2 24)))
+                                              (%run-live-session-turn! ws-p prog-b tenc-b prompt-p2 32)))
                                   (check (fx>= p-tj 1) => #t)
                                   ;; Target GPU verification rejects poisoned tokens and commits exact 0-ULP!
                                   (check poison-toks => exact-toks)))
@@ -393,10 +414,10 @@
                                 (check (quotient-verify-table-idempotent? qs) => #t)
                                 (jacobi-metal-set-quotient! jdrv-b qs)
                                 (let-values (((q-toks q-waves q-tj)
-                                              (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 24)))
+                                              (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 32)))
                                   (check q-toks => exact-toks)
-                                  (check (fx>= q-tj 2) => #t)
-                                  (check (fx<= q-waves 3) => #t))))))))))
+                                  (check q-waves => 2)
+                                  (check q-tj => 2))))))))))
                 (lambda ()
                   (gpu-prog-close! prog-a) (gguf-mmap-store-close! st-a)
                   (gpu-prog-close! prog-b) (gguf-mmap-store-close! st-b)))))
