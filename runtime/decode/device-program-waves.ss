@@ -52,6 +52,9 @@
     ((<= n 0) -1)
     ((>= (+ (gpu-program-pos prog) n) (gpu-program-max-seq prog)) -2)
     ((and plan-u8-opt (< (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)) -2)
+    ;; Fail-closed `[RED-NEG 126]`: recurrent saved-input buffers are decode-bounded
+    ;; (`<= +default-lean-batch-cap+`); oversized `save-rec` waves can never overflow.
+    ((and (not (= save-rec 0)) (> n +default-lean-batch-cap+)) -5)
     (else
      (gpu-prog-ensure-batch-capacity! prog n)
      (%ensure-recur-scanned! prog)

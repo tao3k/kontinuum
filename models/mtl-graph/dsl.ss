@@ -79,6 +79,7 @@
   mg-tensor-info
   ;; Graph builder primitives
   mg-alloc-scratch!
+  mg-alloc-decode-scratch!
   mg-alloc-state!
   mg-alloc-kv!
   mg-bind-w!
@@ -157,8 +158,9 @@
   ;; Returns #(ggml_type ne0 ne1 ne2 n_elems) or #f.
   (gguf-mmap-store-tensor-info store name))
 
-(def (mg-alloc-scratch! g n-bytes) (gpu-prog-alloc-buf! g n-bytes 0))
-(def (mg-alloc-state! g n-bytes)   (gpu-prog-alloc-buf! g n-bytes 1))
+(def (mg-alloc-scratch! g n-bytes)        (gpu-prog-alloc-buf! g n-bytes 0))
+(def (mg-alloc-decode-scratch! g n-bytes) (gpu-prog-alloc-decode-buf! g n-bytes 0))
+(def (mg-alloc-state! g n-bytes)          (gpu-prog-alloc-buf! g n-bytes 1))
 (def (mg-alloc-kv! g n-bytes)      (gpu-prog-alloc-buf! g n-bytes 2))
 
 (def (mg-bind-w! g name)

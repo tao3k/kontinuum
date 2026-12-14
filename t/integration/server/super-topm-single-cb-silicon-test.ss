@@ -27,10 +27,14 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
                  stage-graph-msl-libraries!)
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/super-topm-rewriter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-        :tao3k/kontinuum/runtime/decode/device-wave-actuator)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree)
 
 (export super-topm-single-cb-silicon-test)
 
@@ -62,8 +66,9 @@
   (u8vector-set! u8v byte-off (fxand v #xFF))
   (u8vector-set! u8v (fx+ byte-off 1) (fxand (fxarithmetic-shift-right v 8) #xFF)))
 
-(def (%seed-f16-layer! prog h-q h-kv kv-cap D sharp?)
-  (let* ((q-len  (fx* h-q D))
+(def (%seed-f16-layer! prog h-q h-kv kv-cap D sharp? (max-b : :fixnum := 1))
+  (let* ((q-row  (fx* h-q D))
+         (q-len  (fx* max-b q-row))
          (kv-len (fx* kv-cap h-kv D))
          (q-v    (make-f32vector q-len 0.0))
          (k-u8   (make-u8vector (fx* kv-len 2) 0))
@@ -71,11 +76,14 @@
          (b-q    (gpu-prog-alloc-raw-buf! prog (fx* q-len 4) 0))
          (b-k    (gpu-prog-alloc-raw-buf! prog (fx* kv-len 2) 0))
          (b-v    (gpu-prog-alloc-raw-buf! prog (fx* kv-len 2) 0))
-         (b-o    (gpu-prog-alloc-raw-buf! prog (fx* h-q D 4) 0)))
-    (do ((h 0 (fx+ h 1))) ((fx>= h h-q))
-      (let ((qb (fx* h D)))
-        (do ((d 0 (fx+ d 1))) ((fx>= d D))
-          (f32vector-set! q-v (fx+ qb d) (if (fx< d 32) 3.0 0.02)))))
+         (b-o    (gpu-prog-alloc-raw-buf! prog (fx* max-b h-q D 4) 0)))
+    (do ((b 0 (fx+ b 1))) ((fx>= b max-b))
+      (let ((row-off (fx* b q-row))
+            (scale-b (fl+ 1.0 (fl* 0.05 (exact->inexact b)))))
+        (do ((h 0 (fx+ h 1))) ((fx>= h h-q))
+          (let ((qb (fx+ row-off (fx* h D))))
+            (do ((d 0 (fx+ d 1))) ((fx>= d D))
+              (f32vector-set! q-v (fx+ qb d) (if (fx< d 32) (fl* 3.0 scale-b) 0.02)))))))
     (let* ((row-elems (fx* h-kv D))
            (row-bytes (fx* row-elems 2))
            (make-row
@@ -277,6 +285,123 @@
                       ;; 4. Clean removal from C4RewriterStack.
                       (c4-rewriter-stack-set-super-topm! c4stk tenc #f)
                       (check (c4-rewriter-stack-active-layers c4stk) => '()))
+                    (lambda ()
+                      (super-topm-bank-free! bank)))))))
+          (lambda ()
+            (gpu-prog-close! prog)))))
+
+    (test-case "Wave D20A residency slimming bounds and Wave D20B batched B=4 linear + B=8 tree 0-ULP parity"
+      (let* ((kv-cap 4128)
+             (prog   (gpu-prog-create #f kv-cap)))
+        (dynamic-wind
+          void
+          (lambda ()
+            ;; Track A (ResidencySlimmingAndBatchedTopMSafety Thm 2–3, [RED-NEG 126..127]):
+            ;; 1. Bounded decode scratch is 32x smaller than prefill scratch (`64` vs `2048` rows)
+            (let* ((stride  248320)
+                   (b-dec   (gpu-prog-alloc-decode-buf! prog stride 0))
+                   (dec-sz  (gpu-prog-buf-byte-size prog b-dec)))
+              (check dec-sz => (fx* stride +default-lean-batch-cap+))
+              (gpu-prog-free-buf! prog b-dec))
+            ;; 2. Oversized `save-rec` (`B = 128 > 64`) fails closed with `-5` (`[RED-NEG 126]`)
+            (let ((toks128 (make-s32vector 128 0)))
+              (check (gpu-prog-begin-wave! prog toks128 128 1 #f) => -5))
+            ;; 3. Lazy GDN lineage pool materializes `0` slots on open (`[RED-NEG 127]`)
+            (let* ((pool (make-gdn-lineage-pool prog 8))
+                   (st   (gdn-pool-stats pool)))
+              (check (cdr (assq 'slot-cap st)) => 8)
+              (check (cdr (assq 'materialized-slots st)) => 0))
+            ;; Track B (Wave D20B Batched Single-CB SuperTopM `B = 4` linear + `B = 8` tree):
+            (stage-graph-msl-libraries! prog)
+            (let* ((h-q 16)
+                   (h-kv 4)
+                   (D 256)
+                   (max-b 8))
+              (let-values (((q0 k0 v0 o0) (%seed-f16-layer! prog h-q h-kv kv-cap D #t max-b))
+                           ((q1 k1 v1 o1) (%seed-f16-layer! prog h-q h-kv kv-cap D #f max-b)))
+                (%add-gqa-op! prog q0 k0 v0 o0 h-q h-kv D kv-cap)
+                (%add-gqa-op! prog q1 k1 v1 o1 h-q h-kv D kv-cap)
+                (let* ((act   (make-metal-wave-actuator prog))
+                       (tenc  (.@ act tape-encoder))
+                       (bank  (super-topm-bank-discover!
+                                prog default-top-m: 16 max-top-m: 64
+                                routing-track: 'flat-strict-zero-ulp
+                                ucb-beta: 0.15 tau-l1: 0.60))
+                       (run-batch!
+                         (lambda (B pos0 plan-u8 epoch)
+                           (let ((pbuf (%active-plan-buf prog)))
+                             (if plan-u8
+                               (gpu-prog-write-u8! prog pbuf 0 plan-u8 +emmu-kv-plan-bytes+)
+                               (let ((pu (make-u8vector +emmu-kv-plan-bytes+ 0)))
+                                 (gpu-prog-write-u8! prog pbuf 0 pu +emmu-kv-plan-bytes+))))
+                           (let* ((tk (.call act .submit-op-range! 0 2 B pos0 0 0 epoch))
+                                  (rc (.call act .wait-ticket! tk epoch)))
+                             (.call act .release-tickets!)
+                             (check rc => 0)))))
+                  (dynamic-wind
+                    void
+                    (lambda ()
+                      ;; Case 1: Batched Linear `B = 4` (`pos0 = 4096`, `seq-len = 4100`)
+                      (let* ((B 4) (pos0 4096) (olen (fx* B h-q D))
+                             (ref0 (make-f32vector olen 0.0)) (ref1 (make-f32vector olen 0.0))
+                             (str0 (make-f32vector olen 0.0)) (str1 (make-f32vector olen 0.0))
+                             (sel0 (make-f32vector olen 0.0)) (sel1 (make-f32vector olen 0.0)))
+                        (run-batch! B pos0 #f 20)
+                        (gpu-prog-read-f32! prog o0 0 ref0 olen)
+                        (gpu-prog-read-f32! prog o1 0 ref1 olen)
+                        (super-topm-bank-prepare-wave! bank (fx+ pos0 B) B tenc: tenc)
+                        (super-topm-bank-reset-stats! bank)
+                        (with-super-topm-rewriter tenc bank
+                          (lambda () (run-batch! B pos0 #f 21)))
+                        (gpu-prog-read-f32! prog o0 0 str0 olen)
+                        (gpu-prog-read-f32! prog o1 0 str1 olen)
+                        (check (%bit-exact? ref0 str0) => #t)
+                        (check (%bit-exact? ref1 str1) => #t)
+                        (super-topm-bank-set-track! bank 'star-causal-routed-top-m)
+                        (super-topm-bank-reset-stats! bank)
+                        (with-super-topm-rewriter tenc bank
+                          (lambda () (run-batch! B pos0 #f 22)))
+                        (gpu-prog-read-f32! prog o0 0 sel0 olen)
+                        (gpu-prog-read-f32! prog o1 0 sel1 olen)
+                        (let ((st (super-topm-bank-stats bank)))
+                          (check (cdr (assq 'sparse-waves st)) => (fx* B h-kv))
+                          (check (cdr (assq 'fallback-waves st)) => (fx* B h-kv))
+                          (check (fl< (%max-abs-diff ref0 sel0) 1e-3) => #t)
+                          (check (%bit-exact? ref1 sel1) => #t)))
+                      ;; Case 2: Batched Causal Tree `B = 8` (`is_tree = 1`, `pos0 = 4096`)
+                      (let* ((B 8) (pos0 4096) (olen (fx* B h-q D))
+                             (tok8 (make-s32vector 8 1))
+                             (par8 (s32vector -1 0 1 2 0 1 2 3))
+                             (kst  (make-emmu-kv-tree 64))
+                             (_st  (emmu-kv-stage-tree! kst pos0 tok8 par8 8 #f #f 8))
+                             (_pk  (emmu-kv-pack-plan-u8! kst pos0 1))
+                             (plan (emmu-kv-tree-state-plan-u8 kst))
+                             (ref0 (make-f32vector olen 0.0)) (ref1 (make-f32vector olen 0.0))
+                             (str0 (make-f32vector olen 0.0)) (str1 (make-f32vector olen 0.0))
+                             (sel0 (make-f32vector olen 0.0)) (sel1 (make-f32vector olen 0.0)))
+                        (super-topm-bank-set-track! bank 'flat-strict-zero-ulp)
+                        (run-batch! B pos0 plan 30)
+                        (gpu-prog-read-f32! prog o0 0 ref0 olen)
+                        (gpu-prog-read-f32! prog o1 0 ref1 olen)
+                        (super-topm-bank-prepare-wave! bank (fx+ pos0 B) B tenc: tenc)
+                        (super-topm-bank-reset-stats! bank)
+                        (with-super-topm-rewriter tenc bank
+                          (lambda () (run-batch! B pos0 plan 31)))
+                        (gpu-prog-read-f32! prog o0 0 str0 olen)
+                        (gpu-prog-read-f32! prog o1 0 str1 olen)
+                        (check (%bit-exact? ref0 str0) => #t)
+                        (check (%bit-exact? ref1 str1) => #t)
+                        (super-topm-bank-set-track! bank 'star-causal-routed-top-m)
+                        (super-topm-bank-reset-stats! bank)
+                        (with-super-topm-rewriter tenc bank
+                          (lambda () (run-batch! B pos0 plan 32)))
+                        (gpu-prog-read-f32! prog o0 0 sel0 olen)
+                        (gpu-prog-read-f32! prog o1 0 sel1 olen)
+                        (let ((st (super-topm-bank-stats bank)))
+                          (check (cdr (assq 'sparse-waves st)) => (fx* B h-kv))
+                          (check (cdr (assq 'fallback-waves st)) => (fx* B h-kv))
+                          (check (fl< (%max-abs-diff ref0 sel0) 1e-3) => #t)
+                          (check (%bit-exact? ref1 sel1) => #t))))
                     (lambda ()
                       (super-topm-bank-free! bank)))))))
           (lambda ()

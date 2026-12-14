@@ -57,7 +57,9 @@
   gpu-prog-close!
   gpu-prog-reset!
   gpu-prog-alloc-buf!
+  gpu-prog-alloc-decode-buf!
   gpu-prog-alloc-raw-buf!
+  +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight!
   gpu-prog-bind-ple!
@@ -370,6 +372,19 @@
         (- cur-bytes tgt))
       0)))
 
+;; Bounded decode/verify scratch allocation (`<= +default-lean-batch-cap+` rows,
+;; never multiplied by 2048-token prefill chunk cap — `ResidencySlimmingAndBatchedTopMSafety` Thm 2).
+(def (gpu-prog-alloc-decode-buf! prog stride-bytes (kind 0))
+  (let* ((dcap        (min (gpu-program-batch-cap prog) +default-lean-batch-cap+))
+         (alloc-bytes (if (and (= kind 0) (<= stride-bytes +batch-scratch-cap+))
+                        (* stride-bytes dcap)
+                        stride-bytes))
+         (storage     (if (= kind 2) 1 0))
+         (id          (blind-gpu-dev-alloc-buf! (gpu-program-dev prog) alloc-bytes storage)))
+    (when (< id 0) (error "gpu-prog-alloc-decode-buf! failed" stride-bytes kind))
+    (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
+    id))
+
 ;; Model-level buffer allocation (`kind`: 0=scratch [x batch-cap multiplier if <=512KiB],
 ;; 1=shared persistent state [zeroed on reset], 2=private KV/state [zeroed on reset]).
 (def (gpu-prog-alloc-buf! prog stride-bytes kind)
@@ -579,9 +594,15 @@
     (let* ((ops   (%ensure-ops-vec! prog))
            (nops  (vector-length ops))
            (seen  (make-hash-table))
-           (bbytes (gpu-program-buf-bytes prog))
-           (bkinds (gpu-program-buf-kinds prog))
-           (nb     (gpu-program-n-bufs prog))
+           (bstrides (gpu-program-buf-strides prog))
+           (bbytes   (gpu-program-buf-bytes prog))
+           (bkinds   (gpu-program-buf-kinds prog))
+           (nb       (gpu-program-n-bufs prog))
+           (recur-bytes
+             (lambda (bid)
+               (let ((sb (vector-ref bstrides bid))
+                     (bb (vector-ref bbytes bid)))
+                 (if (> sb 0) (min bb (* sb +default-lean-batch-cap+)) bb))))
            (entries '())
            (gdn-qkv '())
            (gdn-ba  '()))
@@ -603,17 +624,17 @@
              (set! (gpu-program-has-moe? prog) #t))
             ((= k +mg-op-gdn-recurrence+)
              (let* ((b0 (u32vector-ref op 1)) (b1 (u32vector-ref op 2))
-                    (qkv-b (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes b0) 1))
-                    (ba-b  (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes b1) 1)))
+                    (qkv-b (gpu-prog-alloc-raw-buf! prog (recur-bytes b0) 1))
+                    (ba-b  (gpu-prog-alloc-raw-buf! prog (recur-bytes b1) 1)))
                (set! gdn-qkv (cons qkv-b gdn-qkv))
                (set! gdn-ba  (cons ba-b  gdn-ba))))
             ((and (= k +mg-op-ple-gate-conv+) (< (gpu-program-recur-ple-h4 prog) 0))
              (set! (gpu-program-recur-ple-h4 prog)
-               (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes (u32vector-ref op 1)) 1))
+               (gpu-prog-alloc-raw-buf! prog (recur-bytes (u32vector-ref op 1)) 1))
              (set! (gpu-program-recur-ple-k prog)
-               (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes (u32vector-ref op 2)) 1))
+               (gpu-prog-alloc-raw-buf! prog (recur-bytes (u32vector-ref op 2)) 1))
              (set! (gpu-program-recur-ple-v prog)
-               (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes (u32vector-ref op 3)) 1))))))
+               (gpu-prog-alloc-raw-buf! prog (recur-bytes (u32vector-ref op 3)) 1))))))
       (set! (gpu-program-recur-entries prog) (reverse entries))
       (set! (gpu-program-recur-gdn-qkv prog) (list->vector (reverse gdn-qkv)))
       (set! (gpu-program-recur-gdn-ba prog)  (list->vector (reverse gdn-ba))))))

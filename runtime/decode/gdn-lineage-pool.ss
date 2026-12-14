@@ -77,29 +77,43 @@
 ;;        7: epoch-mismatches     (MUST stay 0)
 ;;   4: mu          (mutex)
 
+;; Lazy on-demand GPU bank materialization (`ResidencySlimmingAndBatchedTopMSafety` Thm 3):
+;; unused slots allocate `0` GPU bytes until their first snapshot!
+(def (%gdn-ensure-slot-bank-locked! pool sl)
+  (let ((existing (vector-ref sl 6)))
+    (if (list? existing)
+      existing
+      (let* ((prog (vector-ref pool 0))
+             (ctrs (vector-ref pool 3))
+             (ents (if (> (vector-length pool) 7) (vector-ref pool 7) '()))
+             (bank
+               (let lp ((xs ents) (acc '()))
+                 (if (null? xs)
+                   (reverse acc)
+                   (let* ((e      (car xs))
+                          (live-h (vector-ref e 0))
+                          (nbytes (gpu-prog-buf-byte-size prog live-h))
+                          (snap-h (if (> nbytes 0)
+                                    (gpu-prog-alloc-raw-buf! prog nbytes 1)
+                                    -1)))
+                     (lp (cdr xs)
+                         (if (>= snap-h 0)
+                           (cons (cons live-h snap-h) acc)
+                           acc)))))))
+        (vector-set! sl 6 bank)
+        (when (and (> (s64vector-length ctrs) 12))
+          (s64vector-set! ctrs 12 (+ (s64vector-ref ctrs 12) 1)))
+        bank))))
+
 (def (make-gdn-lineage-pool prog (slot-cap 4))
   (let* ((cap   (max 1 (min 32 slot-cap)))
          (rbufs (gpu-prog-runtime-bufs prog))
          (ents  (vector-ref rbufs 7))
          (svec  (make-vector cap #f))
-         (ctrs  (make-s64vector 12 0)))
+         (ctrs  (make-s64vector 13 0)))
     (do ((s 0 (+ s 1))) ((>= s cap))
-      (let ((bank
-             (let lp ((xs ents) (acc '()))
-               (if (null? xs)
-                 (reverse acc)
-                 (let* ((e      (car xs))
-                        (live-h (vector-ref e 0))
-                        (nbytes (gpu-prog-buf-byte-size prog live-h))
-                        (snap-h (if (> nbytes 0)
-                                  (gpu-prog-alloc-raw-buf! prog nbytes 1)
-                                  -1)))
-                   (lp (cdr xs)
-                       (if (>= snap-h 0)
-                         (cons (cons live-h snap-h) acc)
-                         acc)))))))
-        (vector-set! svec s (vector #f 0 0 0 -1 -1 bank #f #f))))
-    (vector prog cap svec ctrs (make-completion-fifo-gate 'kont-gdn-lineage-pool) cap '())))
+      (vector-set! svec s (vector #f 0 0 0 -1 -1 #f #f #f)))
+    (vector prog cap svec ctrs (make-completion-fifo-gate 'kont-gdn-lineage-pool) cap '() ents)))
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
 ;; 16-slot hardware ticket ring (`KONT_DEV_MAX_TICKETS`) never overflows.
@@ -227,7 +241,7 @@
                   (cons 'pos (vector-ref sl 3))
                   (cons 'parent-id (vector-ref sl 4))
                   (cons 'next-in-tok (vector-ref sl 5))
-                  (cons 'layer-bufs (length (vector-ref sl 6))))))))))
+                  (cons 'layer-bufs (if (list? (vector-ref sl 6)) (length (vector-ref sl 6)) 0)))))))))
 
 ;; Caller holds `mu`. Performs sync or async snapshot into `slot-id`.
 ;; Enforces `slot-id < soft-slot-limit` so explicit snapshots can never
@@ -246,7 +260,7 @@
       (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
       -1)
      (else
-      (let* ((pairs (vector-ref sl 6))
+      (let* ((pairs (%gdn-ensure-slot-bank-locked! pool sl))
              (brc   (if async?
                       (%gdn-submit-blit-pairs-async-locked! pool pairs)
                       (gpu-prog-blit-pairs! prog pairs))))
@@ -453,7 +467,8 @@
               (cons 'floor-blocked (s64vector-ref ctrs 3))
               (cons 'live-slot-overwrites (s64vector-ref ctrs 4))
               (cons 'floor-violations (s64vector-ref ctrs 5))
-              (cons 'epoch-mismatches (s64vector-ref ctrs 7)))))))
+              (cons 'epoch-mismatches (s64vector-ref ctrs 7))
+              (cons 'materialized-slots (if (> (s64vector-length ctrs) 12) (s64vector-ref ctrs 12) 0)))))))
 
 ;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadGdnPoolCap.` downward into `Std.Contracts`.
 (register-decision-head-gdn-pool-capability!
