@@ -39,7 +39,8 @@
   pvm-match-cat2-at
   pvm-match-direct-qkv-at
   pvm-match-direct-cat2-at
-  pvm-match-wide-rmsnorm-qkv-at)
+  pvm-match-wide-rmsnorm-qkv-at
+  pvm-match-wide-rmsnorm-qk-at)
 
 (def +pvm-op-rmsnorm+      1)
 (def +pvm-op-linear+       4)
@@ -420,3 +421,46 @@
                 (not (fx= m.out-v m.x-in))
                 (pvm-scratch-buf-dead-after? read-op-fn m.x-norm (fx+ idx 4) op-end)))
          mq)))
+
+;; Wide-wave (`B in [3..64]`) barrier-free `RMSNORM -> Q -> K` (`has-v? = #f`,
+;; `Nv = 0`) matcher for KV-shared Global layers (e.g. Gemma-4-26B):
+;; grounded in `CrossOpSuperstageAndSparseSplitKSafety.lean`
+;; `cs_dual_qk_nv_zero_v_branch_unreachable` & `[RED-NEG-CS-5]`.
+(def (pvm-match-wide-rmsnorm-qk-at read-op-fn (idx : :fixnum) (op-end : :fixnum))
+  (if (fx< (fx- op-end idx) 3)
+    #f
+    (let* ((o0 (read-op-fn idx))
+           (o1 (read-op-fn (fx+ idx 1)))
+           (o2 (read-op-fn (fx+ idx 2))))
+      (if (not (and (fx= (u32vector-ref o0 0) +pvm-op-rmsnorm+)
+                    (fx= (u32vector-ref o1 0) +pvm-op-linear+)
+                    (fx= (u32vector-ref o2 0) +pvm-op-linear+)))
+        #f
+        (let* ((x-in   (u32vector-ref o0 1))
+               (x-norm (u32vector-ref o0 2))
+               (w-norm (u32vector-ref o0 9))
+               (H0     (u32vector-ref o0 25))
+               (eps0   (u32vector-ref o0 33))
+               (wq (u32vector-ref o1 9))  (wk (u32vector-ref o2 9))
+               (tq (u32vector-ref o1 17)) (tk (u32vector-ref o2 17))
+               (oq (u32vector-ref o1 2))  (ok (u32vector-ref o2 2))
+               (nq (u32vector-ref o1 25)) (nk (u32vector-ref o2 25))
+               (kq (u32vector-ref o1 26)) (kk (u32vector-ref o2 26))
+               (aq (u32vector-ref o1 27)) (ak (u32vector-ref o2 27))
+               (mq (u32vector-ref o1 28)) (mk (u32vector-ref o2 28)))
+          (if (and (pvm-valid-buf? x-in) (pvm-valid-buf? x-norm) (pvm-valid-buf? w-norm)
+                   (pvm-valid-buf? wq) (pvm-valid-buf? wk)
+                   (pvm-valid-buf? oq) (pvm-valid-buf? ok)
+                   (not (fx= x-in x-norm))
+                   (not (fx= oq x-in)) (not (fx= ok x-in))
+                   (not (fx= oq x-norm)) (not (fx= ok x-norm))
+                   (not (fx= oq ok))
+                   (fx= (u32vector-ref o1 1) x-norm) (fx= (u32vector-ref o2 1) x-norm)
+                   (pvm-dim-valid-64? H0) (fx= kq H0) (fx= kk H0)
+                   (fx> nq 0) (fx> nk 0)
+                   (fx= tq +pvm-quant-q4-0+) (fx= tk +pvm-quant-q4-0+)
+                   (or (fx= mq 0) (fx= mq 1)) (or (fx= mk 0) (fx= mk 1))
+                   (pvm-scratch-buf-dead-after? read-op-fn x-norm (fx+ idx 3) op-end))
+            (make-pvm-qkv-match
+              x-in x-norm w-norm 1 wq wk wk oq ok ok H0 nq nk 0 eps0 aq ak 0)
+            #f))))))

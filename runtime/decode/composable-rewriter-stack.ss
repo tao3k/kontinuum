@@ -27,6 +27,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         "graph-dispatch-encoder.ss"
+        "superstage-fusion-rewriter.ss"
         "gpu-native-weight-arena.ss"
         "super32-graph-rewriter.ss"
         "mimo-flash-rewriter.ss"
@@ -42,6 +43,8 @@
   (struct-out c4-rewriter-stack)
   create-c4-rewriter-stack
   c4-rewriter-stack-sync!
+  c4-rewriter-stack-set-superstage!
+  c4-rewriter-stack-attach-superstage!
   c4-rewriter-stack-set-q4gpu!
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
@@ -70,6 +73,7 @@
   (external-prev        ;; saved external `op-rewriter` `(tag . fn)` or `#f`
    external-pre-sub     ;; saved external `pre-submit-hook` `(tag . fn)` or `#f`
    external-post-op     ;; saved external `post-op-hook` `(tag . fn)` or `#f`
+   superstage-bank      ;; `#f` or `superstage-fusion-bank` (0-ULP GDN+L2 & RMSNorm+Merge)
    q4gpu-entry          ;; `#f` or `(vector arena mode min-b max-b)`
    pvm-bank             ;; `#f` or `persistent-megakernel-bank`
    super32-bank         ;; `#f` or `super32-layer-bank`
@@ -85,7 +89,7 @@
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
 ;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
@@ -110,7 +114,7 @@
                               (tenc : graph-tape-encoder)) => :void
   (using (st stack :- c4-rewriter-stack)
     (let ((any-active?
-            (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
+            (and (or st.superstage-bank st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
                      st.super-topm-bank st.mimo-sparse-topm st.certified-super32
                      st.holographic-tap st.holographic-moe-cr st.logit-entropy-sens)
                  #t)))
@@ -132,6 +136,9 @@
             (set! st.external-post-op #f)
             (set! st.installed? #f))
           (begin
+            (when (superstage-fusion-bank? st.superstage-bank)
+              (superstage-fusion-bank-install-rewriter!
+                tenc (:- st.superstage-bank superstage-fusion-bank)))
             (when (vector? st.q4gpu-entry)
               (let ((q4 (:- st.q4gpu-entry :vector)))
                 (q4gpu-arena-install-rewriter!
@@ -168,6 +175,23 @@
               (holographic-router-tap-install!
                 tenc (:- st.holographic-tap holographic-router-tap))))))))
   (void))
+
+(def (c4-rewriter-stack-set-superstage! (stack : c4-rewriter-stack)
+                                        (tenc : graph-tape-encoder)
+                                        bank) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.superstage-bank (if (superstage-fusion-bank? bank) bank #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
+(def (c4-rewriter-stack-attach-superstage! (stack : c4-rewriter-stack)
+                                           (tenc : graph-tape-encoder))
+  (let ((bank (superstage-fusion-bank-discover! tenc)))
+    (if (or (fx> (superstage-fusion-bank-plan-gdn-conv-l2 bank) 0)
+            (fx> (superstage-fusion-bank-plan-rmsnorm-merge bank) 0))
+      (begin
+        (c4-rewriter-stack-set-superstage! stack tenc bank)
+        bank)
+      #f)))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)
                                    (tenc : graph-tape-encoder)
@@ -334,6 +358,7 @@
   (using (st stack :- c4-rewriter-stack)
     (let ((acc '()))
       (when st.external-prev (set! acc (cons 'caller-external acc)))
+      (when (superstage-fusion-bank? st.superstage-bank) (set! acc (cons 'superstage-fusion acc)))
       (when (vector? st.q4gpu-entry) (set! acc (cons 'q4gpu-arena acc)))
       (when (persistent-megakernel-bank? st.pvm-bank) (set! acc (cons 'persistent-megakernel acc)))
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))

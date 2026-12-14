@@ -14,6 +14,7 @@
         "features/graph-ast/base-reduce-and-mtp-ops"
         "features/graph-ast/base-transformer-ops"
         "features/graph-ast/batch-embed-attn"
+        "features/graph-ast/superstage-norm-merge-tiles"
         "features/graph-ast/batch-mv-wide"
         "features/graph-ast/batch-qmm-glu-router"
         "features/graph-ast/batch-router-select"

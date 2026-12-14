@@ -603,7 +603,7 @@
                  `((8 ,K) (9 ,Nq) (10 ,Nk) (11 ,Nv) (12 ,B) (13 ,fl) (14 ,eps-bits))
                  `((7 ,K) (8 ,Nq) (9 ,Nk) (10 ,Nv) (11 ,B) (12 ,fl))))
          (b0   (emit-tg! pso gx gy 1 256 1 1 bufs imms))
-         (nops (if rms? 4 3)))
+         (nops (if rms? (if (fx> Nv 0) 4 3) 3)))
     (when col
       (tape-patch-record-batch-ceil-div! col (fx+ b0 12) 1 16)
       (tape-patch-record-batch-mul! col (fx+ b0 192) 1))
@@ -644,7 +644,8 @@
               ;; Wide-wave (`B in [3..64]`) barrier-free `RMSNorm + Tri-Proj QKV` (`4` ops -> `1`)
               ((and (fx>= B 3) (fx<= B 64) (fx= k0 +pvm-op-rmsnorm+) (hash-table? b.q4gpu-wmap)
                     (fx>= b.p-direct-rms-qkv-m8 0) (fx>= b.p-direct-rms-qkv-m16 0))
-               (let* ((mq (pvm-match-wide-rmsnorm-qkv-at read-op i op-end))
+               (let* ((mq (or (pvm-match-wide-rmsnorm-qkv-at read-op i op-end)
+                              (pvm-match-wide-rmsnorm-qk-at read-op i op-end)))
                       (gb (and mq (%qkv-q4gpu-bids bank mq))))
                  (if gb
                    (using (m mq :- pvm-qkv-match)

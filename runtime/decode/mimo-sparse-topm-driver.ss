@@ -115,24 +115,42 @@
     (if (fx<= (vector-length layers) 0)
       16
       (using (s (vector-ref layers 0) :- super-topm-layer-slot)
-        (let* ((gsize (fxmax 1 (fxquotient s.h-q (fxmax 1 s.h-kv))))
+        (let* ((b-cls (dyadic-batch-class (fxmax 1 (fxmin +uwc-max-hardware-batch+ batch))))
+               (gsize (fxmax 1 (fxquotient s.h-q (fxmax 1 s.h-kv))))
                (qptg  (fxmax 1 (mimo-flash-q-per-tg s.head-dim)))
-               (ngrp  (%ceil-div (fx* gsize (fxmax 1 batch)) qptg)))
+               (ngrp  (%ceil-div (fx* gsize b-cls) qptg)))
           (fxmax 1 (fx* s.h-kv ngrp)))))))
 
-;; Hardware-parametric Split-K slab count `P ∈ {1, 2, 4, 8, 16}` grounded in Lean 4
-;; `DyadicWideWaveAndSlcLifecycleSafety.lean` (`dw_hw_splits_pow2_bounded`, `[RED-NEG-DW-5]`):
-;; saturates `4 * gpu-cores` resident TGs with ZERO hardcoded core counts while
-;; keeping `>= 2` blocks/split across both sparse union blocks and exact fallback.
+(def (%bank-max-top-m (base : super-topm-bank)) => :fixnum
+  (let* ((layers (super-topm-bank-layers base))
+         (nl     (vector-length layers)))
+    (let lp ((i 0) (mx 16))
+      (if (fx>= i nl)
+        mx
+        (lp (fx+ i 1)
+            (fxmax mx (super-topm-layer-slot-top-m
+                        (:- (vector-ref layers i) super-topm-layer-slot))))))))
+
+;; Hardware-parametric & sparse-aware Split-K slab count `P ∈ {1, 2, 4, 8, 16}`
+;; grounded in Lean 4 `CrossOpSuperstageAndSparseSplitKSafety.lean`
+;; (`cs_sparse_splits_pow2_and_bounded`, `cs_sparse_splits_dyadic_class_invariant`,
+;;  `[RED-NEG-CS-6]`): saturates `4 * gpu-cores` resident TGs with ZERO hardcoded
+;; core counts, stays invariant across dyadic batch classes, and caps sparse union
+;; splits at `eff-blks / 4` (`top-m = 16 -> P <= 4`, `top-m = 32 -> P <= 8`) while
+;; preserving full `n-blks / 2` Split-K under `'dense-exact`.
 (def (mimo-sparse-topm-select-splits
        (seq-len    : :fixnum)
        (max-splits : :fixnum)
-       gpu-cores:  (gpu-cores : :fixnum := 0)
-       base-tgs:   (base-tgs  : :fixnum := 16)) => :fixnum
+       gpu-cores:  (gpu-cores : :fixnum  := 0)
+       base-tgs:   (base-tgs  : :fixnum  := 16)
+       sparse?:    (sparse?   : :boolean := #f)
+       top-m:      (top-m     : :fixnum  := 16)) => :fixnum
   (let* ((cap-p    (fxmax 1 (fxmin +mimo-flash-max-splits+ max-splits)))
          (cores    (if (fx> gpu-cores 0) gpu-cores (%active-gpu-cores)))
          (n-blks   (fxquotient (fx+ (fxmax 0 seq-len) 31) 32))
-         (work-cap (fxmax 1 (fxquotient n-blks 2)))
+         (work-cap (if sparse?
+                     (fxmax 1 (fxquotient (fxmin n-blks (fxmax 16 top-m)) 4))
+                     (fxmax 1 (fxquotient n-blks 2))))
          (target   (fxmax 1 (fx* 4 cores)))
          (bt       (fxmax 1 base-tgs))
          (occ-need (%ceil-div target bt))
@@ -459,7 +477,9 @@
                         b.fixed-splits
                         (mimo-sparse-topm-select-splits
                           seq-len b.max-splits
-                          base-tgs: (%bank-base-tgs b.base batch))))
+                          base-tgs: (%bank-base-tgs b.base batch)
+                          sparse?:  (eq? (super-topm-bank-routing-track b.base) 'star-causal-routed-top-m)
+                          top-m:    (%bank-max-top-m b.base))))
              (eff-tau (%sync-adaptive-tau! bank seq-len batch tenc-opt))
              (rb?     (%enforce-batch-rollback-guard! bank pos0 batch))
              (res     (super-topm-bank-prepare-wave! b.base seq-len batch tenc: tenc-opt)))
@@ -491,7 +511,9 @@
                           b.fixed-splits
                           (mimo-sparse-topm-select-splits
                             seq-len b.max-splits
-                            base-tgs: (%bank-base-tgs base B)))))
+                            base-tgs: (%bank-base-tgs base B)
+                            sparse?:  (eq? (super-topm-bank-routing-track base) 'star-causal-routed-top-m)
+                            top-m:    (%bank-max-top-m base)))))
           (when (and run-lm?
                      (fx> (super-topm-bank-waterfill-interval base) 0)
                      (fx> (super-topm-bank-auto-waves base) 0)

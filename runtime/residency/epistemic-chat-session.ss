@@ -191,6 +191,7 @@
          (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
                        (else (not (not enable-q4gpu?)))))
          (c4stk  (create-c4-rewriter-stack))
+         (_ssf   (c4-rewriter-stack-attach-superstage! c4stk tenc))
          (q4ar   (and use-q4 (q4gpu-arena-create g)))
          (_q4rw  (when q4ar
                    (c4-rewriter-stack-set-q4gpu!

@@ -33,7 +33,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ptq-tglut-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-router-mass-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-lookahead-confinement-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -69,4 +70,5 @@
           (emit-ptq-tglut-tiles-ast)
           (emit-moe-router-mass-tiles-ast)
           (emit-moe-lookahead-confinement-tiles-ast)
-          (emit-grouped-verify-attn-tiles-ast)))
+          (emit-grouped-verify-attn-tiles-ast)
+          (emit-superstage-norm-merge-tiles-ast)))

@@ -412,7 +412,7 @@
               (act u3) (le (graph-tape-encoder-last-E enc)) (E (if (> le 0) le 256))
               (split? (%has-w? w1)) (tt (if (%has-w? w0) t0 23)) (max-q (if (= B 1) 1 2))
               (vc (graph-tape-encoder-moe-verify-count enc)) (conf? (and (fx> vc 0) (fx< vc B))))
-         (when (or conf? (fx= B 3) (fx= B 4)) (tape-patch-collector-mark-non-dyadic! col))
+         (when (or conf? (and split? (fx= tt 23) (or (fx= B 3) (fx= B 4)))) (tape-patch-collector-mark-non-dyadic! col))
          (cond
            ((and (= B 1) (= expert-budget 0) (not split?) (= tt 2))
             (%emit-tg! enc (%pso enc 0 "mg_moe_gu_fused_q4_0") (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))) `((4 ,H) (5 ,ff-e) (6 ,act))))
@@ -468,7 +468,7 @@
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
               (eff-k (if (> lk 0) lk u2)) (tt (if (%has-w? w0) t0 2)) (max-q (if (= B 1) 1 2))
               (vc (graph-tape-encoder-moe-verify-count enc)) (conf? (and (fx> vc 0) (fx< vc B))))
-         (when (or conf? (fx= B 3) (fx= B 4)) (tape-patch-collector-mark-non-dyadic! col))
+         (when (or conf? (and (fx= tt 12) (or (fx= B 3) (fx= B 4)))) (tape-patch-collector-mark-non-dyadic! col))
          (cond
            ((and (not conf?) (<= B 3) (= expert-budget 0) (= tt 12) (%pso enc 1 "mg_moe_dn_b1_q4_k"))
             => (lambda (fq4k) (%emit-btg! enc col fq4k (%ceil-div H 4) B 64 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3))) `((5 ,H) (6 ,ff-e) (7 ,eff-k)) 0 -1)))

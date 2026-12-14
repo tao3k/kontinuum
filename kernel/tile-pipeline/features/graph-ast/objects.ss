@@ -56,6 +56,7 @@
          'ptq-tglut-tiles
          'quant-dequant
          'spec-quant-tiles
+         'superstage-norm-merge-tiles
          'sxhalf-quant-formats
          'sxhalf-quant-tiles
          'zero-shift-hoisted-tiles))))
