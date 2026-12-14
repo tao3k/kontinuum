@@ -211,17 +211,20 @@
 ;; weight DRAM, `100% 0-ULP` intra-wave vs solo `B = 1`, zero external drafters!).
 (def (execute-live-mcone-single-request!
        prog tenc prefix-toks (hole-stem-alist : :list) decode-toks-fn
-       encode-text-fn:    (encode-text-fn #f)
-       initial-source:    (initial-source #f)
-       meta-holes:        (meta-holes #f)
-       spec-opt:          (spec-opt #f)
-       boundary-check-fn: (boundary-check-fn #f)
-       max-cegar-rewinds: (max-cegar-rewinds : :fixnum := 2)
-       max-gen-per-hole:  (max-gen-per-hole : :fixnum := 48)
-       max-lanes:         (max-lanes : :fixnum := 0)
-       eos-ids:           (eos-ids '())
-       b1-bytes:          (b1-bytes : :flonum := 2380000000.0)
-       engine:            (engine MconeLiveSubgoalEngine.))
+       encode-text-fn:        (encode-text-fn #f)
+       initial-source:        (initial-source #f)
+       meta-holes:            (meta-holes #f)
+       spec-opt:              (spec-opt #f)
+       boundary-check-fn:     (boundary-check-fn #f)
+       max-cegar-rewinds:     (max-cegar-rewinds : :fixnum := 2)
+       max-gen-per-hole:      (max-gen-per-hole : :fixnum := 48)
+       max-lanes:             (max-lanes : :fixnum := 0)
+       eos-ids:               (eos-ids '())
+       b1-bytes:              (b1-bytes : :flonum := 2380000000.0)
+       reuse-live-prefix-pos: (reuse-live-prefix-pos #f)
+       pending-dirty?:        (pending-dirty? : :boolean := #f)
+       on-prefix-plan:        (on-prefix-plan #f)
+       engine:                (engine MconeLiveSubgoalEngine.))
   => thought-mcone-live-report
   (let* ((t0       (%now-ms))
          (hids     (map (lambda (pr) (:- (car pr) :symbol)) hole-stem-alist))
@@ -336,12 +339,17 @@
                                       (let ((hid (thought-ast-hole-id (:- h thought-ast-hole))))
                                         (or (hash-get stem-ht hid) '())))
                                     wave0))
+                     (live-w0  (and (fx= waves-exec 0) (not has-ho?) (fixnum? reuse-live-prefix-pos)
+                                    reuse-live-prefix-pos))
                      (qrep     (if (eq? c-st 'committed)
                                  (mimo-coalescer-run-continuous-queue!
                                    prog tenc w-pfx stems max-gen-per-hole
                                    max-lanes: (fxmin eff-cap w-n)
                                    eos-ids: eos-ids
-                                   b1-bytes: b1-bytes)
+                                   b1-bytes: b1-bytes
+                                   reuse-live-prefix-pos: live-w0
+                                   pending-dirty?: pending-dirty?
+                                   on-prefix-plan: on-prefix-plan)
                                  #f))
                      (req-vec  (if qrep (mimo-queue-report-request-tokens qrep) '#()))
                      (w-nan    (if qrep (mimo-queue-report-nan-count qrep) 1))

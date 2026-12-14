@@ -23,11 +23,15 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor-b1-bytes)
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/device-program-waves
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-schema-mcone-compiler
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-cone-frontends
+        "cross-turn-cartridge.ss"
         "epistemic-chat-session.ss")
 
 (export
@@ -125,64 +129,95 @@
                (epistemic-chat-clear-grammar! drv)
                (epistemic-chat-begin-turn! drv (string-append "\x01;user\x02;" rp) enable-thinking?)
                (let ((t0 (%now-ms))
-                     (acc d.out-acc-buf))
+                     (acc d.out-acc-buf)
+                     (ctmp (make-s32vector 65 0)))
                  (let lp ((em '()) (n-em 0) (nan-c 0))
                    (if (fx>= n-em max-tokens)
                      (let* ((ids (reverse em))
                             (txt (model-session-decode-tokens->string d.sess ids))
                             (ms  (flmax 0.01 (fl- (%now-ms) t0))))
                        (values #f "" 0 0.0 txt n-em ms nan-c))
-                     (let-values (((n-acc nanf _reg)
-                                   (pb-session-step! d.wave-sess d.cur-tok acc (fx- max-tokens n-em))))
-                       (if (or (fx<= n-acc 0) (fx> nanf 0))
-                         (let* ((ids (reverse em))
-                                (txt (model-session-decode-tokens->string d.sess ids))
-                                (ms  (flmax 0.01 (fl- (%now-ms) t0))))
-                           (values #f "" 0 0.0 txt n-em ms (fx+ nan-c (fxmax 1 nanf))))
-                         (begin
-                           (set! d.cur-tok (s32vector-ref acc (fx- n-acc 1)))
-                           (let scan ((i 0) (cur-em em) (cnt n-em) (hit-eos? #f))
-                             (cond
-                               (hit-eos?
-                                (let* ((ids (reverse cur-em))
-                                       (txt (model-session-decode-tokens->string d.sess ids))
-                                       (ms  (flmax 0.01 (fl- (%now-ms) t0))))
-                                  (values #f "" 0 0.0 txt cnt ms nan-c)))
-                               ((fx>= i n-acc)
-                                (let* ((ids   (reverse cur-em))
-                                       (chunk (model-session-decode-tokens->string
-                                                d.sess
-                                                (let mk ((j 0) (cs '()))
-                                                  (if (fx>= j n-acc) (reverse cs)
-                                                    (mk (fx+ j 1) (cons (s32vector-ref acc j) cs))))))
-                                       (has-nl? (let ck ((k 0))
-                                                  (and (fx< k (string-length chunk))
-                                                       (or (char=? (string-ref chunk k) #\newline)
-                                                           (ck (fx+ k 1)))))))
-                                  ;; Check reactive stream observer ONLY on newline boundaries (`< 0.01 ms`)!
-                                  (if (and has-nl? (fx> max-probe 0) (fx<= cnt max-probe))
-                                    (let ((cur-txt (model-session-decode-tokens->string d.sess ids)))
-                                      (if (obs-ready? cur-txt)
-                                        (let ((ms (flmax 0.01 (fl- (%now-ms) t0))))
-                                          (values #t cur-txt cnt ms "" 0 0.0 nan-c))
-                                        (lp cur-em cnt nan-c)))
-                                    (lp cur-em cnt nan-c))))
-                               (else
-                                (let ((tk (s32vector-ref acc i)))
-                                  (if (memv tk eos)
-                                    (scan n-acc cur-em cnt #t)
-                                    (scan (fx+ i 1) (cons tk cur-em) (fx+ cnt 1) #f)))))))))))))))
+                     (let ((cur d.cur-tok))
+                       (let-values (((n-acc nanf _reg)
+                                     (pb-session-step! d.wave-sess cur acc (fx- max-tokens n-em))))
+                         (if (or (fx<= n-acc 0) (fx> nanf 0))
+                           (let* ((ids (reverse em))
+                                  (txt (model-session-decode-tokens->string d.sess ids))
+                                  (ms  (flmax 0.01 (fl- (%now-ms) t0))))
+                             (values #f "" 0 0.0 txt n-em ms (fx+ nan-c (fxmax 1 nanf))))
+                           (begin
+                             ;; Maintain exact `|live-toks| == gpu-prog-pos` (`Lean Theorem 49`)!
+                             (s32vector-set! ctmp 0 cur)
+                             (do ((j 0 (fx+ j 1))) ((fx>= j (fx- n-acc 1)))
+                               (s32vector-set! ctmp (fx+ j 1) (s32vector-ref acc j)))
+                             (cross-turn-record-committed-span! d.cartridge ctmp 0 n-acc)
+                             (set! d.cur-tok (s32vector-ref acc (fx- n-acc 1)))
+                             (let scan ((i 0) (cur-em em) (cnt n-em) (hit-eos? #f))
+                               (cond
+                                 (hit-eos?
+                                  (let* ((ids (reverse cur-em))
+                                         (txt (model-session-decode-tokens->string d.sess ids))
+                                         (ms  (flmax 0.01 (fl- (%now-ms) t0))))
+                                    (values #f "" 0 0.0 txt cnt ms nan-c)))
+                                 ((fx>= i n-acc)
+                                  (let* ((ids   (reverse cur-em))
+                                         (chunk (model-session-decode-tokens->string
+                                                  d.sess
+                                                  (let mk ((j 0) (cs '()))
+                                                    (if (fx>= j n-acc) (reverse cs)
+                                                      (mk (fx+ j 1) (cons (s32vector-ref acc j) cs))))))
+                                         (has-nl? (let ck ((k 0))
+                                                    (and (fx< k (string-length chunk))
+                                                         (or (char=? (string-ref chunk k) #\newline)
+                                                             (ck (fx+ k 1)))))))
+                                    ;; Check reactive stream observer ONLY on newline boundaries (`< 0.01 ms`)!
+                                    (if (and has-nl? (fx> max-probe 0) (fx<= cnt max-probe))
+                                      (let ((cur-txt (model-session-decode-tokens->string d.sess ids)))
+                                        (if (obs-ready? cur-txt)
+                                          (let ((ms (flmax 0.01 (fl- (%now-ms) t0))))
+                                            (values #t cur-txt cnt ms "" 0 0.0 nan-c))
+                                          (lp cur-em cnt nan-c)))
+                                      (lp cur-em cnt nan-c))))
+                                 (else
+                                  (let ((tk (s32vector-ref acc i)))
+                                    (if (memv tk eos)
+                                      (scan n-acc cur-em cnt #t)
+                                      (scan (fx+ i 1) (cons tk cur-em) (fx+ cnt 1) #f)))))))))))))))
+           ;; Commit single frontier token `d.cur-tok` into live GPU KV/GDN (`run-lmhead = 0`,
+           ;; `advance-pos = 1`, `0` re-prefill tokens!) so `M-Cone` lanes immediately reuse
+           ;; the ALREADY-MATERIALIZED `[0 .. pos)` root state (`Lean Theorems 47 & 49`).
+           (commit-live-root-fn
+             (lambda ()
+               (if (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0)
+                 (values #f 0)
+                 (let* ((nops (gpu-prog-op-count prog))
+                        (pos0 (gpu-prog-pos prog))
+                        (v1   (make-s32vector 1 d.cur-tok))
+                        (m4   (make-u32vector 4 0))
+                        (rc0  (gpu-prog-begin-wave! prog v1 1 0 #f))
+                        (tk   (if (fx= rc0 0) (graph-tape-submit-range! tenc 0 nops 1 pos0 0 0) -1)))
+                   (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                   (gpu-prog-release-tickets! prog)
+                   (let* ((rc2 (if (fx>= tk 0) (gpu-prog-end-wave! prog 1 0 1 #f m4) -1))
+                          (nf  (if (fx= rc2 0) (u32vector-ref m4 0) 1)))
+                     (if (and (fx= rc2 0) (fx= nf 0))
+                       (begin
+                         (cross-turn-record-committed-span! d.cartridge v1 0 1)
+                         (values (gpu-prog-pos prog) 0))
+                       (values #f (fxmax 1 nf)))))))))
       (execute-streaming-natural-fork!
         prog tenc raw-prompt
         (lambda (s) (model-session-encode-text d.sess s))
         (lambda (ts) (model-session-decode-tokens->string d.sess ts))
         probe-fn
-        compiler:          compiler
-        max-gen-per-hole:  max-gen-per-hole
-        max-lanes:         max-lanes
-        eos-ids:           eos
-        b1-bytes:          b1b
-        serial-b1-ref-tps: serial-b1-ref-tps))))
+        compiler:            compiler
+        max-gen-per-hole:    max-gen-per-hole
+        max-lanes:           max-lanes
+        eos-ids:             eos
+        b1-bytes:            b1b
+        serial-b1-ref-tps:   serial-b1-ref-tps
+        live-root-commit-fn: commit-live-root-fn
+        pending-dirty-fn:    (lambda () (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0))))))
 
 (.def (EpistemicChatMconeSession. @ [EpistemicChatSession. JsonSchemaMconeCompiler. MconeLiveSubgoalEngine.])
   feature-name:               'epistemic-chat-schema-temporal-causality-mcone-session

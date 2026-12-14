@@ -239,13 +239,10 @@
          (qsess  (cond
                    ((canonical-quotient-session? quotient-opt) quotient-opt)
                    ((eq? verify-mode 'canonical-quotient-zero-ulp)
-                    (let* ((taps (discover-eagle-hidden-taps g))
-                           (V    (if (eagle-hidden-taps-supported? taps)
-                                   (eagle-hidden-taps-vocab-size taps)
-                                   (model-session-vocab-size sess))))
-                      (make-bpe-quotient-session
-                        V (lambda (tid) (model-session-decode-tokens->string sess (list tid)))
-                        policy: quotient-policy)))
+                    (make-bpe-quotient-session
+                      (model-session-vocab-size sess)
+                      (lambda (tid) (model-session-decode-tokens->string sess (list tid)))
+                      policy: quotient-policy))
                    (else #f)))
          (dflash (and dflash-path (not keg3-path)
                       (let ((df (dflash-engine-create g block-size: dflash-block
@@ -258,8 +255,10 @@
                                              pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
          (tjb    (cond
-                   ((trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
-                   (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g))
+                   ((trace-jit-wave-bridge? trace-jit-opt)
+                    (when qsess (trace-jit-bridge-set-quotient! (:- trace-jit-opt trace-jit-wave-bridge) qsess))
+                    trace-jit-opt)
+                   (enable-trace-jit? (create-trace-jit-wave-bridge prog-opt: g quotient-opt: qsess))
                    (else #f)))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp trace-jit-opt: tjb))
          (_dfgov (when dflash
@@ -324,17 +323,15 @@
                 ((eq? mode 'strict-bit-zero-ulp) #f)
                 ((canonical-quotient-session? quotient-opt) quotient-opt)
                 ((eq? mode 'canonical-quotient-zero-ulp)
-                 (let* ((g    (model-session-graph d.sess))
-                        (taps (discover-eagle-hidden-taps g))
-                        (V    (if (eagle-hidden-taps-supported? taps)
-                                (eagle-hidden-taps-vocab-size taps)
-                                256000)))
-                   (make-bpe-quotient-session
-                     V (lambda (tid) (model-session-decode-tokens->string d.sess (list tid)))
-                     policy: policy)))
+                 (make-bpe-quotient-session
+                   (model-session-vocab-size d.sess)
+                   (lambda (tid) (model-session-decode-tokens->string d.sess (list tid)))
+                   policy: policy))
                 (else (error "epistemic-chat-set-verify-mode!: unknown verify-mode" mode)))))
       (set! d.quotient-sess qs)
       (jacobi-metal-set-quotient! d.jdrv qs)
+      (when (trace-jit-wave-bridge? d.trace-jit)
+        (trace-jit-bridge-set-quotient! (:- d.trace-jit trace-jit-wave-bridge) qs))
       mode)))
 
 (def (epistemic-chat-export-trace-gossip (drv : epistemic-chat-driver)

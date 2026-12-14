@@ -47,6 +47,9 @@
                  antlr4-source-parser-grammar-rules)
         :tao3k/kontinuum/std/contracts/objects
         "../../device-program.ss"
+        (only-in "../../mimo-wave-coalescer.ss"
+                 mimo-discover-min-kv-cap
+                 mimo-live-root-reuse-admissible?)
         "thought-graph-mcone-live-engine.ss"
         "thought-graph-schema-mcone-compiler.ss")
 
@@ -510,12 +513,14 @@
 (def (execute-streaming-natural-fork!
        prog tenc (raw-prompt : :string)
        encode-fn decode-fn stream-probe-fn
-       compiler:          (compiler StreamingNaturalForkCompiler.)
-       max-gen-per-hole:  (max-gen-per-hole : :fixnum := 48)
-       max-lanes:         (max-lanes : :fixnum := 0)
-       eos-ids:           (eos-ids '())
-       b1-bytes:          (b1-bytes : :flonum := 2380000000.0)
-       serial-b1-ref-tps: (serial-b1-ref-tps : :flonum := 50.0))
+       compiler:            (compiler StreamingNaturalForkCompiler.)
+       max-gen-per-hole:    (max-gen-per-hole : :fixnum := 48)
+       max-lanes:           (max-lanes : :fixnum := 0)
+       eos-ids:             (eos-ids '())
+       b1-bytes:            (b1-bytes : :flonum := 2380000000.0)
+       serial-b1-ref-tps:   (serial-b1-ref-tps : :flonum := 50.0)
+       live-root-commit-fn: (live-root-commit-fn #f)
+       pending-dirty-fn:    (pending-dirty-fn #f))
   (unless (engine-contract-admissible? compiler raw-prompt)
     (error "StreamingNaturalForkCompiler constitutional contract violation" (.@ compiler feature-name)))
   (let* ((d-before (%prompt-fnv-digest raw-prompt))
@@ -595,49 +600,74 @@
                   eff-tok-s: tps bpat-gb: b1-gb bpat-reduction-x: 1.0
                   maxwell-net-gain?: #f output-valid?: (fx> (string-length full-txt) 0)
                   nan-count: nan-c assembled-output: full-txt))
-            ;; Live Mid-Stream Fork! Share exact `raw-prompt ++ pfx-txt` and expand all `W` headings in parallel!
-            (let* ((hdgs (.@ fork-obs headings))
-                   (dag  (cone-compile-spec compiler hdgs)))
+            ;; Live Mid-Stream Fork! Reuse ALREADY-MATERIALIZED GPU KV/GDN root state (`0` re-prefill,
+            ;; Lean Theorem 47) whenever `live-root-commit-fn` passes fail-closed gate, else fall back cleanly!
+            (let* ((hdgs    (.@ fork-obs headings))
+                   (dag     (cone-compile-spec compiler hdgs))
+                   (dirty?  (and (procedure? pending-dirty-fn) (pending-dirty-fn) #t)))
               (let-values (((_fb? eff-w) (cone-route-lanes compiler (length hdgs) has-rec? max-lanes)))
                 (let* ((fields (.@ dag fields))
-                       (shared (string-append raw-prompt "\n\n" pfx-txt "\n"))
-                       (pfx    (encode-fn shared))
                        (stems  (map (lambda (f) (cons (:- (.@ f hole-id) :symbol)
                                                       (encode-fn (:- (.@ f stem-text) :string))))
                                     fields))
-                       (rep    (execute-live-mcone-single-request!
-                                 prog tenc pfx stems decode-fn
-                                 encode-text-fn: encode-fn
-                                 initial-source: (.@ dag thought-ast-src)
-                                 meta-holes: (.@ dag meta-holes)
-                                 max-gen-per-hole: max-gen-per-hole
-                                 max-lanes: eff-w eos-ids: eos-ids b1-bytes: b1-bytes
-                                 engine: compiler)))
-                  (let-values (((md vals ok? next-st)
-                                (%assemble-natural-markdown dag (thought-mcone-live-report-hole-outputs rep) pfx-txt)))
-                    (let* ((mc-ms   (thought-mcone-live-report-elapsed-ms rep))
-                           (mc-dms  (thought-mcone-live-report-decode-ms rep))
-                           (mc-tk   (thought-mcone-live-report-total-tokens rep))
-                           (tot-tk  (fx+ pfx-toks mc-tk))
-                           (tot-ms  (flmax 0.01 (fl+ pfx-ms (fl+ (.@ dag compile-cpu-ms) mc-ms))))
-                           (tps     (fl/ (fl* (exact->inexact tot-tk) 1000.0) tot-ms))
-                           (bpat-w  (fl/ (fl+ (fl* b1-gb (exact->inexact pfx-toks))
-                                              (fl* (thought-mcone-live-report-bpat-gb rep) (exact->inexact mc-tk)))
-                                         (exact->inexact (fxmax 1 tot-tk))))
-                           (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-w))))
-                      (.o (:: self [ConeExecReportBase.])
-                          fallback-b1?: #f trigger-kind: 'mid-stream-natural-fork
-                          prompt-digest-preserved?: (= d-before (%prompt-fnv-digest raw-prompt))
-                          compile-cpu-ms: (.@ dag compile-cpu-ms)
-                          schema-field-count: (length fields) eff-lanes: eff-w
-                          wave-count: (thought-mcone-live-report-waves-executed rep)
-                          mcone-elapsed-ms: tot-ms mcone-decode-ms: (fl+ pfx-ms mc-dms)
-                          mcone-tokens: tot-tk eff-tok-s: tps
-                          bpat-gb: bpat-w bpat-reduction-x: bpat-x
-                          maxwell-net-gain?: (and (fx> tot-tk 0) (fl> tps serial-b1-ref-tps))
-                          output-valid?: ok? nan-count: (fx+ nan-c (thought-mcone-live-report-nan-count rep))
-                          assembled-output: md field-values: vals field-state-proto: next-st
-                          live-report: rep))))))))))))
+                       (max-st (foldl (lambda (pr m) (fxmax m (length (cdr pr)))) 1 stems)))
+                  (let-values (((live-pos f-nan)
+                                (if (and (procedure? live-root-commit-fn) (not dirty?))
+                                  (live-root-commit-fn)
+                                  (values #f 0))))
+                    (let* ((can-reuse? (and (fixnum? live-pos) (fx= f-nan 0)
+                                            (mimo-live-root-reuse-admissible?
+                                              (:- (gpu-prog-pos prog) :fixnum)
+                                              (:- live-pos :fixnum)
+                                              dirty? has-rec? eff-w
+                                              (fx+ max-st max-gen-per-hole)
+                                              (mimo-discover-min-kv-cap prog)
+                                              gdn-banked?: has-rec?)))
+                           (pfx        (if can-reuse?
+                                         '()
+                                         (encode-fn (string-append raw-prompt "\n\n" pfx-txt "\n"))))
+                           (reused-b   (box #f))
+                           (repref-b   (box (length pfx)))
+                           (rep        (execute-live-mcone-single-request!
+                                         prog tenc pfx stems decode-fn
+                                         encode-text-fn: encode-fn
+                                         initial-source: (.@ dag thought-ast-src)
+                                         meta-holes: (.@ dag meta-holes)
+                                         max-gen-per-hole: max-gen-per-hole
+                                         max-lanes: eff-w eos-ids: eos-ids b1-bytes: b1-bytes
+                                         reuse-live-prefix-pos: (and can-reuse? live-pos)
+                                         pending-dirty?: dirty?
+                                         on-prefix-plan: (lambda (u? rp _ep)
+                                                           (set-box! reused-b u?)
+                                                           (set-box! repref-b rp))
+                                         engine: compiler)))
+                      (let-values (((md vals ok? next-st)
+                                    (%assemble-natural-markdown dag (thought-mcone-live-report-hole-outputs rep) pfx-txt)))
+                        (let* ((mc-ms   (thought-mcone-live-report-elapsed-ms rep))
+                               (mc-dms  (thought-mcone-live-report-decode-ms rep))
+                               (mc-tk   (thought-mcone-live-report-total-tokens rep))
+                               (tot-tk  (fx+ pfx-toks mc-tk))
+                               (tot-ms  (flmax 0.01 (fl+ pfx-ms (fl+ (.@ dag compile-cpu-ms) mc-ms))))
+                               (tps     (fl/ (fl* (exact->inexact tot-tk) 1000.0) tot-ms))
+                               (bpat-w  (fl/ (fl+ (fl* b1-gb (exact->inexact pfx-toks))
+                                                  (fl* (thought-mcone-live-report-bpat-gb rep) (exact->inexact mc-tk)))
+                                             (exact->inexact (fxmax 1 tot-tk))))
+                               (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-w))))
+                          (.o (:: self [ConeExecReportBase.])
+                              fallback-b1?: #f trigger-kind: 'mid-stream-natural-fork
+                              prompt-digest-preserved?: (= d-before (%prompt-fnv-digest raw-prompt))
+                              reused-live-root?: (unbox reused-b)
+                              re-prefill-tokens: (unbox repref-b)
+                              compile-cpu-ms: (.@ dag compile-cpu-ms)
+                              schema-field-count: (length fields) eff-lanes: eff-w
+                              wave-count: (thought-mcone-live-report-waves-executed rep)
+                              mcone-elapsed-ms: tot-ms mcone-decode-ms: (fl+ pfx-ms mc-dms)
+                              mcone-tokens: tot-tk eff-tok-s: tps
+                              bpat-gb: bpat-w bpat-reduction-x: bpat-x
+                              maxwell-net-gain?: (and (fx> tot-tk 0) (fl> tps serial-b1-ref-tps))
+                              output-valid?: ok? nan-count: (fx+ nan-c (fx+ f-nan (thought-mcone-live-report-nan-count rep)))
+                              assembled-output: md field-values: vals field-state-proto: next-st
+                              live-report: rep))))))))))))))
 
 ;; ============================================================================
 ;; 5. CLOS-MOP Method Registration (Wrapped in `without-observation`!)

@@ -40,6 +40,7 @@
   mimo-discover-min-kv-cap
   mimo-gdn-bank-bytes
   mimo-coalesce-plan-admissible?
+  mimo-live-root-reuse-admissible?
   mimo-coalescer-run-continuous-queue!
   mimo-coalescer-run-heterogeneous-sessions!
   MimoWaveCoalescer.)
@@ -140,6 +141,26 @@
          (fx>= K 1) (fx<= K max-k)
          (fx>= prefix-len 0) (fx>= max-lane-need 1)
          (fx<= (fx+ prefix-len (fx* K max-lane-need)) min-kv-cap))))
+
+;; Fail-closed Trigger B Zero-Re-Prefill Live Root KV/GDN Snapshot Reuse Gate
+;; (`LiveForkReuseAndQuotientTraceSafety.lean` Theorem 47 & `[RED-NEG 45]`):
+;;   - Rejects un-flushed pending R1/CEGAR state (`pending-dirty? = #t`).
+;;   - Rejects zero or stale/divergent live GPU position (`gpu-pos != expected-pos`).
+;;   - Enforces full MIMO KV / SWA / banked-GDN capacity bounds with `P = expected-pos`.
+(def (mimo-live-root-reuse-admissible? (gpu-pos : :fixnum)
+                                       (expected-pos : :fixnum)
+                                       (pending-dirty? : :boolean)
+                                       (has-recurrent? : :boolean)
+                                       (K : :fixnum)
+                                       (max-lane-need : :fixnum)
+                                       (min-kv-cap : :fixnum)
+                                       gdn-banked?: (gdn-banked? : :boolean := #f)) => :boolean
+  (and (not pending-dirty?)
+       (fx> expected-pos 0)
+       (fx= gpu-pos expected-pos)
+       (mimo-coalesce-plan-admissible?
+         has-recurrent? K expected-pos max-lane-need min-kv-cap
+         gdn-banked?: gdn-banked?)))
 
 ;; Scan compiled `gpu-program` for banked-GDN MIMO eligibility and allocate
 ;; disjoint `K`-stream private GPU banks (`conv_bank` + `S_bank`) under the
@@ -341,23 +362,36 @@
 (def (mimo-coalescer-run-continuous-queue!
        prog tenc prefix-toks request-prompts
        (max-gen : :fixnum := 64)
-       max-lanes: (max-lanes : :fixnum := 0)
-       max-gens:  (max-gens #f)
-       eos-ids:   (eos-ids '())
-       sched-opt: (sched-opt #f)
-       gov-opt:   (gov-opt #f)
-       b1-bytes:  (b1-bytes : :flonum := 4200000000.0))
+       max-lanes:             (max-lanes : :fixnum := 0)
+       max-gens:              (max-gens #f)
+       eos-ids:               (eos-ids '())
+       sched-opt:             (sched-opt #f)
+       gov-opt:               (gov-opt #f)
+       b1-bytes:              (b1-bytes : :flonum := 4200000000.0)
+       reuse-live-prefix-pos: (reuse-live-prefix-pos #f)
+       pending-dirty?:        (pending-dirty? : :boolean := #f)
+       strict-live-reuse?:    (strict-live-reuse? : :boolean := #f)
+       on-prefix-plan:        (on-prefix-plan #f))
   => mimo-queue-report
-  (let* ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
-         (pvec     (%as-s32 prefix-toks))
-         (P        (s32vector-length pvec))
-         (rlist    (if (vector? request-prompts) (vector->list request-prompts) request-prompts))
-         (rvecs    (list->vector (map %as-s32 rlist)))
-         (N        (vector-length rvecs))
-         (max-k    (if has-rec?
-                     +mimo-coalescer-max-streams+
-                     +mimo-coalescer-max-streams-non-recurrent+))
-         (min-cap  (mimo-discover-min-kv-cap prog)))
+  (let* ((has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
+         (pvec      (%as-s32 prefix-toks))
+         (pvec-len  (s32vector-length pvec))
+         (live-req? (fixnum? reuse-live-prefix-pos))
+         (live-pos  (if live-req? (:- reuse-live-prefix-pos :fixnum) 0))
+         (gpu-pos0  (if live-req? (:- (gpu-prog-pos prog) :fixnum) 0))
+         (live-pos-ok? (and live-req? (not pending-dirty?) (fx> live-pos 0) (fx= gpu-pos0 live-pos)))
+         (_live-chk (when (and live-req? (not live-pos-ok?) (or strict-live-reuse? (fx= pvec-len 0)))
+                      (error "mimo-coalescer-run-continuous-queue!: live root reuse rejected (stale pos or dirty pending)"
+                             gpu-pos0 live-pos pending-dirty?)))
+         (use-live? live-pos-ok?)
+         (P         (if use-live? live-pos pvec-len))
+         (rlist     (if (vector? request-prompts) (vector->list request-prompts) request-prompts))
+         (rvecs     (list->vector (map %as-s32 rlist)))
+         (N         (vector-length rvecs))
+         (max-k     (if has-rec?
+                      +mimo-coalescer-max-streams+
+                      +mimo-coalescer-max-streams-non-recurrent+))
+         (min-cap   (mimo-discover-min-kv-cap prog)))
     (when (fx<= N 0)
       (error "mimo-coalescer-run-continuous-queue!: empty request queue" N))
     (let* ((mgvec    (%as-max-gens-vec N max-gen max-gens))
@@ -381,10 +415,15 @@
       (let* ((single-rec-lane? (and has-rec? (fx= K 1) (fx= N 1)))
              (gdn-bank (and has-rec? (not single-rec-lane?) (%mimo-gdn-bank-alloc prog K)))
              (banked?  (or single-rec-lane? (and gdn-bank #t))))
-        (unless (mimo-coalesce-plan-admissible? has-rec? K P max-need min-cap gdn-banked?: banked?)
+        (unless (if use-live?
+                  (mimo-live-root-reuse-admissible?
+                    gpu-pos0 live-pos pending-dirty? has-rec? K max-need min-cap gdn-banked?: banked?)
+                  (mimo-coalesce-plan-admissible? has-rec? K P max-need min-cap gdn-banked?: banked?))
           (%mimo-gdn-bank-free! prog gdn-bank)
           (error "mimo-coalescer-run-continuous-queue!: plan violates MIMO KV/recurrence bounds"
-                 has-rec? banked? K P max-need min-cap))
+                 has-rec? banked? use-live? K P max-need min-cap))
+        (when (procedure? on-prefix-plan)
+          (on-prefix-plan use-live? (if use-live? 0 P) P))
         (let ((prev-rw #f)
               (installed? #f))
           (unwind-protect
@@ -406,17 +445,21 @@
                    (mask-box (box (fx- (fxarithmetic-shift-left 1 (fxmin K 8)) 1)))
                    (w-lim  (fx+ tot-work (fx* 2 N) 4))
                    (t0     (%now-ms)))
-              ;; 1. Reset, size batch capacity & Prefill shared immutable prefix `[0 .. P)` ONCE!
-              (gpu-prog-reset! prog)
-              (gpu-prog-ensure-batch-capacity! prog (fxmax K P))
-              (when (fx> P 0)
-                (let ((rc (gpu-prog-begin-wave! prog pvec P 0 #f)))
-                  (unless (fx= rc 0)
-                    (error "mimo-coalescer-run-continuous-queue!: prefix begin-wave failed" rc))
-                  (let ((tk (graph-tape-submit-range! tenc 0 nops P 0 0 0)))
-                    (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
-                    (gpu-prog-release-tickets! prog)
-                    (gpu-prog-end-wave! prog P 0 1 #f meta4))))
+              ;; 1. Either reuse ALREADY-PREFILLED live GPU KV/GDN root `[0 .. P)` (`0` re-prefill,
+              ;;    Lean Theorem 47), OR reset & prefill shared immutable prefix `[0 .. P)` ONCE!
+              (if use-live?
+                (gpu-prog-ensure-batch-capacity! prog K)
+                (begin
+                  (gpu-prog-reset! prog)
+                  (gpu-prog-ensure-batch-capacity! prog (fxmax K P))
+                  (when (fx> P 0)
+                    (let ((rc (gpu-prog-begin-wave! prog pvec P 0 #f)))
+                      (unless (fx= rc 0)
+                        (error "mimo-coalescer-run-continuous-queue!: prefix begin-wave failed" rc))
+                      (let ((tk (graph-tape-submit-range! tenc 0 nops P 0 0 0)))
+                        (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                        (gpu-prog-release-tickets! prog)
+                        (gpu-prog-end-wave! prog P 0 1 #f meta4))))))
               ;; Broadcast frozen prefix GDN states (`conv_state` + `S_all`) to all `K` banks ONCE!
               (when gdn-bank
                 (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank)
@@ -585,6 +628,7 @@
   max-gdn-bank-bytes:     +mimo-gdn-max-bank-bytes+
   discover-min-kv-cap:    mimo-discover-min-kv-cap
   gdn-bank-bytes:         mimo-gdn-bank-bytes
-  admissible?:            mimo-coalesce-plan-admissible?
-  run-queue!:             mimo-coalescer-run-continuous-queue!
+  admissible?:               mimo-coalesce-plan-admissible?
+  live-root-reuse-admissible?: mimo-live-root-reuse-admissible?
+  run-queue!:                mimo-coalescer-run-continuous-queue!
   run-sessions!:          mimo-coalescer-run-heterogeneous-sessions!)

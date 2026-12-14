@@ -40,6 +40,7 @@
   trace-jit-encode-gossip-frame
   trace-jit-decode-gossip-frame
   trace-jit-gossip-frame-window
+  trace-jit-gossip-frame-canonical?
   trace-jit-admit-gossip-frame!
   trace-jit-stats
   EpistemicTraceJit.)
@@ -455,6 +456,11 @@
     (let ((w (fxarithmetic-shift-right (%get-u16-le buf 6) 8)))
       (if (fx= w 0) 6 w))))
 
+;; Read the FNV-63-sealed `canonical?` mode bit (`flags bit0`) from a gossip frame.
+(def (trace-jit-gossip-frame-canonical? (buf : :u8vector)) => :boolean
+  (and (fx>= (u8vector-length buf) 8)
+       (not (fx= (fxand (%get-u16-le buf 6) 1) 0))))
+
 ;; Fail-closed decoder: returns `(values ok? reason model-fp cartridge-or-#f)`.
 (def (trace-jit-decode-gossip-frame (buf : :u8vector))
   (let* ((len       (u8vector-length buf))
@@ -490,8 +496,11 @@
                         (not (fx= (fxand flags 1) 0)) #t))))))))))
 
 ;; Admit a decoded gossip cartridge frame into a peer node's local Trace JIT.
-;; Fail-closed on bad seal, wrong model fingerprint, or k-anonymity < min-k.
-(def (trace-jit-admit-gossip-frame! (jit : epistemic-trace-jit) (frame : :u8vector))
+;; Fail-closed on bad seal, wrong model fingerprint, k-anonymity < min-k,
+;; cross-mode contamination (`[RED-NEG 47]`), or non-idempotent canonical tokens (`[RED-NEG 46]`).
+(def (trace-jit-admit-gossip-frame! (jit : epistemic-trace-jit) (frame : :u8vector)
+                                    require-canonical?: (require-canonical? 'any)
+                                    quotient-opt:       (quotient-opt #f))
   (let ((min-k (.@ KernelHardwareEnvelope. min-k-anonymity)))
     (let-values (((ok? reason mfp cart) (trace-jit-decode-gossip-frame frame)))
       (cond
@@ -507,6 +516,24 @@
          (epistemic-trace-jit-gossip-rejected-set! jit
            (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
          (values #f 'insufficient-k-anonymity))
+        ((and (boolean? require-canonical?)
+              (not (eq? (trace-cartridge-canonical? cart) require-canonical?)))
+         (epistemic-trace-jit-gossip-rejected-set! jit
+           (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
+         (values #f 'quotient-mode-mismatch))
+        ((and (trace-cartridge-canonical? cart)
+              (canonical-quotient-session? quotient-opt)
+              (quotient-session-active? (:- quotient-opt canonical-quotient-session))
+              (let* ((qs   (:- quotient-opt canonical-quotient-session))
+                     (toks (trace-cartridge-tokens cart))
+                     (n    (u32vector-length toks)))
+                (let lp ((i 0))
+                  (and (fx< i n)
+                       (or (not (quotient-token-idempotent? qs (u32vector-ref toks i)))
+                           (lp (fx+ i 1)))))))
+         (epistemic-trace-jit-gossip-rejected-set! jit
+           (fx+ (epistemic-trace-jit-gossip-rejected jit) 1))
+         (values #f 'non-idempotent-canonical-frame))
         (else
          (let* ((act      (epistemic-trace-jit-active jit))
                 (ah       (trace-cartridge-anchor-hash cart))
