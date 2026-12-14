@@ -1,107 +1,39 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Bounded Concurrent Interleaving & Negative-Mutant Red-Team Suite for
-// Unified Single-Atom CAS-COW Inference Context Stores:
-//   1. `ics-mvcc-qsbr-store`       (single `state-box` eliminating QSBR UAF)
-//   2. `ics-org-gql-store`         (single `state-box` + rank guard eliminating SCC!=0 cycles)
-//   3. `epistemic-chat-ics-bridge` (single `state-box` eliminating poisoned tail & torn stats)
-//
-// Strictly disjoint from Lean 4 (`UnifiedAtomicIcsStoresSafety.lean` proves unbounded
-// acyclicity, arbitrary-reader QSBR safety, and C4-MOP / Patch isolation).
+// Generated deterministically from `dev/proofs/lean/QuintProjection/UnifiedAtomicIcsSpec.lean`
+// via `LeanPoo.Quint` (`QntSpec.product` + `QntSpec.deriveMutant` + `emitDeltaSuite`).
+// Zero manual cross-subsystem frame boilerplate; zero shadow drift.
 
-module ics_unified_atomic_stores_negative_mutants {
-
+module ics_unified_atomic_stores_base {
   type ReaderId = int
   type SlabId = int
   type NodeId = int
   type Edge = { src: NodeId, dst: NodeId }
 
-  // ---------------------------------------------------------------------------
-  // State variables for the unified single-atom stores
-  // ---------------------------------------------------------------------------
-
-  // 1. Single-atom MVCC/QSBR state
   var qsbrEpoch: int
-  var qsbrReaders: ReaderId -> int        // active pinned reader -> pinnedEpoch
-  var qsbrRetired: SlabId -> int          // retired slab -> retireEpoch
-  var qsbrReclaimed: SlabId -> int        // reclaimed slab -> retireEpoch
+  var qsbrReaders: ReaderId -> int
+  var qsbrRetired: SlabId -> int
+  var qsbrReclaimed: SlabId -> int
   var nextSlabId: int
-
-  // 2. Single-atom OrgGqlStore state
-  var gqlRanks: NodeId -> int             // nodeId -> c4Rank
-  var gqlEdges: Set[Edge]                 // admitted directed edges
-
-  // 3. Single-atom EpistemicChatIcsBridge state
+  var gqlRanks: NodeId -> int
+  var gqlEdges: Set[Edge]
   var bridgeTurnSeq: int
   var bridgeTailId: int
   var bridgeAtomIds: Set[int]
   var bridgeAuditEpoch: int
 
-  // ---------------------------------------------------------------------------
-  // Pure helpers & inductive safety invariants
-  // ---------------------------------------------------------------------------
-
   pure def canReclaimSlab(retireEp: int, curEpoch: int, readers: ReaderId -> int): bool =
     and {
-      retireEp < curEpoch,
-      readers.keys().forall(r => retireEp < readers.get(r))
-    }
-
-  pure def incidentEdgesPreserveRank(
-    ranks: NodeId -> int,
-    edges: Set[Edge],
-    nid: NodeId,
-    newRank: int
-  ): bool =
-    edges.forall(e =>
-      and {
-        (e.src == nid) implies (newRank < ranks.get(e.dst)),
-        (e.dst == nid) implies (ranks.get(e.src) < newRank)
-      }
-    )
-
-  val invQsbrZeroUaf: bool = and {
-    qsbrEpoch >= 1,
-    qsbrReaders.keys().forall(r => qsbrReaders.get(r) <= qsbrEpoch),
-    qsbrRetired.keys().forall(s => qsbrRetired.get(s) <= qsbrEpoch),
-    qsbrReclaimed.keys().forall(s => qsbrReclaimed.get(s) < qsbrEpoch),
-    qsbrReaders.keys().forall(r =>
-      qsbrReclaimed.keys().forall(s => qsbrReclaimed.get(s) < qsbrReaders.get(r))
-    )
+    (retireEp < curEpoch),
+    readers.keys().forall(r => (retireEp < readers.get(r)))
   }
 
-  val invGqlSccZero: bool = and {
-    gqlEdges.forall(e =>
-      and {
-        e.src.in(gqlRanks.keys()),
-        e.dst.in(gqlRanks.keys()),
-        gqlRanks.get(e.src) < gqlRanks.get(e.dst)
-      }
-    ),
-    // Explicit 1-cycle & 2-cycle absence witness
-    gqlEdges.forall(e => e.src != e.dst),
-    gqlEdges.forall(e1 =>
-      gqlEdges.forall(e2 => not(e1.src == e2.dst and e1.dst == e2.src))
-    )
-  }
-
-  val invBridgeConsistent: bool = and {
-    bridgeTurnSeq >= 0,
-    bridgeTailId.in(bridgeAtomIds),
-    bridgeAtomIds.size() == bridgeTurnSeq * 2 + 1,
-    bridgeTailId == bridgeTurnSeq * 2
-  }
-
-  val invAll: bool = and {
-    invQsbrZeroUaf,
-    invGqlSccZero,
-    invBridgeConsistent
-  }
-
-  // ---------------------------------------------------------------------------
-  // Initial state & positive single-atom CAS-COW transitions
-  // ---------------------------------------------------------------------------
+  pure def incidentEdgesPreserveRank(ranks: NodeId -> int, edges: Set[Edge], nid: NodeId, newRank: int): bool =
+    edges.forall(e => and {
+    ((e.src == nid) implies (newRank < ranks.get(e.dst))),
+    ((e.dst == nid) implies (ranks.get(e.src) < newRank))
+  })
 
   action init = all {
     qsbrEpoch' = 1,
@@ -114,171 +46,232 @@ module ics_unified_atomic_stores_negative_mutants {
     bridgeTurnSeq' = 0,
     bridgeTailId' = 0,
     bridgeAtomIds' = Set(0),
-    bridgeAuditEpoch' = 0
+    bridgeAuditEpoch' = 0,
   }
 
-  action keepGqlAndBridge = all {
+  action mvccCommit: bool = all {
+    (qsbrEpoch < 12),
+    qsbrEpoch' = (qsbrEpoch + 1),
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
     gqlRanks' = gqlRanks,
     gqlEdges' = gqlEdges,
-    bridgeTurnSeq' = bridgeTurnSeq,
-    bridgeTailId' = bridgeTailId,
-    bridgeAtomIds' = bridgeAtomIds,
-    bridgeAuditEpoch' = bridgeAuditEpoch
-  }
-
-  action keepQsbrAndBridge = all {
-    qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders,
-    qsbrRetired' = qsbrRetired,
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId,
-    bridgeTurnSeq' = bridgeTurnSeq,
-    bridgeTailId' = bridgeTailId,
-    bridgeAtomIds' = bridgeAtomIds,
-    bridgeAuditEpoch' = bridgeAuditEpoch
-  }
-
-  action keepQsbrAndGql = all {
-    qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders,
-    qsbrRetired' = qsbrRetired,
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId,
-    gqlRanks' = gqlRanks,
-    gqlEdges' = gqlEdges
-  }
-
-  // Single-atom MVCC/QSBR actions
-  action mvccCommit = all {
-    qsbrEpoch < 12,
-    qsbrEpoch' = qsbrEpoch + 1,
-    qsbrReaders' = qsbrReaders,
-    qsbrRetired' = qsbrRetired,
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId,
-    keepGqlAndBridge
-  }
-
-  action mvccPinReader(rid: ReaderId): bool = all {
-    qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders.put(rid, qsbrEpoch),
-    qsbrRetired' = qsbrRetired,
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId,
-    keepGqlAndBridge
-  }
-
-  action mvccUnpinReader(rid: ReaderId): bool = all {
-    rid.in(qsbrReaders.keys()),
-    qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders.keys().exclude(Set(rid)).mapBy(k => qsbrReaders.get(k)),
-    qsbrRetired' = qsbrRetired,
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId,
-    keepGqlAndBridge
-  }
-
-  action qsbrRetireSlab = all {
-    nextSlabId <= 10,
-    qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders,
-    qsbrRetired' = qsbrRetired.put(nextSlabId, qsbrEpoch),
-    qsbrReclaimed' = qsbrReclaimed,
-    nextSlabId' = nextSlabId + 1,
-    keepGqlAndBridge
-  }
-
-  action qsbrReclaimSafe = {
-    val safeIds = qsbrRetired.keys().filter(s =>
-      canReclaimSlab(qsbrRetired.get(s), qsbrEpoch, qsbrReaders)
-    )
-    val keepIds = qsbrRetired.keys().exclude(safeIds)
-    val newReclaimedKeys = qsbrReclaimed.keys().union(safeIds)
-    all {
-      safeIds.size() > 0,
-      qsbrEpoch' = qsbrEpoch,
-      qsbrReaders' = qsbrReaders,
-      qsbrRetired' = keepIds.mapBy(k => qsbrRetired.get(k)),
-      qsbrReclaimed' = newReclaimedKeys.mapBy(k =>
-        if (k.in(safeIds)) qsbrRetired.get(k) else qsbrReclaimed.get(k)
-      ),
-      nextSlabId' = nextSlabId,
-      keepGqlAndBridge
-    }
-  }
-
-  // Single-atom OrgGqlStore actions
-  action gqlAddEdge(u: NodeId, v: NodeId): bool = all {
-    u.in(gqlRanks.keys()),
-    v.in(gqlRanks.keys()),
-    gqlRanks.get(u) < gqlRanks.get(v),
-    gqlRanks' = gqlRanks,
-    gqlEdges' = gqlEdges.union(Set({ src: u, dst: v })),
-    keepQsbrAndBridge
-  }
-
-  action gqlUpsertNodeGuarded(nid: NodeId, newRank: int): bool = all {
-    newRank >= 1 and newRank <= 8,
-    incidentEdgesPreserveRank(gqlRanks, gqlEdges, nid, newRank),
-    gqlRanks' = gqlRanks.put(nid, newRank),
-    gqlEdges' = gqlEdges,
-    keepQsbrAndBridge
-  }
-
-  // Single-atom EpistemicChatIcsBridge actions
-  action bridgeIngestTurnSuccess = {
-    val nt = bridgeTurnSeq + 1
-    val qid = nt * 2 - 1
-    val aid = nt * 2
-    all {
-      bridgeTurnSeq < 8,
-      bridgeTurnSeq' = nt,
-      bridgeTailId' = aid,
-      bridgeAtomIds' = bridgeAtomIds.union(Set(qid, aid)),
-      bridgeAuditEpoch' = bridgeAuditEpoch,
-      keepQsbrAndGql
-    }
-  }
-
-  action bridgeIngestTurnFailClosed = all {
     bridgeTurnSeq' = bridgeTurnSeq,
     bridgeTailId' = bridgeTailId,
     bridgeAtomIds' = bridgeAtomIds,
     bridgeAuditEpoch' = bridgeAuditEpoch,
-    keepQsbrAndGql
   }
 
-  action bridgeLiveAudit = all {
-    bridgeAuditEpoch < 12,
+  action mvccPinReader(rid: ReaderId): bool = all {
+    qsbrReaders' = qsbrReaders.put(rid, qsbrEpoch),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
     bridgeTurnSeq' = bridgeTurnSeq,
     bridgeTailId' = bridgeTailId,
     bridgeAtomIds' = bridgeAtomIds,
-    bridgeAuditEpoch' = bridgeAuditEpoch + 1,
-    keepQsbrAndGql
+    bridgeAuditEpoch' = bridgeAuditEpoch,
   }
 
-  action step = any {
+  action mvccUnpinReader(rid: ReaderId): bool = all {
+    rid.in(qsbrReaders.keys()),
+    qsbrReaders' = qsbrReaders.keys().exclude(Set(rid)).mapBy(k => qsbrReaders.get(k)),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action qsbrRetireSlab: bool = all {
+    (nextSlabId <= 10),
+    qsbrRetired' = qsbrRetired.put(nextSlabId, qsbrEpoch),
+    nextSlabId' = (nextSlabId + 1),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrReclaimed' = qsbrReclaimed,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action qsbrReclaimSafe: bool = {
+    val safeIds = qsbrRetired.keys().filter(s => canReclaimSlab(qsbrRetired.get(s), qsbrEpoch, qsbrReaders))
+    val keepIds = qsbrRetired.keys().exclude(safeIds)
+    val newReclaimedKeys = qsbrReclaimed.keys().union(safeIds)
+    all {
+      (safeIds.size() > 0),
+      qsbrRetired' = keepIds.mapBy(k => qsbrRetired.get(k)),
+      qsbrReclaimed' = newReclaimedKeys.mapBy(k => (if (k.in(safeIds)) qsbrRetired.get(k) else qsbrReclaimed.get(k))),
+      qsbrEpoch' = qsbrEpoch,
+      qsbrReaders' = qsbrReaders,
+      nextSlabId' = nextSlabId,
+      gqlRanks' = gqlRanks,
+      gqlEdges' = gqlEdges,
+      bridgeTurnSeq' = bridgeTurnSeq,
+      bridgeTailId' = bridgeTailId,
+      bridgeAtomIds' = bridgeAtomIds,
+      bridgeAuditEpoch' = bridgeAuditEpoch,
+    }
+  }
+
+  action gqlAddEdge(u: NodeId, v: NodeId): bool = all {
+    u.in(gqlRanks.keys()),
+    v.in(gqlRanks.keys()),
+    (gqlRanks.get(u) < gqlRanks.get(v)),
+    gqlEdges' = gqlEdges.union(Set({ src: u, dst: v })),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action gqlUpsertNodeGuarded(nid: NodeId, newRank: int): bool = all {
+    ((newRank >= 1) and (newRank <= 8)),
+    incidentEdgesPreserveRank(gqlRanks, gqlEdges, nid, newRank),
+    gqlRanks' = gqlRanks.put(nid, newRank),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action bridgeIngestTurnSuccess: bool = {
+    val nt = (bridgeTurnSeq + 1)
+    val qid = ((nt * 2) - 1)
+    val aid = (nt * 2)
+    all {
+      (bridgeTurnSeq < 8),
+      bridgeTurnSeq' = nt,
+      bridgeTailId' = aid,
+      bridgeAtomIds' = bridgeAtomIds.union(Set(qid, aid)),
+      qsbrEpoch' = qsbrEpoch,
+      qsbrReaders' = qsbrReaders,
+      qsbrRetired' = qsbrRetired,
+      qsbrReclaimed' = qsbrReclaimed,
+      nextSlabId' = nextSlabId,
+      gqlRanks' = gqlRanks,
+      gqlEdges' = gqlEdges,
+      bridgeAuditEpoch' = bridgeAuditEpoch,
+    }
+  }
+
+  action bridgeIngestTurnFailClosed: bool = all {
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action bridgeLiveAudit: bool = all {
+    (bridgeAuditEpoch < 12),
+    bridgeAuditEpoch' = (bridgeAuditEpoch + 1),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+  }
+
+  action baseStep = any {
     mvccCommit,
-    nondet r = Set(1, 2, 3).oneOf()
-    mvccPinReader(r),
-    nondet r = Set(1, 2, 3).oneOf()
-    mvccUnpinReader(r),
+    {
+      nondet rid = oneOf(Set(1, 2, 3))
+      mvccPinReader(rid)
+    },
+    {
+      nondet rid = oneOf(Set(1, 2, 3))
+      mvccUnpinReader(rid)
+    },
     qsbrRetireSlab,
     qsbrReclaimSafe,
-    nondet u = Set(1, 2, 3).oneOf()
-    nondet v = Set(1, 2, 3).oneOf()
-    gqlAddEdge(u, v),
-    nondet nid = Set(1, 2, 3).oneOf()
-    nondet rk = Set(1, 2, 3, 4, 5, 6).oneOf()
-    gqlUpsertNodeGuarded(nid, rk),
+    {
+      nondet u = oneOf(Set(1, 2, 3))
+      nondet v = oneOf(Set(1, 2, 3))
+      gqlAddEdge(u, v)
+    },
+    {
+      nondet nid = oneOf(Set(1, 2, 3))
+      nondet newRank = oneOf(Set(1, 2, 3, 4, 5, 6))
+      gqlUpsertNodeGuarded(nid, newRank)
+    },
     bridgeIngestTurnSuccess,
     bridgeIngestTurnFailClosed,
-    bridgeLiveAudit
+    bridgeLiveAudit,
   }
 
-  // ---------------------------------------------------------------------------
-  // Positive deterministic trace test
-  // ---------------------------------------------------------------------------
+  val invQsbrZeroUaf = and {
+    (qsbrEpoch >= 1),
+    qsbrReaders.keys().forall(r => (qsbrReaders.get(r) <= qsbrEpoch)),
+    qsbrRetired.keys().forall(s => (qsbrRetired.get(s) <= qsbrEpoch)),
+    qsbrReclaimed.keys().forall(s => (qsbrReclaimed.get(s) < qsbrEpoch)),
+    qsbrReaders.keys().forall(r => qsbrReclaimed.keys().forall(s => (qsbrReclaimed.get(s) < qsbrReaders.get(r))))
+  }
+  val invGqlSccZero = and {
+    gqlEdges.forall(e => and {
+    e.src.in(gqlRanks.keys()),
+    e.dst.in(gqlRanks.keys()),
+    (gqlRanks.get(e.src) < gqlRanks.get(e.dst))
+  }),
+    gqlEdges.forall(e => (e.src != e.dst)),
+    gqlEdges.forall(e1 => gqlEdges.forall(e2 => not(((e1.src == e2.dst) and (e1.dst == e2.src)))))
+  }
+  val invBridgeConsistent = and {
+    (bridgeTurnSeq >= 0),
+    bridgeTailId.in(bridgeAtomIds),
+    (bridgeAtomIds.size() == ((bridgeTurnSeq * 2) + 1)),
+    (bridgeTailId == (bridgeTurnSeq * 2))
+  }
+
+  val invAll = all {
+    invQsbrZeroUaf,
+    invGqlSccZero,
+    invBridgeConsistent,
+  }
+}
+
+module ics_unified_atomic_stores_positive {
+  import ics_unified_atomic_stores_base.*
+
+  action step = baseStep
+
   run positiveUnifiedAtomicTest =
     init
       .then(mvccPinReader(1))
@@ -293,19 +286,28 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(bridgeIngestTurnFailClosed)
       .then(bridgeLiveAudit)
       .expect(invAll)
+}
 
-  // ---------------------------------------------------------------------------
-  // 6 Surgical Negative Mutants reproducing the exact split-box bugs
-  // ---------------------------------------------------------------------------
+module neg1_split_qsbr_stale_pin {
+  import ics_unified_atomic_stores_base.*
 
-  // MUT-1: Split-box QSBR pin reads stale ep=1 before retire+commit+reclaim -> UAF
-  action mut1SplitQsbrStalePin = all {
+  action mut1SplitQsbrStalePin: bool = all {
+    qsbrReaders' = qsbrReaders.put(1, 1),
     qsbrEpoch' = qsbrEpoch,
-    qsbrReaders' = qsbrReaders.put(1, 1), // stale cached ep=1 after slab(ep=1) reclaimed
     qsbrRetired' = qsbrRetired,
     qsbrReclaimed' = qsbrReclaimed,
     nextSlabId' = nextSlabId,
-    keepGqlAndBridge
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action step = any {
+    baseStep,
+    mut1SplitQsbrStalePin,
   }
 
   run negMut1SplitQsbrStalePinTest =
@@ -315,15 +317,29 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(qsbrReclaimSafe)
       .then(mut1SplitQsbrStalePin)
       .expect(not(invQsbrZeroUaf))
+}
 
-  // MUT-2: Reclaimer reads empty readers outside CAS loop while reader pins ep=1 -> UAF
-  action mut2StaleReaderReclaim = all {
+module neg2_stale_reader_reclaim {
+  import ics_unified_atomic_stores_base.*
+
+  action mut2StaleReaderReclaim: bool = all {
+    1.in(qsbrRetired.keys()),
+    qsbrRetired' = Map(),
+    qsbrReclaimed' = qsbrReclaimed.put(1, 1),
     qsbrEpoch' = qsbrEpoch,
     qsbrReaders' = qsbrReaders,
-    qsbrRetired' = Map(),
-    qsbrReclaimed' = qsbrReclaimed.put(1, 1), // reclaimed despite reader 1 pinned at ep=1
     nextSlabId' = nextSlabId,
-    keepGqlAndBridge
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action step = any {
+    baseStep,
+    mut2StaleReaderReclaim,
   }
 
   run negMut2StaleReaderReclaimTest =
@@ -333,12 +349,28 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(mvccCommit)
       .then(mut2StaleReaderReclaim)
       .expect(not(invQsbrZeroUaf))
+}
 
-  // MUT-3: Split-box GQL concurrent addEdge(1->2) + upsertNode(1,5) + addEdge(2->1) -> 2-cycle
-  action mut3SplitGqlStaleAddEdge = all {
+module neg3_split_gql_concurrent_cycle {
+  import ics_unified_atomic_stores_base.*
+
+  action mut3SplitGqlStaleAddEdge: bool = all {
+    gqlEdges' = gqlEdges.union(Set({ src: 1, dst: 2 })),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
     gqlRanks' = gqlRanks,
-    gqlEdges' = gqlEdges.union(Set({ src: 1, dst: 2 })), // stale rank check committed after rank(1)=5
-    keepQsbrAndBridge
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action step = any {
+    baseStep,
+    mut3SplitGqlStaleAddEdge,
   }
 
   run negMut3SplitGqlConcurrentCycleTest =
@@ -347,12 +379,28 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(gqlAddEdge(2, 1))
       .then(mut3SplitGqlStaleAddEdge)
       .expect(not(invGqlSccZero))
+}
 
-  // MUT-4: Single-thread unchecked upsertNode mutates rank(1) to 5 while 1->2 exists
-  action mut4UncheckedRankUpsert = all {
-    gqlRanks' = gqlRanks.put(1, 5), // bypasses incidentEdgesPreserveRank
+module neg4_unchecked_rank_upsert {
+  import ics_unified_atomic_stores_base.*
+
+  action mut4UncheckedRankUpsert: bool = all {
+    gqlRanks' = gqlRanks.put(1, 5),
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
     gqlEdges' = gqlEdges,
-    keepQsbrAndBridge
+    bridgeTurnSeq' = bridgeTurnSeq,
+    bridgeTailId' = bridgeTailId,
+    bridgeAtomIds' = bridgeAtomIds,
+    bridgeAuditEpoch' = bridgeAuditEpoch,
+  }
+
+  action step = any {
+    baseStep,
+    mut4UncheckedRankUpsert,
   }
 
   run negMut4UncheckedRankUpsertTest =
@@ -360,14 +408,29 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(gqlAddEdge(1, 2))
       .then(mut4UncheckedRankUpsert)
       .expect(not(invGqlSccZero))
+}
 
-  // MUT-5: Split-box Bridge concurrent turn rolls back tailId to stale turn 1
-  action mut5SplitBridgeTailRollback = all {
+module neg5_split_bridge_tail_rollback {
+  import ics_unified_atomic_stores_base.*
+
+  action mut5SplitBridgeTailRollback: bool = all {
+    (bridgeTurnSeq >= 2),
+    bridgeTailId' = 2,
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
     bridgeTurnSeq' = bridgeTurnSeq,
-    bridgeTailId' = 2, // stale thread overwrites tail-id-box from 4 back to 2
     bridgeAtomIds' = bridgeAtomIds,
     bridgeAuditEpoch' = bridgeAuditEpoch,
-    keepQsbrAndGql
+  }
+
+  action step = any {
+    baseStep,
+    mut5SplitBridgeTailRollback,
   }
 
   run negMut5SplitBridgeTailRollbackTest =
@@ -376,14 +439,28 @@ module ics_unified_atomic_stores_negative_mutants {
       .then(bridgeIngestTurnSuccess)
       .then(mut5SplitBridgeTailRollback)
       .expect(not(invBridgeConsistent))
+}
 
-  // MUT-6: Split-box Bridge failed ok1 unconditionally overwrites tailId with nonexistent aid
-  action mut6FailedIngestPoisonedTail = all {
+module neg6_failed_ingest_poisoned_tail {
+  import ics_unified_atomic_stores_base.*
+
+  action mut6FailedIngestPoisonedTail: bool = all {
+    bridgeTailId' = 2,
+    qsbrEpoch' = qsbrEpoch,
+    qsbrReaders' = qsbrReaders,
+    qsbrRetired' = qsbrRetired,
+    qsbrReclaimed' = qsbrReclaimed,
+    nextSlabId' = nextSlabId,
+    gqlRanks' = gqlRanks,
+    gqlEdges' = gqlEdges,
     bridgeTurnSeq' = bridgeTurnSeq,
-    bridgeTailId' = 2, // atom 2 was never inserted into bridgeAtomIds
     bridgeAtomIds' = bridgeAtomIds,
     bridgeAuditEpoch' = bridgeAuditEpoch,
-    keepQsbrAndGql
+  }
+
+  action step = any {
+    baseStep,
+    mut6FailedIngestPoisonedTail,
   }
 
   run negMut6FailedIngestPoisonedTailTest =

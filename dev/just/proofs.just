@@ -7,6 +7,7 @@
 formal_workers := env_var_or_default("KONTINUUM_FORMAL_WORKERS", GERBIL_BUILD_CORES)
 quint_sim_steps := env_var_or_default("KONTINUUM_QUINT_STEPS", "25")
 quint_sim_samples := env_var_or_default("KONTINUUM_QUINT_SAMPLES", "2000")
+lean_poo_dir := env_var_or_default("KONTINUUM_LEAN_POO_DIR", "../lean-poo")
 
 [private]
 _formal scope *args:
@@ -97,3 +98,63 @@ verify-shannon-adversarial:
 [group('proofs')]
 verify-openapi-contract-gate:
     @python3 "{{ justfile_directory() }}/dev/verify_openapi_contract_gate.py"
+
+# Build Kontinuum's `LeanPoo.Quint` POO single-source-of-truth specs (`-DwarningAsError=true`)
+# and deterministically emit all managed `.qnt` files.
+[group('proofs')]
+emit-leanpoo-quint *args:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; \
+    lp="{{ lean_poo_dir }}"; \
+    if [ ! -d "$lp/.lake/build/lib/lean" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/lib/lean)" >&2; exit 1; \
+    fi; \
+    olean="$root/.cache/leanpoo-quint-olean"; mkdir -p "$olean/QuintProjection"; \
+    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
+      m=$(basename "$f" .lean); \
+      (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+        lean -R "$root/dev/proofs/lean" -DwarningAsError=true \
+        -o "$olean/QuintProjection/${m}.olean" "$f"); \
+    done; \
+    (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+      lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --emit "$root" {{ args }})
+
+# Verify all `LeanPoo.Quint` POO specs compile warning-free, checked-in `.qnt` files
+# have 0-byte drift (`--check`), and pass Quint typecheck, test, simulation, and
+# red-team negative mutant refutations.
+[group('proofs')]
+verify-leanpoo-quint:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; \
+    lp="{{ lean_poo_dir }}"; \
+    if [ ! -d "$lp/.lake/build/lib/lean" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/lib/lean)" >&2; exit 1; \
+    fi; \
+    olean="$root/.cache/leanpoo-quint-olean"; mkdir -p "$olean/QuintProjection"; \
+    for f in "$root"/dev/proofs/lean/QuintProjection/*Spec.lean; do \
+      m=$(basename "$f" .lean); \
+      (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+        lean -R "$root/dev/proofs/lean" -DwarningAsError=true \
+        -o "$olean/QuintProjection/${m}.olean" "$f"); \
+    done; \
+    (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+      lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
+    while IFS=$'\t' read -r rel modcol mutcol; do \
+      [ -n "$rel" ] || continue; \
+      mod="${modcol#module=}"; muts="${mutcol#mutants=}"; \
+      f="$root/$rel"; \
+      quint typecheck "$f"; \
+      quint test --main="$mod" "$f"; \
+      quint run --main="$mod" --invariant=invAll \
+        --max-steps="{{ quint_sim_steps }}" --max-samples="{{ quint_sim_samples }}" "$f" >/dev/null; \
+      if [ "$muts" -gt 0 ]; then \
+        for nm in $(grep -E '^module neg[0-9]+' "$f" | awk '{print $2}'); do \
+          if quint run --main="$nm" --invariant=invAll --max-steps=20 --max-samples=500 "$f" >/dev/null 2>&1; then \
+            echo "LEANPOO_QUINT_MUTANT_MISSED: $rel::$nm" >&2; exit 1; \
+          fi; \
+          echo "LEANPOO_QUINT_MUTANT_CAUGHT: $rel::$nm"; \
+        done; \
+      fi; \
+    done < <(cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+      lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --list); \
+    echo "KONTINUUM_LEANPOO_QUINT_VERIFY_ALL_OK"
