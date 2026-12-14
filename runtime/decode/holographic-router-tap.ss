@@ -144,7 +144,9 @@
         (set! t.freed? #t)
         #t))))
 
-;; Install 1-CB read-only `post-op-hook` tapping every `+mg-op-router-topk+` on `B = 1`.
+;; Install 1-CB read-only `post-op-hook` tapping primary spine row 0 of every
+;; `+mg-op-router-topk+` across ALL `B >= 1` (`B = 1`, `Trace-JIT`, `Tree Verify`,
+;; `M-Cone`! — `BatchedCertifiedSuper32AndStackSafety.lean` Theorem BC-6).
 ;; Never calls `ndy!`, so compiled decode tapes remain `100%` cached across tokens.
 (def (holographic-router-tap-install! (tenc : graph-tape-encoder) (tap : holographic-router-tap))
   (let ((prev (graph-tape-encoder-post-op-hook tenc)))
@@ -155,7 +157,7 @@
             tenc
             (list 'holographic-router-tap t.n-moe-layers t.tap-buf-id (and prev (car prev)))
             (lambda (j op B emit-t ndy!)
-              (when (and (fx= B 1) (fx= (u32vector-ref op 0) +mg-op-router-topk+))
+              (when (and (fx>= B 1) (fx<= B 16) (fx= (u32vector-ref op 0) +mg-op-router-topk+))
                 (let ((lay (hash-get t.layers-by-op j)))
                   (when (holographic-router-layer? lay)
                     (using (l lay :- holographic-router-layer)

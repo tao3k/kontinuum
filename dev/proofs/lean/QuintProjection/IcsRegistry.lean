@@ -7,12 +7,13 @@ import QuintProjection.IcsCausalBranchingMvccSpec
 import QuintProjection.IcsScaleFreeOrgGqlJumpSpec
 import QuintProjection.IcsOrgContractEmmuKvLayerSpec
 import QuintProjection.IcsSiliconEmmuKvSlabSpec
+import QuintProjection.IcsBatchedCertifiedSuper32StackSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (8/8 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (9/9 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -51,6 +52,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_silicon_emmu_kv_slab_spec.qnt"
       "ics_silicon_emmu_kv_slab_spec"
-      (fun _ => IcsSiliconEmmuKvSlab.artifact) ]
+      (fun _ => IcsSiliconEmmuKvSlab.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_batched_certified_super32_stack_spec.qnt"
+      "ics_batched_certified_super32_stack_spec"
+      (fun _ => IcsBatchedCertifiedSuper32Stack.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

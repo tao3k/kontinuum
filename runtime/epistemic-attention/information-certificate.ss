@@ -46,6 +46,7 @@
   cert-topology-adapted-eps-mass
   cert-crest-effective-z-alpha
   cert-admit-anchor-first-super32?
+  cert-admit-batched-certified-super32?
   cert-effective-kv-bpat-bytes
   cert-admit-lossy-blocklist?
   cert-admit-lossy-oopp-drop?)
@@ -294,6 +295,47 @@
          (fx= indexed-n-kv seq-len)
          (fl>= applied-cutoff (fl- min-cut 1.0e-5))
          (fx> n-blks (fx+ sink-blocks (fx+ local-blocks 2)))
+         (fx< env-bytes-per-block kv-bytes-per-block))))
+
+;; Formal Theorems BC-1..BC-3 (`BatchedCertifiedSuper32AndStackSafety.lean`):
+;; Unified Batched / Tree / M-Cone (`B in [1..16]`, `is_tree in {0, 1, 2}`)
+;; Certified Super32 Admission Predicate. Admits ALL certificates — INCLUDING
+;; `ZeroUlpExactCert.` (`eps = 0`) — over shared immutable historical prefix
+;; `[0 .. eff-hist-blocks * 32)` while keeping `[tail-start .. t_lim)` 100% exact.
+(def (cert-admit-batched-certified-super32?
+       cert
+       (swa-window : :fixnum)
+       (batch : :fixnum)
+       (pos0 : :fixnum)
+       (kv-cap : :fixnum)
+       (sink-blocks : :fixnum)
+       (local-blocks : :fixnum)
+       (kv-write-epoch : :fixnum)
+       (env-epoch : :fixnum)
+       (kv-compaction-epoch : :fixnum)
+       (env-compaction-epoch : :fixnum)
+       (indexed-n-kv : :fixnum)
+       (kv-bytes-per-block : :fixnum)
+       (env-bytes-per-block : :fixnum)) => :boolean
+  (let* ((c         (coerce-information-certificate cert))
+         (uses-env? (and (fl> (cert-effective-super32-eps-mass c) 0.0)
+                         (fl< (cert-effective-super32-z-alpha c) 1.0e5)))
+         (hist-blks (if (fx> pos0 0) (fxarithmetic-shift-right pos0 5) 0))
+         (hist-end  (fxarithmetic-shift-left hist-blks 5))
+         (env-ok?   (if uses-env?
+                      (and (fx= env-epoch kv-write-epoch)
+                           (fx= env-compaction-epoch kv-compaction-epoch)
+                           (fx>= indexed-n-kv hist-end)
+                           (fx<= indexed-n-kv pos0))
+                      #t)))
+    (and (.@ c admits-anchor-first-annihilation?)
+         (fx= swa-window 0)
+         (fx>= batch 1)
+         (fx<= batch 16)
+         (fx> pos0 0)
+         (fx<= (fx+ pos0 batch) kv-cap)
+         env-ok?
+         (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))
          (fx< env-bytes-per-block kv-bytes-per-block))))
 
 ;; Exact KV `BPAT` accounting (`Theorem C-8`):

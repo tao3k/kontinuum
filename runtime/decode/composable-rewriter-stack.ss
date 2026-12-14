@@ -7,11 +7,18 @@
 ;;; Matches `dev/proofs/lean/persistent-cps-mimo/FourDimComposedServingSafety.lean`
 ;;; (`LeanPoo.C4.VerifiedOrder` + Theorems 5..11 + `[RED-NEG 36..38]`).
 ;;;
-;;; Guarantees canonical evaluation order regardless of enable/disable order:
-;;;   1. `super32`              (Dim 1A: `GQA_ATTN` IEEE-754 annihilation at `B = 1`)
-;;;   2. `persistent-megakernel`(Dim 2: `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
-;;;   3. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1` & MIMO `B >= 2`)
-;;;   4. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
+;;; Guarantees canonical evaluation order regardless of enable/disable order
+;;; across ALL three `graph-tape-encoder` hook planes (`Theorem BC-5` in
+;;; `BatchedCertifiedSuper32AndStackSafety.lean` + `FourDimComposedServingSafety.lean`):
+;;;   - `op-rewriter` top-down:
+;;;       1. `certified-super32`    (Law 7 continuous `InformationCertificate.`, `B = 1..16`, `is_tree in {0,1,2}`)
+;;;       2. `super-topm`           (Single-CB Top-M fallback if attached without `certified-super32`)
+;;;       3. `super32`              (Dim 1A legacy exact annihilation at `B = 1`)
+;;;       4. `persistent-megakernel`(Dim 2 `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
+;;;       5. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
+;;;       6. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
+;;;   - `pre-submit-hook`: `certified-super32-auto` -> `super-topm-auto` -> `external-pre-sub`
+;;;   - `post-op-hook`:    `holographic-router-tap` (`B >= 1` read-only) -> `external-post-op`
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
 
@@ -21,6 +28,8 @@
         "gpu-native-weight-arena.ss"
         "super32-graph-rewriter.ss"
         "super-topm-rewriter.ss"
+        "certified-super32-driver.ss"
+        "holographic-router-tap.ss"
         "persistent-megakernel-rewriter.ss")
 
 (export
@@ -31,57 +40,74 @@
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
   c4-rewriter-stack-set-super-topm!
+  c4-rewriter-stack-set-certified-super32!
+  c4-rewriter-stack-set-holographic-tap!
   c4-rewriter-stack-q4gpu-arena
+  c4-rewriter-stack-active-certified-super32
+  c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-layers
   c4-rewriter-stack-with-pvm-suspended
   C4RewriterStack.)
 
 (defstruct c4-rewriter-stack
-  (external-prev    ;; saved external `(tag . fn)` or `#f`
-   external-pre-sub ;; saved external pre-submit `(tag . fn)` or `#f`
-   q4gpu-entry      ;; `#f` or `(vector arena mode min-b max-b)`
-   pvm-bank         ;; `#f` or `persistent-megakernel-bank`
-   super32-bank     ;; `#f` or `super32-layer-bank`
-   super-topm-bank  ;; `#f` or `super-topm-bank`
+  (external-prev        ;; saved external `op-rewriter` `(tag . fn)` or `#f`
+   external-pre-sub     ;; saved external `pre-submit-hook` `(tag . fn)` or `#f`
+   external-post-op     ;; saved external `post-op-hook` `(tag . fn)` or `#f`
+   q4gpu-entry          ;; `#f` or `(vector arena mode min-b max-b)`
+   pvm-bank             ;; `#f` or `persistent-megakernel-bank`
+   super32-bank         ;; `#f` or `super32-layer-bank`
+   super-topm-bank      ;; `#f` or `super-topm-bank`
+   certified-super32    ;; `#f` or `certified-super32-bank` (Law 7 SSOT)
+   holographic-tap      ;; `#f` or `holographic-router-tap` (Law 8 SSOT)
    (installed? : :boolean))
   final: #t
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f))
 
-;; Restore raw op-rewriter and pre-submit hooks onto `tenc`.
-(def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps) => :void
+;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
+(def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
   (if prev
     (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
     (graph-tape-clear-op-rewriter! tenc))
   (if prev-ps
     (graph-tape-set-pre-submit-hook! tenc (car prev-ps) (cdr prev-ps))
     (graph-tape-clear-pre-submit-hook! tenc))
+  (if prev-po
+    (graph-tape-set-post-op-hook! tenc (car prev-po) (cdr prev-po))
+    (graph-tape-clear-post-op-hook! tenc))
   (graph-tape-invalidate-tapes! tenc)
   (void))
 
-;; Deterministically rebuild `tenc`'s op-rewriter chain in strict canonical C4 order:
-;; bottom-up install: `external-prev` -> `q4gpu-arena` -> `persistent-megakernel` -> `super32`
-;; => top-down dispatch order: `super32` -> `persistent-megakernel` -> `q4gpu-arena` -> `external-prev`.
+;; Deterministically rebuild ALL three `tenc` hook planes in strict canonical C4 order:
+;; bottom-up install: `external` -> `q4gpu-arena` -> `persistent-megakernel` ->
+;;   `super32` -> `super-topm` -> `certified-super32` (+ `holographic-router-tap` post-op)
+;; => top-down dispatch order: `certified-super32` -> `super-topm` -> `super32` ->
+;;   `persistent-megakernel` -> `q4gpu-arena` -> `external`.
 (def (c4-rewriter-stack-sync! (stack : c4-rewriter-stack)
                               (tenc : graph-tape-encoder)) => :void
   (using (st stack :- c4-rewriter-stack)
-    (let ((any-active? (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.super-topm-bank) #t)))
-      ;; Never disturb a caller-owned rewriter on `tenc` if this stack has
+    (let ((any-active?
+            (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.super-topm-bank
+                     st.certified-super32 st.holographic-tap)
+                 #t)))
+      ;; Never disturb caller-owned hooks on `tenc` if this stack has
       ;; never been activated and still has zero active layers.
       (when (or any-active? st.installed?)
-        ;; Capture any pre-existing external caller rewriter on initial activation
+        ;; Capture any pre-existing external caller hooks on initial activation
         (when (and any-active? (not st.installed?))
           (set! st.external-prev (graph-tape-encoder-op-rewriter tenc))
           (set! st.external-pre-sub (graph-tape-encoder-pre-submit-hook tenc))
+          (set! st.external-post-op (graph-tape-encoder-post-op-hook tenc))
           (set! st.installed? #t))
-        ;; Always reset to `external-prev` / `external-pre-sub` first, then layer bottom-up
-        (%restore-raw-rewriter! tenc st.external-prev st.external-pre-sub)
+        ;; Always reset all three planes to external baseline first, then layer bottom-up
+        (%restore-raw-rewriter! tenc st.external-prev st.external-pre-sub st.external-post-op)
         (if (not any-active?)
           (begin
             (set! st.external-prev #f)
             (set! st.external-pre-sub #f)
+            (set! st.external-post-op #f)
             (set! st.installed? #f))
           (begin
             (when (vector? st.q4gpu-entry)
@@ -100,7 +126,13 @@
                 tenc (:- st.super32-bank super32-layer-bank)))
             (when (super-topm-bank? st.super-topm-bank)
               (super-topm-bank-install-rewriter!
-                tenc (:- st.super-topm-bank super-topm-bank))))))))
+                tenc (:- st.super-topm-bank super-topm-bank)))
+            (when (certified-super32-bank? st.certified-super32)
+              (certified-super32-bank-install-rewriter!
+                tenc (:- st.certified-super32 certified-super32-bank)))
+            (when (holographic-router-tap? st.holographic-tap)
+              (holographic-router-tap-install!
+                tenc (:- st.holographic-tap holographic-router-tap))))))))
   (void))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)
@@ -137,9 +169,35 @@
     (set! st.super-topm-bank (if (super-topm-bank? bank) bank #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
+(def (c4-rewriter-stack-set-certified-super32! (stack : c4-rewriter-stack)
+                                               (tenc : graph-tape-encoder)
+                                               bank) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.certified-super32 (if (certified-super32-bank? bank) bank #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
+(def (c4-rewriter-stack-set-holographic-tap! (stack : c4-rewriter-stack)
+                                             (tenc : graph-tape-encoder)
+                                             tap) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.holographic-tap (if (holographic-router-tap? tap) tap #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
 (def (c4-rewriter-stack-q4gpu-arena (stack : c4-rewriter-stack))
   (using (st stack :- c4-rewriter-stack)
     (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
+
+(def (c4-rewriter-stack-active-certified-super32 (stack : c4-rewriter-stack))
+  (using (st stack :- c4-rewriter-stack)
+    (and (certified-super32-bank? st.certified-super32)
+         (not (certified-super32-bank-freed? (:- st.certified-super32 certified-super32-bank)))
+         st.certified-super32)))
+
+(def (c4-rewriter-stack-active-holographic-tap (stack : c4-rewriter-stack))
+  (using (st stack :- c4-rewriter-stack)
+    (and (holographic-router-tap? st.holographic-tap)
+         (not (holographic-router-tap-freed? (:- st.holographic-tap holographic-router-tap)))
+         st.holographic-tap)))
 
 (def (c4-rewriter-stack-active-layers (stack : c4-rewriter-stack)) => :list
   (using (st stack :- c4-rewriter-stack)
@@ -149,6 +207,8 @@
       (when (persistent-megakernel-bank? st.pvm-bank) (set! acc (cons 'persistent-megakernel acc)))
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))
       (when (super-topm-bank? st.super-topm-bank) (set! acc (cons 'super-topm acc)))
+      (when (certified-super32-bank? st.certified-super32) (set! acc (cons 'certified-super32 acc)))
+      (when (holographic-router-tap? st.holographic-tap) (set! acc (cons 'holographic-router-tap acc)))
       acc)))
 
 ;; Temporarily suspend ONLY the `persistent-megakernel` layer while preserving

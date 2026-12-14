@@ -33,7 +33,8 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast)
 
 (export
   emit-gqa-certified-super32-f16-msl)
@@ -294,15 +295,17 @@
                   (?: (> (ref sh_l (int 5)) (f 0.0)) (* (ref sh_l (int 5)) (call exp (- (ref sh_m (int 5)) m_floor))) (f 0.0)))
                (+ (?: (> (ref sh_l (int 6)) (f 0.0)) (* (ref sh_l (int 6)) (call exp (- (ref sh_m (int 6)) m_floor))) (f 0.0))
                   (?: (> (ref sh_l (int 7)) (f 0.0)) (* (ref sh_l (int 7)) (call exp (- (ref sh_m (int 7)) m_floor))) (f 0.0))))))
-       (decl float mass_budget (* eps_mass l_anc))
+       (decl float mass_budget (* (* eps_mass l_anc) (f 0.125)))
        (decl float spike_cut (?: (> eps_mass (f 0.0)) (call max (f 3.0) (neg (call log eps_mass))) (f 1.0e30)))
        (decl float skipped_mass (f 0.0))
        (tg-barrier)
-       ;; Certified Directional Extreme-Value Middle Pass (`Theorem C-10`):
-       ;; Guarantees `sum_{skipped} blk_mass <= eps_mass * l_anc` (model-blind,
-       ;; ZERO partition collapse, ZERO tg-barriers in middle loop, ZERO KV loads on skipped!).
+       ;; Certified 8-SG Block-Parallel Directional Extreme-Value Middle Pass (`Theorem C-10`):
+       ;; Each SG screens 1/8th of middle blocks (`blk = sink_blks + sg; blk += 8`), eliminating
+       ;; 8x redundant envelope DRAM/ALU while conserving `sum_{sg=0..7} skipped_mass_sg <= eps * l_anc`!
        (decl uint mid_end (?: (> n_blocks local_blks) (- n_blocks local_blks) (u 0)))
-       (for (decl uint blk sink_blks) (< blk mid_end) (+= blk (u 1))
+       (decl uint loc_skip (u 0))
+       (decl uint loc_eval (u 0))
+       (for (decl uint blk (+ sink_blks sg)) (< blk mid_end) (+= blk (u 8))
          (if (call cs32_is_org anchor_mask anchor_words blk) ((continue)))
          (if (and (and (> mass_budget (f 0.0)) (< z_alpha (f 1.0e5))) (> m_floor (neg (f 1e+29))))
            ((decl ulong env_base (+ env_head (* (call ulong blk) (ul ,D))))
@@ -318,18 +321,43 @@
             (decl float ev_score (fma z_eff sig s_mu))
             ;; Dual Gate (Axiom I+ Second-Order MGF Mass + Derived `-log(eps_mass)` Spike Guard):
             ;;   1. No extreme outlier token near `m_floor` (`ev_score <= m_floor - spike_cut`),
-            ;;   2. Cumulative MGF block mass `32 * exp(s_mu + 0.5*sig^2 - m_floor) <= eps_mass * l_anc`.
+            ;;   2. Per-SG MGF block mass `<= 0.125 * eps_mass * l_anc` (sum <= `eps_mass * l_anc`).
             (if (<= ev_score (- m_floor spike_cut))
               ((decl float half_v (call min (* (f 0.5) (* sig sig)) (f 8.0)))
                (decl float blk_mass (* (f 32.0) (call exp (- (+ s_mu half_v) m_floor))))
                (if (<= (+ skipped_mass blk_mass) mass_budget)
                  ((+= skipped_mass blk_mass)
-                  (if (and (== sg (u 0)) (== lane (u 0)))
-                    ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 0))) '(u 1)))))
+                  (+= loc_skip (u 1))
                   (continue)))))))
-         (if (and (== sg (u 0)) (== lane (u 0)))
-           ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) '(u 1)))))
-         ,@eval-blk-stmts)
+         (+= loc_eval (u 1))
+         (decl uint t0 (shl blk (u 5)))
+         (decl uint t1 (+ t0 (u 32)))
+         (if (> t1 n_kv_seq) ((set! t1 n_kv_seq)))
+         (for (decl uint t t0) (< t t1) (+= t (u 1))
+           (decl uint sl (?: (> kv_cap (u 0)) (% t kv_cap) t))
+           (decl ulong base (+ (* (call ulong sl) kv_stride) h_off))
+           (decl (device const half4 *) kp (cast (device const half4 *) (+ kv_k base)))
+           (decl float dot_v ,dot-expr)
+           (decl float score (* (call simd_sum dot_v) scale))
+           (decl (device const half4 *) vp (cast (device const half4 *) (+ kv_v base)))
+           ,@(map (lambda (c)
+                    `(decl float4 ,(v-sym c) (call float4 (ref vp (+ (u ,(* c 32)) lane)))))
+                  cs)
+           (if (> score m_sg)
+             ((decl float alpha (call exp (- m_sg score)))
+              (decl float4 a4 (call float4 alpha))
+              ,@(map (lambda (c) `(set! ,(a-sym c) (fma ,(a-sym c) a4 ,(v-sym c)))) cs)
+              (set! l_sg (fma l_sg alpha (f 1.0)))
+              (set! m_sg score))
+             ((decl float beta (call exp (- score m_sg)))
+              (decl float4 b4 (call float4 beta))
+              ,@(map (lambda (c) `(set! ,(a-sym c) (fma ,(v-sym c) b4 ,(a-sym c)))) cs)
+              (+= l_sg beta)))))
+       (if (== lane (u 0))
+         ((if (> loc_skip (u 0))
+            ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 0))) 'loc_skip))))
+          (if (> loc_eval (u 0))
+            ((expr-stmt ,(.call L .atomic-add-u32 '(addr (ref stats (u 1))) 'loc_eval))))))
        (if (== lane (u 0)) ((set! (ref sh_m sg) m_sg) (set! (ref sh_l sg) l_sg)))
        (tg-barrier)
        (decl float m03 (call max (call max (ref sh_m (int 0)) (ref sh_m (int 1)))
@@ -537,6 +565,9 @@
          (k-d128 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d128 1))
          (k-d256 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d256 2))
          (k-d512 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d512 4))
-         (k-gen  (%emit-certified-generic-kernel L)))
-    (emit-msl-sexpr (list 'msl-unit '(include <metal_stdlib>) '(using metal)
-                          sig-fn anc-fn k-env k-d128 k-d256 k-d512 k-gen))))
+         (k-gen  (%emit-certified-generic-kernel L))
+         (p-str  (emit-gqa-certified-plan-struct))
+         (kbats  (emit-gqa-certified-super32-batch-f16-kernels L)))
+    (emit-msl-sexpr (append (list 'msl-unit '(include <metal_stdlib>) '(using metal)
+                                  p-str sig-fn anc-fn k-env k-d128 k-d256 k-d512 k-gen)
+                            kbats))))

@@ -616,12 +616,15 @@
        (tenc : graph-tape-encoder)
        (bank : super-topm-bank))
   (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
-         (prev-fn (and prev (cdr prev))))
+         (prev-fn (and prev (cdr prev)))
+         (prev-ps (graph-tape-encoder-pre-submit-hook tenc))
+         (prev-pf (and prev-ps (cdr prev-ps))))
     (using (b bank :- super-topm-bank)
       (graph-tape-set-pre-submit-hook!
-        tenc 'super-topm-bank
-        (lambda (enc _os _oe B pos0 run-lm? _akb)
-          (super-topm-bank-auto-pre-submit! bank enc B pos0 run-lm?)))
+        tenc (list 'super-topm-bank (and prev-ps (car prev-ps)))
+        (lambda (enc os oe B pos0 run-lm? akb)
+          (super-topm-bank-auto-pre-submit! bank enc B pos0 run-lm?)
+          (when prev-pf (prev-pf enc os oe B pos0 run-lm? akb))))
       (graph-tape-set-op-rewriter!
         tenc
         (list 'super-topm-bank (vector-length b.layers) (and prev (car prev)))
