@@ -144,6 +144,22 @@ _build-leanpoo-quint-oleans:
         m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
         (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
           lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f")' _ "$lp" "$root" "$olean"; \
+    fi; \
+    spec_oleans=$(find "$olean/QuintProjection" -maxdepth 1 -name '*Spec.olean' -type f 2>/dev/null || true); \
+    upstream="$upstream $spec_oleans"; \
+    reg_stale=(); \
+    for f in "$root"/dev/proofs/lean/QuintProjection/*Registry.lean; do \
+      [ -f "$f" ] || continue; \
+      m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
+      if needs_rebuild "$f" "$out"; then reg_stale+=("$f"); fi; \
+    done; \
+    if [ "${#reg_stale[@]}" -gt 0 ]; then \
+      lean_jobs="{{ formal_workers }}"; [ "$lean_jobs" -gt 4 ] && lean_jobs=4; \
+      printf '%s\n' "${reg_stale[@]}" | xargs -P "$lean_jobs" -n 1 bash -c ' \
+        set -euo pipefail; lp="$1"; root="$2"; olean="$3"; f="$4"; \
+        m=$(basename "$f" .lean); out="$olean/QuintProjection/${m}.olean"; \
+        (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+          lean -R "$root/dev/proofs/lean" -DwarningAsError=true -o "$out" "$f")' _ "$lp" "$root" "$olean"; \
     fi
 
 # Build Kontinuum's `LeanPoo.Quint` POO single-source-of-truth specs (`-DwarningAsError=true`)
@@ -170,6 +186,27 @@ verify-leanpoo-quint *args: _build-leanpoo-quint-oleans
       --verify --fast --workers "{{ formal_workers }}" \
       --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}); \
     echo "KONTINUUM_LEANPOO_QUINT_VERIFY_ALL_OK"
+
+# Verify EVERY `.qnt` specification in `dev/proofs/quint/` directly via
+# `LeanPoo.Quint.Loader` + `LeanPoo.Quint.ProcessGuard` + `LeanPoo.Quint.Runner`
+# (uses compiled native `leanpoo-quint` binary when present for sub-second scans).
+[group('proofs')]
+verify-quint-all *args: _build-leanpoo-quint-oleans
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/leanpoo-quint-olean"; \
+    (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+      lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
+    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
+      "$lp/.lake/build/bin/leanpoo-quint" \
+        --fast --scan dev/proofs/quint --quiet --workers "{{ formal_workers }}" \
+        --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+    else \
+      (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+        lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" \
+        --verify --fast --scan dev/proofs/quint --quiet --workers "{{ formal_workers }}" \
+        --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}); \
+    fi; \
+    echo "KONTINUUM_QUINT_ALL_VERIFY_OK"
 
 # Bounded Apalache SMT model checking + red-team mutant refutation via
 # `LeanPoo.Quint.Runner`'s host-bounded multi-port server pool and receipt cache.

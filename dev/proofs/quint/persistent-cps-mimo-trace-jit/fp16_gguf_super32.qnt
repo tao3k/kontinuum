@@ -1,20 +1,16 @@
-// -*- Quint -*-
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Formal State-Machine Model for Native FP16 (`half`) Token-Major GGUF KV
-// Super32 Annihilation Matching `mg_gqa_attn_d128/256/512_b` & `mg_gqa_attn_b`.
-//
-// Companion to `dev/proofs/lean/persistent-cps-mimo/Super32AnnihilationSafety.lean`
-// (`tao3k/lean-poo`) and `fp16_gguf_super32_adversarial.qnt` (`[NEG 19..22]`).
+// GENERATED FROM `dev/proofs/lean/QuintProjection/Fp16GgufSuper32Spec.lean`.
+// Native FP16 (`half`) Token-Major GGUF KV Super32 Annihilation State Machine.
 
-module fp16_gguf_super32 {
-  val LAYOUT_F16_TOK_MAJOR: int = 1
-  val LAYOUT_F32_HEAD_MAJOR: int = 2
-  val SINK_BLKS: int = 2
-  val LOCAL_BLKS: int = 2
-  val SWA_WINDOW: int = 256
-  val KV_CAP: int = 512
+module fp16_gguf_super32_base {
+  pure val LAYOUT_F16_TOK_MAJOR = 1
+  pure val LAYOUT_F32_HEAD_MAJOR = 2
+  pure val SINK_BLKS = 2
+  pure val LOCAL_BLKS = 2
+  pure val SWA_WINDOW = 256
+  pure val KV_CAP = 512
 
   var kvLayout: int
   var kvWriteEpoch: int
@@ -33,34 +29,23 @@ module fp16_gguf_super32 {
   var treeOrBatchViolationCount: int
 
   pure def effWindow(isSwa: bool): int =
-    if (isSwa) SWA_WINDOW else KV_CAP
+    (if (isSwa) SWA_WINDOW else KV_CAP)
 
   pure def nBlocks(n: int): int =
-    (n + 31) / 32
+    ((n + 31) / 32)
 
-  pure def f16Super32Admitted(
-    batch: int,
-    isTree: int,
-    layout: int,
-    sLen: int,
-    isSwa: bool,
-    wEp: int,
-    bEp: int,
-    cEp: int,
-    bcEp: int,
-    idxN: int
-  ): bool =
+  pure def f16Super32Admitted(batch: int, isTree: int, layout: int, sLen: int, isSwa: bool, wEp: int, bEp: int, cEp: int, bcEp: int, idxN: int): bool =
     and {
-      batch == 1,
-      isTree == 0,
-      layout == LAYOUT_F16_TOK_MAJOR,
-      sLen > 0,
-      sLen <= effWindow(isSwa),
-      wEp == bEp,
-      cEp == bcEp,
-      idxN == sLen,
-      nBlocks(sLen) > (SINK_BLKS + LOCAL_BLKS)
-    }
+    (batch == 1),
+    (isTree == 0),
+    (layout == LAYOUT_F16_TOK_MAJOR),
+    (sLen > 0),
+    (sLen <= effWindow(isSwa)),
+    (wEp == bEp),
+    (cEp == bcEp),
+    (idxN == sLen),
+    (nBlocks(sLen) > (SINK_BLKS + LOCAL_BLKS))
+  }
 
   action init = all {
     kvLayout' = LAYOUT_F16_TOK_MAJOR,
@@ -77,224 +62,200 @@ module fp16_gguf_super32 {
     staleEnvelopeReadCount' = 0,
     layoutMismatchCount' = 0,
     nonUniformBarrierCount' = 0,
-    treeOrBatchViolationCount' = 0
+    treeOrBatchViolationCount' = 0,
   }
 
-  // QKV_PREP appends 1..4 tokens in FP16 token-major layout and bumps kvWriteEpoch.
   action qkvPrepAppend(delta: int): bool = all {
-    delta >= 1,
-    delta <= 4,
-    seqLen + delta <= KV_CAP,
-    seqLen' = seqLen + delta,
-    kvWriteEpoch' = kvWriteEpoch + 1,
-    kvLayout' = kvLayout,
-    kvCompactEpoch' = kvCompactEpoch,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    indexedNKv' = indexedNKv,
-    lastWaveBatch' = lastWaveBatch,
-    lastWaveIsTree' = lastWaveIsTree,
+    (delta >= 1),
+    (delta <= 4),
+    ((seqLen + delta) <= KV_CAP),
+    seqLen' = (seqLen + delta),
+    kvWriteEpoch' = (kvWriteEpoch + 1),
     lastWaveUsedF16Super32' = false,
     lastBarrierUniform' = true,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    layoutMismatchCount' = layoutMismatchCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    kvLayout' = kvLayout, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, indexedNKv' = indexedNKv, lastWaveBatch' = lastWaveBatch,
+    lastWaveIsTree' = lastWaveIsTree, staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  // Draft-rejection rollback or KV compaction bumps both epochs and rewinds seqLen.
   action rollbackOrCompact(newLen: int): bool = all {
-    newLen >= 64,
-    newLen <= seqLen,
+    (newLen >= 64),
+    (newLen <= seqLen),
     seqLen' = newLen,
-    kvWriteEpoch' = kvWriteEpoch + 1,
-    kvCompactEpoch' = kvCompactEpoch + 1,
-    kvLayout' = kvLayout,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    indexedNKv' = indexedNKv,
-    lastWaveBatch' = lastWaveBatch,
-    lastWaveIsTree' = lastWaveIsTree,
+    kvWriteEpoch' = (kvWriteEpoch + 1),
+    kvCompactEpoch' = (kvCompactEpoch + 1),
     lastWaveUsedF16Super32' = false,
     lastBarrierUniform' = true,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    layoutMismatchCount' = layoutMismatchCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    kvLayout' = kvLayout, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, indexedNKv' = indexedNKv, lastWaveBatch' = lastWaveBatch, lastWaveIsTree' = lastWaveIsTree,
+    staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  // Synchronize FP16 token-major envelopes (incremental tail if compaction unchanged & monotonic, else full).
   action syncF16Envelopes: bool = all {
-    kvLayout == LAYOUT_F16_TOK_MAJOR,
+    (kvLayout == LAYOUT_F16_TOK_MAJOR),
     boundsEpoch' = kvWriteEpoch,
     boundsCompactEpoch' = kvCompactEpoch,
     indexedNKv' = seqLen,
-    kvLayout' = kvLayout,
-    kvWriteEpoch' = kvWriteEpoch,
-    kvCompactEpoch' = kvCompactEpoch,
-    seqLen' = seqLen,
-    lastWaveBatch' = lastWaveBatch,
-    lastWaveIsTree' = lastWaveIsTree,
     lastWaveUsedF16Super32' = false,
     lastBarrierUniform' = true,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    layoutMismatchCount' = layoutMismatchCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    kvLayout' = kvLayout, kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, seqLen' = seqLen, lastWaveBatch' = lastWaveBatch, lastWaveIsTree' = lastWaveIsTree,
+    staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  // Honest gated dispatch: only uses FP16 Super32 when all admission invariants hold,
-  // with strictly uniform threadgroup barrier discipline.
   action dispatchWave(batch: int, isTree: int, isSwa: bool): bool = {
-    val admitted = f16Super32Admitted(
-      batch, isTree, kvLayout, seqLen, isSwa,
-      kvWriteEpoch, boundsEpoch, kvCompactEpoch, boundsCompactEpoch, indexedNKv
-    )
+    val admitted = f16Super32Admitted(batch, isTree, kvLayout, seqLen, isSwa, kvWriteEpoch, boundsEpoch, kvCompactEpoch, boundsCompactEpoch, indexedNKv)
     all {
-      batch >= 1,
-      batch <= 8,
-      isTree >= 0,
-      isTree <= 2,
+      (batch >= 1),
+      (batch <= 8),
+      (isTree >= 0),
+      (isTree <= 2),
       lastWaveBatch' = batch,
       lastWaveIsTree' = isTree,
       lastWaveUsedF16Super32' = admitted,
       lastBarrierUniform' = true,
-      kvLayout' = kvLayout,
-      kvWriteEpoch' = kvWriteEpoch,
-      kvCompactEpoch' = kvCompactEpoch,
-      boundsEpoch' = boundsEpoch,
-      boundsCompactEpoch' = boundsCompactEpoch,
-      seqLen' = seqLen,
-      indexedNKv' = indexedNKv,
-      staleEnvelopeReadCount' = staleEnvelopeReadCount,
-      layoutMismatchCount' = layoutMismatchCount,
-      nonUniformBarrierCount' = nonUniformBarrierCount,
-      treeOrBatchViolationCount' = treeOrBatchViolationCount
+      kvLayout' = kvLayout, kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, seqLen' = seqLen,
+      indexedNKv' = indexedNKv, staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
     }
   }
 
-  // [NEG 19] Red-team mutant: dispatches FP16 Super32 during tree/speculative wave.
   action mutantDispatchTreeToF16Super32(batch: int, isTree: int): bool = all {
-    or { batch != 1, isTree != 0 },
+    or {
+    (batch != 1),
+    (isTree != 0)
+  },
     lastWaveBatch' = batch,
     lastWaveIsTree' = isTree,
     lastWaveUsedF16Super32' = true,
     lastBarrierUniform' = true,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount + 1,
-    kvLayout' = kvLayout,
-    kvWriteEpoch' = kvWriteEpoch,
-    kvCompactEpoch' = kvCompactEpoch,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    seqLen' = seqLen,
-    indexedNKv' = indexedNKv,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    layoutMismatchCount' = layoutMismatchCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount
+    treeOrBatchViolationCount' = (treeOrBatchViolationCount + 1),
+    kvLayout' = kvLayout, kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, seqLen' = seqLen,
+    indexedNKv' = indexedNKv, staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount,
   }
 
-  // [NEG 20] Red-team mutant: uses head-major FP32 envelope against token-major FP16 KV.
   action mutantLayoutMismatch: bool = all {
     kvLayout' = LAYOUT_F32_HEAD_MAJOR,
     lastWaveBatch' = 1,
     lastWaveIsTree' = 0,
     lastWaveUsedF16Super32' = true,
     lastBarrierUniform' = true,
-    layoutMismatchCount' = layoutMismatchCount + 1,
-    kvWriteEpoch' = kvWriteEpoch,
-    kvCompactEpoch' = kvCompactEpoch,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    seqLen' = seqLen,
-    indexedNKv' = indexedNKv,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    layoutMismatchCount' = (layoutMismatchCount + 1),
+    kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, seqLen' = seqLen, indexedNKv' = indexedNKv,
+    staleEnvelopeReadCount' = staleEnvelopeReadCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  // [NEG 21] Red-team mutant: updates m_floor_tg behind a divergent per-simdgroup branch barrier.
   action mutantNonUniformBarrier: bool = all {
     lastWaveBatch' = 1,
     lastWaveIsTree' = 0,
     lastWaveUsedF16Super32' = true,
     lastBarrierUniform' = false,
-    nonUniformBarrierCount' = nonUniformBarrierCount + 1,
-    kvLayout' = kvLayout,
-    kvWriteEpoch' = kvWriteEpoch,
-    kvCompactEpoch' = kvCompactEpoch,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    seqLen' = seqLen,
-    indexedNKv' = indexedNKv,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount,
-    layoutMismatchCount' = layoutMismatchCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    nonUniformBarrierCount' = (nonUniformBarrierCount + 1),
+    kvLayout' = kvLayout, kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, seqLen' = seqLen,
+    indexedNKv' = indexedNKv, staleEnvelopeReadCount' = staleEnvelopeReadCount, layoutMismatchCount' = layoutMismatchCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  // [NEG 22] Red-team mutant: runs FP16 Super32 after QKV_PREP write without re-syncing envelopes.
   action mutantStaleEnvelopeRead: bool = all {
-    or { boundsEpoch != kvWriteEpoch, boundsCompactEpoch != kvCompactEpoch, indexedNKv != seqLen },
+    or {
+    (boundsEpoch != kvWriteEpoch),
+    (boundsCompactEpoch != kvCompactEpoch),
+    (indexedNKv != seqLen)
+  },
     lastWaveBatch' = 1,
     lastWaveIsTree' = 0,
     lastWaveUsedF16Super32' = true,
     lastBarrierUniform' = true,
-    staleEnvelopeReadCount' = staleEnvelopeReadCount + 1,
-    kvLayout' = kvLayout,
-    kvWriteEpoch' = kvWriteEpoch,
-    kvCompactEpoch' = kvCompactEpoch,
-    boundsEpoch' = boundsEpoch,
-    boundsCompactEpoch' = boundsCompactEpoch,
-    seqLen' = seqLen,
-    indexedNKv' = indexedNKv,
-    layoutMismatchCount' = layoutMismatchCount,
-    nonUniformBarrierCount' = nonUniformBarrierCount,
-    treeOrBatchViolationCount' = treeOrBatchViolationCount
+    staleEnvelopeReadCount' = (staleEnvelopeReadCount + 1),
+    kvLayout' = kvLayout, kvWriteEpoch' = kvWriteEpoch, kvCompactEpoch' = kvCompactEpoch, boundsEpoch' = boundsEpoch, boundsCompactEpoch' = boundsCompactEpoch, seqLen' = seqLen,
+    indexedNKv' = indexedNKv, layoutMismatchCount' = layoutMismatchCount, nonUniformBarrierCount' = nonUniformBarrierCount, treeOrBatchViolationCount' = treeOrBatchViolationCount,
   }
 
-  action step = any {
-    nondet d = oneOf(Set(1, 2, 4))
-    qkvPrepAppend(d),
-    nondet nl = oneOf(Set(64, 128, 192))
-    rollbackOrCompact(nl),
+  action baseStep = any {
+    {
+      nondet delta = oneOf(Set(1, 2, 4))
+      qkvPrepAppend(delta)
+    },
+    {
+      nondet newLen = oneOf(Set(64, 128, 192))
+      rollbackOrCompact(newLen)
+    },
     syncF16Envelopes,
-    nondet b = oneOf(Set(1, 2, 4))
-    nondet tr = oneOf(Set(0, 1, 2))
-    nondet swa = oneOf(Set(false, true))
-    dispatchWave(b, tr, swa)
+    {
+      nondet batch = oneOf(Set(1, 2, 4))
+      nondet isTree = oneOf(Set(0, 1, 2))
+      nondet isSwa = oneOf(Set(false, true))
+      dispatchWave(batch, isTree, isSwa)
+    },
   }
 
-  val invTreeAndBatchFailClosed =
-    and {
-      treeOrBatchViolationCount == 0,
-      lastWaveUsedF16Super32 implies (lastWaveBatch == 1 and lastWaveIsTree == 0)
-    }
+  val invTreeAndBatchFailClosed = and {
+    (treeOrBatchViolationCount == 0),
+    (lastWaveUsedF16Super32 implies ((lastWaveBatch == 1) and (lastWaveIsTree == 0)))
+  }
+  val invLayoutConsistency = and {
+    (layoutMismatchCount == 0),
+    (lastWaveUsedF16Super32 implies (kvLayout == LAYOUT_F16_TOK_MAJOR))
+  }
+  val invUniformBarrierDeadlockFree = and {
+    (nonUniformBarrierCount == 0),
+    (lastWaveUsedF16Super32 implies lastBarrierUniform)
+  }
+  val invEnvelopeFreshnessOnF16Rewrite = and {
+    (staleEnvelopeReadCount == 0),
+    (lastWaveUsedF16Super32 implies and {
+    (boundsEpoch == kvWriteEpoch),
+    (boundsCompactEpoch == kvCompactEpoch),
+    (indexedNKv == seqLen)
+  })
+  }
 
-  val invLayoutConsistency =
-    and {
-      layoutMismatchCount == 0,
-      lastWaveUsedF16Super32 implies (kvLayout == LAYOUT_F16_TOK_MAJOR)
-    }
-
-  val invUniformBarrierDeadlockFree =
-    and {
-      nonUniformBarrierCount == 0,
-      lastWaveUsedF16Super32 implies lastBarrierUniform
-    }
-
-  val invEnvelopeFreshnessOnF16Rewrite =
-    and {
-      staleEnvelopeReadCount == 0,
-      lastWaveUsedF16Super32 implies (
-        boundsEpoch == kvWriteEpoch and
-        boundsCompactEpoch == kvCompactEpoch and
-        indexedNKv == seqLen
-      )
-    }
-
-  val invAll = and {
+  val invAll = all {
     invTreeAndBatchFailClosed,
     invLayoutConsistency,
     invUniformBarrierDeadlockFree,
-    invEnvelopeFreshnessOnF16Rewrite
+    invEnvelopeFreshnessOnF16Rewrite,
+  }
+}
+
+module fp16_gguf_super32 {
+  import fp16_gguf_super32_base.*
+  export fp16_gguf_super32_base.*
+
+  action step = baseStep
+}
+
+module neg_f16_tree_or_batch_super32 {
+  import fp16_gguf_super32_base.*
+
+  action step = any {
+    baseStep,
+    {
+      nondet batch = oneOf(Set(2, 4))
+      nondet isTree = oneOf(Set(1, 2))
+      mutantDispatchTreeToF16Super32(batch, isTree)
+    },
+  }
+}
+
+module neg_f16_layout_mismatch {
+  import fp16_gguf_super32_base.*
+
+  action step = any {
+    baseStep,
+    mutantLayoutMismatch,
+  }
+}
+
+module neg_f16_non_uniform_barrier {
+  import fp16_gguf_super32_base.*
+
+  action step = any {
+    baseStep,
+    mutantNonUniformBarrier,
+  }
+}
+
+module neg_f16_stale_envelope_read {
+  import fp16_gguf_super32_base.*
+
+  action step = any {
+    baseStep,
+    mutantStaleEnvelopeRead,
   }
 }

@@ -1,0 +1,108 @@
+import QuintProjection.RegistryBase
+import QuintProjection.ZeroWindLeaseHttpTiersSpec
+import QuintProjection.AspMarlinTurnOverlaySpec
+import QuintProjection.CstR0GrammarCatalogSpec
+import QuintProjection.PrunerCegarMoeLookaheadSpec
+import QuintProjection.BankedGdnPoolSafeQuotientSpec
+import QuintProjection.DflashBlockDiffusionTreeSpec
+import QuintProjection.EntropyGateLazyTapeSpec
+import QuintProjection.LiveForkReuseQuotientTraceSpec
+import QuintProjection.MimoBankedGdnQueueSpec
+import QuintProjection.Q4GpuMmaSplitKDualProjSpec
+import QuintProjection.SchemaMconeMoeCausalSpec
+import QuintProjection.StreamingConeTraceCascadeSpec
+import QuintProjection.BitemporalCausalIrSpec
+import QuintProjection.ThoughtGraphAstBase
+import QuintProjection.ThoughtGraphAstAdversarialSpec
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+`LeanPoo.Quint` family registry for completed core architecture directories:
+- `zero-wind-lease-http-tiers/` (1/1)
+- `post-bandwidth-prose-moe/` (3/3)
+- `shannon-entropy-bpat/` (8/8)
+- `bitemporal-causal-ir/` (3/3)
+- `thought-graph-ast-ascent-cegar/` (3/3)
+-/
+
+namespace Kontinuum.QuintProjection.CoreFamiliesRegistry
+
+open LeanPoo.Quint
+
+def targets : List LazyVerifyTarget :=
+  [ mkTarget
+      "dev/proofs/quint/zero-wind-lease-http-tiers/zero_wind_lease_http_tiers.qnt"
+      "zero_wind_lease_http_tiers"
+      (fun _ => ZeroWindLeaseHttpTiers.artifact),
+    mkTarget
+      "dev/proofs/quint/post-bandwidth-prose-moe/asp_marlin_turn_overlay_spec.qnt"
+      "asp_marlin_turn_overlay_spec"
+      (fun _ => AspMarlinTurnOverlay.artifact),
+    mkTarget
+      "dev/proofs/quint/post-bandwidth-prose-moe/cst_r0_and_grammar_catalog_spec.qnt"
+      "cst_r0_and_grammar_catalog_spec"
+      (fun _ => CstR0GrammarCatalog.artifact),
+    mkTarget
+      "dev/proofs/quint/post-bandwidth-prose-moe/pruner_cegar_moe_lookahead_spec.qnt"
+      "pruner_cegar_moe_lookahead_spec"
+      (fun _ => PrunerCegarMoeLookahead.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt"
+      "banked_gdn_pool_and_safe_quotient_spec"
+      (fun _ => BankedGdnPoolSafeQuotient.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/dflash_block_diffusion_and_tree_spec.qnt"
+      "dflash_block_diffusion_and_tree_spec"
+      (fun _ => DflashBlockDiffusionTree.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/entropy_gate_and_lazy_tape_spec.qnt"
+      "entropy_gate_and_lazy_tape_spec"
+      (fun _ => EntropyGateLazyTape.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/live_fork_reuse_and_quotient_trace_spec.qnt"
+      "live_fork_reuse_and_quotient_trace_spec"
+      (fun _ => LiveForkReuseQuotientTrace.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/mimo_banked_gdn_and_queue_spec.qnt"
+      "mimo_banked_gdn_and_queue_spec"
+      (fun _ => MimoBankedGdnQueue.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/q4gpu_mma_splitk_and_dual_proj_spec.qnt"
+      "q4gpu_mma_splitk_and_dual_proj_spec"
+      (fun _ => Q4GpuMmaSplitKDualProj.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/schema_mcone_and_moe_causal_spec.qnt"
+      "schema_mcone_and_moe_causal_spec"
+      (fun _ => SchemaMconeMoeCausal.artifact),
+    mkTarget
+      "dev/proofs/quint/shannon-entropy-bpat/streaming_cone_and_trace_cascade_spec.qnt"
+      "streaming_cone_and_trace_cascade_spec"
+      (fun _ => StreamingConeTraceCascade.artifact),
+    mkTarget
+      "dev/proofs/quint/bitemporal-causal-ir/bitemporal_causal_ir_algebra.qnt"
+      "bitemporal_causal_ir_algebra"
+      (fun _ => BitemporalCausalIr.algebraArtifact),
+    mkTarget
+      "dev/proofs/quint/bitemporal-causal-ir/bitemporal_causal_ir_spec.qnt"
+      "bitemporal_causal_ir_spec"
+      (fun _ => BitemporalCausalIr.specArtifact),
+    mkTarget
+      "dev/proofs/quint/bitemporal-causal-ir/bitemporal_causal_ir_tests.qnt"
+      "bitemporal_causal_ir_tests"
+      (fun _ => BitemporalCausalIr.testsArtifact),
+    mkTarget
+      "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_constants.qnt"
+      "thought_graph_ast_constants"
+      (fun _ => ThoughtGraphAst.constantsArtifact),
+    mkTarget
+      "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_ascent_cegar.qnt"
+      "thought_graph_ast_ascent_cegar"
+      (fun _ => ThoughtGraphAst.mainArtifact),
+    mkTarget
+      "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_ascent_cegar_adversarial.qnt"
+      "thought_graph_ast_ascent_cegar_adversarial"
+      (fun _ => ThoughtGraphAstAdversarial.artifact) ]
+
+end Kontinuum.QuintProjection.CoreFamiliesRegistry

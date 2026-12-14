@@ -1,0 +1,56 @@
+import QuintProjection.RegistryBase
+import QuintProjection.UnifiedAtomicIcsSpec
+import QuintProjection.IcsLiteratureCounterattackSpec
+import QuintProjection.IcsAdversarialFalsificationsSpec
+import QuintProjection.IcsStructuralKvPyramidalSpec
+import QuintProjection.IcsCausalBranchingMvccSpec
+import QuintProjection.IcsScaleFreeOrgGqlJumpSpec
+import QuintProjection.IcsOrgContractEmmuKvLayerSpec
+import QuintProjection.IcsSiliconEmmuKvSlabSpec
+
+/-!
+SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+`LeanPoo.Quint` family registry for `inference-context-system/` (8/8 complete).
+-/
+
+namespace Kontinuum.QuintProjection.IcsRegistry
+
+open LeanPoo.Quint
+
+def targets : List LazyVerifyTarget :=
+  [ mkTarget
+      "dev/proofs/quint/inference-context-system/ics_unified_atomic_stores_negative_mutants.qnt"
+      "ics_unified_atomic_stores_positive"
+      (fun _ => UnifiedAtomicIcs.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_literature_counterattack_spec.qnt"
+      "ics_literature_counterattack_spec"
+      (fun _ => IcsLiteratureCounterattack.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_adversarial_falsifications_spec.qnt"
+      "ics_adversarial_falsifications_spec"
+      (fun _ => IcsAdversarialFalsifications.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_structural_kv_hit_and_pyramidal_residency.qnt"
+      "ics_structural_kv_hit_and_pyramidal_residency"
+      (fun _ => IcsStructuralKvPyramidal.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_causal_branching_mvcc_and_parser_spec.qnt"
+      "ics_causal_branching_mvcc_and_parser_spec"
+      (fun _ => IcsCausalBranchingMvcc.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_scale_free_org_gql_jump_spec.qnt"
+      "ics_scale_free_org_gql_jump_spec"
+      (fun _ => IcsScaleFreeOrgGqlJump.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_org_contract_emmu_kv_layer_spec.qnt"
+      "ics_org_contract_emmu_kv_layer_spec"
+      (fun _ => IcsOrgContractEmmuKvLayer.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_silicon_emmu_kv_slab_spec.qnt"
+      "ics_silicon_emmu_kv_slab_spec"
+      (fun _ => IcsSiliconEmmuKvSlab.artifact) ]
+
+end Kontinuum.QuintProjection.IcsRegistry
