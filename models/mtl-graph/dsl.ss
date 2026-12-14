@@ -15,7 +15,9 @@
 ;;;   - `clean-raw-piece`: optional byte-level cleanup (e.g. SentencePiece `<0xNN>`/U+2581).
 ;;; Zero per-model C/ObjC code is needed!
 
-(import (only-in :clan/poo/object .call)
+(import :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  hex-decode-byte utf8-trailing-incomplete-bytes)
         (only-in :tao3k/kontinuum/std/contracts/decision-head-session-capability
@@ -252,15 +254,22 @@
           (lp (+ i 1) (+ o 1))))))))
 
 ;; -------------------------------------------------------------------------
-;; Model Architecture Registry & Runtime Session
+;; Wait-Free CAS COW Model Architecture Registry & Runtime Session
 ;; -------------------------------------------------------------------------
-(def +model-arch-registry+ (make-hash-table))
+(def +model-arch-registry-box+ (make-atomic-box (make-hash-table)))
 
 (def (register-model-arch! arch-name builder-fn)
-  (hash-put! +model-arch-registry+ arch-name builder-fn))
+  (let retry ()
+    (let* ((cur (atomic-box-ref +model-arch-registry-box+ (memory-order acquire)))
+           (nxt (hash-copy cur)))
+      (hash-put! nxt arch-name builder-fn)
+      (unless (eq? (atomic-box-compare-and-swap! +model-arch-registry-box+ cur nxt
+                                                 (memory-order acquire-release))
+                   cur)
+        (retry)))))
 
 (def (registered-model-arches)
-  (hash-keys +model-arch-registry+))
+  (hash-keys (atomic-box-ref +model-arch-registry-box+ (memory-order acquire))))
 
 ;; Session layout (mutable vector):
 ;;   0: arch-name (string)
@@ -275,7 +284,7 @@
 ;;   9: finished? (bool)
 ;;  10: utf8-pend-u8 (u8vector len 8)
 ;;  11: utf8-pend-len (u32vector len 1)
-(def +graph-mtp-hooks+ (make-hash-table-eq))
+(def +graph-mtp-hooks+ (make-concurrent-table 16 eq? eq?-hash))
 
 (def (mg-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes)
   (gpu-prog-copy-buf! src-g src-buf src-off dst-g dst-buf dst-off n-bytes))
@@ -284,8 +293,8 @@
 ;; `(vector draft-fn advance-fn reset-fn close-fn [seed-tok-fn] [prefill-chunk-fn])` for `g`.
 (def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn
                              (seed-tok-fn #f) (prefill-chunk-fn #f))
-  (hash-put! +graph-mtp-hooks+ g
-             (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn)))
+  (concurrent-table-set! +graph-mtp-hooks+ g
+                         (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn)))
 
 (def (%make-raw-piece-decoder tok clean-bytes-fn)
   (let ((raw-tmp (make-u8vector 256 0)))
@@ -307,7 +316,8 @@
     (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
     (let* ((arch    (mg-meta-str store "general.architecture" ""))
            (builder (or (and resolve-builder (resolve-builder arch))
-                        (hash-get +model-arch-registry+ arch))))
+                        (hash-get (atomic-box-ref +model-arch-registry-box+ (memory-order acquire))
+                                  arch))))
       (unless builder
         (gguf-mmap-store-close! store)
         (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))
@@ -321,10 +331,10 @@
         (.call (active-graph-pipeline-profile) .stage-libraries! g)
         (let-values (((encode-turns-fn eos-ids clean-bytes-fn) (builder store g max-seq-len)))
           (gpu-prog-reset! g)
-          (let ((mtp (hash-get +graph-mtp-hooks+ g))
+          (let ((mtp (concurrent-table-ref +graph-mtp-hooks+ g #f))
                 (tenc (make-metal-tape-encoder g DispatchPolicy.)))
             (when mtp
-              (hash-remove! +graph-mtp-hooks+ g)
+              (concurrent-table-delete! +graph-mtp-hooks+ g)
               (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
                 ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
             ;; slots 14..16: cached tape-encoder, lazy ranked-core box, reusable step scratch
@@ -337,10 +347,10 @@
 
 (def (model-session-close! sess)
   (when (vector? sess)
-    (let ((pool (hash-get +session-gdn-pools+ sess)))
+    (let ((pool (concurrent-table-ref +session-gdn-pools+ sess #f)))
       (when pool
-        (gdn-pool-drain-tickets! pool)
-        (hash-remove! +session-gdn-pools+ sess)))
+        (concurrent-table-delete! +session-gdn-pools+ sess)
+        (gdn-pool-drain-tickets! pool)))
     (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
       (when mtp
         ((vector-ref mtp 3))
@@ -350,7 +360,7 @@
     (when (vector-ref sess 1) (gguf-mmap-store-close! (vector-ref sess 1)) (vector-set! sess 1 #f))))
 
 (def (model-session-reset! sess)
-  (let ((pool (hash-get +session-gdn-pools+ sess)))
+  (let ((pool (concurrent-table-ref +session-gdn-pools+ sess #f)))
     (when pool (gdn-pool-drain-tickets! pool)))
   (gpu-prog-reset! (vector-ref sess 2))
   (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))

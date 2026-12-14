@@ -58,10 +58,17 @@
 ;;; 1. Extensible O(1) `staged-kernel-spec` Synthesizer Table (Zero `if/else`)
 ;;; =========================================================================
 
-(def %kernel-spec-synthesizers (make-hash-table-eq))
+(def %kernel-spec-synthesizers-box (make-atomic-box (make-hash-table-eq)))
 
 (def (register-kernel-spec-synthesizer! (op-key : :symbol) (fn : :procedure)) => :void
-  (hash-put! %kernel-spec-synthesizers op-key fn)
+  (let retry ()
+    (let* ((cur (atomic-box-ref %kernel-spec-synthesizers-box (memory-order acquire)))
+           (nxt (hash-copy cur)))
+      (hash-put! nxt op-key fn)
+      (unless (eq? (atomic-box-compare-and-swap! %kernel-spec-synthesizers-box cur nxt
+                                                 (memory-order acquire-release))
+                   cur)
+        (retry))))
   (void))
 
 (defsyntax (def-kernel-synthesizers stx)
@@ -119,7 +126,8 @@
       (if (null? specs)
         (reverse acc)
         (using (s (car specs) :- staged-kernel-spec)
-          (let* ((synth (hash-get %kernel-spec-synthesizers s.op-key))
+          (let* ((synth (hash-get (atomic-box-ref %kernel-spec-synthesizers-box (memory-order acquire))
+                                  s.op-key))
                  (dim   (%resolve-spec-dim s.dim-role geom))
                  (bm    (if (fx> bm-override 0) bm-override s.bm))
                  (ok?   (and synth

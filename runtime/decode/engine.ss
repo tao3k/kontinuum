@@ -9,6 +9,8 @@
 
 (import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
@@ -226,31 +228,45 @@
   final: #t
   id: tao3k/kontinuum#decode-backend)
 
-(def +backend-recurrent-table+ (make-hash-table-eq weak-keys: #t))
-(def +backend-ple-table+       (make-hash-table-eq weak-keys: #t))
-(def +backend-actuator-table+  (make-hash-table-eq weak-keys: #t))
+(defstruct %backend-meta
+  ((recurrent? : :boolean)
+   (has-ple?   : :boolean)
+   actuator)
+  final: #t)
+
+(def +backend-meta-gate+  (make-completion-fifo-gate 'decode-backend-meta))
+(def +backend-meta-table+ (make-hash-table-eq weak-keys: #t))
+
+(def (%backend-meta-ref bk)
+  (with-completion-fifo-gate +backend-meta-gate+
+    (hash-get +backend-meta-table+ bk)))
 
 (def (decode-backend-recurrent? bk)
-  (and (hash-get +backend-recurrent-table+ bk) #t))
+  (let ((m (%backend-meta-ref bk)))
+    (and m (%backend-meta-recurrent? m))))
 
 (def (decode-backend-has-ple? bk)
-  (and (hash-get +backend-ple-table+ bk) #t))
+  (let ((m (%backend-meta-ref bk)))
+    (and m (%backend-meta-has-ple? m))))
 
 (def (decode-backend-update-lmhead-seeds! bk tok-list)
-  (let ((act (hash-get +backend-actuator-table+ bk)))
+  (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
     (when (and act (pair? tok-list))
       (with-catch void (lambda () (.call act .update-lmhead-seeds! tok-list))))))
 
 (def (decode-backend-pruner-stats bk)
-  (let ((act (hash-get +backend-actuator-table+ bk)))
+  (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
     (and act (with-catch (lambda (_e) #f) (lambda () (.call act .pruner-stats))))))
 
 (def (decode-backend-enable-certified-moe-sparse! bk (active-k 4) (strict-0ulp? #t))
-  (let ((act (hash-get +backend-actuator-table+ bk))) (and act (with-catch (lambda (_e) #f) (lambda () (.call act .enable-certified-moe-sparse! active-k strict-0ulp?))))))
+  (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
+    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .enable-certified-moe-sparse! active-k strict-0ulp?))))))
 (def (decode-backend-disable-certified-moe-sparse! bk)
-  (let ((act (hash-get +backend-actuator-table+ bk))) (when act (with-catch void (lambda () (.call act .disable-certified-moe-sparse!))))))
+  (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
+    (when act (with-catch void (lambda () (.call act .disable-certified-moe-sparse!))))))
 (def (decode-backend-moe-sparse-stats bk)
-  (let ((act (hash-get +backend-actuator-table+ bk))) (and act (with-catch (lambda (_e) #f) (lambda () (.call act .moe-sparse-stats))))))
+  (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
+    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .moe-sparse-stats))))))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
@@ -337,9 +353,9 @@
      pos-fn
      mseq-fn
      eos-ids)))
-      (when has-rec? (hash-put! +backend-recurrent-table+ bk #t))
-      (when has-ple? (hash-put! +backend-ple-table+ bk #t))
-      (hash-put! +backend-actuator-table+ bk actuator)
+      (with-completion-fifo-gate +backend-meta-gate+
+        (hash-put! +backend-meta-table+ bk
+                   (make-%backend-meta (and has-rec? #t) (and has-ple? #t) actuator)))
       bk))))
 
 ;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.

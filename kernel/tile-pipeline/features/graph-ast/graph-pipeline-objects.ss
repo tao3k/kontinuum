@@ -16,7 +16,9 @@
 ;;;      `graph-pipeline-override`) so hardware/tuning profiles live in JSON data,
 ;;;      not hardcoded Scheme symbols!
 
-(import (only-in :clan/poo/object .def .@ .call .+)
+(import :std/sync/atomic
+        :std/sync/concurrent
+        (only-in :clan/poo/object .def .@ .call .+)
         (only-in :clan/poo/type define-type Record String Bool List validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/compiler/abi/c/tree
@@ -64,8 +66,8 @@
 (def GraphPipelineDefaultJson
   (json-proto GraphKernelPipelineContract "../../profiles/default.json"))
 
-(def +poo-staged-lib-cache+ (make-hash-table))
-(def +poo-staged-amx-cache+ (make-hash-table))
+(def +poo-staged-lib-cache+ (make-concurrent-table 16 equal? equal?-hash))
+(def +poo-staged-amx-cache+ (make-concurrent-table 32 equal? equal?-hash))
 
 (.def (GraphKernelPipelineBase. self [GraphPipelineDefaultJson])
   .pipeline-key:
@@ -128,16 +130,16 @@
    (lambda (graph (force? #f))
      (let ((k0 (cons graph (cons 'base 'base)))
            (k1 (cons graph (cons 'batch (.call self .pipeline-key)))))
-       (when (or force? (not (hash-get +poo-staged-lib-cache+ k0)))
+       (when (or force? (not (concurrent-table-ref +poo-staged-lib-cache+ k0 #f)))
          (let ((rc0 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-base+ (.call self .emit-base-msl))))
            (unless (= rc0 0)
              (error "GraphKernelPipelineBase..stage-libraries!: base library failed" rc0))
-           (hash-put! +poo-staged-lib-cache+ k0 #t)))
-       (when (or force? (not (hash-get +poo-staged-lib-cache+ k1)))
+           (concurrent-table-set! +poo-staged-lib-cache+ k0 #t)))
+       (when (or force? (not (concurrent-table-ref +poo-staged-lib-cache+ k1 #f)))
          (let ((rc1 (%invoke-gpu-prog-load-library! graph +msl-lib-slot-batch+ (.call self .emit-batch-msl))))
            (unless (= rc1 0)
              (error "GraphKernelPipelineBase..stage-libraries!: batch library failed" rc1))
-           (hash-put! +poo-staged-lib-cache+ k1 #t)))
+           (concurrent-table-set! +poo-staged-lib-cache+ k1 #t)))
        #t))
 
   .stage-amx!:
@@ -155,14 +157,14 @@
                         (fn   (cadr entry))
                         (bm   (caddr entry))
                         (key  (list graph slot tt tgt-sym bm)))
-                   (unless (hash-get +poo-staged-amx-cache+ key)
+                   (unless (concurrent-table-ref +poo-staged-amx-cache+ key #f)
                      (let* ((k  (fn qsym bm tgt-sym))
                             (rc (%invoke-gpu-prog-register-amx-pso!
                                   graph slot tt
                                   (staged-msl-kernel-msl-source k)
                                   (staged-msl-kernel-fn-name k))))
                        (when (= rc 0)
-                         (hash-put! +poo-staged-amx-cache+ key (staged-msl-kernel-digest-hex k))
+                         (concurrent-table-set! +poo-staged-amx-cache+ key (staged-msl-kernel-digest-hex k))
                          (set! installed (+ installed 1)))))))
                matrix)))
          qsyms)
@@ -174,14 +176,22 @@
      (.call self .stage-amx! graph)))
 
 ;; -------------------------------------------------------------------------
-;; Declarative JSON Profile Registry (zero hardcoded device names in code!)
+;; Declarative Wait-Free CAS COW JSON Profile Registry
 ;; -------------------------------------------------------------------------
-(def +graph-pipeline-profile-registry+ (make-hash-table))
+(def +graph-pipeline-profile-registry-box+ (make-atomic-box (make-hash-table)))
 
 (def (register-graph-pipeline-profile! proto)
   (validate GraphKernelPipelineContract proto)
-  (hash-put! +graph-pipeline-profile-registry+ (.@ proto name) proto)
-  proto)
+  (let ((pname (.@ proto name)))
+    (let retry ()
+      (let* ((cur (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire)))
+             (nxt (hash-copy cur)))
+        (hash-put! nxt pname proto)
+        (if (eq? (atomic-box-compare-and-swap! +graph-pipeline-profile-registry-box+ cur nxt
+                                               (memory-order acquire-release))
+                 cur)
+          proto
+          (retry))))))
 
 (def (register-graph-pipeline-json-file! json-path (base-proto GraphKernelPipelineBase.) (dir "."))
   (let* ((layer (json-proto-at GraphKernelPipelineContract json-path dir))
@@ -189,7 +199,7 @@
     (register-graph-pipeline-profile! proto)))
 
 (def (registered-graph-pipeline-profiles)
-  (hash-keys +graph-pipeline-profile-registry+))
+  (hash-keys (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire))))
 
 (def (graph-pipeline-override (base-proto : :t) (json-str : :string))
   (.+ base-proto (json-proto-text GraphKernelPipelineContract json-str)))
@@ -205,7 +215,8 @@
   (cond
    ((or (not name-or-path) (string=? name-or-path "") (string=? name-or-path "default"))
     GraphKernelPipelineBase.)
-   ((hash-get +graph-pipeline-profile-registry+ name-or-path) => values)
+   ((hash-get (atomic-box-ref +graph-pipeline-profile-registry-box+ (memory-order acquire))
+              name-or-path) => values)
    ((file-exists? name-or-path)
     (register-graph-pipeline-json-file! name-or-path GraphKernelPipelineBase. "."))
    (else

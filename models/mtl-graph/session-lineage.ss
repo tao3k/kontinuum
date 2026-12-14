@@ -7,7 +7,8 @@
 ;;;            Lineage Pool Snapshot/Rewind, and Role-Boundary External Update
 ;;;            Injection (`</think><|im_end|>\n<|im_start|>user\n...`).
 
-(import :tao3k/kontinuum/runtime/decode/device-program
+(import :std/sync/concurrent
+        :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder)
@@ -20,7 +21,7 @@
   mtl-graph-session-snapshot-slot!
   mtl-graph-session-rewind-slot-with-role-update!)
 
-(def +session-gdn-pools+ (make-hash-table-eq))
+(def +session-gdn-pools+ (make-concurrent-table 16 eq? eq?-hash))
 
 ;; Append forced tokens (e.g., clean `</think>\n\n` or ChatML role-boundary delta)
 ;; directly into Metal KV+GDN state WITHOUT resetting prefix memory.
@@ -63,11 +64,11 @@
 
 (def (mtl-graph-session-attach-gdn-pool! sess (slot-cap 4))
   (let ((pool (make-gdn-lineage-pool (vector-ref sess 2) slot-cap)))
-    (hash-put! +session-gdn-pools+ sess pool)
+    (concurrent-table-set! +session-gdn-pools+ sess pool)
     pool))
 
 (def (mtl-graph-session-gdn-pool sess)
-  (or (hash-get +session-gdn-pools+ sess)
+  (or (concurrent-table-ref +session-gdn-pools+ sess #f)
       (mtl-graph-session-attach-gdn-pool! sess 4)))
 
 (def (mtl-graph-session-snapshot-slot! sess (parent-id -1) (epoch 1))

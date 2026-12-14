@@ -111,6 +111,7 @@
 
 (def +default-formal-l1-store-box+ (make-atomic-box #f))
 (def +formal-write-nonce-box+ (make-atomic-fxbox 0))
+(def %formal-l1-make-store (.@ TileFormalL1CacheDomain. make-store))
 
 (def (%now-ms) => :integer
   (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
@@ -123,8 +124,7 @@
   (let ((cur (atomic-box-ref +default-formal-l1-store-box+ (memory-order acquire))))
     (if (and cur (bounded-cache-store? cur))
       cur
-      (let* ((fresh ((.@ TileFormalL1CacheDomain. make-store) 256
-                     name: 'tile-formal-l1-cas))
+      (let* ((fresh (%formal-l1-make-store 256 name: 'tile-formal-l1-cas))
              (prev  (atomic-box-compare-and-swap!
                       +default-formal-l1-store-box+ #f fresh (memory-order acquire-release))))
         (if (and prev (bounded-cache-store? prev)) prev fresh)))))

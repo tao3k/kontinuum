@@ -168,6 +168,11 @@ def main() -> int:
     rx_top_level_raw_box = re.compile(r"^\s*\(def\s+[A-Za-z0-9_?!*%/<>=+-]+\s+\(box\b")
     rx_top_level_def = re.compile(r'^\((?:def|define)\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
     rx_set_bang = re.compile(r'\(set!\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
+    rx_top_level_ht = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(make-hash-table\b')
+    rx_ht_sync_gate = re.compile(
+        r'\b(?:with-spin-lock|with-completion-fifo-gate|call-with-completion-fifo-gate|'
+        r'make-spinlock|make-completion-fifo-gate|make-actor|actor-gate)\b'
+    )
 
     prod_files = 0
     sleep_hits = []
@@ -175,6 +180,7 @@ def main() -> int:
     mutex_guard_imports = 0
     top_level_raw_box_globals = []
     top_level_mutated_globals = []
+    unsynchronized_top_level_hash_tables = []
     host_path_hits = []
     over_800 = []
     getenv_boundary = 0
@@ -291,11 +297,28 @@ def main() -> int:
                     over_800.append((p, len(lines)))
                 top_defs = set()
                 seen_mutated = set()
-                for raw in lines:
+                top_hts = []
+                file_has_sync_gate = False
+                for idx0, raw in enumerate(lines, 1):
                     code0 = strip_comments(raw)
                     m_def = rx_top_level_def.match(code0)
                     if m_def and not m_def.group(1).startswith("("):
                         top_defs.add(m_def.group(1))
+                    m_ht = rx_top_level_ht.match(code0)
+                    if m_ht:
+                        top_hts.append((idx0, m_ht.group(1)))
+                    if not file_has_sync_gate and rx_ht_sync_gate.search(code0):
+                        file_has_sync_gate = True
+                if top_hts and not file_has_sync_gate:
+                    code_joined = "\n".join(strip_comments(x) for x in lines)
+                    for ht_ln, ht_nm in top_hts:
+                        if re.search(
+                            r'\bhash-(?:put!|remove!|clear!)\s+'
+                            + re.escape(ht_nm)
+                            + r'(?=[\s()\[\]{}";]|$)',
+                            code_joined,
+                        ):
+                            unsynchronized_top_level_hash_tables.append((p, ht_ln, ht_nm))
                 for idx, raw in enumerate(lines, 1):
                     code = strip_comments(raw)
                     if top_defs and "(set!" in code:
@@ -602,7 +625,8 @@ def main() -> int:
     print(
         f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports} "
         f"TOP_LEVEL_RAW_BOX_GLOBALS={len(top_level_raw_box_globals)} "
-        f"TOP_LEVEL_MUTATED_GLOBALS={len(top_level_mutated_globals)}"
+        f"TOP_LEVEL_MUTATED_GLOBALS={len(top_level_mutated_globals)} "
+        f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={len(unsynchronized_top_level_hash_tables)}"
     )
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
@@ -655,6 +679,10 @@ def main() -> int:
         hard_failures.append(f"TOP_LEVEL_RAW_BOX_GLOBALS={top_level_raw_box_globals[:10]}")
     if top_level_mutated_globals:
         hard_failures.append(f"TOP_LEVEL_MUTATED_GLOBALS={top_level_mutated_globals[:10]}")
+    if unsynchronized_top_level_hash_tables:
+        hard_failures.append(
+            f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={unsynchronized_top_level_hash_tables[:10]}"
+        )
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")
     if over_800:

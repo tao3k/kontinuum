@@ -13,6 +13,7 @@
 ;;; SIMD/EMMU/Spec orchestration bindings.
 
 (import
+        :std/sync/concurrent
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/std/algorithms/byte-dfa
@@ -168,14 +169,14 @@
 (def (engine-row-topk-s32-for-eng! eng row k ids-s32 probs-f32)
   (engine-row-topk-s32! %default-spec-ops eng row k ids-s32 probs-f32))
 
-(def *synthetic-mtp-models* (make-hash-table-eq))
-(def (model-has-mtp-head m) (if (hash-get *synthetic-mtp-models* m) 1 0))
-(def (model-attach-synthetic-mtp-head! m seed) (hash-put! *synthetic-mtp-models* m seed) 1)
+(def *synthetic-mtp-models* (make-concurrent-table 16 eq? eq?-hash))
+(def (model-has-mtp-head m) (if (concurrent-table-ref *synthetic-mtp-models* m #f) 1 0))
+(def (model-attach-synthetic-mtp-head! m seed) (concurrent-table-set! *synthetic-mtp-models* m seed) 1)
 
 ;; Fail-closed deterministic MTP proposer bounded strictly within `[0, vocab_size)`.
 (def (model-mtp-propose-s32! m last-hid-f32 (root-tok : :fixnum)
                              (max-steps : :fixnum) (eos-id : :fixnum) (out-s32 : :s32vector))
-  (let ((seed-tag (and m (hash-get *synthetic-mtp-models* m))))
+  (let ((seed-tag (and m (concurrent-table-ref *synthetic-mtp-models* m #f))))
     (if (not seed-tag)
       0
       (let* ((v (c-kont-model-vocab-size m))

@@ -18,7 +18,7 @@
 ;;;     `AcceleratorProfileContract` JSON profile.
 ;;;   - Actor-Fanout `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
 
-(import (only-in :clan/poo/object .def .o .@ .call)
+(import (only-in :clan/poo/object .def .o .@ .call .ref)
         :std/sync/atomic
         :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
@@ -573,6 +573,13 @@
             tm
             (tile-dispatch-plan-sram-bytes cached)
             (tile-dispatch-plan-live-mma-accumulators cached)))))))
+
+;; Pre-materialize hot POO method slots at module load so concurrent cold-start
+;; threads never race inside `clan/poo/object#__.ref`.
+(for-each (lambda (s) (.ref UnifiedTileEngine. s))
+          '(.descriptors .register-descriptor! .admissible? .predict-latency-us
+            .select-recurrent-commit-policy .solve-plan .solve-vsync-microquantum-plan
+            memo-ref-or-compute memo-clear! select-pareto))
 
 (def (solve-tile-dispatch-plan profile (op-kind : :symbol) dtype-or-id
                                (B : :fixnum) (N : :fixnum) (K : :fixnum)

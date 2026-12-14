@@ -12,7 +12,8 @@
 ;;; pure homoiconic Scheme S-expression ASTs compiled via `finalize-staged-kernel`
 ;;; and statically verified by `msl-sexpr-audit-0ulp-clean?` + `c4-tile-layout-injective?`.
 
-(import (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
+(import :std/sync/concurrent
+        (only-in :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
                  make-gpu-prog-staging-capability
                  register-gpu-prog-staging-capability!
                  gpu-prog-staging-load-library!
@@ -501,11 +502,11 @@
       (error "compose-graph-amx-lmhead failed Audit0ULP static lint" fn-name))
     (finalize-staged-kernel "graph_amx_lmhead" fn-name eff-bm sram-b ir #t)))
 
-;; Per-process CAS memo table of compiled libraries & `(slot-kind . ggml-type)`
-;; so ALL Metal graph shaders (base B=1, batched B=1..64/MoE/HC/GDN, and 2D-grid
-;; AMX) compile ONCE per process directly from pure Scheme — ZERO C MSL strings!
-(def +staged-graph-amx-cache+ (make-hash-table))
-(def +staged-graph-libs-ready+ (make-hash-table))
+;; Per-process striped concurrent memo tables of compiled libraries &
+;; `(slot-kind . ggml-type)` so ALL Metal graph shaders compile ONCE per process
+;; safely across concurrent threads directly from pure Scheme.
+(def +staged-graph-amx-cache+ (make-concurrent-table 32 equal? equal?-hash))
+(def +staged-graph-libs-ready+ (make-concurrent-table 16 equal? equal?-hash))
 
 (def (compose-graph-base-msl-library)
   (let ((u (sexpr->c-tree
@@ -530,16 +531,16 @@
     (c-tree->string u)))
 
 (def (stage-graph-msl-libraries! graph (force? #f))
-  (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 0))))
+  (when (or force? (not (concurrent-table-ref +staged-graph-libs-ready+ (cons graph 0) #f)))
     (let ((rc0 (%invoke-gpu-prog-load-library! graph 0 (compose-graph-base-msl-library))))
       (unless (= rc0 0)
         (error "stage-graph-msl-libraries!: slot 0 (base B=1) MSL compile failed" rc0))
-      (hash-put! +staged-graph-libs-ready+ (cons graph 0) #t)))
-  (when (or force? (not (hash-get +staged-graph-libs-ready+ (cons graph 1))))
+      (concurrent-table-set! +staged-graph-libs-ready+ (cons graph 0) #t)))
+  (when (or force? (not (concurrent-table-ref +staged-graph-libs-ready+ (cons graph 1) #f)))
     (let ((rc1 (%invoke-gpu-prog-load-library! graph 1 (compose-graph-batch-msl-library))))
       (unless (= rc1 0)
         (error "stage-graph-msl-libraries!: slot 1 (batch/MoE/HC/GDN) MSL compile failed" rc1))
-      (hash-put! +staged-graph-libs-ready+ (cons graph 1) #t)))
+      (concurrent-table-set! +staged-graph-libs-ready+ (cons graph 1) #t)))
   #t)
 
 (def (stage-graph-amx-suite! graph
@@ -557,14 +558,14 @@
                      (fn   (cadr entry))
                      (bm   (caddr entry))
                      (key  (list graph slot tt tgt-id)))
-                (unless (hash-get +staged-graph-amx-cache+ key)
+                (unless (concurrent-table-ref +staged-graph-amx-cache+ key #f)
                   (let* ((k  (fn qsym bm tgt-id))
                          (rc (%invoke-gpu-prog-register-amx-pso!
                                graph slot tt
                                (staged-msl-kernel-msl-source k)
                                (staged-msl-kernel-fn-name k))))
                     (when (= rc 0)
-                      (hash-put! +staged-graph-amx-cache+ key (staged-msl-kernel-digest-hex k))
+                      (concurrent-table-set! +staged-graph-amx-cache+ key (staged-msl-kernel-digest-hex k))
                       (set! installed (fx+ installed 1)))))))
             (append
               (list (list 0 compose-graph-amx-qmm 32)

@@ -139,11 +139,13 @@
 (def (%now-ms) => :integer
   (:- (inexact->exact (round (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
 
+(def %inv-l1-make-store (.@ TileInvariantL1CacheDomain. make-store))
+
 (def (default-tile-invariant-l1-store)
   (let ((cur (atomic-box-ref +default-inv-l1-store-box+ (memory-order acquire))))
     (if (and cur (bounded-cache-store? cur))
       cur
-      (let* ((fresh ((.@ TileInvariantL1CacheDomain. make-store) 512 name: 'tile-invariant-l1-cas))
+      (let* ((fresh (%inv-l1-make-store 512 name: 'tile-invariant-l1-cas))
              (prev  (atomic-box-compare-and-swap!
                       +default-inv-l1-store-box+ #f fresh (memory-order acquire-release))))
         (if (and prev (bounded-cache-store? prev)) prev fresh)))))

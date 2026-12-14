@@ -10,6 +10,8 @@
 
 (import :std/interface
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
@@ -76,15 +78,17 @@
           (lp (cdr xs) (fx+ i 1))))
       (:- (engram-insert-sequence! (:- engram-opt engram-table) vec score) :fixnum))))
 
+(def +drafter-recurrent-gate+  (make-completion-fifo-gate 'drafter-recurrent))
 (def +drafter-recurrent-table+ (make-hash-table-eq weak-keys: #t))
 
 (def (set-drafter-recurrent-mode! drafter-iface (recurrent? : :boolean)) => :void
   (when (interface-instance? drafter-iface)
     (let ((raw (interface-instance-object drafter-iface)))
       (when (suffix-automaton-span-drafter? raw)
-        (if recurrent?
-          (hash-put! +drafter-recurrent-table+ raw #t)
-          (hash-remove! +drafter-recurrent-table+ raw)))))
+        (with-completion-fifo-gate +drafter-recurrent-gate+
+          (if recurrent?
+            (hash-put! +drafter-recurrent-table+ raw #t)
+            (hash-remove! +drafter-recurrent-table+ raw))))))
   (void))
 
 ;; Prime `suffix-automaton-span-drafter`'s 8-token `ctx-ring` from the tail of
@@ -186,7 +190,8 @@
               (set! d.last-dn (fxmin lin-n (s32vector-length d.last-draft)))
               (fx+ lin-n 1))
             ;; Multi-branch Tree-First path bounded by recurrent vs pure-attention node cap.
-            (let* ((rec?     (and (hash-get +drafter-recurrent-table+ d) #t))
+            (let* ((rec?     (with-completion-fifo-gate +drafter-recurrent-gate+
+                               (and (hash-get +drafter-recurrent-table+ d) #t)))
                    (tree-cap (fxmin lim (fxmin (fx+ max-draft 1)
                                                (if rec? 8 (if (fx= d.hits 0) 8 16)))))
                    (min-n    (cond ((fx>= d.miss-streak 2) 4)

@@ -22,6 +22,7 @@
 ;;; + open CLOS `.defmethod`s without modifying `Std.Types`.
 
 (import :std/list/walist
+        :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "types.ss"
@@ -167,11 +168,16 @@
   (eq? (.@ w dtype-name) (.@ a dtype-name)))
 
 ;; ============================================================================
-;; 3. Open Extensible Registry & Backward-Compatible Spec Table
+;; 3. Open Extensible Wait-Free Atomic Dual-Table Registry
 ;; ============================================================================
+;; Single atomic snapshot bundles `(protos, specs)` so concurrent readers
+;; observe `dom(protos) = dom(specs)` without locks or torn visibility
+;; (`ConcurrentRegistryCoherenceSafety.lean`).
 
-(def +dtype-proto-table+ (make-hash-table-eq))
-(def +dtype-spec-table+  (make-hash-table-eq))
+(defstruct %dtype-registry-snap (protos specs) final: #t)
+
+(def %dtype-registry-box
+  (make-atomic-box (make-%dtype-registry-snap (make-hash-table-eq) (make-hash-table-eq))))
 
 (def (register-dtype-proto! proto)
   (let* ((sym (.@ proto dtype-name))
@@ -181,9 +187,18 @@
                                (.@ proto block-bytes)
                                (.@ proto bits-per-weight)
                                (dtype-proto-quantized? proto))))
-    (hash-put! +dtype-proto-table+ sym proto)
-    (hash-put! +dtype-spec-table+  sym sp)
-    proto))
+    (let retry ()
+      (let* ((cur (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+             (np  (hash-copy (%dtype-registry-snap-protos cur)))
+             (ns  (hash-copy (%dtype-registry-snap-specs cur))))
+        (hash-put! np sym proto)
+        (hash-put! ns sym sp)
+        (let ((nxt (make-%dtype-registry-snap np ns)))
+          (if (eq? (atomic-box-compare-and-swap! %dtype-registry-box cur nxt
+                                                 (memory-order acquire-release))
+                   cur)
+            proto
+            (retry)))))))
 
 (for-each register-dtype-proto!
           (list F32DType. F16DType. Bf16DType.
@@ -192,34 +207,42 @@
                 I32DType. U32DType. U64DType. U8DType.))
 
 (def (dtype-symbol->proto (sym : :symbol))
-  (hash-get +dtype-proto-table+ sym))
+  (hash-get (%dtype-registry-snap-protos
+              (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+            sym))
 
 (def (dtype-proto-all) => :list
-  (hash-values +dtype-proto-table+))
+  (hash-values (%dtype-registry-snap-protos
+                 (atomic-box-ref %dtype-registry-box (memory-order acquire)))))
 
 (def (dtype-lookup (sym : :symbol))
-  (hash-get +dtype-spec-table+ sym))
+  (hash-get (%dtype-registry-snap-specs
+              (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+            sym))
 
 (def (dtype-known? (sym : :symbol)) => :boolean
-  (if (hash-get +dtype-proto-table+ sym) #t #f))
+  (if (hash-get (%dtype-registry-snap-protos
+                  (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+                sym)
+    #t #f))
 
 (def (dtype-block-elems (sym : :symbol)) => :fixnum
-  (let ((sp (hash-get +dtype-spec-table+ sym)))
+  (let ((sp (dtype-lookup sym)))
     (if sp (dtype-spec-block-elems sp)
       (error "unknown dtype symbol" sym))))
 
 (def (dtype-block-bytes (sym : :symbol)) => :fixnum
-  (let ((sp (hash-get +dtype-spec-table+ sym)))
+  (let ((sp (dtype-lookup sym)))
     (if sp (dtype-spec-block-bytes sp)
       (error "unknown dtype symbol" sym))))
 
 (def (dtype-bits-per-weight (sym : :symbol)) => :flonum
-  (let ((sp (hash-get +dtype-spec-table+ sym)))
+  (let ((sp (dtype-lookup sym)))
     (if sp (dtype-spec-bits-per-weight sp)
       (error "unknown dtype symbol" sym))))
 
 (def (dtype-bytes-for-elems (sym : :symbol) (n-elems : :fixnum)) => :fixnum
-  (let ((sp (hash-get +dtype-spec-table+ sym)))
+  (let ((sp (dtype-lookup sym)))
     (unless sp (error "unknown dtype symbol" sym))
     (if (fx<= n-elems 0)
       0
@@ -229,7 +252,8 @@
         (fx* nb bb)))))
 
 (def (dtype-all-specs) => :list
-  (hash-values +dtype-spec-table+))
+  (hash-values (%dtype-registry-snap-specs
+                 (atomic-box-ref %dtype-registry-box (memory-order acquire)))))
 
 (defmethod {:json dtype-spec}
   (lambda (self)
