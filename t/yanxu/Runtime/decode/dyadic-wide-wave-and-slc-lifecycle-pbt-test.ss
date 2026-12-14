@@ -87,8 +87,8 @@
       (make-q4gpu-weight-arena
         prog wmap 1 (* 8 (quotient K 64) +q4gpu-tile-bytes+) 0.0
         1 2 3 4 5 6 7 8 9 10 11 sk-b
-        12 13 14 15 16 17 18 19 20 21 22
-        (make-vector 1 #f) 0 0 0 1))))
+        12 13 14 15 16 17 18 19 20 21 22 23 24
+        (make-vector 1 #f) 0 0 0 0 1))))
 
 (def dyadic-wide-wave-and-slc-lifecycle-pbt-test
   (test-suite "dyadic-wide-wave-and-slc-lifecycle-pbt"

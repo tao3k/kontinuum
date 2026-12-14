@@ -30,6 +30,7 @@
         "device-program.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
+        "persistent-megakernel-matcher.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -95,9 +96,11 @@
    (sk-buf            : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
    (p-glu-m8          : :fixnum) (p-glu-m16         : :fixnum)
+   (p-rms-glu-m8      : :fixnum) (p-rms-glu-m16     : :fixnum)
    (p-rlm-m1          : :fixnum) (p-rlm-dk-m1       : :fixnum) (p-lm-m8           : :fixnum) (p-lm-m16          : :fixnum)
    (p-argmax-red      : :fixnum) (p-f32-dual        : :fixnum)
    (fusion-plan       : :vector)
+   (fused-rms-glu-n   : :fixnum)
    (fused-add-n       : :fixnum)
    (fused-q4cat-n     : :fixnum)
    (fused-f32cat-n    : :fixnum)
@@ -105,37 +108,17 @@
   transparent: #t
   final: #t)
 
-;; Verify scratch buffer `dst-b` is NOT read by any op `j >= after-i` before being overwritten.
-(def (%scratch-dead-after? ops nops after-i dst-b) => :boolean
-  (if (let lp ((j after-i))
-        (if (fx>= j nops)
-          #t
-          (let* ((o  (vector-ref ops j))
-                 (k  (u32vector-ref o 0))
-                 (b0 (u32vector-ref o 1))
-                 (b1 (u32vector-ref o 2))
-                 (b2 (u32vector-ref o 3)))
-            (cond
-              ((and (fx= k 1) (fx= b1 dst-b) (not (fx= b0 dst-b))) #t)
-              ((or (fx= b0 dst-b)
-                   (and (memv k '(2 3 6 7 12 13 14 21 22)) (fx= b1 dst-b))
-                   (and (memv k '(6 7 14)) (fx= b2 dst-b)))
-               #f)
-              ((and (or (fx= k +mg-op-linear+) (fx= k +mg-op-glu-linear+))
-                    (fx= b1 dst-b) (not (fx= b0 dst-b)))
-               #t)
-              (else (lp (fx+ j 1)))))))
-    #t #f))
-
 ;; Pre-scan static graph ops ONCE to plan exact `0-ULP` multi-op fusions:
-;;   - `#(lin-add    bid x-in dst-b0 N K)`       (2 ops -> 1)
-;;   - `#(q4-concat  bid0 bid1 x-in dst-y N0 N1 K)` (3 ops -> 2)
-;;   - `#(f32-concat w0 w1 x-in dst-y N0 N1 K)`  (3 ops -> 1)
+;;   - `#(rmsnorm-glu w-norm eps-bits bg bu x-in dst-y N K act)` (2 ops -> 1, `B in [3..64]`)
+;;   - `#(lin-add     bid x-in dst-b0 N K)`                      (2 ops -> 1)
+;;   - `#(q4-concat   bid0 bid1 x-in dst-y N0 N1 K)`             (3 ops -> 2 or 1)
+;;   - `#(f32-concat  w0 w1 x-in dst-y N0 N1 K)`                 (3 ops -> 1)
 (def (%build-fusion-plan prog wmap)
   (let* ((nops (gpu-prog-op-count prog))
          (ops  (make-vector nops #f))
          (plan (make-vector nops #f))
-         (n-add 0) (n-q4c 0) (n-f32c 0))
+         (read-op (lambda (j) (vector-ref ops j)))
+         (n-rglu 0) (n-add 0) (n-q4c 0) (n-f32c 0))
     (do ((i 0 (fx+ i 1))) ((fx>= i nops))
       (let ((v (make-u32vector 40 0)))
         (gpu-prog-read-op prog i v)
@@ -154,6 +137,34 @@
                  (k0  (u32vector-ref o0 0))
                  (dt0 (u32vector-ref o0 17)))
             (cond
+              ((and (fx= k0 +pvm-op-rmsnorm+) (fx< (fx+ i 1) nops)
+                    (%valid-w? (u32vector-ref o0 9)))
+               (let* ((o1     (vector-ref ops (fx+ i 1)))
+                      (x-in   (u32vector-ref o0 1))
+                      (x-norm (u32vector-ref o0 2))
+                      (w-norm (u32vector-ref o0 9))
+                      (H0     (u32vector-ref o0 25))
+                      (eps0   (u32vector-ref o0 33))
+                      (dst-y  (u32vector-ref o1 2))
+                      (N1     (u32vector-ref o1 25))
+                      (K1     (u32vector-ref o1 26))
+                      (act1   (u32vector-ref o1 27))
+                      (bg     (hash-get wmap (u32vector-ref o1 9)))
+                      (bu     (hash-get wmap (u32vector-ref o1 10))))
+                 (if (and (fx= (u32vector-ref o1 0) +mg-op-glu-linear+)
+                          (fx= (u32vector-ref o1 17) +q4gpu-wire-dtype+)
+                          (fx= (u32vector-ref o1 1) x-norm)
+                          (not (fx= x-in x-norm))
+                          (not (fx= dst-y x-in)) (not (fx= dst-y x-norm))
+                          (fx> N1 0) (fx= K1 H0) (fx= (fxmodulo K1 64) 0)
+                          (fixnum? bg) (fixnum? bu)
+                          (pvm-scratch-buf-dead-after? read-op x-norm (fx+ i 2) nops))
+                   (begin
+                     (vector-set! plan i
+                       (vector 'rmsnorm-glu w-norm eps0 bg bu x-in dst-y N1 K1 act1))
+                     (set! n-rglu (fx+ n-rglu 1))
+                     (lp (fx+ i 2)))
+                   (lp (fx+ i 1)))))
               ((and (fx= k0 +mg-op-linear+) (fx= (u32vector-ref o0 27) 0) (mult-1? o0)
                     (fx< (fx+ i 2) nops))
                (let* ((o1 (vector-ref ops (fx+ i 1)))
@@ -194,7 +205,7 @@
                          (fx= (u32vector-ref o1 2) (u32vector-ref o0 2))
                          (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
                          (fx= (u32vector-ref o1 33) +f32-one-bits+)
-                         (%scratch-dead-after? ops nops (fx+ i 2) (u32vector-ref o0 2)))
+                         (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
                     (vector-set! plan i
                       (vector 'lin-add
                               (hash-get wmap (u32vector-ref o0 9))
@@ -211,7 +222,7 @@
                           (fx= (u32vector-ref o1 2) (u32vector-ref o0 2))
                           (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
                           (fx= (u32vector-ref o1 33) +f32-one-bits+)
-                          (%scratch-dead-after? ops nops (fx+ i 2) (u32vector-ref o0 2)))
+                          (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
                    (begin
                      (vector-set! plan i
                        (vector 'lin-add
@@ -222,7 +233,7 @@
                      (lp (fx+ i 2)))
                    (lp (fx+ i 1)))))
               (else (lp (fx+ i 1))))))))
-    (values plan n-add n-q4c n-f32c)))
+    (values plan n-rglu n-add n-q4c n-f32c)))
 
 ;; Cold-arena pack all eligible dense `Q4_0` (`K % 64 == 0`) weight matrices ONCE on GPU.
 (def (q4gpu-arena-create prog)
@@ -278,7 +289,7 @@
                          (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog))
                        (lp (cdr xs) 0))
                      (lp (cdr xs) nc))))))))
-        (let-values (((fplan n-add n-q4c n-f32c) (%build-fusion-plan prog wmap)))
+        (let-values (((fplan n-rglu n-add n-q4c n-f32c) (%build-fusion-plan prog wmap)))
           (let ((sk-b (gpu-prog-alloc-raw-buf! prog 1048576 1)))
           (make-q4gpu-weight-arena
             prog wmap (length jobs) tot-bytes (- (%now-ms) t0)
@@ -289,9 +300,10 @@
             sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
             (%pso1 prog "mg_glu_q4gpu_m8")    (%pso1 prog "mg_glu_q4gpu_m16")
+            (%pso1 prog "mg_rmsnorm_glu_q4gpu_m8") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m16")
             (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4reg_dk_m1") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
-            fplan n-add n-q4c n-f32c 1)))))))
+            fplan n-rglu n-add n-q4c n-f32c 1)))))))
 
 (def (%emit-q4-lin! a col emit-tg! bid x-bid y-bid N K B mult y-ctrl y-stride mode)
   (using (a :- q4gpu-weight-arena)
@@ -387,6 +399,27 @@
                   (when (or (fx> bc max-b) (fx< lo min-b))
                     (tape-patch-collector-mark-non-dyadic! col))))
               (cond
+                ;; Fused Pattern 0: Wide-wave `RMSNORM + GLU_LINEAR(Q4_0)` (`2` ops -> `1` dispatch,
+                ;; `B in [3..64]` or `[5..64]` under `reg128-m1`, dead `x-norm`, literal `0-ULP`).
+                ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'rmsnorm-glu)
+                      (fx>= B (if (eq? mode 'reg128-m1) 5 3)) (fx<= B 64))
+                 (let ((rpso (if (fx<= B 8) a.p-rms-glu-m8 a.p-rms-glu-m16)))
+                   (if (fx< rpso 0)
+                     (chain i op B emit-tg! rem)
+                     (let* ((wn   (vector-ref fp 1)) (eps  (vector-ref fp 2))
+                            (bg   (vector-ref fp 3)) (bu   (vector-ref fp 4))
+                            (xin  (vector-ref fp 5)) (dst  (vector-ref fp 6))
+                            (N    (vector-ref fp 7)) (K    (vector-ref fp 8))
+                            (act  (vector-ref fp 9))
+                            (gy   (if (fx<= B 16) 1 (%cdiv B 16)))
+                            (br0  (emit-tg! rpso (%cdiv N 32) gy 1 256 1 1
+                                            `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
+                                              (2 ,(%h-dev xin)) (3 ,(%h-w wn)) (4 ,(%h-dev dst)))
+                                            `((5 ,N) (6 ,K) (7 ,B) (8 ,act) (9 ,eps)))))
+                       (when col
+                         (tape-patch-record-batch-ceil-div! col (fx+ br0 12) 1 16)
+                         (tape-patch-record-batch-mul! col (fx+ br0 184) 1))
+                       2))))
                 ;; Fused Pattern 1: `LINEAR(Q4_0) + RESIDUAL_ADD(scale=1.0)` -> `add_y = 1`
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'lin-add)
                       (%emit-q4-lin! a col emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
@@ -523,6 +556,7 @@
       (n-tensors       . ,a.n-tensors)
       (pack-mb         . ,(/ (exact->inexact a.pack-bytes) 1048576.0))
       (pack-ms         . ,a.pack-ms)
+      (fused-rms-glu   . ,a.fused-rms-glu-n)
       (fused-add       . ,a.fused-add-n)
       (fused-q4cat     . ,a.fused-q4cat-n)
       (fused-f32cat    . ,a.fused-f32cat-n))))

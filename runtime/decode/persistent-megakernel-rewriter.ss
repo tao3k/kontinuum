@@ -145,6 +145,8 @@
    (p-direct-qkv-m1      : :fixnum)
    (p-direct-qkv-m8      : :fixnum)
    (p-direct-qkv-m16     : :fixnum)
+   (p-direct-rms-qkv-m8  : :fixnum)
+   (p-direct-rms-qkv-m16 : :fixnum)
    (op-cache             : :vector)
    (next-ctrl-slot       : :fixnum)
    (ffn-chain2-hits      : :fixnum)
@@ -153,6 +155,7 @@
    (cat2-block-hits      : :fixnum)
    (direct-proj-hits     : :fixnum)
    (tri-qkv-wide-hits    : :fixnum)
+   (rms-qkv-wide-hits    : :fixnum)
    (q4gpu-dispatches     : :fixnum)
    (ops-collapsed        : :fixnum)
    (dispatches-saved     : :fixnum)
@@ -176,6 +179,8 @@
          (fx>= b.p-direct-qkv-m1 0)
          (fx>= b.p-direct-qkv-m8 0)
          (fx>= b.p-direct-qkv-m16 0)
+         (fx>= b.p-direct-rms-qkv-m8 0)
+         (fx>= b.p-direct-rms-qkv-m16 0)
          #t)))
 
 (def (%read-op-cached (bank : persistent-megakernel-bank) (idx : :fixnum))
@@ -243,19 +248,22 @@
              (p-d-qkv1  (res "kont_direct_qkv_vm_q4gpu_m1"))
              (p-d-qkv8  (res "kont_direct_qkv_vm_q4gpu_m8"))
              (p-d-qkv16 (res "kont_direct_qkv_vm_q4gpu_m16"))
+             (p-dr-qkv8 (res "kont_direct_rmsnorm_qkv_vm_q4gpu_m8"))
+             (p-dr-qkv16 (res "kont_direct_rmsnorm_qkv_vm_q4gpu_m16"))
              (c-bytes   (fx* +persistent-vm-max-ctrl-slots+ +persistent-vm-ctrl-slot-bytes+))
              (c-buf     (gpu-prog-alloc-raw-buf! prog c-bytes 0)))
         (if (or (fx< p-ffn 0) (fx< p-qkv 0) (fx< p-ch2 0)
                 (fx< p-g-ffn 0) (fx< p-g-qkv 0) (fx< p-g-ch2 0) (fx< p-g-cat2 0)
                 (fx< p-128-ffn 0) (fx< p-128-qkv 0) (fx< p-128-ch2 0) (fx< p-128-cat 0)
                 (fx< p-d-cat1 0) (fx< p-d-qkv1 0) (fx< p-d-qkv8 0) (fx< p-d-qkv16 0)
+                (fx< p-dr-qkv8 0) (fx< p-dr-qkv16 0)
                 (fx< c-buf 0))
           (begin
             (when (fx>= c-buf 0) (gpu-prog-free-buf! prog c-buf))
             (error "failed to resolve Persistent Megakernel VM PSOs or ctrl buffer"
                    p-ffn p-qkv p-ch2 p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
                    p-128-ffn p-128-qkv p-128-ch2 p-128-cat
-                   p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 c-buf))
+                   p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16 c-buf))
           (begin
             (let ((zeros (make-u32vector (fx* +persistent-vm-max-ctrl-slots+ +persistent-vm-ctrl-slot-words+) 0)))
               (gpu-prog-write-u32! prog c-buf 0 zeros (u32vector-length zeros)))
@@ -263,9 +271,9 @@
               prog cores kr q4tg prof c-buf p-ffn p-qkv p-ch2
               wmap p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
               p-128-ffn p-128-qkv p-128-ch2 p-128-cat
-              p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16
+              p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 p-dr-qkv8 p-dr-qkv16
               (make-vector (max 1 nops) #f)
-              0 0 0 0 0 0 0 0 0 0 0 #f)))))))
+              0 0 0 0 0 0 0 0 0 0 0 0 #f)))))))
 
 (def (persistent-megakernel-bank-free! (bank : persistent-megakernel-bank)) => :void
   (using (b bank :- persistent-megakernel-bank)
@@ -570,41 +578,47 @@
             (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
       3)))
 
-;; Emit barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA Tri-Proj QKV (`3` ops -> `1`),
-;; with explicit dyadic batch patching (`gy` at `+12`, `B_imm` at `+192`).
-(def (%emit-direct-qkv-mma! (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match)
-                            gbids (B : :fixnum) col emit-tg!) => :fixnum
-  (using (m :- pvm-direct-qkv-match)
-    (let* ((pso (if (fx<= B 8)
-                  (persistent-megakernel-bank-p-direct-qkv-m8 b)
-                  (persistent-megakernel-bank-p-direct-qkv-m16 b)))
-           (gx  (fx+ (%ceil-div64 m.Nq) (fx+ (%ceil-div64 m.Nk) (%ceil-div64 m.Nv))))
-           (gy  (if (fx<= B 16) 1 (fxquotient (fx+ B 15) 16)))
-           (fl  (fxior m.add-q
-                       (fxarithmetic-shift-left m.add-k 1)
-                       (fxarithmetic-shift-left m.add-v 2)))
-           (b0  (emit-tg!
-                  pso gx gy 1 256 1 1
-                  `((0 ,(%h-scratch (vector-ref gbids 0)))
-                    (1 ,(%h-scratch (vector-ref gbids 1)))
-                    (2 ,(%h-scratch (vector-ref gbids 2)))
-                    (3 ,(%h-scratch m.x-buf))
-                    (4 ,(%h-scratch m.out-q))
-                    (5 ,(%h-scratch m.out-k))
-                    (6 ,(%h-scratch m.out-v)))
-                  `((7 ,m.K) (8 ,m.Nq) (9 ,m.Nk) (10 ,m.Nv) (11 ,B) (12 ,fl)))))
-      (when col
-        (tape-patch-record-batch-ceil-div! col (fx+ b0 12) 1 16)
-        (tape-patch-record-batch-mul! col (fx+ b0 192) 1))
-      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
-            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+;; Shared barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA QKV emitter:
+;;   - `w-norm < 0`: `3` ops (`Q + K + V`) -> `1` dispatch (`gy` at `+12`, `B` at `+192`).
+;;   - `w-norm >= 0`: `4` ops (`RMSNorm + Q + K + V`) -> `1` dispatch (`gy` at `+12`, `B` at `+192`).
+(def (%emit-direct-qkv-wide! (b : persistent-megakernel-bank) gbids
+                             x-buf w-norm eps-bits oq ok ov K Nq Nk Nv add-q add-k add-v
+                             (B : :fixnum) col emit-tg!) => :fixnum
+  (let* ((rms? (fx>= w-norm 0))
+         (pso  (cond ((and rms? (fx<= B 8)) (persistent-megakernel-bank-p-direct-rms-qkv-m8 b))
+                     (rms?                  (persistent-megakernel-bank-p-direct-rms-qkv-m16 b))
+                     ((fx<= B 8)            (persistent-megakernel-bank-p-direct-qkv-m8 b))
+                     (else                  (persistent-megakernel-bank-p-direct-qkv-m16 b))))
+         (gx   (fx+ (%ceil-div64 Nq) (fx+ (%ceil-div64 Nk) (%ceil-div64 Nv))))
+         (gy   (if (fx<= B 16) 1 (fxquotient (fx+ B 15) 16)))
+         (fl   (fxior add-q (fxarithmetic-shift-left add-k 1) (fxarithmetic-shift-left add-v 2)))
+         (bufs (if rms?
+                 `((0 ,(%h-scratch (vector-ref gbids 0))) (1 ,(%h-scratch (vector-ref gbids 1)))
+                   (2 ,(%h-scratch (vector-ref gbids 2))) (3 ,(%h-scratch x-buf))
+                   (4 ,(%h-weight w-norm)) (5 ,(%h-scratch oq)) (6 ,(%h-scratch ok)) (7 ,(%h-scratch ov)))
+                 `((0 ,(%h-scratch (vector-ref gbids 0))) (1 ,(%h-scratch (vector-ref gbids 1)))
+                   (2 ,(%h-scratch (vector-ref gbids 2))) (3 ,(%h-scratch x-buf))
+                   (4 ,(%h-scratch oq)) (5 ,(%h-scratch ok)) (6 ,(%h-scratch ov)))))
+         (imms (if rms?
+                 `((8 ,K) (9 ,Nq) (10 ,Nk) (11 ,Nv) (12 ,B) (13 ,fl) (14 ,eps-bits))
+                 `((7 ,K) (8 ,Nq) (9 ,Nk) (10 ,Nv) (11 ,B) (12 ,fl))))
+         (b0   (emit-tg! pso gx gy 1 256 1 1 bufs imms))
+         (nops (if rms? 4 3)))
+    (when col
+      (tape-patch-record-batch-ceil-div! col (fx+ b0 12) 1 16)
+      (tape-patch-record-batch-mul! col (fx+ b0 192) 1))
+    (set! (persistent-megakernel-bank-q4gpu-dispatches b)
+          (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+    (if rms?
+      (set! (persistent-megakernel-bank-rms-qkv-wide-hits b)
+            (fx+ (persistent-megakernel-bank-rms-qkv-wide-hits b) 1))
       (set! (persistent-megakernel-bank-tri-qkv-wide-hits b)
-            (fx+ (persistent-megakernel-bank-tri-qkv-wide-hits b) 1))
-      (set! (persistent-megakernel-bank-ops-collapsed b)
-            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
-      (set! (persistent-megakernel-bank-dispatches-saved b)
-            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
-      3)))
+            (fx+ (persistent-megakernel-bank-tri-qkv-wide-hits b) 1)))
+    (set! (persistent-megakernel-bank-ops-collapsed b)
+          (fx+ (persistent-megakernel-bank-ops-collapsed b) nops))
+    (set! (persistent-megakernel-bank-dispatches-saved b)
+          (fx+ (persistent-megakernel-bank-dispatches-saved b) (fx- nops 1)))
+    nops))
 
 ;; Install a composable multi-op `op-rewriter` on `tenc`:
 ;;   - `B in [3..64]` (`q4gpu?`): barrier-free `Tri-Proj QKV` (`3` ops -> `1` dispatch).
@@ -627,13 +641,29 @@
             (cond
               (b.freed?
                (if prev-fn (prev-fn i op B emit-tg! rem) 0))
-              ;; Wide-wave (`B in [3..64]`) barrier-free `Tri-Proj QKV` (both profiles when `q4gpu?`)
+              ;; Wide-wave (`B in [3..64]`) barrier-free `RMSNorm + Tri-Proj QKV` (`4` ops -> `1`)
+              ((and (fx>= B 3) (fx<= B 64) (fx= k0 +pvm-op-rmsnorm+) (hash-table? b.q4gpu-wmap)
+                    (fx>= b.p-direct-rms-qkv-m8 0) (fx>= b.p-direct-rms-qkv-m16 0))
+               (let* ((mq (pvm-match-wide-rmsnorm-qkv-at read-op i op-end))
+                      (gb (and mq (%qkv-q4gpu-bids bank mq))))
+                 (if gb
+                   (using (m mq :- pvm-qkv-match)
+                     (%emit-direct-qkv-wide! bank gb m.x-in m.w-norm m.eps-bits
+                                             m.out-q m.out-k m.out-v m.H m.Nq m.Nk m.Nv
+                                             m.add-q m.add-k m.add-v B
+                                             (graph-tape-encoder-patch-col tenc) emit-tg!))
+                   (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
+              ;; Wide-wave (`B in [3..64]`) barrier-free `Tri-Proj QKV` (`3` ops -> `1`)
               ((and (fx>= B 3) (fx<= B 64) (fx= k0 +pvm-op-linear+) (hash-table? b.q4gpu-wmap)
                     (fx>= b.p-direct-qkv-m8 0) (fx>= b.p-direct-qkv-m16 0))
                (let* ((mq (pvm-match-direct-qkv-at read-op i op-end))
                       (gb (and mq (%direct-qkv-q4gpu-bids bank mq))))
                  (if gb
-                   (%emit-direct-qkv-mma! bank mq gb B (graph-tape-encoder-patch-col tenc) emit-tg!)
+                   (using (m mq :- pvm-direct-qkv-match)
+                     (%emit-direct-qkv-wide! bank gb m.x-buf -1 0
+                                             m.out-q m.out-k m.out-v m.K m.Nq m.Nk m.Nv
+                                             m.add-q m.add-k m.add-v B
+                                             (graph-tape-encoder-patch-col tenc) emit-tg!))
                    (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
               ;; Non-`B = 1` ops delegate cleanly
               ((not (fx= B 1))
@@ -728,6 +758,7 @@
     (set! b.cat2-block-hits 0)
     (set! b.direct-proj-hits 0)
     (set! b.tri-qkv-wide-hits 0)
+    (set! b.rms-qkv-wide-hits 0)
     (set! b.q4gpu-dispatches 0)
     (set! b.ops-collapsed 0)
     (set! b.dispatches-saved 0)
@@ -757,6 +788,7 @@
         (cat2-block-hits   . ,b.cat2-block-hits)
         (direct-proj-hits  . ,b.direct-proj-hits)
         (tri-qkv-wide-hits . ,b.tri-qkv-wide-hits)
+        (rms-qkv-wide-hits . ,b.rms-qkv-wide-hits)
         (q4gpu-dispatches  . ,b.q4gpu-dispatches)
         (ops-collapsed     . ,b.ops-collapsed)
         (dispatches-saved  . ,b.dispatches-saved)

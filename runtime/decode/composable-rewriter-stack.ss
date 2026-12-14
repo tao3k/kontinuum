@@ -20,7 +20,7 @@
 ;;;       7. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
 ;;;       8. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
 ;;;   - `pre-submit-hook`: `certified-super32-auto` -> `mimo-sparse-topm` -> `super-topm-auto` -> `mimo-flash-bank` -> `external-pre-sub`
-;;;   - `post-op-hook`:    `holographic-router-tap` (op 8, `B >= 1` RO) -> `holographic-moe-corouter` (op 8, `B = 4..16` root-exact) -> `logit-entropy-sensor` (op 20, `B = 1..64` RO) -> `external-post-op`
+;;;   - `post-op-hook`:    `holographic-router-tap` (op 8, `B >= 1` RO) -> `holographic-moe-corouter` (op 8, `B = 3..16` root-exact) -> `logit-entropy-sensor` (op 20, `B = 1..64` RO) -> `external-post-op`
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
 

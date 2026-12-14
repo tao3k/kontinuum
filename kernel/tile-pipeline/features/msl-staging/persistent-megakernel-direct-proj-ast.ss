@@ -14,10 +14,16 @@
 ;;;        (`W_q + W_k + W_v` -> `1` dispatch, zero Split-K & zero reduce passes).
 ;;;     4. `kont_direct_qkv_vm_q4gpu_m16`: `B in [9..64]` `256t` `BN = 64` Dual-N MMA
 ;;;        (`W_q + W_k + W_v` -> `1` dispatch, zero Split-K & zero reduce passes).
+;;;     5. `kont_direct_rmsnorm_qkv_vm_q4gpu_m8`: `B in [3..8]` `256t` `BN = 64`
+;;;        (`RMSNorm + W_q + W_k + W_v` -> `1` dispatch, eliminates 8-TG norm barrier).
+;;;     6. `kont_direct_rmsnorm_qkv_vm_q4gpu_m16`: `B in [9..64]` `256t` `BN = 64`
+;;;        (`RMSNorm + W_q + W_k + W_v` -> `1` dispatch, `11,456 B` SRAM, `0-ULP`).
 ;;;
 ;;; Formal Verification Alignment (`tao3k/lean-poo`):
 ;;;   - `dev/proofs/lean/persistent-cps-mimo/DirectGridProjectionAndMultiProfilePvmSafety.lean`
 ;;;     (Theorems 1-9 & `[RED-NEG 66..68]`).
+;;;   - `dev/proofs/lean/persistent-cps-mimo/WideWaveFusedRmsNormQ4GpuSafety.lean`
+;;;     (`ww_rmsnorm_prologue_bit_identical`, `ww_sram_and_alias_bounded`).
 ;;;
 ;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI).
 
@@ -27,7 +33,9 @@
                  +q4gpu-sa-stride+
                  +q4gpu-sb-stride+
                  emit-q4-gpu-unpack-ktrans-u2
-                 emit-q4-gpu-unpack-ktrans-reg4))
+                 emit-q4-gpu-unpack-ktrans-reg4)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
+                 emit-rmsnorm-prologue-256))
 
 (export
   +direct-proj-b1-tg-threads+
@@ -80,16 +88,25 @@
          ((decl uint idx (+ ycol_sel (+ n0 tid)))
           (set! (ref Y_sel idx) (?: (!= add_sel (u 0)) (+ (ref Y_sel idx) s) s))))))))
 
-;; Single-dispatch `256t` `BN = 64` Dual-N MMA Tri-Proj QKV (`BM in {8, 16}`):
+;; Single-dispatch `256t` `BN = 64` Dual-N MMA Tri-Proj QKV (`BM in {8, 16}`),
+;; optionally fusing the exact 256t `mg_rmsnorm_b` prologue (`fused-rmsnorm? = #t`):
 ;; shares exact `Q4GpuTileLinearOp.` K-tile reduction order (`0-ULP` exact!)
-;; while collapsing `W_q + W_k + W_v` (and eliminating K/V Split-K + reduce) into `1` launch.
-(def (%emit-direct-qkv-mma-kernel L nm BM)
-  (let ((m16? (fx= BM 16)))
-    (tile-kernel-2d-tid L nm
-      ((ro uchar Wq 0) (ro uchar Wk 1) (ro uchar Wv 2) (ro float X 3)
-       (rw float Oq 4) (rw float Ok 5) (rw float Ov 6)
-       (const uint K 7) (const uint Nq 8) (const uint Nk 9) (const uint Nv 10)
-       (const uint B 11) (const uint add_flags 12))
+;; while collapsing `(RMSNorm +) W_q + W_k + W_v` into `1` launch.
+(def (%emit-direct-qkv-mma-kernel L nm BM (fused-rmsnorm? #f))
+  (let* ((m16? (fx= BM 16))
+         (args (if fused-rmsnorm?
+                 (tile-args L
+                   ((ro uchar Wq 0) (ro uchar Wk 1) (ro uchar Wv 2) (ro float X 3) (ro float W_norm 4)
+                    (rw float Oq 5) (rw float Ok 6) (rw float Ov 7)
+                    (const uint K 8) (const uint Nq 9) (const uint Nk 10) (const uint Nv 11)
+                    (const uint B 12) (const uint add_flags 13) (const float eps 14)))
+                 (tile-args L
+                   ((ro uchar Wq 0) (ro uchar Wk 1) (ro uchar Wv 2) (ro float X 3)
+                    (rw float Oq 4) (rw float Ok 5) (rw float Ov 6)
+                    (const uint K 7) (const uint Nq 8) (const uint Nk 9) (const uint Nv 10)
+                    (const uint B 11) (const uint add_flags 12))))))
+    (.call L .kernel-2d-tid nm args
+      (tile-ir-stmts L
       (decl uint gx  (gid-x))
       (decl uint gxq (shr (+ Nq (u 63)) (int 6)))
       (decl uint gxk (shr (+ Nk (u 63)) (int 6)))
@@ -113,6 +130,10 @@
       (local-array half sA  (* BM +q4gpu-sa-stride+))
       (local-array half sB0 (* 64 +q4gpu-sb-stride+))
       (local-array half sB1 (* 64 +q4gpu-sb-stride+))
+      (when-compile fused-rmsnorm?
+        (local-array float sInv 16)
+        (decl (lptr-rw float) sSh (lcast float sB0))
+        (splice (emit-rmsnorm-prologue-256 L BM 'sSh 'sInv)))
       (mma-acc-typed #f c0)
       (when-compile m16? (mma-acc-typed #f c1))
       (decl uint is_n1_sg (shr sg (int 2)))
@@ -121,6 +142,8 @@
       (decl uint ltid  (bit-and tid (u 127)))
       (decl uint a_r (shr tid (int 4)))
       (decl uint a_c (shl (bit-and tid (u 15)) (int 2)))
+      (when-compile fused-rmsnorm?
+        (decl float inv_a (?: (< a_r bm) (ref sInv a_r) (f 0.0))))
       (decl uint nc4 (bit-and ltid (u 7)))
       (decl uint kg  (shr ltid (int 3)))
       (decl uint tn_safe (call min (+ (shl lgx (int 1)) is_n1) (- nt32 (u 1))))
@@ -135,8 +158,15 @@
         (decl uint k0 (shl kp (int 6)))
         (if (< a_r (u ,BM))
           ((if (and (< a_r bm) (< (+ k0 a_c) K))
-             ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c))
-                (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c))))))
+             ((when-compile fused-rmsnorm?
+                (decl float4 wn (ld-ro float4 (+ W_norm (+ k0 a_c))))
+                (decl float4 xs (fma (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c)))
+                                     (call float4 inv_a) (call float4 (f 0.0))))
+                (st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c))
+                  (f32x4->f16x4 (* xs wn))))
+              (when-compile (not fused-rmsnorm?)
+                (st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c))
+                  (f32x4->f16x4 (ld-ro float4 (+ (+ X (* (call ulong (+ b0 a_r)) (call ulong K))) (+ k0 a_c)))))))
              ((st-local half4 (+ sA (+ (* a_r (u ,+q4gpu-sa-stride+)) a_c)) (call half4 (f16-lit 0.0)))))))
         (decl uint vx (field v_cur x))
         (decl uint vy (field v_cur y))
@@ -173,7 +203,7 @@
            (decl uint si  (+ (shl r (int 5)) c32))
            (decl float val (?: (>= c64 (u 32)) (ref sC1 si) (ref sC0 si)))
            (decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N_cur)) (call ulong (+ n0_base c64))))
-           (set! (ref Y_cur idx) (?: (!= add_cur (u 0)) (+ (ref Y_cur idx) val) val))))))))
+           (set! (ref Y_cur idx) (?: (!= add_cur (u 0)) (+ (ref Y_cur idx) val) val)))))))))
 
 (def (emit-persistent-megakernel-direct-proj-kernels (L MetalTileLowering.))
   (let* ((ro-u8  (.call L .gptr-ro 'uchar))
@@ -240,5 +270,7 @@
               ,@tail)))
     (list k-cat2-m1
           k-qkv-m1
-          (%emit-direct-qkv-mma-kernel L 'kont_direct_qkv_vm_q4gpu_m8  8)
-          (%emit-direct-qkv-mma-kernel L 'kont_direct_qkv_vm_q4gpu_m16 16))))
+          (%emit-direct-qkv-mma-kernel L 'kont_direct_qkv_vm_q4gpu_m8          8  #f)
+          (%emit-direct-qkv-mma-kernel L 'kont_direct_qkv_vm_q4gpu_m16         16 #f)
+          (%emit-direct-qkv-mma-kernel L 'kont_direct_rmsnorm_qkv_vm_q4gpu_m8  8  #t)
+          (%emit-direct-qkv-mma-kernel L 'kont_direct_rmsnorm_qkv_vm_q4gpu_m16 16 #t))))

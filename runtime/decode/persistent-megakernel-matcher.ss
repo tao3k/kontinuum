@@ -38,7 +38,8 @@
   pvm-match-qkv-at
   pvm-match-cat2-at
   pvm-match-direct-qkv-at
-  pvm-match-direct-cat2-at)
+  pvm-match-direct-cat2-at
+  pvm-match-wide-rmsnorm-qkv-at)
 
 (def +pvm-op-rmsnorm+      1)
 (def +pvm-op-linear+       4)
@@ -403,3 +404,19 @@
                    (pvm-scratch-buf-dead-after? read-op-fn tmp-b (fx+ idx 3) op-end))
             (make-pvm-direct-cat2-match x0 wa wb out-cat ka n0 n1)
             #f))))))
+
+;; Wide-wave (`B in [3..64]`) barrier-free `RMSNORM -> Q -> K -> V` matcher:
+;; extends `pvm-match-qkv-at` with mandatory `has-wn == 1`, `H % 64 == 0`,
+;; output-vs-`x-in` anti-aliasing, and conservative dead-scratch proof on `x-norm`
+;; (`WideWaveFusedRmsNormQ4GpuSafety.lean` `ww_dead_scratch_sound` & `ww_qkv_anti_aliasing_eliminates_xin_race`).
+(def (pvm-match-wide-rmsnorm-qkv-at read-op-fn (idx : :fixnum) (op-end : :fixnum))
+  (let ((mq (pvm-match-qkv-at read-op-fn idx op-end)))
+    (and mq
+         (using (m mq :- pvm-qkv-match)
+           (and (fx= m.has-wn 1)
+                (pvm-dim-valid-64? m.H)
+                (not (fx= m.out-q m.x-in))
+                (not (fx= m.out-k m.x-in))
+                (not (fx= m.out-v m.x-in))
+                (pvm-scratch-buf-dead-after? read-op-fn m.x-norm (fx+ idx 4) op-end)))
+         mq)))

@@ -353,7 +353,7 @@
             tenc
             tag
             (lambda (j op B emit-t ndy!)
-              (when (and (fx>= B 4) (fx<= B 16)
+              (when (and (fx>= B 3) (fx<= B 16)
                          (fx= (u32vector-ref op 0) +mg-op-router-topk+)
                          (not (.@ c.certificate exact-zero-ulp?)))
                 (let ((lay (hash-get c.layers-by-op j)))
