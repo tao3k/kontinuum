@@ -697,10 +697,15 @@
                                   (not (and (dispatch-policy-snapshot-enable-shortlist? ps)
                                             (fx>= (graph-tape-encoder-shortlist-buf-id enc) 0)
                                             (fx> (graph-tape-encoder-shortlist-len enc) 0))))))
+                 (b-rev0 (tape-patch-collector-batch-rev col))
                  (rw-n (if (and rw-fn lm-ok?) (rw-fn i op B emit-t (fx- op-end i)) 0)))
             (if (fx> rw-n 0)
               (begin
-                (ndy!)
+                ;; Fail-closed default: mark non-dyadic ONLY if the `op-rewriter` did NOT
+                ;; register explicit batch patches (`B > 1` dyadic-safe rewriters such as
+                ;; `CertifiedSuper32` + `CertifiedMimoSplitK` stay 100% dyadic tape-cached!).
+                (when (and (fx> B 1) (eq? (tape-patch-collector-batch-rev col) b-rev0))
+                  (ndy!))
                 (when post-fn
                   (do ((j i (fx+ j 1))) ((fx>= j (fx+ i rw-n)))
                     (post-fn j (%get-op enc j) B emit-t ndy!)))

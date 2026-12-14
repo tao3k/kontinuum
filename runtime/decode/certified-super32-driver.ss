@@ -37,8 +37,10 @@
                  cert-effective-super32-z-alpha
                  cert-effective-super32-eps-mass
                  cert-topology-adapted-eps-mass
+                 +cert-min-thermo-mid-blocks+
                  cert-admit-anchor-first-super32?
                  cert-admit-batched-certified-super32?
+                 cert-admit-envelope-sync?
                  cert-effective-kv-bpat-bytes)
         "device-program.ss"
         "unified-wave-compiler.ss"
@@ -448,21 +450,25 @@
              ;; so steady streaming steps MUST NOT invalidate the compiled tape (`23/1` hit!).
              (uses-env? (and (fl> (cert-effective-super32-eps-mass b.certificate) 0.0)
                              (fl< (cert-effective-super32-z-alpha b.certificate) 1.0e5)))
+             (hist-b    (if (fx> seq-len 1) (fxarithmetic-shift-right (fx- seq-len 1) 5) 0))
              (need-full?
                (and uses-env?
                     (fx> nl 0)
                     (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-                      (or (not (fx= s0.env-compaction-epoch cur-cep))
-                          (fx<= s0.indexed-n-kv 0)
-                          (fx> s0.indexed-n-kv seq-len))))))
+                      (and (cert-admit-envelope-sync?
+                             b.certificate hist-b b.sink-blocks b.local-blocks
+                             s0.kv-bytes-per-block s0.env-bytes-per-block)
+                           (or (not (fx= s0.env-compaction-epoch cur-cep))
+                               (fx<= s0.indexed-n-kv 0)
+                               (fx> s0.indexed-n-kv seq-len)))))))
         (when (and need-full? (fx> seq-len 1))
           (certified-super32-bank-sync-full! b (fx- seq-len 1)))
         (set! b.active-seq-len seq-len)
         (set! b.active-pos0 (fxmax 0 (fx- seq-len 1)))
         (set! b.active-batch 1)
-        ;; Invalidate tape ONLY when envelope was rebuilt or crossing short-context threshold!
+        ;; Invalidate tape ONLY when envelope was rebuilt or crossing thermodynamic threshold!
         (let* ((prev-nb (if (fx> b.active-seq-len 0) (fxquotient (fx+ b.active-seq-len 31) 32) 0))
-               (thr     (fx+ b.sink-blocks (fx+ b.local-blocks 2))))
+               (thr     (fx+ b.sink-blocks (fx+ b.local-blocks +cert-min-thermo-mid-blocks+))))
           (when (and (graph-tape-encoder? tenc-opt) (or need-full? (fx<= prev-nb (fx+ thr 1))))
             (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))))
   (void))
@@ -509,11 +515,14 @@
                         (fx> nl 0)
                         (fx> hist-end 0)
                         (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-                          (or (fx<= s0.indexed-n-kv 0)
-                              (not (fx= s0.env-epoch cur-ep))
-                              (not (fx= s0.env-compaction-epoch cur-cep))
-                              (fx< s0.indexed-n-kv hist-end)
-                              (fx> s0.indexed-n-kv pos0))))))
+                          (and (cert-admit-envelope-sync?
+                                 b.certificate hist-blks b.sink-blocks b.local-blocks
+                                 s0.kv-bytes-per-block s0.env-bytes-per-block)
+                               (or (fx<= s0.indexed-n-kv 0)
+                                   (not (fx= s0.env-epoch cur-ep))
+                                   (not (fx= s0.env-compaction-epoch cur-cep))
+                                   (fx< s0.indexed-n-kv hist-end)
+                                   (fx> s0.indexed-n-kv pos0)))))))
             (when need-syn?
               (certified-super32-bank-sync-full! bank hist-end))
             (set! b.active-seq-len seq-len)
@@ -586,12 +595,18 @@
                             (za-u32  (f32->u32-bits z-alp)))
                        (if lin-b1?
                          (let* ((eff-cut (cert-effective-super32-cutoff b.certificate (fxmax 1 seq-len)))
-                                (admit?  (cert-admit-anchor-first-super32?
-                                           b.certificate s.swa-window 1 0
-                                           seq-len s.kv-cap b.sink-blocks b.local-blocks
-                                           cur-ep cur-ep cur-cep cur-cep
-                                           seq-len eff-cut
-                                           s.kv-bytes-per-block s.env-bytes-per-block)))
+                                (hb-lin  (if (fx> seq-len 1) (fxarithmetic-shift-right (fx- seq-len 1) 5) 0))
+                                (env-ok? (or (fl<= eps-m 0.0) (fl>= z-alp 1.0e5)
+                                             (cert-admit-envelope-sync?
+                                               b.certificate hb-lin b.sink-blocks b.local-blocks
+                                               s.kv-bytes-per-block s.env-bytes-per-block)))
+                                (admit?  (and env-ok?
+                                              (cert-admit-anchor-first-super32?
+                                                b.certificate s.swa-window 1 0
+                                                seq-len s.kv-cap b.sink-blocks b.local-blocks
+                                                cur-ep cur-ep cur-cep cur-cep
+                                                seq-len eff-cut
+                                                s.kv-bytes-per-block s.env-bytes-per-block))))
                            (if admit?
                              (begin
                                ;; Dispatch #1 (SAME CB, tape-cached!): O(1) 1-block tail `(K_mu, K_var, Crest)`!
@@ -648,7 +663,12 @@
                                (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
                          ;; Path 2: Unified Batched / Tree / M-Cone (`B in [1..16]`, `is_tree in {0, 1, 2}`)
                          (let* ((pb     (%select-certified-batch-pso b s.head-dim))
-                                (admit? (and (fx>= pb 0)
+                                (hb-bat (if (fx> b.active-pos0 0) (fxarithmetic-shift-right b.active-pos0 5) 0))
+                                (env-ok? (or (fl<= eps-m 0.0) (fl>= z-alp 1.0e5)
+                                             (cert-admit-envelope-sync?
+                                               b.certificate hb-bat b.sink-blocks b.local-blocks
+                                               s.kv-bytes-per-block s.env-bytes-per-block)))
+                                (admit? (and (fx>= pb 0) env-ok?
                                              (cert-admit-batched-certified-super32?
                                                b.certificate s.swa-window B b.active-pos0 s.kv-cap
                                                b.sink-blocks b.local-blocks

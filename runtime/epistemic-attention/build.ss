@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("information-certificate"
+      '("entropy-certificate-governor"
+        "information-certificate"
         "interface"
         "objects"
         "six-law-routing"

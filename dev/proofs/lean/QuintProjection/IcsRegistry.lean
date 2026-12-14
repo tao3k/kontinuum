@@ -10,12 +10,13 @@ import QuintProjection.IcsSiliconEmmuKvSlabSpec
 import QuintProjection.IcsBatchedCertifiedSuper32StackSpec
 import QuintProjection.IcsSplitKCollectiveCertifiedSuper32Spec
 import QuintProjection.IcsHolographicMoeCoRoutingSpec
+import QuintProjection.IcsEntropyCertifiedSlcCoRoutingSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (11/11 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (12/12 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -66,6 +67,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_holographic_moe_corouting_spec.qnt"
       "ics_holographic_moe_corouting_spec"
-      (fun _ => IcsHolographicMoeCoRouting.artifact) ]
+      (fun _ => IcsHolographicMoeCoRouting.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_entropy_certified_slc_corouting_spec.qnt"
+      "ics_entropy_certified_slc_corouting_spec"
+      (fun _ => IcsEntropyCertifiedSlcCoRouting.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

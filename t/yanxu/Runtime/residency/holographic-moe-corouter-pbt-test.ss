@@ -55,7 +55,7 @@
     (u8-put-u32-le! u 12 d)
     u))
 
-(def (%dispatch-coroute! prog cr b-ids b-w B K E ml budget spine-rows flags min-q16)
+(def (%dispatch-coroute! prog cr b-ids b-w B K E ml alpha-q16 spine-rows flags min-q16)
   (let ((tape (make-u8vector 256 0)))
     (pack-gpu-dispatch-256b!
       tape 0 +gpu-disp-tg+ (holographic-moe-corouter-p-coroute cr)
@@ -66,7 +66,7 @@
         (3 ,(%h-dev (%active-plan-buf prog)))
         (4 ,(%h-dev (holographic-moe-corouter-stats-buf-id cr))))
       `((5 ,(%pack-u32x4 B K E ml))
-        (6 ,(%pack-u32x4 budget spine-rows flags min-q16))))
+        (6 ,(%pack-u32x4 alpha-q16 spine-rows flags min-q16))))
     (let ((tk (gpu-prog-submit-tape! prog tape 1 0)))
       (check (fx>= tk 0) => #t)
       (check (gpu-prog-wait-ticket! prog tk) => 0)
@@ -160,8 +160,8 @@
                   (lambda ()
                     (check (holographic-moe-corouter-supported? cr) => #t)
                     (check (holographic-moe-corouter-n-moe-layers cr) => n-lay)
-                    (check (holographic-moe-corouter-mask-buf-bytes cr) => (fx* n-lay 64))
-                    (check (fx<= (holographic-moe-corouter-mask-buf-bytes cr) 2048) => #t)
+                    (check (holographic-moe-corouter-mask-buf-bytes cr) => (fx* n-lay 64 +holo-moe-mask-planes+))
+                    (check (fx<= (holographic-moe-corouter-mask-buf-bytes cr) 6144) => #t)
 
                     ;; Upload Law 8 hot experts ONLY for layer `ml = 1` (`100..107`)!
                     (let ((nset (holographic-moe-corouter-upload-coords!
@@ -178,7 +178,8 @@
                         (gpu-prog-write-u32! prog b-ids 0 ids0 (fx* 8 K))
                         (gpu-prog-write-f32! prog b-w   0 ws0  (fx* 8 K))
                         (holographic-moe-corouter-reset-silicon-stats! cr)
-                        (%dispatch-coroute! prog cr b-ids b-w 8 K E 1 14 1 1 44630)
+                        (%dispatch-coroute! prog cr b-ids b-w 8 K E 1
+                                            (cert-moe-corouting-alpha-q16 ArgmaxInvariantCert.) 1 1 44630)
                         (gpu-prog-read-f32! prog b-w 0 got (fx* 8 K))
                         (do ((i 0 (fx+ i 1))) ((fx>= i (fx* 8 K)))
                           (check (f32->u32-bits (f32vector-ref got i))
@@ -195,7 +196,7 @@
                         (%write-plan-is-tree! prog 2 B)
                         (for-each
                           (lambda (cert)
-                            (let* ((bud   (cert-moe-corouting-budget cert B K E 1))
+                            (let* ((a-q16 (cert-moe-corouting-alpha-q16 cert))
                                    (flq16 (cert-moe-corouting-mass-floor-q16 cert))
                                    (min-r (fl/ (exact->inexact flq16) 65536.0)))
                               (let-values (((ids0 ws0) (%seed-routing! B K E)))
@@ -205,7 +206,7 @@
                                   (gpu-prog-write-u32! prog b-ids 0 ids0 (fx* B K))
                                   (gpu-prog-write-f32! prog b-w   0 ws0  (fx* B K))
                                   (holographic-moe-corouter-reset-silicon-stats! cr)
-                                  (%dispatch-coroute! prog cr b-ids b-w B K E 1 bud 1 1 flq16)
+                                  (%dispatch-coroute! prog cr b-ids b-w B K E 1 a-q16 1 1 flq16)
                                   (gpu-prog-read-f32! prog b-w 0 got1 (fx* B K))
                                   (let-values (((raw1 kept1 holo1 _r1)
                                                 (holographic-moe-corouter-read-silicon-stats! cr)))
@@ -242,7 +243,7 @@
                                   (gpu-prog-write-u32! prog b-ids 0 ids0 (fx* B K))
                                   (gpu-prog-write-f32! prog b-w   0 ws0  (fx* B K))
                                   (holographic-moe-corouter-reset-silicon-stats! cr)
-                                  (%dispatch-coroute! prog cr b-ids b-w B K E 2 bud 1 1 flq16)
+                                  (%dispatch-coroute! prog cr b-ids b-w B K E 2 a-q16 1 1 flq16)
                                   (gpu-prog-read-f32! prog b-w 0 got2 (fx* B K))
                                   (let-values (((raw2 kept2 holo2 _r2)
                                                 (holographic-moe-corouter-read-silicon-stats! cr)))

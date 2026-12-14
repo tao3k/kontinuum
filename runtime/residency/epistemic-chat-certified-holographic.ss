@@ -29,6 +29,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+        :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         :tao3k/kontinuum/runtime/decode/certified-super32-driver
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
@@ -54,6 +55,9 @@
   with-epistemic-chat-holographic-tap
   epistemic-chat-attach-holographic-moe-corouter!
   epistemic-chat-sync-holographic-moe-coords!
+  epistemic-chat-clear-holographic-slc-ring!
+  epistemic-chat-set-holographic-slc-ring-enabled!
+  epistemic-chat-apply-entropy-governor-wave!
   epistemic-chat-detach-holographic-moe-corouter!
   epistemic-chat-holographic-moe-corouter-stats
   with-epistemic-chat-holographic-moe-corouter
@@ -246,6 +250,41 @@
             (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv)))
           nset)))))
 
+;; Clear Planes 1 & 2 rolling SLC working-set ring on turn/tenant reset (`0` bleed!).
+(def (epistemic-chat-clear-holographic-slc-ring! (drv : epistemic-chat-driver)) => :void
+  (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
+    (when cr
+      (holographic-moe-corouter-clear-slc-ring! (:- cr holographic-moe-corouter))))
+  (void))
+
+;; Toggle in-silicon 2-wave rolling SLC ring on `drv`'s attached `HolographicMoeCoRouter.`.
+(def (epistemic-chat-set-holographic-slc-ring-enabled!
+       (drv : epistemic-chat-driver)
+       (on? : :boolean)) => :boolean
+  (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
+    (if (not cr)
+      #f
+      (using (d drv :- epistemic-chat-driver)
+        (let* ((c   (:- cr holographic-moe-corouter))
+               (ep0 (holographic-moe-corouter-cert-epoch c)))
+          (holographic-moe-corouter-set-slc-ring-enabled! c on?)
+          (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
+            (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv)))
+          #t)))))
+
+;; Feed live wave Shannon predictive entropy (`h-bits`) into `gov` (`EntropyCertificateContinuumGovernor.`)
+;; and atomically apply the resulting `InformationCertificate.` onto BOTH Law 7 `CertifiedSuper32`
+;; and Law 8 `HolographicMoeCoRouter.` ONLY when the effective tier actually changed!
+;; Returns `(values effective-cert changed?)`.
+(def (epistemic-chat-apply-entropy-governor-wave!
+       (drv : epistemic-chat-driver)
+       (gov : entropy-cert-governor)
+       (h-bits : :flonum))
+  (let-values (((eff chg?) (entropy-cert-governor-observe-entropy! gov h-bits)))
+    (when chg?
+      (epistemic-chat-set-certified-certificate! drv eff))
+    (values eff chg?)))
+
 (def (epistemic-chat-detach-holographic-moe-corouter! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((cr   (c4-rewriter-stack-holographic-moe-cr d.c4-stack))
@@ -318,9 +357,12 @@
   detach-tap!:         epistemic-chat-detach-holographic-tap!
   read-tap-coords!:    epistemic-chat-read-holographic-tap-coords!
   tap-stats:           epistemic-chat-holographic-tap-stats
-  attach-moe-corouter!: epistemic-chat-attach-holographic-moe-corouter!
-  sync-moe-coords!:    epistemic-chat-sync-holographic-moe-coords!
-  detach-moe-corouter!: epistemic-chat-detach-holographic-moe-corouter!
+  attach-moe-corouter!:  epistemic-chat-attach-holographic-moe-corouter!
+  sync-moe-coords!:      epistemic-chat-sync-holographic-moe-coords!
+  clear-slc-ring!:       epistemic-chat-clear-holographic-slc-ring!
+  set-slc-ring-enabled!: epistemic-chat-set-holographic-slc-ring-enabled!
+  apply-entropy-wave!:   epistemic-chat-apply-entropy-governor-wave!
+  detach-moe-corouter!:  epistemic-chat-detach-holographic-moe-corouter!
   moe-corouter-stats:  epistemic-chat-holographic-moe-corouter-stats
   attach-ics!:         epistemic-chat-ics-attach-certified-holographic!
   detach-ics!:         epistemic-chat-ics-detach-certified-holographic!

@@ -45,10 +45,15 @@
   cert-topology-union-divisor
   cert-topology-adapted-eps-mass
   cert-crest-effective-z-alpha
+  +cert-min-thermo-mid-blocks+
+  cert-strictness-rank
+  cert-meet-strictest
   cert-admit-anchor-first-super32?
   cert-admit-batched-certified-super32?
+  cert-admit-envelope-sync?
   cert-effective-kv-bpat-bytes
   cert-moe-corouting-alpha
+  cert-moe-corouting-alpha-q16
   cert-moe-corouting-budget
   cert-moe-corouting-mass-floor-q16
   cert-admit-lossy-blocklist?
@@ -378,10 +383,61 @@
       (+ (* (- nb sk) kb) (* nb eb))
       (* nb kb))))
 
+;; Law 1 Maxwell's Demon minimum skippable middle Super32 blocks (`16 * 32 = 512` tokens)
+;; required before GPU `(K_mu, K_var, Crest)` envelope synchronization pays back its launch cost
+;; (`EntropyCertifiedSlcCoRoutingSafety.lean` Theorem EC-5a & `[RED-NEG-EC-4]`).
+(def +cert-min-thermo-mid-blocks+ 16)
+
+;; Continuous certificate strictness rank in `{0 = BoundedKl/Quotient, 1 = ArgmaxInvariant, 2 = ZeroUlpExact}`
+;; (`EntropyCertifiedSlcCoRoutingSafety.lean` Theorem EC-1c).
+(def (cert-strictness-rank cert) => :fixnum
+  (let* ((c   (coerce-information-certificate cert))
+         (eps (cert-effective-super32-eps-mass c)))
+    (cond
+      ((or (.@ c exact-zero-ulp?) (fl<= eps 0.0)) 2)
+      ((fl<= eps 0.005) 1)
+      (else 0))))
+
+;; Lattice meet returning the STRICTLY tighter of `caller-floor-cert` and `gov-cert`
+;; (`Theorem EC-1c`: caller-pinned `ZeroUlpExactCert.` is NEVER weakened!).
+(def (cert-meet-strictest caller-floor-cert gov-cert)
+  (let* ((cf (coerce-information-certificate caller-floor-cert))
+         (cg (coerce-information-certificate gov-cert))
+         (rf (cert-strictness-rank cf))
+         (rg (cert-strictness-rank cg)))
+    (cond
+      ((fx> rf rg) cf)
+      ((fx< rf rg) cg)
+      ((fl<= (cert-effective-super32-eps-mass cf) (cert-effective-super32-eps-mass cg)) cf)
+      (else cg))))
+
+;; Law 1 Maxwell's Demon Thermodynamic Envelope Admission (`Theorem EC-5a`):
+;; Only build/scan GPU `(K_mu, K_var, Crest)` envelopes when the certificate uses envelopes,
+;; `n_mid >= +cert-min-thermo-mid-blocks+` (`16`), AND `4 * hist_blks * env_b <= n_mid * kv_b`
+;; (observer overhead `<= 25%` of skippable middle KV bytes).
+(def (cert-admit-envelope-sync?
+       cert
+       (hist-blks : :fixnum)
+       (sink-blks : :fixnum)
+       (local-blks : :fixnum)
+       (kv-bytes-per-block : :fixnum)
+       (env-bytes-per-block : :fixnum)) => :boolean
+  (let* ((c         (coerce-information-certificate cert))
+         (uses-env? (and (fl> (cert-effective-super32-eps-mass c) 0.0)
+                         (fl< (cert-effective-super32-z-alpha c) 1.0e5)))
+         (n-mid     (fx- hist-blks (fx+ sink-blks local-blks))))
+    (and uses-env?
+         (fx>= n-mid +cert-min-thermo-mid-blocks+)
+         (fx> kv-bytes-per-block 0)
+         (fx>= env-bytes-per-block 0)
+         (<= (* 4 hist-blks env-bytes-per-block)
+             (* n-mid kv-bytes-per-block)))))
+
 ;; Law 7 × Law 8 Continuous `InformationCertificate.` -> MoE Co-Routing Projections
-;; (`HolographicMoeCoRoutingSafety.lean` Theorem HM-1):
+;; (`HolographicMoeCoRoutingSafety.lean` Theorem HM-1 &
+;;  `EntropyCertifiedSlcCoRoutingSafety.lean` Theorem EC-2a):
 ;;   - `ZeroUlpExactCert.` (`exact-zero-ulp? = #t` or `eps <= 0`) -> `alpha = 1.0`,
-;;     `budget = 0` (uncapped, zero GPU dispatches, `100%` literal `0-ULP`),
+;;     `alpha-q16 = 0`, `budget = 0` (uncapped, zero GPU dispatches, `100%` literal `0-ULP`),
 ;;     `mass-floor-q16 = 65536`.
 ;;   - Non-exact certificates (`eps in (0, 0.5]`): smooth log-information retention
 ;;     `alpha(eps) = clamp([0.20, 0.95], -ln(2*eps) / -ln(2e-6))`, strictly monotone
@@ -396,25 +452,32 @@
              (den      13.122363377404328)) ;; -ln(2e-6)
         (flmax 0.20 (flmin 0.95 (fl/ num den)))))))
 
+;; Certificate-only Q16 retention factor passed directly to GPU `kont_holo_moe_coroute_b`
+;; (`0` for `ZeroUlpExactCert.`; `[13107..62259]` for non-exact). Independent of batch `B`,
+;; enabling 100% dyadic tape caching across `M-Cone` trailing compaction (`Theorem EC-2a`)!
+(def (cert-moe-corouting-alpha-q16 cert) => :fixnum
+  (let* ((c   (coerce-information-certificate cert))
+         (eps (cert-effective-super32-eps-mass c)))
+    (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
+      0
+      (fxmax 1 (fxmin 65536 (inexact->exact (flround (fl* (cert-moe-corouting-alpha c) 65536.0))))))))
+
 ;; Continuous union expert budget covering all `spine-rows * K` spine experts plus
 ;; certificate-scaled off-spine union capacity. Returns `0` (uncapped) for `ZeroUlpExactCert.`.
+;; Bit-for-bit identical to GPU `kont_holo_moe_coroute_b` (`Theorem EC-2a`).
 (def (cert-moe-corouting-budget
        cert
        (batch : :fixnum)
        (top-k : :fixnum)
        (n-experts : :fixnum)
        (spine-rows : :fixnum := 1)) => :fixnum
-  (let* ((c   (coerce-information-certificate cert))
-         (eps (cert-effective-super32-eps-mass c)))
-    (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0) (fx<= batch spine-rows) (fx<= top-k 0) (fx<= n-experts 0))
+  (let ((a-q16 (cert-moe-corouting-alpha-q16 cert)))
+    (if (or (fx= a-q16 0) (fx<= batch spine-rows) (fx<= top-k 0) (fx<= n-experts 0))
       0
       (let* ((sr    (fxmax 1 (fxmin batch spine-rows)))
              (base  (fx* sr top-k))
              (off   (fx* (fx- batch sr) top-k))
-             (alpha (cert-moe-corouting-alpha c))
-             (a-q16 (inexact->exact (flround (fl* alpha 65536.0))))
-             (denom 131072) ;; 2 * Q16
-             (add   (fxquotient (fx+ (fx* off a-q16) (fx- denom 1)) denom)))
+             (add   (fxarithmetic-shift-right (fx+ (fx* off a-q16) 131071) 17)))
         (fxmin n-experts (fx+ base add))))))
 
 ;; Continuous Law 7 Axiom II off-spine surviving routing-mass floor in Q16 (`[0.35, 0.98]`).
