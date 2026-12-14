@@ -153,8 +153,11 @@
              (mdig-local  #x4B4F4E54494E5555)
              (mdig-alien  #x414C49454E393939)
              (strict-qs   (make-strict-quotient-session V))
-             (quot-qs     (make-bpe-quotient-session
-                            V %decode-serving-tok policy: 'prose-lexical kl-limit-milli: 50))
+             (quot-qs     (make-equivalence-quotient-session
+                            V '((16 30 44) (17 31 45) (18 . 32) (19 . 33) (20 . 34)
+                                (21 . 35) (22 . 36) (23 . 37) (24 . 38) (25 . 39)
+                                (26 . 40) (27 . 41) (28 . 42) (29 . 43))
+                            kl-limit-milli: 50))
              ;; Local 6-token semantic anchor + 12-token canonical macro-draft span (`V_N`)
              (anchor      (u32vector 0 1 2 3 4 5))
              (canon-span  (u32vector 6 16 7 17 8 18 9 19 10 20 11 27))

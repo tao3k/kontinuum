@@ -29,7 +29,8 @@
         "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
         "concurrent-batch-server.ss"
-        "mimo-dark-slot-scheduler.ss")
+        "mimo-dark-slot-scheduler.ss"
+        "banked-gdn-pool.ss")
 
 (export
   +mimo-coalescer-max-streams+
@@ -41,6 +42,7 @@
   mimo-gdn-bank-bytes
   mimo-coalesce-plan-admissible?
   mimo-live-root-reuse-admissible?
+  mimo-release-gdn-pool!
   mimo-coalescer-run-continuous-queue!
   mimo-coalescer-run-heterogeneous-sessions!
   MimoWaveCoalescer.)
@@ -222,6 +224,11 @@
               (vector-ref bank 5)))
   (void))
 
+;; Release any GPU GDN bank held by a session's reusable `BankedGdnPool.`.
+(def (mimo-release-gdn-pool! (pool : banked-gdn-pool)) => :void
+  (banked-gdn-pool-release! pool %mimo-gdn-bank-free!)
+  (void))
+
 ;; Broadcast frozen shared-prefix GPU GDN states (`conv_state` + `S_all`) into
 ;; selected physical lanes `lanes` (`0 <= b < K`) in ONE zero-CPU async GPU blit
 ;; tape (Lean Theorem 29: never touches active sibling lanes `b' != b`!).
@@ -252,9 +259,10 @@
         (gpu-prog-release-tickets! prog))
       (flmax 0.0 (fl- (%now-ms) t0)))))
 
-(def (%mimo-gdn-bank-broadcast-prefix! prog bank) => :void
+(def (%mimo-gdn-bank-broadcast-prefix! prog bank (active-k : :fixnum := 0)) => :void
   (when bank
-    (let* ((K     (:- (vector-ref bank 0) :fixnum))
+    (let* ((cap-k (:- (vector-ref bank 0) :fixnum))
+           (K     (if (and (fx> active-k 0) (fx< active-k cap-k)) active-k cap-k))
            (lanes (let lp ((b (fx- K 1)) (acc '()))
                     (if (fx< b 0) acc (lp (fx- b 1) (cons b acc))))))
       (%mimo-gdn-bank-reset-lanes! prog bank lanes)))
@@ -371,7 +379,8 @@
        reuse-live-prefix-pos: (reuse-live-prefix-pos #f)
        pending-dirty?:        (pending-dirty? : :boolean := #f)
        strict-live-reuse?:    (strict-live-reuse? : :boolean := #f)
-       on-prefix-plan:        (on-prefix-plan #f))
+       on-prefix-plan:        (on-prefix-plan #f)
+       gdn-pool-opt:          (gdn-pool-opt #f))
   => mimo-queue-report
   (let* ((has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
          (pvec      (%as-s32 prefix-toks))
@@ -413,13 +422,22 @@
       (when (or (fx<= K 0) (fx> K max-k) (fx> K N))
         (error "mimo-coalescer-run-continuous-queue!: physical lane count K out of bounds" K max-k N))
       (let* ((single-rec-lane? (and has-rec? (fx= K 1) (fx= N 1)))
-             (gdn-bank (and has-rec? (not single-rec-lane?) (%mimo-gdn-bank-alloc prog K)))
+             (pooled?          (and has-rec? (not single-rec-lane?) (banked-gdn-pool? gdn-pool-opt)))
+             (gdn-bank         (cond
+                                 ((or (not has-rec?) single-rec-lane?) #f)
+                                 (pooled?
+                                  (let-values (((bk _hit?)
+                                                (banked-gdn-pool-acquire!
+                                                  (:- gdn-pool-opt banked-gdn-pool)
+                                                  prog K %mimo-gdn-bank-alloc %mimo-gdn-bank-free!)))
+                                    bk))
+                                 (else (%mimo-gdn-bank-alloc prog K))))
              (banked?  (or single-rec-lane? (and gdn-bank #t))))
         (unless (if use-live?
                   (mimo-live-root-reuse-admissible?
                     gpu-pos0 live-pos pending-dirty? has-rec? K max-need min-cap gdn-banked?: banked?)
                   (mimo-coalesce-plan-admissible? has-rec? K P max-need min-cap gdn-banked?: banked?))
-          (%mimo-gdn-bank-free! prog gdn-bank)
+          (unless pooled? (%mimo-gdn-bank-free! prog gdn-bank))
           (error "mimo-coalescer-run-continuous-queue!: plan violates MIMO KV/recurrence bounds"
                  has-rec? banked? use-live? K P max-need min-cap))
         (when (procedure? on-prefix-plan)
@@ -460,9 +478,15 @@
                         (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                         (gpu-prog-release-tickets! prog)
                         (gpu-prog-end-wave! prog P 0 1 #f meta4))))))
-              ;; Broadcast frozen prefix GDN states (`conv_state` + `S_all`) to all `K` banks ONCE!
+              ;; Broadcast frozen prefix GDN states (`conv_state` + `S_all`) to all `K` active lanes
+              ;; unconditionally (`Lean Theorem 50` & `[RED-NEG 48b]` — ZERO cross-turn bleed!).
               (when gdn-bank
-                (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank)
+                (%mimo-gdn-bank-broadcast-prefix! prog gdn-bank K)
+                (when pooled?
+                  (let ((pool (:- gdn-pool-opt banked-gdn-pool)))
+                    (banked-gdn-pool-mark-blitted! pool prog K)
+                    (unless (banked-gdn-pool-wave-zero-admissible? pool prog K)
+                      (error "mimo-coalescer-run-continuous-queue!: pooled GDN wave-0 blit invariant failed" K))))
                 (set! prev-rw (%mimo-gdn-bank-install-rewriter! tenc gdn-bank mask-box))
                 (set! installed? #t))
               ;; Seed initial `K` lanes with requests `0 .. K-1`.
@@ -594,7 +618,9 @@
                                     (if (fx> w-gen 0) (fl+ dec-ms wms rb-ms) dec-ms)
                                     nan-c nj n-rec n-cmp (fx+ act-sum alive-n) n-blit))))))))))
             (when installed? (%mimo-gdn-bank-restore-rewriter! tenc prev-rw))
-            (%mimo-gdn-bank-free! prog gdn-bank)))))))
+            (if pooled?
+              (banked-gdn-pool-mark-dirty! (:- gdn-pool-opt banked-gdn-pool))
+              (%mimo-gdn-bank-free! prog gdn-bank))))))))
 
 ;; Execute a single cohort of `K` distinct user prompts concurrently over ONE
 ;; shared prefix `prefix-toks` (`P >= 0`) via `mimo-coalescer-run-continuous-queue!`
@@ -630,5 +656,6 @@
   gdn-bank-bytes:         mimo-gdn-bank-bytes
   admissible?:               mimo-coalesce-plan-admissible?
   live-root-reuse-admissible?: mimo-live-root-reuse-admissible?
-  run-queue!:                mimo-coalescer-run-continuous-queue!
+  release-gdn-pool!:           mimo-release-gdn-pool!
+  run-queue!:                  mimo-coalescer-run-continuous-queue!
   run-sessions!:          mimo-coalescer-run-heterogeneous-sessions!)

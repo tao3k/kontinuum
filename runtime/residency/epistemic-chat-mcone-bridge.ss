@@ -106,7 +106,8 @@
                 max-lanes:         %ml
                 eos-ids:           %eos
                 b1-bytes:          %b1b
-                serial-b1-ref-tps: %rtps)))
+                serial-b1-ref-tps: %rtps
+                gdn-pool-opt:      d.mimo-gdn-pool)))
         (lambda ()
           (epistemic-chat-invalidate-after-mcone! d))))))
 
@@ -229,7 +230,8 @@
             b1-bytes:            b1b
             serial-b1-ref-tps:   serial-b1-ref-tps
             live-root-commit-fn: commit-live-root-fn
-            pending-dirty-fn:    (lambda () (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0))))
+            pending-dirty-fn:    (lambda () (fx> (epistemic-wave-session-pending-r1-len d.wave-sess) 0))
+            gdn-pool-opt:        d.mimo-gdn-pool))
         (lambda ()
           (epistemic-chat-invalidate-after-mcone! d))))))
 

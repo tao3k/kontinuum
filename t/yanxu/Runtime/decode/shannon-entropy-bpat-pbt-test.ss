@@ -416,8 +416,8 @@
         (check (< lr-ws (* 200 1048576)) => #t))
       ;; Live BPE Canonical Quotient Verifier: 100% idempotent, fail-closed on non-idempotent raw draft,
       ;; exact KV/transcript identity inside `emmu-kv-commit-greedy-path!`!
-      (let* ((pieces '#(" " "  " " however" " but" " therefore" " thus" " alpha" " beta"))
-             (qs     (make-bpe-quotient-session 8 (lambda (t) (vector-ref pieces t)) policy: 'prose-lexical)))
+      (let* ((pieces '#(" " "  " " tokA" " tokA_eq" " tokB" " tokB_eq" " alpha" " beta"))
+             (qs     (make-equivalence-quotient-session 8 '((0 . 1) (2 . 3) (4 . 5)))))
         (check (quotient-verify-table-idempotent? qs) => #t)
         ;; "  " (1) collapses to " " (0); " however" (2) and " but" (3) share canonical rep 2!
         (check (= (quotient-normalize-token qs 1) 0) => #t)

@@ -270,6 +270,7 @@
 (.def (ConeExecReportBase. self [ReactiveConfigLensMixin.])
   feature-name: 'schema-mcone-execution-report implementation-name: 'poo-reactive-cone-exec-report
   zero-ulp-exact?: #t fallback-b1?: #t prompt-injected?: #f
+  reused-live-root?: #f re-prefill-tokens: 0
   plan-llm-tokens: 0 plan-llm-ms: 0.0 compile-cpu-ms: 0.0
   schema-field-count: 0 eff-lanes: 1 wave-count: 0
   mcone-elapsed-ms: 0.0 mcone-decode-ms: 0.0 mcone-tokens: 0 eff-tok-s: 0.0
@@ -578,7 +579,7 @@
                              encode-fn decode-fn run-fallback-fn
                              max-gen-per-hole boundary-check-fn
                              max-cegar-rewinds max-lanes eos-ids
-                             b1-bytes serial-b1-ref-tps)
+                             b1-bytes serial-b1-ref-tps (gdn-pool-opt #f))
   ;; Enforce Constitutional Fail-Closed CLOS-MOP `contract-and` guard BEFORE touching GPU!
   (unless (engine-contract-admissible? compiler spec)
     (error "StructuralConeCompiler constitutional contract violation (prompt-injection or non-0-ULP forbidden)"
@@ -620,6 +621,7 @@
                            max-lanes: eff-w
                            eos-ids: eos-ids
                            b1-bytes: b1-bytes
+                           gdn-pool-opt: gdn-pool-opt
                            engine: compiler)))
           (let-values (((out-str fvals ok? next-st)
                         (cone-assemble-output compiler dag (thought-mcone-live-report-hole-outputs rep))))
@@ -752,4 +754,5 @@
         (if (.slot? ctx 'max-lanes) (.@ ctx max-lanes) 0)
         (if (.slot? ctx 'eos-ids) (.@ ctx eos-ids) '())
         (if (.slot? ctx 'b1-bytes) (.@ ctx b1-bytes) 2380000000.0)
-        (if (.slot? ctx 'serial-b1-ref-tps) (.@ ctx serial-b1-ref-tps) 50.0)))))
+        (if (.slot? ctx 'serial-b1-ref-tps) (.@ ctx serial-b1-ref-tps) 50.0)
+        (if (.slot? ctx 'gdn-pool-opt) (.@ ctx gdn-pool-opt) #f)))))

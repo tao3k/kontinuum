@@ -520,7 +520,8 @@
        b1-bytes:            (b1-bytes : :flonum := 2380000000.0)
        serial-b1-ref-tps:   (serial-b1-ref-tps : :flonum := 50.0)
        live-root-commit-fn: (live-root-commit-fn #f)
-       pending-dirty-fn:    (pending-dirty-fn #f))
+       pending-dirty-fn:    (pending-dirty-fn #f)
+       gdn-pool-opt:        (gdn-pool-opt #f))
   (unless (engine-contract-admissible? compiler raw-prompt)
     (error "StreamingNaturalForkCompiler constitutional contract violation" (.@ compiler feature-name)))
   (let* ((d-before (%prompt-fnv-digest raw-prompt))
@@ -558,6 +559,7 @@
                              meta-holes: (.@ dag meta-holes)
                              max-gen-per-hole: max-gen-per-hole
                              max-lanes: eff-w eos-ids: eos-ids b1-bytes: b1-bytes
+                             gdn-pool-opt: gdn-pool-opt
                              engine: compiler)))
               (let-values (((md vals ok? next-st)
                             (cone-assemble-output compiler dag (thought-mcone-live-report-hole-outputs rep))))
@@ -640,6 +642,7 @@
                                          on-prefix-plan: (lambda (u? rp _ep)
                                                            (set-box! reused-b u?)
                                                            (set-box! repref-b rp))
+                                         gdn-pool-opt: gdn-pool-opt
                                          engine: compiler)))
                       (let-values (((md vals ok? next-st)
                                     (%assemble-natural-markdown dag (thought-mcone-live-report-hole-outputs rep) pfx-txt)))

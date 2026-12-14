@@ -537,12 +537,10 @@
                                    (jit-b   (create-epistemic-trace-jit model-fingerprint: mdig anchor-window: 6 promote-hits: 2))
                                    (jit-bad (create-epistemic-trace-jit model-fingerprint: #xDEAD0001 anchor-window: 6 promote-hits: 2))
                                    (qs-str  (make-strict-quotient-session V))
-                                   (qs-qA   (make-bpe-quotient-session V %decode-4dim-tok
-                                                                       policy: 'prose-lexical
-                                                                       kl-limit-milli: 50))
-                                   (qs-qB   (make-bpe-quotient-session V %decode-4dim-tok
-                                                                       policy: 'prose-lexical
-                                                                       kl-limit-milli: 50))
+                                   (eq-cls  '((8 . 16) (9 . 17) (10 . 18) (11 . 19)
+                                              (12 . 20) (13 . 21) (14 . 22) (15 . 23)))
+                                   (qs-qA   (make-equivalence-quotient-session V eq-cls kl-limit-milli: 50))
+                                   (qs-qB   (make-equivalence-quotient-session V eq-cls kl-limit-milli: 50))
                                    ;; Target outputs use lexical synonyms (`16..23`) of canonical draft (`8..15`)
                                    (t-waves (list '(16 17 18 19 20 21 22 23)
                                                   '(16 17 18 19 20 21 22 23)

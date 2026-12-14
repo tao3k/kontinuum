@@ -96,10 +96,8 @@
     (test-case "Canonical-Quotient-0-ULP + Trace JIT amplifies wave yield with identical Byzantine digest"
       ;; Toy BPE vocab where token 2 (" however") and token 3 (" but") map to same canonical class,
       ;; and token 4 ("   ") and token 5 (" ") map to same whitespace class.
-      (let* ((pieces '#("the" " code" " however" " but" "   " " " " works" " fast" " quick" "."))
-             (decode (lambda (id) (vector-ref pieces id)))
-             (q-peer1 (make-bpe-quotient-session 10 decode policy: 'prose-lexical))
-             (q-peer2 (make-bpe-quotient-session 10 decode policy: 'prose-lexical))
+      (let* ((q-peer1 (make-equivalence-quotient-session 10 '((2 . 3) (4 . 5) (7 . 8))))
+             (q-peer2 (make-equivalence-quotient-session 10 '((2 . 3) (4 . 5) (7 . 8))))
              (jit     (create-epistemic-trace-jit anchor-window: 2 promote-hits: 1))
              (anchor  '(0 1))
              ;; Draft uses synonyms (" however", "   ", " works", " fast", ".")

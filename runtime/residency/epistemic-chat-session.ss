@@ -38,6 +38,8 @@
         :tao3k/kontinuum/runtime/decode/dflash-block-drafter
         :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/decode/banked-gdn-pool
+        :tao3k/kontinuum/runtime/decode/mimo-wave-coalescer
         :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
         :tao3k/kontinuum/runtime/decode/super32-graph-rewriter
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
@@ -77,6 +79,7 @@
   epistemic-chat-generate-turn!
   epistemic-chat-invalidate-after-mcone!
   epistemic-chat-execute-mcone-turn!
+  epistemic-chat-release-mimo-pool!
   epistemic-chat-stats
   make-native-mtp-sub-ms-draft-slot
   EpistemicChatSession.)
@@ -114,6 +117,7 @@
    (dflash-engine   : :t)
    (trace-jit       : :t)
    (quotient-sess   : :t)
+   (mimo-gdn-pool   : :t)       ;; reusable UMA-bounded `BankedGdnPool.` (`<= 512 MiB`, Thm 50)
    (thought-tr      : :t)       ;; optional RFC-0004 `epistemic-decode-transducer`
    (thought-bypass  : :fixnum)  ;; warm capsule zero-wave `<think>` bypasses
    (thought-cuts    : :fixnum)  ;; live `ASCENT` `"</think>\n\n"` short-circuits
@@ -171,7 +175,7 @@
                                  max-frspec-k:    (max-frspec-k : :fixnum := +eagle-frspec-default-k+)
                                  sub-ms-slot:     (sub-ms-slot #f)
                                  verify-mode:     (verify-mode : :symbol := 'strict-bit-zero-ulp)
-                                 quotient-policy: (quotient-policy : :symbol := 'prose-lexical)
+                                 quotient-policy: (quotient-policy : :symbol := 'whitespace-punct)
                                  quotient-opt:    (quotient-opt #f)
                                  enable-trace-jit?: (enable-trace-jit? : :boolean := #t)
                                  trace-jit-opt:   (trace-jit-opt #f))
@@ -279,12 +283,20 @@
                                (pb-session-attach-eagle! ws e)
                                e)))))
          (greg   (create-grammar-catalog-registry))
-         (codec  (make-model-session-bpe-codec sess)))
+         (codec  (make-model-session-bpe-codec sess))
+         (gpool  (create-banked-gdn-pool)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash tjb qsess #f 0 0 0 0 0 #f
+      sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash tjb qsess gpool #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
+
+;; Release any pooled GPU GDN banks held by this chat session (`0` GPU leak, Lean Theorem 50).
+(def (epistemic-chat-release-mimo-pool! (drv : epistemic-chat-driver)) => :void
+  (using (d drv :- epistemic-chat-driver)
+    (when (banked-gdn-pool? d.mimo-gdn-pool)
+      (mimo-release-gdn-pool! (:- d.mimo-gdn-pool banked-gdn-pool))))
+  (void))
 
 (def (epistemic-chat-reset! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
@@ -317,8 +329,9 @@
 ;; vs `'canonical-quotient-zero-ulp`). Strictly isolated from default `0-ULP`!
 (def (epistemic-chat-set-verify-mode! (drv : epistemic-chat-driver)
                                       (mode : :symbol := 'strict-bit-zero-ulp)
-                                      policy:       (policy : :symbol := 'prose-lexical)
-                                      quotient-opt: (quotient-opt #f)) => :symbol
+                                      policy:       (policy : :symbol := 'whitespace-punct)
+                                      quotient-opt: (quotient-opt #f)
+                                      normalizer:   (normalizer #f)) => :symbol
   (using (d drv :- epistemic-chat-driver)
     (let ((qs (cond
                 ((eq? mode 'strict-bit-zero-ulp) #f)
@@ -327,7 +340,7 @@
                  (make-bpe-quotient-session
                    (model-session-vocab-size d.sess)
                    (lambda (tid) (model-session-decode-tokens->string d.sess (list tid)))
-                   policy: policy))
+                   policy: policy normalizer: normalizer))
                 (else (error "epistemic-chat-set-verify-mode!: unknown verify-mode" mode)))))
       (set! d.quotient-sess qs)
       (jacobi-metal-set-quotient! d.jdrv qs)
@@ -701,7 +714,8 @@
                         (execute-live-mcone-single-request!
                           prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
                           spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
-                          max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b))
+                          max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b
+                          gdn-pool-opt: d.mimo-gdn-pool))
                       (lambda ()
                         (epistemic-chat-invalidate-after-mcone! d)))))
       (set! d.turn-seq (fx+ d.turn-seq 1))
@@ -737,6 +751,8 @@
                                          (trace-jit-bridge-stats (:- d.trace-jit trace-jit-wave-bridge))))
           (quotient              . ,(and (canonical-quotient-session? d.quotient-sess)
                                          (quotient-session-stats (:- d.quotient-sess canonical-quotient-session))))
+          (mimo-gdn-pool         . ,(and (banked-gdn-pool? d.mimo-gdn-pool)
+                                         (banked-gdn-pool-stats (:- d.mimo-gdn-pool banked-gdn-pool))))
           (thought-graph         . ((attached?          . ,(and (epistemic-decode-transducer? d.thought-tr) #t))
                                     (warm-bypasses      . ,d.thought-bypass)
                                     (short-circuits     . ,d.thought-cuts)

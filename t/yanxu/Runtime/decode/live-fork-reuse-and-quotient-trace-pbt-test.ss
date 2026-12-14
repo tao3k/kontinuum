@@ -20,16 +20,7 @@
 (export live-fork-reuse-and-quotient-trace-pbt-test)
 
 (def (%make-synthetic-prose-quotient-session)
-  (let ((vocab '#("." " but" " However" " the" " The" " system" " uses" " utilizes"
-                  " fast" " rapid" " cache" " memory" " avoids" " redundant"
-                  " reads" " every" " wave" " cleanly" " now" " today")))
-    (make-bpe-quotient-session
-      (vector-length vocab)
-      (lambda (tid)
-        (if (and (fx>= tid 0) (fx< tid (vector-length vocab)))
-          (vector-ref vocab tid)
-          ""))
-      policy: 'prose-lexical)))
+  (make-equivalence-quotient-session 20 '((1 . 2) (3 . 4) (6 . 7) (8 . 9))))
 
 (def (%harvest-session! br prefix span)
   (trace-jit-bridge-reset-context! br)

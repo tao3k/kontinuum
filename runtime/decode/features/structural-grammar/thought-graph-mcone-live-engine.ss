@@ -224,6 +224,7 @@
        reuse-live-prefix-pos: (reuse-live-prefix-pos #f)
        pending-dirty?:        (pending-dirty? : :boolean := #f)
        on-prefix-plan:        (on-prefix-plan #f)
+       gdn-pool-opt:          (gdn-pool-opt #f)
        engine:                (engine MconeLiveSubgoalEngine.))
   => thought-mcone-live-report
   (let* ((t0       (%now-ms))
@@ -250,8 +251,46 @@
          (vt0      1)
          (_init-f  (causal-world-assert-fact! cworld 'prompt 'sealed 'true 0 1000 'system-telemetry 'prompt-prefill))
          (_init-r  (causal-world-set-resource! cworld 'gpu-lanes eff-cap))
-         (solved-txt (make-hash-table-eq))
-         (sealed-kt  (make-hash-table-eq)))
+          (solved-txt (make-hash-table-eq))
+          (sealed-kt  (make-hash-table-eq))
+          (finalize!
+            (lambda (fin-src fin-cut waves-exec solved-tot max-w dec-w-tot toks-tot
+                     dec-ms-tot bpat-gb-sum nan-tot pcc-ok-n handoff-n rewinds-n pres-orth-n outputs)
+              (let* ((ordered (reverse outputs))
+                     (synth   (let ((os (open-output-string)))
+                                (for-each
+                                  (lambda (pr)
+                                    (display "[" os)
+                                    (display (symbol->string (car pr)) os)
+                                    (display "] " os)
+                                    (display (cadr pr) os)
+                                    (newline os))
+                                  ordered)
+                                (get-output-string os)))
+                     (cegar   (and (ascent-think-spec? spec-opt)
+                                   (execute-thought-graph-ascent-cegar-step!
+                                     fin-src (:- spec-opt ascent-think-spec)
+                                     meta-holes: mholes
+                                     lineage-epoch: 1)))
+                     (conv?   (if cegar
+                                (eq? (thought-ascent-cegar-outcome-action cegar) 'short-circuit-think)
+                                (fx= nan-tot 0)))
+                     (act     (if cegar
+                                (thought-ascent-cegar-outcome-action cegar)
+                                (if (fx= nan-tot 0) 'mcone-live-converged 'mcone-nan-abort)))
+                     (wall-ms (flmax 0.01 (fl- (%now-ms) t0)))
+                     (eff-dec (flmax 0.01 dec-ms-tot))
+                     (tps     (fl/ (fl* (exact->inexact toks-tot) 1000.0) eff-dec))
+                     (b1-gb   (fl/ b1-bytes 1000000000.0))
+                     (bpat-gb (if (fx> toks-tot 0)
+                                (fl/ bpat-gb-sum (exact->inexact toks-tot))
+                                b1-gb))
+                     (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-gb))))
+                (make-thought-mcone-live-report
+                  conv? act fin-src synth waves-exec solved-tot max-w
+                  dec-w-tot toks-tot wall-ms eff-dec tps bpat-gb bpat-x
+                  0 nan-tot ordered fin-cut
+                  pcc-ok-n handoff-n rewinds-n pres-orth-n (causal-world-kt-clock cworld))))))
     (let loop ((cur-src     src0)
                (cur-cut     tcut0)
                (waves-exec  0)
@@ -284,42 +323,8 @@
                                        (verd (v-cert cworld c-acts cert)))
                                   (pcc-verdict-valid? verd)))))
             (if (or (not pcc-ok?) (null? c-waves) (fx>= waves-exec 8))
-              ;; All Temporal-Causality certified waves solved -> finalize synthesis + optional ASCENT check
-              (let* ((ordered (reverse outputs))
-                     (synth   (let ((os (open-output-string)))
-                                (for-each
-                                  (lambda (pr)
-                                    (display "[" os)
-                                    (display (symbol->string (car pr)) os)
-                                    (display "] " os)
-                                    (display (cadr pr) os)
-                                    (newline os))
-                                  ordered)
-                                (get-output-string os)))
-                     (cegar   (and (ascent-think-spec? spec-opt)
-                                   (execute-thought-graph-ascent-cegar-step!
-                                     cur-src (:- spec-opt ascent-think-spec)
-                                     meta-holes: mholes
-                                     lineage-epoch: 1)))
-                     (conv?   (if cegar
-                                (eq? (thought-ascent-cegar-outcome-action cegar) 'short-circuit-think)
-                                (fx= nan-tot 0)))
-                     (act     (if cegar
-                                (thought-ascent-cegar-outcome-action cegar)
-                                (if (fx= nan-tot 0) 'mcone-live-converged 'mcone-nan-abort)))
-                     (wall-ms (flmax 0.01 (fl- (%now-ms) t0)))
-                     (eff-dec (flmax 0.01 dec-ms-tot))
-                     (tps     (fl/ (fl* (exact->inexact toks-tot) 1000.0) eff-dec))
-                     (b1-gb   (fl/ b1-bytes 1000000000.0))
-                     (bpat-gb (if (fx> toks-tot 0)
-                                (fl/ bpat-gb-sum (exact->inexact toks-tot))
-                                b1-gb))
-                     (bpat-x  (fl/ b1-gb (flmax 0.001 bpat-gb))))
-                (make-thought-mcone-live-report
-                  conv? act cur-src synth waves-exec solved-tot max-w
-                  dec-w-tot toks-tot wall-ms eff-dec tps bpat-gb bpat-x
-                  0 nan-tot ordered cur-cut
-                  pcc-ok-n handoff-n rewinds-n pres-orth-n (causal-world-kt-clock cworld)))
+              (finalize! cur-src cur-cut waves-exec solved-tot max-w dec-w-tot toks-tot
+                         dec-ms-tot bpat-gb-sum nan-tot pcc-ok-n handoff-n rewinds-n pres-orth-n outputs)
               ;; Atomic Epoch-Checked Wave Commit (`causal-commit-dag-wave!`)
               (let* ((w0-ids   (:- (car c-waves) :list))
                      (act-ht   (let ((ht (make-hash-table-eq)))
@@ -349,7 +354,8 @@
                                    b1-bytes: b1-bytes
                                    reuse-live-prefix-pos: live-w0
                                    pending-dirty?: pending-dirty?
-                                   on-prefix-plan: on-prefix-plan)
+                                   on-prefix-plan: on-prefix-plan
+                                   gdn-pool-opt: gdn-pool-opt)
                                  #f))
                      (req-vec  (if qrep (mimo-queue-report-request-tokens qrep) '#()))
                      (w-nan    (if qrep (mimo-queue-report-nan-count qrep) 1))
@@ -429,22 +435,28 @@
                                                   1)))
                                  (next-cut (if (and wy-out (thought-wy-fold-outcome-admitted? wy-out))
                                              (thought-wy-fold-outcome-folded-cut wy-out)
-                                             cur-cut)))
-                            (loop (if ok? next-src cur-src)
-                                  next-cut
-                                  (fx+ waves-exec 1)
-                                  (fx+ solved-tot w-n)
-                                  (fxmax max-w w-n)
-                                  (fx+ dec-w-tot (fx+ w-dw add-dw))
-                                  (fx+ toks-tot (fx+ w-toks add-toks))
-                                  (fl+ dec-ms-tot (fl+ w-dms add-dms))
-                                  (fl+ bpat-gb-sum (fl+ (fl* w-bpat (exact->inexact w-toks)) add-bpat-s))
-                                  (fx+ nan-tot (fx+ w-nan add-nan))
-                                  (fx+ pcc-ok-n 1)
-                                  (fx+ handoff-n (if has-ho? 1 0))
-                                  (fx+ rewinds-n add-rew)
-                                  (fx+ pres-orth-n add-pres)
-                                  (append (reverse eff-w-outs) outputs))))))
+                                             cur-cut))
+                                 (fin-src  (if ok? next-src cur-src))
+                                 (nw-exec  (fx+ waves-exec 1))
+                                 (nsolved  (fx+ solved-tot w-n))
+                                 (nmax-w   (fxmax max-w w-n))
+                                 (ndec-w   (fx+ dec-w-tot (fx+ w-dw add-dw)))
+                                 (ntoks    (fx+ toks-tot (fx+ w-toks add-toks)))
+                                 (ndec-ms  (fl+ dec-ms-tot (fl+ w-dms add-dms)))
+                                 (nbpat    (fl+ bpat-gb-sum (fl+ (fl* w-bpat (exact->inexact w-toks)) add-bpat-s)))
+                                 (nnan     (fx+ nan-tot (fx+ w-nan add-nan)))
+                                 (npcc     (fx+ pcc-ok-n 1))
+                                 (nho      (fx+ handoff-n (if has-ho? 1 0)))
+                                 (nrew     (fx+ rewinds-n add-rew))
+                                 (npres    (fx+ pres-orth-n add-pres))
+                                 (nouts    (append (reverse eff-w-outs) outputs)))
+                            ;; Single-pass convergence: when this verified wave solved ALL remaining
+                            ;; pending `c-acts`, finalize directly without a redundant 2nd full parse!
+                            (if (and ok? (fx= w-n (length c-acts)))
+                              (finalize! fin-src next-cut nw-exec nsolved nmax-w ndec-w ntoks
+                                         ndec-ms nbpat nnan npcc nho nrew npres nouts)
+                              (loop fin-src next-cut nw-exec nsolved nmax-w ndec-w ntoks
+                                    ndec-ms nbpat nnan npcc nho nrew npres nouts))))))
                     (let* ((h    (:- (car hs) thought-ast-hole))
                            (hid  (thought-ast-hole-id h))
                            (tids (if (fx< idx (vector-length req-vec)) (vector-ref req-vec idx) '()))

@@ -411,7 +411,7 @@
                               ;; Opt-In `Canonical-Quotient-0-ULP` live Metal 3 parity check
                               (let* ((qs (make-bpe-quotient-session
                                            64 (lambda (t) (string-append "tok_" (number->string t)))
-                                           policy: 'prose-lexical)))
+                                           policy: 'whitespace-punct)))
                                 (check (quotient-verify-table-idempotent? qs) => #t)
                                 (jacobi-metal-set-quotient! jdrv-b qs)
                                 (let-values (((q-toks q-waves q-tj)

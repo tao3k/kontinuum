@@ -36,6 +36,7 @@
 
 (export
   DraftFederationArbiter.
+  QuotientDraftFederationArbiter.
   draft-federation-arbitrate          draft-federation-arbitrate$clos-generic
   draft-federation-arbitrate-depth    draft-federation-arbitrate-depth$clos-generic
   draft-federation-select-wave!)
@@ -45,8 +46,35 @@
   implementation-name: 'suffix-tree-vs-w6-w4-trace-jit-context-depth-dominant-arbiter
   zero-ulp-exact?:     #t)
 
+(.def (QuotientDraftFederationArbiter. self [DraftFederationArbiter.])
+  feature-name:        'decode-quotient-aware-draft-federation-arbiter
+  implementation-name: 'canonical-quotient-w6-w4-trace-jit-length-dominant-arbiter
+  zero-ulp-exact?:     #t)
+
 (.defgeneric draft-federation-arbitrate (arbiter sx-len sx-branches tj-len tj-tier))
 (.defgeneric draft-federation-arbitrate-depth (arbiter sx-len sx-branches sx-match-depth tj-len tj-tier tj-window))
+
+;; O(1) Maxwell observer fastpath bit-for-bit identical to `arbitrateContextDepth`
+;; (`ContextDepthFederationAndMconeIsolation.lean` & `BankedGdnPoolAndSafeQuotientSafety.lean`,
+;; Theorem 52 & `[RED-NEG 50, 61, 62]`): ~2 ns per decode wave vs CLOS-MOP dynamic dispatch.
+(def (%default-arbitrate-depth (sn : :fixnum) (sb : :fixnum) (sd : :fixnum)
+                               (tn : :fixnum) (tj-tier : :symbol) (tw : :fixnum)) => :symbol
+  (cond
+    ((fx<= sn 1)
+     (if (and (fx> tn 1) (not (eq? tj-tier 'miss))) 'trace-jit 'none))
+    ((fx<= tn 1) 'suffix)
+    ((eq? tj-tier 'hi6)
+     (cond
+       ((fx> tw sd) 'trace-jit)
+       ((fx= sb 0) (if (fx> tn sn) 'trace-jit 'suffix))
+       (else (if (fx>= tn (fx* 2 sn)) 'trace-jit 'suffix))))
+    ((eq? tj-tier 'lo4)
+     (if (and (fx= sb 0)
+              (or (and (fx> tw sd) (fx>= tn sn))
+                  (fx>= tn (fx* 2 sn))))
+       'trace-jit
+       'suffix))
+    (else 'suffix)))
 
 (without-observation
   (lambda ()
@@ -54,38 +82,25 @@
       (qualifier policy-append)
       '(context-depth-draft-federation length-roi-draft-federation hi6-anti-shadowing lo4-two-x-margin))
 
+    (.defmethod (engine-capabilities (e (prototype QuotientDraftFederationArbiter.)))
+      (qualifier policy-append)
+      '(canonical-quotient-trace-jit-federation canonical-sub-alphabet-closure))
+
     ;; Exact 1-to-1 implementation of `arbitrateContextDepth` in
     ;; `ContextDepthFederationAndMconeIsolation.lean` (Theorems 2..6 & `[RED-NEG 61..62]`).
     (.defmethod (draft-federation-arbitrate-depth (a (prototype DraftFederationArbiter.))
                                                   sx-len sx-branches sx-match-depth
                                                   tj-len tj-tier tj-window)
-      (let ((sn (:- sx-len :fixnum))
-            (sb (:- sx-branches :fixnum))
-            (sd (:- sx-match-depth :fixnum))
-            (tn (:- tj-len :fixnum))
-            (tw (:- tj-window :fixnum)))
-        (cond
-          ((fx<= sn 1)
-           (if (and (fx> tn 1) (not (eq? tj-tier 'miss))) 'trace-jit 'none))
-          ((fx<= tn 1) 'suffix)
-          ((eq? tj-tier 'hi6)
-           (cond
-             ((fx> tw sd) 'trace-jit)
-             ((fx= sb 0) (if (fx> tn sn) 'trace-jit 'suffix))
-             (else (if (fx>= tn (fx* 2 sn)) 'trace-jit 'suffix))))
-          ((eq? tj-tier 'lo4)
-           (if (and (fx= sb 0)
-                    (or (and (fx> tw sd) (fx>= tn sn))
-                        (fx>= tn (fx* 2 sn))))
-             'trace-jit
-             'suffix))
-          (else 'suffix))))
+      (%default-arbitrate-depth (:- sx-len :fixnum) (:- sx-branches :fixnum)
+                                (:- sx-match-depth :fixnum) (:- tj-len :fixnum)
+                                (:- tj-tier :symbol) (:- tj-window :fixnum)))
 
     ;; Backward-consistent 4-arg facade (`sx-match-depth = 6` -> pure length/ROI comparison).
     (.defmethod (draft-federation-arbitrate (a (prototype DraftFederationArbiter.))
                                             sx-len sx-branches tj-len tj-tier)
-      (draft-federation-arbitrate-depth
-        a sx-len sx-branches 6 tj-len tj-tier
+      (%default-arbitrate-depth
+        (:- sx-len :fixnum) (:- sx-branches :fixnum) 6
+        (:- tj-len :fixnum) (:- tj-tier :symbol)
         (cond ((eq? tj-tier 'hi6) 6) ((eq? tj-tier 'lo4) 4) (else 0))))))
 
 ;; Arbitrate between an already-staged `SuffixTreeDrafter` proposal in
@@ -123,8 +138,11 @@
                        (trace-jit-bridge-tier-window
                          (:- trace-jit-opt trace-jit-wave-bridge) tier)
                        0))
-             (winner (draft-federation-arbitrate-depth
-                       arbiter sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w)))
+             (winner (if (or (eq? arbiter DraftFederationArbiter.)
+                             (eq? arbiter QuotientDraftFederationArbiter.))
+                       (%default-arbitrate-depth sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w)
+                       (draft-federation-arbitrate-depth
+                         arbiter sx-n-eff sx-br-eff sx-ml-eff tj-n tier tj-w))))
         (cond
           ((and (eq? winner 'trace-jit) (trace-jit-wave-bridge? trace-jit-opt))
            (let-values (((wn hit?)

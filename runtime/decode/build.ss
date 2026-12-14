@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("blueprint-plan-driver"
+      '("banked-gdn-pool"
+        "blueprint-plan-driver"
         "canonical-quotient-verifier"
         "causal-spec"
         "cegar-early-exit-driver"
