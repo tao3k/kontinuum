@@ -642,7 +642,7 @@
 
 (def (epoch-ledger-persist! path new-epoch)
   (if (or (not (string? path)) (= (string-length path) 0)
-          (not (integer? new-epoch)) (<= new-epoch 0) (> new-epoch +i64-max+))
+          (not (exact-integer? new-epoch)) (<= new-epoch 0) (> new-epoch +i64-max+))
     -1
     (with-completion-fifo-gate %epoch-ledger-mu
       (let ((cur (epoch-ledger-read path)))

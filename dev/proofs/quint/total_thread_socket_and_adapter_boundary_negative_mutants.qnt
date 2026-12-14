@@ -195,7 +195,6 @@ module total_thread_socket_and_adapter_boundary_negative_mutants {
   }
 
   action stepMut5HermeticOsThreadLeak = all {
-    scopeDepth > 0,
     hermeticOsThreadsSpawned' = hermeticOsThreadsSpawned + 1,
     totalSlicesBound' = totalSlicesBound,
     rawThreadLifecycleHits' = rawThreadLifecycleHits,
@@ -204,7 +203,7 @@ module total_thread_socket_and_adapter_boundary_negative_mutants {
     blindGpuCallerCount' = blindGpuCallerCount,
     blindGpuCallerViolations' = blindGpuCallerViolations,
     sccCount' = sccCount,
-    scopeDepth' = scopeDepth,
+    scopeDepth' = if (scopeDepth == 0) 1 else scopeDepth,
     virtualThreadsSpawned' = virtualThreadsSpawned,
     lastThreadId' = lastThreadId,
   }

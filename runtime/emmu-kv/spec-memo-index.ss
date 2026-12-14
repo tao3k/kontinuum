@@ -138,13 +138,17 @@
   (or (not (smt-native-index? idx))
       (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0))))
 
+(def (%smt-closed-locked? (idx : smt-native-index)) => :boolean
+  (or (smt-native-index-closed? idx)
+      (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0))))
+
 (def (%insert-anchor! ht key ref)
   ;; Fresher trace sharing the exact 4-token anchor replaces the older anchor immediately (O(1), 0 list alloc).
   (hash-put! ht key ref))
 
 (def (smt-record-native! idx model-digest (quant-mode : :fixnum)
                          zone-mask fact-kt toks-u32 (len : :fixnum))
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (%smt-u64-exact? model-digest))
           (fx< quant-mode 0)
           (not (%smt-u64-exact? zone-mask))
@@ -155,7 +159,7 @@
     0
     (%with-smt-lock idx
       (lambda ()
-        (if (smt-native-index-closed? idx)
+        (if (%smt-closed-locked? idx)
           0
           (let ((dm  (smt-native-index-dirty-mask idx))
                 (mkt (smt-native-index-max-valid-kt idx)))
@@ -230,7 +234,7 @@
 
 (def (smt-graft-native! idx model-digest (quant-mode : :fixnum)
                         tail4-u32 (max-w : :fixnum) out-toks)
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (%smt-u64-exact? model-digest))
           (fx< quant-mode 0)
           (not (u32vector? tail4-u32)) (fx< (u32vector-length tail4-u32) 4)
@@ -242,7 +246,7 @@
         0
         (%with-smt-lock idx
           (lambda ()
-            (if (smt-native-index-closed? idx)
+            (if (%smt-closed-locked? idx)
               0
               (let ((got (%lookup-locked idx model-digest quant-mode
                                          (u32vector-ref tail4-u32 0)
@@ -259,7 +263,7 @@
 (def (smt-graft-batch-native! idx model-digest (quant-mode : :fixnum)
                               tails-4b (batch-size : :fixnum) (max-w : :fixnum)
                               out-toks out-lens)
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (%smt-u64-exact? model-digest))
           (fx< quant-mode 0)
           (not (u32vector? tails-4b))
@@ -276,7 +280,7 @@
         0
         (%with-smt-lock idx
           (lambda ()
-            (if (smt-native-index-closed? idx)
+            (if (%smt-closed-locked? idx)
               0
               (let loop ((b 0) (tot-toks 0) (tot-hits 0))
                 (if (fx>= b batch-size)
@@ -303,7 +307,7 @@
                                     tails-4b forced-toks forced-lens (forced-stride : :fixnum)
                                     (batch-size : :fixnum) (max-w : :fixnum)
                                     out-toks out-lens out-masks)
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (%smt-u64-exact? model-digest))
           (fx< quant-mode 0)
           (not (u32vector? tails-4b))
@@ -322,7 +326,7 @@
         0
         (%with-smt-lock idx
           (lambda ()
-            (if (smt-native-index-closed? idx)
+            (if (%smt-closed-locked? idx)
               0
               (let ((tmp-memo (make-u32vector cap-w 0)))
                 (let loop ((b 0) (tot-wave 0) (tot-hits 0) (tot-memo 0))
@@ -379,13 +383,13 @@
                             (fx+ tot-memo m-len)))))))))))))
 
 (def (smt-retract-native! idx dirty-mask max-valid-kt)
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (%smt-u64-exact? dirty-mask))
           (not (%smt-u64-exact? max-valid-kt)))
     0
     (%with-smt-lock idx
       (lambda ()
-        (if (smt-native-index-closed? idx)
+        (if (%smt-closed-locked? idx)
           0
           (let* ((dm    (bitwise-ior (smt-native-index-dirty-mask idx) dirty-mask))
                  (mkt   (min (smt-native-index-max-valid-kt idx) max-valid-kt))
@@ -415,13 +419,13 @@
                     (loop (fx+ i 1) dropped)))))))))))
 
 (def (smt-stats-native idx out6)
-  (if (or (not (smt-native-index? idx))
+  (if (or (smt-closed-native? idx)
           (not (u64vector? out6))
           (fx< (u64vector-length out6) 6))
     0
     (%with-smt-lock idx
       (lambda ()
-        (if (smt-native-index-closed? idx)
+        (if (%smt-closed-locked? idx)
           0
           (begin
             (u64vector-set! out6 0 (smt-native-index-live-traces idx))

@@ -96,6 +96,10 @@ verify-conformance *args:
       "$root/t/conformance/refutation-suite.tsv" \
       --root "$root" \
       --cache-dir "$root/.cache/refutation-receipts" \
+      --emit-receipts dev/proofs/lean/LiveRefutationReceipts.lean \
+      --receipt-namespace Kontinuum.LiveRefutationReceipts \
+      --spdx \
+      --audit-lean dev/proofs/lean/LiveRefutationReceipts.lean \
       --workers "{{ formal_workers }}" {{ args }}; \
     echo "KONTINUUM_CONFORMANCE_OK"
 

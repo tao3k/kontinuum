@@ -64,6 +64,10 @@
   (or (not (epoch-ring? r))
       (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0))))
 
+(def (%ring-closed-locked? (r : epoch-ring)) => :boolean
+  (or (epoch-ring-closed? r)
+      (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0))))
+
 (def (epoch-ring-destroy! r) => :void
   (when (and (epoch-ring? r)
              (fx= (atomic-fxbox-swap! (epoch-ring-closed-b r) 1 (memory-order acquire-release)) 0))
@@ -81,14 +85,14 @@
   (void))
 
 (def (epoch-ring-enqueue! r opcode cont-id block-id)
-  (if (or (not (epoch-ring? r))
+  (if (or (epoch-ring-destroyed? r)
           (not (%valid-u64? opcode))
           (not (%valid-u64? cont-id))
           (not (%valid-u64? block-id)))
     0
     (%with-ring-lock r
       (lambda ()
-        (if (epoch-ring-closed? r)
+        (if (%ring-closed-locked? r)
           0
           (let* ((head (epoch-ring-head r))
                  (tail (epoch-ring-tail r))
@@ -107,11 +111,11 @@
                 1))))))))
 
 (def (epoch-ring-dequeue-checksum! r)
-  (if (not (epoch-ring? r))
+  (if (epoch-ring-destroyed? r)
     -1
     (%with-ring-lock r
       (lambda ()
-        (if (epoch-ring-closed? r)
+        (if (%ring-closed-locked? r)
           -1
           (let ((head (epoch-ring-head r))
                 (tail (epoch-ring-tail r)))
@@ -135,11 +139,11 @@
 ;; Epoch-fenced dequeue: rejects stale slots recorded before the current epoch
 ;; with `-2` (while still advancing `tail`), returns `-1` when empty/destroyed.
 (def (epoch-ring-dequeue-fresh-checksum! r)
-  (if (not (epoch-ring? r))
+  (if (epoch-ring-destroyed? r)
     -1
     (%with-ring-lock r
       (lambda ()
-        (if (epoch-ring-closed? r)
+        (if (%ring-closed-locked? r)
           -1
           (let ((head (epoch-ring-head r))
                 (tail (epoch-ring-tail r)))
@@ -163,11 +167,11 @@
                   (+ op ep cid bid))))))))))
 
 (def (epoch-ring-fence-epoch! r)
-  (if (not (epoch-ring? r))
+  (if (epoch-ring-destroyed? r)
     0
     (%with-ring-lock r
       (lambda ()
-        (if (or (epoch-ring-closed? r)
+        (if (or (%ring-closed-locked? r)
                 (>= (epoch-ring-epoch r) +u64-max+))
           0
           (let ((next (+ (epoch-ring-epoch r) 1)))
@@ -175,11 +179,11 @@
             next))))))
 
 (def (epoch-ring-current-epoch r)
-  (if (not (epoch-ring? r))
+  (if (epoch-ring-destroyed? r)
     0
     (%with-ring-lock r
       (lambda ()
-        (if (epoch-ring-closed? r)
+        (if (%ring-closed-locked? r)
           0
           (epoch-ring-epoch r))))))
 

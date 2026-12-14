@@ -3,18 +3,23 @@
 --
 -- Code-Bound Empirical Contract & Protocol Registry (`dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`).
 --
+-- Imports machine-emitted `LiveRefutationReceipts` (generated and strictly
+-- cross-audited by `leanpoo-quint --refute-suite --emit-receipts --audit-lean`)
+-- so ZERO placeholder digests remain anywhere in Lean proofs.
+--
 -- Uses `LeanPoo`'s native POO contract-extension & object system directly
 -- (`ObjectContractEmpirical`, `CodeBoundMOP`, `CodeBoundObject`, `CodeContractSyntax`)
--- to bind Kontinuum's five real production subsystems (`t/conformance/refutation-suite.tsv`)
--- across:
---   1. Declarative Scheme-style `code_subject` + `def_code_bound_protocol` definitions
---      bound directly to real `.ss` production files, `.qnt` specs, and `t/conformance/*.ss`
---      oracles linked with `gxtest`.
+-- to certify Kontinuum's six real production subsystems (`t/conformance/refutation-suite.tsv`):
+--   1. Declarative Scheme-style `def_code_bound_protocol` definitions bound to
+--      live content-addressed production `.ss` files, `.qnt` specs, and
+--      `t/conformance/*.ss` oracles.
 --   2. C4 CLOS-MOP `code_contract_family` (`contract-and` admissibility + `policy-append`
---      probe and production-source accumulation across Kontinuum runtime layers).
---   3. `CertifiedObject` + `realCodeSlotObligation` proving automatic invalidation
---      whenever a real-code source digest patch touches a bound slot, and zero-cost
---      certificate reuse across unrelated metadata patches.
+--      adversarial probes & production sources across Kontinuum runtime layers).
+--   3. Concrete kernel-checked admission theorems (`by decide`) proving all six
+--      live `RuntimeSubsystemObject`s satisfy `runtimeCodeBoundContract`,
+--      `kontinuumRuntimeContractFamily`, and `CertifiedObject` `realCodeSlotObligation`
+--      at their real disk digests, while any digest patch automatically invalidates
+--      the certificate.
 
 import LeanPoo.Functional.EmpiricalRefutation
 import LeanPoo.Functional.ObjectContractEmpirical
@@ -22,6 +27,7 @@ import LeanPoo.Object.CodeBoundMOP
 import LeanPoo.Object.CodeContractSyntax
 import LeanPoo.Proof.EmpiricalRefinement
 import LeanPoo.Proof.CodeBoundObject
+import LiveRefutationReceipts
 
 namespace Kontinuum.CodeBoundEmpiricalProtocols
 
@@ -30,49 +36,9 @@ open LeanPoo.Functional.ObjectContract
 open LeanPoo.Object
 open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
+open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Five Real-Code Production Subjects Bound to `t/conformance/` -/
-
-def turnQuiescentSubject : CodeSubject :=
-  code_subject ":tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor"
-    sources: ["std/algorithms/turn-quiescent-config-governor.ss" @@ "live-sha"]
-    spec:    ("dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt" @@ "live-sha")
-    oracle:  ("t/conformance/turn-quiescent-itf-conformance.ss" @@ "live-sha")
-
-def bankedGdnQuotientSubject : CodeSubject :=
-  code_subject ":tao3k/kontinuum/runtime/decode/banked-gdn-and-canonical-quotient"
-    sources: [ "runtime/decode/banked-gdn-pool.ss" @@ "live-sha",
-               "runtime/decode/canonical-quotient-verifier.ss" @@ "live-sha" ]
-    spec:    ("dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt" @@ "live-sha")
-    oracle:  ("t/conformance/banked-gdn-quotient-itf-conformance.ss" @@ "live-sha")
-
-def branchStealSubject : CodeSubject :=
-  code_subject ":tao3k/kontinuum/runtime/emmu-kv/branch-steal-table"
-    sources: ["runtime/emmu-kv/branch-steal-table.ss" @@ "live-sha"]
-    spec:    ("dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt" @@ "live-sha")
-    oracle:  ("t/conformance/branch-steal-itf-conformance.ss" @@ "live-sha")
-
-def tierDramBankSubject : CodeSubject :=
-  code_subject ":tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank"
-    sources: [ "runtime/emmu-kv/tier-dram-bank.ss" @@ "live-sha",
-               "std/lease/emmu-slab-arena.ss" @@ "live-sha",
-               "std/lease/emmu-slab-storage.ss" @@ "live-sha" ]
-    spec:    ("dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt" @@ "live-sha")
-    oracle:  ("t/conformance/tier-dram-bank-itf-conformance.ss" @@ "live-sha")
-
-def tierDiskStoreSubject : CodeSubject :=
-  code_subject ":tao3k/kontinuum/runtime/emmu-kv/tier-disk-store"
-    sources: [ "runtime/emmu-kv/tier-disk-store.ss" @@ "live-sha",
-               "std/lease/emmu-slab-arena.ss" @@ "live-sha",
-               "std/lease/emmu-slab-storage.ss" @@ "live-sha" ]
-    spec:    ("dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt" @@ "live-sha")
-    oracle:  ("t/conformance/tier-disk-store-itf-conformance.ss" @@ "live-sha")
-
-def mkBaseProbes (tag : String) : List AdversarialProbe :=
-  [ conformanceProbe s!"{tag}:itf-conformance",
-    faultKillProbe s!"{tag}:non-vacuity-fault-kill" ]
-
-/-! ## 2. Scheme-Style `def_code_bound_protocol` + POO Mixin Specializations -/
+/-! ## 1. Six Live Real-Code `CodeBoundProtocol`s + POO Mixin Specializations -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -83,8 +49,8 @@ def mkBaseProbes (tag : String) : List AdversarialProbe :=
 
 def_code_bound_protocol bankedGdnQuotientBaseProtocol (Nat, Bool) where
   protocol: bankedGdnBaseSpec
-  subject:  bankedGdnQuotientSubject
-  probes:   mkBaseProbes "banked-gdn-quotient"
+  subject:  bankedGdnPoolAndSafeQuotientSubject
+  probes:   bankedGdnPoolAndSafeQuotientProbes
 
 @[instance_reducible] def bankedGdnQuotientHardenedProtocol : CodeBoundProtocol Nat Bool :=
   CodeBoundProtocol.applyMixin
@@ -98,10 +64,20 @@ def_code_bound_protocol bankedGdnQuotientBaseProtocol (Nat, Bool) where
   transition _ _ st' := st'.1 ≤ st'.2
   step_sound _ _ _ _ _ hTr := hTr
 
+def_code_bound_protocol turnQuiescentBaseProtocol (Nat × Nat, Bool) where
+  protocol: conservationBaseSpec
+  subject:  turnQuiescentConfigGovernorSubject
+  probes:   turnQuiescentConfigGovernorProbes
+
+def_code_bound_protocol branchStealBaseProtocol (Nat × Nat, Bool) where
+  protocol: conservationBaseSpec
+  subject:  emmuKvBranchStealTableSubject
+  probes:   emmuKvBranchStealTableProbes
+
 def_code_bound_protocol tierDramBankBaseProtocol (Nat × Nat, Bool) where
   protocol: conservationBaseSpec
-  subject:  tierDramBankSubject
-  probes:   mkBaseProbes "tier-dram-bank"
+  subject:  emmuKvTierDramBankSubject
+  probes:   emmuKvTierDramBankProbes
 
 @[instance_reducible] def tierDramBankHardenedProtocol : CodeBoundProtocol (Nat × Nat) Bool :=
   CodeBoundProtocol.applyMixin
@@ -111,8 +87,8 @@ def_code_bound_protocol tierDramBankBaseProtocol (Nat × Nat, Bool) where
 
 def_code_bound_protocol tierDiskStoreBaseProtocol (Nat × Nat, Bool) where
   protocol: conservationBaseSpec
-  subject:  tierDiskStoreSubject
-  probes:   mkBaseProbes "tier-disk-store"
+  subject:  emmuKvTierDiskStoreSubject
+  probes:   emmuKvTierDiskStoreProbes
 
 @[instance_reducible] def tierDiskStoreHardenedProtocol : CodeBoundProtocol (Nat × Nat) Bool :=
   CodeBoundProtocol.applyMixin
@@ -120,7 +96,18 @@ def_code_bound_protocol tierDiskStoreBaseProtocol (Nat × Nat, Bool) where
       [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"])
     tierDiskStoreBaseProtocol
 
-/-! ## 3. Native C4 CLOS-MOP `code_contract_family` Over Kontinuum Runtime Layers -/
+def_code_bound_protocol fabricSessionBaseProtocol (Nat × Nat, Bool) where
+  protocol: conservationBaseSpec
+  subject:  emmuKvFabricSessionSubject
+  probes:   emmuKvFabricSessionProbes
+
+@[instance_reducible] def fabricSessionHardenedProtocol : CodeBoundProtocol (Nat × Nat) Bool :=
+  CodeBoundProtocol.applyMixin
+    (CodeBoundProtocol.addAdversarialMixin
+      [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"])
+    fabricSessionBaseProtocol
+
+/-! ## 2. Native C4 CLOS-MOP `code_contract_family` Over Live Kontinuum Layers -/
 
 structure RuntimeSubsystemObject where
   precedenceChain : List String
@@ -148,7 +135,7 @@ def runtimeStructuralContract :
           if v.isEmpty then [.rejected path (.unboundSourceFiles v)] else [] } ]
 
 def runtimeCodeBinding : CodeBinding RuntimeSubsystemObject where
-  obligation obj := { subject := obj.subject, requiredProbes := obj.probes }
+  obligation obj := code_bound_obligation obj.subject probes: obj.probes
   receipt obj := obj.receipt
   currentDigest obj := obj.digest
 
@@ -159,26 +146,96 @@ def runtimeCodeBoundContract :
 
 /-- C4 CLOS-MOP real-code contract family across Kontinuum's runtime layers:
 `contract-and` enforces admissibility across every ancestor layer, while
-`policy-append` accumulates all adversarial probes and production `.ss` files. -/
+`policy-append` accumulates all adversarial probes and live production sources. -/
 def kontinuumRuntimeContractFamily :=
   code_contract_family (RuntimeSubsystemObject, String, CodeBindingDetail) {
     layer: "KontinuumRuntimeBase"
       contract: runtimeStructuralContract
       binding:  runtimeCodeBinding
       detail:   id
-    guard: "EmmuKvTierDramBank"
+    guard: "TurnQuiescentGovernor"
       check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
-      probes:  (fun _ => [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"])
-      sources: (fun _ => ["runtime/emmu-kv/tier-dram-bank.ss" @@ "live-sha"])
-    guard: "EmmuKvTierDiskStore"
-      check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
-      probes:  (fun _ => [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"])
-      sources: (fun _ => ["runtime/emmu-kv/tier-disk-store.ss" @@ "live-sha"])
+      probes:  (fun _ => turnQuiescentConfigGovernorProbes)
+      sources: (fun _ => turnQuiescentConfigGovernorSubject.sourceFiles)
     guard: "CanonicalQuotientVerifier"
       check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
       probes:  (fun _ => [permutationKillProbe "canonical-quotient:sibling-order-invariance"])
-      sources: (fun _ => ["runtime/decode/canonical-quotient-verifier.ss" @@ "live-sha"])
+      sources: (fun _ => bankedGdnPoolAndSafeQuotientSubject.sourceFiles)
+    guard: "EmmuKvBranchStealTable"
+      check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
+      probes:  (fun _ => emmuKvBranchStealTableProbes)
+      sources: (fun _ => emmuKvBranchStealTableSubject.sourceFiles)
+    guard: "EmmuKvTierDramBank"
+      check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
+      probes:  (fun _ => [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"])
+      sources: (fun _ => emmuKvTierDramBankSubject.sourceFiles)
+    guard: "EmmuKvTierDiskStore"
+      check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
+      probes:  (fun _ => [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"])
+      sources: (fun _ => emmuKvTierDiskStoreSubject.sourceFiles)
+    guard: "EmmuKvFabricSession"
+      check:   (fun obj => if obj.digest.isEmpty then [.rejected [] (.emptyDigest obj.subsystemName)] else [])
+      probes:  (fun _ => [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"])
+      sources: (fun _ => emmuKvFabricSessionSubject.sourceFiles)
   }
+
+/-! ## 3. Six Concrete Live Subsystem Objects Bound to Disk Receipts -/
+
+def turnQuiescentLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["TurnQuiescentGovernor", "KontinuumRuntimeBase"]
+    subsystemName := "turn-quiescent-config-governor"
+    subject := turnQuiescentConfigGovernorSubject
+    probes := turnQuiescentConfigGovernorProbes
+    digest := turnQuiescentConfigGovernorDigest
+    receipt := turnQuiescentConfigGovernorReceipt }
+
+def bankedGdnQuotientLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["CanonicalQuotientVerifier", "KontinuumRuntimeBase"]
+    subsystemName := "banked-gdn-pool-and-safe-quotient"
+    subject := bankedGdnPoolAndSafeQuotientSubject
+    probes := bankedGdnPoolAndSafeQuotientProbes
+    digest := bankedGdnPoolAndSafeQuotientDigest
+    receipt := bankedGdnPoolAndSafeQuotientReceipt }
+
+def branchStealLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["EmmuKvBranchStealTable", "KontinuumRuntimeBase"]
+    subsystemName := "emmu-kv-branch-steal-table"
+    subject := emmuKvBranchStealTableSubject
+    probes := emmuKvBranchStealTableProbes
+    digest := emmuKvBranchStealTableDigest
+    receipt := emmuKvBranchStealTableReceipt }
+
+def tierDramBankLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["EmmuKvTierDramBank", "KontinuumRuntimeBase"]
+    subsystemName := "emmu-kv-tier-dram-bank"
+    subject := emmuKvTierDramBankSubject
+    probes := emmuKvTierDramBankProbes
+    digest := emmuKvTierDramBankDigest
+    receipt := emmuKvTierDramBankReceipt }
+
+def tierDiskStoreLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["EmmuKvTierDiskStore", "KontinuumRuntimeBase"]
+    subsystemName := "emmu-kv-tier-disk-store"
+    subject := emmuKvTierDiskStoreSubject
+    probes := emmuKvTierDiskStoreProbes
+    digest := emmuKvTierDiskStoreDigest
+    receipt := emmuKvTierDiskStoreReceipt }
+
+def fabricSessionLiveObject : RuntimeSubsystemObject :=
+  { precedenceChain := ["EmmuKvFabricSession", "KontinuumRuntimeBase"]
+    subsystemName := "emmu-kv-fabric-session"
+    subject := emmuKvFabricSessionSubject
+    probes := emmuKvFabricSessionProbes
+    digest := emmuKvFabricSessionDigest
+    receipt := emmuKvFabricSessionReceipt }
+
+def allLiveRuntimeObjects : List RuntimeSubsystemObject :=
+  [ turnQuiescentLiveObject,
+    bankedGdnQuotientLiveObject,
+    branchStealLiveObject,
+    tierDramBankLiveObject,
+    tierDiskStoreLiveObject,
+    fabricSessionLiveObject ]
 
 /-! ## 4. `CertifiedObject` Real-Code Slot Obligation & Digest-Patch Invalidation -/
 
@@ -201,15 +258,38 @@ def runtimeRealCodeSlotObligation :
     Obligation RuntimeSlotKey (fun k => Option (RuntimeSlotVal k)) :=
   realCodeSlotObligation .subject .digest .receipt .probes id id id id
 
-/-! ## 5. Kernel-Checked Soundness & Invalidation Theorems -/
+def slotStateOfLiveObject (obj : RuntimeSubsystemObject) :
+    LeanPoo.Proof.State RuntimeSlotKey (fun k => Option (RuntimeSlotVal k))
+  | .subject => some obj.subject
+  | .digest => some obj.digest
+  | .receipt => some obj.receipt
+  | .probes => some obj.probes
+  | .telemetryTag => some obj.subsystemName
 
-theorem all_five_subjects_bound_to_real_code :
-    turnQuiescentSubject.boundToRealCode = true ∧
-    bankedGdnQuotientSubject.boundToRealCode = true ∧
-    branchStealSubject.boundToRealCode = true ∧
-    tierDramBankSubject.boundToRealCode = true ∧
-    tierDiskStoreSubject.boundToRealCode = true := by
+/-! ## 5. Kernel-Checked Live Admission, Soundness & Invalidation Theorems -/
+
+theorem all_six_live_objects_pass_code_contract :
+    allLiveRuntimeObjects.all (fun obj => (diagnose runtimeCodeBoundContract obj []).isEmpty) = true := by
   decide
+
+#guard
+  (match kontinuumRuntimeContractFamily with
+   | .ok fam =>
+       allLiveRuntimeObjects.all fun obj =>
+         match fam.checkAdmissible obj with
+         | .ok true => true
+         | _ => false
+   | .error _ => false) == true
+
+theorem all_six_live_slot_obligations_hold :
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject turnQuiescentLiveObject) ∧
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject bankedGdnQuotientLiveObject) ∧
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject branchStealLiveObject) ∧
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject tierDramBankLiveObject) ∧
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject tierDiskStoreLiveObject) ∧
+    runtimeRealCodeSlotObligation.holds (slotStateOfLiveObject fabricSessionLiveObject) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    (dsimp [runtimeRealCodeSlotObligation, realCodeSlotObligation, slotStateOfLiveObject]; decide)
 
 theorem hardened_quotient_discharges_base
     (r : RefutationReceipt) (digest : String)
@@ -227,6 +307,12 @@ theorem hardened_disk_store_discharges_base
     (r : RefutationReceipt) (digest : String)
     (hDis : tierDiskStoreHardenedProtocol.obligation.dischargedBy r digest = true) :
     tierDiskStoreBaseProtocol.obligation.dischargedBy r digest = true :=
+  CodeBoundProtocol.addAdversarialMixin_discharges_parent _ _ r digest hDis
+
+theorem hardened_fabric_session_discharges_base
+    (r : RefutationReceipt) (digest : String)
+    (hDis : fabricSessionHardenedProtocol.obligation.dischargedBy r digest = true) :
+    fabricSessionBaseProtocol.obligation.dischargedBy r digest = true :=
   CodeBoundProtocol.addAdversarialMixin_discharges_parent _ _ r digest hDis
 
 theorem runtime_contract_rejects_digest_drift (obj : RuntimeSubsystemObject)

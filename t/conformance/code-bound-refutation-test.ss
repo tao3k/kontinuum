@@ -6,7 +6,7 @@
 ;;; File: `t/conformance/code-bound-refutation-test.ss`
 ;;;
 ;;; Direct `gxtest` bridge linking Kontinuum's real `t/` test suite with the
-;;; five Quint/LeanPoo code-bound empirical refutation subsystems declared in
+;;; six Quint/LeanPoo code-bound empirical refutation subsystems declared in
 ;;; `t/conformance/refutation-suite.tsv` and `dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`.
 ;;;
 ;;; Guards every concrete production defect caught during Red Phase live
@@ -17,18 +17,25 @@
 ;;;      pins `(bid, gen)` via `emmu-slab-retain-if-live-gen!` with zero slab leaks.
 ;;;   3. `tier-disk-store.ss`: in-place 4160-byte corruption self-healing on put —
 ;;;      never dedup-skips a corrupted `.kslab` file of identical length.
-;;;   4. `branch-steal-table.ss`: 44-bit epoch & 32-bit result overflow firewalls.
-;;;   5. `turn-quiescent-config-governor.ss`: pinned-wave deferred hot-reload fence.
+;;;   4. `epoch-continuation-ring.ss` & `spec-memo-index.ss`: atomic close-fence
+;;;      barrier — once `closed-b` is flipped to 1, no mutation can slip through
+;;;      before lock acquisition (`epoch-ring-fence-epoch!`, `smt-record-native!`).
+;;;   5. `branch-steal-table.ss`: 44-bit epoch & 32-bit result overflow firewalls.
+;;;   6. `turn-quiescent-config-governor.ss`: pinned-wave deferred hot-reload fence.
 
 (import :std/test
         :std/os/pid
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
-        :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store)
+        :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
+        :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+        :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index)
 
 (export code-bound-refutation-regression-test)
 
@@ -140,4 +147,31 @@
         (check (turn-config-fence-close-turn! f) => #t)
         (check (turn-config-fence-pending? f) => #f)
         (check (turn-config-fence-live-thinking? f) => #f)
-        (check (turn-config-fence-safe? f) => #t)))))
+        (check (turn-config-fence-safe? f) => #t)))
+
+    (test-case "fabric-session: atomic close-fence blocks post-close mutations & exact epoch guard"
+      (let* ((r  (epoch-ring-create 16))
+             (cb (##structure-ref r 9 (##structure-type r) 'gxtest-probe)))
+        (atomic-fxbox-swap! cb 1 (memory-order acquire-release))
+        (check (epoch-ring-destroyed? r) => #t)
+        (check (epoch-ring-fence-epoch! r) => 0)
+        (check (epoch-ring-enqueue! r 1 2 3) => 0)
+        (check (epoch-ring-current-epoch r) => 0))
+      (let ((idx  (smt-create-native 8 16))
+            (toks (u32vector 1 2 3 4 5 6))
+            (out6 (make-u64vector 6 0)))
+        (atomic-fxbox-swap! (smt-native-index-closed-b idx) 1 (memory-order acquire-release))
+        (check (smt-closed-native? idx) => #t)
+        (check (smt-record-native! idx 1 0 0 1 toks 6) => 0)
+        (check (smt-stats-native idx out6) => 0))
+      (let ((dir (string-append "/tmp/kont-epoch-reg-" (number->string (getpid)))))
+        (%rm-rf! dir)
+        (create-directory dir)
+        (unwind-protect
+          (let ((sym (string-append dir "/sym.bin"))
+                (reg (string-append dir "/reg.bin")))
+            (create-symbolic-link "/nonexistent/kontinuum-target" sym)
+            (check (epoch-ledger-read sym) => -1)
+            (check (epoch-ledger-persist! sym 5) => -1)
+            (check (epoch-ledger-persist! reg 5.0) => -1))
+          (%rm-rf! dir))))))
