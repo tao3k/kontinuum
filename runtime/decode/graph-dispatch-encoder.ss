@@ -748,14 +748,14 @@
         (when (fx= op-start 0) (graph-tape-reset-wave-cursor! enc))
         (let* ((b-cls  (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+)) (dyadic-batch-class B) B))
                (sl-b   (graph-tape-encoder-shortlist-buf-id enc)) (sl-l (graph-tape-encoder-shortlist-len enc))
-               (mtmp   (%rt-slot enc 3)) (gdn0 (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
+               (tokb   (%rt-slot enc 0)) (mtmp (%rt-slot enc 3)) (gdn0 (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
                          (if (and (fx> vc 0) (fx< vc B)) (cons vc (graph-tape-encoder-moe-confine-buf-id enc)) #f)))
                (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)))
                          (and (or rw ph) (cons (and rw (car rw)) (and ph (car ph))))))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin

@@ -307,6 +307,7 @@
 (def (epistemic-chat-reset! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (model-session-reset! d.sess)
+    (c4-rewriter-stack-on-turn-reset! d.c4-stack)
     (cartridge-manager-reset! d.cartridge)
     (pb-session-reset! d.wave-sess 0)
     (when d.dflash-engine (dflash-engine-reset! d.dflash-engine))
@@ -434,6 +435,7 @@
              (exact? (eq? (epistemic-prefill-select-mode d.c4-stack) 'exact-linear-chunked)))
         (when (fx= eff-st 0)
           (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+          (c4-rewriter-stack-on-turn-reset! d.c4-stack)
           (when d.dflash-engine (dflash-engine-reset! d.dflash-engine)))
         (when (and (eq? act 'cartridge-restore) (fx> eff-st 0) d.dflash-engine)
           (dflash-engine-rollback-ctx! d.dflash-engine eff-st))
@@ -471,6 +473,7 @@
                     (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
                   (model-session-prefill-delta! d.sess delta-v n-pf)))))
           (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
+          (when (fx> del-n 0) (c4-rewriter-stack-sync-hologram-after-prefill! d.c4-stack tenc))
           (when (and exact? (fx= eff-st 0) (fx>= n-pf 256))
             (cross-turn-capture-checkpoint! d.cartridge (s32vector-ref s32 n-pf)))
           ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
@@ -691,6 +694,7 @@
 (def (epistemic-chat-invalidate-after-mcone! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
+    (c4-rewriter-stack-on-turn-reset! d.c4-stack)
     (when (trace-jit-wave-bridge? d.trace-jit)
       (trace-jit-bridge-reset-context! (:- d.trace-jit trace-jit-wave-bridge)))
     (set! d.drafter-seeded? #f)

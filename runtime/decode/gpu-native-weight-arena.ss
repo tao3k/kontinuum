@@ -28,6 +28,7 @@
                  u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
         "device-program.ss"
+        "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
@@ -292,16 +293,20 @@
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
             fplan n-add n-q4c n-f32c 1)))))))
 
-(def (%emit-q4-lin! a emit-tg! bid x-bid y-bid N K eff-b y-ctrl y-stride mode)
+(def (%emit-q4-lin! a col emit-tg! bid x-bid y-bid N K B mult y-ctrl y-stride mode)
   (using (a :- q4gpu-weight-arena)
-    (let* ((reg?    (not (eq? mode 'mma-only)))
+    (let* ((eff-b   (fx* B mult))
+           (b-cls   (if (and (fx>= eff-b 1) (fx<= eff-b +uwc-max-hardware-batch+))
+                      (dyadic-batch-class eff-b) eff-b))
+           (reg?    (not (eq? mode 'mma-only)))
            (dk-m1?  (and reg? (not (eq? mode 'reg128-m1)) (fx>= a.p-rlin-dk-m1 0)))
            (b34mma? (and reg? (not (eq? mode 'reg128-m1))))
            (nk64    (fxarithmetic-shift-right K 6))
            (gx64    (%cdiv N 64))
-           ;; Lean Theorems 32 & 35: Deterministic Split-K (`S = 4`, `>= 16` K-steps/split)
-           ;; eliminates narrow-N (`gx64 <= 48`) tall-K (`nk64 >= 64`) wave-tail quantization
-           ;; across `B in [3..16]` while bypassing short-K MoE projections.
+           ;; Lean Theorems 32 & 35 + DW-1a/1b (`DyadicWideWaveAndSlcLifecycleSafety.lean`):
+           ;; Deterministic Split-K (`S = 4`, `>= 16` K-steps/split) checked against
+           ;; `dyadic-batch-class eff-b` guarantees 100% dyadic class uniformity and
+           ;; strict `<= 1 MiB` scratch safety across `B in [3..16]`.
            (sk-min  (if b34mma? 3 5))
            (sk-s    (if (and reg? (fx>= eff-b sk-min) (fx<= eff-b 16)
                              (fx<= N 4096) (fx<= gx64 48) (fx>= nk64 64)
@@ -310,15 +315,20 @@
            (sk-pso  (cond ((fx= sk-s 0) -1)
                           ((fx<= eff-b 8) a.p-sk-m8)
                           (else a.p-sk-m16))))
+      (when (and col (fx> B 1) (fx> mult 1) (not (fx= (fxand mult (fx- mult 1)) 0)))
+        (tape-patch-collector-mark-non-dyadic! col))
       (if (and (fx> sk-s 0) (fx>= sk-pso 0)
-               (fx<= (fx* (fx* (fx* sk-s eff-b) N) 4) 1048576))
-        (begin
-          (emit-tg! sk-pso gx64 sk-s 1 256 1 1
-                    `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev a.sk-buf)))
-                    `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,sk-s)))
-          (emit-tg! a.p-sk-red (%cdiv (fx* eff-b N) 256) 1 1 256 1 1
-                    `((0 ,(%h-dev a.sk-buf)) (1 ,(%h-dev y-bid)))
-                    `((2 ,N) (3 ,eff-b) (4 ,sk-s) (5 ,y-ctrl) (6 ,y-stride)))
+               (fx<= (fx* (fx* (fx* sk-s b-cls) N) 4) 1048576))
+        (let ((b1 (emit-tg! sk-pso gx64 sk-s 1 256 1 1
+                            `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev a.sk-buf)))
+                            `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,sk-s))))
+              (b2 (emit-tg! a.p-sk-red (%cdiv (fx* eff-b N) 256) 1 1 256 1 1
+                            `((0 ,(%h-dev a.sk-buf)) (1 ,(%h-dev y-bid)))
+                            `((2 ,N) (3 ,eff-b) (4 ,sk-s) (5 ,y-ctrl) (6 ,y-stride)))))
+          (when col
+            (tape-patch-record-batch-mul! col (fx+ b1 184) mult)
+            (tape-patch-record-batch-ceil-div! col (fx+ b2 8) (fx* mult N) 256)
+            (tape-patch-record-batch-mul! col (fx+ b2 180) mult))
           #t)
         (let* ((use-dk1? (and dk-m1? (fx= eff-b 1)))
                (use-r2?  (and reg? (fx= eff-b 2)))
@@ -335,10 +345,12 @@
                (gy   (if (fx<= eff-b 16) 1 (%cdiv eff-b 16))))
           (if (fx< pso 0)
             #f
-            (begin
-              (emit-tg! pso gx gy 1 bx 1 1
-                        `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                        `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))
+            (let ((b0 (emit-tg! pso gx gy 1 bx 1 1
+                                `((0 ,(%h-dev bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                                `((3 ,N) (4 ,K) (5 ,eff-b) (6 ,y-ctrl) (7 ,y-stride)))))
+              (when col
+                (tape-patch-record-batch-ceil-div! col (fx+ b0 12) mult 16)
+                (tape-patch-record-batch-mul! col (fx+ b0 184) mult))
               #t)))))))
 
 ;; Install composable Pareto-optimal multi-op fusion rewriter onto `tenc`
@@ -367,12 +379,18 @@
                   ;; bypassing the `B in {2..4}` MoE dense `Q4GpuReg m4` spill region.
                   (and (eq? mode 'moe-pareto) (fx>= B 2) (fx<= B 4)))
             (chain i op B emit-tg! rem)
-            (let ((fp (and (fx>= i 0) (fx< i flen) (vector-ref fplan i))))
+            (let ((fp  (and (fx>= i 0) (fx< i flen) (vector-ref fplan i)))
+                  (col (graph-tape-encoder-patch-col tenc)))
+              (when (and col (fx> B 1) (fx<= B +uwc-max-hardware-batch+))
+                (let* ((bc (dyadic-batch-class B))
+                       (lo (if (fx<= bc 2) bc (fx+ (fxarithmetic-shift-right bc 1) 1))))
+                  (when (or (fx> bc max-b) (fx< lo min-b))
+                    (tape-patch-collector-mark-non-dyadic! col))))
               (cond
                 ;; Fused Pattern 1: `LINEAR(Q4_0) + RESIDUAL_ADD(scale=1.0)` -> `add_y = 1`
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'lin-add)
-                      (%emit-q4-lin! a emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
-                                     (vector-ref fp 4) (vector-ref fp 5) B 1 0 mode))
+                      (%emit-q4-lin! a col emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
+                                     (vector-ref fp 4) (vector-ref fp 5) B 1 1 0 mode))
                  2)
                 ;; Fused Pattern 2: `LINEAR(Q4_0) + LINEAR(Q4_0) + PAIR_CONCAT` ->
                 ;; Single-Dispatch `Q4GpuTileDualProjOp.` for `B in [3..64]` (Lean Theorem 36),
@@ -387,24 +405,30 @@
                                     ((fx<= B 64) a.p-dual-m16)
                                     (else -1))))
                    (if (fx>= dpso 0)
-                     (let ((gx (fx+ (%cdiv N0 64) (%cdiv N1 64)))
-                           (gy (if (fx<= B 16) 1 (%cdiv B 16))))
-                       (emit-tg! dpso gx gy 1 256 1 1
-                                 `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-dev xb)) (3 ,(%h-dev yb)))
-                                 `((4 ,N0) (5 ,N1) (6 ,K) (7 ,B)))
+                     (let* ((gx (fx+ (%cdiv N0 64) (%cdiv N1 64)))
+                            (gy (if (fx<= B 16) 1 (%cdiv B 16)))
+                            (bd (emit-tg! dpso gx gy 1 256 1 1
+                                          `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-dev xb)) (3 ,(%h-dev yb)))
+                                          `((4 ,N0) (5 ,N1) (6 ,K) (7 ,B)))))
+                       (when col
+                         (tape-patch-record-batch-ceil-div! col (fx+ bd 12) 1 16)
+                         (tape-patch-record-batch-mul! col (fx+ bd 188) 1))
                        3)
-                     (if (and (%emit-q4-lin! a emit-tg! b0 xb yb N0 K B 0 tot mode)
-                              (%emit-q4-lin! a emit-tg! b1 xb yb N1 K B (fxarithmetic-shift-left N0 1) tot mode))
+                     (if (and (%emit-q4-lin! a col emit-tg! b0 xb yb N0 K B 1 0 tot mode)
+                              (%emit-q4-lin! a col emit-tg! b1 xb yb N1 K B 1 (fxarithmetic-shift-left N0 1) tot mode))
                        3 (chain i op B emit-tg! rem)))))
                 ;; Fused Pattern 3: `LINEAR(F32,<=64) + LINEAR(F32,<=64) + PAIR_CONCAT`
                 ((and fp (fx>= rem 3) (eq? (vector-ref fp 0) 'f32-concat) (fx>= a.p-f32-dual 0))
                  (let* ((w0 (vector-ref fp 1)) (w1 (vector-ref fp 2))
                         (xb (vector-ref fp 3)) (yb (vector-ref fp 4))
                         (N0 (vector-ref fp 5)) (N1 (vector-ref fp 6)) (K (vector-ref fp 7))
-                        (tot (fx+ N0 N1)))
-                   (emit-tg! a.p-f32-dual (%cdiv tot 4) (%cdiv B 4) 1 128 1 1
-                             `((0 ,(%h-w w0)) (1 ,(%h-w w1)) (2 ,(%h-dev xb)) (3 ,(%h-dev yb)))
-                             `((4 ,N0) (5 ,N1) (6 ,K) (7 ,B)))
+                        (tot (fx+ N0 N1))
+                        (bd (emit-tg! a.p-f32-dual (%cdiv tot 4) (%cdiv B 4) 1 128 1 1
+                                      `((0 ,(%h-w w0)) (1 ,(%h-w w1)) (2 ,(%h-dev xb)) (3 ,(%h-dev yb)))
+                                      `((4 ,N0) (5 ,N1) (6 ,K) (7 ,B)))))
+                   (when col
+                     (tape-patch-record-batch-ceil-div! col (fx+ bd 12) 1 4)
+                     (tape-patch-record-batch-mul! col (fx+ bd 188) 1))
                    3))
                 ;; Single-op `Q4_0_GPU` dispatches (`LINEAR`, `GLU_LINEAR`, `LM_HEAD_ARGMAX`)
                 (else
@@ -417,9 +441,12 @@
                                (eff-b (fx* B mult))
                                (bid (and (fx>= eff-b 1) (fx<= eff-b max-b)
                                          (hash-get wmap (u32vector-ref op 9)))))
-                          (if (and bid (%emit-q4-lin! a emit-tg! bid (u32vector-ref op 1) (u32vector-ref op 2)
+                          (when (and col bid (fx> B 1) (fx<= B +uwc-max-hardware-batch+)
+                                     (fx> (fx* (dyadic-batch-class B) mult) max-b))
+                            (tape-patch-collector-mark-non-dyadic! col))
+                          (if (and bid (%emit-q4-lin! a col emit-tg! bid (u32vector-ref op 1) (u32vector-ref op 2)
                                                       (u32vector-ref op 25) (u32vector-ref op 26)
-                                                      eff-b (u32vector-ref op 27) 0 mode))
+                                                      B mult (u32vector-ref op 27) 0 mode))
                             1 (chain i op B emit-tg! rem))))
                        ((fx= k +mg-op-glu-linear+)
                         (let ((bg (hash-get wmap (u32vector-ref op 9)))
@@ -437,11 +464,13 @@
                                               (else -1)))
                                    (gy  (if (fx<= B 16) 1 (%cdiv B 16))))
                               (if (fx< pso 0) (chain i op B emit-tg! rem)
-                                (begin
-                                  (emit-tg! pso nt32 gy 1 256 1 1
-                                            `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
-                                              (2 ,(%h-dev (u32vector-ref op 1))) (3 ,(%h-dev (u32vector-ref op 2))))
-                                            `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))
+                                (let ((bg0 (emit-tg! pso nt32 gy 1 256 1 1
+                                                     `((0 ,(%h-dev bg)) (1 ,(%h-dev bu))
+                                                       (2 ,(%h-dev (u32vector-ref op 1))) (3 ,(%h-dev (u32vector-ref op 2))))
+                                                     `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))))
+                                  (when col
+                                    (tape-patch-record-batch-ceil-div! col (fx+ bg0 12) 1 16)
+                                    (tape-patch-record-batch-mul! col (fx+ bg0 184) 1))
                                   1))))))
                        ;; `B=1`: `Q4GpuReg m1`; `B=2..64`: 2D batch-tiled MMA `Q4GpuTile m8/m16`!
                        ((fx= k +mg-op-lm-head-argmax+)
@@ -459,13 +488,17 @@
                             (let* ((V (u32vector-ref op 25)) (K (u32vector-ref op 26)) (f0 (u32vector-ref op 33))
                                    (nb (if (and reg? (fx= B 1)) (%cdiv V 32) (%cdiv V 64)))
                                    (b0 (u32vector-ref op 1)) (b2 (u32vector-ref op 3))
-                                   (b3 (u32vector-ref op 4)) (b4 (u32vector-ref op 5)) (b5 (u32vector-ref op 6)))
-                              (emit-tg! pso nb gy 1 bx 1 1
-                                        `((0 ,(%h-dev bid)) (1 ,(%h-dev b0)) (2 ,(%h-dev b2)) (3 ,(%h-dev b3)))
-                                        `((4 ,V) (5 ,K) (6 ,B) (7 ,f0) (8 ,nb)))
-                              (emit-tg! a.p-argmax-red B 1 1 256 1 1
-                                        `((0 ,(%h-dev b2)) (1 ,(%h-dev b3)) (2 ,(%h-dev b4)) (3 ,(%h-dev b5)))
-                                        `((4 ,nb)))
+                                   (b3 (u32vector-ref op 4)) (b4 (u32vector-ref op 5)) (b5 (u32vector-ref op 6))
+                                   (bl1 (emit-tg! pso nb gy 1 bx 1 1
+                                                  `((0 ,(%h-dev bid)) (1 ,(%h-dev b0)) (2 ,(%h-dev b2)) (3 ,(%h-dev b3)))
+                                                  `((4 ,V) (5 ,K) (6 ,B) (7 ,f0) (8 ,nb))))
+                                   (bl2 (emit-tg! a.p-argmax-red B 1 1 256 1 1
+                                                  `((0 ,(%h-dev b2)) (1 ,(%h-dev b3)) (2 ,(%h-dev b4)) (3 ,(%h-dev b5)))
+                                                  `((4 ,nb)))))
+                              (when col
+                                (tape-patch-record-batch-ceil-div! col (fx+ bl1 12) 1 16)
+                                (tape-patch-record-batch-mul! col (fx+ bl1 184) 1)
+                                (tape-patch-record-batch-mul! col (fx+ bl2 8) 1))
                               1))))
                        (else (chain i op B emit-tg! rem)))))))))))
       (graph-tape-invalidate-tapes! tenc)

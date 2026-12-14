@@ -57,6 +57,8 @@
   c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-holographic-moe-corouter
   c4-rewriter-stack-requires-full-kv?
+  c4-rewriter-stack-on-turn-reset!
+  c4-rewriter-stack-sync-hologram-after-prefill!
   c4-rewriter-stack-active-layers
   c4-rewriter-stack-with-pvm-suspended
   C4RewriterStack.)
@@ -276,6 +278,38 @@
              (super32-layer-bank? st.super32-bank))
          #t)))
 
+;; Zero-bleed turn/tenant reset hook (`DyadicWideWaveAndSlcLifecycleSafety.lean`
+;; Theorem DW-5a & `[RED-NEG-DW-6]`): clears the 2-wave rolling SLC ring whenever
+;; `HolographicMoeCoRouter.` is attached so no prior turn's experts bleed forward.
+(def (c4-rewriter-stack-on-turn-reset! (stack : c4-rewriter-stack)) => :boolean
+  (let ((cr (c4-rewriter-stack-active-holographic-moe-corouter stack)))
+    (if cr
+      (begin
+        (holographic-moe-corouter-clear-slc-ring! (:- cr holographic-moe-corouter))
+        #t)
+      #f)))
+
+;; Post-prefill closed-loop hologram sync (`DyadicWideWaveAndSlcLifecycleSafety.lean`
+;; Theorem DW-5b): reads Plane 0 holographic router coordinates from `HolographicRouterTap.`
+;; and uploads them into `HolographicMoeCoRouter.`, re-syncing `stack` if `holo-active?`
+;; transitioned. Returns the number of uploaded coordinates (`0` when inactive/dense).
+(def (c4-rewriter-stack-sync-hologram-after-prefill!
+       (stack : c4-rewriter-stack)
+       (tenc : graph-tape-encoder)) => :fixnum
+  (let ((tap (c4-rewriter-stack-active-holographic-tap stack))
+        (cr  (c4-rewriter-stack-active-holographic-moe-corouter stack)))
+    (if (and tap cr)
+      (let* ((coords (holographic-router-tap-read-coords! (:- tap holographic-router-tap)))
+             (c      (:- cr holographic-moe-corouter))
+             (ep0    (holographic-moe-corouter-cert-epoch c))
+             (nset   (if (pair? coords)
+                       (holographic-moe-corouter-upload-coords! c coords)
+                       0)))
+        (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
+          (c4-rewriter-stack-sync! stack tenc))
+        nset)
+      0)))
+
 (def (c4-rewriter-stack-active-layers (stack : c4-rewriter-stack)) => :list
   (using (st stack :- c4-rewriter-stack)
     (let ((acc '()))
@@ -315,4 +349,6 @@
   create:              create-c4-rewriter-stack
   sync!:               c4-rewriter-stack-sync!
   requires-full-kv?:   c4-rewriter-stack-requires-full-kv?
+  on-turn-reset!:      c4-rewriter-stack-on-turn-reset!
+  sync-hologram!:      c4-rewriter-stack-sync-hologram-after-prefill!
   active-layers:       c4-rewriter-stack-active-layers)

@@ -27,6 +27,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         "device-program.ss"
         "device-program-waves.ss"
+        "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "concurrent-batch-server.ss"
         "mimo-dark-slot-scheduler.ss"
@@ -43,6 +44,7 @@
   mimo-gdn-bank-bytes
   mimo-coalesce-plan-admissible?
   mimo-live-root-reuse-admissible?
+  mimo-normalize-gdn-mask
   mimo-release-gdn-pool!
   mimo-coalescer-run-continuous-queue!
   mimo-coalescer-run-heterogeneous-sessions!
@@ -269,9 +271,19 @@
       (%mimo-gdn-bank-reset-lanes! prog bank lanes)))
   (void))
 
+;; Normalize active lane bitmask for banked GDN (`DyadicWideWaveAndSlcLifecycleSafety.lean`
+;; Theorems DW-2a/2b & `[RED-NEG-DW-2]`): sets trailing bits `>= eff-k` to `1` so
+;; interior-live trailing compaction (`8 -> 7 -> 6 -> ... -> 1`) keeps `gdn-m == #xFF`
+;; with ZERO spurious `graph-tape-invalidate-tapes!`, while preserving every bit `b < eff-k`.
+(def (mimo-normalize-gdn-mask (amask : :fixnum) (eff-k : :fixnum)) => :fixnum
+  (let* ((ek      (fxmax 0 (fxmin 8 eff-k)))
+         (low-m   (fxand (fx- (fxarithmetic-shift-left 1 ek) 1) #xFF))
+         (hi-ones (fxand (fxnot low-m) #xFF)))
+    (fxand (fxior amask hi-ones) #xFF)))
+
 ;; Install a chained `graph-tape-encoder` op-rewriter that routes GDN ops (`17` & `19`)
 ;; onto the `K`-banked parallel MIMO kernels across `1 <= B <= K` (supporting
-;; trailing idle-lane compaction `eff-K <= K`, Lean Theorem 29) while preserving
+;; trailing idle-lane compaction `eff-K <= K`, Lean Theorem 29 & DW-2a/2b) while preserving
 ;; any pre-installed rewriter (e.g., `Q4_0_GPU` Pareto runway) for dense ops.
 ;; Reads `mask-box` so post-EOS interior lanes (`bit b == 0`) freeze `conv_bank[b]` & `S_bank[b]`.
 (def (%mimo-gdn-bank-install-rewriter! tenc bank mask-box)
@@ -285,7 +297,8 @@
     (graph-tape-set-op-rewriter!
       tenc (list 'mimo-gdn-bank K (and prev (car prev)))
       (lambda (i op B emit-tg! rem)
-        (let ((kind (u32vector-ref op 0)))
+        (let ((kind (u32vector-ref op 0))
+              (col  (graph-tape-encoder-patch-col tenc)))
           (cond
             ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-conv-silu+))
              (let ((ent (hash-get cmap i)))
@@ -296,10 +309,13 @@
                         (n-ch (u32vector-ref op 25))
                         (qstr (fxquotient (u32vector-ref op 37) 4))
                         (am   (fxand (unbox mask-box) #xFF))
-                        (wflg (fxarithmetic-shift-left am 1)))
-                   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
-                             `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
-                             `((3 ,n-ch) (4 ,qstr) (5 ,B) (6 ,wflg)))
+                        (wflg (fxarithmetic-shift-left am 1))
+                        (bc   (emit-tg! p-conv (%cdiv n-ch 256) B 1 256 1 1
+                                        `((0 ,(%h-dev b0)) (1 ,(%h-dev bh)) (2 ,(%h-w w0)))
+                                        `((3 ,n-ch) (4 ,qstr) (5 ,B) (6 ,wflg)))))
+                   (when col
+                     (tape-patch-record-batch-mul! col (fx+ bc 12) 1)
+                     (tape-patch-record-batch-mul! col (fx+ bc 184) 1))
                    1))))
             ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-recurrence+))
              (let ((ent (hash-get smap i)))
@@ -317,11 +333,14 @@
                         (ga  (u32vector-ref op 28))
                         (am  (fxand (unbox mask-box) #xFF))
                         (gam (fxior (fxand ga 3) 4 (fxarithmetic-shift-left am 8)))
-                        (eps (u32vector-ref op 33)))
-                   (emit-tg! p-rec nv B 1 512 1 1
-                             `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-w w0))
-                               (3 ,(%h-w w1)) (4 ,(%h-w w2)) (5 ,(%h-dev bh)) (6 ,(%h-dev b3)))
-                             `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,gam) (12 ,eps)))
+                        (eps (u32vector-ref op 33))
+                        (br  (emit-tg! p-rec nv B 1 512 1 1
+                                       `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-w w0))
+                                         (3 ,(%h-w w1)) (4 ,(%h-w w2)) (5 ,(%h-dev bh)) (6 ,(%h-dev b3)))
+                                       `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,gam) (12 ,eps)))))
+                   (when col
+                     (tape-patch-record-batch-mul! col (fx+ br 12) 1)
+                     (tape-patch-record-batch-mul! col (fx+ br 188) 1))
                    1))))
             (prev-fn (prev-fn i op B emit-tg! rem))
             (else 0)))))
@@ -461,7 +480,7 @@
                    (done?  (make-vector K #f))
                    (hist   (make-vector K '()))
                    (outv   (make-vector N '()))
-                   (mask-box (box (fx- (fxarithmetic-shift-left 1 (fxmin K 8)) 1)))
+                   (mask-box (box #xFF))
                    (w-lim  (fx+ tot-work (fx* 2 N) 4))
                    (t0     (%now-ms)))
               ;; 1. Either reuse ALREADY-PREFILLED live GPU KV/GDN root `[0 .. P)` (`0` re-prefill,
@@ -565,7 +584,7 @@
                                                 (if (vector-ref done? b)
                                                   m
                                                   (bitwise-ior m (arithmetic-shift 1 b)))))))
-                               (gdn-m   (bitwise-and amask #xFF))
+                               (gdn-m   (mimo-normalize-gdn-mask amask eff-K))
                                (_mask   (when (and installed? (not (fx= (unbox mask-box) gdn-m)))
                                           (set-box! mask-box gdn-m)
                                           (graph-tape-invalidate-tapes! tenc)))

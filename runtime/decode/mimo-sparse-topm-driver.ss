@@ -19,7 +19,9 @@
 ;;;     layers combined (`< 0.2%` of the 5 GiB Residency ceiling).
 ;;;   - Strictly ZERO C/FFI, ZERO raw OS mutexes, ZERO new CLI flags or env vars.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/profiles/platforms/platform-profile
+                 active-accelerator-profile)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
@@ -94,18 +96,48 @@
                  (q-d   (fl* (flfloor (fl/ raw-d step)) step)))
             (flmin safe-cap (flmax base-tau (fl+ base-tau q-d)))))))))
 
-;; Select Split-K slab count `P ∈ {1, 2, 4, 8, 16}` balancing GPU core
-;; saturation across both sparse union blocks (`u_cnt ~ 16..64`) and exact
-;; `strict_fs` MIMO Split-K fallback (`8K..32K`).
+(def (%ceil-pow2-cap (x : :fixnum) (cap : :fixnum)) => :fixnum
+  (let* ((c (fxmin 16 (fxmax 1 cap)))
+         (p (cond ((fx<= x 1) 1) ((fx<= x 2) 2) ((fx<= x 4) 4) ((fx<= x 8) 8) (else 16))))
+    (cond ((fx<= p c) p) ((fx<= 8 c) 8) ((fx<= 4 c) 4) ((fx<= 2 c) 2) (else 1))))
+
+(def (%floor-pow2-cap (x : :fixnum) (cap : :fixnum)) => :fixnum
+  (let* ((c (fxmin 16 (fxmax 1 cap)))
+         (m (fxmin x c)))
+    (cond ((fx>= m 16) 16) ((fx>= m 8) 8) ((fx>= m 4) 4) ((fx>= m 2) 2) (else 1))))
+
+(def (%active-gpu-cores) => :fixnum
+  (let ((c (:- (.@ (active-accelerator-profile) compute-units) :fixnum)))
+    (if (fx> c 0) c 1)))
+
+(def (%bank-base-tgs (base : super-topm-bank) (batch : :fixnum)) => :fixnum
+  (let ((layers (super-topm-bank-layers base)))
+    (if (fx<= (vector-length layers) 0)
+      16
+      (using (s (vector-ref layers 0) :- super-topm-layer-slot)
+        (let* ((gsize (fxmax 1 (fxquotient s.h-q (fxmax 1 s.h-kv))))
+               (qptg  (fxmax 1 (mimo-flash-q-per-tg s.head-dim)))
+               (ngrp  (%ceil-div (fx* gsize (fxmax 1 batch)) qptg)))
+          (fxmax 1 (fx* s.h-kv ngrp)))))))
+
+;; Hardware-parametric Split-K slab count `P ∈ {1, 2, 4, 8, 16}` grounded in Lean 4
+;; `DyadicWideWaveAndSlcLifecycleSafety.lean` (`dw_hw_splits_pow2_bounded`, `[RED-NEG-DW-5]`):
+;; saturates `4 * gpu-cores` resident TGs with ZERO hardcoded core counts while
+;; keeping `>= 2` blocks/split across both sparse union blocks and exact fallback.
 (def (mimo-sparse-topm-select-splits
        (seq-len    : :fixnum)
-       (max-splits : :fixnum)) => :fixnum
-  (let ((cap-p (fxmax 1 (fxmin +mimo-flash-max-splits+ max-splits))))
-    (cond
-      ((fx<= seq-len 256)  1)
-      ((fx<= seq-len 1024) (fxmin cap-p 2))
-      ((fx<= seq-len 4096) (fxmin cap-p 4))
-      (else                (fxmin cap-p 8)))))
+       (max-splits : :fixnum)
+       gpu-cores:  (gpu-cores : :fixnum := 0)
+       base-tgs:   (base-tgs  : :fixnum := 16)) => :fixnum
+  (let* ((cap-p    (fxmax 1 (fxmin +mimo-flash-max-splits+ max-splits)))
+         (cores    (if (fx> gpu-cores 0) gpu-cores (%active-gpu-cores)))
+         (n-blks   (fxquotient (fx+ (fxmax 0 seq-len) 31) 32))
+         (work-cap (fxmax 1 (fxquotient n-blks 2)))
+         (target   (fxmax 1 (fx* 4 cores)))
+         (bt       (fxmax 1 base-tgs))
+         (occ-need (%ceil-div target bt))
+         (occ-p    (%ceil-pow2-cap occ-need cap-p)))
+    (%floor-pow2-cap work-cap occ-p)))
 
 (defstruct mimo-sparse-topm-bank
   ((base             : super-topm-bank)
@@ -425,7 +457,9 @@
              (pos0    (fxmax 0 (fx- seq-len (fxmax 1 batch))))
              (want-p  (if (fx> b.fixed-splits 0)
                         b.fixed-splits
-                        (mimo-sparse-topm-select-splits seq-len b.max-splits)))
+                        (mimo-sparse-topm-select-splits
+                          seq-len b.max-splits
+                          base-tgs: (%bank-base-tgs b.base batch))))
              (eff-tau (%sync-adaptive-tau! bank seq-len batch tenc-opt))
              (rb?     (%enforce-batch-rollback-guard! bank pos0 batch))
              (res     (super-topm-bank-prepare-wave! b.base seq-len batch tenc: tenc-opt)))
@@ -455,7 +489,9 @@
         (let* ((seq-len (fx+ pos0 B))
                (want-p  (if (fx> b.fixed-splits 0)
                           b.fixed-splits
-                          (mimo-sparse-topm-select-splits seq-len b.max-splits))))
+                          (mimo-sparse-topm-select-splits
+                            seq-len b.max-splits
+                            base-tgs: (%bank-base-tgs base B)))))
           (when (and run-lm?
                      (fx> (super-topm-bank-waterfill-interval base) 0)
                      (fx> (super-topm-bank-auto-waves base) 0)

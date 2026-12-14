@@ -37,6 +37,7 @@
                  +direct-proj-b1-tg-threads+
                  +direct-proj-b1-sram-bytes+)
         "device-program.ss"
+        "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "gpu-native-weight-arena.ss"
         "persistent-megakernel-matcher.ss")
@@ -569,9 +570,10 @@
             (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
       3)))
 
-;; Emit barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA Tri-Proj QKV (`3` ops -> `1`).
+;; Emit barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA Tri-Proj QKV (`3` ops -> `1`),
+;; with explicit dyadic batch patching (`gy` at `+12`, `B_imm` at `+192`).
 (def (%emit-direct-qkv-mma! (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match)
-                            gbids (B : :fixnum) emit-tg!) => :fixnum
+                            gbids (B : :fixnum) col emit-tg!) => :fixnum
   (using (m :- pvm-direct-qkv-match)
     (let* ((pso (if (fx<= B 8)
                   (persistent-megakernel-bank-p-direct-qkv-m8 b)
@@ -580,17 +582,20 @@
            (gy  (if (fx<= B 16) 1 (fxquotient (fx+ B 15) 16)))
            (fl  (fxior m.add-q
                        (fxarithmetic-shift-left m.add-k 1)
-                       (fxarithmetic-shift-left m.add-v 2))))
-      (emit-tg!
-        pso gx gy 1 256 1 1
-        `((0 ,(%h-scratch (vector-ref gbids 0)))
-          (1 ,(%h-scratch (vector-ref gbids 1)))
-          (2 ,(%h-scratch (vector-ref gbids 2)))
-          (3 ,(%h-scratch m.x-buf))
-          (4 ,(%h-scratch m.out-q))
-          (5 ,(%h-scratch m.out-k))
-          (6 ,(%h-scratch m.out-v)))
-        `((7 ,m.K) (8 ,m.Nq) (9 ,m.Nk) (10 ,m.Nv) (11 ,B) (12 ,fl)))
+                       (fxarithmetic-shift-left m.add-v 2)))
+           (b0  (emit-tg!
+                  pso gx gy 1 256 1 1
+                  `((0 ,(%h-scratch (vector-ref gbids 0)))
+                    (1 ,(%h-scratch (vector-ref gbids 1)))
+                    (2 ,(%h-scratch (vector-ref gbids 2)))
+                    (3 ,(%h-scratch m.x-buf))
+                    (4 ,(%h-scratch m.out-q))
+                    (5 ,(%h-scratch m.out-k))
+                    (6 ,(%h-scratch m.out-v)))
+                  `((7 ,m.K) (8 ,m.Nq) (9 ,m.Nk) (10 ,m.Nv) (11 ,B) (12 ,fl)))))
+      (when col
+        (tape-patch-record-batch-ceil-div! col (fx+ b0 12) 1 16)
+        (tape-patch-record-batch-mul! col (fx+ b0 192) 1))
       (set! (persistent-megakernel-bank-q4gpu-dispatches b)
             (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
       (set! (persistent-megakernel-bank-tri-qkv-wide-hits b)
@@ -628,7 +633,7 @@
                (let* ((mq (pvm-match-direct-qkv-at read-op i op-end))
                       (gb (and mq (%direct-qkv-q4gpu-bids bank mq))))
                  (if gb
-                   (%emit-direct-qkv-mma! bank mq gb B emit-tg!)
+                   (%emit-direct-qkv-mma! bank mq gb B (graph-tape-encoder-patch-col tenc) emit-tg!)
                    (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
               ;; Non-`B = 1` ops delegate cleanly
               ((not (fx= B 1))
