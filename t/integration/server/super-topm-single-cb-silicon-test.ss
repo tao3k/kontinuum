@@ -29,6 +29,7 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/super-topm-rewriter
+        :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/device-wave-actuator)
 
 (export super-topm-single-cb-silicon-test)
@@ -200,6 +201,82 @@
                         (check (fl< (%max-abs-diff ref0 sel0) 1e-3) => #t)
                         ;; Layer 1 diffuse layer fell back to literal `0-ULP` exact parity!
                         (check (%bit-exact? ref1 sel1) => #t)))
+                    (lambda ()
+                      (super-topm-bank-free! bank)))))))
+          (lambda ()
+            (gpu-prog-close! prog)))))
+
+    (test-case "sublinear context-adaptive budget schedule and Gemma-4 D=512 G=8 0-ULP parity"
+      ;; Theorem 4 & [RED-NEG 123]: monotone sublinear schedule 16@8K -> 24@16K -> 32@32K -> 40@64K
+      (check (super-topm-sublinear-budget 16 64 256)  => 16)
+      (check (super-topm-sublinear-budget 16 64 512)  => 24)
+      (check (super-topm-sublinear-budget 16 64 1024) => 32)
+      (check (super-topm-sublinear-budget 16 64 2048) => 40)
+      (check (super-topm-sublinear-budget 16 20 1024) => 20)
+      (let* ((kv-cap 4096)
+             (prog   (gpu-prog-create #f kv-cap)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (stage-graph-msl-libraries! prog)
+            (let* ((h-q 16)
+                   (h-kv 2)
+                   (D 512)
+                   (out-len (fx* h-q D)))
+              (let-values (((q0 k0 v0 o0) (%seed-f16-layer! prog h-q h-kv kv-cap D #t))
+                           ((q1 k1 v1 o1) (%seed-f16-layer! prog h-q h-kv kv-cap D #f)))
+                (%add-gqa-op! prog q0 k0 v0 o0 h-q h-kv D kv-cap)
+                (%add-gqa-op! prog q1 k1 v1 o1 h-q h-kv D kv-cap)
+                (let* ((act   (make-metal-wave-actuator prog))
+                       (tenc  (.@ act tape-encoder))
+                       (c4stk (create-c4-rewriter-stack))
+                       (dispatch-wave!
+                         (lambda (epoch)
+                           (let* ((tk (.call act .submit-op-range! 0 2 1 (fx- kv-cap 1) 0 0 epoch))
+                                  (rc (.call act .wait-ticket! tk epoch)))
+                             (.call act .release-tickets!)
+                             (check rc => 0))))
+                       (ref0 (make-f32vector out-len 0.0))
+                       (ref1 (make-f32vector out-len 0.0))
+                       (str0 (make-f32vector out-len 0.0))
+                       (str1 (make-f32vector out-len 0.0))
+                       (sel0 (make-f32vector out-len 0.0))
+                       (sel1 (make-f32vector out-len 0.0))
+                       (bank (super-topm-bank-discover!
+                               prog default-top-m: 16 max-top-m: 64
+                               routing-track: 'flat-strict-zero-ulp
+                               ucb-beta: 0.15 tau-l1: 0.60)))
+                  (dynamic-wind
+                    void
+                    (lambda ()
+                      ;; 1. Native mg_gqa_attn_d512_b reference
+                      (dispatch-wave! 10)
+                      (gpu-prog-read-f32! prog o0 0 ref0 out-len)
+                      (gpu-prog-read-f32! prog o1 0 ref1 out-len)
+                      ;; 2. Install declaratively via C4RewriterStack. & verify literal 0-ULP fallback
+                      (c4-rewriter-stack-set-super-topm! c4stk tenc bank)
+                      (check (car (c4-rewriter-stack-active-layers c4stk)) => 'super-topm)
+                      (super-topm-bank-prepare-wave! bank kv-cap 1 tenc: tenc)
+                      (super-topm-bank-reset-stats! bank)
+                      (dispatch-wave! 11)
+                      (gpu-prog-read-f32! prog o0 0 str0 out-len)
+                      (gpu-prog-read-f32! prog o1 0 str1 out-len)
+                      (check (%bit-exact? ref0 str0) => #t)
+                      (check (%bit-exact? ref1 str1) => #t)
+                      ;; 3. Selective star-causal-routed-top-m on G=8 D=512 (2x 4-head tiles!)
+                      (super-topm-bank-set-track! bank 'star-causal-routed-top-m)
+                      (super-topm-bank-reset-stats! bank)
+                      (dispatch-wave! 12)
+                      (gpu-prog-read-f32! prog o0 0 sel0 out-len)
+                      (gpu-prog-read-f32! prog o1 0 sel1 out-len)
+                      (let ((st-sel (super-topm-bank-stats bank)))
+                        (check (cdr (assq 'sparse-waves st-sel)) => h-kv)
+                        (check (cdr (assq 'fallback-waves st-sel)) => h-kv)
+                        (check (fl< (%max-abs-diff ref0 sel0) 1e-3) => #t)
+                        (check (%bit-exact? ref1 sel1) => #t))
+                      ;; 4. Clean removal from C4RewriterStack.
+                      (c4-rewriter-stack-set-super-topm! c4stk tenc #f)
+                      (check (c4-rewriter-stack-active-layers c4stk) => '()))
                     (lambda ()
                       (super-topm-bank-free! bank)))))))
           (lambda ()

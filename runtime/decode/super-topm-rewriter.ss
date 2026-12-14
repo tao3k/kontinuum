@@ -9,6 +9,7 @@
 ;;; Grounded in:
 ;;;   - Lean 4: `ShiftInvariantGqaAggregationSafety.lean` (`[RED-NEG 111..115]`)
 ;;;   - Lean 4: `PerLayerStrictFallbackSafety.lean` (`[RED-NEG 116..120]`)
+;;;   - Lean 4: `ZeroOverheadFallbackAndHalfFourSafety.lean` (`[RED-NEG 121..125]`)
 ;;;
 ;;; Architectural Properties:
 ;;;   - 100% GPU-resident incremental `[K_min, K_max, K_mean]` envelopes
@@ -41,6 +42,8 @@
   super-topm-bank-set-track!
   super-topm-bank-set-tau!
   super-topm-bank-set-ucb-beta!
+  super-topm-sublinear-budget
+  super-topm-bank-apply-sublinear-budget!
   super-topm-bank-set-layer-budgets!
   super-topm-bank-reset-stats!
   super-topm-bank-sync-all!
@@ -295,18 +298,67 @@
   (set! (super-topm-bank-ucb-beta bank) beta)
   (void))
 
-(def (super-topm-bank-set-layer-budgets! (bank : super-topm-bank) (budgets : :list)) => :void
+;; Proven Sublinear Context-Adaptive Top-M Schedule
+;; (`ZeroOverheadFallbackAndHalfFourSafety.lean` Theorem 4 & `[RED-NEG 123]`):
+;;   - `<= 8K`  (`<= 256` blocks): `base-m` (e.g. `16`, `93.75%` skip)
+;;   - `<= 16K` (`<= 512` blocks): `base-m + base-m / 2` (e.g. `24`, `95.31%` skip)
+;;   - `<= 32K` (`<= 1024` blocks): `2 * base-m` (e.g. `32`, `96.88%` skip)
+;;   - `> 32K`  (`> 1024` blocks): `2 * base-m + base-m / 2` (e.g. `40`)
+;; Strictly monotone and clamped to `[2 .. max-m]`.
+(def (super-topm-sublinear-budget (base-m : :fixnum)
+                                  (max-m : :fixnum)
+                                  (n-blocks : :fixnum)) => :fixnum
+  (let* ((half (fxquotient (fxmax 2 base-m) 2))
+         (raw  (cond
+                 ((fx<= n-blocks 256)  base-m)
+                 ((fx<= n-blocks 512)  (fx+ base-m half))
+                 ((fx<= n-blocks 1024) (fx* 2 base-m))
+                 (else                 (fx+ (fx* 2 base-m) half)))))
+    (fxmax 2 (fxmin max-m raw))))
+
+;; Apply sublinear context-adaptive Top-M budget across all Global layers.
+;; Invalidates `tenc-opt` tape cache ONLY when at least one layer's `top-m`
+;; actually changes (zero steady-state invalidations!).
+(def (super-topm-bank-apply-sublinear-budget!
+       (bank : super-topm-bank)
+       (seq-len : :fixnum)
+       base-m: (base-m : :fixnum := 16)
+       tenc:   (tenc-opt #f)) => :fixnum
+  (using (b bank :- super-topm-bank)
+    (let* ((n-blks  (fxquotient (fx+ (fxmax 1 seq-len) 31) 32))
+           (new-m   (super-topm-sublinear-budget base-m b.max-top-m n-blks))
+           (nl      (vector-length b.layers))
+           (changed #f)
+           (tot     0))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+        (let ((s (:- (vector-ref b.layers i) super-topm-layer-slot)))
+          (unless (fx= (super-topm-layer-slot-top-m s) new-m)
+            (set! (super-topm-layer-slot-top-m s) new-m)
+            (set! changed #t))
+          (set! tot (fx+ tot new-m))))
+      (set! b.total-sparse-bgt tot)
+      (when (and changed (graph-tape-encoder? tenc-opt))
+        (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))
+      new-m)))
+
+(def (super-topm-bank-set-layer-budgets! (bank : super-topm-bank) (budgets : :list)
+                                         tenc: (tenc-opt #f)) => :void
   (using (b bank :- super-topm-bank)
     (let ((n (vector-length b.layers))
+          (changed #f)
           (tot 0))
       (let lp ((i 0) (bs budgets))
         (when (and (fx< i n) (pair? bs))
           (let* ((s  (:- (vector-ref b.layers i) super-topm-layer-slot))
                  (ml (fxmax 2 (fxmin b.max-top-m (:- (car bs) :fixnum)))))
-            (set! (super-topm-layer-slot-top-m s) ml)
+            (unless (fx= (super-topm-layer-slot-top-m s) ml)
+              (set! (super-topm-layer-slot-top-m s) ml)
+              (set! changed #t))
             (set! tot (fx+ tot ml)))
           (lp (fx+ i 1) (cdr bs))))
-      (set! b.total-sparse-bgt tot)))
+      (set! b.total-sparse-bgt tot)
+      (when (and changed (graph-tape-encoder? tenc-opt))
+        (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))
   (void))
 
 (def (super-topm-bank-reset-stats! (bank : super-topm-bank)) => :void
@@ -448,7 +500,8 @@
 ;; Conserves `sum_l M_l == total-sparse-bgt` across sparse layers!
 (def (super-topm-bank-rebalance-waterfill!
        (bank : super-topm-bank)
-       m-min: (m-min : :fixnum := 4)) => :list
+       m-min: (m-min : :fixnum := 4)
+       tenc:  (tenc-opt #f)) => :list
   (using (b bank :- super-topm-bank)
     (let ((nl (vector-length b.layers)))
       (if (fx<= nl 1)
@@ -485,7 +538,9 @@
               (let ((sd (:- (vector-ref b.layers donor) super-topm-layer-slot))
                     (sr (:- (vector-ref b.layers recv) super-topm-layer-slot)))
                 (set! (super-topm-layer-slot-top-m sd) (fx- (super-topm-layer-slot-top-m sd) 1))
-                (set! (super-topm-layer-slot-top-m sr) (fx+ (super-topm-layer-slot-top-m sr) 1)))))
+                (set! (super-topm-layer-slot-top-m sr) (fx+ (super-topm-layer-slot-top-m sr) 1))
+                (when (graph-tape-encoder? tenc-opt)
+                  (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder))))))
           (let lp ((i 0) (acc '()))
             (if (fx>= i nl)
               (reverse acc)

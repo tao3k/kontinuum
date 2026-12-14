@@ -20,6 +20,7 @@
         "graph-dispatch-encoder.ss"
         "gpu-native-weight-arena.ss"
         "super32-graph-rewriter.ss"
+        "super-topm-rewriter.ss"
         "persistent-megakernel-rewriter.ss")
 
 (export
@@ -29,6 +30,7 @@
   c4-rewriter-stack-set-q4gpu!
   c4-rewriter-stack-set-pvm!
   c4-rewriter-stack-set-super32!
+  c4-rewriter-stack-set-super-topm!
   c4-rewriter-stack-q4gpu-arena
   c4-rewriter-stack-active-layers
   c4-rewriter-stack-with-pvm-suspended
@@ -39,12 +41,13 @@
    q4gpu-entry      ;; `#f` or `(vector arena mode min-b max-b)`
    pvm-bank         ;; `#f` or `persistent-megakernel-bank`
    super32-bank     ;; `#f` or `super32-layer-bank`
+   super-topm-bank  ;; `#f` or `super-topm-bank`
    (installed? : :boolean))
   final: #t
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f))
 
 ;; Restore a raw `(tag . fn)` or `#f` onto `tenc` without clobbering cache invalidation.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev) => :void
@@ -60,7 +63,7 @@
 (def (c4-rewriter-stack-sync! (stack : c4-rewriter-stack)
                               (tenc : graph-tape-encoder)) => :void
   (using (st stack :- c4-rewriter-stack)
-    (let ((any-active? (and (or st.q4gpu-entry st.pvm-bank st.super32-bank) #t)))
+    (let ((any-active? (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.super-topm-bank) #t)))
       ;; Never disturb a caller-owned rewriter on `tenc` if this stack has
       ;; never been activated and still has zero active layers.
       (when (or any-active? st.installed?)
@@ -88,7 +91,10 @@
                 tenc (:- st.pvm-bank persistent-megakernel-bank)))
             (when (super32-layer-bank? st.super32-bank)
               (super32-layer-bank-install-rewriter!
-                tenc (:- st.super32-bank super32-layer-bank))))))))
+                tenc (:- st.super32-bank super32-layer-bank)))
+            (when (super-topm-bank? st.super-topm-bank)
+              (super-topm-bank-install-rewriter!
+                tenc (:- st.super-topm-bank super-topm-bank))))))))
   (void))
 
 (def (c4-rewriter-stack-set-q4gpu! (stack : c4-rewriter-stack)
@@ -118,6 +124,13 @@
     (set! st.super32-bank (if (super32-layer-bank? bank) bank #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
+(def (c4-rewriter-stack-set-super-topm! (stack : c4-rewriter-stack)
+                                        (tenc : graph-tape-encoder)
+                                        bank) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.super-topm-bank (if (super-topm-bank? bank) bank #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
 (def (c4-rewriter-stack-q4gpu-arena (stack : c4-rewriter-stack))
   (using (st stack :- c4-rewriter-stack)
     (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
@@ -129,6 +142,7 @@
       (when (vector? st.q4gpu-entry) (set! acc (cons 'q4gpu-arena acc)))
       (when (persistent-megakernel-bank? st.pvm-bank) (set! acc (cons 'persistent-megakernel acc)))
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))
+      (when (super-topm-bank? st.super-topm-bank) (set! acc (cons 'super-topm acc)))
       acc)))
 
 ;; Temporarily suspend ONLY the `persistent-megakernel` layer while preserving
