@@ -31,6 +31,7 @@
         "features/msl-staging/cps-persistent-ffn-ast"
         "features/msl-staging/super-block-annihilation-ast"
         "features/msl-staging/super-block-certified-attn-batch-ast"
+        "features/msl-staging/certified-mimo-splitk-attn-ast"
         "features/msl-staging/super-block-certified-attn-ast"
         "features/msl-staging/super-block-routed-attn-ast"
         "features/msl-staging/super-block-topm-batch-ast"

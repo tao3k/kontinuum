@@ -34,7 +34,8 @@
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/certified-mimo-splitk-attn-ast)
 
 (export
   emit-gqa-certified-super32-f16-msl)
@@ -567,7 +568,9 @@
          (k-d512 (%emit-certified-vec-kernel L 'kont_gqa_certified_super32_f16_d512 4))
          (k-gen  (%emit-certified-generic-kernel L))
          (p-str  (emit-gqa-certified-plan-struct))
-         (kbats  (emit-gqa-certified-super32-batch-f16-kernels L)))
+         (kbats  (emit-gqa-certified-super32-batch-f16-kernels L))
+         (kmimos (emit-gqa-certified-mimo-splitk-f16-kernels L)))
     (emit-msl-sexpr (append (list 'msl-unit '(include <metal_stdlib>) '(using metal)
                                   p-str sig-fn anc-fn k-env k-d128 k-d256 k-d512 k-gen)
-                            kbats))))
+                            kbats
+                            kmimos))))

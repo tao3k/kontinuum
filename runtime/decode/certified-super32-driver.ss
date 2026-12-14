@@ -42,7 +42,8 @@
                  cert-effective-kv-bpat-bytes)
         "device-program.ss"
         "unified-wave-compiler.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "certified-mimo-splitk-plan.ss")
 
 (export
   +gqa-certified-super32-lib-slot+
@@ -72,6 +73,16 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
 
+(def (%pow2-fl (e : :fixnum)) => :flonum
+  (let* ((neg? (fx< e 0))
+         (ae   (if neg? (fx- 0 e) e)))
+    (let lp ((k ae) (base (if neg? 0.5 2.0)) (acc 1.0))
+      (if (fx<= k 0)
+        acc
+        (lp (arithmetic-shift k -1)
+            (fl* base base)
+            (if (fx= (bitwise-and k 1) 1) (fl* acc base) acc))))))
+
 ;; Pure IEEE-754 binary32 bit-pattern decoder for compiled attention `scale`.
 (def (%u32-bits->f32 (u : :integer)) => :flonum
   (let* ((sign (if (fx= (bitwise-and (arithmetic-shift u -31) 1) 0) 1.0 -1.0))
@@ -80,7 +91,7 @@
     (cond
       ((fx= exp 0) 0.0)
       ((fx= exp #xFF) 1.0)
-      (else (fl* sign (flexpt 2.0 (exact->inexact (fx- exp 127)))
+      (else (fl* sign (%pow2-fl (:- (- exp 127) :fixnum))
                  (fl+ 1.0 (fl/ (exact->inexact man) 8388608.0)))))))
 
 (def (%pack-tg! tape ci pso gx gy bx bufs imms)
@@ -153,6 +164,7 @@
    (p-b-d128         : :fixnum)
    (p-b-d256         : :fixnum)
    (p-b-d512         : :fixnum)
+   splitk-bundle
    (stats-buf-id     : :fixnum)
    (wave-ctrl-buf-id : :fixnum)
    (zero-u32         : :u32vector)
@@ -291,18 +303,26 @@
                          (else
                           (lp (fx+ i 1) lidx acc))))))))
              (slots (list->vector (reverse slots-rev)))
-             (by-op (make-hash-table)))
+             (by-op (make-hash-table))
+             (max-hq 1)
+             (max-d  128))
         (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length slots)))
           (let ((s (:- (vector-ref slots i) certified-super32-layer-slot)))
-            (hash-put! by-op (certified-super32-layer-slot-op-idx s) s)))
-        (let ((z4 (make-u32vector 4 0)))
+            (hash-put! by-op (certified-super32-layer-slot-op-idx s) s)
+            (set! max-hq (fxmax max-hq (certified-super32-layer-slot-h-q s)))
+            (set! max-d  (fxmax max-d  (certified-super32-layer-slot-head-dim s)))))
+        (let ((z4     (make-u32vector 4 0))
+              (sk-bnd (certified-mimo-bundle-resolve!
+                        prog +gqa-certified-super32-lib-slot+
+                        +certified-super32-max-batch+ max-hq max-d
+                        (fx> (vector-length slots) 0))))
           (gpu-prog-write-u32! prog sbid 0 z4 4)
           (gpu-prog-write-u32! prog wcbid 0 z4 4)
           (make-certified-super32-bank
             prog c (fxmax 1 sink-blks) (fxmax 1 local-blks)
             (fxmax (vector-length slots) tot-layers) has-rec?
             0 0 1 #t 0 0 0
-            penv p128 p256 p512 pgen pb128 pb256 pb512
+            penv p128 p256 p512 pgen pb128 pb256 pb512 sk-bnd
             sbid wcbid z4 (make-u32vector 4 0) (make-u32vector 4 0)
             slots by-op #f))))))
 
@@ -310,6 +330,8 @@
   (using (b bank :- certified-super32-bank)
     (unless b.freed?
       (set! b.freed? #t)
+      (when (certified-mimo-splitk-bundle? b.splitk-bundle)
+        (certified-mimo-bundle-free! b.prog (:- b.splitk-bundle certified-mimo-splitk-bundle)))
       (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
         (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
           (when (>= s.kmin-bid 0) (gpu-prog-free-buf! b.prog s.kmin-bid))
@@ -498,6 +520,13 @@
             (set! b.active-pos0 pos0)
             (set! b.active-batch B)
             (%write-certified-wave-ctrl! b pos0 hist-blks B seq-len)))
+        ;; Update Split-K tier state; invalidate tape ONLY on coarse Split-K tier transitions.
+        (when (and (fx> nl 0) (certified-mimo-splitk-bundle? b.splitk-bundle))
+          (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
+            (when (certified-mimo-bundle-prepare-wave!
+                    (:- b.splitk-bundle certified-mimo-splitk-bundle) B seq-len hist-blks
+                    b.sink-blocks b.local-blocks s0.h-q s0.h-kv s0.head-dim)
+              (graph-tape-invalidate-tapes! tenc))))
         (set! b.auto-waves (fx+ b.auto-waves 1)))))
   (void))
 
@@ -578,25 +607,42 @@
                                      (tape-patch-record-pos-plus-one! col (fx+ b1 180)))
                                    (set! s.incr-env-updates (fx+ s.incr-env-updates 1))
                                    (set! s.env-blocks-rebuilt (fx+ s.env-blocks-rebuilt 1))))
-                               ;; Dispatch #2 (SAME CB, tape-cached!): Unified Anchor-First Certified Super32!
-                               (let-values (((pso tg-sz) (%select-certified-pso b s.head-dim)))
-                                 (let ((b2 (emit-tg!
-                                             pso s.h-q 1 1 tg-sz 1 1
-                                             `((0 ,(%h-dev s.q-bid))
-                                               (1 ,(%h-dev s.k-bid))
-                                               (2 ,(%h-dev s.v-bid))
-                                               (3 ,(%h-dev s.o-bid))
-                                               (4 ,(%h-dev s.kmin-bid))
-                                               (5 ,(%h-dev s.kmax-bid))
-                                               (6 ,(%h-dev s.anchor-mask-bid))
-                                               (7 ,(%h-dev b.stats-buf-id)))
-                                             `((8  ,s.h-q ,s.h-kv ,seq-len ,s.head-dim)
-                                               (9  0 ,s.cap-blocks ,gq-aw ,pack)
-                                               (10 ,s.scale-u32 ,eps-u32 ,za-u32 ,s.kv-cap)))))
-                                   (when col
-                                     (tape-patch-record-pos-plus-one! col (fx+ b2 184)))
-                                   (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
-                                   1))))
+                               ;; Dispatch #2 (SAME CB, tape-cached!): Split-K GQA-Shared Certified Super32
+                               ;; for `seq-len >= 512`, or single-dispatch `kont_gqa_certified_super32_f16_d*` for short prompts!
+                               (let* ((hb-est (fxarithmetic-shift-right (fxmax 0 (fx- seq-len 1)) 5))
+                                      (nm-est (fxmax 0 (fx- hb-est (fx+ b.sink-blocks b.local-blocks))))
+                                      (sk-rc  (if (and (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                                       (certified-mimo-splitk-bundle-active-splitk?
+                                                         (:- b.splitk-bundle certified-mimo-splitk-bundle)))
+                                                (certified-mimo-emit-layer!
+                                                  (:- b.splitk-bundle certified-mimo-splitk-bundle) b.prog col emit-tg!
+                                                  1 s.h-q s.h-kv s.head-dim s.kv-cap s.cap-blocks s.gated-q
+                                                  gq-aw pack s.scale-u32 eps-u32 za-u32 eps-m z-alp nm-est
+                                                  s.q-bid s.k-bid s.v-bid s.o-bid s.kmin-bid s.kmax-bid
+                                                  s.anchor-mask-bid b.stats-buf-id b.wave-ctrl-buf-id)
+                                                0)))
+                                 (if (fx> sk-rc 0)
+                                   (begin
+                                     (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
+                                     1)
+                                   (let-values (((pso tg-sz) (%select-certified-pso b s.head-dim)))
+                                     (let ((b2 (emit-tg!
+                                                 pso s.h-q 1 1 tg-sz 1 1
+                                                 `((0 ,(%h-dev s.q-bid))
+                                                   (1 ,(%h-dev s.k-bid))
+                                                   (2 ,(%h-dev s.v-bid))
+                                                   (3 ,(%h-dev s.o-bid))
+                                                   (4 ,(%h-dev s.kmin-bid))
+                                                   (5 ,(%h-dev s.kmax-bid))
+                                                   (6 ,(%h-dev s.anchor-mask-bid))
+                                                   (7 ,(%h-dev b.stats-buf-id)))
+                                                 `((8  ,s.h-q ,s.h-kv ,seq-len ,s.head-dim)
+                                                   (9  0 ,s.cap-blocks ,gq-aw ,pack)
+                                                   (10 ,s.scale-u32 ,eps-u32 ,za-u32 ,s.kv-cap)))))
+                                       (when col
+                                         (tape-patch-record-pos-plus-one! col (fx+ b2 184)))
+                                       (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
+                                       1))))))
                              (begin
                                (set! s.bypass-waves (fx+ s.bypass-waves 1))
                                (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
@@ -610,27 +656,44 @@
                                                s.indexed-n-kv
                                                s.kv-bytes-per-block s.env-bytes-per-block))))
                            (if admit?
-                             (let ((b2 (emit-tg!
-                                         pb s.h-q B 1 256 1 1
-                                         `((0 ,(%h-dev s.q-bid))
-                                           (1 ,(%h-dev s.k-bid))
-                                           (2 ,(%h-dev s.v-bid))
-                                           (3 ,(%h-dev s.o-bid))
-                                           (4 ,(%h-dev (%active-plan-buf b.prog)))
-                                           (5 ,(%h-dev s.kmin-bid))
-                                           (6 ,(%h-dev s.kmax-bid))
-                                           (7 ,(%h-dev s.anchor-mask-bid))
-                                           (8 ,(%h-dev b.stats-buf-id))
-                                           (9 ,(%h-dev b.wave-ctrl-buf-id)))
-                                         `((10 ,s.h-q ,s.h-kv ,s.head-dim ,s.cap-blocks)
-                                           (11 ,gq-aw ,pack ,s.kv-cap 0)
-                                           (12 ,s.scale-u32 ,eps-u32 ,za-u32 0)))))
-                               ;; Patch `gy = B` in-place across dyadic batch class (`100%` tape cache hit!)
-                               (when col
-                                 (tape-patch-record-batch-mul! col (fx+ b2 12) 1))
-                               (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
-                               (set! b.batch-rewrites (fx+ b.batch-rewrites 1))
-                               1)
+                             (let* ((hb-est (fxarithmetic-shift-right (fxmax 0 b.active-pos0) 5))
+                                    (nm-est (fxmax 0 (fx- hb-est (fx+ b.sink-blocks b.local-blocks))))
+                                    (sk-rc  (if (and (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                                     (certified-mimo-splitk-bundle-active-splitk?
+                                                       (:- b.splitk-bundle certified-mimo-splitk-bundle)))
+                                              (certified-mimo-emit-layer!
+                                                (:- b.splitk-bundle certified-mimo-splitk-bundle) b.prog col emit-tg!
+                                                B s.h-q s.h-kv s.head-dim s.kv-cap s.cap-blocks s.gated-q
+                                                gq-aw pack s.scale-u32 eps-u32 za-u32 eps-m z-alp nm-est
+                                                s.q-bid s.k-bid s.v-bid s.o-bid s.kmin-bid s.kmax-bid
+                                                s.anchor-mask-bid b.stats-buf-id b.wave-ctrl-buf-id)
+                                              0)))
+                               (if (fx> sk-rc 0)
+                                 (begin
+                                   (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
+                                   (set! b.batch-rewrites (fx+ b.batch-rewrites 1))
+                                   1)
+                                 (let ((b2 (emit-tg!
+                                             pb s.h-q B 1 256 1 1
+                                             `((0 ,(%h-dev s.q-bid))
+                                               (1 ,(%h-dev s.k-bid))
+                                               (2 ,(%h-dev s.v-bid))
+                                               (3 ,(%h-dev s.o-bid))
+                                               (4 ,(%h-dev (%active-plan-buf b.prog)))
+                                               (5 ,(%h-dev s.kmin-bid))
+                                               (6 ,(%h-dev s.kmax-bid))
+                                               (7 ,(%h-dev s.anchor-mask-bid))
+                                               (8 ,(%h-dev b.stats-buf-id))
+                                               (9 ,(%h-dev b.wave-ctrl-buf-id)))
+                                             `((10 ,s.h-q ,s.h-kv ,s.head-dim ,s.cap-blocks)
+                                               (11 ,gq-aw ,pack ,s.kv-cap 0)
+                                               (12 ,s.scale-u32 ,eps-u32 ,za-u32 0)))))
+                                   ;; Patch `gy = B` in-place across dyadic batch class (`100%` tape cache hit!)
+                                   (when col
+                                     (tape-patch-record-batch-mul! col (fx+ b2 12) 1))
+                                   (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
+                                   (set! b.batch-rewrites (fx+ b.batch-rewrites 1))
+                                   1)))
                              (begin
                                (set! s.bypass-waves (fx+ s.bypass-waves 1))
                                (if prev-fn (prev-fn i op B emit-tg! rem) 0)))))))))
@@ -689,8 +752,18 @@
         (bypass-waves        . ,bp)
         (full-env-builds     . ,fb)
         (incr-env-updates    . ,iu)
-        (env-blocks-rebuilt  . ,rb)
-        (freed?              . ,b.freed?)))))
+        (env-blocks-rebuilt      . ,rb)
+        (splitk-exact-waves      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                      (certified-mimo-splitk-bundle-exact-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+        (splitk-collective-waves . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                      (certified-mimo-splitk-bundle-coll-waves (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+        (splitk-active-p-ex      . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                      (certified-mimo-splitk-bundle-active-p-ex (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
+        (splitk-active-p-mid     . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                      (certified-mimo-splitk-bundle-active-p-mid (:- b.splitk-bundle certified-mimo-splitk-bundle)) 1))
+        (splitk-scratch-bytes    . ,(if (certified-mimo-splitk-bundle? b.splitk-bundle)
+                                      (certified-mimo-splitk-bundle-scratch-bytes (:- b.splitk-bundle certified-mimo-splitk-bundle)) 0))
+        (freed?                  . ,b.freed?)))))
 
 (.def CertifiedSuper32AttentionBank.
   lib-slot: +gqa-certified-super32-lib-slot+

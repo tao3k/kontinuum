@@ -167,6 +167,7 @@
         "persistent-megakernel-matcher"
         "persistent-megakernel-rewriter"
         "prewarm-egraph-autolock"
+        "certified-mimo-splitk-plan"
         "certified-super32-driver"
         "holographic-router-tap"
         "routed-attention-driver"
