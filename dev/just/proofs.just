@@ -93,7 +93,7 @@ verify-conformance *args:
     GERBIL_PATH="{{ GERBIL_PATH }}" \
     GERBIL_LOADPATH="{{ GERBIL_PATH }}/lib:{{ GERBIL_PATH }}/smp-home/lib" \
     "$lp/.lake/build/bin/leanpoo-quint" --refute-suite \
-      "$root/dev/proofs/conformance/refutation-suite.tsv" \
+      "$root/t/conformance/refutation-suite.tsv" \
       --root "$root" \
       --cache-dir "$root/.cache/refutation-receipts" \
       --workers "{{ formal_workers }}" {{ args }}; \

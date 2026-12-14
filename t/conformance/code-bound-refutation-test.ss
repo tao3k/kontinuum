@@ -1,0 +1,143 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: `:tao3k/kontinuum/t/conformance/code-bound-refutation-test`
+;;; File: `t/conformance/code-bound-refutation-test.ss`
+;;;
+;;; Direct `gxtest` bridge linking Kontinuum's real `t/` test suite with the
+;;; five Quint/LeanPoo code-bound empirical refutation subsystems declared in
+;;; `t/conformance/refutation-suite.tsv` and `dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`.
+;;;
+;;; Guards every concrete production defect caught during Red Phase live
+;;; differential conformance:
+;;;   1. `canonical-quotient-verifier.ss`: sibling-order invariance (`[root, 1, 0]`
+;;;      vs `[root, 0, 1]`) — never retains duplicate `(parent, canonical-token)` siblings.
+;;;   2. `tier-dram-bank.ss`: unallocated/freed HBM slab fail-closed commit —
+;;;      pins `(bid, gen)` via `emmu-slab-retain-if-live-gen!` with zero slab leaks.
+;;;   3. `tier-disk-store.ss`: in-place 4160-byte corruption self-healing on put —
+;;;      never dedup-skips a corrupted `.kslab` file of identical length.
+;;;   4. `branch-steal-table.ss`: 44-bit epoch & 32-bit result overflow firewalls.
+;;;   5. `turn-quiescent-config-governor.ss`: pinned-wave deferred hot-reload fence.
+
+(import :std/test
+        :std/os/pid
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
+        :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
+        :tao3k/kontinuum/std/lease/emmu-slab-arena
+        :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
+        :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
+        :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
+        :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store)
+
+(export code-bound-refutation-regression-test)
+
+(def (%rm-rf! path)
+  (when (with-catch (lambda (_) #f) (lambda () (and (file-info path #f) #t)))
+    (let ((p (open-process (list path: "/bin/rm" arguments: (list "-rf" path)))))
+      (process-status p)
+      (close-port p))))
+
+(def code-bound-refutation-regression-test
+  (test-suite "t/conformance: code-bound empirical refutation regressions"
+    (test-case "canonical-quotient-verifier: [root, 1, 0] sibling-order dedup invariance"
+      (let* ((qs  (make-equivalence-quotient-session 8 '((0 . 1) (2 . 3)) kl-limit-milli: 50))
+             (t-a (s32vector 5 1 0))
+             (p-a (s32vector -1 0 0))
+             (t-b (s32vector 5 0 1))
+             (p-b (s32vector -1 0 0)))
+        (quotient-project-draft-tree! qs t-a p-a 3)
+        (quotient-project-draft-tree! qs t-b p-b 3)
+        (check (not (fx= (s32vector-ref t-a 1) (s32vector-ref t-a 2))) => #t)
+        (check (not (fx= (s32vector-ref t-b 1) (s32vector-ref t-b 2))) => #t)
+        (check (quotient-admit-token-match! qs 0 1) => #t)
+        (check (quotient-admit-token-match! qs 1 1) => #f)))
+
+    (test-case "tier-dram-bank: unallocated HBM slab offload commit fails closed with 0 leaks"
+      (let* ((a         (emmu-arena-create 8 64))
+             (live-bid  (emmu-slab-alloc! a))
+             (probe-seq (emmu-seq-create a 2)))
+        (unwind-protect
+          (begin
+            (emmu-slab-write-bytes! a live-bid (make-u8vector 64 #x77) 0 64)
+            (s32vector-set! (emmu-seq-block-ids probe-seq) 0 live-bid)
+            (s32vector-set! (emmu-seq-block-ids probe-seq) 1 5) ;; unallocated block -> read fault
+            (set! (emmu-seq-num-blocks probe-seq) 2)
+            (let ((probe-off (emmu-seq-offload-begin probe-seq)))
+              (unwind-protect
+                (begin
+                  (emmu-seq-offload-copy-slice! probe-off probe-seq 0 1)
+                  (check (emmu-seq-offload-commit! probe-off probe-seq) => 0)
+                  (check (emmu-seq-released? probe-seq) => #f))
+                (emmu-offload-seq-destroy! probe-off))))
+          (begin
+            (unless (emmu-seq-released? probe-seq)
+              (emmu-seq-release-all! probe-seq))
+            (emmu-arena-destroy! a)))))
+
+    (test-case "tier-disk-store: in-place 4160-byte corruption self-heals on re-put"
+      (let* ((dir   (string-append "/tmp/kont-t-conf-disk-" (number->string (getpid))))
+             (bpb   4096)
+             (arena (emmu-arena-create 8 bpb))
+             (k     (make-u8vector 32 19))
+             (khex  (hex-encode k))
+             (path  (string-append dir "/" (substring khex 0 2) "/" khex ".kslab"))
+             (pl    (make-u8vector bpb 73))
+             (bid   (emmu-slab-alloc! arena))
+             (_     (emmu-slab-write-bytes! arena bid pl 0 bpb))
+             (bids  (make-s32vector 1 bid))
+             (seq   (emmu-seq-assemble-from-blocks arena 1 bids 1)))
+        (create-directory* dir)
+        (let ((st (emmu-disk-store-create dir 8320 bpb 1 0 16)))
+          (unwind-protect
+            (begin
+              (check (emmu-disk-store-put-block-keyed! st seq 0 k 0) => 1)
+              ;; Corrupt on-disk file in-place preserving exact 4160-byte length.
+              (call-with-output-file [path: path create: 'maybe truncate: #t]
+                (lambda (p)
+                  (let ((bad (make-u8vector 4160 99)))
+                    (subu8vector-move! (string->bytes "KONTSLB1") 0 8 bad 0)
+                    (u8vector-set! bad 28 1)
+                    (write-subu8vector bad 0 4160 p)
+                    (force-output p))))
+              ;; Re-put MUST overwrite/self-heal (rc == 1, NOT dedup 0) and load byte-exact.
+              (check (emmu-disk-store-put-block-keyed! st seq 0 k 0) => 1)
+              (let ((lbid (emmu-disk-store-load-block-keyed! st arena k 0)))
+                (check (fx>= lbid 0) => #t)
+                (unwind-protect
+                  (let ((rd (make-u8vector bpb 0)))
+                    (emmu-slab-read-bytes! arena lbid rd 0 bpb)
+                    (check (equal? rd pl) => #t))
+                  (emmu-slab-release! arena lbid)))
+              (check (emmu-disk-store-used-bytes st) => 4160)
+              (check (emmu-disk-store-corrupt-rejects st) => 0))
+            (begin
+              (emmu-disk-store-destroy! st)
+              (emmu-seq-release-all! seq)
+              (emmu-arena-destroy! arena)
+              (%rm-rf! dir))))))
+
+    (test-case "branch-steal-table: 44-bit epoch & 32-bit result firewalls reject overflow"
+      (let ((tbl (bs-table-create 4))
+            (root32 (make-u8vector 32 0)))
+        (unwind-protect
+          (begin
+            (let-values (((st1 _w1) (bs-slot-park! tbl 0 1 (+ +bs-max-epoch+ 1) 0 0 0 root32)))
+              (check st1 => +bs-st-not-found+))
+            (let-values (((st2 _w2) (bs-slot-park! tbl 0 1 -1 0 0 0 root32)))
+              (check st2 => +bs-st-not-found+))
+            (let-values (((st3 _w3) (bs-slot-accept-result! tbl 0 0 0 0 (+ #xFFFFFFFF 1) 0)))
+              (check st3 => +bs-st-not-found+)))
+          (bs-table-destroy! tbl))))
+
+    (test-case "turn-quiescent-config-governor: pinned waves defer reload until quiescent"
+      (let ((f (turn-config-fence-create 8 #t +TQCE-PROJ-DFA+)))
+        (check (turn-config-fence-open-turn! f) => #t)
+        (turn-config-fence-apply-reload! f #f +TQCE-PROJ-DFA+ 8)
+        (check (turn-config-fence-pending? f) => #t)
+        (check (turn-config-fence-live-thinking? f) => #t)
+        (check (turn-config-fence-close-think! f) => #t)
+        (check (turn-config-fence-close-turn! f) => #t)
+        (check (turn-config-fence-pending? f) => #f)
+        (check (turn-config-fence-live-thinking? f) => #f)
+        (check (turn-config-fence-safe? f) => #t)))))

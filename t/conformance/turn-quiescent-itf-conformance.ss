@@ -193,7 +193,7 @@
 
 (def (main . args)
   (when (null? args)
-    (displayln "Usage: gxi dev/proofs/conformance/turn-quiescent-itf-conformance.ss <trace.itf.json>")
+    (displayln "Usage: gxi t/conformance/turn-quiescent-itf-conformance.ss <trace.itf.json>")
     (exit 2))
   (let* ((path   (car args))
          (doc    (call-with-input-file path read-json))

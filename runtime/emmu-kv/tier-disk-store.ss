@@ -406,6 +406,18 @@
        (fx= (%get-le32 raw 24) (emmu-disk-store-tokens-per-block st))
        (fx= (%get-le32 raw 28) 0)))
 
+;; Lock-free on-disk integrity check for dedup fast-path: verifies non-following
+;; lstat regular file, exact length, header fields/reserved word, and payload SHA-256
+;; so in-place corrupted `.kslab` files are overwritten/self-healed rather than skipped.
+(def (%valid-kslab-on-disk? (st : emmu-disk-store) (path : :string)
+                            (bpb : :fixnum) (total : :fixnum))
+  (let ((raw (%read-regular-file-nofollow path total)))
+    (and (u8vector? raw)
+         (%header-valid? st raw bpb)
+         (let* ((payload (subu8vector raw +hdr-bytes+ total))
+                (dg      (host-crypto-sha256 payload)))
+           (%u8-eq? raw 32 dg 0 32)))))
+
 ;; Lock-free HBM read + SHA-256 + temp staging, followed by short locked atomic publish.
 ;; Returns: 1 (stored new), 0 (dedup hit), -1 (error/closed/oversized/HBM read fault).
 (def (%put-slab-keyed! (st : emmu-disk-store) (a : emmu-slab-arena)
@@ -424,26 +436,39 @@
         (let* ((k32  (subu8vector key-u8 key-off (fx+ key-off 32)))
                (khex (%hex-encode k32))
                (path (%entry-path st khex))
-               ;; Fast-path dedup check under short lock (never calls arena lock).
-               (fast-status
+               ;; Fast-path dedup candidate check under short lock (never calls arena/IO hash).
+               (fast-tick
                 (with-disk-store-lock (emmu-disk-store-mu st)
                   (if (not (%store-open? st))
                     'closed
                     (let ((existing (hash-get (emmu-disk-store-index st) khex)))
                       (if (disk-entry? existing)
                         (if (fx= (%regular-file-size path) total)
-                          (begin
-                            (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
-                              (set! (emmu-disk-store-lru-clock st) tk)
-                              (set! (disk-entry-lru-tick existing) tk))
-                            (set! (emmu-disk-store-dedup-skips-f st)
-                                  (fx+ (emmu-disk-store-dedup-skips-f st) 1))
-                            'dedup)
+                          (disk-entry-lru-tick existing)
                           (begin
                             ;; Stale/missing/tampered index entry: reconcile accounting now.
                             (%remove-index-entry-locked! st khex)
-                            'miss))
-                        'miss))))))
+                            #f))
+                        #f)))))
+               (fast-status
+                (cond
+                  ((eq? fast-tick 'closed) 'closed)
+                  ((and (fixnum? fast-tick) (%valid-kslab-on-disk? st path bpb total))
+                   (with-disk-store-lock (emmu-disk-store-mu st)
+                     (if (not (%store-open? st))
+                       'closed
+                       (let ((existing (hash-get (emmu-disk-store-index st) khex)))
+                         (if (and (disk-entry? existing)
+                                  (fx= (%regular-file-size path) total))
+                           (begin
+                             (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                               (set! (emmu-disk-store-lru-clock st) tk)
+                               (set! (disk-entry-lru-tick existing) tk))
+                             (set! (emmu-disk-store-dedup-skips-f st)
+                                   (fx+ (emmu-disk-store-dedup-skips-f st) 1))
+                             'dedup)
+                           'miss)))))
+                  (else 'miss))))
           (cond
             ((eq? fast-status 'closed) -1)
             ((eq? fast-status 'dedup)   0)
@@ -465,6 +490,8 @@
                              -1
                              (let ((existing (hash-get (emmu-disk-store-index st) khex)))
                                (if (and (disk-entry? existing)
+                                        (not (and (fixnum? fast-tick)
+                                                  (fx= (disk-entry-lru-tick existing) fast-tick)))
                                         (fx= (%regular-file-size path) total))
                                  (begin
                                    (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
