@@ -469,6 +469,12 @@
       ((= hits 1)                     (min cap-g 8))
       (else cap-g))))
 
+(def (%s32-prefix->list (buf : :s32vector) (n : :fixnum))
+  (let lp ((i (fx- n 1)) (acc '()))
+    (if (fx< i 0)
+      acc
+      (lp (fx- i 1) (cons (s32vector-ref buf i) acc)))))
+
 ;; Returns `(values draft-list from-suffix?)`.
 (def (%propose-draft (eng : %decode-engine) (cur-tok : :fixnum) (cap-gamma : :fixnum)
                      (pos : :fixnum) (mseq : :fixnum))
@@ -481,8 +487,10 @@
       ;; Tier-1: Confidence-gated Suffix Automaton (prompt + history + generated)
       (let* ((eff-mn (%effective-suffix-min-n eng))
              (suf-cap (%effective-suffix-cap eng cap-gamma))
-             (t1 (if (.@ strat enable-suffix?)
-                   (suffix-drafter-propose sd suf-cap eff-mn)
+             (t1 (if (and (.@ strat enable-suffix?) (fx> suf-cap 0))
+                   (let* ((buf (make-s32vector suf-cap 0))
+                          (n   (suffix-drafter-propose-into! sd suf-cap buf 0 eff-mn)))
+                     (%s32-prefix->list buf n))
                    '())))
         (if (pair? t1)
           (values t1 #t)
@@ -505,7 +513,10 @@
                   (values sal #f)
                   (let ((l2p (%decode-engine-l2-prop eng)))
                     (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
-                              (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
+                              (let* ((lim (fxmin cap-gamma 4))
+                                     (buf (make-s32vector lim 0))
+                                     (n   (latent-propagator-propose-into! l2p lim buf 0.0 0)))
+                                (%s32-prefix->list buf n))
                               '())
                             #f)))))))))))
 

@@ -30,6 +30,7 @@
 ;;;      `IHAVE -> IWANT -> DELTA` promotion to Standby Host B.
 
 (import (only-in :clan/poo/object .o .@)
+        :std/interface
         :std/net/address
         :std/string/utf8
         :std/time/time
@@ -45,7 +46,26 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
+        :tao3k/kontinuum/reasoning/evolution/transport-interface
         :tao3k/kontinuum/reasoning/evolution/speculative-mesh)
+
+(defstruct faulted-disconnect-transport ((node-did : :string)) final: #t)
+(def (%fdt-did (t : faulted-disconnect-transport)) => :string (faulted-disconnect-transport-node-did t))
+(def (%fdt-ah (t : faulted-disconnect-transport)) #f)
+(def (%fdt-listen! (t : faulted-disconnect-transport) _addr) #f)
+(def (%fdt-connect! (t : faulted-disconnect-transport) _peer _addrs) #f)
+(def (%fdt-disconnect-peer! (t : faulted-disconnect-transport) (peer-did : :string)) => :void
+  (error "simulated-mtls-disconnect-fault" peer-did))
+(def (%fdt-set-hook! (t : faulted-disconnect-transport) _hook) => :void (void))
+(def (%fdt-listen-data! (t : faulted-disconnect-transport) _addr _lanes) => :list '())
+(def (%fdt-connect-data! (t : faulted-disconnect-transport) _peer _addrs) #f)
+(def (%fdt-send-raw! (t : faulted-disconnect-transport) _p _a _tg _s _b _bytes) => :void (void))
+(def (%fdt-recycle! (t : faulted-disconnect-transport) _buf) => :boolean #f)
+(implement EnsembleWireTransport faulted-disconnect-transport
+  (did %fdt-did) (actor-host %fdt-ah) (listen! %fdt-listen!) (connect! %fdt-connect!)
+  (disconnect-peer! %fdt-disconnect-peer!) (set-disconnect-hook! %fdt-set-hook!)
+  (listen-data! %fdt-listen-data!) (connect-data! %fdt-connect-data!)
+  (send-raw-slab! %fdt-send-raw!) (recycle-rx-slab! %fdt-recycle!))
 
 (def (must ok msg . extra)
   (unless ok (error (string-append "SPECULATIVE-MESH ASSERT FAILED: " msg) extra)))
@@ -377,6 +397,31 @@
                     (must (>= (.@ esum wire_sync_promoted) 1)
                           "Standby Host B promoted evolved Domain 12 champion over live mTLS")
                     (must (>= (unbox calls-b) 1) "Host B ran local wire oracle before promotion")
+                    ;; 8. Red-Team Fail-Closed Transport Disconnect Fault Propagation:
+                    ;;    When `EnsembleWireTransport-disconnect-peer!` raises a transport fault,
+                    ;;    `speculative-mesh-verify-batch!` MUST propagate the fault instead of
+                    ;;    silently swallowing it and falsifying `mtls_disconnected: #t`.
+                    (let* ((fhost (make-faulted-disconnect-transport did-p))
+                           (fmesh (make-speculative-mesh
+                                    fhost wn-p ov-p led-p
+                                    local-subcluster: "cluster-alpha"
+                                    policy: mchamp))
+                           (rogue-did "did:key:zFaultedByzantineDrafter"))
+                      (speculative-mesh-register-node!
+                        fmesh rogue-did "cluster-alpha" "draft"
+                        tenant-id: "*" load: 5 max-batch-cap: 64 rtt-ms: 1
+                        draft-speed-toks: 200 verify-speed-toks: 40 accept-rate-pct: 90)
+                      (let ((caught-msg
+                              (with-catch
+                                (lambda (e) (error-message e))
+                                (lambda ()
+                                  (speculative-mesh-verify-batch!
+                                    fmesh "tenant-alpha" "b-fault-disc" rogue-did did-p
+                                    '(1 2 3) '(1 2 3) "forged-digest-trigger")
+                                  #f))))
+                        (must (and (string? caught-msg)
+                                   (string=? caught-msg "simulated-mtls-disconnect-fault"))
+                              "transport disconnect fault must propagate fail-closed without falsifying mtls_disconnected")))
                     (displayln
                       (string-append
                         "[EVOLUTION-SPECULATIVE-MESH-W19] OK"

@@ -63,7 +63,6 @@
         spec-cascade-export-all-trace-gossip
         spec-cascade-active-epistemic-policy
         spec-cascade-propose-drafts-with-slab!
-        spec-cascade-propose-drafts!
         spec-cascade-propose-wave-fanout!)
 
 (def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
@@ -490,20 +489,6 @@
                             (if (fx> jit-nw 0)
                               jit-nw
                               (spec-propose-ngram! hist hlen max-w 2 out-drafts))))))))))))))))
-
-;; Backward-compatible single-request entry point (uses worker slab 0).
-(def (spec-cascade-propose-drafts! req-id model tok (V : :fixnum)
-                                   dfa (dfa-state : :fixnum)
-                                   (last-tok : :fixnum) (eos : :fixnum)
-                                   (max-w : :fixnum) (lkey : :integer)
-                                   (hist : :s32vector) (hlen : :fixnum)
-                                   lineage-pool
-                                   (model-digest : :integer) (quant-mode : :fixnum)
-                                   (out-drafts : :s32vector)) => :fixnum
-  (let ((slab0 (worker-slab-pool-ref (ensure-cascade-slab-pool!) 0)))
-    (spec-cascade-propose-drafts-with-slab!
-      slab0 req-id model tok V dfa dfa-state last-tok eos max-w lkey
-      hist hlen lineage-pool model-digest quant-mode out-drafts)))
 
 ;; Actor-Fanout Chase-Lev work-stealing wave proposal across `R` concurrent requests:
 ;; `jobs` is vector[R] where each non-#f entry is:

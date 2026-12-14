@@ -17,6 +17,7 @@
         :tao3k/kontinuum/runtime/decode/features/speculative-draft/types
         :tao3k/kontinuum/runtime/decode/features/speculative-draft/objects
         :tao3k/kontinuum/runtime/decode/features/speculative-draft/interface
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
@@ -329,32 +330,41 @@
                                  (atomic-fxbox-fetch-add! (vector-ref rv 0) -1 (memory-order acquire-release)))
                                void)
                              (lp)))))))
-                 ;; Thread 4: concurrent live spec-wave-cascade record + reset + propose stress!
+                 ;; Thread 4: concurrent live spec-wave-cascade record + reset + disjoint private-slab propose stress!
                  (spawn
                    (lambda ()
                      (with-catch
                        (lambda (e) (vector-set! errs 3 e))
                        (lambda ()
                          (let ((hist (s32vector 10 20 30 40 50 60 70 80))
-                               (out  (make-s32vector 8 0)))
+                               (out  (make-s32vector 8 0))
+                               (slab (create-cascade-worker-slab -1)))
                            (let lp ((i 0))
                              (when (< i 80)
                                (spec-cascade-record-committed! 991234 0 hist 8)
-                               (spec-cascade-propose-drafts!
-                                 "fanout-c" #f #f 0 #f -1 40 2 4 0 hist 4 #f 991234 0 out)
+                               (spec-cascade-propose-drafts-with-slab!
+                                 slab "fanout-c" #f #f 0 #f -1 40 2 4 0 hist 4 #f 991234 0 out)
                                (when (= (modulo i 17) 0)
                                  (reset-live-spec-memo-index!))
                                (lp (+ i 1)))))))))
-                 ;; Thread 5: concurrent spec-wave-cascade fan-out wave + draft-provider telemetry parity
+                 ;; Thread 5: concurrent spec-wave-cascade fan-out wave (pool slabs 0..W-1) + draft-provider telemetry parity
                  (spawn
                    (lambda ()
                      (with-catch
                        (lambda (e) (vector-set! errs 4 e))
                        (lambda ()
-                         (let ((hist (s32vector 10 20 30 40 50 60 70 80)))
+                         (let* ((hist (s32vector 10 20 30 40 50 60 70 80))
+                                (jobs (vector (vector "fan-0" #f -1 40 4 0 hist 4)
+                                              (vector "fan-1" #f -1 40 4 0 hist 4)
+                                              (vector "fan-2" #f -1 40 4 0 hist 4)
+                                              (vector "fan-3" #f -1 40 4 0 hist 4)))
+                                (flat (make-s32vector 32 0))
+                                (lens (make-s32vector 4 0)))
                            (let lp ((i 0))
                              (when (< i 80)
                                (spec-cascade-record-committed! 991234 0 hist 8)
+                               (spec-cascade-propose-wave-fanout!
+                                 jobs #f #f 0 2 #f 991234 0 flat lens 8 2)
                                (draft-provider-telemetry)
                                (lp (+ i 1))))))))))))
           (for-each thread-join! threads))

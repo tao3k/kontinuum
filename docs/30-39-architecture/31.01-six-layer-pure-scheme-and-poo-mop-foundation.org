@@ -147,3 +147,6 @@ Kontinuum's control plane, compiler, residency solver, and serving spine MUST re
 - [[file:../../dev/sysml/compiler/structural-context/atomic-lifecycle-cluster-state-timeline-dag.sysml][atomic-lifecycle-cluster-state-timeline-dag.sysml]]
 - [[file:../../dev/sysml/compiler/structural-context/single-authority-emmu-inline-counter-fail-closed-track.sysml][single-authority-emmu-inline-counter-fail-closed-track.sysml]]
 - [[file:../../dev/sysml/compiler/structural-context/device-agnostic-decode-actuator-jacobi-driver.sysml][device-agnostic-decode-actuator-jacobi-driver.sysml]]
+- [[file:../../dev/proofs/lean/DisjointCascadeSlabZeroAllocProposalAndTruthfulContainmentSafety.lean][DisjointCascadeSlabZeroAllocProposalAndTruthfulContainmentSafety.lean]]
+- [[file:../../dev/proofs/quint/disjoint_cascade_slab_zero_alloc_proposal_and_truthful_containment_negative_mutants.qnt][disjoint_cascade_slab_zero_alloc_proposal_and_truthful_containment_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/disjoint-cascade-slab-zero-alloc-proposal-truthful-containment.sysml][disjoint-cascade-slab-zero-alloc-proposal-truthful-containment.sysml]]

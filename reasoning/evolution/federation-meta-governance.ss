@@ -413,9 +413,8 @@
   (gossip-ledger-apply-penalty! (%meta-governor-ledger gov) peer-did peer-subc -500)
   ;; 2. UCAN DID revocation on live wire node
   (ensemble-wire-revoke-did! (%meta-governor-wire-node gov) peer-did reason: reason)
-  ;; 3. Physical mTLS 1.3 link disconnect (safe if peer already dropped)
-  (try (%host-disconnect-peer! (%meta-governor-host gov) peer-did)
-       (catch (_e) #f))
+  ;; 3. Physical mTLS 1.3 link disconnect (idempotent when peer already dropped; transport faults fail closed)
+  (%host-disconnect-peer! (%meta-governor-host gov) peer-did)
   (%with-gov-lock gov
     (lambda ()
       (hash-put! (%meta-governor-contained-dids gov) peer-did #t)

@@ -14,7 +14,7 @@
 ;;;   6. Bit-exact 0-ULP lossless parity & exact KV/state rollback across all lossless profiles
 
 (import :std/test
-        (only-in :clan/poo/object .get .@ .+ .call)
+        (only-in :clan/poo/object .get .@ .+ .call .has?)
         (only-in :clan/poo/type validate)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -93,13 +93,22 @@
         (check (entropy-observer-admissible? 0.80 2.0 1.5) => #f)))
 
     (test-case "Tier-1 Suffix Automaton longest-match-first recall and ring safety"
-      (let ((sd (make-suffix-drafter 2 8 512)))
+      (let ((sd  (make-suffix-drafter 2 8 512))
+            (buf (make-s32vector 8 0)))
         (suffix-drafter-ingest-list! sd '(1 2 3 4 5 6 7 8 9 10 1 2 3))
-        ;; Tail is (1 2 3), longest match predicts (4 5 6 7 8)
-        (check (suffix-drafter-propose sd 5) => '(4 5 6 7 8))
-        ;; Unknown tail yields empty list cleanly (zero false overhead)
+        ;; Tail is (1 2 3), longest match predicts (4 5 6 7 8) via zero-alloc propose-into!
+        (let ((n (suffix-drafter-propose-into! sd 5 buf 0)))
+          (check n => 5)
+          (check (list (s32vector-ref buf 0) (s32vector-ref buf 1)
+                       (s32vector-ref buf 2) (s32vector-ref buf 3)
+                       (s32vector-ref buf 4))
+                 => '(4 5 6 7 8)))
+        ;; Unknown tail yields 0 cleanly (zero false overhead)
         (suffix-drafter-ingest-list! sd '(999 998 997))
-        (check (suffix-drafter-propose sd 4) => '())))
+        (check (suffix-drafter-propose-into! sd 4 buf 0) => 0)
+        ;; Single-authority POO contract exposes propose-into!, not excised cons-list propose
+        (check (.has? SuffixTreeDrafter. propose-into!) => #t)
+        (check (.has? SuffixTreeDrafter. propose) => #f)))
 
     (test-case "Governor clamp-gamma & next-governor-gamma strictly enforce Lean Thm 5 & Quint INV-7"
       ;; Batch never overflows max-seq

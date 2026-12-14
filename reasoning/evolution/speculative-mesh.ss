@@ -543,10 +543,9 @@
 (def (%quarantine-byzantine-drafter! mesh draft-did subcluster reason)
   (gossip-ledger-apply-penalty! (%speculative-mesh-ledger mesh) draft-did subcluster -500)
   (ensemble-wire-revoke-did! (%speculative-mesh-wire-node mesh) draft-did reason: reason)
-  (with-catch void
-    (lambda () (EnsembleWireTransport-disconnect-peer!
-                 (cast EnsembleWireTransport (%speculative-mesh-host mesh))
-                 draft-did)))
+  (EnsembleWireTransport-disconnect-peer!
+    (cast EnsembleWireTransport (%speculative-mesh-host mesh))
+    draft-did)
   (%bump-mesh-counter! mesh %speculative-mesh-byzantine-quarantines-set!
                        %speculative-mesh-byzantine-quarantines)
   (values #t #t #t))

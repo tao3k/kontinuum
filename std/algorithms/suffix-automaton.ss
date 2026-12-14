@@ -28,7 +28,6 @@
   suffix-drafter-ingest!
   suffix-drafter-ingest-list!
   suffix-drafter-propose-into!
-  suffix-drafter-propose
   suffix-drafter-propose-tree
   suffix-drafter-last-match-len
   suffix-drafter-size
@@ -198,22 +197,6 @@
             (do ((i 0 (fx+ i 1))) ((fx>= i avail) avail)
               (s32vector-set! out-s32 (fx+ out-off i) (s32vector-ref vec (fx+ hit-end 1 i))))))))))
 
-;; Linear longest-match-first draft proposal returning a list (backwards-compatible).
-(def (suffix-drafter-propose (sd : %suffix-drafter) (max-gamma : :fixnum) (min-n-floor : :fixnum := 0))
-  (if (fx<= max-gamma 0)
-    '()
-    (let ((nh (%collect-matching-hits-into! sd 1 min-n-floor)))
-      (if (fx<= nh 0)
-        '()
-        (let* ((len (%suffix-drafter-len sd))
-               (vec (%suffix-drafter-tokens sd))
-               (hit-end (s32vector-ref (%suffix-drafter-hit-buf sd) 0))
-               (avail (fxmin max-gamma (fx- len (fx+ hit-end 1)))))
-          (let collect ((i (fx- avail 1)) (acc '()))
-            (if (fx< i 0)
-              acc
-              (collect (fx- i 1) (cons (s32vector-ref vec (fx+ hit-end 1 i)) acc)))))))))
-
 ;; Multi-branch trie-merged speculative tree proposal (zero heap allocation).
 ;; Writes root `cur-tok` at index 0 (`parent = -1`) and merges up to `max-branches`
 ;; distinct historical continuations into a prefix-closed tree of `<= max-nodes` (`<= 64`).
@@ -274,6 +257,5 @@
   ingest!:             suffix-drafter-ingest!
   ingest-list!:        suffix-drafter-ingest-list!
   propose-into!:       suffix-drafter-propose-into!
-  propose:             suffix-drafter-propose
   propose-tree:        suffix-drafter-propose-tree
   size:                suffix-drafter-size)

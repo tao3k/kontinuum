@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Runtime/decode/zero-graph-four-pillars-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/object .@ .call .has?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
@@ -148,9 +148,10 @@
         (latent-propagator-observe-verified! st 10 h0 128)
         (latent-propagator-observe-verified! st 20 h1 128)
         (latent-propagator-observe-verified! st 30 h2 128)
-        ;; Suffix hit proposes '(30 40 50)
-        (let ((prop (latent-propagator-propose st 4 0.0 0)))
-          (check (pair? prop) => #t))
+        ;; Suffix hit proposes into zero-alloc s32vector buffer
+        (let* ((pbuf (make-s32vector 4 0))
+               (pn   (latent-propagator-propose-into! st 4 pbuf 0.0 0)))
+          (check (> pn 0) => #t))
         ;; Async overlap actor completes cleanly with valid list
         (let* ((hdl (latent-propagator-launch-overlap! st 4 0.0 0))
                (res (latent-propagator-join-overlap! st hdl)))
@@ -159,5 +160,8 @@
         (latent-propagator-reset! st '(901 902 903))
         (do ((k 0 (+ k 1))) ((= k 20))
           (latent-propagator-observe-verified! st (+ 1000 k) h0 128))
-        (check (latent-propagator-propose st 4 0.0 0) => '())
+        (check (latent-propagator-propose-into! st 4 (make-s32vector 4 0) 0.0 0) => 0)
+        ;; Single-authority POO contract exposes propose-into!, not excised cons-list propose
+        (check (.has? LatentMicroPropagatorBase. propose-into!) => #t)
+        (check (.has? LatentMicroPropagatorBase. propose) => #f)
         (latent-propagator-close-overlap! st)))))

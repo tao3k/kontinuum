@@ -8,7 +8,7 @@
 ;;;
 ;;; Proves end-to-end across Dimensions 1B & 4 (zero C/FFI, zero raw mutexes):
 ;;;   1. Post-compaction multi-turn serving with 0% prefix overlap fires live
-;;;      `spec-cascade-propose-drafts!` via k-anonymous (`k >= 8`) `< 256 B`
+;;;      `spec-cascade-propose-drafts-with-slab!` via k-anonymous (`k >= 8`) `< 256 B`
 ;;;      Byzantine gossip cartridges (`spec-cascade-admit-trace-gossip!`).
 ;;;   2. Dual-syscall separation: default `strict-bit-zero-ulp` (`N = id`) vs
 ;;;      opt-in `canonical-quotient-zero-ulp` (`H(Y / ~)`, idempotent BPE table
@@ -26,6 +26,7 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export trace-jit-canonical-quotient-live-serving-bench-test)
@@ -111,6 +112,7 @@
   (let* ((gov     (create-entropy-tree-governor 2380000000.0 #f #f))
          (norm-fn (lambda (t) (quotient-normalize-token qs t)))
          (out-buf (make-s32vector 32 0))
+         (slab    (create-cascade-worker-slab -1))
          (tot-acc 0)
          (nwaves  0))
     (quotient-session-reset! qs)
@@ -126,8 +128,8 @@
                                 (u32vector-ref anchor 0) (u32vector-ref anchor 1)
                                 (u32vector-ref anchor 2) (u32vector-ref anchor 3)
                                 (u32vector-ref anchor 4) (u32vector-ref anchor 5)))
-               (nw   (spec-cascade-propose-drafts!
-                       (string-append "post-compact-turn-" (number->string turn))
+               (nw   (spec-cascade-propose-drafts-with-slab!
+                       slab (string-append "post-compact-turn-" (number->string turn))
                        #f #f 0 #f -1 (u32vector-ref anchor 5) 2 16 0
                        hist 8 #f mdig 1 out-buf))
                (draft-list (%s32-slice->list out-buf nw))
@@ -194,7 +196,7 @@
         ;;    verified wave windows via live `spec-cascade-record-committed!` and exports `< 256 B` gossip.
         (let ((win (%make-commit-window anchor canon-span)))
           (do ((k 0 (fx+ k 1))) ((fx>= k 9))
-            (check (spec-cascade-record-committed! mdig-local 1 win (s32vector-length win)) => #t)))
+            (check (spec-cascade-record-committed! mdig-local 1 win (s32vector-length win) session-id: k) => #t)))
         (let ((peer-a-gossip (spec-cascade-export-trace-gossip mdig-local anchor)))
           (check (u8vector? peer-a-gossip) => #t)
           (check (<= (u8vector-length peer-a-gossip) 256) => #t)

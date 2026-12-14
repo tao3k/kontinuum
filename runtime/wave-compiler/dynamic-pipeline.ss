@@ -43,6 +43,7 @@
         cascade-worker-slab-vhist-s32
         cascade-worker-slab-ngram-s32
         cascade-worker-slab-work-s32
+        create-cascade-worker-slab
         worker-slab-pool
         worker-slab-pool?
         create-worker-slab-pool
@@ -112,6 +113,9 @@
     (make-s32vector +dynamic-slab-vhist-cap+ 0)
     (make-s32vector +dynamic-slab-draft-cap+ 0)
     (make-s32vector +dynamic-slab-draft-cap+ 0)))
+
+(def (create-cascade-worker-slab (wid : :fixnum := -1)) => cascade-worker-slab
+  (%alloc-cascade-worker-slab wid))
 
 (defstruct worker-slab-pool
   ((cap   : :fixnum)

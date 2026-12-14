@@ -5,7 +5,7 @@
 ;;; Single-Host Live Decode Cascade Unit & Exact-Parity Suite
 ;;; (`t/integration/server/spec-cascade-neon-ngram-and-stop-tail-test.ss`):
 ;;;   1. Live Byte-DFA Forced + Wait-Free Seqlock Memo-Tree + CopySpec Wave Chaining
-;;;      (`spec-cascade-propose-drafts!` & `spec-cascade-record-committed!`)
+;;;      (`spec-cascade-propose-drafts-with-slab!` & `spec-cascade-record-committed!`)
 ;;;      verifying chained drafts respect `max-w` plus cross-request memo hits.
 ;;;   2. Single-pass 16-wide ARM64 NEON `kont_spec_propose_ngram` exact parity
 ;;;      against an independent Scheme reference across rightmost ties, early exit
@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/wire/http-json
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export spec-cascade-neon-ngram-and-stop-tail-test)
@@ -119,12 +120,13 @@
              ;; anchor [10, 20, 30, 40] -> continuation [50, 60, 70, 80, 90, 100, 110, 120]
              (trace (s32vector 10 20 30 40 50 60 70 80 90 100 110 120))
              (out (make-s32vector 64 0))
+             (slab (create-cascade-worker-slab -1))
              (h0 (spec-memo-hits-count)))
         (check (spec-cascade-record-committed! mdig qmode trace 12) => #t)
         ;; Cross-request lookup with NO lineage key (`lkey = 0`) & NO DFA hits memo immediately!
         (let* ((qhist (s32vector 99 10 20 30 40))
-               (nw (spec-cascade-propose-drafts!
-                     "req-cross" #f tok V #f -1 40 2 16 0 qhist 5 #f mdig qmode out)))
+               (nw (spec-cascade-propose-drafts-with-slab!
+                     slab "req-cross" #f tok V #f -1 40 2 16 0 qhist 5 #f mdig qmode out)))
           (check nw => 8)
           (check (s32vector-ref out 0) => 50)
           (check (s32vector-ref out 7) => 120)
@@ -159,8 +161,8 @@
                 (let* ((pre-hist (s32vector 7 8 11 22))
                        (c0 (spec-chained-waves-count))
                        (t0 (spec-chained-tokens-count))
-                       (nw (spec-cascade-propose-drafts!
-                             "req-chain" #f tok V dfa 0 22 2 16 0 pre-hist 4 #f mdig qmode out)))
+                       (nw (spec-cascade-propose-drafts-with-slab!
+                             slab "req-chain" #f tok V dfa 0 22 2 16 0 pre-hist 4 #f mdig qmode out)))
                   ;; Chained wave strictly exceeds forced span alone (`nw == fn + 4 <= 16`)!
                   (check nw => (fx+ fn 4))
                   (check (s32vector-ref out fn) => 301)

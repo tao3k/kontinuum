@@ -47,7 +47,6 @@
   latent-sketch-hidden-into!
   latent-propagator-observe-verified!
   latent-propagator-propose-into!
-  latent-propagator-propose
   latent-propagator-rank-closed-set
   latent-propagator-select-prefix-spine
   latent-propagator-launch-overlap!
@@ -542,16 +541,6 @@
                           (f64vector-set! z-cur j (f64vector-ref z-nxt j))))
                       (lp (fx+ step 1)))))))))))))
 
-;; List-returning proposal wrapper (backwards-compatible).
-(def (latent-propagator-propose (st : latent-propagator-state) (max-k : :fixnum)
-                                (temp 0.0) (seed 0))
-  (let* ((buf (latent-propagator-state-scratch-draft st))
-         (n   (latent-propagator-propose-into! st (fxmin max-k 32) buf temp seed)))
-    (let lp ((i (fx- n 1)) (acc '()))
-      (if (fx< i 0)
-        acc
-        (lp (fx- i 1) (cons (s32vector-ref buf i) acc))))))
-
 ;; Zero-copy mid-layer prefix-closed spine selector over flat `hbuf` (`[W x live-stride]`).
 ;; Always returns a strictly `0-ULP` admissible survival set `u32vector[m]` (`1 <= m <= W`).
 (def (latent-propagator-select-prefix-spine (st : latent-propagator-state)
@@ -641,7 +630,11 @@
                                 (set! settled? #t)
                                 (completion-try-error! comp e))
                               (lambda ()
-                                (let ((xs (latent-propagator-propose st mk tp sd)))
+                                (let* ((buf (latent-propagator-state-scratch-draft st))
+                                       (n   (latent-propagator-propose-into! st (fxmin mk 32) buf tp sd))
+                                       (xs  (let lp ((i (fx- n 1)) (acc '()))
+                                              (if (fx< i 0) acc
+                                                (lp (fx- i 1) (cons (s32vector-ref buf i) acc))))))
                                   (with-completion-fifo-gate mu
                                     (set! (latent-propagator-state-ov-result st) xs)
                                     (set! (latent-propagator-state-ov-done-seq st) req-seq))
@@ -783,7 +776,6 @@
   reset!:              latent-propagator-reset!
   observe!:            latent-propagator-observe-verified!
   propose-into!:       latent-propagator-propose-into!
-  propose:             latent-propagator-propose
   rank-closed-set:     latent-propagator-rank-closed-set
   select-spine:        latent-propagator-select-prefix-spine
   launch-overlap!:     latent-propagator-launch-overlap!

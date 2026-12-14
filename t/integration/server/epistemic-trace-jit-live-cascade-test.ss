@@ -8,6 +8,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/decode/epistemic-trace-jit
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export epistemic-trace-jit-live-cascade-test)
@@ -75,8 +76,9 @@
           ;; 3. Post-compaction lookup: brand-new unrelated prefix [7777, 8888, 9999] + local anchor!
           ;;    Prefix cache & memo-tree miss (0% hit), live Trace-JIT fires and drafts all 12 tokens!
           (let* ((post-compact-hist (s32vector 7777 8888 9999 501 502 503 504 505 506))
-                 (nw (spec-cascade-propose-drafts!
-                       "req-post-compact" #f #f 0 #f -1 506 2 16 0
+                 (slab (create-cascade-worker-slab -1))
+                 (nw (spec-cascade-propose-drafts-with-slab!
+                       slab "req-post-compact" #f #f 0 #f -1 506 2 16 0
                        post-compact-hist 9 #f mdig-local 1 out)))
             (check nw => 12)
             (check (%s32-slice->list out nw)

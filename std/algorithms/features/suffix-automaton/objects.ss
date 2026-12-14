@@ -14,7 +14,6 @@
       (reset! := suffix-drafter-reset!)
       (ingest! := suffix-drafter-ingest!)
       (propose-into! := suffix-drafter-propose-into!)
-      (propose := suffix-drafter-propose)
       (propose-tree := suffix-drafter-propose-tree)))
 
 (def (EnableStdSuffixAutomaton (inherited :~ object?))

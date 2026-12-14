@@ -14,7 +14,6 @@
       (reset! := latent-propagator-reset!)
       (observe! := latent-propagator-observe-verified!)
       (propose-into! := latent-propagator-propose-into!)
-      (propose := latent-propagator-propose)
       (select-spine := latent-propagator-select-prefix-spine)
       (launch-overlap! := latent-propagator-launch-overlap!)
       (join-overlap! := latent-propagator-join-overlap!)

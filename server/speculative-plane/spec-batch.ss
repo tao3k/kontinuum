@@ -35,6 +35,8 @@
         :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade
+        (only-in :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+                 create-cascade-worker-slab)
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph
@@ -270,7 +272,11 @@
            (fanout-pre?
             (and (not staged-drafts)
                  (fx>= n-items 4)
-                 (fx<= n-items *wave-max-reqs*))))
+                 (fx<= n-items *wave-max-reqs*)))
+           (serial-slab
+            (if (or fanout-pre? staged-drafts)
+              #f
+              (create-cascade-worker-slab -1))))
       (when fanout-pre?
         (let ((jobs (make-vector n-items #f))
               (lpool (ensure-lineage-pool!))
@@ -390,7 +396,8 @@
                                   (let* ((V (if s.model (c-kont-model-vocab-size s.model) 0))
                                          (mdig (if s.model (fx+ (fx* V 31) (c-kont-model-state-kind s.model)) 1))
                                          (qmode (if s.deterministic-gemm 1 0))
-                                         (nw (spec-cascade-propose-drafts!
+                                         (nw (spec-cascade-propose-drafts-with-slab!
+                                               (or serial-slab (create-cascade-worker-slab -1))
                                                r.id s.model s.tok V r.dfa r.dfa-state
                                                r.last-tok eos max-w lkey hist hlen
                                                (ensure-lineage-pool!) mdig qmode

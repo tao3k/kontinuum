@@ -409,8 +409,7 @@
     (when wn
       (ensemble-wire-revoke-did! wn vdid reason: "byzantine-epoch-equivocation"))
     (when (and host (not (string=? vdid (%host-did host))))
-      (with-catch (lambda (_e) #f)
-        (lambda () (%host-disconnect-peer! host vdid))))
+      (%host-disconnect-peer! host vdid))
     #t))
 
 (def (%count-valid-matching-attestors c entries ckpt-dig authorized)

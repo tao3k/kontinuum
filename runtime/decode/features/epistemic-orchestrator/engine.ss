@@ -373,7 +373,12 @@
                                    (cold-novelty-fast-bypass? #f (or gram? (fx> legal-n 0)) nsr-pct))
                                  (t1-raw
                                    (if (and (not fast-bypass?) (fx> rem 1) ver-fn (fl<= temp 1e-4))
-                                     (suffix-drafter-propose sd (fxmin (fx- rem 1) +policy-max-tree-width+) 3)
+                                     (let* ((t1-cap (fxmin (fx- rem 1) +policy-max-tree-width+))
+                                            (t1-buf (make-s32vector t1-cap 0))
+                                            (t1-n   (suffix-drafter-propose-into! sd t1-cap t1-buf 0 3)))
+                                       (let collect ((i (fx- t1-n 1)) (acc '()))
+                                         (if (fx< i 0) acc
+                                           (collect (fx- i 1) (cons (s32vector-ref t1-buf i) acc)))))
                                      '()))
                                  (t1-draft (%trim-draft-before-forced fspan-fn t1-raw emitted))
                                  (use-t2?

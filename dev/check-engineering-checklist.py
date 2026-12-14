@@ -363,6 +363,14 @@ def main() -> int:
     atomic_lifecycle_cluster_timeline_legacy_shackles = []
     single_authority_emmu_inline_counter_track_shackles = []
     device_agnostic_decode_actuator_jacobi_telemetry_shackles = []
+    disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles = []
+    rx_disjoint_cascade_proposal_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"spec-cascade-propose-drafts!|"
+        r"suffix-drafter-propose|"
+        r"latent-propagator-propose"
+        r")(?![A-Za-z0-9_!?<>=-])"
+    )
     rx_device_agnostic_decode_actuator_jacobi_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"make-metal-graph-decode-backend|"
@@ -874,6 +882,20 @@ def main() -> int:
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
                     if p == "runtime/decode/holographic-moe-corouter.ss" and "read-silicon-stats!:" in code:
                         device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
+                    if rx_disjoint_cascade_proposal_shackles.search(code):
+                        disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((p, idx))
+                    if p in (
+                        "std/algorithms/suffix-automaton.ss",
+                        "std/algorithms/latent-micro-propagator.ss",
+                    ) and re.search(r"(?<![A-Za-z0-9_!?<>=-])propose:", code):
+                        disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((p, idx))
+                    if p in (
+                        "std/algorithms/features/suffix-automaton/objects.ss",
+                        "std/algorithms/features/latent-micro-propagator/objects.ss",
+                    ) and "(propose :=" in code:
+                        disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((p, idx))
+                    if p == "reasoning/evolution/federation-meta-governance.ss" and "(try (%host-disconnect-peer!" in code:
+                        disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1274,6 +1296,33 @@ def main() -> int:
         else:
             device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("runtime/wave-compiler/dynamic-pipeline.ss", ("(def (create-cascade-worker-slab",)),
+        ("server/speculative-plane/spec-batch.ss", ("spec-cascade-propose-drafts-with-slab!", "create-cascade-worker-slab")),
+        ("runtime/decode/engine.ss", ("suffix-drafter-propose-into!", "latent-propagator-propose-into!")),
+        ("runtime/decode/features/epistemic-orchestrator/engine.ss", ("suffix-drafter-propose-into!",)),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((req_rel, "missing:file"))
+
+    for req_rel, forbidden_re in (
+        ("reasoning/evolution/speculative-mesh.ss", r"\(with-catch\s+void\s*\n?\s*\(lambda\s*\(\)\s*\(EnsembleWireTransport-disconnect-peer!"),
+        ("reasoning/evolution/epoch-quorum-consensus.ss", r"\(with-catch\s+\(lambda\s*\(_e\)\s*#f\)\s*\n?\s*\(lambda\s*\(\)\s*\(%host-disconnect-peer!"),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            if re.search(forbidden_re, req_txt):
+                disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((req_rel, "silent-disconnect-swallow"))
+        else:
+            disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1352,6 +1401,7 @@ def main() -> int:
         f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={len(atomic_lifecycle_cluster_timeline_legacy_shackles)} "
         f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={len(single_authority_emmu_inline_counter_track_shackles)} "
         f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={len(device_agnostic_decode_actuator_jacobi_telemetry_shackles)} "
+        f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={len(disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1691,6 +1741,10 @@ def main() -> int:
     if device_agnostic_decode_actuator_jacobi_telemetry_shackles:
         hard_failures.append(
             f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={device_agnostic_decode_actuator_jacobi_telemetry_shackles[:10]}"
+        )
+    if disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles:
+        hard_failures.append(
+            f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(
