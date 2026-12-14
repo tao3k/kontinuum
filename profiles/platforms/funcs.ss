@@ -10,8 +10,8 @@
 ;;; `universal.ss`, `apple-silicon-pro.ss`, and `cuda-tensor.ss` backed by
 ;;; `./specs/*-machine.json`). ZERO wrapper macros, ZERO C/FFI, ZERO raw mutex.
 
-(import (only-in :clan/poo/object .o .@ .call .mix object? object-revision)
-        (only-in :clan/poo/type validate)
+(import (only-in :clan/poo/object .o .@ .call .mix .slot? object? object-revision)
+        (only-in :clan/poo/type element? validate)
         :std/encoding/json
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
@@ -94,8 +94,30 @@
           (and hit (cdr hit)))
         (resolve-model-graph-family sym))))
 
+(def (%fast-validate! contract val)
+  (unless (element? contract val)
+    (validate contract val))
+  val)
+
+(def +validated-machine-cache-lock+ (SpinLock))
+(def +validated-machine-cache+      (make-hash-table-eq))
+
+(def (%machine-revision-sig mach)
+  (and (object? mach)
+       (.slot? mach 'hardware)
+       (.slot? mach 'models)
+       (.slot? mach 'ops)
+       (let ((hw (.@ mach hardware))
+             (md (.@ mach models))
+             (op (.@ mach ops)))
+         (and (object? hw) (object? md) (object? op)
+              (list (object-revision mach)
+                    (object-revision hw)
+                    (object-revision md)
+                    (object-revision op))))))
+
 (def (validate-platform-models! models-ext)
-  (validate PlatformModelsContract models-ext)
+  (%fast-validate! PlatformModelsContract models-ext)
   models-ext)
 
 (def (platform-ops-descriptors ops-ext)
@@ -109,7 +131,7 @@
     (exact->inexact (.@ ops-ext fp32-epilogue-factor))))
 
 (def (validate-platform-ops! ops-ext hw)
-  (validate PlatformOpsContract ops-ext)
+  (%fast-validate! PlatformOpsContract ops-ext)
   (let ((max-sram (.@ hw core-sram-bytes))
         (max-mma  (.@ hw max-live-mma-tiles)))
     (for-each
@@ -124,12 +146,27 @@
   ops-ext)
 
 (def (validate-machine-profile! mach)
-  (let ((hw (.@ mach hardware)))
-    (validate AcceleratorProfileContract hw)
-    (validate-platform-models! (.@ mach models))
-    (validate-platform-ops! (.@ mach ops) hw)
+  (if (not (object? mach))
     (validate MachineProfileContract mach)
-    mach))
+    (let* ((sig  (%machine-revision-sig mach))
+           (hit? (and sig
+                      (with-spin-lock +validated-machine-cache-lock+
+                        (lambda ()
+                          (equal? (hash-get +validated-machine-cache+ mach) sig))))))
+      (if hit?
+        mach
+        (let ((hw (.@ mach hardware)))
+          (%fast-validate! AcceleratorProfileContract hw)
+          (validate-platform-models! (.@ mach models))
+          (validate-platform-ops! (.@ mach ops) hw)
+          (%fast-validate! MachineProfileContract mach)
+          (when sig
+            (with-spin-lock +validated-machine-cache-lock+
+              (lambda ()
+                (when (fx>= (hash-length +validated-machine-cache+) 256)
+                  (hash-clear! +validated-machine-cache+))
+                (hash-put! +validated-machine-cache+ mach sig))))
+          mach)))))
 
 (def (solve-machine-tile mach op-kind dtype B N K (sxhalf? #t) (require-0ulp-body? #t))
   (let ((ops-ext (.@ mach ops)))

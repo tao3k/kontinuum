@@ -13,6 +13,7 @@
 
 (import :std/test
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -32,7 +33,7 @@
          (thk  (and (active-serve-enable-thinking? #t) #t)))
     (make-live-decision-head-runtime
       "/tmp/pure-dh" "pure-dh-model" #f #f #f
-      (make-mutex 'pure-dh-test-mu)
+      (make-completion-fifo-gate 'pure-dh-test-mu)
       max-sessions (make-hash-table) '()
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

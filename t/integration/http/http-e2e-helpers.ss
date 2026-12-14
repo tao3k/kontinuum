@@ -9,7 +9,8 @@
 ;;; `benchmarks/lib/eval-http.ss` (zero duplicated client boilerplate).
 
 (import :std/encoding/json
-        :tao3k/kontinuum/runtime/evolution/engine
+        :tao3k/kontinuum/reasoning/evolution/engine
+        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         "../../../benchmarks/lib/eval-http.ss")
 
 (export %string-contains?

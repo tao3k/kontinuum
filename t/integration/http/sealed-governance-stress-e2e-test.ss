@@ -873,4 +873,4 @@
             (displayln "[SCHEME LIVE CPU SIMD E2E] backend=cpu adv_schema_dfa=#t cpu_radix_0ulp=#t auto_tool_sse=#t cpu_sampler_logprobs=#t openai_err_envelope=#t sigterm_drain_0slab=#t"))
           (finally
             (with-catch void (lambda () (%kill-pid! (process-pid proc))))
-            (with-catch void (lambda () (close-port proc))))))))
+            (with-catch void (lambda () (close-port proc)))))))))

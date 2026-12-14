@@ -117,28 +117,28 @@
                                            (on-close-fn  : :procedure)
                                            (thunk        : :procedure)
                                            (on-open-hook : :t := #f))
-  (with-certified-effects
-    ((think-step-probe (req k)
-       (using (p probe :- ThinkConvergenceProbeIface)
+  (using (p probe :- ThinkConvergenceProbeIface)
+    (with-certified-effects
+      ((think-step-probe (req k)
          (let* ((r    (:- req think-step-probe-effect))
                 (step (fx+ (think-trap-session-think-steps sess) 1))
                 (vote (p.probe-answer-vote step (think-step-probe-effect-hidden-summary r)))
                 (dec  (think-trap-session-record-step! sess vote)))
-           (resume-effect-k! k dec))))
-     (think-fact-trap (req k)
-       (let* ((r       (:- req think-fact-trap-effect))
-              (verdict (%resolve-fact-trap-in-session! sess oracle r on-open-hook))
-              (res     (resume-effect-k! k verdict)))
-         res))
-     (think-force-close (req k)
-       (let ((r (:- req think-force-close-effect)))
-         (think-trap-session-record-shortcircuit!
-           sess
-           (think-force-close-effect-reason r)
-           (think-force-close-effect-think-steps r)
-           (think-force-close-effect-stable-count r))
-         (on-close-fn r))))
-    (thunk)))
+           (resume-effect-k! k dec)))
+       (think-fact-trap (req k)
+         (let* ((r       (:- req think-fact-trap-effect))
+                (verdict (%resolve-fact-trap-in-session! sess oracle r on-open-hook))
+                (res     (resume-effect-k! k verdict)))
+           res))
+       (think-force-close (req k)
+         (let ((r (:- req think-force-close-effect)))
+           (think-trap-session-record-shortcircuit!
+             sess
+             (think-force-close-effect-reason r)
+             (think-force-close-effect-think-steps r)
+             (think-force-close-effect-stable-count r))
+           (on-close-fn r))))
+      (thunk))))
 
 ;; ============================================================================
 ;; 2. High-Level Platform-Agnostic Governed `<think>` Execution Loop

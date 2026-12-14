@@ -70,8 +70,14 @@
     reclaimed-mb-box: (box 0)
     coord-rss0-box:   (box (quotient (c-kont-idwr-phys-footprint-kb) 1024))))
 
+(def (%resolve-worker-gxi-bin raw)
+  (if (and (string? raw) (string-suffix? "gxtest" raw))
+    (path-expand "gxi" (path-directory raw))
+    raw))
+
 (def (session-open-worker! sess (gxi-bin (car (command-line))) (port-override #f))
-  (let* ((port (or port-override (.@ sess tcp-port)))
+  (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
+         (port (or port-override (.@ sess tcp-port)))
          (p-opt (string-append "-:p" (number->string (fxmax 1 (##current-vm-processor-count)))))
          (proc (open-process (list path: gxi-bin
                                    arguments: (list p-opt (.@ sess worker-script) (number->string port))

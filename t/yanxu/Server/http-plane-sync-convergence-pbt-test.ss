@@ -15,7 +15,7 @@
 
 (import :std/test
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :std/sync/nursery
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -178,7 +178,7 @@
       (check (and (memq 'REQ-HPSC-6 http-plane-sync-convergence-requirements) #t) => #t))
 
     (test-case "decision-collapse observer releases owned mutex on SRFI-226 call/cc escape & exception"
-      (let* ((mu (make-mutex 'hpsc-dc-observer-test))
+      (let* ((mu (make-completion-fifo-gate 'hpsc-dc-observer-test))
              (dc (epistemic-decision-collapse-create 16))
              (obs-id 'hpsc-adversarial-escape-observer)
              (mode (make-atomic-fxbox 0))
@@ -197,16 +197,16 @@
             (atomic-fxbox-set! mode 1 (memory-order release))
             (with-catch void (lambda () (%epistemic-notify-fact-observers! 'policy-bump 0 "hpsc-fault" 1 #f)))
             ;; Re-acquiring `mu` directly proves zero lock leak on exception!
-            (let ((reacquired? (with-owned-mutex-wait mu #t)))
+            (let ((reacquired? (with-completion-fifo-gate mu #t)))
               (check reacquired? => #t))
-            ;; Delimited escape via `call/cc` around `with-owned-mutex-wait` on `mu`.
+            ;; Delimited escape via `call/cc` around `with-completion-fifo-gate` on `mu`.
             (let ((escaped?
                    (call/cc
                      (lambda (k)
-                       (with-owned-mutex-wait mu
+                       (with-completion-fifo-gate mu
                          (k 'escaped-cleanly))))))
               (check escaped? => 'escaped-cleanly)
-              (check (with-owned-mutex-wait mu 'reacquired-after-escape)
+              (check (with-completion-fifo-gate mu 'reacquired-after-escape)
                      => 'reacquired-after-escape))
             ;; Normal observer dispatch succeeds cleanly afterwards.
             (atomic-fxbox-set! mode 2 (memory-order release))

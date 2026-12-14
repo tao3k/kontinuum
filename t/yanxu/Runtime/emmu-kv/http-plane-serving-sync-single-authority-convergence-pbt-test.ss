@@ -12,7 +12,7 @@
 
 (import :std/test
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         :std/misc/process
         (only-in :clan/poo/object .def .@ .o)
         (only-in :clan/poo/type element?)
@@ -134,7 +134,7 @@
       (trials: 24)
       (seed: 9104)
       ((n (gen-fixnum-range 1 32)))
-      (let ((mu (make-mutex 'pbt-obs))
+      (let ((mu (make-completion-fifo-gate 'pbt-obs))
             (closed? #f)
             (count 0))
         (let lp ((i 0))
@@ -422,14 +422,14 @@
     (test-case "6. Decision-collapse observer fast-path skips mutex completely once closed"
       ;; Hold `mu` in a background owner thread while invoking `serving-guarded-observer-dispatch!`
       ;; with `closed-fn` returning `#t`: must return immediately without blocking on `mu`!
-      (let* ((mu (make-mutex 'dcc-fastpath-mu))
+      (let* ((mu (make-completion-fifo-gate 'dcc-fastpath-mu))
              (locked-b (make-atomic-fxbox 0))
              (release-b (make-atomic-fxbox 0))
              (muts-b (make-atomic-fxbox 0))
              (holder
               (spawn
                 (lambda ()
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (atomic-fxbox-set! locked-b 1 (memory-order release))
                     (let wait-lp ()
                       (when (fx= (atomic-fxbox-ref release-b (memory-order acquire)) 0)

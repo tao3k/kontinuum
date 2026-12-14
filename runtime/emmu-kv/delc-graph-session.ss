@@ -10,7 +10,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         (only-in :std/crypto/hmac hmac-sha256)
-        (only-in :clan/poo/object .@ .def .mix)
+        (only-in :clan/poo/object .@ .def .mix object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
@@ -427,6 +427,8 @@
 
 (.def (DelcGraphSessionEngine. @ [DelcSplitMerkleHybridPolicy.])
   engine-id: 'delc-graph-kv-epistemic-session)
+
+(for-each force-object (list DelcGraphKvBase. DelcSplitMerkleHybridPolicy. DelcSymbolicEscapePolicy. DelcGraphSessionEngine.))
 
 (.defgeneric delc-compile-and-project! (engine sess msgs policy))
 

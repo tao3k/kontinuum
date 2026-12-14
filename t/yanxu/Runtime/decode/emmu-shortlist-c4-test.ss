@@ -294,7 +294,7 @@
         (dynamic-wind
           (lambda ()
             (mkd "runtime/decode/platforms")
-            (mkd "kernel/tile-pipeline/graph-ast"))
+            (mkd "kernel/tile-pipeline/features/graph-ast"))
           (lambda ()
             ;; Comments alone must NOT trigger false positives:
             (wr "runtime/decode/ok.ss" "; compiler/abi/c-ast in comment")
@@ -302,7 +302,7 @@
             (check (audit-c-scheme-boundary tmp) => '())
             ;; Inject all 3 forbidden escapes (including nested subdir under runtime/decode!):
             (wr "runtime/decode/platforms/bad.ss" "(import :tao3k/kontinuum/compiler/abi/c-ast)")
-            (wr "kernel/tile-pipeline/graph-ast/bad.ss" "(def x 'rollback_wave)")
+            (wr "kernel/tile-pipeline/features/graph-ast/bad.ss" "(def x 'rollback_wave)")
             (wr "kernel/tile-pipeline/features/graph-ast/batch-mv-wide.ss" "(def y 'simd_sum)")
             (let ((vs (audit-c-scheme-boundary tmp))
                   (has-tag? (lambda (xs tag)
@@ -367,11 +367,11 @@
                     (filter symbol?
                       (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f)))
                            (emit-graph-batch-core-ast)))))
-             (ast-files (directory-files "kernel/tile-pipeline/graph-ast"))
+             (ast-files (directory-files "kernel/tile-pipeline/features/graph-ast"))
              (all-ast (apply string-append
                         (map (lambda (f)
                                (if (string-contains f ".ss")
-                                 (string-append "\n" (read-all (path-expand f "kernel/tile-pipeline/graph-ast")))
+                                 (string-append "\n" (read-all (path-expand f "kernel/tile-pipeline/features/graph-ast")))
                                  ""))
                              ast-files)))
              (missing (filter (lambda (nm)

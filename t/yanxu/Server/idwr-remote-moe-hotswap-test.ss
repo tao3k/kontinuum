@@ -28,7 +28,8 @@
   (displayln "P27_CONTRACT_REQ_IDWR_24_OK")
 
   (let* ((port 19427)
-         (gxi-bin (car (command-line)))
+         (raw-bin (car (command-line)))
+         (gxi-bin (if (string-suffix? "gxtest" raw-bin) (path-expand "gxi" (path-directory raw-bin)) raw-bin))
          (worker-script "t/yanxu/Server/idwr-moe-worker-proc.ss")
          (proc (open-process (list path: gxi-bin
                                    arguments: (list "-:p4" worker-script (number->string port))

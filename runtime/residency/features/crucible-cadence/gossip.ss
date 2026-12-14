@@ -643,7 +643,7 @@
           ("drained_total"  (atomic-fxbox-ref ib.drained-b (memory-order acquire))))))
 
 (def (make-crucible-federated-gossip-stage
-       (inbox : federated-tile-catalog-inbox)
+       (inbox-arg : federated-tile-catalog-inbox)
        coordinator:         (coord-opt #f)
        dynamic-config-rt:   (dyn-cfg-rt #f)
        trusted-peer-dids:   (trusted-peers '())
@@ -667,13 +667,13 @@
         (last-seal    ""))
     (.mix
       (.o name: stage-name trigger-every: (fxmax 1 cadence-events)
-          inbox: inbox coordinator: coord
+          inbox: inbox-arg coordinator: coord
           .publish-local-bundle!:
             (lambda (bundle-or-adapt (speedup-bps 11800))
               (let* ((ep-id (.@ (quiescent-coord-active-snapshot coord) epoch-id))
                      (cap   (export-federated-tile-catalog-capsule
                               bundle-or-adapt
-                              sender-did:         (federated-tile-catalog-inbox-local-did inbox)
+                              sender-did:         (federated-tile-catalog-inbox-local-did inbox-arg)
                               pareto-speedup-bps: speedup-bps epoch-id: ep-id)))
                 (with-spin-lock lock (lambda () (hash-put! seen-seals (.@ cap capsule-seal) #t)))
                 (when (fx> speedup-bps (atomic-fxbox-ref best-bps-b (memory-order acquire)))
@@ -683,7 +683,7 @@
                 cap))
           .on-fire!:
             (lambda (_ctx)
-              (let ((items (federated-catalog-inbox-drain! inbox)))
+              (let ((items (federated-catalog-inbox-drain! inbox-arg)))
                 (if (null? items)
                   (with-spin-lock lock (lambda () last-outcome))
                   (let lp ((xs items) (final-out 'idle))
@@ -694,7 +694,7 @@
                                         (lambda ()
                                           (validate-and-admit-federated-tile-catalog-capsule!
                                             (car xs) coordinator: coord dynamic-config-rt: dyn-cfg-rt
-                                            local-did: (federated-tile-catalog-inbox-local-did inbox)
+                                            local-did: (federated-tile-catalog-inbox-local-did inbox-arg)
                                             trusted-peer-dids: trusted-peers
                                             local-baseline-bps: cur-bps seen-seals-table: seen-seals))))
                              (outc    (.@ rcpt outcome)))
@@ -728,7 +728,7 @@
                           ("capsules_published"           (atomic-fxbox-ref published-b (memory-order acquire)))
                           ("last_outcome"                 (symbol->string last-outcome))
                           ("last_capsule_seal"            last-seal)
-                          ("inbox"                        (federated-catalog-inbox-stats inbox))
+                          ("inbox"                        (federated-catalog-inbox-stats inbox-arg))
                           ("active_epoch_id"              (.@ tel active-epoch-id))
                           ("weight_reloads"               (.@ tel weight-reloads))
                           ("torn_reads"                   (.@ tel torn-reads)))))))

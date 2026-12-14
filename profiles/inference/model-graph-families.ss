@@ -82,10 +82,11 @@
 
 (def (%arch->sym arch)
   => :symbol
-  (cond
-    ((symbol? arch) arch)
-    ((string? arch) (string->symbol arch))
-    (else (error "model-graph-family: expected symbol or string arch" arch))))
+  (:- (cond
+        ((symbol? arch) arch)
+        ((string? arch) (string->symbol arch))
+        (else (error "model-graph-family: expected symbol or string arch" arch)))
+      :symbol))
 
 (def (%arch->slice-name (arch-sym : :symbol))
   => :symbol

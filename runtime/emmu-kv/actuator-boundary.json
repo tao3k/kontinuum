@@ -44,16 +44,16 @@
     "compiler/abi/gpu-dsl"
   ],
   "governed-portable-tile-files": [
-    "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss",
-    "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/eagle-draft-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/eagle-distill-tiles.ss",
-    "kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/batch-mv-wide.ss",
+    "kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/gpu-native-quant-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles.ss",
+    "kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles.ss"
   ],
   "forbidden-vendor-gpu-tokens": [
     "device const",

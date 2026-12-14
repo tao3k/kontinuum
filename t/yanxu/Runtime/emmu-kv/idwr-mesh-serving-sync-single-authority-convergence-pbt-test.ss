@@ -25,7 +25,7 @@
 
 (import :std/test
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/ops/completion-gate
         (only-in :clan/poo/object .@ .ref)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/testing/property gen-fixnum-range)
@@ -106,7 +106,7 @@
       (seed: 911)
       ((v1 (gen-fixnum-range 1 10))
        (v2 (gen-fixnum-range 1 20)))
-      (let ((mu (make-mutex 'pbt-pol-mu))
+      (let ((mu (make-completion-fifo-gate 'pbt-pol-mu))
             (vbox (box 0)))
         (mesh-monotonic-policy-commit! mu vbox v1
           (lambda (_cur) (set-box! vbox v1) #t)
@@ -165,7 +165,7 @@
         (check (eq? (.@ Feature refine) EnableEmmuKvMeshServingSync) => #t)))
 
     (test-case "2. Escape-safe owned lock releases on error & call/cc; off-lock validate avoids double-unlock"
-      (let ((mu (make-mutex 'idwr-sync-escape-mu)))
+      (let ((mu (make-completion-fifo-gate 'idwr-sync-escape-mu)))
         ;; Normal return
         (check (mesh-with-owned-lock mu (lambda () 42)) => 42)
         ;; Exception inside critical section frees mutex
@@ -270,7 +270,7 @@
     (test-case "4. Wait-free Ascent program singletons & 6-actor atomic temp sequence uniqueness"
       (let* ((seq   (create-mesh-atomic-seq 'stress-tmp-seq 0))
              (seen  (make-hash-table))
-             (mu    (make-mutex 'seen-mu))
+             (mu    (make-completion-fifo-gate 'seen-mu))
              (dup-b (make-atomic-fxbox 0))
              (err-b (make-atomic-fxbox 0))
              (actors
@@ -377,7 +377,7 @@
         (check (unbox (.@ reg load-errors-box)) => 20)))
 
     (test-case "6. 6-Actor monotonic security policy commit blocks version-rollback TOCTOU"
-      (let* ((mu        (make-mutex 'policy-toctou-mu))
+      (let* ((mu        (make-completion-fifo-gate 'policy-toctou-mu))
              (ver-box   (box 0))
              (hw-box    (make-atomic-fxbox 0))
              (rb-b      (make-atomic-fxbox 0))
@@ -420,7 +420,7 @@
 
     (test-case "7. 6-Actor daemon lifecycle: at-most-once fd release, single scheduler & drain"
       ;; 7a. At-most-once FD release even if OS release raises an error!
-      (let* ((mu      (make-mutex 'fd-once-mu))
+      (let* ((mu      (make-completion-fifo-gate 'fd-once-mu))
              (fd-box  (box 99))
              (calls-b (make-atomic-fxbox 0))
              (actors
@@ -444,7 +444,7 @@
         (check (unbox fd-box) => -1)
         (check (atomic-fxbox-ref calls-b (memory-order acquire)) => 1))
       ;; 7b. Single-thread periodic scheduler start/stop race (zero double-spawn leak!)
-      (let* ((mu       (make-mutex 'sched-race-mu))
+      (let* ((mu       (make-completion-fifo-gate 'sched-race-mu))
              (run-box  (box #f))
              (th-box   (box #f))
              (spawns-b (make-atomic-fxbox 0))

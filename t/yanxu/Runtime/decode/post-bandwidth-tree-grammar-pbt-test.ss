@@ -175,11 +175,11 @@
                 (%assert-valid-tree! vt vp n (fxmin cap (if rec? 8 16)))))))))
 
     (test-case "5. Campaign 2A/2B calibrated bounds & canonical Gap G5 flush ordering"
-      ;; Calibrated MoE sparse defaults (`ak=5, pert-coeff=0.25, min-margin=2.2, slack=7.0`)
-      (check +moe-sparse-default-k+ => 5)
-      (check (fl>= +moe-sparse-default-pert-coeff+ 0.25) => #t)
-      (check (fl>= +moe-sparse-default-min-margin+ 2.2) => #t)
-      (check (fl>= +moe-sparse-default-margin-slack+ 7.0) => #t)
+      ;; Calibrated MoE sparse defaults (`ak=6, pert-coeff=0.30, min-margin=2.6, slack=7.5`)
+      (check +moe-sparse-default-k+ => 6)
+      (check (fl>= +moe-sparse-default-pert-coeff+ 0.30) => #t)
+      (check (fl>= +moe-sparse-default-min-margin+ 2.6) => #t)
+      (check (fl>= +moe-sparse-default-margin-slack+ 7.5) => #t)
       ;; Sound rejection of low-margin / high-rho borderline tokens
       (check (moe-margin-certified? 2.0 6.27 +moe-sparse-default-pert-coeff+ +moe-sparse-default-min-margin+) => #f)
       (check (moe-margin-certified? 3.1 6.27 +moe-sparse-default-pert-coeff+ +moe-sparse-default-min-margin+) => #f)
