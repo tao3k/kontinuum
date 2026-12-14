@@ -10,7 +10,8 @@
                  agentic-ai-lab-ai-agentic-context-kv-structural-admit)
         "./lattice.ss"
         "./hit-lattice.ss"
-        "./pyramidal-index.ss")
+        "./pyramidal-index.ss"
+        "./thermodynamic-router.ss")
 
 (export
   StructuralKvHitLattice.
@@ -51,7 +52,10 @@
   build: ics-build-pyramidal-index
   query-surviving: ics-pyramidal-query-surviving
   verify-zero-false-skip: ics-pyramidal-verify-zero-false-skip
-  estimate-three-million-evals: ics-pyramidal-estimate-three-million-evals)
+  estimate-three-million-evals: ics-pyramidal-estimate-three-million-evals
+  budgeted-anchor-pins: ics-budgeted-anchor-pins
+  stage-one-route: ics-pyramidal-stage-one-route
+  certify-thermodynamic-route: ics-pyramidal-certify-thermodynamic-route)
 
 (.def structural-kv-hit-lattice-feature
   feature: 'structural-kv-hit-lattice

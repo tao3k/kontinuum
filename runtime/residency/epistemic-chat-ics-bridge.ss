@@ -38,12 +38,14 @@
         :tao3k/kontinuum/runtime/inference-context/lifecycle
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/thermodynamic-router
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
 
 (export
   (struct-out epistemic-chat-ics-silicon-audit)
+  (struct-out epistemic-chat-ics-thermo-audit)
   (struct-out epistemic-chat-ics-turn-report)
   (struct-out epistemic-chat-ics-bridge)
   open-epistemic-chat-ics-bridge
@@ -55,6 +57,7 @@
   epistemic-chat-ics-recall-cold!
   epistemic-chat-ics-retract-causal-cone!
   epistemic-chat-ics-live-pyramidal-audit!
+  epistemic-chat-ics-live-thermodynamic-audit!
   epistemic-chat-ics-dual-jump!
   epistemic-chat-ics-endorse-trigger!
   epistemic-chat-ics-run-turn!
@@ -71,6 +74,23 @@
    (hybrid-dom-layers : :fixnum)
    (mean-box-slack    : :flonum)
    (mean-hybrid-slack : :flonum))
+  transparent: #t
+  final: #t)
+
+(defstruct epistemic-chat-ics-thermo-audit
+  ((live-positions          : :fixnum)
+   (audited-layers          : :fixnum)
+   (total-blocks            : :fixnum)
+   (selected-blocks         : :fixnum)
+   (routing-track           : :symbol)
+   (top-m                   : :fixnum)
+   (argmax-preserved-layers : :fixnum)
+   (mean-retained-mass      : :flonum)
+   (min-retained-mass       : :flonum)
+   (mean-l1-error-bound     : :flonum)
+   (mean-concentration-gain : :flonum)
+   (mean-kv-reduction       : :flonum)
+   (admissible-layers       : :fixnum))
   transparent: #t
   final: #t)
 
@@ -364,6 +384,78 @@
           (%cas-update! b.audits-box (lambda (_old) rep))
           rep)))))
 
+;; Model-blind live Metal 3 Two-Stage Pyramidal-to-Thermodynamic Silicon audit
+;; over ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
+;; `TwoStageThermodynamicSiliconRoutingSafety.lean` Theorems 1-7 & `[RED-NEG 96..100]`).
+;; Strictly read-only telemetry — NEVER alters the primary `0-ULP` decode output!
+(def (epistemic-chat-ics-live-thermodynamic-audit!
+       (bridge : epistemic-chat-ics-bridge)
+       (live-positions : :fixnum)
+       (top-m : :fixnum)
+       routing-track: (routing-track +ics-routing-star-causal-routed-top-m+)
+       pin-sink?: (pin-sink? #t)
+       pin-recent?: (pin-recent? #t)) => epistemic-chat-ics-thermo-audit
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (if (or (not (epistemic-chat-driver? b.chat-drv-opt))
+            (not (ics-gpu-topology? b.topology-opt))
+            (fx<= live-positions 0))
+      (make-epistemic-chat-ics-thermo-audit
+        0 0 0 0 routing-track top-m 0 0.0 0.0 0.0 1.0 1.0 0)
+      (let* ((prog (model-session-graph
+                     (epistemic-chat-driver-sess (:- b.chat-drv-opt epistemic-chat-driver))))
+             (topo (:- b.topology-opt ics-gpu-topology))
+             (layers (ics-gpu-topology-attn-layers topo))
+             (n-layers (vector-length layers))
+             (audited 0)
+             (tot-blks 0)
+             (sel-blks 0)
+             (amax-ok 0)
+             (admit-ok 0)
+             (sum-ret 0.0)
+             (min-ret 1.0)
+             (sum-l1 0.0)
+             (sum-gain 0.0)
+             (sum-red 0.0))
+        (do ((li 0 (fx+ li 1))) ((fx>= li n-layers))
+          (let ((ly (vector-ref layers li)))
+            (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
+              (let-values (((idx keys-f32)
+                            (ics-build-live-layer-pyramid prog ly live-positions)))
+                (let* ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
+                       (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly)))
+                       (n0    (vector-length (ics-pyramid-index-level-zero idx)))
+                       (eff-m (fxmax 1 (fxmin top-m n0)))
+                       (rt    (ics-pyramidal-stage-one-route
+                                idx q-f32 scale eff-m
+                                routing-track: routing-track
+                                pin-sink?: pin-sink?
+                                pin-recent?: pin-recent?))
+                       (cert  (ics-pyramidal-certify-thermodynamic-route
+                                idx keys-f32 q-f32 scale rt))
+                       (ret   (ics-silicon-thermo-cert-retained-mass cert)))
+                  (set! audited (fx+ audited 1))
+                  (set! tot-blks (fx+ tot-blks n0))
+                  (set! sel-blks (fx+ sel-blks (length (ics-silicon-thermo-route-selected-leaves rt))))
+                  (when (ics-silicon-thermo-cert-argmax-preserved? cert)
+                    (set! amax-ok (fx+ amax-ok 1)))
+                  (when (ics-silicon-thermo-cert-strict-track-admissible? cert)
+                    (set! admit-ok (fx+ admit-ok 1)))
+                  (set! sum-ret (fl+ sum-ret ret))
+                  (when (fl< ret min-ret) (set! min-ret ret))
+                  (set! sum-l1 (fl+ sum-l1 (ics-silicon-thermo-cert-l1-error-bound cert)))
+                  (set! sum-gain (fl+ sum-gain (ics-silicon-thermo-cert-concentration-gain cert)))
+                  (set! sum-red (fl+ sum-red (ics-silicon-thermo-route-kv-block-reduction rt))))))))
+        (let ((inv-l (if (fx> audited 0) (fl/ 1.0 (exact->inexact audited)) 0.0)))
+          (make-epistemic-chat-ics-thermo-audit
+            live-positions audited tot-blks sel-blks routing-track top-m
+            amax-ok
+            (fl* sum-ret inv-l)
+            (if (fx> audited 0) min-ret 0.0)
+            (fl* sum-l1 inv-l)
+            (if (fx> audited 0) (fl* sum-gain inv-l) 1.0)
+            (if (fx> audited 0) (fl* sum-red inv-l) 1.0)
+            admit-ok))))))
+
 ;; Execute F9 Dual-Channel Graph Jump (`ISO GQL` U `Pyramidal` + `SCC=0` `RESONATED_WITH`
 ;; writeback) atomically on the bridge's SSOT `org-context-snapshot`.
 (def (epistemic-chat-ics-dual-jump!
@@ -490,6 +582,7 @@
   recall-cold!:        epistemic-chat-ics-recall-cold!
   retract-causal-cone!: epistemic-chat-ics-retract-causal-cone!
   live-audit!:         epistemic-chat-ics-live-pyramidal-audit!
+  live-thermo-audit!:  epistemic-chat-ics-live-thermodynamic-audit!
   dual-jump!:          epistemic-chat-ics-dual-jump!
   endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
   run-turn!:           epistemic-chat-ics-run-turn!

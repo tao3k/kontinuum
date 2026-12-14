@@ -27,6 +27,7 @@
         "features/structural-kv-hit-lattice/hit-lattice"
         "features/structural-kv-hit-lattice/subspace-bounds"
         "features/structural-kv-hit-lattice/pyramidal-index"
+        "features/structural-kv-hit-lattice/thermodynamic-router"
         "features/structural-kv-hit-lattice/types"
         "features/structural-kv-hit-lattice/objects"
         "features/structural-kv-hit-lattice/interface"
