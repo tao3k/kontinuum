@@ -19,9 +19,16 @@
         (only-in :clan/poo/object .def .@ .ref)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
+                 certified-super32-bank
+                 certified-super32-bank?
+                 certified-super32-bank-set-org-anchors!)
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
                  with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
@@ -53,6 +60,8 @@
   (import: :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store)
   epistemic-chat-emmu-kv-plan-org-turn
   epistemic-chat-emmu-kv-plan-org-layer
+  epistemic-chat-emmu-kv-project-span-anchors
+  epistemic-chat-emmu-kv-mount-org-sections!
   epistemic-chat-emmu-kv-run-org-turn!
   epistemic-chat-emmu-kv-run-org-layer!
   epistemic-chat-emmu-kv-dual-gql-jump
@@ -399,58 +408,75 @@
                     (error "epistemic-chat-emmu-kv: UMA budget / EMUU-KV arena full on section" sid))
                   (values nb slen 0 (fl+ b1 b2) pm1))))))))))
 
-(def (%run-org-sections!
+;; Theorem OG-1a..1c (`ZeroRecompileMorphAndOrgGqlMconeSafety.lean`):
+;; Project exact mounted `EMUU-KV` token spans `((section-id tok-start tok-end stratum dlevel) ...)`
+;; for Stratum-0 anchors, awakened `L3` sections, and explicit ISO GQL-reachable IDs into sorted
+;; unique physical `Super32` block indices `[floor(tok-start/32) .. floor((tok-end - 1)/32)]`.
+(def (epistemic-chat-emmu-kv-project-span-anchors
+       (mounted-spans : :list)
+       gql-anchor-ids: (gql-ids : :list := '())) => :list
+  (let ((seen (make-hash-table-eqv))
+        (out  '()))
+    (for-each
+      (lambda (sp)
+        (let* ((sid  (list-ref sp 0))
+               (t0   (:- (list-ref sp 1) :fixnum))
+               (t1   (:- (list-ref sp 2) :fixnum))
+               (str  (:- (list-ref sp 3) :fixnum))
+               (dlv  (list-ref sp 4)))
+          (when (and (fx< t0 t1)
+                     (or (fx= str 0)
+                         (eq? dlv 'l3)
+                         (member sid gql-ids)))
+            (let ((b0 (fxarithmetic-shift-right t0 5))
+                  (b1 (fxarithmetic-shift-right (fx- t1 1) 5)))
+              (do ((b b0 (fx+ b 1))) ((fx> b b1))
+                (unless (hash-get seen b)
+                  (hash-put! seen b #t)
+                  (set! out (cons b out))))))))
+      mounted-spans)
+    (c4-stable-sort out fx<)))
+
+;; Auto-sync exact mounted `ISO GQL` + `Stratum-0` `Super32` anchor blocks into `drv`'s
+;; attached Law 7 `CertifiedSuper32AttentionBank.` (if present on `C4RewriterStack.`).
+(def (%sync-certified-org-anchors! (drv : epistemic-chat-driver) (anchor-blocks : :list)) => :fixnum
+  (let ((bank (c4-rewriter-stack-active-certified-super32 (epistemic-chat-driver-c4-stack drv))))
+    (if (certified-super32-bank? bank)
+      (certified-super32-bank-set-org-anchors! (:- bank certified-super32-bank) anchor-blocks)
+      0)))
+
+;; Single-Source-of-Truth Metal 3 `EMUU-KV` Mounting of Resolved OrgContext Sections:
+;; mounts Stratum-0 Anchor + canonical sibling slabs (reusing warm slabs with `0` prefill),
+;; optionally prefills a trailing `query-prefix-toks`, computes exact physical `mounted-spans`,
+;; and AUTOMATICALLY uploads `ISO GQL` + `Stratum-0` `Super32` anchor blocks to silicon!
+;; Shared by BOTH `B = 1` serial `%run-org-sections!` AND `K = 1` `OrgGqlMconeCompiler.`!
+(def (epistemic-chat-emmu-kv-mount-org-sections!
        (ekv : epistemic-chat-ics-emmu-kv)
        (sections : :list)
        egraph
        prog-rec
-       (fallback-text : :t)
-       (query-text : :string)
-       (max-tokens : :fixnum)
-       (tenant : ics-tenant-scope)) => ics-emmu-kv-turn-report
+       (tenant : ics-tenant-scope)
+       query-prefix-toks: (q-pf-toks : :list := '())
+       gql-anchor-ids:    (gql-anchor-ids : :list := '())
+       require-exact-kv?: (req-exact-kv? : :boolean := #f))
   (using (e ekv :- epistemic-chat-ics-emmu-kv)
     (unless (and (epistemic-chat-ics-bridge? e.bridge-opt)
                  (epistemic-chat-driver?
                    (epistemic-chat-ics-bridge-chat-drv-opt (:- e.bridge-opt epistemic-chat-ics-bridge)))
                  (ics-gpu-topology? e.topology-opt))
-      (error "epistemic-chat-emmu-kv: requires live EpistemicChatIcsBridge"))
-    (let* ((br   (:- e.bridge-opt epistemic-chat-ics-bridge))
-           (drv  (:- (epistemic-chat-ics-bridge-chat-drv-opt br) epistemic-chat-driver))
-           (sess (epistemic-chat-driver-sess drv))
-           (prog (model-session-graph sess))
-           (pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
-           (topo (:- e.topology-opt ics-gpu-topology))
+      (error "epistemic-chat-emmu-kv-mount-org-sections!: requires live EpistemicChatIcsBridge"))
+    (let* ((br       (:- e.bridge-opt epistemic-chat-ics-bridge))
+           (drv      (:- (epistemic-chat-ics-bridge-chat-drv-opt br) epistemic-chat-driver))
+           (sess     (epistemic-chat-driver-sess drv))
+           (prog     (model-session-graph sess))
+           (pool     (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+           (topo     (:- e.topology-opt ics-gpu-topology))
            (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
-           (plan (%plan-org-sections ekv sections egraph prog-rec tenant 'auto))
-           (q-toks (model-session-encode-text sess query-text))
-           (q-len  (length q-toks)))
-      (when (fx< q-len 2)
-        (error "epistemic-chat-emmu-kv: query must tokenize to >= 2 tokens" q-len))
+           (plan     (%plan-org-sections ekv sections egraph prog-rec tenant 'auto)))
       (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
       (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
       (if (not (ics-emmu-kv-turn-plan-admitted? plan))
-        (let* ((tp0      (%now-ms))
-               (raw-txt  (if (string? fallback-text)
-                           fallback-text
-                           (string-join (map ics-org-section-slice-raw-text sections) "")))
-               (all-toks (append (model-session-encode-text sess raw-txt) q-toks))
-               (n        (length all-toks))
-               (n-pf     (fx- n 1))
-               (s32      (%list->s32 (%take-first all-toks n-pf))))
-          (model-session-reset! sess)
-          (with-six-law-oopp-context
-            (lambda () (model-session-prefill-delta! sess s32 n-pf))
-            verify-track: (%emmu-verify-track->six-law e.verify-track)
-            capturing-emmu-slab?: #f)
-          (let ((pfms (flmax 0.0 (fl- (%now-ms) tp0))))
-            (set! (epistemic-chat-driver-cur-tok drv) (list-ref all-toks n-pf))
-            (set! (epistemic-chat-driver-tape-ids drv) all-toks)
-            (%seed-wave-drafters! drv all-toks)
-            (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
-              (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
-                (make-ics-emmu-kv-turn-report
-                  plan rtxt rids n n-pf 0 0.0 pfms dms nanc
-                  (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))
+        (values plan 0 '() '() '() 0 0 0.0 0.0)
         (let-values (((anchor _sibs) (ics-partition-org-sections sections)))
           (let* ((after-edges (ics-org-sections-after-edges sections))
                  (canon  (ics-emmu-kv-turn-plan-canonical-sections plan))
@@ -463,8 +489,6 @@
               (set! sk-tot (fx+ sk-tot a-sk))
               (set! bl-ms  (fl+ bl-ms a-bl))
               (set! pf-ms  (fl+ pf-ms a-pm))
-              ;; Pre-pass Mode 3 cross-layer `:AFTER:` DRed invalidation BEFORE resolving hits
-              ;; (uses `raw-content-digest` so `L1 -> L3` wake-up triggers 0 spurious evictions!).
               (let ((anc-dig (ics-emmu-kv-slot-binding-anchor-digest anc-bn)))
                 (for-each
                   (lambda (sec)
@@ -485,65 +509,162 @@
                     (set! pf-ms  (fl+ pf-ms spm))
                     (set! sec-bindings (cons bn sec-bindings))))
                 canon)
-            (let* ((p-anc       (ics-emmu-kv-slot-binding-token-len anc-bn))
-                   (ordered-bns (reverse sec-bindings))
-                   (sum-sec     (let lp ((xs ordered-bns) (acc 0))
-                                  (if (null? xs) acc
-                                      (lp (cdr xs) (fx+ acc (ics-emmu-kv-slot-binding-token-len (car xs)))))))
-                   (tot-ctx     (fx+ p-anc sum-sec))
-                   (q-pf-n      (fx- q-len 1))
-                   (tot-all     (fx+ tot-ctx q-pf-n))
-                   (pin-ids     (cons (ics-emmu-kv-slot-binding-slot-id anc-bn)
-                                      (map ics-emmu-kv-slot-binding-slot-id ordered-bns))))
-              (epistemic-chat-emmu-kv-set-pins! ekv pin-ids)
-              (let ((tb0 (%now-ms)))
-                (unless (ics-mount-emmu-kv-slab!
-                          prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 tot-all)
-                  (error "epistemic-chat-emmu-kv: final anchor EMUU-KV mount rejected" tot-all))
-                (let lp ((xs ordered-bns) (cursor p-anc))
-                  (when (pair? xs)
-                    (let* ((bn  (car xs))
-                           (len (ics-emmu-kv-slot-binding-token-len bn)))
+              (let* ((p-anc       (ics-emmu-kv-slot-binding-token-len anc-bn))
+                     (ordered-bns (reverse sec-bindings))
+                     (sum-sec     (let lp ((xs ordered-bns) (acc 0))
+                                    (if (null? xs) acc
+                                        (lp (cdr xs) (fx+ acc (ics-emmu-kv-slot-binding-token-len (car xs)))))))
+                     (tot-ctx     (fx+ p-anc sum-sec))
+                     (q-pf-n      (length q-pf-toks))
+                     (tot-all     (fx+ tot-ctx q-pf-n))
+                     (pin-ids     (cons (ics-emmu-kv-slot-binding-slot-id anc-bn)
+                                        (map ics-emmu-kv-slot-binding-slot-id ordered-bns)))
+                     (mounted-sp
+                      (let lp-m ((xs ordered-bns) (cur p-anc)
+                                 (acc (list (list (ics-emmu-kv-slot-binding-section-id anc-bn)
+                                                  0 p-anc 0
+                                                  (ics-emmu-kv-slot-binding-disclosure-level anc-bn)))))
+                        (if (null? xs)
+                          (reverse acc)
+                          (let* ((bn (car xs))
+                                 (ln (ics-emmu-kv-slot-binding-token-len bn)))
+                            (lp-m (cdr xs) (fx+ cur ln)
+                                  (cons (list (ics-emmu-kv-slot-binding-section-id bn)
+                                              cur (fx+ cur ln) 1
+                                              (ics-emmu-kv-slot-binding-disclosure-level bn))
+                                        acc))))))
+                     (anc-blks    (epistemic-chat-emmu-kv-project-span-anchors
+                                    mounted-sp gql-anchor-ids: gql-anchor-ids))
+                     (ctx-toks    (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
+                                          (apply append (map ics-emmu-kv-slot-binding-token-ids ordered-bns))
+                                          q-pf-toks))
+                     (keep-unif?  (or req-exact-kv?
+                                      (certified-super32-bank?
+                                        (c4-rewriter-stack-active-certified-super32
+                                          (epistemic-chat-driver-c4-stack drv))))))
+                (if (not (ics-emmu-kv-slab-mount-admissible? topo 0 tot-ctx (fxmax 1 tot-all)))
+                  ;; Fail-closed SWA-window wraparound guard (`[RED-NEG 96]`): when total assembled
+                  ;; Org context exceeds an SWA layer's ring window (e.g. `> 1024` on Gemma-4),
+                  ;; fall back seamlessly to exact uniform linear prefill while STILL uploading the
+                  ;; exact ISO GQL + Stratum-0 physical `anchor_mask` into `CertifiedSuper32`!
+                  (let ((tp0 (%now-ms)))
+                    (model-session-reset! sess)
+                    (when (fx> tot-all 0)
+                      (with-six-law-oopp-context
+                        (lambda () (model-session-prefill-delta! sess (%list->s32 ctx-toks) tot-all))
+                        verify-track: (if keep-unif?
+                                        +six-law-track-flat-strict-zero-ulp+
+                                        (%emmu-verify-track->six-law e.verify-track))
+                        capturing-emmu-slab?: keep-unif?))
+                    (set! pf-ms (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
+                    (set! pf-tot tot-all)
+                    (set! sk-tot 0)
+                    (%sync-certified-org-anchors! drv anc-blks)
+                    (values plan tot-all ctx-toks mounted-sp anc-blks pf-tot sk-tot bl-ms pf-ms))
+                  (begin
+                    (epistemic-chat-emmu-kv-set-pins! ekv pin-ids)
+                    (let ((tb0 (%now-ms)))
                       (unless (ics-mount-emmu-kv-slab!
-                                prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt bn) cursor tot-all)
-                        (error "epistemic-chat-emmu-kv: section EMUU-KV mount rejected" cursor len tot-all))
-                      (when (and has-gdn? (fx= (length ordered-bns) 1))
-                        (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id bn)))
-                      (lp (cdr xs) (fx+ cursor len)))))
-                (gpu-prog-set-pos! prog tot-ctx)
-                (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0)))))
-              (let* ((q-s32     (%list->s32 (%take-first q-toks q-pf-n)))
-                     ;; Theorem SL-4 & `[RED-NEG-SL-3]`: Stratum-0 Anchor `[0, p-anc)` & mounted
-                     ;; awakened `L3` Stratum-1 spans are unconditionally pinned in OOPP spine masks!
-                     (org-spans (let lp-sp ((xs ordered-bns) (cur p-anc) (acc (list (cons 0 p-anc))))
-                                  (if (null? xs)
-                                    (reverse acc)
-                                    (let* ((bn (car xs))
-                                           (ln (ics-emmu-kv-slot-binding-token-len bn))
-                                           (lv (ics-emmu-kv-slot-binding-disclosure-level bn)))
-                                      (lp-sp (cdr xs) (fx+ cur ln)
-                                             (if (eq? lv 'l3) (cons (cons cur (fx+ cur ln)) acc) acc))))))
-                     (tp0       (%now-ms)))
-                (with-six-law-oopp-context
-                  (lambda () (model-session-prefill-delta! sess q-s32 tot-all))
-                  verify-track: (%emmu-verify-track->six-law e.verify-track)
-                  capturing-emmu-slab?: #f
-                  org-spine-spans: org-spans)
-                (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
-                (set! pf-tot (fx+ pf-tot q-pf-n))
-                (let ((full-tape (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
-                                         (apply append (map ics-emmu-kv-slot-binding-token-ids ordered-bns))
-                                         q-toks)))
-                  (set! (epistemic-chat-driver-cur-tok drv) (list-ref q-toks q-pf-n))
-                  (set! (epistemic-chat-driver-tape-ids drv) full-tape)
-                  (%seed-wave-drafters! drv full-tape)
-                  (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
-                    (epistemic-chat-emmu-kv-set-pins! ekv '())
-                    (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
-                      (make-ics-emmu-kv-turn-report
-                        plan rtxt rids (fx+ tot-ctx q-len) pf-tot sk-tot
-                        bl-ms pf-ms dms nanc
-                        (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))))))))))
+                                prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 (fxmax 1 tot-all))
+                        (error "epistemic-chat-emmu-kv: final anchor EMUU-KV mount rejected" tot-all))
+                      (let lp ((xs ordered-bns) (cursor p-anc))
+                        (when (pair? xs)
+                          (let* ((bn  (car xs))
+                                 (len (ics-emmu-kv-slot-binding-token-len bn)))
+                            (unless (ics-mount-emmu-kv-slab!
+                                      prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt bn) cursor (fxmax 1 tot-all))
+                              (error "epistemic-chat-emmu-kv: section EMUU-KV mount rejected" cursor len tot-all))
+                            (when (and has-gdn? (fx= (length ordered-bns) 1))
+                              (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id bn)))
+                            (lp (cdr xs) (fx+ cursor len)))))
+                      (gpu-prog-set-pos! prog tot-ctx)
+                      (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0)))))
+                    (when (fx> q-pf-n 0)
+                      (let* ((q-s32     (%list->s32 q-pf-toks))
+                             (org-spans (let lp-sp ((xs mounted-sp) (acc '()))
+                                          (if (null? xs) (reverse acc)
+                                            (let ((sp (car xs)))
+                                              (lp-sp (cdr xs)
+                                                     (if (or (fx= (list-ref sp 3) 0) (eq? (list-ref sp 4) 'l3))
+                                                       (cons (cons (list-ref sp 1) (list-ref sp 2)) acc)
+                                                       acc))))))
+                             (tp0       (%now-ms)))
+                        (with-six-law-oopp-context
+                          (lambda () (model-session-prefill-delta! sess q-s32 tot-all))
+                          verify-track: (if keep-unif?
+                                          +six-law-track-flat-strict-zero-ulp+
+                                          (%emmu-verify-track->six-law e.verify-track))
+                          capturing-emmu-slab?: keep-unif?
+                          org-spine-spans: org-spans)
+                        (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
+                        (set! pf-tot (fx+ pf-tot q-pf-n))))
+                    ;; Automatically upload exact ISO GQL + Stratum-0 physical blocks into `CertifiedSuper32`!
+                    (%sync-certified-org-anchors! drv anc-blks)
+                    (values plan tot-all ctx-toks mounted-sp anc-blks pf-tot sk-tot bl-ms pf-ms)))))))))))
+
+(def (%run-org-sections!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (sections : :list)
+       egraph
+       prog-rec
+       (fallback-text : :t)
+       (query-text : :string)
+       (max-tokens : :fixnum)
+       (tenant : ics-tenant-scope)
+       gql-anchor-ids: (gql-anchor-ids : :list := '())) => ics-emmu-kv-turn-report
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (unless (and (epistemic-chat-ics-bridge? e.bridge-opt)
+                 (epistemic-chat-driver?
+                   (epistemic-chat-ics-bridge-chat-drv-opt (:- e.bridge-opt epistemic-chat-ics-bridge)))
+                 (ics-gpu-topology? e.topology-opt))
+      (error "epistemic-chat-emmu-kv: requires live EpistemicChatIcsBridge"))
+    (let* ((br     (:- e.bridge-opt epistemic-chat-ics-bridge))
+           (drv    (:- (epistemic-chat-ics-bridge-chat-drv-opt br) epistemic-chat-driver))
+           (sess   (epistemic-chat-driver-sess drv))
+           (q-toks (model-session-encode-text sess query-text))
+           (q-len  (length q-toks))
+           (q-pf-n (fx- q-len 1)))
+      (when (fx< q-len 2)
+        (error "epistemic-chat-emmu-kv: query must tokenize to >= 2 tokens" q-len))
+      (let-values (((plan tot-all ctx-toks _msp _ablks pf-tot sk-tot bl-ms pf-ms)
+                    (epistemic-chat-emmu-kv-mount-org-sections!
+                      ekv sections egraph prog-rec tenant
+                      query-prefix-toks: (%take-first q-toks q-pf-n)
+                      gql-anchor-ids: gql-anchor-ids)))
+        (if (not (ics-emmu-kv-turn-plan-admitted? plan))
+          (let* ((tp0      (%now-ms))
+                 (raw-txt  (if (string? fallback-text)
+                             fallback-text
+                             (string-join (map ics-org-section-slice-raw-text sections) "")))
+                 (all-toks (append (model-session-encode-text sess raw-txt) q-toks))
+                 (n        (length all-toks))
+                 (n-pf     (fx- n 1))
+                 (s32      (%list->s32 (%take-first all-toks n-pf))))
+            (model-session-reset! sess)
+            (with-six-law-oopp-context
+              (lambda () (model-session-prefill-delta! sess s32 n-pf))
+              verify-track: (%emmu-verify-track->six-law e.verify-track)
+              capturing-emmu-slab?: #f)
+            (let ((fpfms (flmax 0.0 (fl- (%now-ms) tp0))))
+              (set! (epistemic-chat-driver-cur-tok drv) (list-ref all-toks n-pf))
+              (set! (epistemic-chat-driver-tape-ids drv) all-toks)
+              (%seed-wave-drafters! drv all-toks)
+              (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
+                (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
+                  (make-ics-emmu-kv-turn-report
+                    plan rtxt rids n n-pf 0 0.0 fpfms dms nanc
+                    (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))
+          (let ((full-tape (append ctx-toks (list (list-ref q-toks q-pf-n)))))
+            (set! (epistemic-chat-driver-cur-tok drv) (list-ref q-toks q-pf-n))
+            (set! (epistemic-chat-driver-tape-ids drv) full-tape)
+            (%seed-wave-drafters! drv full-tape)
+            (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
+              (epistemic-chat-emmu-kv-set-pins! ekv '())
+              (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
+                (make-ics-emmu-kv-turn-report
+                  plan rtxt rids (fx+ tot-all 1) pf-tot sk-tot
+                  bl-ms pf-ms dms nanc
+                  (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))))))
 
 (def (epistemic-chat-emmu-kv-run-org-turn!
        (ekv : epistemic-chat-ics-emmu-kv)
@@ -589,8 +710,15 @@
       (let-values (((sections egraph prog-rec)
                     (%compose-layer-sections-and-graph
                       res progressive? wake-ids k-cap gql-seed-ids gql-relations gql-max-hops)))
-        (values (%run-org-sections! ekv sections egraph prog-rec #f query-text max-tokens tenant)
-                res)))))
+        (let ((gql-aids (if (and egraph (pair? gql-seed-ids))
+                          (ics-resolve-gql-wake-property-ids
+                            egraph
+                            ((.@ OrgGqlJumpMaterializer. org-graph-hop-reachable)
+                             egraph gql-seed-ids gql-relations gql-max-hops))
+                          wake-ids)))
+          (values (%run-org-sections! ekv sections egraph prog-rec #f query-text max-tokens tenant
+                                      gql-anchor-ids: gql-aids)
+                  res))))))
 
 (def (epistemic-chat-emmu-kv-dual-gql-jump
        (plan : ics-emmu-kv-turn-plan)

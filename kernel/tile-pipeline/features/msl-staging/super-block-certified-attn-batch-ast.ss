@@ -169,8 +169,11 @@
        (decl uint local_blks   (bit-and sl_pack (u 65535)))
        (decl uint kv_cap       (field p1 z))
        (decl float scale       (call-t as_type (float) (field p2 x)))
-       (decl float eps_mass    (call-t as_type (float) (field p2 y)))
-       (decl float z_alpha     (call-t as_type (float) (field p2 z)))
+       ;; Zero-Recompile GPU Certificate Morph (`Theorem ZM-1a/1b`): read live per-layer
+       ;; Theorem C-13 `(eps_mass, z_alpha)` from `wave_ctrl[8 + 2*lidx .. 9 + 2*lidx]`.
+       (decl uint  lidx        (field p2 y))
+       (decl float eps_mass    (call-t as_type (float) (ref wave_ctrl (+ (u 8) (shl lidx (u 1))))))
+       (decl float z_alpha     (call-t as_type (float) (ref wave_ctrl (+ (u 9) (shl lidx (u 1))))))
        (decl uint pos0         (ref wave_ctrl (u 0)))
        (decl uint raw_hb       (ref wave_ctrl (u 1)))
        (decl uint B            (ref wave_ctrl (u 2)))

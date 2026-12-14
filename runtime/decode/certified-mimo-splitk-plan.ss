@@ -118,7 +118,11 @@
    ;; Per-dyadic-batch-class cached Split-K `(P_ex, P_mid)` (`cls 0..4` for `B in {1,2,4,8,16}`)
    ;; so alternating `B=1 <-> B=4 <-> B=8 <-> B=16` NEVER wipes the tape cache!
    (cls-p-ex      : :u32vector)
-   (cls-p-mid     : :u32vector))
+   (cls-p-mid     : :u32vector)
+   ;; Appended at tail for binary ABI safety (`Theorem ZM-1b`): once promoted to 3-stage
+   ;; unified certified Split-K tape, all `Argmax <-> BoundedKl <-> ZeroUlp` morphs happen
+   ;; in-place via `wave_ctrl` with ZERO CPU tape recompiles!
+   (unified-cert-tape? : :boolean))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#certified-mimo-splitk-bundle)
@@ -145,7 +149,7 @@
     (if (not has-layers?)
       (make-certified-mimo-splitk-bundle
         pe128 pe256 pe512 pa128 pa256 pa512 pm128 pm256 pm512 pred
-        -1 -1 0 1 1 #f 0 0 #f (make-u32vector 5 0) (make-u32vector 5 0))
+        -1 -1 0 1 1 #f 0 0 #f (make-u32vector 5 0) (make-u32vector 5 0) #f)
       (let* ((po-b  (fx* max-batch max-hq +certified-mimo-max-total-splits+ max-d 4))
              (pml-b (fx* max-batch max-hq +certified-mimo-max-total-splits+ 8))
              (po    (gpu-prog-alloc-raw-buf! prog (fxmax 256 po-b) 0))
@@ -157,7 +161,7 @@
         (make-certified-mimo-splitk-bundle
           pe128 pe256 pe512 pa128 pa256 pa512 pm128 pm256 pm512 pred
           po pml (fx+ po-b pml-b) 1 1 #f 0 0 #f
-          (make-u32vector 5 0) (make-u32vector 5 0))))))
+          (make-u32vector 5 0) (make-u32vector 5 0) #f)))))
 
 (def (certified-mimo-bundle-free! prog (m : certified-mimo-splitk-bundle)) => :void
   (using (mb m :- certified-mimo-splitk-bundle)
@@ -222,13 +226,14 @@
        (B : :fixnum) (h-q : :fixnum) (h-kv : :fixnum) (d : :fixnum)
        (kv-cap : :fixnum) (cap-blks : :fixnum) (gated-q : :fixnum)
        (gq-aw : :fixnum) (sl-pack : :fixnum)
-       (scale-u32 : :integer) (eps-u32 : :integer) (za-u32 : :integer)
+       (scale-u32 : :integer) (lidx : :fixnum)
        (eps-m : :flonum) (z-alp : :flonum) (n-mid-est : :fixnum)
        (q-bid : :fixnum) (k-bid : :fixnum) (v-bid : :fixnum) (o-bid : :fixnum)
        (kmin-bid : :fixnum) (kmax-bid : :fixnum) (anc-bid : :fixnum)
        (stats-bid : :fixnum) (wctrl-bid : :fixnum)) => :fixnum
   (using (mb m :- certified-mimo-splitk-bundle)
-    (let* ((use-cert? (and (fl> eps-m 0.0) (fl< z-alp 1.0e5) (fx> n-mid-est 0)))
+    (let* ((want-cert? (and (fl> eps-m 0.0) (fl< z-alp 1.0e5) (fx> n-mid-est 0)))
+           (use-cert?  (or mb.unified-cert-tape? want-cert?))
            (gsize     (fxquotient h-q (fxmax 1 h-kv)))
            (plan-bid  (%active-plan-buf prog)))
       ;; Theorem EC-2 + SC-4: Patch `gy = ceil(gsize * B / qptg)` and reduce `gy = B`
@@ -308,7 +313,7 @@
                                     (10 ,(%h-dev wctrl-bid)))
                                   `((11 ,h-q ,h-kv ,Pm ,cap-blks)
                                     (12 ,gq-aw ,sl-pack ,kv-cap 0)
-                                    (13 ,scale-u32 ,eps-u32 ,za-u32 0)))))
+                                    (13 ,scale-u32 ,lidx 0 0)))))
                 (when (and col (fx> B 1))
                   (tape-patch-record-batch-ceil-div! col (fx+ bm 12) gsize 8)))
               ;; Stage C: Barrier-Free `0-SRAM` LSE Reduce over `Ptot = Pm + 1` partials!
@@ -321,5 +326,6 @@
                                   `((5 ,h-q ,d ,Ptot ,gated-q)))))
                 (when (and col (fx> B 1))
                   (tape-patch-record-batch-mul! col (fx+ br 12) 1)))
+              (set! mb.unified-cert-tape? #t)
               (set! mb.coll-waves (fx+ mb.coll-waves 1))
               1)))))))

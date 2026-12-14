@@ -497,8 +497,11 @@
        (decl uint local_blks   (bit-and sl_pack (u 65535)))
        (decl uint kv_cap       (field p1 z))
        (decl float scale       (call-t as_type (float) (field p2 x)))
-       (decl float eps_mass    (call-t as_type (float) (field p2 y)))
-       (decl float z_alpha     (call-t as_type (float) (field p2 z)))
+       ;; Zero-Recompile GPU Certificate Morph (`Theorem ZM-1a/1b`): read live per-layer
+       ;; Theorem C-13 `(eps_mass, z_alpha)` from `wave_ctrl[8 + 2*lidx .. 9 + 2*lidx]`.
+       (decl uint  lidx        (field p2 y))
+       (decl float eps_mass    (call-t as_type (float) (ref wave_ctrl (+ (u 8) (shl lidx (u 1))))))
+       (decl float z_alpha     (call-t as_type (float) (ref wave_ctrl (+ (u 9) (shl lidx (u 1))))))
        (decl uint hkv          (field tgid3 x))
        (decl uint q_grp        (field tgid3 y))
        (decl uint p_idx        (field tgid3 z))
@@ -530,9 +533,14 @@
        (decl float2 anc_ml (?: val (ref part_ml (+ (* row p_tot) (call ulong P_mid))) (call float2 (neg (f 1e+30)) (f 0.0))))
        (decl float m_floor (field anc_ml x))
        (decl float l_anc   (field anc_ml y))
-       ;; Theorem SC-2a: Exact Split-K Axiom I+ MGF Budget Division (`sum_{p < P_mid} <= eps_mass * l_anc`)
-       (decl float mass_budget (/ (* eps_mass l_anc) (call float P_mid)))
-       (decl float spike_cut   (call max (f 3.0) (neg (call log eps_mass))))
+       ;; Theorem SC-2a & ZM-1c: Exact Split-K Axiom I+ MGF Budget Division with fail-closed
+       ;; `eps_mass == 0` guard (`0` skipped blocks, `0` `log(0)` NaN on in-place `ZeroUlp` clamp!).
+       (decl float mass_budget (?: (and (> eps_mass (f 0.0)) (< z_alpha (f 1.0e5)))
+                                   (/ (* eps_mass l_anc) (call float P_mid))
+                                   (f 0.0)))
+       (decl float spike_cut   (?: (> eps_mass (f 0.0))
+                                   (call max (f 3.0) (neg (call log eps_mass)))
+                                   (f 1.0e30)))
        (decl float skipped_mass (f 0.0))
        (decl float m_sg    (neg (f 1e+30)))
        (decl float l_sg    (f 0.0))

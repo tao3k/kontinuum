@@ -125,9 +125,10 @@
           (c4-rewriter-stack-set-certified-super32! d.c4-stack tenc b)
           b)))))
 
-;; Dynamically switch the continuous `InformationCertificate.` on BOTH Law 7
-;; `CertifiedSuper32AttentionBank.` AND Law 8 `HolographicMoeCoRouter.` and
-;; re-sync `C4RewriterStack.` so compiled tapes adopt the new certificate cleanly.
+;; Dynamically morph the continuous `InformationCertificate.` IN-PLACE on GPU
+;; (`wave_ctrl` for Law 7 `CertifiedSuper32` + `ctrl_buf` for Law 8 `HolographicMoeCoRouter.`)
+;; with ZERO CPU tape recompiles (`Theorem ZM-1b`), invoking `c4-rewriter-stack-sync!`
+;; ONLY on a one-time Split-K structural promotion!
 (def (epistemic-chat-set-certified-certificate!
        (drv : epistemic-chat-driver)
        cert) => :boolean
@@ -136,12 +137,15 @@
     (if (and (not b) (not cr))
       #f
       (using (d drv :- epistemic-chat-driver)
-        (when b
-          (certified-super32-bank-set-certificate! (:- b certified-super32-bank) cert))
-        (when cr
-          (holographic-moe-corouter-set-certificate! (:- cr holographic-moe-corouter) cert))
-        (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv))
-        #t))))
+        (let ((need-sync? #f))
+          (when b
+            (when (certified-super32-bank-set-certificate! (:- b certified-super32-bank) cert)
+              (set! need-sync? #t)))
+          (when cr
+            (holographic-moe-corouter-set-certificate! (:- cr holographic-moe-corouter) cert))
+          (when need-sync?
+            (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv)))
+          #t)))))
 
 ;; Upload `OrgContext` / `ISO GQL` Causal-Star anchor blocks into `drv`'s attached bank.
 (def (epistemic-chat-set-certified-org-anchors!
@@ -253,20 +257,14 @@
           c)))))
 
 ;; Upload per-layer `(layer . expert)` holographic coordinates into `drv`'s attached
-;; `HolographicMoeCoRouter.` and sync `C4RewriterStack.` if `holo-active?` transitioned.
+;; `HolographicMoeCoRouter.` Plane 0 in-place (`ctrl_buf` updated, `0` CPU tape recompiles!).
 (def (epistemic-chat-sync-holographic-moe-coords!
        (drv : epistemic-chat-driver)
        (coords : :list)) => :fixnum
   (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
     (if (not cr)
       0
-      (using (d drv :- epistemic-chat-driver)
-        (let* ((c    (:- cr holographic-moe-corouter))
-               (ep0  (holographic-moe-corouter-cert-epoch c))
-               (nset (holographic-moe-corouter-upload-coords! c coords)))
-          (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
-            (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv)))
-          nset)))))
+      (holographic-moe-corouter-upload-coords! (:- cr holographic-moe-corouter) coords))))
 
 ;; Clear Planes 1 & 2 rolling SLC working-set ring on turn/tenant reset (`0` bleed!).
 (def (epistemic-chat-clear-holographic-slc-ring! (drv : epistemic-chat-driver)) => :void
@@ -275,20 +273,17 @@
       (holographic-moe-corouter-clear-slc-ring! (:- cr holographic-moe-corouter))))
   (void))
 
-;; Toggle in-silicon 2-wave rolling SLC ring on `drv`'s attached `HolographicMoeCoRouter.`.
+;; Toggle in-silicon 2-wave rolling SLC ring on `drv`'s attached `HolographicMoeCoRouter.`
+;; in-place (`ctrl_buf` updated, `0` CPU tape recompiles!).
 (def (epistemic-chat-set-holographic-slc-ring-enabled!
        (drv : epistemic-chat-driver)
        (on? : :boolean)) => :boolean
   (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
     (if (not cr)
       #f
-      (using (d drv :- epistemic-chat-driver)
-        (let* ((c   (:- cr holographic-moe-corouter))
-               (ep0 (holographic-moe-corouter-cert-epoch c)))
-          (holographic-moe-corouter-set-slc-ring-enabled! c on?)
-          (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
-            (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv)))
-          #t)))))
+      (begin
+        (holographic-moe-corouter-set-slc-ring-enabled! (:- cr holographic-moe-corouter) on?)
+        #t))))
 
 ;; Feed live wave Shannon predictive entropy (`h-bits`) into `gov` (`EntropyCertificateContinuumGovernor.`)
 ;; and atomically apply the resulting `InformationCertificate.` onto BOTH Law 7 `CertifiedSuper32`

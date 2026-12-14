@@ -13,12 +13,13 @@ import QuintProjection.IcsHolographicMoeCoRoutingSpec
 import QuintProjection.IcsEntropyCertifiedSlcCoRoutingSpec
 import QuintProjection.IcsLiveEntropyFeedbackCoRoutingSpec
 import QuintProjection.IcsIncrementalEnvelopeDualSensorSpec
+import QuintProjection.IcsZeroRecompileMorphOrgGqlMconeSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (14/14 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (15/15 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -81,6 +82,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_incremental_envelope_dual_sensor_spec.qnt"
       "ics_incremental_envelope_dual_sensor_spec"
-      (fun _ => IcsIncrementalEnvelopeDualSensor.artifact) ]
+      (fun _ => IcsIncrementalEnvelopeDualSensor.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_zero_recompile_morph_org_gql_mcone_spec.qnt"
+      "ics_zero_recompile_morph_org_gql_mcone_spec"
+      (fun _ => IcsZeroRecompileMorphOrgGqlMcone.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

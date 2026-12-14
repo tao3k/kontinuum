@@ -66,7 +66,10 @@
          (flags (fxior (if holo-on? 1 0)
                        (if slc-on? 4 0)
                        (fxarithmetic-shift-left (fxand nl #xFFFF) 8)))
+         (cbid  (holographic-moe-corouter-ctrl-buf-id cr))
+         (cu32  (u32vector a-q16 1 flags flq16))
          (tape  (make-u8vector 256 0)))
+    (gpu-prog-write-u32! prog cbid 0 cu32 4)
     (pack-gpu-dispatch-256b!
       tape 0 +gpu-disp-tg+ (holographic-moe-corouter-p-coroute cr)
       1 1 1 32 1 1
@@ -74,9 +77,9 @@
         (1 ,(%h-dev b-w))
         (2 ,(%h-dev (holographic-moe-corouter-mask-buf-id cr)))
         (3 ,(%h-dev (%active-plan-buf prog)))
-        (4 ,(%h-dev (holographic-moe-corouter-stats-buf-id cr))))
-      `((5 ,(%pack-u32x4 B K E ml))
-        (6 ,(%pack-u32x4 a-q16 1 flags flq16))))
+        (4 ,(%h-dev (holographic-moe-corouter-stats-buf-id cr)))
+        (5 ,(%h-dev cbid)))
+      `((6 ,(%pack-u32x4 B K E ml))))
     (let ((tk (gpu-prog-submit-tape! prog tape 1 0)))
       (check (fx>= tk 0) => #t)
       (check (gpu-prog-wait-ticket! prog tk) => 0)

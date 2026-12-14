@@ -20,12 +20,19 @@
 
 (import (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u32s->u8v-le pack-gpu-dispatch-256b!)
+                 f32->u32-bits u32s->u8v-le pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 cert-effective-super32-eps-mass
+                 cert-effective-super32-z-alpha
+                 cert-topology-adapted-eps-mass)
         "device-program.ss")
 
 (export
   u32-bits->f32-exact
   plan-incremental-env-sync
+  certified-wave-ctrl-total-words
+  certified-write-wave-ctrl-cert-table!
+  certified-upload-org-anchors-mask!
   certified-env-dispatch-range-1cb!
   CertifiedEnvelopeSync.)
 
@@ -86,6 +93,82 @@
       (else
        'noop))))
 
+;; Zero-Recompile In-Place GPU Certificate Morphing (`Theorem ZM-1a/1b`):
+;; `wave_ctrl` layout (`8 + 2 * n_global` `u32` words):
+;;   `[0..3]`: `[pos0, hist_blks, B, seq_len]`
+;;   `[4..7]`: `[base_eps_u32, base_z_u32, cert_flags, cert_epoch]`
+;;   `[8 + 2*i .. 9 + 2*i]`: per-layer Theorem C-13 `(eff_eps_u32, z_alpha_u32)`.
+(def (certified-wave-ctrl-total-words (n-layers : :fixnum)) => :fixnum
+  (fx+ 8 (fx* 2 (fxmax 1 n-layers))))
+
+(def (certified-write-wave-ctrl-cert-table!
+       prog
+       (wave-ctrl-buf-id : :fixnum)
+       (wave-ctrl-u32 : :u32vector)
+       cert
+       (n-total-layers : :fixnum)
+       (has-recurrent? : :boolean)
+       (layers : :vector)
+       (cert-epoch : :fixnum)
+       (allow-skip? : :boolean)
+       slot-scale-f32 slot-head-dim) => :void
+  (when (fx>= wave-ctrl-buf-id 0)
+    (let* ((nl      (vector-length layers))
+           (tot-w   (certified-wave-ctrl-total-words nl))
+           (base-ep (if allow-skip? (cert-effective-super32-eps-mass cert) 0.0))
+           (z-alp   (if allow-skip? (cert-effective-super32-z-alpha cert) 1.0e9))
+           (uses?   (and allow-skip? (fl> base-ep 0.0) (fl< z-alp 1.0e5)))
+           (za-u32  (f32->u32-bits (if uses? z-alp 1.0e9))))
+      (u32vector-set! wave-ctrl-u32 4 (f32->u32-bits (if uses? base-ep 0.0)))
+      (u32vector-set! wave-ctrl-u32 5 za-u32)
+      (u32vector-set! wave-ctrl-u32 6 (if uses? 1 0))
+      (u32vector-set! wave-ctrl-u32 7 (fxand cert-epoch #xFFFFFFFF))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+        (let* ((s     (vector-ref layers i))
+               (ep-l  (if uses?
+                        (cert-topology-adapted-eps-mass
+                          cert n-total-layers nl has-recurrent?
+                          (:- (slot-scale-f32 s) :flonum)
+                          (:- (slot-head-dim s) :fixnum))
+                        0.0))
+               (w-off (fx+ 8 (fx* 2 i))))
+          (u32vector-set! wave-ctrl-u32 w-off (f32->u32-bits ep-l))
+          (u32vector-set! wave-ctrl-u32 (fx+ w-off 1) za-u32)))
+      (when (fx= nl 0)
+        (u32vector-set! wave-ctrl-u32 8 0)
+        (u32vector-set! wave-ctrl-u32 9 za-u32))
+      (gpu-prog-write-u32! prog wave-ctrl-buf-id 0 wave-ctrl-u32 tot-w)))
+  (void))
+
+;; Upload `OrgContext` / `ISO GQL` Causal-Star anchor block bitmask onto each global layer.
+(def (certified-upload-org-anchors-mask!
+       prog
+       (layers : :vector)
+       (anchor-blocks : :list)
+       slot-anchor-words slot-cap-blocks slot-anchor-mask-bid slot-set-count!) => :fixnum
+  (let ((total 0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length layers)))
+      (let* ((s    (vector-ref layers i))
+             (aw   (:- (slot-anchor-words s) :fixnum))
+             (capb (:- (slot-cap-blocks s) :fixnum))
+             (bid  (:- (slot-anchor-mask-bid s) :fixnum))
+             (mask (make-u32vector aw 0))
+             (cnt  0))
+        (for-each
+          (lambda (blk)
+            (when (and (fixnum? blk) (fx>= blk 0) (fx< blk capb))
+              (let* ((wi  (fxarithmetic-shift-right blk 5))
+                     (bit (fxarithmetic-shift-left 1 (fxand blk 31)))
+                     (old (u32vector-ref mask wi)))
+                (when (fx= (fxand old bit) 0)
+                  (u32vector-set! mask wi (fxior old bit))
+                  (set! cnt (fx+ cnt 1))))))
+          anchor-blocks)
+        (gpu-prog-write-u32! prog bid 0 mask aw)
+        (slot-set-count! s cnt)
+        (set! total cnt)))
+    total))
+
 ;; Single-CB GPU envelope range builder (`kont_gqa_certified_env_range_f16`) over
 ;; blocks `[start-blk .. end-blk)` across all global layers in `layers`.
 ;; Each layer descriptor is read through caller-supplied zero-cycle accessors so
@@ -93,6 +176,7 @@
 (def (certified-env-dispatch-range-1cb!
        prog
        (p-env : :fixnum)
+       (wave-ctrl-bid : :fixnum)
        (layers : :vector)
        (start-blk : :fixnum)
        (end-blk : :fixnum)
@@ -125,9 +209,10 @@
                   tape cnt +dev-disp-tg+ p-env n-span h-kv 1 128 1 1
                   `((0 ,(%h-dev (:- (slot-k-bid s) :fixnum)))
                     (1 ,(%h-dev (:- (slot-kmin-bid s) :fixnum)))
-                    (2 ,(%h-dev (:- (slot-kmax-bid s) :fixnum))))
-                  `((3 ,(u32s->u8v-le (list h-kv eff-len dim kv-cap)))
-                    (4 ,(u32s->u8v-le (list eb cap-b sb 0)))))
+                    (2 ,(%h-dev (:- (slot-kmax-bid s) :fixnum)))
+                    (3 ,(%h-dev wave-ctrl-bid)))
+                  `((4 ,(u32s->u8v-le (list h-kv eff-len dim kv-cap)))
+                    (5 ,(u32s->u8v-le (list eb cap-b sb 0)))))
                 (set! cnt (fx+ cnt 1))
                 (slot-on-synced! s full? n-span eff-len cur-ep cur-cep cur-pep)))))
         (if (fx= cnt 0)

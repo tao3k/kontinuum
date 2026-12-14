@@ -113,10 +113,30 @@
    (mask-uploads      : :fixnum)
    (slc-ring-clears   : :fixnum)
    (emitted-dispatches : :fixnum)
-   (freed?            : :boolean))
+   (freed?            : :boolean)
+   ;; Appended at tail for binary ABI safety (`Theorem ZM-1b`): `16 B` GPU `ctrl_buf`
+   ;; (`[alpha_q16, spine_rows, flags_pack, min_q16]`) -> ZERO CPU tape recompiles!
+   (ctrl-buf-id       : :fixnum)
+   (ctrl-u32          : :u32vector))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#holographic-moe-corouter)
+
+(def (%write-corouter-ctrl! (c : holographic-moe-corouter)) => :void
+  (when (and c.supported? (not c.freed?) (fx>= c.ctrl-buf-id 0))
+    (let* ((ex?   (and (.@ c.certificate exact-zero-ulp?) #t))
+           (a-q16 (if ex? 0 (cert-moe-corouting-alpha-q16 c.certificate)))
+           (floor (if ex? 65536 (cert-moe-corouting-mass-floor-q16 c.certificate)))
+           (flags (fxior (if c.holo-active? 1 0)
+                         (if c.allow-linear? 2 0)
+                         (if c.slc-ring-enabled? 4 0)
+                         (fxarithmetic-shift-left (fxand c.n-moe-layers #xFFFF) 8))))
+      (u32vector-set! c.ctrl-u32 0 a-q16)
+      (u32vector-set! c.ctrl-u32 1 c.spine-rows)
+      (u32vector-set! c.ctrl-u32 2 flags)
+      (u32vector-set! c.ctrl-u32 3 floor)
+      (gpu-prog-write-u32! c.prog c.ctrl-buf-id 0 c.ctrl-u32 4)))
+  (void))
 
 (def (%ensure-corouter-pso! prog) => :fixnum
   (let ((existing (:- (gpu-prog-resolve-pso! prog +gqa-certified-super32-lib-slot+
@@ -144,7 +164,7 @@
         #f #f 0 0 0 1 -1 -1 0 0 -1 0
         (make-u8vector 0 0) (make-u8vector 0 0) (make-u32vector 0 0)
         (make-vector 0 #f) (make-hash-table) c (fxmax 1 spine-rows)
-        #f slc-ring-enabled? allow-linear? 1 0 0 0 0 #t)
+        #f slc-ring-enabled? allow-linear? 1 0 0 0 0 #t -1 (make-u32vector 4 0))
       (let* ((nops (gpu-prog-op-count prog))
              (meta (make-u32vector 40 0))
              (found '())
@@ -175,14 +195,17 @@
                (swords (if (and moe? (fx>= pso 0)) (fx+ +holo-moe-stats-header-words+ nl) 0))
                (mbuf   (if (fx> mbytes 0) (gpu-prog-alloc-raw-buf! prog mbytes 0) -1))
                (sbuf   (if (fx>= mbuf 0) (gpu-prog-alloc-raw-buf! prog (fx* swords 4) 0) -1))
-               (ok?    (and moe? (fx>= pso 0) (fx>= mbuf 0) (fx>= sbuf 0))))
+               (cbuf   (if (fx>= sbuf 0) (gpu-prog-alloc-raw-buf! prog 16 0) -1))
+               (ok?    (and moe? (fx>= pso 0) (fx>= mbuf 0) (fx>= sbuf 0) (fx>= cbuf 0))))
           (when (and (not ok?) (fx>= mbuf 0)) (gpu-prog-free-buf! prog mbuf))
           (when (and (not ok?) (fx>= sbuf 0)) (gpu-prog-free-buf! prog sbuf))
+          (when (and (not ok?) (fx>= cbuf 0)) (gpu-prog-free-buf! prog cbuf))
           (let* ((lvec  (make-vector nl #f))
                  (by-op (make-hash-table))
                  (hu8   (make-u8vector (if ok? pbytes 0) 0))
                  (zu8   (make-u8vector (if ok? (fx* pbytes 2) 0) 0))
-                 (su32  (make-u32vector (if ok? swords 0) 0)))
+                 (su32  (make-u32vector (if ok? swords 0) 0))
+                 (cu32  (make-u32vector 4 0)))
             (when ok?
               ;; Zero all 3 planes (Org Plane 0 + SLC Ring Planes 1 & 2) and stats/wave-seq buffer.
               (gpu-prog-write-u8! prog mbuf 0 hu8 pbytes)
@@ -200,13 +223,16 @@
                   (vector-set! lvec ml rec)
                   (hash-put! by-op oi rec)))
               ord)
-            (make-holographic-moe-corouter
-              prog ok? nl max-e max-k fp
-              (if ok? pso -1)
-              (if ok? mbuf -1) (if ok? pbytes 0) (if ok? mbytes 0)
-              (if ok? sbuf -1) (if ok? swords 0)
-              hu8 zu8 su32 lvec by-op
-              c (fxmax 1 spine-rows) #f slc-ring-enabled? allow-linear? 1 0 0 0 0 (not ok?))))))))
+            (let ((cr (make-holographic-moe-corouter
+                        prog ok? nl max-e max-k fp
+                        (if ok? pso -1)
+                        (if ok? mbuf -1) (if ok? pbytes 0) (if ok? mbytes 0)
+                        (if ok? sbuf -1) (if ok? swords 0)
+                        hu8 zu8 su32 lvec by-op
+                        c (fxmax 1 spine-rows) #f slc-ring-enabled? allow-linear? 1 0 0 0 0 (not ok?)
+                        (if ok? cbuf -1) cu32)))
+              (%write-corouter-ctrl! cr)
+              cr)))))))
 
 (def (holographic-moe-corouter-free! (cr : holographic-moe-corouter)) => :boolean
   (using (c cr :- holographic-moe-corouter)
@@ -217,8 +243,11 @@
           (gpu-prog-free-buf! c.prog c.mask-buf-id))
         (when (and c.prog (fx>= c.stats-buf-id 0))
           (gpu-prog-free-buf! c.prog c.stats-buf-id))
+        (when (and c.prog (fx>= c.ctrl-buf-id 0))
+          (gpu-prog-free-buf! c.prog c.ctrl-buf-id))
         (set! c.mask-buf-id -1)
         (set! c.stats-buf-id -1)
+        (set! c.ctrl-buf-id -1)
         (set! c.freed? #t)
         #t))))
 
@@ -226,19 +255,22 @@
   (using (c cr :- holographic-moe-corouter)
     (set! c.certificate (coerce-information-certificate cert))
     (set! c.cert-epoch (fx+ c.cert-epoch 1))
+    (%write-corouter-ctrl! c)
     (void)))
 
 (def (holographic-moe-corouter-set-spine-rows! (cr : holographic-moe-corouter) (spine-rows : :fixnum)) => :void
   (using (c cr :- holographic-moe-corouter)
     (set! c.spine-rows (fxmax 1 spine-rows))
     (set! c.cert-epoch (fx+ c.cert-epoch 1))
+    (%write-corouter-ctrl! c)
     (void)))
 
 (def (holographic-moe-corouter-set-slc-ring-enabled! (cr : holographic-moe-corouter) (on? : :boolean)) => :void
   (using (c cr :- holographic-moe-corouter)
     (when (not (eq? c.slc-ring-enabled? on?))
       (set! c.slc-ring-enabled? on?)
-      (set! c.cert-epoch (fx+ c.cert-epoch 1))))
+      (set! c.cert-epoch (fx+ c.cert-epoch 1))
+      (%write-corouter-ctrl! c)))
   (void))
 
 ;; Pack and upload per-layer `(layer . expert)` coordinates into Plane 0 (`[0 .. plane-bytes)`)
@@ -277,7 +309,8 @@
         (set! c.holo-active? (fx> set-cnt 0))
         (set! c.mask-uploads (fx+ c.mask-uploads 1))
         (when (not (eq? was-on? c.holo-active?))
-          (set! c.cert-epoch (fx+ c.cert-epoch 1)))
+          (set! c.cert-epoch (fx+ c.cert-epoch 1))
+          (%write-corouter-ctrl! c))
         set-cnt))))
 
 (def (holographic-moe-corouter-clear-coords! (cr : holographic-moe-corouter)) => :void
@@ -337,40 +370,32 @@
     (using (c cr :- holographic-moe-corouter)
       (when (and c.supported? (not c.freed?) (fx>= c.p-coroute 0))
         (let ((prev-fn (and prev (cdr prev)))
+              ;; Zero-Recompile Tag (`Theorem ZM-1b`): omits mutable cert/holo/SLC fields;
+              ;; `kont_holo_moe_coroute_b` reads live `16 B` `ctrl_buf` on every wave!
               (tag     (list 'holographic-moe-corouter
-                             c.n-moe-layers c.mask-buf-id c.cert-epoch
-                             c.holo-active? c.slc-ring-enabled?
-                             c.spine-rows c.allow-linear?
+                             c.n-moe-layers c.mask-buf-id c.ctrl-buf-id
                              (and prev (car prev)))))
           (graph-tape-set-post-op-hook!
             tenc
             tag
             (lambda (j op B emit-t ndy!)
               (when (and (fx>= B 3) (fx<= B 16)
-                         (fx= (u32vector-ref op 0) +mg-op-router-topk+)
-                         (not (.@ c.certificate exact-zero-ulp?)))
+                         (fx= (u32vector-ref op 0) +mg-op-router-topk+))
                 (let ((lay (hash-get c.layers-by-op j)))
                   (when (holographic-moe-layer? lay)
                     (using (l lay :- holographic-moe-layer)
-                      (let* ((a-q16 (cert-moe-corouting-alpha-q16 c.certificate))
-                             (floor (cert-moe-corouting-mass-floor-q16 c.certificate))
-                             (flags (fxior (if c.holo-active? 1 0)
-                                           (if c.allow-linear? 2 0)
-                                           (if c.slc-ring-enabled? 4 0)
-                                           (fxarithmetic-shift-left (fxand c.n-moe-layers #xFFFF) 8)))
-                             (col   (graph-tape-encoder-patch-col tenc)))
-                        (when (fx> a-q16 0)
-                          (let ((base (emit-t c.p-coroute 1 1 1 32 1 1
-                                              `((0 ,(%h-dev l.top-ids-bid))
-                                                (1 ,(%h-dev l.top-w-bid))
-                                                (2 ,(%h-dev c.mask-buf-id))
-                                                (3 ,(%h-dev (%active-plan-buf c.prog)))
-                                                (4 ,(%h-dev c.stats-buf-id)))
-                                              `((5 ,B ,l.top-k ,l.n-experts ,l.moe-layer-idx)
-                                                (6 ,a-q16 ,c.spine-rows ,flags ,floor)))))
-                            (when col
-                              (tape-patch-record-batch-mul! col (fx+ base 176) 1)))
-                          (set! c.emitted-dispatches (fx+ c.emitted-dispatches 1))))))))
+                      (let* ((col  (graph-tape-encoder-patch-col tenc))
+                             (base (emit-t c.p-coroute 1 1 1 32 1 1
+                                           `((0 ,(%h-dev l.top-ids-bid))
+                                             (1 ,(%h-dev l.top-w-bid))
+                                             (2 ,(%h-dev c.mask-buf-id))
+                                             (3 ,(%h-dev (%active-plan-buf c.prog)))
+                                             (4 ,(%h-dev c.stats-buf-id))
+                                             (5 ,(%h-dev c.ctrl-buf-id)))
+                                           `((6 ,B ,l.top-k ,l.n-experts ,l.moe-layer-idx)))))
+                        (when col
+                          (tape-patch-record-batch-mul! col (fx+ base 176) 1))
+                        (set! c.emitted-dispatches (fx+ c.emitted-dispatches 1)))))))
               (when prev-fn (prev-fn j op B emit-t ndy!)))))
         (graph-tape-invalidate-tapes! tenc)))
     prev))

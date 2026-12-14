@@ -30,27 +30,14 @@
                  ZeroUlpExactCert.
                  coerce-information-certificate)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
-                 lazy-overclock-ctx?
-                 lazy-overclock-closed?
-                 lazy-overclock-ctx-n-layers
-                 lazy-overclock-ctx-n-experts
-                 lazy-overclock-ctx-expert-bytes
-                 lazy-overclock-ctx-entries
-                 lazy-overclock-ctx-epoch-clock
-                 lazy-overclock-with-lock
-                 lazy-unpack-state
-                 lazy-unpack-pins
-                 lazy-unpack-c4-rank
-                 lazy-unpack-epoch
-                 lazy-load-expert!
-                 lazy-pin-expert!
-                 lazy-unpin-expert!
-                 lazy-set-c4-rank!
-                 lazy-begin-drain-c4-packed!
-                 lazy-complete-drain-qsbr!
-                 lazy-advance-epoch!
-                 lazy-alloc-overclock!
-                 lazy-overclock-stat-field)
+                 lazy-overclock-ctx? lazy-overclock-closed?
+                 lazy-overclock-ctx-n-layers lazy-overclock-ctx-n-experts
+                 lazy-overclock-ctx-expert-bytes lazy-overclock-ctx-entries
+                 lazy-overclock-ctx-epoch-clock lazy-overclock-with-lock
+                 lazy-unpack-state lazy-unpack-pins lazy-unpack-c4-rank lazy-unpack-epoch
+                 lazy-load-expert! lazy-pin-expert! lazy-unpin-expert! lazy-set-c4-rank!
+                 lazy-begin-drain-c4-packed! lazy-complete-drain-qsbr!
+                 lazy-advance-epoch! lazy-alloc-overclock! lazy-overclock-stat-field)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
                  gguf-index-model-extents
                  lazy-model-attach-ctx
@@ -77,6 +64,9 @@
         (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
                  holographic-moe-corouter? holographic-moe-corouter-set-certificate!
                  holographic-moe-corouter-upload-coords! holographic-moe-corouter-stats)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
+                 c4-rewriter-stack-active-holographic-tap
+                 c4-rewriter-stack-set-holographic-tap!)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
@@ -125,10 +115,8 @@
                  ComposedStrataMesh.
                  mesh-classify-expert)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-chat-session
-                 epistemic-chat-driver
-                 epistemic-chat-driver?
-                 epistemic-chat-driver-jdrv
-                 epistemic-chat-driver-sess)
+                 epistemic-chat-driver epistemic-chat-driver? epistemic-chat-driver-c4-stack
+                 epistemic-chat-driver-jdrv epistemic-chat-driver-sess)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
                  epistemic-chat-ics-bridge
                  epistemic-chat-ics-bridge?
@@ -644,16 +632,23 @@
                       (epistemic-chat-ics-bridge-chat-drv-opt cb)))
            (tenc (and (epistemic-chat-driver? drv)
                       (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv))))
+           (c4s  (and (epistemic-chat-driver? drv) (epistemic-chat-driver-c4-stack drv)))
+           (c4tp (and c4s (c4-rewriter-stack-active-holographic-tap c4s)))
+           (own? (and (not c4tp) c4s tenc (holographic-router-tap? b.router-tap-opt)
+                      (holographic-router-tap-supported? b.router-tap-opt)))
            (run! (lambda ()
-                   (if (and tenc (holographic-router-tap? b.router-tap-opt)
-                            (holographic-router-tap-supported? b.router-tap-opt))
-                     (with-holographic-router-tap tenc b.router-tap-opt exec-turn-fn)
+                   (if own?
+                     (dynamic-wind
+                       (lambda () (c4-rewriter-stack-set-holographic-tap! c4s tenc b.router-tap-opt))
+                       exec-turn-fn
+                       (lambda () (c4-rewriter-stack-set-holographic-tap! c4s tenc #f)))
                      (exec-turn-fn))))
            (rep  (try (run!)
                       (catch (ex)
                         (when (and b.lazy-loader-opt (pair? pinned))
                           (.call b.lazy-loader-opt .unpin-holographic-wave! pinned))
                         (raise ex))))
+           (tap-coords (and (holographic-router-tap? c4tp) (holographic-router-tap-read-coords! c4tp)))
            (plan (ics-emmu-kv-turn-report-plan rep))
            (secs (ics-emmu-kv-turn-plan-canonical-sections plan))
            (adig (if (pair? secs) (ics-org-section-slice-content-digest (car secs)) ""))
@@ -667,7 +662,7 @@
            (dist (if (ics-emmu-kv-turn-plan-admitted? plan)
                    (holographic-bridge-distill-turn!
                      br smeta tenant: tenant caller-cert: caller-cert
-                     pinned-coords: pinned)
+                     pinned-coords: pinned observed-coords-override: tap-coords)
                    (begin
                      (when (and b.lazy-loader-opt (pair? pinned))
                        (.call b.lazy-loader-opt .unpin-holographic-wave! pinned))
