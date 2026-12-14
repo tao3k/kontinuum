@@ -9,12 +9,13 @@ import QuintProjection.IcsOrgContractEmmuKvLayerSpec
 import QuintProjection.IcsSiliconEmmuKvSlabSpec
 import QuintProjection.IcsBatchedCertifiedSuper32StackSpec
 import QuintProjection.IcsSplitKCollectiveCertifiedSuper32Spec
+import QuintProjection.IcsHolographicMoeCoRoutingSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (10/10 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (11/11 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -61,6 +62,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_splitk_collective_certified_super32_spec.qnt"
       "ics_splitk_collective_certified_super32_spec"
-      (fun _ => IcsSplitKCollectiveCertifiedSuper32.artifact) ]
+      (fun _ => IcsSplitKCollectiveCertifiedSuper32.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_holographic_moe_corouting_spec.qnt"
+      "ics_holographic_moe_corouting_spec"
+      (fun _ => IcsHolographicMoeCoRouting.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

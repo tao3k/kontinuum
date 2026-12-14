@@ -170,6 +170,7 @@
         "certified-mimo-splitk-plan"
         "certified-super32-driver"
         "holographic-router-tap"
+        "holographic-moe-corouter"
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"

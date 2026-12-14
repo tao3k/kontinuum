@@ -48,6 +48,9 @@
   cert-admit-anchor-first-super32?
   cert-admit-batched-certified-super32?
   cert-effective-kv-bpat-bytes
+  cert-moe-corouting-alpha
+  cert-moe-corouting-budget
+  cert-moe-corouting-mass-floor-q16
   cert-admit-lossy-blocklist?
   cert-admit-lossy-oopp-drop?)
 
@@ -66,6 +69,27 @@
 (def (cert-cumulative-exact-cutoff (seq-len : :fixnum)) => :flonum
   (fl+ 26.0 (fl* 0.694 (exact->inexact (cert-ceil-log2 (fxmax 1 seq-len))))))
 
+;; Pure IEEE-754 natural logarithm (`ln(x)` for `x > 0`, `< 1e-11` relative error)
+;; using binary range reduction + atanh series so native `gxc -O` bundles never
+;; require an external `-lm` link step.
+(def (%fl-ln (x : :flonum)) => :flonum
+  (let lp-hi ((v x) (e 0))
+    (if (fl>= v 2.0)
+      (lp-hi (fl* v 0.5) (fx+ e 1))
+      (let lp-lo ((v v) (e e))
+        (if (fl< v 1.0)
+          (lp-lo (fl* v 2.0) (fx- e 1))
+          (let* ((u  (fl/ (fl- v 1.0) (fl+ v 1.0)))
+                 (u2 (fl* u u))
+                 (s  (fl+ 1.0
+                          (fl* u2 (fl+ 0.3333333333333333
+                                       (fl* u2 (fl+ 0.2
+                                                    (fl* u2 (fl+ 0.14285714285714285
+                                                                 (fl* u2 (fl+ 0.1111111111111111
+                                                                              (fl* u2 0.09090909090909091))))))))))))
+            (fl+ (fl* (exact->inexact e) 0.6931471805599453)
+                 (fl* 2.0 (fl* u s)))))))))
+
 ;; Dynamic directional extreme-value cutoff calibrated to `ln(1 / eps_mass)`
 ;; (ZERO `sqrt(D)` dimensionality blowup under `(K_mu, K_var)` directional
 ;; variance!), clamped strictly inside `[2.0, exact-cut]` so lattice
@@ -76,7 +100,7 @@
   (let* ((exact-cut (cert-cumulative-exact-cutoff seq-len))
          (safe-eps  (flmax 1.0e-12 (flmin 0.5 eps-mass)))
          ;; Tail-mass threshold `ln(1 / safe-eps)` scaled smoothly by `eps-mass`
-         (dyn-cut   (flmax 2.0 (fllog (fl/ 1.0 safe-eps))))
+         (dyn-cut   (flmax 2.0 (%fl-ln (fl/ 1.0 safe-eps))))
          (lo-floor  (flmax 2.0 (fl- exact-cut max-slack))))
     (flmin exact-cut (flmax lo-floor dyn-cut))))
 
@@ -353,3 +377,53 @@
     (if admitted?
       (+ (* (- nb sk) kb) (* nb eb))
       (* nb kb))))
+
+;; Law 7 × Law 8 Continuous `InformationCertificate.` -> MoE Co-Routing Projections
+;; (`HolographicMoeCoRoutingSafety.lean` Theorem HM-1):
+;;   - `ZeroUlpExactCert.` (`exact-zero-ulp? = #t` or `eps <= 0`) -> `alpha = 1.0`,
+;;     `budget = 0` (uncapped, zero GPU dispatches, `100%` literal `0-ULP`),
+;;     `mass-floor-q16 = 65536`.
+;;   - Non-exact certificates (`eps in (0, 0.5]`): smooth log-information retention
+;;     `alpha(eps) = clamp([0.20, 0.95], -ln(2*eps) / -ln(2e-6))`, strictly monotone
+;;     in `eps` (`eps1 <= eps2 => budget(eps1) >= budget(eps2) /\ floor(eps1) >= floor(eps2)`).
+(def (cert-moe-corouting-alpha cert) => :flonum
+  (let* ((c   (coerce-information-certificate cert))
+         (eps (cert-effective-super32-eps-mass c)))
+    (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
+      1.0
+      (let* ((safe-eps (flmax 1.0e-6 (flmin 0.5 eps)))
+             (num      (%fl-ln (fl/ 1.0 (fl* 2.0 safe-eps))))
+             (den      13.122363377404328)) ;; -ln(2e-6)
+        (flmax 0.20 (flmin 0.95 (fl/ num den)))))))
+
+;; Continuous union expert budget covering all `spine-rows * K` spine experts plus
+;; certificate-scaled off-spine union capacity. Returns `0` (uncapped) for `ZeroUlpExactCert.`.
+(def (cert-moe-corouting-budget
+       cert
+       (batch : :fixnum)
+       (top-k : :fixnum)
+       (n-experts : :fixnum)
+       (spine-rows : :fixnum := 1)) => :fixnum
+  (let* ((c   (coerce-information-certificate cert))
+         (eps (cert-effective-super32-eps-mass c)))
+    (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0) (fx<= batch spine-rows) (fx<= top-k 0) (fx<= n-experts 0))
+      0
+      (let* ((sr    (fxmax 1 (fxmin batch spine-rows)))
+             (base  (fx* sr top-k))
+             (off   (fx* (fx- batch sr) top-k))
+             (alpha (cert-moe-corouting-alpha c))
+             (a-q16 (inexact->exact (flround (fl* alpha 65536.0))))
+             (denom 131072) ;; 2 * Q16
+             (add   (fxquotient (fx+ (fx* off a-q16) (fx- denom 1)) denom)))
+        (fxmin n-experts (fx+ base add))))))
+
+;; Continuous Law 7 Axiom II off-spine surviving routing-mass floor in Q16 (`[0.35, 0.98]`).
+(def (cert-moe-corouting-mass-floor-q16 cert) => :fixnum
+  (let* ((c   (coerce-information-certificate cert))
+         (eps (cert-effective-super32-eps-mass c)))
+    (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
+      65536
+      (let* ((alpha (cert-moe-corouting-alpha c))
+             (a-q16 (inexact->exact (flround (fl* alpha 65536.0))))
+             (raw   (fx+ 22938 (fxquotient (fx* 41287 a-q16) 65536))))
+        (fxmax 22938 (fxmin 64225 raw))))))

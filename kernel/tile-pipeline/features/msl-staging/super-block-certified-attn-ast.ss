@@ -35,7 +35,8 @@
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast
-        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/certified-mimo-splitk-attn-ast)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/certified-mimo-splitk-attn-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/holographic-moe-corouter-ast)
 
 (export
   emit-gqa-certified-super32-f16-msl)
@@ -569,8 +570,10 @@
          (k-gen  (%emit-certified-generic-kernel L))
          (p-str  (emit-gqa-certified-plan-struct))
          (kbats  (emit-gqa-certified-super32-batch-f16-kernels L))
-         (kmimos (emit-gqa-certified-mimo-splitk-f16-kernels L)))
+         (kmimos (emit-gqa-certified-mimo-splitk-f16-kernels L))
+         (khm    (emit-holographic-moe-corouter-kernels L)))
     (emit-msl-sexpr (append (list 'msl-unit '(include <metal_stdlib>) '(using metal)
                                   p-str sig-fn anc-fn k-env k-d128 k-d256 k-d512 k-gen)
                             kbats
-                            kmimos))))
+                            kmimos
+                            khm))))

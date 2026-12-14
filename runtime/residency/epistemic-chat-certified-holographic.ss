@@ -31,6 +31,7 @@
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/decode/certified-super32-driver
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
+        :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
@@ -39,6 +40,7 @@
 (export
   epistemic-chat-certified-super32-bank
   epistemic-chat-holographic-tap
+  epistemic-chat-holographic-moe-corouter
   epistemic-chat-attach-certified-super32!
   epistemic-chat-set-certified-certificate!
   epistemic-chat-set-certified-org-anchors!
@@ -50,6 +52,11 @@
   epistemic-chat-detach-holographic-tap!
   epistemic-chat-holographic-tap-stats
   with-epistemic-chat-holographic-tap
+  epistemic-chat-attach-holographic-moe-corouter!
+  epistemic-chat-sync-holographic-moe-coords!
+  epistemic-chat-detach-holographic-moe-corouter!
+  epistemic-chat-holographic-moe-corouter-stats
+  with-epistemic-chat-holographic-moe-corouter
   epistemic-chat-ics-attach-certified-holographic!
   epistemic-chat-ics-detach-certified-holographic!
   epistemic-chat-ics-certified-holographic-stats
@@ -62,6 +69,10 @@
 ;; Return the active Law 8 `holographic-router-tap` attached to `drv`'s C4 stack, or `#f`.
 (def (epistemic-chat-holographic-tap (drv : epistemic-chat-driver))
   (c4-rewriter-stack-active-holographic-tap (epistemic-chat-driver-c4-stack drv)))
+
+;; Return the active Law 7 × Law 8 `holographic-moe-corouter` attached to `drv`'s C4 stack, or `#f`.
+(def (epistemic-chat-holographic-moe-corouter (drv : epistemic-chat-driver))
+  (c4-rewriter-stack-active-holographic-moe-corouter (epistemic-chat-driver-c4-stack drv)))
 
 ;; Attach (or reconfigure) Law 7 continuous-certificate `CertifiedSuper32AttentionBank.`
 ;; (`B = 1..16`, `is_tree in {0, 1, 2}`) onto `drv`'s `C4RewriterStack.`.
@@ -92,16 +103,21 @@
           (c4-rewriter-stack-set-certified-super32! d.c4-stack tenc b)
           b)))))
 
-;; Dynamically switch the continuous `InformationCertificate.` on `drv`'s attached bank
-;; and re-sync `C4RewriterStack.` so compiled tapes adopt the new certificate cleanly.
+;; Dynamically switch the continuous `InformationCertificate.` on BOTH Law 7
+;; `CertifiedSuper32AttentionBank.` AND Law 8 `HolographicMoeCoRouter.` and
+;; re-sync `C4RewriterStack.` so compiled tapes adopt the new certificate cleanly.
 (def (epistemic-chat-set-certified-certificate!
        (drv : epistemic-chat-driver)
        cert) => :boolean
-  (let ((b (epistemic-chat-certified-super32-bank drv)))
-    (if (not b)
+  (let ((b  (epistemic-chat-certified-super32-bank drv))
+        (cr (epistemic-chat-holographic-moe-corouter drv)))
+    (if (and (not b) (not cr))
       #f
       (using (d drv :- epistemic-chat-driver)
-        (certified-super32-bank-set-certificate! (:- b certified-super32-bank) cert)
+        (when b
+          (certified-super32-bank-set-certificate! (:- b certified-super32-bank) cert))
+        (when cr
+          (holographic-moe-corouter-set-certificate! (:- cr holographic-moe-corouter) cert))
         (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv))
         #t))))
 
@@ -190,6 +206,71 @@
       (finally
         (when tap (epistemic-chat-detach-holographic-tap! drv))))))
 
+;; Attach Law 7 × Law 8 Root-Exact Per-Layer `HolographicMoeCoRouter.` onto `drv`'s
+;; `C4RewriterStack.` `post-op-hook` plane (auto-skips with `0 B` GPU alloc on dense models!).
+(def (epistemic-chat-attach-holographic-moe-corouter!
+       (drv : epistemic-chat-driver)
+       certificate: (cert ZeroUlpExactCert.)
+       spine-rows:  (spine-rows : :fixnum := 1))
+  (using (d drv :- epistemic-chat-driver)
+    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
+           (tenc (jacobi-metal-driver-tenc d.jdrv))
+           (cur  (epistemic-chat-holographic-moe-corouter drv))
+           (cr   (or cur (holographic-moe-corouter-discover!
+                           prog certificate: cert spine-rows: spine-rows))))
+      (if (or (not (holographic-moe-corouter? cr))
+              (not (holographic-moe-corouter-supported? (:- cr holographic-moe-corouter))))
+        (begin
+          (when (and (not cur) (holographic-moe-corouter? cr))
+            (holographic-moe-corouter-free! (:- cr holographic-moe-corouter)))
+          #f)
+        (let ((c (:- cr holographic-moe-corouter)))
+          (holographic-moe-corouter-set-certificate! c cert)
+          (holographic-moe-corouter-set-spine-rows! c spine-rows)
+          (c4-rewriter-stack-set-holographic-moe-corouter! d.c4-stack tenc c)
+          c)))))
+
+;; Upload per-layer `(layer . expert)` holographic coordinates into `drv`'s attached
+;; `HolographicMoeCoRouter.` and sync `C4RewriterStack.` if `holo-active?` transitioned.
+(def (epistemic-chat-sync-holographic-moe-coords!
+       (drv : epistemic-chat-driver)
+       (coords : :list)) => :fixnum
+  (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
+    (if (not cr)
+      0
+      (using (d drv :- epistemic-chat-driver)
+        (let* ((c    (:- cr holographic-moe-corouter))
+               (ep0  (holographic-moe-corouter-cert-epoch c))
+               (nset (holographic-moe-corouter-upload-coords! c coords)))
+          (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
+            (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv)))
+          nset)))))
+
+(def (epistemic-chat-detach-holographic-moe-corouter! (drv : epistemic-chat-driver)) => :void
+  (using (d drv :- epistemic-chat-driver)
+    (let ((cr   (c4-rewriter-stack-holographic-moe-cr d.c4-stack))
+          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+      (when (holographic-moe-corouter? cr)
+        (c4-rewriter-stack-set-holographic-moe-corouter! d.c4-stack tenc #f)
+        (holographic-moe-corouter-free! (:- cr holographic-moe-corouter)))))
+  (void))
+
+(def (epistemic-chat-holographic-moe-corouter-stats (drv : epistemic-chat-driver))
+  (let ((cr (epistemic-chat-holographic-moe-corouter drv)))
+    (and cr (holographic-moe-corouter-stats (:- cr holographic-moe-corouter)))))
+
+(def (with-epistemic-chat-holographic-moe-corouter
+       (drv : epistemic-chat-driver)
+       thunk
+       certificate: (cert ZeroUlpExactCert.)
+       spine-rows:  (spine-rows : :fixnum := 1))
+  (let ((cr (epistemic-chat-attach-holographic-moe-corouter!
+              drv certificate: cert spine-rows: spine-rows)))
+    (try
+      (thunk cr)
+      (finally
+        (when cr (epistemic-chat-detach-holographic-moe-corouter! drv))))))
+
 ;; Closed-loop `EpistemicChatIcsBridge.` attachment unifying BOTH Law 7 & Law 8 on C4 stack.
 (def (epistemic-chat-ics-attach-certified-holographic!
        (bridge : epistemic-chat-ics-bridge)
@@ -203,12 +284,14 @@
              (bank (epistemic-chat-attach-certified-super32!
                      d certificate: cert sink-blocks: sink-blks local-blocks: local-blks))
              (tap  (epistemic-chat-attach-holographic-tap! d)))
+        (epistemic-chat-attach-holographic-moe-corouter! d certificate: cert)
         (values bank tap)))))
 
 (def (epistemic-chat-ics-detach-certified-holographic! (bridge : epistemic-chat-ics-bridge)) => :void
   (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
     (when (epistemic-chat-driver? drv)
       (let ((d (:- drv epistemic-chat-driver)))
+        (epistemic-chat-detach-holographic-moe-corouter! d)
         (epistemic-chat-detach-holographic-tap! d)
         (epistemic-chat-detach-certified-super32! d))))
   (void))
@@ -217,13 +300,14 @@
   (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
     (and (epistemic-chat-driver? drv)
          (let ((d (:- drv epistemic-chat-driver)))
-           `((c4-active-layers  . ,(c4-rewriter-stack-active-layers (epistemic-chat-driver-c4-stack d)))
-             (certified-super32 . ,(epistemic-chat-certified-super32-stats d))
-             (holographic-tap   . ,(epistemic-chat-holographic-tap-stats d)))))))
+           `((c4-active-layers        . ,(c4-rewriter-stack-active-layers (epistemic-chat-driver-c4-stack d)))
+             (certified-super32       . ,(epistemic-chat-certified-super32-stats d))
+             (holographic-tap         . ,(epistemic-chat-holographic-tap-stats d))
+             (holographic-moe-corouter . ,(epistemic-chat-holographic-moe-corouter-stats d)))))))
 
 (.def (EpistemicChatCertifiedHolographic. self [AlgorithmEngineBase.])
   feature-name:        'residency-epistemic-chat-certified-holographic-stack
-  implementation-name: 'law-seven-eight-c4-three-plane-batched-certified-super32-and-tap
+  implementation-name: 'law-seven-eight-c4-three-plane-batched-certified-super32-tap-and-moe-corouter
   zero-ulp-exact?:     #t
   attach-certified!:   epistemic-chat-attach-certified-super32!
   detach-certified!:   epistemic-chat-detach-certified-super32!
@@ -234,6 +318,10 @@
   detach-tap!:         epistemic-chat-detach-holographic-tap!
   read-tap-coords!:    epistemic-chat-read-holographic-tap-coords!
   tap-stats:           epistemic-chat-holographic-tap-stats
+  attach-moe-corouter!: epistemic-chat-attach-holographic-moe-corouter!
+  sync-moe-coords!:    epistemic-chat-sync-holographic-moe-coords!
+  detach-moe-corouter!: epistemic-chat-detach-holographic-moe-corouter!
+  moe-corouter-stats:  epistemic-chat-holographic-moe-corouter-stats
   attach-ics!:         epistemic-chat-ics-attach-certified-holographic!
   detach-ics!:         epistemic-chat-ics-detach-certified-holographic!
   ics-stats:           epistemic-chat-ics-certified-holographic-stats)

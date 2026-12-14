@@ -72,10 +72,11 @@
                  holographic-router-tap-read-coords!
                  holographic-router-tap-stats)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
-                 certified-super32-bank?
-                 certified-super32-bank-set-certificate!
-                 certified-super32-bank-set-org-anchors!
-                 certified-super32-bank-clear-org-anchors!)
+                 certified-super32-bank? certified-super32-bank-set-certificate!
+                 certified-super32-bank-set-org-anchors! certified-super32-bank-clear-org-anchors!)
+        (only-in :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+                 holographic-moe-corouter? holographic-moe-corouter-set-certificate!
+                 holographic-moe-corouter-upload-coords! holographic-moe-corouter-stats)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
                  jacobi-metal-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
@@ -375,6 +376,7 @@
    (lazy-loader-opt    : :t)       ;; optional `HolographicLazyLoaderProto.`
    (router-tap-opt     : :t)       ;; optional `holographic-router-tap`
    (super32-bank-opt   : :t)       ;; optional `certified-super32-bank`
+   (moe-corouter-opt   : :t)       ;; optional `holographic-moe-corouter` (Law 7 x Law 8)
    (strata-mesh        : :t)       ;; `ComposedStrataMesh.`
    (holo-store         : :t)       ;; `holographic-signature-store`
    (resonance-bus-opt  : :t)       ;; optional `ics-resonance-bus`
@@ -408,6 +410,7 @@
        prog-opt: (prog-opt #f)
        lazy-loader-opt: (lazy-loader-opt #f)
        super32-bank-opt: (super32-bank-opt #f)
+       moe-corouter-opt: (moe-corouter-opt #f)
        strata-mesh: (strata-mesh ComposedStrataMesh.)
        resonance-bus-opt: (resonance-bus-opt #f)
        model-fingerprint: (model-fp-opt #f)
@@ -441,7 +444,7 @@
         (when (> f 0) (set! eff-floor f))
         (when (> eb 0) (set! eff-eb eb))))
     (make-holographic-corouting-bridge
-      ekv-opt lazy-loader-opt tap super32-bank-opt strata-mesh
+      ekv-opt lazy-loader-opt tap super32-bank-opt moe-corouter-opt strata-mesh
       (create-holographic-signature-store) resonance-bus-opt
       mfp eff-usable eff-floor eff-eb cooldown
       (make-atomic-box (vector 0 0 0 0 0 0 0)))))
@@ -498,13 +501,19 @@
               (set! prom p1) (set! pins p2) (set! drn d1) (set! syncs s1)))
           (when (certified-super32-bank? b.super32-bank-opt)
             (certified-super32-bank-set-certificate!
-              b.super32-bank-opt
-              (holographic-corouting-plan-effective-certificate plan))
+              b.super32-bank-opt (holographic-corouting-plan-effective-certificate plan))
             (let ((ancs (holographic-corouting-plan-super32-anchor-blocks plan)))
               (if (pair? ancs)
                 (certified-super32-bank-set-org-anchors! b.super32-bank-opt ancs)
                 (certified-super32-bank-clear-org-anchors! b.super32-bank-opt)))
             (set! s32-ok #t))
+          (when (holographic-moe-corouter? b.moe-corouter-opt)
+            (holographic-moe-corouter-set-certificate!
+              b.moe-corouter-opt (holographic-corouting-plan-effective-certificate plan))
+            (holographic-moe-corouter-upload-coords!
+              b.moe-corouter-opt
+              (append (holographic-corouting-plan-pin-experts plan)
+                      (holographic-corouting-plan-prefetch-experts plan))))
           (when (ics-resonance-bus? b.resonance-bus-opt)
             (for-each
               (lambda (sid)
@@ -762,6 +771,8 @@
         (hologram-store      . ,(hologram-store-stats b.holo-store))
         (router-tap          . ,(and (holographic-router-tap? b.router-tap-opt)
                                      (holographic-router-tap-stats b.router-tap-opt)))
+        (moe-corouter        . ,(and (holographic-moe-corouter? b.moe-corouter-opt)
+                                     (holographic-moe-corouter-stats b.moe-corouter-opt)))
         (lazy-loader-0ulp?   . ,(if b.lazy-loader-opt
                                   (.call b.lazy-loader-opt .verify-hot-pool-0ulp)
                                   #t))))))
