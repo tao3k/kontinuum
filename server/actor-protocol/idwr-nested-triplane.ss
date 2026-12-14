@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export plan-mesh-residency
@@ -61,7 +61,7 @@
 ;;; 2. Stackable Multi-Depth Savepoint Disk Workspace (Depth 1..8)
 ;;; =========================================================================
 (def (%sp-canonical-root (dir : :string)) => :string
-  (let* ((norm (path-normalize dir))
+  (let* ((norm (host-storage-path-normalize dir))
          (n    (string-length norm)))
     (if (and (fx> n 1) (char=? (string-ref norm (fx- n 1)) #\/))
       (substring norm 0 (fx- n 1))

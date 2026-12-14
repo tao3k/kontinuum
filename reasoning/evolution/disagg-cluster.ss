@@ -72,7 +72,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/actor
-        :std/net/address
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4)
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/std/ops/completion-gate
@@ -86,7 +86,8 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u32->hex8 +fnv32-offset+)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8vector-copy))
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8vector-copy)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (def +disagg-slab-actor-name+ "kontinuum-disagg-slab")
 
@@ -459,7 +460,7 @@
                               wire-node: (wire-node #f)
                               ledger: (ledger #f)
                               policy: (policy EvolvableDisaggClusterPolicy.)
-                              bind-addr: (bind-addr (InetAddress localhost4 0)))
+                              bind-addr: (bind-addr (host-transport-inet-address host-transport-localhost4 0)))
   (let* ((tx      (EnsembleWireTransport host))
          (pol     (or policy EvolvableDisaggClusterPolicy.))
          (stripes (max 1 (.@ pol data_lane_stripes)))
@@ -584,8 +585,8 @@
                     ((evolution-raw-slab-message? msg)
                      (with-catch
                        (lambda (e)
-                         (display "[disagg-cluster] inbound raw slab handler error: " (current-error-port))
-                         (display-exception e (current-error-port)))
+                         (display "[disagg-cluster] inbound raw slab handler error: " (host-console-error-port))
+                         (display-exception e (host-console-error-port)))
                        (lambda () (%handle-inbound-raw-slab! w msg)))
                      (loop))
                     (else (loop)))))))))

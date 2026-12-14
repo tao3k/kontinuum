@@ -10,7 +10,7 @@
 ;;; directory) with zero hardcoded host `/tmp` paths and zero custom
 ;;; environment flags.
 
-(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory host-storage-file-exists?)
+(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory host-storage-file-exists? host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-directory))
 
 (export runtime-scratch-dir
@@ -39,8 +39,8 @@
   (let ((env-dir (host-env-get "TMPDIR" #f)))
     (if (and (string? env-dir) (fx> (string-length env-dir) 0))
       (%strip-trailing-sep env-dir)
-      (%ensure-dir! (:- (path-expand ".cache/kontinuum-runtime" (host-process-current-directory)) :string)))))
+      (%ensure-dir! (:- (host-storage-path-expand ".cache/kontinuum-runtime" (host-process-current-directory)) :string)))))
 
 (def (runtime-scratch-path (rel : :string))
   => :string
-  (:- (path-expand rel (runtime-scratch-dir)) :string))
+  (:- (host-storage-path-expand rel (runtime-scratch-dir)) :string))

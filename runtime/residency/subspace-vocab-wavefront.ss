@@ -24,7 +24,8 @@
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-                 apply-composed-sparse-vocab-deltas-batch-f32!))
+                 apply-composed-sparse-vocab-deltas-batch-f32!)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +q6k-superblock-bytes+
         +max-wavefront-width+
@@ -146,8 +147,8 @@
            ((and pred-fn
                  (not (with-catch
                         (lambda (e)
-                          (display "[subspace-vocab-wavefront] predicate error: " (current-error-port))
-                          (display-exception e (current-error-port))
+                          (display "[subspace-vocab-wavefront] predicate error: " (host-console-error-port))
+                          (display-exception e (host-console-error-port))
                           #f)
                         (lambda () (and (pred-fn tid) #t)))))
             (set! pred-drop (fx+ pred-drop 1)))

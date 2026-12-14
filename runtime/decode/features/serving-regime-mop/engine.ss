@@ -22,7 +22,8 @@
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         "types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   (import: "types.ss")
@@ -162,8 +163,8 @@
              (t0   (host-clock-now-s))
              (toks (with-catch
                      (lambda (e)
-                       (display "[serving-regime-mop] neural drafter error: " (current-error-port))
-                       (display-exception e (current-error-port))
+                       (display "[serving-regime-mop] neural drafter error: " (host-console-error-port))
+                       (display-exception e (host-console-error-port))
                        '())
                      (lambda () (nfn ltok (fxmin 6 lim)))))
              (dtus (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0))))

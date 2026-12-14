@@ -36,7 +36,7 @@
         "./hardware-calibration.ss"
         "./platform-bridge.ss"
         "./presets.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-rename-file))
 
 (export
   PersistedCatalogBundleContract
@@ -187,7 +187,7 @@
                           actuator:      (make-deterministic-mock-tape-actuator)
                           warmup-iters:  0
                           timed-iters:   1)))
-         (cal-path  (path-expand "hardware-calibration.json" bundle-dir))
+         (cal-path  (host-storage-path-expand "hardware-calibration.json" bundle-dir))
          (_wcal     (write-hardware-calibration-snapshot! cal-snap cal-path))
          (ov-json   (.@ cal-snap dynamic-overlay-json))
          (cal-dig   (.@ cal-snap calibration-digest))
@@ -201,7 +201,7 @@
       (lambda (adpt)
         (let* ((art    (.@ adpt crystallized-module))
                (fname  (string-append (symbol->string (.@ art module-id)) ".ss"))
-               (mpath  (path-expand fname bundle-dir))
+               (mpath  (host-storage-path-expand fname bundle-dir))
                (_wm    (write-crystallized-pareto-module! art mpath))
                (mraw   (or (%read-file-all mpath) ""))
                (mdig   (%fnv64-hex mraw)))
@@ -223,7 +223,7 @@
            (specs*    (reverse specs-acc))
            (cks*      (reverse cks-acc))
            (b-seal    (%compute-bundle-seal plat-id ov-json cal-dig mdigs* cks* specs*))
-           (man-path  (path-expand "catalog-manifest.json" bundle-dir))
+           (man-path  (host-storage-path-expand "catalog-manifest.json" bundle-dir))
            (man-ht    (hash ("schema"                "dsl/crystallized-catalog-bundle")
                             ("platform_id"           (symbol->string plat-id))
                             ("epoch_count"           (length adaptations))
@@ -259,7 +259,7 @@
 (def (try-load-persisted-catalog->machine-profile
        (bundle-dir : :string)
        base-platform: (base-plat-opt #f))
-  (let* ((man-path (path-expand "catalog-manifest.json" bundle-dir))
+  (let* ((man-path (host-storage-path-expand "catalog-manifest.json" bundle-dir))
          (man-raw  (%read-file-all man-path)))
     (if (not (string? man-raw))
       (values #f 'catalog-manifest-missing #f)
@@ -286,13 +286,13 @@
               (let ((plat-id (string->symbol plat-str)))
                 (let-values (((cal-ok? cal-or-err)
                               (try-load-hardware-calibration-snapshot
-                                (path-expand cal-file bundle-dir))))
+                                (host-storage-path-expand cal-file bundle-dir))))
                   (if (not (and cal-ok? (string=? (.@ cal-or-err calibration-digest) cal-dig)))
                     (values #f 'calibration-snapshot-tampered-or-missing #f)
                     ;; Verify every on-disk `.ss` module exists and matches its sealed FNV-1a digest
                     (let lp-m ((fs mfiles) (ds mdigs) (mpaths '()))
                       (if (pair? fs)
-                        (let* ((mp  (path-expand (car fs) bundle-dir))
+                        (let* ((mp  (host-storage-path-expand (car fs) bundle-dir))
                                (raw (%read-file-all mp)))
                           (if (not (and (string? raw) (string=? (%fnv64-hex raw) (car ds))))
                             (values #f 'crystallized-module-missing-or-corrupted #f)
@@ -311,7 +311,7 @@
                                 (let* ((bdir bundle-dir)
                                        (bundle (.o bundle-dir:            bdir
                                                   manifest-path:         man-path
-                                                  calibration-path:      (path-expand cal-file bundle-dir)
+                                                  calibration-path:      (host-storage-path-expand cal-file bundle-dir)
                                                   platform-id:           plat-id
                                                   epoch-count:           (hash-get ht "epoch_count")
                                                   module-paths:          (reverse mpaths)
@@ -477,10 +477,10 @@
                             (%cal-close? (tile-solver-calibration-fp32-epilogue-factor cb)
                                          (.@ cal-snap fp32-epilogue-factor)))))
          ;; Stage 4: Adversarial Disk-Tamper Probes (Manifest tamper & `.ss` source tamper)
-         (t-man-dir  (path-expand "tampered-manifest-probe" bundle-dir))
+         (t-man-dir  (host-storage-path-expand "tampered-manifest-probe" bundle-dir))
          (_pb1       (persist-crystallized-catalog-bundle!
                        (list adpt-sup) t-man-dir calibration-snapshot: cal-snap))
-         (t-man-p    (path-expand "catalog-manifest.json" t-man-dir))
+         (t-man-p    (host-storage-path-expand "catalog-manifest.json" t-man-dir))
          (orig-man   (or (%read-file-all t-man-p) ""))
          (man-ht     (string->json orig-man %bundle-json-opts))
          (_mut-man   (begin
@@ -488,7 +488,7 @@
                        (%atomic-write-file! t-man-p (json->string man-ht))))
          (t-man-rej? (let-values (((ok? err _b) (try-load-persisted-catalog->machine-profile t-man-dir)))
                        (and (not ok?) (eq? err 'catalog-bundle-digest-mismatch))))
-         (t-mod-dir  (path-expand "tampered-module-probe" bundle-dir))
+         (t-mod-dir  (host-storage-path-expand "tampered-module-probe" bundle-dir))
          (tb2        (persist-crystallized-catalog-bundle!
                        (list adpt-gdn) t-mod-dir calibration-snapshot: cal-snap))
          (m0-path    (car (.@ tb2 module-paths)))

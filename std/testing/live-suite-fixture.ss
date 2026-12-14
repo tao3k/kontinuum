@@ -12,7 +12,7 @@
         :std/format
         (only-in :clan/poo/type element?)
         "live-suite-contract.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
 (export
@@ -122,7 +122,7 @@
 
 (def (%snapshot-config-dir config-dir)
   (if (and (string? config-dir) (host-storage-file-exists? config-dir))
-    (let ((ifile (path-expand "interface.ss" config-dir)))
+    (let ((ifile (host-storage-path-expand "interface.ss" config-dir)))
       (if (host-storage-file-exists? ifile)
         (let ((form (with-catch (lambda (_e) #f) (lambda () (host-storage-call-with-input-file ifile read)))))
           (cons #t form))
@@ -258,8 +258,8 @@
 ;; `dynamic-config.json`, and ordered `cases/*.{ss,json}`) with ZERO caching across runs.
 (def (load-live-fixture-suite (fixture-dir : :string))
   (let* ((fdir       (%strip-trailing-slash fixture-dir))
-         (ss-path    (path-expand "suite.ss" fdir))
-         (js-path    (path-expand "suite.json" fdir))
+         (ss-path    (host-storage-path-expand "suite.ss" fdir))
+         (js-path    (host-storage-path-expand "suite.json" fdir))
          (suite-path (if (host-storage-file-exists? ss-path) ss-path js-path))
          (sdoc       (%read-fixture-doc suite-path))
          (sid        (or (%hget sdoc "suite_id") (%hget sdoc "id") (path-strip-directory fdir)))
@@ -271,7 +271,7 @@
                          "openjev-4b"))
          (proto-s    (or (%hget sdoc "protocol") "openai"))
          (dcfg-rel   (or (%hget sdoc "dynamic_config_file") "dynamic-config.json"))
-         (dcfg-path  (let ((p (path-expand dcfg-rel fdir))) (and (host-storage-file-exists? p) p)))
+         (dcfg-path  (let ((p (host-storage-path-expand dcfg-rel fdir))) (and (host-storage-file-exists? p) p)))
          (dcfg       (cond
                        ((hash-table? (%hget sdoc "dynamic_config")) (%hget sdoc "dynamic_config"))
                        (dcfg-path (%read-fixture-doc dcfg-path))
@@ -286,18 +286,18 @@
                   (let* ((item (car xs))
                          (fbid (format "Test%a" idx))
                          (doc  (cond
-                                 ((string? item) (%read-fixture-doc (path-expand item fdir)))
+                                 ((string? item) (%read-fixture-doc (host-storage-path-expand item fdir)))
                                  ((hash-table? item) item)
                                  (else (error "invalid suite case entry" item)))))
                     (lp (cdr xs) (fx+ idx 1)
                         (cons (%parse-case-datum doc tmodel fbid) acc))))))
              (else
-              (let* ((cdir  (path-expand "cases" fdir))
+              (let* ((cdir  (host-storage-path-expand "cases" fdir))
                      (files (%list-sorted-case-files cdir)))
                 (let lp ((fs files) (idx 1) (acc '()))
                   (if (null? fs)
                     (reverse acc)
-                    (let ((doc (%read-fixture-doc (path-expand (car fs) cdir))))
+                    (let ((doc (%read-fixture-doc (host-storage-path-expand (car fs) cdir))))
                       (lp (cdr fs) (fx+ idx 1)
                           (cons (%parse-case-datum doc tmodel (format "Test%a" idx)) acc))))))))))
     (make-live-suite-manifest sid title desc tmodel (string->symbol proto-s)
@@ -309,20 +309,20 @@
                                    suite-doc
                                    dynamic-config-doc
                                    case-file-alist)
-  (let ((cdir (path-expand "cases" fixture-dir)))
+  (let ((cdir (host-storage-path-expand "cases" fixture-dir)))
     (host-storage-create-directory* cdir)
     (when (hash-table? dynamic-config-doc)
-      (%atomic-write-string! (path-expand "dynamic-config.json" fixture-dir)
+      (%atomic-write-string! (host-storage-path-expand "dynamic-config.json" fixture-dir)
                              (json->string dynamic-config-doc)))
     (for-each
       (lambda (p)
-        (let ((fpath (path-expand (car p) cdir))
+        (let ((fpath (host-storage-path-expand (car p) cdir))
               (val   (cdr p)))
           (if (pair? val)
             (%atomic-write-sexp! fpath val)
             (%atomic-write-string! fpath (json->string val)))))
       case-file-alist)
     (if (pair? suite-doc)
-      (%atomic-write-sexp! (path-expand "suite.ss" fixture-dir) suite-doc)
-      (%atomic-write-string! (path-expand "suite.json" fixture-dir) (json->string suite-doc)))
+      (%atomic-write-sexp! (host-storage-path-expand "suite.ss" fixture-dir) suite-doc)
+      (%atomic-write-string! (host-storage-path-expand "suite.json" fixture-dir) (json->string suite-doc)))
     fixture-dir))

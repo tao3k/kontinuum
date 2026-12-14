@@ -21,7 +21,8 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +max-rest-header-bytes+
         +max-rest-body-bytes+
@@ -136,8 +137,8 @@
                    (preserve-query? #f))
   (with-catch
     (lambda (e)
-      (display "[http-framing] connection error: " (current-error-port))
-      (display-exception e (current-error-port)))
+      (display "[http-framing] connection error: " (host-console-error-port))
+      (display-exception e (host-console-error-port)))
     (lambda ()
       (let ((timed-out? (box #f)))
         (when (and (real? rtimeout) (> rtimeout 0))
@@ -215,8 +216,8 @@
                             (let-values (((code ctype rbody)
                                           (with-catch
                                             (lambda (e)
-                                              (display "[http-framing] handler error: " (current-error-port))
-                                              (display-exception e (current-error-port))
+                                              (display "[http-framing] handler error: " (host-console-error-port))
+                                              (display-exception e (host-console-error-port))
                                               (make-http-error-response 500 'internal-server-error))
                                             (lambda () (handler method target (bytes->string raw))))))
                               (write-http-response! conn code ctype rbody)))))))))))))))))))

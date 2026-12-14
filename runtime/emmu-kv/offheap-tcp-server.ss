@@ -17,7 +17,8 @@
 
 (import :gerbil/runtime/thread
         :std/io
-        :std/net/address
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-transport-inet-address host-transport-inet-address-port)
         :std/actor
         :std/sync/atomic
         :std/sync/completion
@@ -222,8 +223,8 @@
                 (let lp ((i 0) (acc '()))
                   (if (fx>= i n-lanes)
                     (reverse acc)
-                    (let* ((ls (host-transport-tcp-listen (InetAddress ip-addr 0)))
-                           (pt (InetAddress-port (ServerSocket-address ls))))
+                    (let* ((ls (host-transport-tcp-listen (host-transport-inet-address ip-addr 0)))
+                           (pt (host-transport-inet-address-port (ServerSocket-address ls))))
                       (vector-set! listeners i ls)
                       (set! opened (fx+ i 1))
                       (lp (fx+ i 1) (cons pt acc))))))))

@@ -38,7 +38,8 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/speculative-plane/spec-verify
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   ;; 1. Platform-Agnostic Device Span Session Protocol (`:std/interface`)
@@ -484,7 +485,7 @@
           ;; Acquire `ds.sess-mu` so no in-flight wave races sequence reclamation.
           (with-completion-fifo-gate ds.sess-mu
             (with-catch
-              (lambda (e) (display-exception e (current-error-port)) (void))
+              (lambda (e) (display-exception e (host-console-error-port)) (void))
               (lambda ()
                 (%session-run-quantum!
                   ds

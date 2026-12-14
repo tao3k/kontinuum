@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile
@@ -178,7 +179,7 @@
               (lambda (e)
                 (display (string-append "[kernel-staging] write-cas-msl-artifact! fault ("
                                         msl-path "): " (error-message e) "\n")
-                         (current-error-port)))
+                         (host-console-error-port)))
               (lambda ()
                 (try
                   (begin
@@ -197,7 +198,7 @@
           (lambda (e)
             (display (string-append "[kernel-staging] write-cas-receipt! fault ("
                                     rcpt-path "): " (error-message e) "\n")
-                     (current-error-port)))
+                     (host-console-error-port)))
           (lambda ()
             (try
               (begin

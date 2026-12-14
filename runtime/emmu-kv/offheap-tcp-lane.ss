@@ -20,7 +20,6 @@
 
 (import :gerbil/runtime/thread
         :std/io
-        :std/net/address
         :std/actor
         :std/sync/atomic
         :std/sync/completion
@@ -35,7 +34,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-transport-tcp-connect)
-        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes))
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-entropy-bytes host-transport-inet-address))
 
 (export tcp-aead-available?
         tcp-aead-version-num
@@ -330,7 +329,7 @@
           (lambda ()
             (let lp ((i 0) (ps ports))
               (unless (null? ps)
-                (vector-set! socks i (host-transport-tcp-connect (InetAddress ip-addr (:- (car ps) :fixnum))))
+                (vector-set! socks i (host-transport-tcp-connect (host-transport-inet-address ip-addr (:- (car ps) :fixnum))))
                 (set! opened (fx+ i 1))
                 (lp (fx+ i 1) (cdr ps))))))
         (let ((c (make-tcp-data-client

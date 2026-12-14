@@ -37,7 +37,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   current-server-quiescent-crucible-coordinator
@@ -260,7 +261,7 @@
              (fp   (%round-4dp (tile-solver-calibration-fp32-epilogue-factor cal))))
         (when (string? pdir)
           (with-catch
-            (lambda (e) (display-exception e (current-error-port)) (void))
+            (lambda (e) (display-exception e (host-console-error-port)) (void))
             (lambda ()
               (let ((bundle (persist-crystallized-catalog-bundle! hist pdir)))
                 (atomic-fxbox-fetch-add! persisted-b 1 (memory-order relaxed))
@@ -272,7 +273,7 @@
         ;; (`UserCase > Evolution` ensures explicit operator locks are never clobbered!)
         (when (live-tile-catalog-proto)
           (with-catch
-            (lambda (e) (display-exception e (current-error-port)) (void))
+            (lambda (e) (display-exception e (host-console-error-port)) (void))
             (lambda ()
               (let ((evo-ht (hash ("coalesced-narrow-factor" cn)
                                   ("zero-shift-factor"       zs)

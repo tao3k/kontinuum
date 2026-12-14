@@ -41,7 +41,7 @@
                  gdn-hex64
                  gdn-fnv64-f32vector
                  gdn-u32-low)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-path-expand host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export +kltc-version+
@@ -365,7 +365,7 @@
 
 ;; Atomic cross-PID & cross-thread binary capsule write via PID+seq temp + rename (`path-expand`).
 (def (save-latent-capsule-bin! (path : :string) (bv : :u8vector))
-  (let* ((dest (path-expand path))
+  (let* ((dest (host-storage-path-expand path))
          (seq  (fx+ 1 (atomic-fxbox-fetch-add! %ltgb-tmp-seq-b 1 'acquire-release)))
          (tmp  (string-append dest ".ltgb." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
          (len  (u8vector-length bv))
@@ -386,7 +386,7 @@
 ;; Cross-PID binary capsule read & double-seal verify (`404` if missing, `413` if oversized).
 (def (load-latent-capsule-bin! (path : :string) expected-domain expected-src-model
                                expected-dst-model expected-policy-seal)
-  (let ((dest (path-expand path)))
+  (let ((dest (host-storage-path-expand path)))
     (with-catch
       (lambda (_) (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest))))
       (lambda ()

@@ -11,6 +11,7 @@
 ;;; and executing page-aligned cold-tail queries & eviction via Scheme + OS hooks.
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability host-device-foreign-handle?)
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-extents)
 
@@ -23,7 +24,7 @@
 (def *layer-extents-map* (make-hash-table-eq))
 
 (def (%index-model-on-load! model path)
-  (when (and (##foreign? model) (string? path))
+  (when (and (host-device-foreign-handle? model) (string? path))
     (let* ((nl  (c-kont-model-n-layers model))
            (tbl (and (fx> nl 0) (build-layer-slice-extents path nl))))
       (when tbl

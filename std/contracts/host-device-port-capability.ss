@@ -57,7 +57,9 @@
   active-host-wake-pipe-capability with-host-wake-pipe-capability
   host-wake-pipe-open host-wake-pipe-drain!
   host-wake-pipe-wait-input! host-wake-pipe-notify!
-  host-wake-pipe-close!)
+  host-wake-pipe-close!
+  ;; Opaque Foreign Device Handle Predicate
+  host-device-foreign-handle?)
 
 ;; ── Hoisted POSIX Helpers (Never Shadow POO Slot Names!) ───────────────────
 
@@ -549,3 +551,6 @@
 (def (host-wake-pipe-close! handle) => :boolean
   (let ((cap (or (active-capability-slice 'host.wake-pipe) PosixHostWakePipeCap.)))
     (and ((.@ cap close-pipe!) handle) #t)))
+
+(def (host-device-foreign-handle? x) => :boolean
+  (and (##foreign? x) #t))

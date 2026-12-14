@@ -19,8 +19,9 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-output-port))
 
 (export
   ServeBootConfigBase.
@@ -438,8 +439,8 @@
                                    ((not (%sbc-nonempty? model-dir))
                                     "model_dir must be non-empty")
                                    ((and (%sbc-nonempty? tc-dir)
-                                         (not (and (host-storage-file-exists? (path-expand "catalog-manifest.json" tc-dir))
-                                                   (host-storage-file-exists? (path-expand "hardware-calibration.json" tc-dir)))))
+                                         (not (and (host-storage-file-exists? (host-storage-path-expand "catalog-manifest.json" tc-dir))
+                                                   (host-storage-file-exists? (host-storage-path-expand "hardware-calibration.json" tc-dir)))))
                                     "tile_catalog_dir must contain sealed catalog-manifest.json and hardware-calibration.json")
                                    ((and strict-doctor? (not doctor-ok?))
                                     "cross-domain coupled doctor preflight failed")
@@ -500,7 +501,7 @@
        config-dir: (config-dir-opt #f)
        preset: (preset-opt #f)
        strict-doctor?: (strict-doctor? #t)
-       out-port: (out-port (current-output-port)))
+       out-port: (out-port (host-console-output-port)))
   (let-values (((ok? plan _rt)
                 (resolve-serve-boot-plan
                   env-lookup: env-fn

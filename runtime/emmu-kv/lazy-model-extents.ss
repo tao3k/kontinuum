@@ -18,7 +18,8 @@
                  u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-size host-storage-file-type))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-size host-storage-file-type host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export LazyModelBacking.
         GgufExtentBacking.
@@ -164,8 +165,8 @@
                 (ggufs (filter (lambda (f) (%str-suffix? f ".gguf")) fs))
                 (s1    (filter (lambda (f) (str-find-sub f "-00001-of-" 0)) ggufs)))
            (cond
-             ((pair? s1)    (path-expand (car s1) path))
-             ((pair? ggufs) (path-expand (car ggufs) path))
+             ((pair? s1)    (host-storage-path-expand (car s1) path))
+             ((pair? ggufs) (host-storage-path-expand (car ggufs) path))
              (else #f))))))))
 
 ;; Discover all shard paths `[shard-1 ... shard-N]` for multi-shard 35B+ GGUFs.
@@ -426,7 +427,7 @@
         (if (or (null? segs) (<= tot 0))
           #f
           (with-catch
-            (lambda (e) (display-exception e (current-error-port)) #f)
+            (lambda (e) (display-exception e (host-console-error-port)) #f)
             (lambda ()
               (let ((buf (make-u8vector tot 0)))
                 (let lp ((xs segs) (cur 0))

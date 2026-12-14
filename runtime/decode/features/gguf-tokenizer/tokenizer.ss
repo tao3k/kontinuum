@@ -15,6 +15,7 @@
         (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-gc-collect!)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (export
@@ -354,13 +355,13 @@
     *gguf-bpe-cache*
     p-path
     (lambda () (load-gguf-bpe-tables p-path))
-    after-load-fn: (lambda () (##gc))))
+    after-load-fn: (lambda () (host-os-port-gc-collect!))))
 
 (def (release-gguf-bpe-tables! p-path)
   (mesh-refcount-cache-release!
     *gguf-bpe-cache*
     p-path
-    on-evict-fn: (lambda () (##gc)))
+    on-evict-fn: (lambda () (host-os-port-gc-collect!)))
   (void))
 
 (def (gguf-tok-cache-stats)

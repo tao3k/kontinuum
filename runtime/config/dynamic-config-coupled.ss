@@ -21,7 +21,7 @@
         :tao3k/kontinuum/profiles/config/presets
         "dynamic-config-codec.ss"
         "dynamic-config-state.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists?))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand))
 
 (export
   dc-canonical-json-string
@@ -237,8 +237,8 @@
              (noev?  (and (.slot? t-proto 'zero-hot-path-eval) (.@ t-proto zero-hot-path-eval)))
              (has-b? (and (string? bdir) (fx> (string-length bdir) 0)))
              (b-ok?  (or (not has-b?)
-                         (and (host-storage-file-exists? (path-expand "catalog-manifest.json" bdir))
-                              (host-storage-file-exists? (path-expand "hardware-calibration.json" bdir)))))
+                         (and (host-storage-file-exists? (host-storage-path-expand "catalog-manifest.json" bdir))
+                              (host-storage-file-exists? (host-storage-path-expand "hardware-calibration.json" bdir)))))
              (ok?    (and (eq? seal? #t) (eq? pin? #t) (eq? noev? #t) b-ok?)))
         (set! rows
           (cons (%dcc-make-obligation-row

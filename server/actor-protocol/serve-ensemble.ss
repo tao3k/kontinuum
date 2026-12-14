@@ -18,7 +18,8 @@
 
 (import :std/actor
         :std/io
-        :std/net/address
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-transport-string->address host-transport-address->string)
         :std/string/utf8
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
@@ -66,12 +67,11 @@
     (if p (cdr p) defval)))
 
 (def (parse-ensemble-listen-addr (s : :string))
-  => Address
   (let ((has-scheme?
          (or (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet4:"))
              (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet6:"))
              (and (fx>= (string-length s) 5) (equal? (substring s 0 5) "unix:")))))
-    (string->address (if has-scheme? s (string-append "inet4:" s)))))
+    (host-transport-string->address (if has-scheme? s (string-append "inet4:" s)))))
 
 ;; Start the native `:std/ensemble/network` `EngineActor` listener if
 ;; `KONTINUUM_ENSEMBLE_LISTEN` is configured. Returns `#f` when disabled.
@@ -99,7 +99,7 @@
                (ehost (open-ensemble-actor-host did cap))
                (ahost (ensemble-host-actor-host ehost))
                (bound-addr (ensemble-host-listen! ehost (parse-ensemble-listen-addr listen-str)))
-               (bound-str (address->string bound-addr))
+               (bound-str (host-transport-address->string bound-addr))
                (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name
                                           rx-pool: (ensemble-host-rx-pool ehost)
                                           ensemble-host: ehost))

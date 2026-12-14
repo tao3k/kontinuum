@@ -15,7 +15,6 @@
 
 (import :std/encoding/json
         :std/format
-        :std/net/address
         :std/io
         :std/string/misc
         :std/test
@@ -25,8 +24,9 @@
         "live-suite-contract.ss"
         "live-suite-fixture.ss"
         "semantic-judge.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-transport-http-get host-transport-http-post host-transport-tcp-connect)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-http-client-response-content host-http-client-response-status host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-transport-http-get host-transport-http-post host-transport-tcp-connect)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4))
 
 (export
   (import: "live-suite-fixture.ss")
@@ -176,7 +176,7 @@
                          (fprintf p "Connection: close\r\nContent-Type: application/json\r\nContent-Length: %a\r\n\r\n"
                                   (u8vector-length body-u8)))))
            (addr     (if (or (string=? host "127.0.0.1") (string=? host "localhost"))
-                       (make-InetAddress localhost4 port)
+                       (host-transport-inet-address host-transport-localhost4 port)
                        (cons host port)))
            (t0       (%now-ms))
            (sock     (host-transport-tcp-connect addr))
@@ -245,7 +245,7 @@
 
 (def (restore-live-dynamic-config! config-dir snapshot (target #f))
   (when (and (string? config-dir) (host-storage-file-exists? config-dir) (pair? snapshot))
-    (let ((ifile (path-expand "interface.ss" config-dir)))
+    (let ((ifile (host-storage-path-expand "interface.ss" config-dir)))
       (if (and (car snapshot) (pair? (cdr snapshot)))
         (%atomic-write-advancing-mtime! ifile (lambda (p) (pretty-print (cdr snapshot) p)))
         (when (host-storage-file-exists? ifile) (host-storage-delete-file ifile)))
@@ -266,14 +266,14 @@
                (dom-files (map (lambda (p)
                                  (let* ((dom   (car p))
                                         (fname (format "live-suite-%a-%a.json" overlay-tag dom))
-                                        (fpath (path-expand fname cdir)))
+                                        (fpath (host-storage-path-expand fname cdir)))
                                    (%atomic-write-advancing-mtime!
                                      fpath (lambda (out) (display (json->string (cdr p)) out)))
                                    (cons dom fname)))
                                pairs))
                (base-form (and (pair? base-snapshot) (car base-snapshot) (cdr base-snapshot)))
                (next-form (%compose-interface-sexp base-form dom-files))
-               (ifile     (path-expand "interface.ss" cdir)))
+               (ifile     (host-storage-path-expand "interface.ss" cdir)))
           (%atomic-write-advancing-mtime! ifile (lambda (out) (pretty-print next-form out)))
           (let* ((serving-cfg (let ((sp (assoc "serving" pairs))) (and sp (cdr sp))))
                  (want-fpm    (and (hash-table? serving-cfg)

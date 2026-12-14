@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         "./types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (import: "./types.ss")
         (struct-out i8mm-head-slot)
@@ -334,8 +335,8 @@
                (for-each (lambda (h) (%safe-close-handle! cfn h)) old-hs)
                (let ((new-h (with-catch
                               (lambda (e)
-                                (display "[subspace-head-bank] open-fn failed: " (current-error-port))
-                                (display-exception e (current-error-port))
+                                (display "[subspace-head-bank] open-fn failed: " (host-console-error-port))
+                                (display-exception e (host-console-error-port))
                                 0)
                               (lambda () (ofn vocab-size hidden-dim mr mc)))))
                  (if (or (not (integer? new-h)) (<= new-h 0))

@@ -41,7 +41,7 @@
         "epistemic-tlb-slab.ss"
         "epistemic-slab-packstore.ss"
         "epistemic-decision-collapse.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
@@ -110,7 +110,7 @@
     v))
 
 (def (%store-dir-mutex (store-dir : :string))
-  (let* ((key (with-catch (lambda (_) store-dir) (lambda () (path-normalize store-dir))))
+  (let* ((key (with-catch (lambda (_) store-dir) (lambda () (host-storage-path-normalize store-dir))))
          (h   (decision-collapse-fnv-mix-string 2166136261 key))
          (idx (fxand h (fx- +packstore-dir-lock-stripes+ 1))))
     (vector-ref *packstore-dir-lock-stripes* idx)))

@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         "full-rt-span-bridge.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-transport-open-tcp-client))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +op-idwr-full-prefill+
@@ -107,8 +108,8 @@
         (set! (full-rt-worker-ctx-rt st) #f))
       (close-moe-fn)
       (let* ((gdir (path-directory gguf))
-             (t1   (path-expand "tokenizer/tokenizer.json" gdir))
-             (t2   (path-expand "tokenizer.json" gdir))
+             (t1   (host-storage-path-expand "tokenizer/tokenizer.json" gdir))
+             (t2   (host-storage-path-expand "tokenizer.json" gdir))
              (tokp (cond ((host-storage-file-exists? t1) t1) ((host-storage-file-exists? t2) t2) (else #f)))
              (new-rt (if tokp (open-model-session gguf 2048 tokp) (open-model-session gguf 2048))))
         (unless new-rt (error "open-model-session failed" gguf))
@@ -121,8 +122,8 @@
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch
     (lambda (e)
-      (display "[full-rt-worker] prefill error: " (current-error-port))
-      (display-exception e (current-error-port))
+      (display "[full-rt-worker] prefill error: " (host-console-error-port))
+      (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
         (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
@@ -134,7 +135,7 @@
              (entry (assv slot (.@ host profile-registry))))
         (if (not entry)
           (begin
-            (displayln "[full-rt-worker] unknown slot=" slot (current-error-port))
+            (displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
             (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
           (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -148,10 +149,10 @@
                        (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
-                      (display "[full-rt-worker] begin-chat failed ntoks=" (current-error-port))
-                      (display ntoks (current-error-port))
-                      (newline (current-error-port))
-                      (force-output (current-error-port))
+                      (display "[full-rt-worker] begin-chat failed ntoks=" (host-console-error-port))
+                      (display ntoks (host-console-error-port))
+                      (newline (host-console-error-port))
+                      (force-output (host-console-error-port))
                       (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
                     (write-subu8vector
                       (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss))
@@ -161,8 +162,8 @@
 (def (full-rt-worker-handle-step! host st conn req seq)
   (with-catch
     (lambda (e)
-      (display "[full-rt-worker] step error: " (current-error-port))
-      (display-exception e (current-error-port))
+      (display "[full-rt-worker] step error: " (host-console-error-port))
+      (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
         (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
@@ -210,8 +211,8 @@
 (def (full-rt-worker-handle-stream! host st conn req seq close-moe-fn)
   (with-catch
     (lambda (e)
-      (display "[full-rt-worker] stream error: " (current-error-port))
-      (display-exception e (current-error-port))
+      (display "[full-rt-worker] stream error: " (host-console-error-port))
+      (display-exception e (host-console-error-port))
       (with-catch void (lambda ()
         (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))

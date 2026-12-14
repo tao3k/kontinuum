@@ -37,7 +37,8 @@
         "device-driver.ss"
         "draft-federation-arbiter.ss"
         "suffix-tree-drafter.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +mb-pool-max-branches+ +mb-pool-max-chain+ +mb-pool-default-cap+
@@ -230,7 +231,7 @@
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
   (let* ((prog (jacobi-metal-driver-prog jdrv))
-         (mbuf (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+         (mbuf (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
                  (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
     (make-epistemic-wave-session
       jdrv (create-multi-branch-draft-pool pool-cap) (create-suffix-window-drafter)

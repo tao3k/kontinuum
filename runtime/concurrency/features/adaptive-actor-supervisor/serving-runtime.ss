@@ -33,7 +33,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         "./types.ss"
         "./supervisor.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   NativeServingSupervisorPolicy.
@@ -164,7 +165,7 @@
                         (lambda (e)
                           (display (string-append "[native-event-burst-actor] on-msg! fault: "
                                                   (error-message e) "\n")
-                                   (current-error-port)))
+                                   (host-console-error-port)))
                         (lambda () (on-msg! msg)))
                       (atomic-fxbox-fetch-add! proc-b 1 (memory-order relaxed))
                       (if (fx< n blim)

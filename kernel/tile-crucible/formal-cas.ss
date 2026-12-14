@@ -37,7 +37,8 @@
                  cache-store-invalidate-epoch!
                  cache-store-reset-stats!
                  cache-store-stats-alist)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-size host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-size host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   FormalGatePolicySymbol
@@ -386,8 +387,8 @@
       ((procedure? rfn)
        (let ((ok? (with-catch
                     (lambda (e)
-                      (display "[formal-cas] verification runner failed: " (current-error-port))
-                      (display-exception e (current-error-port))
+                      (display "[formal-cas] verification runner failed: " (host-console-error-port))
+                      (display-exception e (host-console-error-port))
                       #f)
                     (lambda () (and (rfn unit) #t)))))
          (values (if ok? 'ok 'failed)
@@ -586,8 +587,8 @@
                            (let ((b-ok? (if (procedure? premise-fn)
                                           (with-catch
                                             (lambda (e)
-                                              (display "[formal-cas] premise bridge failed: " (current-error-port))
-                                              (display-exception e (current-error-port))
+                                              (display "[formal-cas] premise bridge failed: " (host-console-error-port))
+                                              (display-exception e (host-console-error-port))
                                               #f)
                                             (lambda () (and (premise-fn) #t)))
                                           #t)))

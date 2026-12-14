@@ -35,7 +35,8 @@
         :std/sync/threads
         :std/ensemble/network
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
-        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec)
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +tx-coalesce-max-frames+
         +tx-coalesce-max-bytes+
@@ -316,7 +317,7 @@
     ((and (efg-store? fabric-opt) (efg-closed? fabric-opt)) #f)
     (else
      (with-catch
-       (lambda (e) (display-exception e (current-error-port)) #f)
+       (lambda (e) (display-exception e (host-console-error-port)) #f)
        (lambda ()
          (enqueue-tx-item! counters c capsule-u8 (fx+ 4 +efg-compact-graft-bytes+))
          (when (efg-store? fabric-opt)
@@ -389,8 +390,8 @@
             (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
             (with-catch
               (lambda (e)
-                (display "[ensemble-peer-tx] disconnect callback failed: " (current-error-port))
-                (display-exception e (current-error-port))
+                (display "[ensemble-peer-tx] disconnect callback failed: " (host-console-error-port))
+                (display-exception e (host-console-error-port))
                 (void))
               (lambda ()
                 (dp.callback dp.target dp.seqno (list '__kont_peer_disconnected dead-did))))))

@@ -10,7 +10,8 @@
 ;;; supporting `runtime/emmu-kv/offheap-tcp-lane.ss`.
 
 (import :std/io
-        :std/net/address
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-transport-localhost4 host-transport-ip4-address)
         :std/string/utf8
         :std/sync/atomic
         :std/crypto/cipher
@@ -127,7 +128,7 @@
 
 (def (tcp-parse-ipv-addr (ip-str : :string))
   (if (or (string=? ip-str "127.0.0.1") (string=? ip-str "localhost"))
-    localhost4
+    host-transport-localhost4
     (let ((parts (string-split ip-str #\.)))
       (unless (fx= (length parts) 4)
         (error "invalid ipv4 address" ip-str))
@@ -139,7 +140,7 @@
                 (error "invalid ipv4 octet" ip-str))
               (u8vector-set! u8 i n)
               (lp (fx+ i 1) (cdr xs)))))
-        (IP4Address u8)))))
+        (host-transport-ip4-address u8)))))
 
 (def (tcp-read-exact! reader (buf : :u8vector) (n : :fixnum)) => :boolean
   (let lp ((off 0))

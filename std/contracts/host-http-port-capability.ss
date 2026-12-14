@@ -23,12 +23,14 @@
         :std/io
         :std/log
         :std/time/timeout
+        :std/net/address
         :std/net/http/server
         (only-in :std/crypto/random random-bytes)
         (only-in :clan/poo/object .def .o .@ .mix)
         (rename-in (only-in :clan/poo/type define-type Record) (Record PooRecord))
         "types.ss"
-        "capability-mop.ss")
+        "capability-mop.ss"
+        "host-console-port-capability.ss")
 
 (export
   ;; HTTP Status Constants & Status Code Extractor
@@ -72,6 +74,14 @@
   hermetic-http-server-stopped?
   hermetic-http-server-dispatch!
   hermetic-http-server-active-count
+  ;; Network Address Isolation (`:std/net/address` sole port facade)
+  Address
+  host-transport-localhost4
+  host-transport-ip4-address
+  host-transport-inet-address
+  host-transport-inet-address-port
+  host-transport-string->address
+  host-transport-address->string
   ;; Slice #12: HostEntropyCap. (`host.entropy`)
   HostEntropyContract HostEntropyCap. OsHostEntropyCap.
   make-host-entropy-capability
@@ -108,7 +118,7 @@
 (defmethod {log %posix-quiet-http-sink}
   (lambda (_self record)
     (when (<= (Record-level record) ERROR)
-      (displayln "[kontinuum-http ERROR] " (Record-msg record) (current-error-port))))
+      (displayln "[kontinuum-http ERROR] " (Record-msg record) (host-console-error-port))))
   interface: Logger)
 
 (defmethod {start! %posix-quiet-http-sink} void interface: LogSink)
@@ -361,6 +371,25 @@
 (def (host-http-server-stop! httpd) => :void
   ((.@ (active-host-http-server-capability) stop-server!) httpd)
   (void))
+
+;; ── Network Address Isolation (`:std/net/address` sole port facade) ────────
+
+(def host-transport-localhost4 localhost4)
+
+(def (host-transport-ip4-address (u8 : :u8vector))
+  (IP4Address u8))
+
+(def (host-transport-inet-address ip (port : :fixnum))
+  (InetAddress ip port))
+
+(def (host-transport-inet-address-port addr) => :fixnum
+  (:- (InetAddress-port addr) :fixnum))
+
+(def (host-transport-string->address (s : :string))
+  (string->address s))
+
+(def (host-transport-address->string addr) => :string
+  (:- (address->string addr) :string))
 
 ;; ── 12. HostEntropyCap. (`host.entropy`) ───────────────────────────────────
 

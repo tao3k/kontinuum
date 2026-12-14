@@ -14,7 +14,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/runtime/config/config-guard
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-read-file-string))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-normalize host-storage-read-file-string))
 
 (export
   tile-crucible-openapi-manifest-path
@@ -27,7 +27,7 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 (def %openapi-manifest-path
-  (path-normalize
+  (host-storage-path-normalize
     (this-source-path
       this-source-path
       "../../runtime/residency/manifests/tile-crucible-open-tuning-openapi.json")))

@@ -89,6 +89,9 @@
   host-os-port-arch-name
   host-os-port-system-os-tag
   host-os-port-memory-headroom-mb
+  host-os-port-gc-collect!
+  host-os-port-vm-statistics
+  hermetic-host-os-telemetry-gc-count
   ;; Host Signal Operations
   host-signal-install-handler!
   host-signal-remove-handler!
@@ -479,6 +482,18 @@
   (let ((cap (or (active-capability-slice 'host.process) PosixHostProcessCap.)))
     ((.@ cap exit!) code)))
 
+(def (%posix-gc-collect!)
+  (##gc)
+  (void))
+
+(def (%posix-vm-statistics)
+  (##process-statistics))
+
+(def (%make-virtual-vm-statistics (heap-bytes : :flonum))
+  (let ((v (make-f64vector 22 0.0)))
+    (f64vector-set! v 7 heap-bytes)
+    v))
+
 ;; ── 3. HostOsTelemetryCap. (`host.telemetry`) ──────────────────────────────
 
 (define-type HostOsTelemetryContract
@@ -488,7 +503,9 @@
                 processor-count:   [ProcedureType]
                 arch-name:         [ProcedureType]
                 system-os-tag:     [ProcedureType]
-                memory-headroom-mb: [ProcedureType])
+                memory-headroom-mb: [ProcedureType]
+                gc-collect!:       [ProcedureType]
+                vm-statistics:     [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HostOsTelemetryCap. self [CapabilitySliceBase.])
@@ -505,14 +522,18 @@
   processor-count:   %posix-processor-count
   arch-name:         %posix-arch-name
   system-os-tag:     %posix-system-os-tag
-  memory-headroom-mb: %posix-default-memory-headroom-mb)
+  memory-headroom-mb: %posix-default-memory-headroom-mb
+  gc-collect!:       %posix-gc-collect!
+  vm-statistics:     %posix-vm-statistics)
 
 (def (make-host-os-telemetry-capability
        (id : :symbol) %os-kind %page-size %footprint-kb
        (%processor-count    #f)
        (%arch-name          #f)
        (%system-os-tag      #f)
-       (%memory-headroom-mb #f))
+       (%memory-headroom-mb #f)
+       (%gc-collect!        #f)
+       (%vm-statistics      #f))
   (.mix (.o provider-id:        id
             registered?:        #t
             os-kind:            %os-kind
@@ -521,27 +542,41 @@
             processor-count:    (or %processor-count %posix-processor-count)
             arch-name:          (or %arch-name %posix-arch-name)
             system-os-tag:      (or %system-os-tag %posix-system-os-tag)
-            memory-headroom-mb: (or %memory-headroom-mb %posix-default-memory-headroom-mb))
+            memory-headroom-mb: (or %memory-headroom-mb %posix-default-memory-headroom-mb)
+            gc-collect!:        (or %gc-collect! %posix-gc-collect!)
+            vm-statistics:      (or %vm-statistics %posix-vm-statistics))
         HostOsTelemetryCap.))
 
 (def (make-hermetic-host-os-telemetry-capability
        (id : :symbol)
-       os-kind:         (os-kind : :symbol := 'portable)
-       page-size:       (page-size : :fixnum := 16384)
-       footprint-kb:    (footprint-kb : :fixnum := 65536)
-       processor-count: (processor-count : :fixnum := 8)
-       arch-name:       (arch-name : :symbol := 'arm64)
-       system-os-tag:   (system-os-tag : :symbol := 'hermetic)
-       total-mb:        (total-mb : :fixnum := 32768)
-       avail-mb:        (avail-mb : :fixnum := 16384))
-  (make-host-os-telemetry-capability id
-    (lambda () os-kind)
-    (lambda () page-size)
-    (lambda () footprint-kb)
-    (lambda () (fxmax 1 processor-count))
-    (lambda () arch-name)
-    (lambda () system-os-tag)
-    (lambda () (values total-mb (fxmin total-mb (fxmax 0 avail-mb))))))
+       os-kind:            (%os-kind : :symbol := 'portable)
+       page-size:          (%page-size : :fixnum := 16384)
+       footprint-kb:       (%footprint-kb : :fixnum := 65536)
+       processor-count:    (%processor-count : :fixnum := 8)
+       arch-name:          (%arch-name : :symbol := 'arm64)
+       system-os-tag:      (%system-os-tag : :symbol := 'hermetic)
+       total-mb:           (%total-mb : :fixnum := 32768)
+       avail-mb:           (%avail-mb : :fixnum := 16384)
+       virtual-heap-bytes: (%virtual-heap-bytes : :flonum := 0.0))
+  (let ((gc-box (make-atomic-fxbox 0)))
+    (.mix (.o provider-id:        id
+              registered?:        #t
+              hermetic-gc-box:    gc-box
+              os-kind:            (lambda () %os-kind)
+              page-size:          (lambda () %page-size)
+              footprint-kb:       (lambda () %footprint-kb)
+              processor-count:    (lambda () (fxmax 1 %processor-count))
+              arch-name:          (lambda () %arch-name)
+              system-os-tag:      (lambda () %system-os-tag)
+              memory-headroom-mb: (lambda () (values %total-mb (fxmin %total-mb (fxmax 0 %avail-mb))))
+              gc-collect!:        (lambda ()
+                                    (atomic-fxbox-fetch-add! gc-box 1 (memory-order acquire-release))
+                                    (void))
+              vm-statistics:      (lambda () (%make-virtual-vm-statistics %virtual-heap-bytes)))
+          HostOsTelemetryCap.)))
+
+(def (hermetic-host-os-telemetry-gc-count cap) => :fixnum
+  (atomic-fxbox-ref (.@ cap hermetic-gc-box) (memory-order acquire)))
 
 (def (host-os-telemetry-capability? x) => :boolean
   (capability-slice-instance? x HostOsTelemetryCap.))
@@ -588,6 +623,15 @@
 (def (host-os-port-memory-headroom-mb)
   (let ((cap (or (active-capability-slice 'host.telemetry) PortableDefaultHostOsTelemetryCap.)))
     ((.@ cap memory-headroom-mb))))
+
+(def (host-os-port-gc-collect!) => :void
+  (let ((cap (or (active-capability-slice 'host.telemetry) PortableDefaultHostOsTelemetryCap.)))
+    ((.@ cap gc-collect!))
+    (void)))
+
+(def (host-os-port-vm-statistics)
+  (let ((cap (or (active-capability-slice 'host.telemetry) PortableDefaultHostOsTelemetryCap.)))
+    ((.@ cap vm-statistics))))
 
 ;; ── 4. HostSignalCap. (`host.signal`) ──────────────────────────────────────
 

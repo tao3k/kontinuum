@@ -21,7 +21,8 @@
 (import :std/interface
         :clan/poo/object
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export make-branch-verifier-handler
         make-conjunctive-oracle-verifier-handler
@@ -43,8 +44,8 @@
                  (ok?  (and (procedure? verify-fn)
                             (with-catch
                               (lambda (e)
-                                (display "[dag-effects] branch verifier error: " (current-error-port))
-                                (display-exception e (current-error-port))
+                                (display "[dag-effects] branch verifier error: " (host-console-error-port))
+                                (display-exception e (host-console-error-port))
                                 #f)
                               (lambda () (if (verify-fn bid tip meta) #t #f))))))
             (if ok?

@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-env-get host-process-run-capture)
+                 host-env-get host-process-resolve-executable host-process-run-capture)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
@@ -118,19 +118,22 @@
                        (or v.sql-setup "") "\n"
                        cand "\n"
                        (or v.sql-assert-query "") "\n")))
-        (let-values (((rc out to?)
-                      (%run-isolated-subprocess "/usr/bin/env" '("sqlite3" ":memory:") script v.timeout-ms)))
-          (cond
-           (to?
-            (atomic-fxbox-fetch-add! %pv-external-timeouts 1 (memory-order relaxed))
-            (values #f 0.0 "sqlite_timeout" #f))
-           ((not (fx= rc 0))
-            (values #f 0.0 (string-append "sqlite_error:" out) #f))
-           ((and v.sql-expect-substr (fx> (string-length v.sql-expect-substr) 0)
-                 (not (%pv-string-contains? out v.sql-expect-substr)))
-            (values #f 0.0 (string-append "sqlite_assert_mismatch:" out) #f))
-           (else
-            (values #t 1.0 "sqlite_verified" #f))))))))
+        (let ((exe (host-process-resolve-executable "sqlite3")))
+          (if (not exe)
+            (values #f 0.0 "sqlite_executable_unavailable" #f)
+            (let-values (((rc out to?)
+                          (%run-isolated-subprocess exe '(":memory:") script v.timeout-ms)))
+              (cond
+               (to?
+                (atomic-fxbox-fetch-add! %pv-external-timeouts 1 (memory-order relaxed))
+                (values #f 0.0 "sqlite_timeout" #f))
+               ((not (fx= rc 0))
+                (values #f 0.0 (string-append "sqlite_error:" out) #f))
+               ((and v.sql-expect-substr (fx> (string-length v.sql-expect-substr) 0)
+                     (not (%pv-string-contains? out v.sql-expect-substr)))
+                (values #f 0.0 (string-append "sqlite_assert_mismatch:" out) #f))
+               (else
+                (values #t 1.0 "sqlite_verified" #f))))))))))
 
 (def (%verify-python-unittest (vspec : verifier-spec) (text : :string))
   (if (not (external-verifier-allowed?))
@@ -139,16 +142,19 @@
       (atomic-fxbox-fetch-add! %pv-external-calls 1 (memory-order relaxed))
       (let* ((cand (extract-fenced-code-block text))
              (script (string-append cand "\n\n" (or v.python-test-harness "") "\n")))
-        (let-values (((rc out to?)
-                      (%run-isolated-subprocess "/usr/bin/env" '("python3" "-I" "-S" "-") script v.timeout-ms)))
-          (cond
-           (to?
-            (atomic-fxbox-fetch-add! %pv-external-timeouts 1 (memory-order relaxed))
-            (values #f 0.0 "python_timeout" #f))
-           ((not (fx= rc 0))
-            (values #f 0.0 (string-append "python_test_failed:" out) #f))
-           (else
-            (values #t 1.0 "python_verified" #f))))))))
+        (let ((exe (host-process-resolve-executable "python3")))
+          (if (not exe)
+            (values #f 0.0 "python_executable_unavailable" #f)
+            (let-values (((rc out to?)
+                          (%run-isolated-subprocess exe '("-I" "-S" "-") script v.timeout-ms)))
+              (cond
+               (to?
+                (atomic-fxbox-fetch-add! %pv-external-timeouts 1 (memory-order relaxed))
+                (values #f 0.0 "python_timeout" #f))
+               ((not (fx= rc 0))
+                (values #f 0.0 (string-append "python_test_failed:" out) #f))
+               (else
+                (values #t 1.0 "python_verified" #f))))))))))
 
 ;; Verify a single candidate string against `vspec`.
 ;; Returns `#(passed? reward diagnostic hint-ban-substr elapsed-ms)`.

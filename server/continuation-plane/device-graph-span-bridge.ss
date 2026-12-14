@@ -40,7 +40,8 @@
         "device-span-wave-actuator.ss"
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/mcone-wave-driver
         :tao3k/kontinuum/runtime/residency/features/device-wave-drivers/stratum-actuator
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-size host-storage-file-exists? host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   (struct-out device-graph-span-handle)
@@ -179,7 +180,7 @@
     (let* ((pool    (model-session-gdn-pool m.sess))
            (old-ex  m.prefix-slot-id)
            (next-ep (fx+ m.prefix-slot-epoch 1))
-           (sid     (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+           (sid     (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
                       (lambda () (gdn-pool-alloc-and-snapshot-async! pool -1 next-ep ftok)))))
       (if (fx< (:- sid :fixnum) 0)
         #f
@@ -328,7 +329,7 @@
               (lambda (e)
                 (display (string-append "[device-graph-span] dyadic prewarm fault: "
                                         (error-message e) "\n")
-                         (current-error-port)))
+                         (host-console-error-port)))
               (lambda () (gpu-prog-prewarm-dyadic-waves! prog tenc pw)))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
@@ -435,7 +436,7 @@
                                            (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
                                              (let* ((pool (model-session-gdn-pool dh.sess))
                                                     (old  dh.mt-slot-id) (nep (fx+ dh.mt-slot-epoch 1))
-                                                    (nsid (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+                                                    (nsid (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
                                                             (lambda ()
                                                               (gdn-pool-alloc-and-snapshot-async!
                                                                 pool -1 nep (list-ref pids new-anc))))))

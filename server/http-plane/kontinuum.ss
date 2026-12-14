@@ -24,7 +24,8 @@
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-env-get host-process-exit!))
+                 host-env-get host-process-exit!)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export parse-kontinuum-cli-command
         apply-serve-cli-flags!
@@ -51,7 +52,7 @@
              (display (kontinuum-usage-string))
              (force-output))
             ((not ok?)
-             (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
+             (display (string-append err " — run `kontinuum --help`\n") (host-console-error-port))
              (host-process-exit! 2))
             (else
              (if (serve-boot-truthy-string? (host-env-get "KONTINUUM_DRY_RUN_BOOT" #f))
@@ -78,5 +79,5 @@
         (else
          (display (string-append "Unknown subcommand: " (car rest) "\n\n"
                                  (kontinuum-usage-string))
-                  (current-error-port))
+                  (host-console-error-port))
          (host-process-exit! 2))))))

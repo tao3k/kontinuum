@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/actor
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
-        :tao3k/kontinuum/server/actor-protocol/serving-convergence-turn)
+        :tao3k/kontinuum/server/actor-protocol/serving-convergence-turn
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   proto:/kontinuum-live-convergence
@@ -301,7 +302,7 @@
       (lambda (e)
         (display (string-append "[serving-convergence] shutdown lane-b flush fault: "
                                 (error-message e) "\n")
-                 (current-error-port)))
+                 (host-console-error-port)))
       (lambda () (live-convergence-flush-lane-b! sup 5.0)))
     (let* ((lpeers (live-convergence-supervisor-lane-b-peers sup))
            (nl     (vector-length lpeers)))

@@ -21,7 +21,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         (only-in :tao3k/kontinuum/server/wire/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
-        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand))
 
 (export dispatch-emmu-audit-policy-route
         reset-emmu-audit-policy-serving!
@@ -70,8 +71,8 @@
     (serving-cell-reset-with!
       *acpr-serving-cell*
       (lambda (_prev)
-        (serving-safe-unlink-regular! (path-expand "emmu-audit.jsonl" dir))
-        (serving-safe-unlink-regular! (path-expand "emmu-audit.jsonl.1" dir))
+        (serving-safe-unlink-regular! (host-storage-path-expand "emmu-audit.jsonl" dir))
+        (serving-safe-unlink-regular! (host-storage-path-expand "emmu-audit.jsonl.1" dir))
         (make-audit-chain-policy-controller
           dir
           policy-epoch: policy-epoch

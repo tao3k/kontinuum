@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/types
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         "types.ss"
-        "drafter.ss")
+        "drafter.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   (import: "types.ss")
@@ -193,8 +194,8 @@
                     (let* ((toks (if (procedure? encode-text-fn-opt)
                                    (with-catch
                                      (lambda (e)
-                                       (display "[structural-cone-oracle] encode-text error: " (current-error-port))
-                                       (display-exception e (current-error-port))
+                                       (display "[structural-cone-oracle] encode-text error: " (host-console-error-port))
+                                       (display-exception e (host-console-error-port))
                                        '())
                                      (lambda () (encode-text-fn-opt text)))
                                    '()))
@@ -394,8 +395,8 @@
         ((and (string? rft) (string=? rft "json_object"))
          (let ((toks (with-catch
                        (lambda (e)
-                         (display "[structural-cone-oracle] encode-text error: " (current-error-port))
-                         (display-exception e (current-error-port))
+                         (display "[structural-cone-oracle] encode-text error: " (host-console-error-port))
+                         (display-exception e (host-console-error-port))
                          '())
                        (lambda () (encode-text-fn-opt "{")))))
            (if (pair? toks)
@@ -412,8 +413,8 @@
              (let* ((pre  (string-append "{\"name\": \"" name "\", \"arguments\": {"))
                     (toks (with-catch
                             (lambda (e)
-                              (display "[structural-cone-oracle] encode-text error: " (current-error-port))
-                              (display-exception e (current-error-port))
+                              (display "[structural-cone-oracle] encode-text error: " (host-console-error-port))
+                              (display-exception e (host-console-error-port))
                               '())
                             (lambda () (encode-text-fn-opt pre)))))
                (if (pair? toks)

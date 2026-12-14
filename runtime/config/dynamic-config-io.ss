@@ -21,7 +21,8 @@
         "dynamic-config-state.ss"
         "dynamic-config-coupled.ss"
         "dynamic-config-introspect.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand host-storage-read-file-string)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   dynamic-config-export-json-hash
@@ -125,8 +126,8 @@
            (noev?     (and (object? proto) (.slot? proto 'zero-hot-path-eval)
                            (.@ proto zero-hot-path-eval)))
            (has-bdir? (and (string? bdir) (fx> (string-length bdir) 0)))
-           (man-path  (and has-bdir? (path-expand "catalog-manifest.json" bdir)))
-           (cal-path  (and has-bdir? (path-expand "hardware-calibration.json" bdir)))
+           (man-path  (and has-bdir? (host-storage-path-expand "catalog-manifest.json" bdir)))
+           (cal-path  (and has-bdir? (host-storage-path-expand "hardware-calibration.json" bdir)))
            (man-ht    (and man-path (%dcio-read-json-file man-path)))
            (cal-ht    (and cal-path (%dcio-read-json-file cal-path)))
            (b-dig     (or (and (hash-table? man-ht) (hash-get man-ht "bundle_digest")) ""))
@@ -193,7 +194,7 @@
     (unless (and (string? dir) (fx> (string-length dir) 0))
       (error "dynamic-config-sync-dir!: no --config-dir configured"))
     (dc-ensure-dir! dir)
-    (let ((dflt-root  (path-expand "defaults" dir))
+    (let ((dflt-root  (host-storage-path-expand "defaults" dir))
           (manifest   (make-hash-table))
           (active-ids '())
           (iface      (dynamic-config-interface rt)))
@@ -204,7 +205,7 @@
             (cond
              ((and (eq? kind 'active) (eq? canon did))
               (set! active-ids (cons did active-ids))
-              (let ((dflt (path-expand (string-append (symbol->string did) ".json") dflt-root)))
+              (let ((dflt (host-storage-path-expand (string-append (symbol->string did) ".json") dflt-root)))
                 (config-atomic-write-string! dflt (dynamic-config-export-json-string rt did))
                 (hash-put! manifest (symbol->string did)
                            (hash ("kind" "active")
@@ -221,9 +222,9 @@
                          (hash ("kind" "alias")
                                ("target" (symbol->string canon))))))))
         (config-interface-domain-ids iface))
-      (config-atomic-write-string! (path-expand ".synced-domains.json" dir)
+      (config-atomic-write-string! (host-storage-path-expand ".synced-domains.json" dir)
                                    (json->string manifest))
-      (let ((ifile (path-expand "interface.ss" dir)))
+      (let ((ifile (host-storage-path-expand "interface.ss" dir)))
         (unless (host-storage-file-exists? ifile)
           (config-atomic-write-string!
             ifile
@@ -250,7 +251,7 @@
   (let ((dir (or dir-override (dynamic-config-dir rt)))
         (loaded 0))
     (when (and (string? dir) (host-storage-file-exists? dir))
-      (let* ((ifile   (path-expand "interface.ss" dir))
+      (let* ((ifile   (host-storage-path-expand "interface.ss" dir))
              (entries (dynamic-config-parse-dir-interface dir)))
         (dynamic-config-set-dir! rt dir)
         (dynamic-config-set-dir-interface-mtime! rt (dc-file-mtime-sec ifile))
@@ -262,7 +263,7 @@
                 (lambda (e)
                   (display (string-append "[dynamic-config] reload domain resolve fault: "
                                           (error-message e) "\n")
-                           (current-error-port)))
+                           (host-console-error-port)))
                 (lambda ()
                   (let-values (((canon _ent _n) (dc-resolve-rt-domain rt did)))
                     (for-each
@@ -291,7 +292,7 @@
 (def (dynamic-config-watch-dir! rt (dir-override #f))
   (let ((dir (or dir-override (dynamic-config-dir rt))))
     (when (and (string? dir) (host-storage-file-exists? dir))
-      (let* ((ifile   (path-expand "interface.ss" dir))
+      (let* ((ifile   (host-storage-path-expand "interface.ss" dir))
              (entries (dynamic-config-parse-dir-interface dir)))
         (dynamic-config-set-dir! rt dir)
         (dynamic-config-set-dir-interface-mtime! rt (dc-file-mtime-sec ifile))
@@ -308,7 +309,7 @@
                 (lambda (e)
                   (display (string-append "[dynamic-config] watch domain resolve fault: "
                                           (error-message e) "\n")
-                           (current-error-port)))
+                           (host-console-error-port)))
                 (lambda ()
                   (let-values (((_c ent _n) (dc-resolve-rt-domain rt did)))
                     (let ((added (map (lambda (b)
@@ -323,7 +324,7 @@
   (let* ((dir     (dynamic-config-dir rt))
          (applied 0))
     (when (and (string? dir) (host-storage-file-exists? dir))
-      (let* ((ifile (path-expand "interface.ss" dir))
+      (let* ((ifile (host-storage-path-expand "interface.ss" dir))
              (cur-m (dc-file-mtime-sec ifile)))
         (when (> cur-m (dynamic-config-dir-interface-mtime rt))
           (set! applied (fx+ applied (dynamic-config-load-dir! rt dir)))
@@ -366,7 +367,7 @@
 (def (%dcio-notify-change! cb rt domain-sym action-sym)
   (if (procedure? cb)
     (with-catch
-      (lambda (e) (display-exception e (current-error-port)) #f)
+      (lambda (e) (display-exception e (host-console-error-port)) #f)
       (lambda () (cb rt domain-sym action-sym)))
     #f))
 

@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   proto:/kontinuum-span-kernel
@@ -631,8 +632,8 @@
                    (fx> (string-length full-text) 0))
           (with-catch
             (lambda (e)
-              (display "[span-serving] on-distill-fn failed: " (current-error-port))
-              (display-exception e (current-error-port))
+              (display "[span-serving] on-distill-fn failed: " (host-console-error-port))
+              (display-exception e (host-console-error-port))
               (void))
             (lambda () (rq.on-distill-fn reason full-text))))
         (make-span-turn-receipt

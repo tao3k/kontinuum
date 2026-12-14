@@ -27,7 +27,8 @@
                  lease-ledger-rehydrate! lease-ledger-conserved?
                  lease-ledger-leased-vector lease-ledger-close!)
         "residency-headroom.ss"
-        "memory-floor-reclaim.ss")
+        "memory-floor-reclaim.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export MemoryFloorPolicy.
         SingleMachineFiveGigFloorPolicy.
@@ -542,8 +543,8 @@
         ((run-actuator)
          (let* ((mounted? (and (with-catch
                                  (lambda (e)
-                                   (display "[memory-floor-governor] rehydrate actuator failed: " (current-error-port))
-                                   (display-exception e (current-error-port))
+                                   (display "[memory-floor-governor] rehydrate actuator failed: " (host-console-error-port))
+                                   (display-exception e (host-console-error-port))
                                    #f)
                                  rfn)
                                #t))
@@ -585,7 +586,7 @@
                (lambda (e)
                  (display (string-append "[memory-floor-governor] rollback hibernate fault: "
                                          (error-message e) "\n")
-                          (current-error-port)))
+                          (host-console-error-port)))
                hfn))
            (eq? res 'ok)))
         (else #f)))))

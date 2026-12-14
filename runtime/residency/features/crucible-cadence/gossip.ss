@@ -34,7 +34,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
-        "./stage.ss")
+        "./stage.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +federated-tile-catalog-backends+
@@ -333,7 +334,7 @@
   (if (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention)))
     (fx<= (.@ op sram-bytes) local-sram-b)
     (with-catch
-      (lambda (e) (display-exception e (current-error-port)) #f)
+      (lambda (e) (display-exception e (host-console-error-port)) #f)
       (lambda ()
         (let* ((bid         (.@ lr backend-id))
                (audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))

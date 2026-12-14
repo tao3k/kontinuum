@@ -44,7 +44,8 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -329,7 +330,7 @@
 (def (mesh-gateway-handle-client! gw conn)
   (with-exception-catcher
     (lambda (e)
-      (display-exception e (current-error-port))
+      (display-exception e (host-console-error-port))
       (with-exception-catcher (lambda (_) #f) (lambda () (close-port conn))))
     (lambda ()
       (let ((req (http-read-request conn))

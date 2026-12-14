@@ -36,7 +36,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/reasoning/decision-head/decision-head
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-exists? host-storage-file-info)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (struct-out single-machine-residency-binding)
         bootstrap-single-machine-residency!
@@ -167,9 +168,9 @@
              (usable  (* (memory-floor-gov-effective-floor-mib fg) 1048576))
              (lh      (with-catch
                         (lambda (e)
-                          (display "[residency-bootstrap] c4-model-lazy-attach-stratum! unavailable: " (current-error-port))
-                          (write e (current-error-port))
-                          (newline (current-error-port))
+                          (display "[residency-bootstrap] c4-model-lazy-attach-stratum! unavailable: " (host-console-error-port))
+                          (write e (host-console-error-port))
+                          (newline (host-console-error-port))
                           #f)
                         (lambda ()
                           (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))))

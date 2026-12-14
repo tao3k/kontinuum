@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
         (interface-out MoeStrataCacheIface)
@@ -118,7 +119,7 @@
                        (lambda (e)
                          (display (string-append "[moe-strata] lookahead prefetch fault: "
                                                  (error-message e) "\n")
-                                  (current-error-port)))
+                                  (host-console-error-port)))
                        (lambda ()
                          (let* ((l (:- layer :fixnum))
                                 (ev (:- experts :vector))

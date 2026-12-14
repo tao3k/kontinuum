@@ -28,7 +28,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export bf16-bits->flonum
@@ -276,8 +276,8 @@
                                   rank-pattern: (rpat #f)
                                   target-modules: (tmods '("q_proj" "o_proj" "gate_proj" "lm_head")))
   (host-storage-create-directory* dir)
-  (let* ((cfg-path (path-expand "adapter_config.json" dir))
-         (st-path  (path-expand "adapter_model.safetensors" dir))
+  (let* ((cfg-path (host-storage-path-expand "adapter_config.json" dir))
+         (st-path  (host-storage-path-expand "adapter_model.safetensors" dir))
          (cfg      (let ((h (make-hash-table)))
                      (hash-put! h "peft_type" "LORA")
                      (hash-put! h "r" drank)
@@ -382,8 +382,8 @@
   (with-catch
     (lambda (_) (values #f 'io-or-parse-error))
     (lambda ()
-      (let* ((cfg-path (path-expand "adapter_config.json" dir))
-             (st-path  (path-expand "adapter_model.safetensors" dir))
+      (let* ((cfg-path (host-storage-path-expand "adapter_config.json" dir))
+             (st-path  (host-storage-path-expand "adapter_model.safetensors" dir))
              (cfg (if (host-storage-file-exists? cfg-path)
                     (host-storage-call-with-input-file cfg-path
                       (lambda (p) (read-json p %peft-json-read-opts)))

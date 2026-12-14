@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile)
         "config-guard.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-create-directory* host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-create-directory* host-storage-file-exists? host-storage-file-info host-storage-path-expand))
 
 (export
   %dc-json-read-opts
@@ -185,7 +185,7 @@
 
 ;; Parse `<config-dir>/interface.ss` declarative domain bindings with zero rigid folder rules.
 (def (dynamic-config-parse-dir-interface dir)
-  (let ((ifile (path-expand "interface.ss" dir)))
+  (let ((ifile (host-storage-path-expand "interface.ss" dir)))
     (if (not (host-storage-file-exists? ifile))
       '()
       (let ((form (host-storage-call-with-input-file ifile read)))

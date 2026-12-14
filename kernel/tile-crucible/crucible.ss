@@ -27,7 +27,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "./formal-cas.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   CacheRegimeSymbol TileBottleneckSymbol
@@ -338,8 +339,8 @@
           (or (null? ls)
               (let ((sir (with-catch
                            (lambda (e)
-                             (display "[tile-crucible] structured-ir emit failed: " (current-error-port))
-                             (display-exception e (current-error-port))
+                             (display "[tile-crucible] structured-ir emit failed: " (host-console-error-port))
+                             (display-exception e (host-console-error-port))
                              #f)
                            (lambda () (.call op .emit-structured-ir (car ls))))))
                 (and sir (verify-structured-ir-port-bijection sir) (lp (cdr ls))))))
@@ -356,8 +357,8 @@
          (max-mma  (.@ hw max-live-mma-tiles))
          (plan     (with-catch
                      (lambda (e)
-                       (display "[tile-crucible] compile-plan failed: " (current-error-port))
-                       (display-exception e (current-error-port))
+                       (display "[tile-crucible] compile-plan failed: " (host-console-error-port))
+                       (display-exception e (host-console-error-port))
                        #f)
                      (lambda () (.call op .compile-plan))))
          (iface    (and plan (make-tile-op-plan-iface plan))))

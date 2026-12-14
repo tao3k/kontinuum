@@ -26,7 +26,6 @@
         :std/actor/serde
         :std/error
         :std/io
-        :std/net/address
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -40,7 +39,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address))
 
 (export NativeTransportDisconnectPolicy.
         compute-adaptive-disconnect-workers

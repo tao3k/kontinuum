@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/actor-amb
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-path-normalize host-storage-rename-file))
 
 (export tx-string-fnv64
         tx-file-fnv64
@@ -121,7 +121,7 @@
     #t #f))
 
 (def (%canonical-dir-no-slash (dir : :string)) => :string
-  (let* ((norm (path-normalize dir))
+  (let* ((norm (host-storage-path-normalize dir))
          (n    (string-length norm)))
     (if (and (fx> n 1) (char=? (string-ref norm (fx- n 1)) #\/))
       (substring norm 0 (fx- n 1))

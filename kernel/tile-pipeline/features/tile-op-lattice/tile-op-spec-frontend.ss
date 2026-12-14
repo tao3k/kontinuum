@@ -30,7 +30,8 @@
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
-        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +tile-op-spec-schema-id+
@@ -343,7 +344,7 @@
   (if (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention)))
     #t
     (:- (with-catch
-          (lambda (e) (display-exception e (current-error-port)) #f)
+          (lambda (e) (display-exception e (host-console-error-port)) #f)
           (lambda ()
             (let ((audit-0ulp? (eq? (.@ op accum-prec) 'fp32-zero-ulp))
                   (core-only?  (and (eq? (.@ op prologue-id) 'identity)

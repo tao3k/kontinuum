@@ -13,7 +13,8 @@
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-open-input-file host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (def %st-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -171,7 +172,7 @@
 (def (model-save-gguf m path target-dtype)
   (if (or (not (model-instance? m)) (not (string? path)))
     -1
-    (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+    (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
       (lambda ()
         (let* ((arch  (model-arch-name m))
                (ts    (%collect-model-tensors m #t target-dtype #f #f))
@@ -477,7 +478,7 @@
 (def (model-save-hybrid-ssm-safetensors-dir m out-dir target-dtype split-qkv per-exp)
   (if (or (not (model-instance? m)) (not (string? out-dir)))
     -1
-    (with-catch (lambda (e) (display-exception e (current-error-port)) -1)
+    (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
       (lambda ()
         (%ensure-dir! out-dir)
         (let* ((ts    (%collect-model-tensors m #f target-dtype (not (fx= split-qkv 0)) (not (fx= per-exp 0))))
@@ -502,7 +503,7 @@
                 (set! off (+ off ulen))))
             ts)
           (let* ((hdr-u8 (string->bytes (json->string hdr)))
-                 (st-path (path-expand "model.safetensors" out-dir)))
+                 (st-path (host-storage-path-expand "model.safetensors" out-dir)))
             (host-storage-call-with-output-file (list path: st-path create: 'maybe truncate: #t)
               (lambda (op)
                 (write-subu8vector (u64->u8v-le (u8vector-length hdr-u8)) 0 8 op)
@@ -532,7 +533,7 @@
                             ("shared_expert_intermediate_size" (model-prop m 'shared-ffn-dim 0))
                             ("linear_num_value_heads" (model-ssm-n-heads m)) ("linear_key_head_dim" (model-ssm-head-k-dim m))
                             ("linear_value_head_dim" (model-ssm-head-v-dim m)) ("linear_conv_kernel_dim" (model-ssm-conv-kernel m))))
-                 (cfg-path (path-expand "config.json" out-dir)))
+                 (cfg-path (host-storage-path-expand "config.json" out-dir)))
             (host-storage-call-with-output-file (list path: cfg-path create: 'maybe truncate: #t)
               (lambda (op) (display (json->string cfg) op)))))
         1))))
@@ -540,13 +541,13 @@
 (def (%load-safetensors-dir dir-or-file tpb)
   (let* ((is-dir? (and (host-storage-file-exists? dir-or-file) (eq? (host-storage-file-type dir-or-file) 'directory)))
          (dir     (if is-dir? dir-or-file (path-directory dir-or-file)))
-         (cfg-p   (path-expand "config.json" dir))
+         (cfg-p   (host-storage-path-expand "config.json" dir))
          (cfg     (if (host-storage-file-exists? cfg-p)
                     (with-catch (lambda (_e) (make-hash-table))
                       (lambda () (host-storage-call-with-input-file cfg-p (lambda (p) (read-json p %st-json-opts)))))
                     (make-hash-table)))
          (st-files (if is-dir?
-                     (map (lambda (f) (path-expand f dir))
+                     (map (lambda (f) (host-storage-path-expand f dir))
                           (filter (lambda (f) (string-suffix? ".safetensors" f))
                                   (host-storage-directory-files dir)))
                      (list dir-or-file))))

@@ -14,7 +14,7 @@
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-type))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-directory-files host-storage-file-exists? host-storage-file-type host-storage-path-expand))
 
 (export
   HardwareActuatorBoundaryContract
@@ -87,7 +87,7 @@
   (when (host-storage-file-exists? dir)
     (for-each
       (lambda (name)
-        (let ((full (path-expand name dir))
+        (let ((full (host-storage-path-expand name dir))
               (rel  (string-append rel-pfx "/" name)))
           (when (host-storage-file-exists? full)
             (cond
@@ -112,7 +112,7 @@
     (let ((v violations))
       (for-each
         (lambda (name)
-          (let ((full (path-expand name dir)))
+          (let ((full (host-storage-path-expand name dir)))
             (when (and (host-storage-file-exists? full)
                        (not (eq? (host-storage-file-type full) 'directory))
                        (or (not ext-filter) (string-suffix? ext-filter name)))
@@ -127,7 +127,7 @@
     (let ((v violations))
       (for-each
         (lambda (name)
-          (let ((full (path-expand name dir)))
+          (let ((full (host-storage-path-expand name dir)))
             (when (and (host-storage-file-exists? full) (eq? (host-storage-file-type full) 'directory))
               (unless (member name allowed)
                 (set! v (cons (string-append "UNALLOWLISTED_CSRC_SUBDIR: " rel-pfx "/" name) v))))))
@@ -142,15 +142,15 @@
            (max-kernels (.@ self metal-dir-max-kernels))
            (max-files   (.@ self metal-dir-max-files))
            (max-ffi     (.@ self max-explicit-ffi-bindings))
-           (metal-dir   (path-expand "csrc/backends/metal" root-dir)))
+           (metal-dir   (host-storage-path-expand "csrc/backends/metal" root-dir)))
        ;; 1. Positive directory & subdirectory allowlists (zero unallowlisted C/H/FFI files or dirs).
-       (set! violations (%check-subdir-allowlist (path-expand "csrc" root-dir) "csrc"
+       (set! violations (%check-subdir-allowlist (host-storage-path-expand "csrc" root-dir) "csrc"
                                                  (.@ self allowed-csrc-subdirs) violations))
-       (set! violations (%check-subdir-allowlist (path-expand "csrc/backends" root-dir) "csrc/backends"
+       (set! violations (%check-subdir-allowlist (host-storage-path-expand "csrc/backends" root-dir) "csrc/backends"
                                                  (.@ self allowed-csrc-backends-subdirs) violations))
-       (set! violations (%check-dir-allowlist (path-expand "csrc" root-dir) "csrc"
+       (set! violations (%check-dir-allowlist (host-storage-path-expand "csrc" root-dir) "csrc"
                                               (.@ self allowed-csrc-ss) ".ss" violations))
-       (set! violations (%check-dir-allowlist (path-expand "csrc/include" root-dir) "csrc/include"
+       (set! violations (%check-dir-allowlist (host-storage-path-expand "csrc/include" root-dir) "csrc/include"
                                               (.@ self allowed-csrc-include) #f violations))
        (set! violations (%check-dir-allowlist metal-dir "csrc/backends/metal"
                                               (.@ self allowed-csrc-metal) #f violations))
@@ -158,19 +158,19 @@
          (for-each
            (lambda (sub)
              (unless (string=? sub "metal")
-               (let ((bdir (path-expand (string-append "csrc/backends/" sub) root-dir))
+               (let ((bdir (host-storage-path-expand (string-append "csrc/backends/" sub) root-dir))
                      (bpfx (string-append "csrc/backends/" sub)))
                  (set! violations (%check-subdir-allowlist bdir bpfx '() violations))
                  (set! violations (%check-dir-allowlist bdir bpfx ph-files #f violations)))))
            (.@ self allowed-csrc-backends-subdirs)))
        ;; 2. Monotonic ceiling on explicit FFI bindings across allowlisted `csrc/ffi*.ss`.
-       (let ((csrc-dir (path-expand "csrc" root-dir))
+       (let ((csrc-dir (host-storage-path-expand "csrc" root-dir))
              (ffi-cnt  0))
          (when (host-storage-file-exists? csrc-dir)
            (for-each
              (lambda (name)
                (when (and (string-prefix? "ffi" name) (string-suffix? ".ss" name))
-                 (let ((full (path-expand name csrc-dir)))
+                 (let ((full (host-storage-path-expand name csrc-dir)))
                    (when (host-storage-file-exists? full)
                      (host-storage-call-with-input-file full
                        (lambda (p)
@@ -193,7 +193,7 @@
          (let ((file-count 0) (kern-count 0))
            (for-each
              (lambda (name)
-               (let ((full (path-expand name metal-dir)))
+               (let ((full (host-storage-path-expand name metal-dir)))
                  (when (and (host-storage-file-exists? full) (not (eq? (host-storage-file-type full) 'directory)))
                    (set! file-count (+ file-count 1))
                    (let ((nk (%count-occurrences (%read-file-text full) "kernel void")))
@@ -217,11 +217,11 @@
        ;; 4. Pure c-ast + semantic naming gate.
        (for-each
          (lambda (sub)
-           (let ((dir (path-expand sub root-dir)))
+           (let ((dir (host-storage-path-expand sub root-dir)))
              (when (host-storage-file-exists? dir)
                (for-each
                  (lambda (name)
-                   (let ((full (path-expand name dir)))
+                   (let ((full (host-storage-path-expand name dir)))
                      (when (and (host-storage-file-exists? full) (not (eq? (host-storage-file-type full) 'directory)))
                        (when (let has-digit? ((i 0))
                                (and (< i (string-length name))
@@ -246,7 +246,7 @@
        (let ((forb-imps (.@ self forbidden-cpu-cast-imports)))
          (for-each
            (lambda (sub)
-             (%for-each-ss-file (path-expand sub root-dir) sub
+             (%for-each-ss-file (host-storage-path-expand sub root-dir) sub
                (lambda (full rel)
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each
@@ -258,7 +258,7 @@
                      forb-imps)))))
            (.@ self cpu-no-cast-dirs)))
        (let ((forb-ctrl (.@ self forbidden-gpu-control-tokens)))
-         (%for-each-ss-file (path-expand "kernel/tile-pipeline/features/graph-ast" root-dir) "graph-ast"
+         (%for-each-ss-file (host-storage-path-expand "kernel/tile-pipeline/features/graph-ast" root-dir) "graph-ast"
            (lambda (full rel)
              (let ((txt (%read-code-text-no-comments full)))
                (for-each
@@ -271,7 +271,7 @@
        (let ((forb-v (.@ self forbidden-vendor-gpu-tokens)))
          (for-each
            (lambda (rel)
-             (let ((full (path-expand rel root-dir)))
+             (let ((full (host-storage-path-expand rel root-dir)))
                (when (host-storage-file-exists? full)
                  (let ((txt (%read-code-text-no-comments full)))
                    (for-each

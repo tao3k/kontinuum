@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-session/session
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
-        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export pd-delta-stream
         pd-delta-stream?
@@ -170,8 +171,8 @@
              (sent-shm? (and (eq? tier 'shm-batch)
                              (with-catch
                                (lambda (e)
-                                 (display "[pd-delta-stream] shm-ring fast-path failed, falling back: " (current-error-port))
-                                 (display-exception e (current-error-port))
+                                 (display "[pd-delta-stream] shm-ring fast-path failed, falling back: " (host-console-error-port))
+                                 (display-exception e (host-console-error-port))
                                  #f)
                                (lambda ()
                                  (and (shm-ring-publish-and-notify!
@@ -181,8 +182,8 @@
              (sent-oh?  (and (not sent-shm?) (eq? tier 'offheap-aead) osess
                              (with-catch
                                (lambda (e)
-                                 (display "[pd-delta-stream] offheap-aead send failed, falling back: " (current-error-port))
-                                 (display-exception e (current-error-port))
+                                 (display "[pd-delta-stream] offheap-aead send failed, falling back: " (host-console-error-port))
+                                 (display-exception e (host-console-error-port))
                                  #f)
                                (lambda ()
                                  (offheap-session-send-u8!

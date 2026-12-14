@@ -34,7 +34,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         "./crucible.ss"
         "./wave-boundary.ss"
-        "./hardware-timing.ss")
+        "./hardware-timing.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +wave-timing-preset-ids+
@@ -340,8 +341,8 @@
                                 s-in-bid-opt: (s-in-opt #f))
   (let* ((msl (with-catch
                 (lambda (e)
-                  (display "[wave-timing] stage-tile-op-metal-msl failed: " (current-error-port))
-                  (display-exception e (current-error-port))
+                  (display "[wave-timing] stage-tile-op-metal-msl failed: " (host-console-error-port))
+                  (display-exception e (host-console-error-port))
                   #f)
                 (lambda () (stage-tile-op-metal-msl op))))
          (pid (if (string? msl) ((.@ act compile-pso!) msl (.@ op pso-name)) -1)))

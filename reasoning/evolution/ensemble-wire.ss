@@ -78,7 +78,7 @@
         :std/actor
         :tao3k/kontinuum/std/ops/control-ops
         :std/encoding/json
-        :std/net/address
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-transport-inet-address host-transport-localhost4)
         :std/sync/completion
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
@@ -92,7 +92,8 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (def proto:/kontinuum-evolution-gossip "/tao3k/kontinuum/evolution-gossip/v1")
 (def +evolution-gossip-actor-name+     "evolution-gossip")
@@ -608,7 +609,7 @@
 ;; ============================================================================
 ;; Live mTLS `:std/actor` Server Loop & Peer Dialing
 ;; ============================================================================
-(def (ensemble-wire-start! node listen-addr: (addr (InetAddress localhost4 0)))
+(def (ensemble-wire-start! node listen-addr: (addr (host-transport-inet-address host-transport-localhost4 0)))
   (let ((existing (with-completion-fifo-gate (%wire-node-mtx node)
                     (if (%wire-node-running? node) (%wire-node-listen-addr node) #f))))
     (if existing
@@ -673,8 +674,8 @@
       (let ((ahost (EnsembleWireTransport-actor-host (%wire-node-host node))))
         (with-catch
           (lambda (e)
-            (display "[ensemble-wire] stop-node actor-call failed: " (current-error-port))
-            (display-exception e (current-error-port)))
+            (display "[ensemble-wire] stop-node actor-call failed: " (host-console-error-port))
+            (display-exception e (host-console-error-port)))
           (lambda ()
             (parameterize ((current-actor-host ahost))
               (actor-call (Handle (%wire-node-did node) +evolution-gossip-actor-name+)

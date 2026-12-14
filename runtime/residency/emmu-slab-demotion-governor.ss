@@ -24,7 +24,8 @@
 (import :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
-        :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs)
+        :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +slab-tier-ranks+
         slab-tier-rank
@@ -458,7 +459,7 @@
                       (let ((sl (unbox slab-b)))
                         (with-catch
                           (lambda (e)
-                            (display-exception e (current-error-port))
+                            (display-exception e (host-console-error-port))
                             (values #f 'seqlock-migration-rejected (snapshot-unlocked)))
                           (lambda ()
                             (migrate-emmu-block-tier!

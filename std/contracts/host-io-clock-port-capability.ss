@@ -98,6 +98,8 @@
   host-storage-copy-file
   host-storage-try-acquire-lock!
   host-storage-release-lock!
+  host-storage-path-expand
+  host-storage-path-normalize
   ;; Host Transport Operations (`host.transport`)
   host-transport-open-tcp-client
   host-transport-open-tcp-server
@@ -214,7 +216,9 @@
                 directory-files:       [ProcedureType]
                 copy-file:             [ProcedureType]
                 try-acquire-lock!:     [ProcedureType]
-                release-lock!:         [ProcedureType])
+                release-lock!:         [ProcedureType]
+                path-expand:           [ProcedureType]
+                path-normalize:        [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HostStorageCap. self [CapabilitySliceBase.])
@@ -241,6 +245,8 @@
 (def (%posix-create-directory* p) (create-directory* p))
 (def (%posix-directory-files spec) (directory-files spec))
 (def (%posix-copy-file src dst) (copy-file src dst))
+(def (%posix-path-expand p base) (if base (path-expand p base) (path-expand p)))
+(def (%posix-path-normalize p) (path-normalize p))
 
 (def (%posix-try-acquire-lock! lpath)
   (if (or (not (string? lpath)) (fx= (string-length (:- lpath :string)) 0))
@@ -283,7 +289,9 @@
   directory-files:       %posix-directory-files
   copy-file:             %posix-copy-file
   try-acquire-lock!:     %posix-try-acquire-lock!
-  release-lock!:         %posix-release-lock!)
+  release-lock!:         %posix-release-lock!
+  path-expand:           %posix-path-expand
+  path-normalize:        %posix-path-normalize)
 
 (def (%settings->path spec) => :string
   (cond
@@ -389,8 +397,48 @@
         nxt
         (lp)))))
 
+(def (%lexical-join-path (base : :string) (rel : :string)) => :string
+  (let ((bn (string-length base)))
+    (cond
+      ((fx= bn 0) rel)
+      ((char=? (string-ref base (fx- bn 1)) #\/) (string-append base rel))
+      (else (string-append base "/" rel)))))
+
+(def (%lexical-path-expand (p : :string) base (vcwd : :string) (vhome : :string)) => :string
+  (let ((pn (string-length p)))
+    (cond
+      ((and (fx> pn 0) (char=? (string-ref p 0) #\/)) p)
+      ((string=? p "~") vhome)
+      ((and (fx>= pn 2) (char=? (string-ref p 0) #\~) (char=? (string-ref p 1) #\/))
+       (%lexical-join-path vhome (substring p 2 pn)))
+      ((and (string? base) (fx> (string-length (:- base :string)) 0))
+       (%lexical-join-path (%lexical-path-expand (:- base :string) #f vcwd vhome) p))
+      (else (%lexical-join-path vcwd p)))))
+
+(def (%lexical-path-normalize (p : :string) (vcwd : :string) (vhome : :string)) => :string
+  (let* ((abs (%lexical-path-expand p #f vcwd vhome))
+         (n   (string-length abs)))
+    (let lp ((i 0 :- :fixnum) (st 0 :- :fixnum) (stack '()))
+      (if (fx> i n)
+        (let ((segs (reverse stack)))
+          (if (null? segs)
+            "/"
+            (let join ((xs segs) (acc ""))
+              (if (null? xs) acc (join (cdr xs) (string-append acc "/" (:- (car xs) :string)))))))
+        (let ((sep? (or (fx= i n) (char=? (string-ref abs i) #\/))))
+          (if sep?
+            (let ((seg (if (fx> i st) (substring abs st i) "")))
+              (lp (fx+ i 1) (fx+ i 1)
+                  (cond
+                    ((or (fx= (string-length seg) 0) (string=? seg ".")) stack)
+                    ((string=? seg "..") (if (pair? stack) (cdr stack) '()))
+                    (else (cons seg stack)))))
+            (lp (fx+ i 1) st stack)))))))
+
 ;; Wait-free CAS-COW in-memory VFS (ZERO physical disk access, atomic rename!).
-(def (make-hermetic-host-storage-capability (initial-alist : :list := '()))
+(def (make-hermetic-host-storage-capability (initial-alist : :list := '())
+                                            cwd:  (virtual-cwd  : :string := "/")
+                                            home: (virtual-home : :string := "/vfs/home"))
   (let ((tbl-box   (make-atomic-box (:- initial-alist :list)))
         (dirs-box  (make-atomic-box '()))
         (locks-box (make-atomic-box '())))
@@ -544,7 +592,11 @@
                     (when (and (pair? handle) (eq? (car handle) 'hermetic-flock) (string? (cdr handle)))
                       (let ((p (cdr handle)))
                         (%cas-update-box! locks-box (lambda (xs) (%alist-del xs p)))))
-                    (void)))
+                    (void))
+                path-expand:
+                  (lambda (p base) (%lexical-path-expand (:- p :string) base virtual-cwd virtual-home))
+                path-normalize:
+                  (lambda (p) (%lexical-path-normalize (:- p :string) virtual-cwd virtual-home)))
             HostStorageCap.))))
 
 (def (host-storage-capability? x) => :boolean
@@ -610,6 +662,10 @@
   ((.@ (active-host-storage-capability) try-acquire-lock!) lpath))
 (def (host-storage-release-lock! handle)
   ((.@ (active-host-storage-capability) release-lock!) handle))
+(def (host-storage-path-expand (p : :string) (base #f)) => :string
+  (:- ((.@ (active-host-storage-capability) path-expand) p base) :string))
+(def (host-storage-path-normalize (p : :string)) => :string
+  (:- ((.@ (active-host-storage-capability) path-normalize) p) :string))
 
 ;; ── 3. HostTransportCap. (`host.transport`) ────────────────────────────────
 

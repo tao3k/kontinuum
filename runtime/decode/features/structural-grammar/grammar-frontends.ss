@@ -56,7 +56,8 @@
         :tao3k/kontinuum/std/contracts/objects
         "types.ss"
         "registry.ss"
-        "engine.ss")
+        "engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   ;; 1. Generic ANTLR4 `.g4` & ISO-BNF -> `gerbil-parser` -> `R1` LALR(1) Compilers
@@ -271,7 +272,7 @@
                                  source-layer:    (source-layer : :symbol := 'domain-json)
                                  reg:             (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (e) (display-exception e (current-error-port)) (values #f 'antlr4-compile-error #f))
+    (lambda (e) (display-exception e (host-console-error-port)) (values #f 'antlr4-compile-error #f))
     (lambda ()
       (%register-and-promote-ir!
         gid (antlr4-source->grammar-ir gid g4-source entrypoint-opt custom-bindings)
@@ -287,7 +288,7 @@
                                   source-layer:   (source-layer : :symbol := 'domain-json)
                                   reg:            (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (with-catch
-    (lambda (e) (display-exception e (current-error-port)) (values #f 'iso-bnf-compile-error #f))
+    (lambda (e) (display-exception e (host-console-error-port)) (values #f 'iso-bnf-compile-error #f))
     (lambda ()
       (%register-and-promote-ir!
         gid (iso-bnf-source->grammar-ir gid bnf-source entrypoint-opt rule-overrides)

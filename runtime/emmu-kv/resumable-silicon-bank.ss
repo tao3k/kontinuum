@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
         +rsb-cap-pressure-autopark+ +rsb-cap-firewall-resume+
@@ -379,8 +379,8 @@
            (let-values (((new-r new-h)
                          (with-catch
                            (lambda (e)
-                             (display "[resumable-silicon-bank] open-pair-fn failed: " (current-error-port))
-                             (display-exception e (current-error-port))
+                             (display "[resumable-silicon-bank] open-pair-fn failed: " (host-console-error-port))
+                             (display-exception e (host-console-error-port))
                              (values 0 0))
                            (lambda () ((DualSiliconBank-open-pair-fn bk) n-layers n-experts hdim sffn shffn
                                                                          req-logical top-k vocab-size req-n-reqs req-cands)))))

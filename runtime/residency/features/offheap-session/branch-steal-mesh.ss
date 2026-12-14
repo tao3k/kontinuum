@@ -35,7 +35,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/runtime/residency/features/shm-slab-lane/lane
         :tao3k/kontinuum/runtime/residency/features/offheap-session/merkle-kv-prefix
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export branch-steal-victim
         branch-steal-victim?
@@ -159,7 +160,7 @@
               (lambda (e)
                 (display (string-append "[branch-steal-mesh] on-result callback fault: "
                                         (error-message e) "\n")
-                         (current-error-port)))
+                         (host-console-error-port)))
               (lambda () (v.on-result slot cg rval rdig))))
           (ensemble-host-reply-fast-rpc!
             v.ehost msg

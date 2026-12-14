@@ -27,7 +27,8 @@
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export SingleActiveTrackPolicy.
         (struct-out single-active-track-entry)
@@ -148,7 +149,7 @@
          (lambda (e)
            (display (string-append "[track-switcher] track callback fault: "
                                    (error-message e) "\n")
-                    (current-error-port))
+                    (host-console-error-port))
            #f)
          (lambda () (if (fn) #t #f)))
        #t))
@@ -159,7 +160,7 @@
       (lambda (e)
         (display (string-append "[track-switcher] lazy-evict callback fault: "
                                 (error-message e) "\n")
-                 (current-error-port)))
+                 (host-console-error-port)))
       (lambda () (fn))))
   (void))
 

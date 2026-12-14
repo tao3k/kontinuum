@@ -29,7 +29,8 @@
         (only-in :clan/poo/mop .defmethod prototype)
         "types.ss"
         "protocols.ss"
-        "capability-mop.ss")
+        "capability-mop.ss"
+        (only-in "host-console-port-capability.ss" host-console-error-port))
 
 (export
   ModelLifecycleContract
@@ -103,8 +104,8 @@
     (lambda (fn)
       (with-catch
         (lambda (e)
-          (display "[model-objects] load-hook fault: " (current-error-port))
-          (display-exception e (current-error-port)))
+          (display "[model-objects] load-hook fault: " (host-console-error-port))
+          (display-exception e (host-console-error-port)))
         (lambda () (fn m path))))
     (atomic-box-ref %model-load-hooks-box (memory-order acquire)))
   (void))
@@ -114,8 +115,8 @@
     (lambda (fn)
       (with-catch
         (lambda (e)
-          (display "[model-objects] destroy-hook fault: " (current-error-port))
-          (display-exception e (current-error-port)))
+          (display "[model-objects] destroy-hook fault: " (host-console-error-port))
+          (display-exception e (host-console-error-port)))
         (lambda () (fn m))))
     (atomic-box-ref %model-destroy-hooks-box (memory-order acquire)))
   (void))

@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane)
+        :tao3k/kontinuum/runtime/residency/features/offheap-data-lane/lane
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export single-flight-forest
         single-flight-forest?
@@ -334,7 +335,7 @@
                     (lambda ()
                       (let-values (((ok? val)
                                     (with-catch (lambda (e)
-                                                  (display-exception e (current-error-port))
+                                                  (display-exception e (host-console-error-port))
                                                   (values #f #f))
                                       (lambda () (values #t (compute-thunk))))))
                         (let-values (((cadm? cmadm? cplvl) (mesh-residency-live-state)))

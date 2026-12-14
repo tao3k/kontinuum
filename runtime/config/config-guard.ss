@@ -10,7 +10,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object
                  .@ .ref .slot? .all-slots object?)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-path-normalize host-storage-rename-file))
 
 (export
   config-safe-identifier-symbol?
@@ -120,16 +120,16 @@
             (and (pair? xs)
                  (or (string=? (car xs) "..") (lp (cdr xs)))))
       (error "Runtime.config: parent directory traversal rejected" context-label raw-path)))
-  (let* ((abs-base   (%lexical-clean-abs-path (path-expand base-dir)))
-         (expanded   (%lexical-clean-abs-path (path-expand raw-path abs-base))))
+  (let* ((abs-base   (%lexical-clean-abs-path (host-storage-path-expand base-dir)))
+         (expanded   (%lexical-clean-abs-path (host-storage-path-expand raw-path abs-base))))
     (unless (%has-dir-prefix? expanded abs-base)
       (error "Runtime.config: path escapes configured root directory" context-label raw-path))
     ;; If base-dir exists on disk, also guard against symlink escapes in existing ancestors.
     (when (host-storage-file-exists? abs-base)
-      (let* ((norm-base (%strip-trailing-slashes (path-normalize abs-base)))
+      (let* ((norm-base (%strip-trailing-slashes (host-storage-path-normalize abs-base)))
              (anc       (%deepest-existing-ancestor expanded)))
         (when anc
-          (let ((norm-anc (%strip-trailing-slashes (path-normalize anc))))
+          (let ((norm-anc (%strip-trailing-slashes (host-storage-path-normalize anc))))
             (unless (or (string=? norm-anc norm-base)
                         (%has-dir-prefix? norm-anc norm-base))
               (error "Runtime.config: symlink ancestor escapes configured root directory"

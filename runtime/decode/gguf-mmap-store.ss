@@ -15,7 +15,8 @@
                  u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
                  str-prefix? str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-storage-file-info host-storage-open-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   (struct-out gguf-mmap-store)
@@ -351,8 +352,8 @@
              (let ((ok (with-completion-fifo-gate mu
                          (with-catch
                            (lambda (e)
-                             (display "[gguf-mmap-store] shard read failed: " (current-error-port))
-                             (display-exception e (current-error-port))
+                             (display "[gguf-mmap-store] shard read failed: " (host-console-error-port))
+                             (display-exception e (host-console-error-port))
                              #f)
                            (lambda () (%read-exact! port off dst-u8 n-bytes))))))
                (if ok 0 -5)))))))))

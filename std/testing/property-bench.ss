@@ -15,7 +15,9 @@
 ;;;   3. Exact Gambit heap allocation tracking (`##process-statistics` slot 7)
 ;;;      and GC counting (slot 6) for hard zero-allocation hot-path gates.
 
-(import "types.ss")
+(import "types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-vm-statistics))
 
 (export
   ;; Deterministic PRNG
@@ -307,7 +309,7 @@
 
 ;; Returns `(values wall-seconds bytes-allocated gc-count)` from Gambit runtime.
 (def (sample-runtime-counters)
-  (let ((st (##process-statistics)))
+  (let ((st (host-os-port-vm-statistics)))
     (values (f64vector-ref st 2)
             (f64vector-ref st 7)
             (f64vector-ref st 6))))

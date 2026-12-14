@@ -39,7 +39,8 @@
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-type))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-directory-files host-storage-file-exists? host-storage-file-type)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +dh-default-max-sessions+
@@ -554,7 +555,7 @@
           (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
         #f)
       (let ((rt (with-catch
-                  (lambda (e) (display-exception e (current-error-port)) #f)
+                  (lambda (e) (display-exception e (host-console-error-port)) #f)
                   (lambda () (open-live-decision-head-runtime model-dir head-opt dtype-req max-seq)))))
         (cond
           ((live-decision-head-runtime? rt)

@@ -158,11 +158,38 @@ def main() -> int:
     rx_raw_os_entropy = re.compile(r":std/crypto/random\b")
     rx_raw_file_info_accessor = re.compile(r"\(file-info-(?:type|size|last-modification-time)(?=[\s\)])")
     rx_raw_misc_ports = re.compile(r":std/misc/ports\b")
+    rx_raw_console_port = re.compile(r"\((?:current-error-port|current-output-port|console-port)(?=[\s\)])")
+    rx_raw_std_net_any = re.compile(r":std/net/[a-zA-Z0-9_/-]+")
+    rx_raw_path_expand_norm = re.compile(r"\((?:path-expand|path-normalize)(?=[\s\)])")
+    rx_raw_hardcoded_os_bin_path = re.compile(r'"(?:/usr/bin/|/bin/|/proc/|/sys/|/System/Library/)[^"]*"')
+    rx_raw_vm_intrinsic = re.compile(
+        r"##(?:gc|process-statistics|foreign\?|os-|device-|process-|open-|path-|file-|tty-|console-)[\w-]*"
+    )
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
     }
     allowed_http_port_files = {
         "std/contracts/host-http-port-capability.ss",
+    }
+    allowed_console_port_files = {
+        "std/contracts/host-console-port-capability.ss",
+    }
+    allowed_std_net_port_files = {
+        "std/contracts/host-io-clock-port-capability.ss",
+        "std/contracts/host-http-port-capability.ss",
+    }
+    allowed_os_bin_path_files = {
+        "std/contracts/host-os-port-capability.ss",
+        "std/contracts/host-io-clock-port-capability.ss",
+        "std/contracts/host-device-port-capability.ss",
+        "std/contracts/host-http-port-capability.ss",
+        "std/contracts/host-console-port-capability.ss",
+        "runtime/substrate-bridge/host-os-probe.ss",
+    }
+    allowed_vm_intrinsic_files = {
+        "std/contracts/host-os-port-capability.ss",
+        "std/contracts/host-device-port-capability.ss",
+        "runtime/substrate-bridge/blind-gpu-device-adapter.ss",
     }
     allowed_std_os_port_files = {
         "std/contracts/host-os-port-capability.ss",
@@ -278,6 +305,11 @@ def main() -> int:
     raw_os_entropy_outside_port = []
     raw_file_info_accessors_outside_port = []
     raw_misc_ports_outside_port = []
+    raw_console_port_outside_port = []
+    raw_std_net_any_outside_port = []
+    raw_path_expand_norm_outside_port = []
+    raw_hardcoded_os_bin_path_outside_port = []
+    raw_vm_intrinsic_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -462,11 +494,25 @@ def main() -> int:
                             raw_file_info_accessors_outside_port.append((p, idx))
                         if rx_raw_misc_ports.search(code):
                             raw_misc_ports_outside_port.append((p, idx))
+                        if f != "build.ss" and rx_raw_path_expand_norm.search(code):
+                            raw_path_expand_norm_outside_port.append((p, idx))
                     if p not in allowed_http_port_files:
                         if rx_raw_http_server.search(code):
                             raw_http_server_outside_port.append((p, idx))
                         if rx_raw_os_entropy.search(code):
                             raw_os_entropy_outside_port.append((p, idx))
+                    if p not in allowed_console_port_files:
+                        if rx_raw_console_port.search(code):
+                            raw_console_port_outside_port.append((p, idx))
+                    if p not in allowed_std_net_port_files:
+                        if rx_raw_std_net_any.search(code):
+                            raw_std_net_any_outside_port.append((p, idx))
+                    if p not in allowed_os_bin_path_files:
+                        if rx_raw_hardcoded_os_bin_path.search(code):
+                            raw_hardcoded_os_bin_path_outside_port.append((p, idx))
+                    if p not in allowed_vm_intrinsic_files:
+                        if rx_raw_vm_intrinsic.search(code):
+                            raw_vm_intrinsic_outside_port.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -798,6 +844,11 @@ def main() -> int:
         f"RAW_OS_ENTROPY_OUTSIDE_PORT={len(raw_os_entropy_outside_port)} "
         f"RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT={len(raw_file_info_accessors_outside_port)} "
         f"RAW_STD_MISC_PORTS_OUTSIDE_PORT={len(raw_misc_ports_outside_port)} "
+        f"RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT={len(raw_console_port_outside_port)} "
+        f"RAW_STD_NET_ANY_OUTSIDE_PORT={len(raw_std_net_any_outside_port)} "
+        f"RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT={len(raw_path_expand_norm_outside_port)} "
+        f"RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_bin_path_outside_port)} "
+        f"RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT={len(raw_vm_intrinsic_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -984,6 +1035,26 @@ def main() -> int:
     if raw_misc_ports_outside_port:
         hard_failures.append(
             f"RAW_STD_MISC_PORTS_OUTSIDE_PORT={raw_misc_ports_outside_port[:10]}"
+        )
+    if raw_console_port_outside_port:
+        hard_failures.append(
+            f"RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT={raw_console_port_outside_port[:10]}"
+        )
+    if raw_std_net_any_outside_port:
+        hard_failures.append(
+            f"RAW_STD_NET_ANY_OUTSIDE_PORT={raw_std_net_any_outside_port[:10]}"
+        )
+    if raw_path_expand_norm_outside_port:
+        hard_failures.append(
+            f"RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT={raw_path_expand_norm_outside_port[:10]}"
+        )
+    if raw_hardcoded_os_bin_path_outside_port:
+        hard_failures.append(
+            f"RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT={raw_hardcoded_os_bin_path_outside_port[:10]}"
+        )
+    if raw_vm_intrinsic_outside_port:
+        hard_failures.append(
+            f"RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT={raw_vm_intrinsic_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

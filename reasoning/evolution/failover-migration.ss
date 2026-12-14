@@ -72,7 +72,8 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
-        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects)
+        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 ;; ============================================================================
 ;; 1. Helpers
@@ -761,8 +762,8 @@
                 (lambda (peer-wn)
                   (let ((srep (with-catch
                                 (lambda (e)
-                                  (display "[failover-migration] peer sync failed: " (current-error-port))
-                                  (display-exception e (current-error-port))
+                                  (display "[failover-migration] peer sync failed: " (host-console-error-port))
+                                  (display-exception e (host-console-error-port))
                                   #f)
                                 (lambda ()
                                   (ensemble-wire-sync-peer! peer-wn coord-did lsubc)))))

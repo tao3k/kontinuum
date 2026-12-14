@@ -31,7 +31,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/pipeline
-        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   epistemic-string-hash-unboxed
@@ -434,7 +435,7 @@
       (for-each-epistemic-lane-b-observer
         (lambda (_id obs-fn)
           (with-catch
-            (lambda (e) (display-exception e (current-error-port)) (void))
+            (lambda (e) (display-exception e (host-console-error-port)) (void))
             (lambda () (obs-fn prompt-str final-text cone-mask start-wep start-pep start-rep obj)))))))
   (void))
 

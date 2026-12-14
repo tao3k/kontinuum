@@ -13,7 +13,7 @@
                  +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-arch-name host-os-port-kind host-os-port-page-size)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type host-storage-path-expand))
 
 (export
   host-os-name
@@ -235,9 +235,9 @@
   (cond
     ((or (fx= (string-length path) 0) (not (host-storage-file-exists? path))) +fmt-auto+)
     ((eq? (host-storage-file-type path) 'directory)
-     (if (or (host-storage-file-exists? (path-expand "config.json" path))
-             (host-storage-file-exists? (path-expand "model.safetensors" path))
-             (host-storage-file-exists? (path-expand "model.safetensors.index.json" path)))
+     (if (or (host-storage-file-exists? (host-storage-path-expand "config.json" path))
+             (host-storage-file-exists? (host-storage-path-expand "model.safetensors" path))
+             (host-storage-file-exists? (host-storage-path-expand "model.safetensors.index.json" path)))
        +fmt-safetensors+
        +fmt-auto+))
     (else

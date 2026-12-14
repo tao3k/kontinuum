@@ -37,8 +37,8 @@
                  validate element? TypeError?
                  <-json json<- sexp<- :sexp)
         (only-in :clan/poo/number Integer Real)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-mtime-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info)
-        (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file)))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-mtime-s host-storage-call-with-input-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-path-expand)
+        (for-syntax (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-path-expand)))
 
 (export Record
         String
@@ -394,7 +394,7 @@
     (json-proto-datum contract datum source: source)))
 
 (def (json-proto-at contract (path : :string) (directory : :string))
-  (let* ((file (path-expand path directory))
+  (let* ((file (host-storage-path-expand path directory))
          (text (host-storage-call-with-input-file file (lambda (p) (read-line p #f)))))
     (unless (string? text)
       (error "json-proto: failed to read JSON file" file))
@@ -410,7 +410,7 @@
             (dir (and (string? src-file) (path-directory src-file))))
        (unless (and (string? rel) dir)
          (raise-syntax-error #f "json-proto requires string literal path with source location" stx))
-       (let* ((file (path-expand rel dir))
+       (let* ((file (host-storage-path-expand rel dir))
               (text (host-storage-call-with-input-file file (lambda (p) (read-line p #f)))))
          (unless (string? text)
            (raise-syntax-error #f (string-append "json-proto: cannot read " file) stx))
@@ -472,7 +472,7 @@
              (pair? (cdr expr))
              (pair? (cddr expr))
              (string? (caddr expr)))
-      (set-box! acc-box (cons (path-expand (caddr expr) src-dir) (unbox acc-box)))
+      (set-box! acc-box (cons (host-storage-path-expand (caddr expr) src-dir) (unbox acc-box)))
       (begin
         (scan-json-proto! (car expr) src-dir acc-box)
         (scan-json-proto! (cdr expr) src-dir acc-box)))))
@@ -515,8 +515,8 @@
     (lambda (entry)
       (let ((m (%jp-entry-mod entry)))
         (when m
-          (let* ((src   (path-expand (string-append m ".ss") srcdir))
-                 (ssi   (path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir))
+          (let* ((src   (host-storage-path-expand (string-append m ".ss") srcdir))
+                 (ssi   (host-storage-path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir))
                  (ssi-t (%jp-file-mtime ssi)))
             (when ssi-t
               (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
@@ -533,7 +533,7 @@
       (let ((m (%jp-entry-mod entry)))
         (if (not m)
           entry
-          (let ((jfs (%module-json-proto-files (path-expand (string-append m ".ss") srcdir))))
+          (let ((jfs (%module-json-proto-files (host-storage-path-expand (string-append m ".ss") srcdir))))
             (if (null? jfs)
               entry
               (let* ((rest  (if (pair? entry) (cddr entry) '()))

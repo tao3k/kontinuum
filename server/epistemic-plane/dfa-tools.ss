@@ -18,7 +18,8 @@
         :tao3k/kontinuum/server/wire/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
-        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction)
+        :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export parse-dfa-and-tools-for-request
         destroy-owned-dfa!
@@ -592,7 +593,7 @@
                           (lambda (e)
                             (display (string-append "[dfa-tools] on-complete callback fault: "
                                                     (error-message e) "\n")
-                                     (current-error-port)))
+                                     (host-console-error-port)))
                           (lambda () (on-complete-fn reason text)))))))))))))))))
 
 (def (serve-sync-req! (st : server-state)
@@ -640,6 +641,6 @@
                 (lambda (e)
                   (display (string-append "[dfa-tools] on-complete callback fault: "
                                           (error-message e) "\n")
-                           (current-error-port)))
+                           (host-console-error-port)))
                 (lambda () (on-complete-fn reason text))))))
          (else (wait-done)))))))

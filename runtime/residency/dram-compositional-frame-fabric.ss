@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
-        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage)
+        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export +dram-compositional-max-seam-bps+
         (struct-out dram-prerope-frame)
@@ -521,7 +522,7 @@
            (values st #f)
            (let-values (((cok? _code res)
                          (with-catch (lambda (e)
-                                       (display-exception e (current-error-port))
+                                       (display-exception e (host-console-error-port))
                                        (values #f 500 #f))
                            (lambda () (compose-gdn-cartridges-list carts)))))
              (if (and cok? (gdn-algebraic-cartridge? res)

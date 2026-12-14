@@ -56,7 +56,8 @@
         :tao3k/kontinuum/server/continuation-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export default-live-server-lane-weights
         compute-dynamic-host-reserve-bytes
@@ -430,7 +431,7 @@
                              (lambda (e)
                                (display (string-append "[cadence-bootstrap] crucible config sync fault: "
                                                        (error-message e) "\n")
-                                        (current-error-port)))
+                                        (host-console-error-port)))
                              (lambda ()
                                (sync-quiescent-crucible-from-config-runtime!
                                  eff-cr-dcfg

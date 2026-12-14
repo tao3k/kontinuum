@@ -30,7 +30,8 @@
                  gpu-cap-buf-alloc!
                  gpu-cap-buf-free!
                  gpu-cap-buf-xfer!
-                 gpu-cap-cb-dispatch-batch!))
+                 gpu-cap-cb-dispatch-batch!)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   MetalTimingFallbackPolicySymbol
@@ -542,8 +543,8 @@
           hit
           (let* ((msl (with-catch
                         (lambda (e)
-                          (display "[hardware-timing] MSL staging failed: " (current-error-port))
-                          (display-exception e (current-error-port))
+                          (display "[hardware-timing] MSL staging failed: " (host-console-error-port))
+                          (display-exception e (host-console-error-port))
                           #f)
                         (lambda () (stage-tile-op-metal-msl op))))
                  (pid (if (string? msl)

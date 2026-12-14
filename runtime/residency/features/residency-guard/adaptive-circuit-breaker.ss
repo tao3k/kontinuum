@@ -42,7 +42,7 @@
         "objects.ss"
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   ;; 1. Pure Hardware-Adaptive Sizing & Watermark Math (Lean 4 Exact)
@@ -403,7 +403,7 @@
     (lambda (entry)
       (let ((fn (cdr entry)))
         (when (procedure? fn)
-          (with-catch (lambda (e) (display (string-append "[circuit-breaker] evict hook fault: " (error-message e) "\n") (current-error-port))) fn))))
+          (with-catch (lambda (e) (display (string-append "[circuit-breaker] evict hook fault: " (error-message e) "\n") (host-console-error-port))) fn))))
     hooks)
   (void))
 

@@ -36,7 +36,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
-        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl)
+        :tao3k/kontinuum/reasoning/evidence/proto-ascent-dsl
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +LINEAGE-SPECULATIVE-DECAY-BP+
@@ -491,8 +492,8 @@
             (let* ((_fork (lh-rt-fork-speculative-branches! s.runtime 2))
                    (prop (with-catch
                            (lambda (e)
-                             (display "[causal-lineage-bridge] proposer error: " (current-error-port))
-                             (display-exception e (current-error-port))
+                             (display "[causal-lineage-bridge] proposer error: " (host-console-error-port))
+                             (display-exception e (host-console-error-port))
                              #f)
                            (lambda () (proposer-fn r cur-w cur-core)))))
               (if (not (abduced-proposal? prop))

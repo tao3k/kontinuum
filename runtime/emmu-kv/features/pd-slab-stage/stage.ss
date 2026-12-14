@@ -24,7 +24,8 @@
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         "./types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export pd-slab-stage-bind-pool!
         pd-slab-stage-bind-release-hook!
@@ -134,7 +135,7 @@
                (lambda (e)
                  (display (string-append "[pd-slab-stage] release hook fault ("
                                          stage-id "): " (error-message e) "\n")
-                          (current-error-port)))
+                          (host-console-error-port)))
                (lambda () (hook payload)))
              (%tel-add! shm-released 1 relaxed)
              #t))))))

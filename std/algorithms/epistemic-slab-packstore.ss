@@ -41,7 +41,7 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
         "epistemic-tlb-slab.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-path-expand host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
@@ -246,10 +246,10 @@
                  #t)))))))
 
 (def (epistemic-slab-pack-path (store-dir : :string) (gen : :fixnum)) => :string
-  (path-expand (string-append "slab_" (number->string gen) ".pack") store-dir))
+  (host-storage-path-expand (string-append "slab_" (number->string gen) ".pack") store-dir))
 
 (def (epistemic-slab-superblock-path (store-dir : :string) (slot-parity : :fixnum)) => :string
-  (path-expand (if (fx= (fxand slot-parity 1) +superblock-slot-even+)
+  (host-storage-path-expand (if (fx= (fxand slot-parity 1) +superblock-slot-even+)
                  "superblock_a.bin"
                  "superblock_b.bin")
                store-dir))

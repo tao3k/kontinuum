@@ -20,7 +20,8 @@
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/std/protocols/objects)
+        :tao3k/kontinuum/std/protocols/objects
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   (struct-out actor-worker-pool)
@@ -169,7 +170,7 @@
                                   (display (string-append "[actor-worker-pool] start-hook fault (tid="
                                                           (number->string tid) "): "
                                                           (error-message e) "\n")
-                                           (current-error-port)))
+                                           (host-console-error-port)))
                                 start-hook))
                             (let loop ()
                               (let ((pkt (channel-get rch)))

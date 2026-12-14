@@ -28,7 +28,8 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
-        :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
+        :tao3k/kontinuum/reasoning/evolution/wave-window-meter
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (import: :tao3k/kontinuum/reasoning/evolution/wave-window-meter)
         CadenceStageProto.
@@ -284,7 +285,7 @@
                       (lambda (e)
                         (display (string-append "[cadence-orchestrator] lineage save fault: "
                                                 (error-message e) "\n")
-                                 (current-error-port)))
+                                 (host-console-error-port)))
                       (lambda () (self-evolution-save-lineage! ctrl persist-path))))
                   (void)))
           CadenceStageProto.)))
@@ -454,14 +455,14 @@
                       (lambda (e)
                         (display (string-append "[cadence-orchestrator] lineage save fault: "
                                                 (error-message e) "\n")
-                                 (current-error-port)))
+                                 (host-console-error-port)))
                       (lambda () (self-evolution-save-lineage! ctrl persist-path))))
                   (when (and regime-mem reg-path)
                     (with-catch
                       (lambda (e)
                         (display (string-append "[cadence-orchestrator] regime-memory save fault: "
                                                 (error-message e) "\n")
-                                 (current-error-port)))
+                                 (host-console-error-port)))
                       (lambda () (.call regime-mem .save-json! reg-path))))
                   (void)))
           CadenceStageProto.)))
@@ -572,9 +573,9 @@
                      (when (pair? ev)
                        (with-catch
                          (lambda (e)
-                           (display "[cadence-orchestrator] async wave observer fault: " (current-error-port))
-                           (write e (current-error-port))
-                           (newline (current-error-port)))
+                           (display "[cadence-orchestrator] async wave observer fault: " (host-console-error-port))
+                           (write e (host-console-error-port))
+                           (newline (host-console-error-port)))
                          (lambda () (.call orch .observe-wave! (car ev) (cdr ev)))))
                      (lp)))))))
          (enqueue!

@@ -16,7 +16,8 @@
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
-        :tao3k/kontinuum/runtime/emmu-kv/features/epoch-ledger/ledger)
+        :tao3k/kontinuum/runtime/emmu-kv/features/epoch-ledger/ledger
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export proto:/kontinuum-cluster
         (struct-out cluster-worker)
@@ -193,7 +194,7 @@
               (lambda (e)
                 (display (string-append "[cluster-placement] down-hook fault: "
                                         (error-message e) "\n")
-                         (current-error-port)))
+                         (host-console-error-port)))
               (lambda () (hook cs wid new-ep))))
           new-ep)
         (atomic-fxbox-ref s.epoch-b (memory-order acquire))))))
@@ -479,7 +480,7 @@
                              (nursery-spawn-actor/name an (list 'kont-cluster-reclaim nid)
                                (lambda ()
                                  (let ((n (with-catch
-                                           (lambda (e) (display-exception e (current-error-port)) 0)
+                                           (lambda (e) (display-exception e (host-console-error-port)) 0)
                                            (lambda ()
                                              (engine-actor-call
                                                (cluster-worker-peer w)

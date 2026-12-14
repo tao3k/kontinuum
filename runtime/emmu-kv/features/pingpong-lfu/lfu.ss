@@ -24,7 +24,8 @@
         :std/sync/completion
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-gc-collect!))
 
 (def +pingpong-slot-bytes+ (* 32 1024 1024))
 
@@ -247,7 +248,7 @@
         (finally
           (hash-clear! l1-tab)
           (idwr-os-nocopy-pair-close! pair)
-          (##gc))))))
+          (host-os-port-gc-collect!))))))
 
 ;; Canonical `:std/interface` adapter for `(emmu-kv +pingpong-lfu)`.
 (defstruct pingpong-lfu-adapter () final: #t)

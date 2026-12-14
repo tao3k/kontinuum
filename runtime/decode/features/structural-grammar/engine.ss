@@ -28,7 +28,7 @@
                  active-execution-platform)
         "types.ss"
         "registry.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   ;; Closure & turn-overlay interface adapters
@@ -375,7 +375,7 @@
 
 (def (%lso-safe-encode codec (s : :string))
   (with-catch
-    (lambda (e) (display "[structural-grammar] BPE encode-text error: " (current-error-port)) (display-exception e (current-error-port)) '())
+    (lambda (e) (display "[structural-grammar] BPE encode-text error: " (host-console-error-port)) (display-exception e (host-console-error-port)) '())
     (lambda () (BpeCodecIface-encode-text codec s))))
 
 (def (%str-prefix? (pfx : :string) (s : :string)) => :boolean

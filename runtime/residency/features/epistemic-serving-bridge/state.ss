@@ -29,7 +29,8 @@
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
-        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor)
+        :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +epistemic-cone-bits+
@@ -249,7 +250,7 @@
                     (display (string-append "[epistemic-bridge] observer fault ("
                                             (symbol->string (car p)) "): "
                                             (error-message e) "\n")
-                             (current-error-port)))
+                             (host-console-error-port)))
                   (lambda () ((cdr p) op mask fact-id world-epoch))))
               gobs)
     (for-each (lambda (p)
@@ -258,6 +259,6 @@
                     (display (string-append "[epistemic-bridge] bridge-observer fault ("
                                             (symbol->string (car p)) "): "
                                             (error-message e) "\n")
-                             (current-error-port)))
+                             (host-console-error-port)))
                   (lambda () ((cdr p) op mask fact-id world-epoch))))
               bobs)))

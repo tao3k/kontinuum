@@ -30,7 +30,8 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .call .has?)
         (only-in :clan/poo/mop .defgeneric prototype)
-        (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
+        (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   +srg-kv-slice-warn-cap+
@@ -108,7 +109,7 @@
     (if (not (procedure? fn))
       (values #t 0 #t)
       (with-catch
-        (lambda (e) (display-exception e (current-error-port)) (values #f 3 #f))
+        (lambda (e) (display-exception e (host-console-error-port)) (values #f 3 #f))
         (lambda ()
           (let-values (((adm? plvl madm?) (fn)))
             (values (and adm? #t)

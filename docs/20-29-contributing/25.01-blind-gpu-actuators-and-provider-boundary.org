@@ -61,49 +61,62 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
    which docks onto Tier-1 POO CLOS-MOP
    [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
-4. *Complete 12-Slice Physical-World Port Decoupling*: Across all 8 production
+4. *Complete 13-Slice Physical-World Port Decoupling*: Across all 8 production
    planes (=std/=, =profiles/=, =compiler/=, =kernel/=, =models/=, =reasoning/=,
    =runtime/=, =server/=), every physical-world boundary is mediated strictly by
-   12 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
+   13 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
    - =device.blind-gpu= ([[file:../../std/contracts/blind-gpu-device-capability.ss][blind-gpu-device-capability.ss]])
-   - =host.env=, =host.process= (exec/spawn/signal/PID/cwd/argv/exit),
+   - =host.env=, =host.process= (exec/resolve/spawn/signal/PID/cwd/argv/exit),
      =host.telemetry= (dynamic OS kind/page size/footprint/processor count/
-     arch/OS tag/memory headroom), and =host.signal= (symbolic
-     SIGHUP/SIGTERM/SIGINT bus)
+     arch/OS tag/memory headroom/VM GC & statistics), and =host.signal=
+     (symbolic SIGHUP/SIGTERM/SIGINT bus)
      ([[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]])
-   - =host.clock=, =host.storage= (file I/O, advisory flock, and polymorphic
-     =host-file-info-{type,size,mtime-s}= across POSIX and hermetic VFS), and
+   - =host.clock=, =host.storage= (file I/O, advisory flock, polymorphic
+     =host-file-info-{type,size,mtime-s}=, and pure-Scheme lexical
+     =host-storage-path-{expand,normalize}= across POSIX and hermetic VFS), and
      =host.transport= (TCP/HTTP client + polymorphic HTTP client response facade)
      ([[file:../../std/contracts/host-io-clock-port-capability.ss][host-io-clock-port-capability.ss]])
-   - =host.block-device= (file-backed shared slab block device + advisory flock)
-     and =host.wake-pipe= (hardware-fence event-driven wake channel)
+   - =host.block-device= (file-backed shared slab block device + advisory flock),
+     =host.wake-pipe= (hardware-fence event-driven wake channel), and opaque
+     foreign handle predicate =host-device-foreign-handle?=
      ([[file:../../std/contracts/host-device-port-capability.ss][host-device-port-capability.ss]])
    - =host.http-server= (HTTP server lifecycle, static route mux, quiet log
      sink, polymorphic request/response wire facade with hermetic in-memory
-     dispatch) and =host.entropy= (OS CSPRNG & deterministic seeded hermetic
-     SplitMix64 PRNG)
+     dispatch), =host.entropy= (OS CSPRNG & deterministic seeded hermetic
+     SplitMix64 PRNG), and network address isolation (=host-transport-*= sole
+     =:std/net/address= boundary)
      ([[file:../../std/contracts/host-http-port-capability.ss][host-http-port-capability.ss]])
-   All 12 slices are proven unbounded in
+   - =host.console= (wait-free CAS-COW monotonic in-memory stderr/stdout capture
+     and POSIX stdio port facade, sole owner of =current-error-port= and
+     =current-output-port=)
+     ([[file:../../std/contracts/host-console-port-capability.ss][host-console-port-capability.ss]])
+   All 13 slices are proven unbounded in
    [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/PhysicalIoClockPortDecouplingSafety.lean][PhysicalIoClockPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/TotalOsDeviceWakePipeDecouplingSafety.lean][TotalOsDeviceWakePipeDecouplingSafety.lean]],
-   and
    [[file:../../dev/proofs/lean/TotalHttpEntropyStorageDecouplingSafety.lean][TotalHttpEntropyStorageDecouplingSafety.lean]],
-   and checked against 24 adversarial negative mutants in
+   and
+   [[file:../../dev/proofs/lean/TotalConsoleAddressPathRuntimeDecouplingSafety.lean][TotalConsoleAddressPathRuntimeDecouplingSafety.lean]],
+   and checked against 29 adversarial negative mutants in
    [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/host_signal_identity_port_decoupling_negative_mutants.qnt][host_signal_identity_port_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt][total_os_device_wake_pipe_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]],
    and
-   [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]].
+   [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]].
    Across all 8 production planes outside Tier-1 ports, mechanical gates lock
    =RAW_STD_OS_IMPORTS_OUTSIDE_PORT=0=, =RAW_COMMAND_LINE_OUTSIDE_PORT=0=,
    =RAW_PROCESS_EXIT_OUTSIDE_PORT=0=, =RAW_COND_EXPAND_OS_OUTSIDE_PORT=0=,
    =RAW_STD_NET_HTTP_SERVER_OUTSIDE_PORT=0=,
-   =RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT=0=, =RAW_OS_ENTROPY_OUTSIDE_PORT=0=,
-   =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=, and
-   =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=.
+   =RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT=0=, =RAW_STD_NET_ANY_OUTSIDE_PORT=0=,
+   =RAW_OS_ENTROPY_OUTSIDE_PORT=0=, =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=,
+   =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=,
+   =RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT=0=,
+   =RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT=0=,
+   =RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT=0=, and
+   =RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT=0=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 

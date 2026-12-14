@@ -48,7 +48,8 @@
         :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   idwr-desktop-cli-admitted?
@@ -569,8 +570,8 @@
         (when (unbox alive?)
           (with-catch
             (lambda (e)
-              (display "delimited-cli: session close warning: " (current-error-port))
-              (display-exception e (current-error-port)))
+              (display "delimited-cli: session close warning: " (host-console-error-port))
+              (display-exception e (host-console-error-port)))
             (lambda () (session-close! (unbox sess-box)))))))))
 
 (def (%gguf-file? name)
@@ -586,7 +587,7 @@
          (cond
           ((null? entries) #f)
           ((%gguf-file? (car entries))
-           (path-expand (car entries) dir))
+           (host-storage-path-expand (car entries) dir))
           (else (lp (cdr entries)))))))
 
 (def (%discover-gguf-under-root root-dir match-substr)
@@ -597,7 +598,7 @@
          (if (null? entries)
            #f
            (let* ((name (car entries))
-                  (sub  (path-expand name root-dir))
+                  (sub  (host-storage-path-expand name root-dir))
                   (hit  (and (or (not match-substr)
                                  (str-find-sub (string-downcase name) match-substr))
                              (%discover-first-gguf-in-dir sub))))

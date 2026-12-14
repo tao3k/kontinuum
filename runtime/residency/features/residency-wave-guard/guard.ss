@@ -42,7 +42,8 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   ;; 1. Pressure-Adaptive Desktop-Smooth Wave Budget Record & Pure Math
@@ -350,7 +351,7 @@
           (lambda (e)
             (display (string-append "[residency-wave-guard] reclaim ladder fault: "
                                     (error-message e) "\n")
-                     (current-error-port)))
+                     (host-console-error-port)))
           (lambda () (floor-governor-run-reclaim-ladder! fg deficit allow-aux-hib?))))))
   (void))
 

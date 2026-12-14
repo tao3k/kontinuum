@@ -18,7 +18,8 @@
 (import :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
         :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
-        :tao3k/kontinuum/runtime/residency/delta-strata-safetensors)
+        :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export slab-block-is-anchor?
         slab-validate-cold-blocks
@@ -134,7 +135,7 @@
     (if (not has-cold?)
       (with-catch
         (lambda (e)
-          (display-exception e (current-error-port))
+          (display-exception e (host-console-error-port))
           (values #f 'non-finite-slab #f 0))
         (lambda ()
           (quantize-emmu-int8-kv-slab! src n-vecs hd dst-u8 dst-sc)
@@ -145,7 +146,7 @@
             (scratch-bytes (+ (* blk-elems 4) blk-elems (* bt 4))))
         (with-catch
           (lambda (e)
-            (display-exception e (current-error-port))
+            (display-exception e (host-console-error-port))
             (values #f 'non-finite-slab #f scratch-bytes))
           (lambda ()
             (let kh-lp ((kh 0))
@@ -189,7 +190,7 @@
          (scratch-bytes (+ (* blk-elems 4) blk-elems (* bt 4))))
     (with-catch
       (lambda (e)
-        (display-exception e (current-error-port))
+        (display-exception e (host-console-error-port))
         (values #f 'non-finite-slab #f scratch-bytes))
       (lambda ()
         (let kh-lp ((kh 0))
@@ -247,7 +248,7 @@
       (if (and (u32vector? bdom) (u32vector? bseq))
         (with-catch
           (lambda (e)
-            (display-exception e (current-error-port))
+            (display-exception e (host-console-error-port))
             (values #f 'seqlock-migration-rejected #f #f #f #f #f 0 0))
           (lambda ()
             (let kh-lp ((kh 0))
@@ -293,7 +294,7 @@
                 (c2 (fx+ t 1)))))
           (with-catch
             (lambda (e)
-              (display-exception e (current-error-port))
+              (display-exception e (host-console-error-port))
               (values #f 'q4-quantize-rejected #f #f #f #f #f scr 0))
             (lambda ()
               (let kh-lp ((kh 0))

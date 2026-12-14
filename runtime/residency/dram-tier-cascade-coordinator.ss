@@ -27,7 +27,8 @@
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/runtime/residency/dram-double-buffer-streamer
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle fnv64-string)
-        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage)
+        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (struct-out cascade-seq-entry)
         compute-cascade-slab-digest
@@ -355,8 +356,8 @@
                           (b (fxmodulo bank-idx 2))
                           (payload (with-catch
                                      (lambda (e)
-                                       (display "[dram-tier-cascade] slab fetch failed: " (current-error-port))
-                                       (display-exception e (current-error-port))
+                                       (display "[dram-tier-cascade] slab fetch failed: " (host-console-error-port))
+                                       (display-exception e (host-console-error-port))
                                        #f)
                                      (lambda () (fetch-slab-fn seq-id sid ep)))))
                      (if (not (u8vector? payload))

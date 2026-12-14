@@ -20,7 +20,8 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand))
 
 (export
   idwr-preemptible-handoff-admitted?
@@ -74,7 +75,7 @@
 
 (def (%resolve-worker-gxi-bin raw)
   (if (and (string? raw) (string-suffix? "gxtest" raw))
-    (path-expand "gxi" (path-directory raw))
+    (host-storage-path-expand "gxi" (path-directory raw))
     raw))
 
 (def (session-open-worker! sess (gxi-bin (car (host-process-command-line))) (port-override #f))

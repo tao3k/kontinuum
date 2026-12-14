@@ -23,7 +23,7 @@
                  host-signal-remove-handler!
                  host-signal-raise-self!)
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-rename-file))
 
 (export audit-chain-policy-reload-caps
         emmu-has-audit-chain-policy-reload?
@@ -308,10 +308,10 @@
     (host-storage-create-directory* dir)))
 
 (def (%active-audit-path (dir : :string))
-  (path-expand "emmu-audit.jsonl" dir))
+  (host-storage-path-expand "emmu-audit.jsonl" dir))
 
 (def (%rotated-audit-path (dir : :string))
-  (path-expand "emmu-audit.jsonl.1" dir))
+  (host-storage-path-expand "emmu-audit.jsonl.1" dir))
 
 (defstruct AuditChainPolicyController
   (mu

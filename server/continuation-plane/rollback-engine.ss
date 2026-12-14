@@ -30,7 +30,8 @@
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/runtime/residency/features/online-cut-policy/policy
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
-        :tao3k/kontinuum/kernel/tile-schedule/online-solver)
+        :tao3k/kontinuum/kernel/tile-schedule/online-solver
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export finish-req!
         maybe-pin-radix-ttl!
@@ -266,7 +267,7 @@
         (set! r.ckpt #f))
       (let ((captured
              (with-catch
-               (lambda (e) (display-exception e (current-error-port)) #f)
+               (lambda (e) (display-exception e (host-console-error-port)) #f)
                (lambda ()
                  (capture-unified-checkpoint!
                    branch-id: r.id
@@ -403,7 +404,7 @@
                    ;; NEVER fall back to unverified `replay-checkpoint-prefix!` when `ckpt` is `#f`.
                    (if (and r.ckpt-saved? ckpt)
                      (let ((rv (with-catch
-                                 (lambda (e) (display-exception e (current-error-port)) #f)
+                                 (lambda (e) (display-exception e (host-console-error-port)) #f)
                                  (lambda ()
                                    (restore-unified-checkpoint!
                                      ckpt

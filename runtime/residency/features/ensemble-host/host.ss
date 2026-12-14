@@ -23,7 +23,6 @@
         :std/error
         :std/interface
         :std/io
-        :std/net/address
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -37,7 +36,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
-        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/rx)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-rx/rx
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability Address))
 
 (export proto:/kontinuum-actor-wire
         ensemble-actor-host ensemble-actor-host? open-ensemble-actor-host
@@ -172,7 +173,7 @@
                   (lambda (e)
                     (display (string-append "[ensemble-host] disconnect-hook fault ("
                                             c.peer-did "): " (error-message e) "\n")
-                             (current-error-port)))
+                             (host-console-error-port)))
                   (lambda () (hook c.peer-did)))))))))))
 
 (def (%enqueue-tx-item! (h : ensemble-actor-host) (c : peer-channel) item (fbytes : :fixnum)) => :void
@@ -411,7 +412,7 @@
               (if (and (peer-channel? ch)
                        (not (peer-channel-closed? (:- ch peer-channel))))
                 (with-catch
-                  (lambda (e) (display-exception e (current-error-port)) #f)
+                  (lambda (e) (display-exception e (host-console-error-port)) #f)
                   (lambda ()
                     (write-envelope-to-channel! h (:- ch peer-channel) env)
                     #t))
@@ -448,7 +449,7 @@
           (lambda (e)
             (display (string-append "[ensemble-host] broadcast channel write fault: "
                                     (error-message e) "\n")
-                     (current-error-port)))
+                     (host-console-error-port)))
           (lambda () (write-envelope-to-channel! h (:- ch peer-channel) env))))
       (:- (struct-atomic-ref ensemble-actor-host h peer-list acquire) :list))))
 

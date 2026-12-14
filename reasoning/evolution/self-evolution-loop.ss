@@ -36,7 +36,8 @@
                  make-default-sealed-policy)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (struct-out overclock-telemetry-window)
         (struct-out self-evolution-step-result)
@@ -629,8 +630,8 @@
       #f
       (let ((loaded (with-catch
                       (lambda (e)
-                        (display "[self-evolution-loop] lineage load failed: " (current-error-port))
-                        (display-exception e (current-error-port))
+                        (display "[self-evolution-loop] lineage load failed: " (host-console-error-port))
+                        (display-exception e (host-console-error-port))
                         #f)
                       (lambda () (self-evolution-load-lineage path)))))
       (if (not (hash-table? loaded))

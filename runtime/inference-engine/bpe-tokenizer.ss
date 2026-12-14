@@ -24,7 +24,8 @@
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         (only-in :tao3k/kontinuum/std/algorithms/vocab-bitset
                  vocab-bitset? vocab-bitset-vocab-size vocab-bitset-ban!)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type host-storage-path-expand host-storage-path-normalize)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export
   BpeTokenizerProto. GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.
@@ -459,7 +460,7 @@
 (def (%resolve-tok-path path)
   (and (string? path) (fx> (string-length path) 0) (host-storage-file-exists? path)
        (if (eq? (host-storage-file-type path) 'directory)
-         (let ((p (path-expand "tokenizer.json" path))) (and (host-storage-file-exists? p) p))
+         (let ((p (host-storage-path-expand "tokenizer.json" path))) (and (host-storage-file-exists? p) p))
          path)))
 
 (def (%file-is-gguf? path)
@@ -471,7 +472,7 @@
 (def (tok-load path)
   (let ((rp (%resolve-tok-path path)))
     (and rp
-         (let* ((norm (path-normalize rp))
+         (let* ((norm (host-storage-path-normalize rp))
                 (hit  (with-completion-fifo-gate *tok-cache-mu*
                         (let ((cell (hash-get *tok-cache* norm)))
                           (if cell
@@ -486,8 +487,8 @@
              (let* ((loader (if (%file-is-gguf? norm) GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.))
                     (tbl    (with-catch
                               (lambda (e)
-                                (display "[bpe-tokenizer] load failed: " (current-error-port))
-                                (display-exception e (current-error-port))
+                                (display "[bpe-tokenizer] load failed: " (host-console-error-port))
+                                (display-exception e (host-console-error-port))
                                 #f)
                               (lambda () (tok-load-tables loader norm))))
                     (proto  (if (and tbl (bpe-table-is-spm? tbl)) SpmBpeTokenizerProto. loader)))
@@ -532,7 +533,7 @@
   (let ((rp (%resolve-tok-path path)))
     (if (not rp)
       0
-      (let ((norm (path-normalize rp)))
+      (let ((norm (host-storage-path-normalize rp)))
         (with-completion-fifo-gate *tok-cache-mu*
           (let ((cell (hash-get *tok-cache* norm)))
             (if cell (car (unbox cell)) 0)))))))

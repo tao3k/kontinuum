@@ -15,7 +15,8 @@
         (only-in :tao3k/kontinuum/std/lease/types lease-handle-held-vec)
         (only-in :tao3k/kontinuum/std/lease/objects
                  lease-ledger-release! lease-ledger-hibernate!
-                 lease-ledger-leased-vector))
+                 lease-ledger-leased-vector)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 (export (struct-out floor-model-spec)
         (struct-out floor-admission-verdict)
@@ -229,8 +230,8 @@
                       (if (procedure? e.evict-slices-fn)
                         (let ((r (with-catch
                                    (lambda (e)
-                                     (display "[memory-floor-reclaim] evict-slices actuator failed: " (current-error-port))
-                                     (display-exception e (current-error-port))
+                                     (display "[memory-floor-reclaim] evict-slices actuator failed: " (host-console-error-port))
+                                     (display-exception e (host-console-error-port))
                                      0)
                                    (lambda () (e.evict-slices-fn req-take)))))
                           (if (and (fixnum? r) (fx> r 0)) (fxmin req-take r) 0))
@@ -303,8 +304,8 @@
                          (hfn (cdr p))
                          (ok? (and (with-catch
                                      (lambda (e)
-                                       (display "[memory-floor-reclaim] aux-hibernate actuator failed: " (current-error-port))
-                                       (display-exception e (current-error-port))
+                                       (display "[memory-floor-reclaim] aux-hibernate actuator failed: " (host-console-error-port))
+                                       (display-exception e (host-console-error-port))
                                        #f)
                                      hfn)
                                    #t)))
