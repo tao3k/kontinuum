@@ -391,16 +391,11 @@
                                                race-id: race-id
                                                race-epoch: (if (fixnum? race-epoch) race-epoch 1)))))))
                                    (serve))
-                                  (['cancel-tree-race race-id]
-                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (cancel-tree-race! race-id 0)
-                                   (--> 'cancelled)
-                                   (serve))
                                   (['cancel-tree-race-epoch race-id cancel-epoch]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (let ((applied? (cancel-tree-race!
-                                                     race-id
-                                                     (if (fixnum? cancel-epoch) cancel-epoch 0))))
+                                   (let ((applied? (and (fixnum? cancel-epoch)
+                                                        (fx> cancel-epoch 0)
+                                                        (cancel-tree-race! race-id cancel-epoch))))
                                      (--> `((status . cancelled) (applied . ,applied?) (epoch . ,cancel-epoch))))
                                    (serve))
                                   ;; Binary `:std/actor` partitioned fact-retraction & probe verbs

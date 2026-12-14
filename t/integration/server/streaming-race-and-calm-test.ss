@@ -146,9 +146,18 @@
         (check (race-clear-fence! rf "r1" 5) => #f)
         (check (race-clear-fence! rf "r1" 7) => #t)
         (check (%al (race-fence-stats rf) 'active_fences) => 0)
-        ;; Legacy unversioned cancel (`0`) cancels any finite epoch.
-        (check (race-cancel-with-epoch! rf "r-legacy" 0) => #t)
-        (check (race-cancelled-at-epoch? rf "r-legacy" 999999) => #t)))
+        ;; Non-positive cancel/clear epochs strictly fail closed (zero wildcard poisoning).
+        (check (race-cancel-with-epoch! rf "r-nonpos" 0) => #f)
+        (check (race-cancel-with-epoch! rf "r-nonpos" -3) => #f)
+        (check (race-cancelled-at-epoch? rf "r-nonpos" 1) => #f)
+        (check (race-cancelled-at-epoch? rf "r-nonpos" 999999) => #f)
+        (check (%al (race-fence-stats rf) 'active_fences) => 0)
+        (check (race-cancel-with-epoch! rf "r-nonpos" 4) => #t)
+        (check (race-clear-fence! rf "r-nonpos" 0) => #f)
+        (check (race-clear-fence! rf "r-nonpos" -1) => #f)
+        (check (race-cancelled-at-epoch? rf "r-nonpos" 4) => #t)
+        (check (race-clear-fence! rf "r-nonpos" 4) => #t)
+        (check (%al (race-fence-stats rf) 'active_fences) => 0)))
 
     ;; ------------------------------------------------------------------------
     ;; Case 2: Live 4-node binary streaming tree race (<= 1 token lag, 0 leak)

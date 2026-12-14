@@ -30,8 +30,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
-(export +RACE-CANCEL-ANY-EPOCH+
-        ;; Monotonic epoch-fenced cancellation registry
+(export ;; Monotonic epoch-fenced cancellation registry
         (struct-out race-cancel-fence)
         new-race-cancel-fence
         race-acquire-fence-box!
@@ -61,9 +60,6 @@
         calm-quorum-run!
         calm-quorum-stats)
 
-;; Sentinel used by unversioned `cancel-tree-race!` (`epoch <= 0`).
-;; Fits comfortably in 60-bit signed Gambit fixnum (`< 2^59`).
-(def +RACE-CANCEL-ANY-EPOCH+ #xFFFFFFFFFFFFF)
 (def +race-fence-shards+ 16)
 (def %race-timeout-sentinel '#(kont-race-timeout))
 
@@ -156,54 +152,58 @@
 ;; Advance `max-cancelled-epoch` monotonically under the per-shard gate so
 ;; concurrent `race-cancel-with-epoch!` and `race-clear-fence!` serialize
 ;; cleanly without orphaned fence boxes or duplicate-epoch double-counting.
-;; `cancel-epoch <= 0` means unversioned cancel (`+RACE-CANCEL-ANY-EPOCH+`).
-;; Immediately sends zero-hop `(kont-race-cancel race-id eff-ep)` via `thread-send-fast!`
-;; to any parked waiter actors whose `active-epoch <= eff-ep` (newer epochs untouched).
+;; Non-positive `cancel-epoch <= 0` strictly fails closed (never poisons newer epochs).
+;; Immediately sends zero-hop `(kont-race-cancel race-id cancel-epoch)` via `thread-send-fast!`
+;; to any parked waiter actors whose `active-epoch <= cancel-epoch` (newer epochs untouched).
 (def (race-cancel-with-epoch! (rf : race-cancel-fence)
                               (race-id : :string)
-                              (cancel-epoch : :fixnum := 0))
+                              (cancel-epoch : :fixnum))
   => :boolean
   (using (f rf :- race-cancel-fence)
-    (let* ((eff-ep (if (fx> cancel-epoch 0) cancel-epoch +RACE-CANCEL-ANY-EPOCH+))
-           (sh     (%race-fence-shard race-id))
-           (mu     (vector-ref f.wake-mus sh))
-           (tbl    (vector-ref f.wake-tbls sh)))
-      (let-values (((advanced? to-wake)
-                    (with-completion-fifo-gate mu
-                      (let* ((b      (race-acquire-fence-box! rf race-id))
-                             (before (fx-counter-ref b)))
-                        (if (fx<= eff-ep before)
-                          (values #f '())
-                          (begin
-                            (fx-counter-max! b eff-ep)
-                            (let ((ws  (hash-get tbl race-id))
-                                  (hit '()))
-                              (when (pair? ws)
-                                (let ((keep '()))
-                                  (for-each
-                                    (lambda (pr)
-                                      (if (fx<= (:- (car pr) :fixnum) eff-ep)
-                                        (set! hit (cons (cdr pr) hit))
-                                        (set! keep (cons pr keep))))
-                                    ws)
-                                  (if (null? keep)
-                                    (hash-remove! tbl race-id)
-                                    (hash-put! tbl race-id keep))))
-                              (values #t hit))))))))
-        (if (not advanced?)
-          (begin
-            (%rcf-inc-stale! f)
-            #f)
-          (begin
-            (%rcf-inc-cancels! f)
-            (for-each
-              (lambda (th)
-                (with-catch void
-                  (lambda ()
-                    (thread-send-fast! (:- th :thread) (list 'kont-race-cancel race-id eff-ep))
-                    (%rcf-inc-wakes! f))))
-              to-wake)
-            #t))))))
+    (if (fx<= cancel-epoch 0)
+      (begin
+        (%rcf-inc-stale! f)
+        #f)
+      (let* ((eff-ep cancel-epoch)
+             (sh     (%race-fence-shard race-id))
+             (mu     (vector-ref f.wake-mus sh))
+             (tbl    (vector-ref f.wake-tbls sh)))
+        (let-values (((advanced? to-wake)
+                      (with-completion-fifo-gate mu
+                        (let* ((b      (race-acquire-fence-box! rf race-id))
+                               (before (fx-counter-ref b)))
+                          (if (fx<= eff-ep before)
+                            (values #f '())
+                            (begin
+                              (fx-counter-max! b eff-ep)
+                              (let ((ws  (hash-get tbl race-id))
+                                    (hit '()))
+                                (when (pair? ws)
+                                  (let ((keep '()))
+                                    (for-each
+                                      (lambda (pr)
+                                        (if (fx<= (:- (car pr) :fixnum) eff-ep)
+                                          (set! hit (cons (cdr pr) hit))
+                                          (set! keep (cons pr keep))))
+                                      ws)
+                                    (if (null? keep)
+                                      (hash-remove! tbl race-id)
+                                      (hash-put! tbl race-id keep))))
+                                (values #t hit))))))))
+          (if (not advanced?)
+            (begin
+              (%rcf-inc-stale! f)
+              #f)
+            (begin
+              (%rcf-inc-cancels! f)
+              (for-each
+                (lambda (th)
+                  (with-catch void
+                    (lambda ()
+                      (thread-send-fast! (:- th :thread) (list 'kont-race-cancel race-id eff-ep))
+                      (%rcf-inc-wakes! f))))
+                to-wake)
+              #t)))))))
 
 ;; Register a parked/sleeping loser Actor thread to receive zero-hop `thread-send-fast!`
 ;; wakeup on cancel. If already cancelled at `active-epoch`, notifies immediately.
@@ -235,31 +235,34 @@
           #t)
         #f))))
 
-;; Clean up `race-id` fence strictly if no newer cancel (`> cleared-epoch`) raced in.
+;; Clean up `race-id` fence strictly if `cleared-epoch > 0` and no newer cancel
+;; (`> cleared-epoch`) or waiter raced in. Non-positive `cleared-epoch` fails closed.
 (def (race-clear-fence! (rf : race-cancel-fence)
                         (race-id : :string)
-                        (cleared-epoch : :fixnum := +RACE-CANCEL-ANY-EPOCH+))
+                        (cleared-epoch : :fixnum))
   => :boolean
-  (using (f rf :- race-cancel-fence)
-    (let* ((sh  (%race-fence-shard race-id))
-           (mu  (vector-ref f.wake-mus sh))
-           (tbl (vector-ref f.wake-tbls sh)))
-      (if (with-completion-fifo-gate mu
-            (let* ((ws (hash-get tbl race-id))
-                   (keep (if (pair? ws)
-                           (filter (lambda (pr) (fx> (:- (car pr) :fixnum) cleared-epoch)) ws)
-                           '())))
-              (if (null? keep)
-                (hash-remove! tbl race-id)
-                (hash-put! tbl race-id keep))
-              (let* ((b   (%rc-ref f.ct race-id))
-                     (del (and (null? keep)
-                               (or (not b)
-                                   (fx<= (fx-counter-ref b) cleared-epoch)))))
-                (when (and del b)
-                  (%rc-delete! f.ct race-id))
-                (and del #t))))
-        #t #f))))
+  (if (fx<= cleared-epoch 0)
+    #f
+    (using (f rf :- race-cancel-fence)
+      (let* ((sh  (%race-fence-shard race-id))
+             (mu  (vector-ref f.wake-mus sh))
+             (tbl (vector-ref f.wake-tbls sh)))
+        (if (with-completion-fifo-gate mu
+              (let* ((ws (hash-get tbl race-id))
+                     (keep (if (pair? ws)
+                             (filter (lambda (pr) (fx> (:- (car pr) :fixnum) cleared-epoch)) ws)
+                             '())))
+                (if (null? keep)
+                  (hash-remove! tbl race-id)
+                  (hash-put! tbl race-id keep))
+                (let* ((b   (%rc-ref f.ct race-id))
+                       (del (and (null? keep)
+                                 (or (not b)
+                                     (fx<= (fx-counter-ref b) cleared-epoch)))))
+                  (when (and del b)
+                    (%rc-delete! f.ct race-id))
+                  (and del #t))))
+          #t #f)))))
 
 (def (race-fence-stats (rf : race-cancel-fence))
   (using (f rf :- race-cancel-fence)

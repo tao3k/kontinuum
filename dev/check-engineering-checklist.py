@@ -357,6 +357,7 @@ def main() -> int:
     hardcoded_loopback_addr_outside_port = []
     hardcoded_toolchain_bin_outside_port = []
     dual_write_legacy_shadow_state = []
+    serving_boundary_legacy_shackles = []
     entropy_decode_legacy_shackles = []
     rx_entropy_decode_legacy_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
@@ -394,6 +395,19 @@ def main() -> int:
     )
     rx_server_policy_box_shadow = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])policy-box(?![A-Za-z0-9_!?<>=-])"
+    )
+    rx_serving_boundary_legacy_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"\+RACE-CANCEL-ANY-EPOCH\+|"
+        r"\*fallback-delimited-config-snap\*|"
+        r"%fallback-config-snapshot|"
+        r"cir-metal-cache(?:[?]|-[A-Za-z0-9_!?-]+)?|"
+        r"make-cir-metal-cache|"
+        r"causal-ir-metal-cache-for-runtime|"
+        r"%make-fresh-metal-cache|"
+        r"cir-runtime-entry-metal-cache"
+        r")(?![A-Za-z0-9_!?<>=-])|"
+        r"\[\s*'cancel-tree-race(?=\s)"
     )
     rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
     rx_raw_port_lifecycle_subu8 = re.compile(
@@ -720,6 +734,8 @@ def main() -> int:
                         p.startswith("server/") and rx_server_policy_box_shadow.search(code)
                     ):
                         dual_write_legacy_shadow_state.append((p, idx))
+                    if rx_serving_boundary_legacy_shackles.search(code):
+                        serving_boundary_legacy_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1133,6 +1149,7 @@ def main() -> int:
         f"HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT={len(hardcoded_loopback_addr_outside_port)} "
         f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={len(hardcoded_toolchain_bin_outside_port)} "
         f"DUAL_WRITE_LEGACY_SHADOW_STATE={len(dual_write_legacy_shadow_state)} "
+        f"SERVING_BOUNDARY_LEGACY_SHACKLES={len(serving_boundary_legacy_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1448,6 +1465,10 @@ def main() -> int:
     if dual_write_legacy_shadow_state:
         hard_failures.append(
             f"DUAL_WRITE_LEGACY_SHADOW_STATE={dual_write_legacy_shadow_state[:10]}"
+        )
+    if serving_boundary_legacy_shackles:
+        hard_failures.append(
+            f"SERVING_BOUNDARY_LEGACY_SHACKLES={serving_boundary_legacy_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

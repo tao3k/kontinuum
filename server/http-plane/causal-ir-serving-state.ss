@@ -45,23 +45,6 @@
   cir-device-cache-active?
   cir-device-cache-release-once!
   causal-ir-device-cache-for-runtime
-  ;; Legacy compatibility aliases
-  cir-metal-cache
-  cir-metal-cache?
-  make-cir-metal-cache
-  cir-metal-cache-root-slot
-  cir-metal-cache-root-slot-set!
-  cir-metal-cache-root-toks
-  cir-metal-cache-root-toks-set!
-  cir-metal-cache-root-hits
-  cir-metal-cache-root-saved
-  cir-metal-cache-record-root-hit!
-  cir-metal-cache-residual-pcache
-  cir-metal-cache-star-root-pool
-  cir-metal-cache-owner-sess
-  cir-metal-cache-lifecycle
-  cir-metal-cache-active?
-  cir-metal-cache-release-once!
   causal-ir-registry-set-capacity!
   causal-ir-registry-capacity
   causal-ir-registry-size
@@ -69,7 +52,6 @@
   causal-ir-runtime-lifecycle
   causal-ir-world-for-runtime
   causal-ir-reset-world-for-runtime!
-  causal-ir-metal-cache-for-runtime
   causal-ir-shutdown-runtime!
   causal-ir-record-request-served!
   causal-ir-record-gpu-invocation!
@@ -127,26 +109,9 @@
     (make-atomic-fxbox 0)
     sess))
 
-(defalias cir-metal-cache cir-device-cache)
-(def cir-metal-cache? cir-device-cache?)
-(def make-cir-metal-cache make-cir-device-cache)
-(def cir-metal-cache-root-slot cir-device-cache-root-slot)
-(def cir-metal-cache-root-slot-set! cir-device-cache-root-slot-set!)
-(def cir-metal-cache-root-toks cir-device-cache-root-toks)
-(def cir-metal-cache-root-toks-set! cir-device-cache-root-toks-set!)
-(def cir-metal-cache-root-hits cir-device-cache-root-hits)
-(def cir-metal-cache-root-saved cir-device-cache-root-saved)
-(def cir-metal-cache-record-root-hit! cir-device-cache-record-root-hit!)
-(def cir-metal-cache-residual-pcache cir-device-cache-residual-pcache)
-(def cir-metal-cache-star-root-pool cir-device-cache-star-root-pool)
-(def cir-metal-cache-owner-sess cir-device-cache-owner-sess)
-(def cir-metal-cache-lifecycle cir-device-cache-lifecycle)
-(def cir-metal-cache-active? cir-device-cache-active?)
-(def (%make-fresh-metal-cache sess) (%make-fresh-device-cache sess))
-
-;; Per-runtime registry entry bundling world, Metal cache, generation, and lifecycle.
+;; Per-runtime registry entry bundling world, device prefix cache, generation, and lifecycle.
 (defstruct cir-runtime-entry
-  (world metal-cache generation-box lifecycle-box)
+  (world device-cache generation-box lifecycle-box)
   final: #t)
 
 (defstruct %cir-fifo-q (front back) final: #t)
@@ -277,8 +242,6 @@
           (when (fx= (cir-device-cache-lifecycle mc) +cir-lifecycle-active+)
             (atomic-fxbox-set! (cir-device-cache-lifecycle-box mc) +cir-lifecycle-closed+ 'release)))))))
 
-(def cir-metal-cache-release-once! cir-device-cache-release-once!)
-
 (def (%evict-overflow-locked! skip-rt)
   (let ((cap (causal-ir-registry-capacity))
         (evicted '()))
@@ -300,9 +263,9 @@
   (for-each
     (lambda (entry)
       (when (cir-runtime-entry? entry)
-        (let ((mc (cir-runtime-entry-metal-cache entry)))
-          (when (cir-metal-cache? mc)
-            (cir-metal-cache-release-once! mc (cir-metal-cache-owner-sess mc))))
+        (let ((mc (cir-runtime-entry-device-cache entry)))
+          (when (cir-device-cache? mc)
+            (cir-device-cache-release-once! mc (cir-device-cache-owner-sess mc))))
         (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box entry) +cir-lifecycle-closed+ 'release)))
     evicted))
 
@@ -375,7 +338,7 @@
                 (with-completion-fifo-gate %cir-registry-mu
                   (let ((entry (hash-get %cir-entries rt)))
                     (if (cir-runtime-entry? entry)
-                      (let* ((cur (cir-runtime-entry-metal-cache entry))
+                      (let* ((cur (cir-runtime-entry-device-cache entry))
                              (sess-match?
                                (and (cir-device-cache? cur)
                                     (cir-device-cache-active? cur)
@@ -384,7 +347,7 @@
                         (if sess-match?
                           (values cur '() #f)
                           (let ((nmc (%make-fresh-device-cache sess)))
-                            (set! (cir-runtime-entry-metal-cache entry) nmc)
+                            (set! (cir-runtime-entry-device-cache entry) nmc)
                             (values nmc '() (and (cir-device-cache? cur) cur)))))
                       (let* ((ev   (%evict-overflow-locked! rt))
                              (nw   (create-causal-world +cir-default-safety-floor+))
@@ -402,9 +365,7 @@
     (%finalize-evicted! evicted)
     mc))
 
-(def causal-ir-metal-cache-for-runtime causal-ir-device-cache-for-runtime)
-
-;; Exact-once, unwind-safe shutdown of a runtime's Causal IR world and Metal cache.
+;; Exact-once, unwind-safe shutdown of a runtime's Causal IR world and device prefix cache.
 (def (causal-ir-shutdown-runtime! rt (sess #f) (on-release-hook #f))
   (let ((entry (with-completion-fifo-gate %cir-registry-mu
                  (let ((ent (hash-get %cir-entries rt)))
@@ -416,9 +377,9 @@
                    ent))))
     (when (cir-runtime-entry? entry)
       (unwind-protect
-        (let ((mc (cir-runtime-entry-metal-cache entry)))
-          (when (cir-metal-cache? mc)
-            (cir-metal-cache-release-once! mc sess on-release-hook)))
+        (let ((mc (cir-runtime-entry-device-cache entry)))
+          (when (cir-device-cache? mc)
+            (cir-device-cache-release-once! mc sess on-release-hook)))
         (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box entry) +cir-lifecycle-closed+ 'release)))
     (void)))
 

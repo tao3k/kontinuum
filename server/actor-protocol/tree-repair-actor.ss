@@ -60,9 +60,9 @@
 (def (acquire-race-cancel-box! (race-id : :string))
   (race-acquire-fence-box! %default-race-fence race-id))
 
-;; `cancel-epoch <= 0` uses legacy unversioned `+RACE-CANCEL-ANY-EPOCH+` for compatibility;
-;; positive `cancel-epoch` monotonically fences `active-epoch <= cancel-epoch` only!
-(def (cancel-tree-race! (race-id : :string) (cancel-epoch : :fixnum := 0))
+;; Positive `cancel-epoch` monotonically fences `active-epoch <= cancel-epoch` only;
+;; non-positive epochs fail closed in `race-cancel-with-epoch!`.
+(def (cancel-tree-race! (race-id : :string) (cancel-epoch : :fixnum))
   => :boolean
   (race-cancel-with-epoch! %default-race-fence race-id cancel-epoch))
 
@@ -71,7 +71,7 @@
   (race-cancelled-at-epoch? %default-race-fence race-id active-epoch))
 
 (def (release-race-cancel-box! (race-id : :string)
-                               (cleared-epoch : :fixnum := +RACE-CANCEL-ANY-EPOCH+))
+                               (cleared-epoch : :fixnum))
   => :void
   (race-clear-fence! %default-race-fence race-id cleared-epoch)
   (void))

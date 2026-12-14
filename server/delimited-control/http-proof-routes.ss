@@ -41,12 +41,12 @@
          ((> (string-length sid-b) 0) sid-b)
          (else (rc-query-string req-line "session_id" "default")))))))
 
-(def (%parse-task-specs raw-ts (default-model #f))
-  (if (not (list? raw-ts))
+(def (%parse-task-specs raw-ts default-model)
+  (if (or (not (list? raw-ts))
+          (not (string? default-model))
+          (fx<= (string-length default-model) 0))
     'invalid
-    (let ((eff-default (if (and (string? default-model) (fx> (string-length default-model) 0))
-                         default-model
-                         (delimited-gateway-default-model-id #f))))
+    (let ((eff-default default-model))
       (let lp ((xs raw-ts) (acc '()))
         (cond
          ((null? xs) (reverse acc))

@@ -232,7 +232,10 @@
                  (snap2 (delimited-gateway-config-snapshot-ref gw)))
             (check (car r-rb) => "200 OK")
             (check (delimited-gateway-config-snapshot-default-model-id snap2)
-                   => (delimited-gateway-config-snapshot-default-model-id snap0))))))
+                   => (delimited-gateway-config-snapshot-default-model-id snap0)))
+          ;; 5. Missing gateway strictly fails closed (zero global fallback snapshot box)
+          (check-exception (delimited-gateway-config-snapshot-ref #f) true)
+          (check-exception (delimited-gateway-default-model-id #f) true))))
 
     (test-case "serialized admission unwinds cleanly on exception AND SRFI-226 call/cc escape"
       (let ((gw (%make-test-gw 19685)))

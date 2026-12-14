@@ -77,20 +77,20 @@
         (unwind-protect
           (begin
             ;; Call first with sess = #f (hibernated probe): creates active cache with owner-sess = #f.
-            (let ((mc0 (causal-ir-metal-cache-for-runtime rt1 #f)))
-              (check (cir-metal-cache? mc0) => #t)
-              (check (cir-metal-cache-owner-sess mc0) => #f)
+            (let ((mc0 (causal-ir-device-cache-for-runtime rt1 #f)))
+              (check (cir-device-cache? mc0) => #t)
+              (check (cir-device-cache-owner-sess mc0) => #f)
               ;; Re-calling with sess = #f reuses mc0.
-              (check (eq? (causal-ir-metal-cache-for-runtime rt1 #f) mc0) => #t)
+              (check (eq? (causal-ir-device-cache-for-runtime rt1 #f) mc0) => #t)
               ;; Duplicate shutdown/re-register under cap=1 must NEVER infinite-loop in FIFO scan.
               (causal-ir-registry-set-capacity! 1)
               (causal-ir-shutdown-runtime! rt1 #f)
-              (let ((mc1 (causal-ir-metal-cache-for-runtime rt1 #f)))
-                (check (cir-metal-cache? mc1) => #t)
+              (let ((mc1 (causal-ir-device-cache-for-runtime rt1 #f)))
+                (check (cir-device-cache? mc1) => #t)
                 ;; Evicting rt1 via rt2 marks mc1 closed cleanly.
-                (let ((mc2 (causal-ir-metal-cache-for-runtime rt2 #f)))
-                  (check (cir-metal-cache? mc2) => #t)
-                  (check (cir-metal-cache-active? mc1) => #f)))))
+                (let ((mc2 (causal-ir-device-cache-for-runtime rt2 #f)))
+                  (check (cir-device-cache? mc2) => #t)
+                  (check (cir-device-cache-active? mc1) => #f)))))
           (begin
             (causal-ir-shutdown-runtime! rt1 #f)
             (causal-ir-shutdown-runtime! rt2 #f)

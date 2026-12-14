@@ -181,28 +181,16 @@
     rt-override
     (make-dynamic-config-runtime DefaultConfigInterface.)))
 
-;; Lazily initialized fallback snapshot for legacy callers that do not pass `gw`.
-(def *fallback-delimited-config-snap*
-  (make-atomic-box #f))
-
-(def (%fallback-config-snapshot)
-  (let ((cur (atomic-box-ref *fallback-delimited-config-snap* (memory-order acquire))))
-    (if (delimited-gateway-config-snapshot? cur)
-      cur
-      (let ((snap (build-delimited-gateway-config-snapshot
-                    (make-delimited-gateway-config-runtime #f))))
-        (atomic-box-set! *fallback-delimited-config-snap* snap (memory-order release))
-        snap))))
-
 ;; Wait-free acquire read of the gateway's published immutable config snapshot.
+;; Strictly fail-closed: requires a gateway carrying `config-snap-atomic`.
 (def (delimited-gateway-config-snapshot-ref gw)
-  (if (and (object? gw) (.has? gw config-snap-atomic))
-    (let ((b (.@ gw config-snap-atomic)))
-      (let ((s (and b (atomic-box-ref b (memory-order acquire)))))
-        (if (delimited-gateway-config-snapshot? s)
-          s
-          (delimited-gateway-sync-config-snapshot! gw))))
-    (%fallback-config-snapshot)))
+  (unless (and (object? gw) (.has? gw config-snap-atomic))
+    (error "delimited-gateway-config-snapshot-ref: gateway with config-snap-atomic required" gw))
+  (let* ((b (.@ gw config-snap-atomic))
+         (s (and b (atomic-box-ref b (memory-order acquire)))))
+    (if (delimited-gateway-config-snapshot? s)
+      s
+      (delimited-gateway-sync-config-snapshot! gw))))
 
 ;; Rebuild and atomically publish a fresh catalog snapshot (`release` fence).
 (def (delimited-gateway-sync-config-snapshot! gw)
@@ -214,7 +202,7 @@
           (atomic-box-set! b snap (memory-order release)))))
     snap))
 
-(def (delimited-gateway-default-model-id (gw #f))
+(def (delimited-gateway-default-model-id gw)
   (delimited-gateway-config-snapshot-default-model-id
     (delimited-gateway-config-snapshot-ref gw)))
 
