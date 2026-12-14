@@ -33,6 +33,7 @@
         :tao3k/kontinuum/runtime/decode/certified-super32-driver
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
+        :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
@@ -61,6 +62,15 @@
   epistemic-chat-detach-holographic-moe-corouter!
   epistemic-chat-holographic-moe-corouter-stats
   with-epistemic-chat-holographic-moe-corouter
+  epistemic-chat-logit-entropy-sensor
+  epistemic-chat-attach-logit-entropy-sensor!
+  epistemic-chat-detach-logit-entropy-sensor!
+  epistemic-chat-poll-live-entropy!
+  epistemic-chat-logit-entropy-sensor-stats
+  with-epistemic-chat-logit-entropy-sensor
+  epistemic-chat-attach-autonomous-entropy-loop!
+  epistemic-chat-detach-autonomous-entropy-loop!
+  with-epistemic-chat-autonomous-entropy-loop
   epistemic-chat-ics-attach-certified-holographic!
   epistemic-chat-ics-detach-certified-holographic!
   epistemic-chat-ics-certified-holographic-stats
@@ -77,6 +87,10 @@
 ;; Return the active Law 7 × Law 8 `holographic-moe-corouter` attached to `drv`'s C4 stack, or `#f`.
 (def (epistemic-chat-holographic-moe-corouter (drv : epistemic-chat-driver))
   (c4-rewriter-stack-active-holographic-moe-corouter (epistemic-chat-driver-c4-stack drv)))
+
+;; Return the active Law 1 `logit-entropy-sensor` attached to `drv`'s C4 stack, or `#f`.
+(def (epistemic-chat-logit-entropy-sensor (drv : epistemic-chat-driver))
+  (c4-rewriter-stack-active-logit-entropy-sensor (epistemic-chat-driver-c4-stack drv)))
 
 ;; Attach (or reconfigure) Law 7 continuous-certificate `CertifiedSuper32AttentionBank.`
 ;; (`B = 1..16`, `is_tree in {0, 1, 2}`) onto `drv`'s `C4RewriterStack.`.
@@ -310,6 +324,88 @@
       (finally
         (when cr (epistemic-chat-detach-holographic-moe-corouter! drv))))))
 
+;; Attach Law 1 zero-extra-weight-DRAM `LogitEntropySensor.` (`528 B` GPU footprint) onto `drv`'s
+;; `C4RewriterStack.` `post-op-hook` plane (works identically on dense AND MoE models!).
+(def (epistemic-chat-attach-logit-entropy-sensor! (drv : epistemic-chat-driver))
+  (using (d drv :- epistemic-chat-driver)
+    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
+           (tenc (jacobi-metal-driver-tenc d.jdrv))
+           (cur  (epistemic-chat-logit-entropy-sensor drv))
+           (sens (or cur (logit-entropy-sensor-discover! prog))))
+      (if (or (not (logit-entropy-sensor? sens))
+              (not (logit-entropy-sensor-supported? (:- sens logit-entropy-sensor))))
+        (begin
+          (when (and (not cur) (logit-entropy-sensor? sens))
+            (logit-entropy-sensor-free! (:- sens logit-entropy-sensor)))
+          #f)
+        (begin
+          (c4-rewriter-stack-set-logit-entropy-sensor! d.c4-stack tenc (:- sens logit-entropy-sensor))
+          sens)))))
+
+(def (epistemic-chat-detach-logit-entropy-sensor! (drv : epistemic-chat-driver)) => :void
+  (using (d drv :- epistemic-chat-driver)
+    (let ((sens (c4-rewriter-stack-logit-entropy-sens d.c4-stack))
+          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+      (when (logit-entropy-sensor? sens)
+        (c4-rewriter-stack-set-logit-entropy-sensor! d.c4-stack tenc #f)
+        (logit-entropy-sensor-free! (:- sens logit-entropy-sensor)))))
+  (void))
+
+;; Poll fresh live silicon Shannon entropy from `drv`'s attached `LogitEntropySensor.`
+;; (`Theorem LE-3` monotonic GPU wave-nonce freshness).
+;; Returns `(values fresh? max-h-bits spine-h-bits min-margin)`.
+(def (epistemic-chat-poll-live-entropy! (drv : epistemic-chat-driver) (B : :fixnum := 1))
+  (let ((sens (epistemic-chat-logit-entropy-sensor drv)))
+    (if sens
+      (logit-entropy-sensor-poll-wave! (:- sens logit-entropy-sensor) B)
+      (values #f 0.0 0.0 0.0))))
+
+(def (epistemic-chat-logit-entropy-sensor-stats (drv : epistemic-chat-driver))
+  (let ((sens (epistemic-chat-logit-entropy-sensor drv)))
+    (and sens (logit-entropy-sensor-stats (:- sens logit-entropy-sensor)))))
+
+(def (with-epistemic-chat-logit-entropy-sensor (drv : epistemic-chat-driver) thunk)
+  (let ((sens (epistemic-chat-attach-logit-entropy-sensor! drv)))
+    (try
+      (thunk sens)
+      (finally
+        (when sens (epistemic-chat-detach-logit-entropy-sensor! drv))))))
+
+;; Close the live autonomous Law 1 -> Law 7 -> Law 8 feedback loop on BOTH `B = 1`
+;; streaming decode AND `K = 1` `M-Cone` parallel subgoals: every completed decode wave
+;; polls fresh GPU Block-Max Shannon Entropy `max-h` from `LogitEntropySensor.` and
+;; feeds it directly into `gov` (`EntropyCertificateContinuumGovernor.`) to update
+;; `CertifiedSuper32` + `HolographicMoeCoRouter.` ONLY on real tier transitions!
+(def (epistemic-chat-attach-autonomous-entropy-loop!
+       (drv : epistemic-chat-driver)
+       (gov : entropy-cert-governor))
+  (let ((sens (epistemic-chat-attach-logit-entropy-sensor! drv)))
+    (if (not sens)
+      #f
+      (begin
+        (set! (epistemic-chat-driver-wave-entropy-hook drv)
+          (lambda (eff-b)
+            (let-values (((fresh? max-h _spine-h _min-mrg)
+                          (epistemic-chat-poll-live-entropy! drv eff-b)))
+              (when fresh?
+                (epistemic-chat-apply-entropy-governor-wave! drv gov max-h)))))
+        sens))))
+
+(def (epistemic-chat-detach-autonomous-entropy-loop! (drv : epistemic-chat-driver)) => :void
+  (set! (epistemic-chat-driver-wave-entropy-hook drv) #f)
+  (epistemic-chat-detach-logit-entropy-sensor! drv)
+  (void))
+
+(def (with-epistemic-chat-autonomous-entropy-loop
+       (drv : epistemic-chat-driver)
+       (gov : entropy-cert-governor)
+       thunk)
+  (let ((sens (epistemic-chat-attach-autonomous-entropy-loop! drv gov)))
+    (try
+      (thunk sens)
+      (finally
+        (epistemic-chat-detach-autonomous-entropy-loop! drv)))))
+
 ;; Closed-loop `EpistemicChatIcsBridge.` attachment unifying BOTH Law 7 & Law 8 on C4 stack.
 (def (epistemic-chat-ics-attach-certified-holographic!
        (bridge : epistemic-chat-ics-bridge)
@@ -330,6 +426,7 @@
   (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
     (when (epistemic-chat-driver? drv)
       (let ((d (:- drv epistemic-chat-driver)))
+        (epistemic-chat-detach-autonomous-entropy-loop! d)
         (epistemic-chat-detach-holographic-moe-corouter! d)
         (epistemic-chat-detach-holographic-tap! d)
         (epistemic-chat-detach-certified-super32! d))))
@@ -342,7 +439,8 @@
            `((c4-active-layers        . ,(c4-rewriter-stack-active-layers (epistemic-chat-driver-c4-stack d)))
              (certified-super32       . ,(epistemic-chat-certified-super32-stats d))
              (holographic-tap         . ,(epistemic-chat-holographic-tap-stats d))
-             (holographic-moe-corouter . ,(epistemic-chat-holographic-moe-corouter-stats d)))))))
+             (holographic-moe-corouter . ,(epistemic-chat-holographic-moe-corouter-stats d))
+             (logit-entropy-sensor    . ,(epistemic-chat-logit-entropy-sensor-stats d)))))))
 
 (.def (EpistemicChatCertifiedHolographic. self [AlgorithmEngineBase.])
   feature-name:        'residency-epistemic-chat-certified-holographic-stack
@@ -362,6 +460,12 @@
   clear-slc-ring!:       epistemic-chat-clear-holographic-slc-ring!
   set-slc-ring-enabled!: epistemic-chat-set-holographic-slc-ring-enabled!
   apply-entropy-wave!:   epistemic-chat-apply-entropy-governor-wave!
+  attach-entropy-sensor!: epistemic-chat-attach-logit-entropy-sensor!
+  detach-entropy-sensor!: epistemic-chat-detach-logit-entropy-sensor!
+  poll-live-entropy!:     epistemic-chat-poll-live-entropy!
+  entropy-sensor-stats:   epistemic-chat-logit-entropy-sensor-stats
+  attach-auto-entropy!:   epistemic-chat-attach-autonomous-entropy-loop!
+  detach-auto-entropy!:   epistemic-chat-detach-autonomous-entropy-loop!
   detach-moe-corouter!:  epistemic-chat-detach-holographic-moe-corouter!
   moe-corouter-stats:  epistemic-chat-holographic-moe-corouter-stats
   attach-ics!:         epistemic-chat-ics-attach-certified-holographic!

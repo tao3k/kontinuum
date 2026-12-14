@@ -20,7 +20,7 @@
 ;;;       7. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
 ;;;       8. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
 ;;;   - `pre-submit-hook`: `certified-super32-auto` -> `mimo-sparse-topm` -> `super-topm-auto` -> `mimo-flash-bank` -> `external-pre-sub`
-;;;   - `post-op-hook`:    `holographic-router-tap` (`B >= 1` read-only) -> `holographic-moe-corouter` (`B = 4..16` root-exact) -> `external-post-op`
+;;;   - `post-op-hook`:    `holographic-router-tap` (op 8, `B >= 1` RO) -> `holographic-moe-corouter` (op 8, `B = 4..16` root-exact) -> `logit-entropy-sensor` (op 20, `B = 1..64` RO) -> `external-post-op`
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
 
@@ -35,6 +35,7 @@
         "certified-super32-driver.ss"
         "holographic-router-tap.ss"
         "holographic-moe-corouter.ss"
+        "logit-entropy-sensor.ss"
         "persistent-megakernel-rewriter.ss")
 
 (export
@@ -50,12 +51,14 @@
   c4-rewriter-stack-set-certified-super32!
   c4-rewriter-stack-set-holographic-tap!
   c4-rewriter-stack-set-holographic-moe-corouter!
+  c4-rewriter-stack-set-logit-entropy-sensor!
   c4-rewriter-stack-q4gpu-arena
   c4-rewriter-stack-active-mimo-flash
   c4-rewriter-stack-active-mimo-sparse-topm
   c4-rewriter-stack-active-certified-super32
   c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-holographic-moe-corouter
+  c4-rewriter-stack-active-logit-entropy-sensor
   c4-rewriter-stack-requires-full-kv?
   c4-rewriter-stack-on-turn-reset!
   c4-rewriter-stack-sync-hologram-after-prefill!
@@ -76,12 +79,13 @@
    certified-super32    ;; `#f` or `certified-super32-bank` (Law 7 SSOT)
    holographic-tap      ;; `#f` or `holographic-router-tap` (Law 8 SSOT)
    holographic-moe-cr   ;; `#f` or `holographic-moe-corouter` (Law 7 x Law 8 SSOT)
+   logit-entropy-sens   ;; `#f` or `logit-entropy-sensor` (Law 1 in-silicon sensor)
    (installed? : :boolean))
   final: #t
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
 ;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
@@ -108,7 +112,7 @@
     (let ((any-active?
             (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
                      st.super-topm-bank st.mimo-sparse-topm st.certified-super32
-                     st.holographic-tap st.holographic-moe-cr)
+                     st.holographic-tap st.holographic-moe-cr st.logit-entropy-sens)
                  #t)))
       ;; Never disturb caller-owned hooks on `tenc` if this stack has
       ;; never been activated and still has zero active layers.
@@ -154,6 +158,9 @@
             (when (certified-super32-bank? st.certified-super32)
               (certified-super32-bank-install-rewriter!
                 tenc (:- st.certified-super32 certified-super32-bank)))
+            (when (logit-entropy-sensor? st.logit-entropy-sens)
+              (logit-entropy-sensor-install!
+                tenc (:- st.logit-entropy-sens logit-entropy-sensor)))
             (when (holographic-moe-corouter? st.holographic-moe-cr)
               (holographic-moe-corouter-install!
                 tenc (:- st.holographic-moe-cr holographic-moe-corouter)))
@@ -231,6 +238,13 @@
     (set! st.holographic-moe-cr (if (holographic-moe-corouter? cr) cr #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
+(def (c4-rewriter-stack-set-logit-entropy-sensor! (stack : c4-rewriter-stack)
+                                                  (tenc : graph-tape-encoder)
+                                                  sens) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.logit-entropy-sens (if (logit-entropy-sensor? sens) sens #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
 (def (c4-rewriter-stack-q4gpu-arena (stack : c4-rewriter-stack))
   (using (st stack :- c4-rewriter-stack)
     (and (vector? st.q4gpu-entry) (vector-ref (:- st.q4gpu-entry :vector) 0))))
@@ -264,6 +278,12 @@
     (and (holographic-moe-corouter? st.holographic-moe-cr)
          (not (holographic-moe-corouter-freed? (:- st.holographic-moe-cr holographic-moe-corouter)))
          st.holographic-moe-cr)))
+
+(def (c4-rewriter-stack-active-logit-entropy-sensor (stack : c4-rewriter-stack))
+  (using (st stack :- c4-rewriter-stack)
+    (and (logit-entropy-sensor? st.logit-entropy-sens)
+         (not (logit-entropy-sensor-freed? (:- st.logit-entropy-sens logit-entropy-sensor)))
+         st.logit-entropy-sens)))
 
 ;; Declarative SSOT predicate (`FullKvPrefillAndLiveMconeHandoffSafety.lean`):
 ;; returns `#t` iff ANY active unfreed full-KV attention accelerator is attached
@@ -323,6 +343,7 @@
       (when (certified-super32-bank? st.certified-super32) (set! acc (cons 'certified-super32 acc)))
       (when (holographic-moe-corouter? st.holographic-moe-cr) (set! acc (cons 'holographic-moe-corouter acc)))
       (when (holographic-router-tap? st.holographic-tap) (set! acc (cons 'holographic-router-tap acc)))
+      (when (logit-entropy-sensor? st.logit-entropy-sens) (set! acc (cons 'logit-entropy-sensor acc)))
       acc)))
 
 ;; Temporarily suspend ONLY the `persistent-megakernel` layer while preserving

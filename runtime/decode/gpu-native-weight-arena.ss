@@ -499,6 +499,7 @@
                                 (tape-patch-record-batch-ceil-div! col (fx+ bl1 12) 1 16)
                                 (tape-patch-record-batch-mul! col (fx+ bl1 184) 1)
                                 (tape-patch-record-batch-mul! col (fx+ bl2 8) 1))
+                              (set! (graph-tape-encoder-last-lm-nb tenc) nb)
                               1))))
                        (else (chain i op B emit-tg! rem)))))))))))
       (graph-tape-invalidate-tapes! tenc)

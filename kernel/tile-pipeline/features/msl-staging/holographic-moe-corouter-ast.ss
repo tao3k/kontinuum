@@ -26,12 +26,14 @@
 ;;;   - Exact Spine `0-ULP` & Bucket-Multiplicity Invariance (`HM-2`): locks ALL
 ;;;     experts of spine rows `b < spine_rows` (`keep[e] = 2u`), NEVER writes to
 ;;;     `top_w[0..spine_rows*K-1]`, and preserves `cnt_after[e] == cnt_before[e]`.
-;;;   - 3-Plane Non-Aliased Mask Layout (`Theorem EC-3a/3b` & `EC-4a/4b`):
-;;;       Plane 0 `[0 .. L*8)`:     Law 8 `OrgContext / ISO GQL` Semantic Hologram (RO, `+100.0`)
-;;;       Plane 1 `[L*8 .. 2*L*8)`: In-Silicon Rolling SLC Ring Bank 0 (RW, `+40.0`)
-;;;       Plane 2 `[2*L*8..3*L*8)`: In-Silicon Rolling SLC Ring Bank 1 (RW, `+40.0`)
+;;;   - 3-Plane Non-Aliased Mask Layout (`Theorem EC-3a/3b` & `EC-4a/4b`, `LE-4a..LE-4d`):
+;;;       Plane 0 `[0 .. L*8)`:     Law 8 `OrgContext / ISO GQL` Semantic Hologram (RO, `2.0x`)
+;;;       Plane 1 `[L*8 .. 2*L*8)`: In-Silicon Rolling SLC Ring Bank 0 (RW, `1.35x`)
+;;;       Plane 2 `[2*L*8..3*L*8)`: In-Silicon Rolling SLC Ring Bank 1 (RW, `1.35x`)
 ;;;     Per-layer atomic `stats[8 + ml]` flips `write_plane = 1 + (w_seq & 1)` so Plane 0
 ;;;     is 100% GPU-immutable and any unconfirmed expert auto-evicts within 2 waves!
+;;;     Value-Per-Byte Multiplicative 3-Tier Affinity (`2.0x / 1.35x / 1.0x`) guarantees
+;;;     strict equal-mass tier dominance while eliminating low-mass zombie Axiom II rescues!
 ;;;   - Law 7 Axiom II Certified Surviving-Mass Floor Rescue (`HM-3`): guarantees
 ;;;     every non-zero off-spine row `b >= spine_rows` retains at least
 ;;;     `min_surv_mass_q16 / 65536` of its routing probability mass.
@@ -133,8 +135,9 @@
             (if (and (> (ref cnt e) (u 0)) (== (ref keep e) (u 0)))
               ((set! (ref keep e) (u 1)))))
           (tg-barrier))
-         (;; Stage 2: 3-Tier Lexicographic Affinity Priority (`Theorem EC-4a`):
-          ;;   Tier-1 OrgContext Plane 0 (`+100.0`) > Tier-2 Rolling SLC Ring (`+40.0`) > Cold (`wsum + 0.02*cnt`).
+         (;; Stage 2: Value-Per-Byte Multiplicative 3-Tier Affinity (`Theorems LE-4a..LE-4d`):
+          ;;   Tier-1 OrgContext Plane 0 (`2.0x`) > Tier-2 Rolling SLC Ring (`1.35x`) > Cold (`1.0x`).
+          ;;   Preserves strict equal-mass tier dominance with bounded `<= 1.35x` Axiom II regret!
           (decl uint rem_slots (- eff_bud n_locked))
           (decl uint p2_base (* (u 2) l_stride))
           (for (decl uint pick (u 0)) (< pick rem_slots) (++ pick)
@@ -148,8 +151,8 @@
                    (and (!= slc_en (u 0))
                         (or (call kont_holo_plane_has holo_layer_masks l_stride ml e)
                             (call kont_holo_plane_has holo_layer_masks p2_base  ml e))))
-                 (decl float h_boost (?: is_org (f 100.0) (?: is_slc (f 40.0) (f 0.0))))
-                 (decl float s (+ (+ h_boost (ref wsum e)) (* (f 0.02) (call float (ref cnt e)))))
+                 (decl float tier_mul (?: is_org (f 2.0) (?: is_slc (f 1.35) (f 1.0))))
+                 (decl float s (+ (* (ref wsum e) tier_mul) (* (f 0.02) (call float (ref cnt e)))))
                  (if (or (== lbest_e (u 4294967295)) (> s lbest_s))
                    ((set! lbest_s s) (set! lbest_e e))))))
             (decl float gmax  (call simd_max lbest_s))

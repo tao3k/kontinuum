@@ -183,8 +183,9 @@
            (begin (s32vector-set! v i (:- (car xs) :fixnum)) (lp (cdr xs) (fx+ i 1)))))))
     ((vector? prefix-toks)
      (let* ((n (vector-length prefix-toks)) (v (make-s32vector n 0)))
-       (do ((i 0 (fx+ i 1))) ((fx>= i n) v)
-         (s32vector-set! v i (:- (vector-ref prefix-toks i) :fixnum)))))
+       (do ((i 0 (fx+ i 1))) ((fx>= i n))
+         (s32vector-set! v i (:- (vector-ref prefix-toks i) :fixnum)))
+       v))
     (else '#s32())))
 
 ;; Resolve whether an incoming M-Cone (`is_tree = 2`) shared spine `prefix-toks`

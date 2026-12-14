@@ -225,6 +225,7 @@
        reuse-live-prefix-pos: (reuse-live-prefix-pos #f)
        pending-dirty?:        (pending-dirty? : :boolean := #f)
        on-prefix-plan:        (on-prefix-plan #f)
+       on-wave-complete:      (on-wave-complete #f)
        gdn-pool-opt:          (gdn-pool-opt #f)
        engine:                (engine MconeLiveSubgoalEngine.))
   => thought-mcone-live-report
@@ -356,6 +357,7 @@
                                    reuse-live-prefix-pos: live-w0
                                    pending-dirty?: pending-dirty?
                                    on-prefix-plan: on-prefix-plan
+                                   on-wave-complete: on-wave-complete
                                    gdn-pool-opt: gdn-pool-opt)
                                  #f))
                      (req-vec  (if qrep (mimo-queue-report-request-tokens qrep) '#()))

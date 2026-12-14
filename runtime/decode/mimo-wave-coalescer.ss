@@ -400,6 +400,7 @@
        pending-dirty?:        (pending-dirty? : :boolean := #f)
        strict-live-reuse?:    (strict-live-reuse? : :boolean := #f)
        on-prefix-plan:        (on-prefix-plan #f)
+       on-wave-complete:      (on-wave-complete #f)
        gdn-pool-opt:          (gdn-pool-opt #f))
   => mimo-queue-report
   (let* ((has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
@@ -642,6 +643,8 @@
                                   gov eff-K w-gen (fl+ wms rb-ms) 0.0
                                   (if (gpu-program-has-moe? prog) -1.0 (entropy-tree-governor-b1-bytes gov))
                                   0.0))
+                              (when (procedure? on-wave-complete)
+                                (on-wave-complete w eff-K w-gen))
                               (loop (fx+ w 1)
                                     (if (fx> w-gen 0) (fx+ dec-w 1) dec-w)
                                     (fx+ tot-gen w-gen)

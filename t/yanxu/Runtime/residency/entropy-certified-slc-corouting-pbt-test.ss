@@ -14,7 +14,7 @@
 ;;;   2. EC-2a/2b: GPU-vs-Scheme dyadic `alpha_q16` budget bit-exactness AND 100%
 ;;;      dyadic tape cache hit across `M-Cone` trailing compaction (`B = 8 -> 7 -> 6 -> 5`)!
 ;;;   3. EC-3a/3b & EC-4a/4b/4c: 3-plane mask non-aliasing, Plane 0 (`OrgContext`) GPU
-;;;      immutability, strict 3-tier priority (`Org +100 > SLC +40 > Cold`), Wave 0 -> Wave 1
+;;;      immutability, Value-Per-Byte 3-tier priority (`Org 2.0x > SLC 1.35x > Cold`), Wave 0 -> Wave 1
 ;;;      in-silicon SLC seeding on 100% cold turns, 2-wave automatic self-eviction (ZERO
 ;;;      stale lock-in!), disjoint additive telemetry (`org + slc <= kept <= raw`), and
 ;;;      tenant isolation via `holographic-moe-corouter-clear-slc-ring!`!
@@ -84,8 +84,9 @@
 
 ;; Build a synthetic routing matrix where:
 ;;   - Row 0 (spine): `spine-base .. spine-base+K-1`
-;;   - Off-spine rows `1..B-1`: include `extra-hot` at low weight + disjoint cold experts
-;;     at higher weight so ONLY Tier-1 Org (`+100`) or Tier-2 SLC (`+40`) beats cold!
+;;   - Off-spine rows `1..B-1`: include `extra-hot` at comparable weight (`0.22`) slightly below
+;;     disjoint cold experts (`0.26..0.12`), so Value-Per-Byte Tier-1 Org (`2.0x`) or Tier-2 SLC
+;;     (`1.35x`) cleanly beats cold while low-mass zombies never inflate Axiom II rescues!
 (def (%build-wave-routing B K E spine-base extra-hot-list cold-base)
   (let* ((tot (fx* B K))
          (ids (make-u32vector tot 0))
@@ -96,16 +97,17 @@
       (let ((wsum 0.0))
         (do ((k 0 (fx+ k 1))) ((fx>= k K))
           (let* ((idx (fx+ (fx* b K) k))
+                 (is-eh? (and (fx> b 0) (fx= k (fx- K 1)) (fx<= b neh)))
                  (e   (cond
                         ((fx= b 0) (fxmodulo (fx+ spine-base k) E))
-                        ((and (fx= k (fx- K 1)) (fx> neh 0))
-                         (vector-ref eh (fxmodulo (fx- b 1) neh)))
-                        (else (fxmodulo (fx+ cold-base (fx* b (fx+ K 1)) k) E))))
-                 ;; Give `extra-hot` a tiny weight `0.03` so cold experts (`0.35..0.10`) ALWAYS win
-                 ;; without Tier-1 Org or Tier-2 SLC affinity boost!
-                 (w   (if (and (fx> b 0) (fx= k (fx- K 1)) (fx> neh 0))
-                        0.03
-                        (fl/ 1.0 (exact->inexact (fx+ k 2))))))
+                        (is-eh?    (vector-ref eh (fx- b 1)))
+                        ;; Keep cold experts strictly inside `[48..113]` (disjoint from spines `0..47` and Org `115`!)
+                        (else (fx+ 48 (fxmodulo (fx+ cold-base (fx* (fx- b 1) K) k) 66)))))
+                 ;; `extra-hot` = `0.16` (strictly smallest on row so Stage 3 Axiom II never rescues it),
+                 ;; cold `k=0..6` = `0.200..0.170`: loses cold (`0.16 < 0.20`), wins SLC (`0.216 > 0.20`) & Org (`0.32 > 0.216`)!
+                 (w   (if is-eh?
+                        0.16
+                        (fl- 0.20 (fl* 0.005 (exact->inexact k))))))
             (u32vector-set! ids idx e)
             (f32vector-set! ws idx w)
             (set! wsum (fl+ wsum w))))

@@ -213,19 +213,26 @@ theorem theorem_ec3b_plane0_org_immutable_on_gpu (wSeq : Nat) :
   unfold slcWritePlane
   omega
 
-/-! ## EC-4: Strict 3-Tier Lexicographic Priority Algebra & Finite 2-Wave Self-Eviction -/
+/-! ## EC-4: Value-Per-Byte Multiplicative 3-Tier Affinity & Finite 2-Wave Self-Eviction -/
 
-/-- Scaled integer score (`× 100`): Tier-1 Org (`+10000`) > Tier-2 SLC (`+4000`) > Tier-3 Cold (`0`). -/
+/-- Scaled integer Value-Per-Byte score (`× 10,000`):
+    `wsum * tier_mul + 0.02 * cnt`, where `Tier-1 Org (2.0x) > Tier-2 SLC (1.35x) > Tier-3 Cold (1.0x)`.
+    Strictly dominates at equal positive mass while curing low-mass zombie Axiom II rescue inflation! -/
 def scoreScaled (isOrg isSlc : Bool) (wsum100 cnt : Nat) : Nat :=
-  (if isOrg then 10000 else if isSlc then 4000 else 0) + wsum100 + cnt * 2
+  wsum100 * (if isOrg then 200 else if isSlc then 135 else 100) + cnt * 200
 
-/-- Theorem EC-4a: Strict lexicographic dominance across ALL `B <= 16` (`wsum <= B`, `cnt <= B`):
-    Tier-1 OrgContext strictly beats Tier-2 SLC Ring, and Tier-2 SLC Ring strictly beats Tier-3 Cold! -/
+/-- Theorem EC-4a: Strict 3-tier dominance at ANY equal positive mass `w > 0` and multiplicity `c`:
+    Tier-1 OrgContext (`2.0x`) strictly beats Tier-2 SLC Ring (`1.35x`), which strictly beats Cold (`1.0x`),
+    AND any low-mass SLC zombie (`w_slc <= 5, c_slc <= 1`) NEVER displaces a heavy cold consensus
+    expert (`w_cold >= 30, c_cold >= 1`)! -/
 theorem theorem_ec4a_three_tier_lexicographic_dominance
-    (w1 c1 w2 c2 : Nat)
-    (h1 : w1 ≤ 1600 ∧ c1 ≤ 16) (h2 : w2 ≤ 1600 ∧ c2 ≤ 16) :
-    scoreScaled true false w1 c1 > scoreScaled false true w2 c2 ∧
-    scoreScaled false true w1 c1 > scoreScaled false false w2 c2 := by
+    (w c wSlc cSlc wCold cCold : Nat)
+    (hw : w > 0)
+    (hSlc : wSlc ≤ 5 ∧ cSlc ≤ 1)
+    (hCold : wCold ≥ 30 ∧ cCold ≥ 1) :
+    scoreScaled true false w c > scoreScaled false true w c ∧
+    scoreScaled false true w c > scoreScaled false false w c ∧
+    scoreScaled false false wCold cCold > scoreScaled false true wSlc cSlc := by
   unfold scoreScaled
   simp
   omega
@@ -306,10 +313,11 @@ theorem red_neg_ec4_refute_short_prefix_env_waste :
     admitEnvSync true 15 2 2 65536 4096 = false := by
   decide
 
-/-- [RED-NEG-EC-5]: Mis-scaling Tier-2 SLC boost to `1500` (`< 1632`) fails to dominate a
-    max-mass cold expert (`wsum = 1600, cnt = 16`), proving `+4000` (`+40.0`) is required. -/
+/-- [RED-NEG-EC-5]: Unconditional additive `+4000` (`+40.0`) lets a `0.03` zombie SLC expert crush
+    a `0.35` cold consensus expert, inflating Stage 3 Axiom II rescues; multiplicative `1.35x` refutes it! -/
 theorem red_neg_ec5_refute_underboosted_slc :
-    1500 + 0 + 0 < 1600 + 16 * 2 := by
+    4000 + 3 + 2 > 35 + 2 ∧
+    scoreScaled false false 35 1 > scoreScaled false true 3 1 := by
   decide
 
 end Kontinuum.InferenceContextSystem.EntropyCertifiedSlcCoRouting

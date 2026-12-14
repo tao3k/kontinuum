@@ -49,7 +49,7 @@
    last-E last-k last-tw-buf gdn-idx ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
-   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook pre-submit-hook)
+   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook pre-submit-hook last-lm-nb)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -67,7 +67,7 @@
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
       0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn -1 0 0 -1 0
-      #f #f #f -1 0 #f #f #f)))
+      #f #f #f -1 0 #f #f #f 0)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -131,7 +131,7 @@
   (set! (graph-tape-encoder-oopp-kv-pos-fn enc) kv-pos-fn) (set! (graph-tape-encoder-oopp-compacted-fn enc) compacted-fn) (set! (graph-tape-encoder-oopp-attn-lidx-fn enc) attn-lidx-fn))
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8) (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF)
-  (set! (graph-tape-encoder-gdn-idx enc) 0) (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0) (set! (graph-tape-encoder-last-glu-out-buf enc) -1))
+  (set! (graph-tape-encoder-gdn-idx enc) 0) (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0) (set! (graph-tape-encoder-last-glu-out-buf enc) -1) (set! (graph-tape-encoder-last-lm-nb enc) 0))
 
 (def (%put-u32! (u : :u8vector) (off : :fixnum) v) (u8-put-u32-le! u off v))
 (def (%ensure-tape-slot! (enc : graph-tape-encoder))
@@ -591,12 +591,14 @@
              (when wide? (%emit-btg! enc col (%pso enc 1 "mg_gdn_rmsnorm_gate_b") nv B 128
                                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w2)) (2 ,(%h-scratch b3))) `((3 ,nk) (4 ,nv) (5 ,ga) (6 ,f0)) 0 -1))))))
       ((20) ;; LM_HEAD_ARGMAX
+       (set! (graph-tape-encoder-last-lm-nb enc) 0)
        (when run-lm?
          (let* ((V u0) (H u1) (tt (if (%has-w? w0) t0 14))
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
                 (sl-pid (and (dispatch-policy-snapshot-enable-shortlist? ps) (>= sl-buf 0) (> sl-len 0) (<= sl-len V) (%pso enc 1 "mg_lmhead_shortlist")))
                 (red-bufs `((0 ,(%h-scratch b2)) (1 ,(%h-scratch b3)) (2 ,(%h-scratch b4)) (3 ,(%h-scratch b5))))
                 (emit-red! (lambda (nb b1?)
+                             (set! (graph-tape-encoder-last-lm-nb enc) nb)
                              (if b1? (%emit-tg! enc (%pso enc 0 "mg_argmax_reduce") 1 1 1 256 1 1 red-bufs `((4 ,nb)))
                                (%emit-gxb-tg! enc col (%pso enc 1 "mg_argmax_reduce_b") B 256 red-bufs `((4 ,nb))))))
                 (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))

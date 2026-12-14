@@ -134,9 +134,10 @@
    (framing-cache   : :t)
    (drafter-seeded? : :boolean)
    ;; Aggregate multi-turn wall-clock telemetry
-   (total-pf-ms     : :flonum)
-   (total-dec-ms    : :flonum)
-   (total-dec-toks  : :fixnum))
+   (total-pf-ms       : :flonum)
+   (total-dec-ms      : :flonum)
+   (total-dec-toks    : :fixnum)
+   (wave-entropy-hook : :t))
   transparent: #t
   final: #t)
 
@@ -295,7 +296,7 @@
       sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash tjb qsess gpool #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
-      0.0 0.0 0)))
+      0.0 0.0 0 #f)))
 
 ;; Release any pooled GPU GDN banks held by this chat session (`0` GPU leak, Lean Theorem 50).
 (def (epistemic-chat-release-mimo-pool! (drv : epistemic-chat-driver)) => :void
@@ -660,6 +661,7 @@
                       (s32vector-set! ctmp (fx+ i 1) (s32vector-ref acc i)))
                     (cross-turn-record-committed-span! d.cartridge ctmp 0 n-acc))
                   (set! d.cur-tok (s32vector-ref acc (fx- n-acc 1)))
+                  (when (procedure? d.wave-entropy-hook) (d.wave-entropy-hook 1))
                   ;; Scan `acc[0..n-acc-1]` for EOS, and optionally drive RFC-0004 `Thought-Graph-AST`
                   ;; O(1) clause-boundary transducer (`force-close-think-r1-hard` -> inject `</think>\n\n`!).
                   (let scan ((i 0) (em emitted) (cnt n-em) (chunk-ids '()))
@@ -734,6 +736,7 @@
                           max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b
                           reuse-live-prefix-pos: live-p
                           pending-dirty?: #f
+                          on-wave-complete: (and (procedure? d.wave-entropy-hook) (lambda (_w ek _wg) (d.wave-entropy-hook ek)))
                           gdn-pool-opt: d.mimo-gdn-pool))
                       (lambda ()
                         (epistemic-chat-invalidate-after-mcone! d)))))

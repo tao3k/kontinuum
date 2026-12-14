@@ -171,6 +171,7 @@
         "certified-super32-driver"
         "holographic-router-tap"
         "holographic-moe-corouter"
+        "logit-entropy-sensor"
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"
