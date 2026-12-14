@@ -23,7 +23,8 @@
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-cluster-router (main router-main))
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-env-get host-process-exit!))
 
 (export parse-kontinuum-cli-command
         apply-serve-cli-flags!
@@ -51,11 +52,11 @@
              (force-output))
             ((not ok?)
              (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
-             (exit 2))
+             (host-process-exit! 2))
             (else
              (if (serve-boot-truthy-string? (host-env-get "KONTINUUM_DRY_RUN_BOOT" #f))
                (let ((rc (run-serve-dry-run-boot!)))
-                 (unless (fx= rc 0) (exit rc)))
+                 (unless (fx= rc 0) (host-process-exit! rc)))
                (begin
                  (let ((cdir   (host-env-get "KONTINUUM_CONFIG_DIR" #f))
                        (preset (host-env-get "KONTINUUM_PRESET" #f)))
@@ -65,7 +66,7 @@
                  (serve-main)))))))
         ((config)
          (let ((rc (run-kontinuum-config-subcommand! rest)))
-           (unless (fx= rc 0) (exit rc))))
+           (unless (fx= rc 0) (host-process-exit! rc))))
         ((gateway)
          (apply desktop-main (cons "serve" rest)))
         ((mesh)
@@ -78,4 +79,4 @@
          (display (string-append "Unknown subcommand: " (car rest) "\n\n"
                                  (kontinuum-usage-string))
                   (current-error-port))
-         (exit 2))))))
+         (host-process-exit! 2))))))

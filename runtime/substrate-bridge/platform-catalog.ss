@@ -7,11 +7,12 @@
 ;;;
 ;;; Replaces 16 pure-static / pure-arithmetic C FFI bindings across
 ;;; `csrc/ffi-platform.ss` (8), `csrc/ffi-engine.ss` (7), and `csrc/ffi-emmu.ss` (1)
-;;; using Gambit built-in `cond-expand` and `(system-type)`. Zero FFI imports.
+;;; using Tier-1 `HostOsTelemetryCap.` (`host.telemetry`). Zero FFI imports.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-arch-name)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-arch-name host-os-port-kind host-os-port-page-size)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
 
 (export
@@ -67,10 +68,10 @@
 (def +dtype-q8-0+ 6)
 
 (def (host-os-name) => :string
-  (cond-expand
-    (linux  "linux")
-    (darwin "darwin")
-    (else   "unsupported")))
+  (case (host-os-port-kind)
+    ((linux) "linux")
+    ((macos) "darwin")
+    (else    "unsupported")))
 
 (def (host-arch-name) => :string
   (let ((a (symbol->string (host-os-port-arch-name))))
@@ -119,9 +120,9 @@
 (def (%resolve-backend-id name) => :fixnum
   (let ((id (backend-parse name)))
     (if (fx= id +backend-auto+)
-      (cond-expand
-        (darwin +backend-metal+)
-        (else   +backend-cpu+))
+      (if (eq? (host-os-port-kind) 'macos)
+        +backend-metal+
+        +backend-cpu+)
       id)))
 
 (def (backend-vendor name) => :string
@@ -226,10 +227,7 @@
     (fx* 2 latent-dim))))
 
 (def (host-os-page-bytes) => :fixnum
-  (cond-expand
-    (darwin
-     (if (string=? (host-arch-name) "arm64") 16384 4096))
-    (else 4096)))
+  (host-os-port-page-size))
 
 ;; Pure-Scheme weight container format probe (replaces `c-kont-format-probe`, ADR-0194).
 ;; Returns 2 (GGUF), 1 (SafeTensors), or 0 (auto/unknown).

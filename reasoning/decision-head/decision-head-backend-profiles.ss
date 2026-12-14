@@ -19,7 +19,8 @@
 
 (import (only-in :clan/poo/object .@ .cc .def .has? .mix .o object?)
         (only-in :clan/poo/type define-type Record Symbol String Bool Object Exactly element?)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-kind))
 
 (export
   DecisionHeadKernelNamesContract
@@ -351,9 +352,9 @@ kernel void dh_scale_logits_f32(
         kernel-source: "")))
 
 (def (%default-host-backend-symbol)
-  (cond-expand
-    (darwin 'apple-metal)
-    (else   'portable-cpu)))
+  (if (eq? (host-os-port-kind) 'macos)
+    'apple-metal
+    'portable-cpu))
 
 (def (%backend-sym->profile (sym : :symbol))
   (case sym

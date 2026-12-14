@@ -14,6 +14,7 @@
         "blind-gpu-device-capability"
         "host-io-clock-port-capability"
         "host-os-port-capability"
+        "host-device-port-capability"
         "compiler-exec-capability"
         "gpu-tape-capability"
         "quiescent-catalog-capability"

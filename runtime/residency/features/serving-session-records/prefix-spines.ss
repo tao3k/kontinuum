@@ -8,12 +8,12 @@
 
 (import "./types.ss"
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :std/os/device
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
+                 host-wake-pipe-drain! host-wake-pipe-wait-input!)
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
-        :std/time/timeout
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         "./records-surface.ss")
@@ -323,14 +323,11 @@
 ;; ============================================================================
 
 (def %gpu-wake-buf (make-u8vector 64 0))
-(def %gpu-wake-timeout (IOTimeout 0.05))
+(def %gpu-wake-timeout-s 0.05)
 
 (def (%drain-wake-pipe! wake-dev (buf : :u8vector))
   => :void
-  (let lp ()
-    (let ((n (device-read wake-dev buf 0 (u8vector-length buf))))
-      (when (and (fixnum? n) (fx> n 0))
-        (lp)))))
+  (host-wake-pipe-drain! wake-dev buf))
 
 ;; Proved lost-wakeup-free order (`ActorFanoutZeroSleepWakeup.lean`):
 ;; drain stale bytes BEFORE acquire-recheck of hardware fence status.
@@ -348,7 +345,7 @@
               (begin
                 (%drain-wake-pipe! wdev wbuf)
                 (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
-                  (device-wait-input! wdev %gpu-wake-timeout)
+                  (host-wake-pipe-wait-input! wdev %gpu-wake-timeout-s)
                   (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
                   (%drain-wake-pipe! wdev wbuf)))
               (thread-yield!))

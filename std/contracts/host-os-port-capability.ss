@@ -72,12 +72,15 @@
   ;; Host Env Operations
   host-env-get
   ;; Host Process Operations
+  (struct-out hermetic-process-exit)
   host-process-resolve-executable
   host-process-run-capture
   host-process-spawn
   host-process-signal-pid!
   host-process-current-pid
   host-process-current-directory
+  host-process-command-line
+  host-process-exit!
   ;; Host OS Telemetry Operations
   host-os-port-kind
   host-os-port-page-size
@@ -187,6 +190,29 @@
 (def (%posix-current-directory) => :string
   (:- (current-directory) :string))
 
+(def (%posix-command-line) => :list
+  (let ((cl (command-line)))
+    (if (list? cl) (:- cl :list) '(""))))
+
+(def (%posix-exit! (code : :fixnum))
+  (exit code))
+
+(defstruct hermetic-process-exit
+  ((code : :fixnum))
+  id: tao3k/kontinuum#hermetic-process-exit
+  transparent: #t
+  final: #t)
+
+(def (%str-starts-with? (s : :string) (pfx : :string)) => :boolean
+  (let ((sl (string-length s))
+        (pl (string-length pfx)))
+    (and (fx>= sl pl)
+         (let lp ((i 0 :- :fixnum))
+           (cond
+             ((fx>= i pl) #t)
+             ((char=? (string-ref s i) (string-ref pfx i)) (lp (fx+ i 1)))
+             (else #f))))))
+
 (def (%posix-processor-count) => :fixnum
   (fxmax 1 (:- (##current-vm-processor-count) :fixnum)))
 
@@ -201,6 +227,19 @@
 (def (%posix-system-os-tag) => :symbol
   (let ((v (caddr (system-type))))
     (if (symbol? v) (:- v :symbol) 'posix)))
+
+(def (%posix-os-kind) => :symbol
+  (let ((s (symbol->string (%posix-system-os-tag))))
+    (cond
+      ((%str-starts-with? s "darwin") 'macos)
+      ((%str-starts-with? s "linux")  'linux)
+      (else 'portable))))
+
+(def (%posix-page-size) => :fixnum
+  (if (and (eq? (%posix-os-kind) 'macos)
+           (eq? (%posix-arch-name) 'arm64))
+    16384
+    4096))
 
 (def (%posix-default-memory-headroom-mb)
   (values 32768 16384))
@@ -312,7 +351,9 @@
                 spawn:             [ProcedureType]
                 signal-pid!:       [ProcedureType]
                 current-pid:       [ProcedureType]
-                current-directory: [ProcedureType])
+                current-directory: [ProcedureType]
+                command-line:      [ProcedureType]
+                exit!:             [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HostProcessCap. self [CapabilitySliceBase.])
@@ -327,30 +368,51 @@
   spawn:             %posix-spawn
   signal-pid!:       %posix-signal-pid!
   current-pid:       %posix-current-pid
-  current-directory: %posix-current-directory)
+  current-directory: %posix-current-directory
+  command-line:      %posix-command-line
+  exit!:             %posix-exit!)
 
 (def (make-host-process-capability (id : :symbol) %run-capture %spawn %signal-pid!
-                                   (%current-pid %posix-current-pid)
-                                   (%current-directory %posix-current-directory))
+                                   (%current-pid #f)
+                                   (%current-directory #f)
+                                   (%command-line #f)
+                                   (%exit! #f))
   (.mix (.o provider-id:       id
             registered?:       #t
             run-capture:       %run-capture
             spawn:             %spawn
             signal-pid!:       %signal-pid!
-            current-pid:       %current-pid
-            current-directory: %current-directory)
+            current-pid:       (or %current-pid %posix-current-pid)
+            current-directory: (or %current-directory %posix-current-directory)
+            command-line:      (or %command-line %posix-command-line)
+            exit!:             (or %exit! %posix-exit!))
         HostProcessCap.))
 
 (def (make-hermetic-host-process-capability
        (id : :symbol)
-       pid: (pid : :fixnum := 4242)
-       cwd: (cwd : :string := "/hermetic")
+       pid:         (pid : :fixnum := 4242)
+       cwd:         (cwd : :string := "/hermetic")
+       argv:        (argv : :list := '("kontinuum-hermetic"))
        run-capture: (rc (lambda (_exe _args _stdin _err _to) (values 0 "" #f)))
        spawn:       (sp (lambda (_exe _args _in _out _err) #f))
-       signal-pid!: (sg (lambda (_p _s) #t)))
-  (make-host-process-capability id rc sp sg
-    (lambda () pid)
-    (lambda () cwd)))
+       signal-pid!: (sg (lambda (_p _s) #t))
+       exit!:       (ex #f))
+  (let ((e-box (make-atomic-box '())))
+    (.mix (.o provider-id:       id
+              registered?:       #t
+              exits-box:         e-box
+              run-capture:       rc
+              spawn:             sp
+              signal-pid!:       sg
+              current-pid:       (lambda () pid)
+              current-directory: (lambda () cwd)
+              command-line:      (lambda () argv)
+              exit!:             (or ex
+                                     (lambda (code)
+                                       (let ((c (if (fixnum? code) (:- code :fixnum) 1)))
+                                         (%cas-update-sig-box! e-box (lambda (xs) (cons c xs)))
+                                         (raise (make-hermetic-process-exit c))))))
+          HostProcessCap.)))
 
 (def (host-process-capability? x) => :boolean
   (capability-slice-instance? x HostProcessCap.))
@@ -408,6 +470,15 @@
          (d   ((.@ cap current-directory))))
     (if (string? d) (:- d :string) ".")))
 
+(def (host-process-command-line) => :list
+  (let* ((cap (or (active-capability-slice 'host.process) PosixHostProcessCap.))
+         (cl  ((.@ cap command-line))))
+    (if (list? cl) (:- cl :list) '(""))))
+
+(def (host-process-exit! (code : :fixnum := 0))
+  (let ((cap (or (active-capability-slice 'host.process) PosixHostProcessCap.)))
+    ((.@ cap exit!) code)))
+
 ;; ── 3. HostOsTelemetryCap. (`host.telemetry`) ──────────────────────────────
 
 (define-type HostOsTelemetryContract
@@ -428,8 +499,8 @@
 (.def (PortableDefaultHostOsTelemetryCap. self [HostOsTelemetryCap.])
   provider-id:       'portable-default-host-telemetry
   registered?:       #t
-  os-kind:           (lambda () 'portable)
-  page-size:         (lambda () 16384)
+  os-kind:           %posix-os-kind
+  page-size:         %posix-page-size
   footprint-kb:      (lambda () 65536)
   processor-count:   %posix-processor-count
   arch-name:         %posix-arch-name

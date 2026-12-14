@@ -17,6 +17,7 @@
 (export main)
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-exit!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-predicate!)
@@ -71,7 +72,7 @@
          (state-file  (cdr (assoc 'state-file cfg))))
     (when (null? backends)
       (displayln "ERROR: --backends URL1,URL2 is required")
-      (exit 2))
+      (host-process-exit! 2))
     (c-kont-idwr-signal-install-stop-handlers)
     (let ((router (make-cluster-router-epp
                     host:        host
@@ -106,4 +107,4 @@
                          ("sse_streams"     . ,(cdr (assoc 'sse-streams st)))
                          ("failovers"       . ,(cdr (assoc 'failovers st)))))))
         (force-output)
-        (exit 0)))))
+        (host-process-exit! 0)))))

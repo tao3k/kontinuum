@@ -20,6 +20,7 @@
 ;;;     - `POST /v1/search` -> 3-prompt COW pruned search + OS SIGKILL self-heal
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/wire/route-contract
@@ -249,7 +250,7 @@
                      (slot     (cdr (assq 'slot cut)))
                      (cursor   (cdr (assq 'cursor-tok cut)))
                      (rem-toks (cdr (assq 'remaining-toks cut))))
-                (session-open-worker! sess (car (command-line)) new-port)
+                (session-open-worker! sess (car (host-process-command-line)) new-port)
                 (let* ((new-pid (session-worker-pid sess))
                        (post    (with-idwr-control-plane plane
                                   (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks 6144 0 cursor))))

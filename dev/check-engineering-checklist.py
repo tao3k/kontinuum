@@ -149,8 +149,17 @@ def main() -> int:
     rx_raw_vm_proc_count = re.compile(r"##current-vm-processor-count")
     rx_raw_system_type = re.compile(r"\(system-type(?=[\s\)])")
     rx_raw_current_dir = re.compile(r"\(current-directory(?=[\s\)])")
+    rx_raw_std_os_import = re.compile(r":std/os/")
+    rx_raw_command_line = re.compile(r"\(command-line(?=[\s\)])")
+    rx_raw_process_exit = re.compile(r"\(exit(?=[\s\)])")
+    rx_raw_cond_expand_os = re.compile(r"\(cond-expand\b[\s\S]{0,160}?\((?:darwin|linux)\b")
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
+    }
+    allowed_std_os_port_files = {
+        "std/contracts/host-os-port-capability.ss",
+        "std/contracts/host-io-clock-port-capability.ss",
+        "std/contracts/host-device-port-capability.ss",
     }
     rx_silent_catch = re.compile(
         r"with-catch\s+\(lambda\s+\([^)]*\)\s+(#f|#t|\(void\)|'\(\)|0|-1|\"\"|'none|'error)\s*\)"
@@ -163,7 +172,7 @@ def main() -> int:
         r"\bjson\b|read-json|string->json|json-object|->json|json->|"
         r"\bhex\b|hex->|->hex|"
         r"\bdecode|\bparse|\bparser\b|string->number|utf8->string|read-line|read-all|read-u8|read-file-|read-bounded-regular-sexp|"
-        r"open-input|open-output|open-process|open-file-device|host-process-run-capture|host-storage-|host-transport-|\(kill\s|"
+        r"open-input|open-output|open-process|open-file-device|host-process-run-capture|host-storage-|host-transport-|host-block-device-|host-wake-pipe-|\(kill\s|"
         r"call-with-input-file|read\s+srv|import-module|"
         r"apply-span-edits/verified|fold-thought-source->holes|lex-source-with-grammar-entry|prepare-thought-region-source|"
         r"\.close!|\.shutdown!|-close!|-destroy!|-shutdown!|-stop!|-free!|-unmap!|-release!|-abort!|-cancel!|"
@@ -252,6 +261,10 @@ def main() -> int:
     raw_vm_proc_count_outside_port = []
     raw_system_type_outside_port = []
     raw_current_dir_outside_port = []
+    raw_std_os_imports_outside_port = []
+    raw_command_line_outside_port = []
+    raw_process_exit_outside_port = []
+    raw_cond_expand_os_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -335,6 +348,10 @@ def main() -> int:
                                     yuanxu_requires_invalid.append((p, item, "unknown-feature"))
                 if len(lines) > 800:
                     over_800.append((p, len(lines)))
+                if f != "build.ss" and p not in allowed_std_os_port_files and p not in allowed_ffi_adapter_files:
+                    stripped_file = "\n".join(strip_comments(ln) for ln in lines)
+                    if rx_raw_cond_expand_os.search(stripped_file):
+                        raw_cond_expand_os_outside_port.append(p)
                 top_defs = set()
                 seen_mutated = set()
                 top_hts = []
@@ -412,6 +429,13 @@ def main() -> int:
                             raw_system_type_outside_port.append((p, idx))
                         if rx_raw_current_dir.search(code):
                             raw_current_dir_outside_port.append((p, idx))
+                        if rx_raw_command_line.search(code):
+                            raw_command_line_outside_port.append((p, idx))
+                        if rx_raw_process_exit.search(code):
+                            raw_process_exit_outside_port.append((p, idx))
+                    if p not in allowed_std_os_port_files:
+                        if rx_raw_std_os_import.search(code):
+                            raw_std_os_imports_outside_port.append((p, idx))
                     if p not in allowed_io_clock_port_files:
                         if rx_raw_clock.search(code):
                             raw_clock_outside_port.append((p, idx))
@@ -741,6 +765,10 @@ def main() -> int:
         f"RAW_VM_PROC_COUNT_OUTSIDE_PORT={len(raw_vm_proc_count_outside_port)} "
         f"RAW_SYSTEM_TYPE_OUTSIDE_PORT={len(raw_system_type_outside_port)} "
         f"RAW_CURRENT_DIR_OUTSIDE_PORT={len(raw_current_dir_outside_port)} "
+        f"RAW_STD_OS_IMPORTS_OUTSIDE_PORT={len(raw_std_os_imports_outside_port)} "
+        f"RAW_COMMAND_LINE_OUTSIDE_PORT={len(raw_command_line_outside_port)} "
+        f"RAW_PROCESS_EXIT_OUTSIDE_PORT={len(raw_process_exit_outside_port)} "
+        f"RAW_COND_EXPAND_OS_OUTSIDE_PORT={len(raw_cond_expand_os_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -891,6 +919,22 @@ def main() -> int:
     if raw_current_dir_outside_port:
         hard_failures.append(
             f"RAW_CURRENT_DIR_OUTSIDE_PORT={raw_current_dir_outside_port[:10]}"
+        )
+    if raw_std_os_imports_outside_port:
+        hard_failures.append(
+            f"RAW_STD_OS_IMPORTS_OUTSIDE_PORT={raw_std_os_imports_outside_port[:10]}"
+        )
+    if raw_command_line_outside_port:
+        hard_failures.append(
+            f"RAW_COMMAND_LINE_OUTSIDE_PORT={raw_command_line_outside_port[:10]}"
+        )
+    if raw_process_exit_outside_port:
+        hard_failures.append(
+            f"RAW_PROCESS_EXIT_OUTSIDE_PORT={raw_process_exit_outside_port[:10]}"
+        )
+    if raw_cond_expand_os_outside_port:
+        hard_failures.append(
+            f"RAW_COND_EXPAND_OS_OUTSIDE_PORT={raw_cond_expand_os_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

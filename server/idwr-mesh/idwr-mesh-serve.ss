@@ -23,6 +23,7 @@
         main)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-exit!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
@@ -285,7 +286,7 @@
             (unless (cdr (assoc 'ok pr))
               (displayln "IDWR-MESH-PROTO-ERROR | path=" (.@ cfg protocol-spec-file) " | error=" (cdr (assoc 'error pr)))
               (close-mesh-gateway! gw)
-              (exit 1))
+              (host-process-exit! 1))
             (displayln "IDWR-MESH-PROTO-LOADED | id=" (cdr (assoc 'protocol-id pr))
                        " | extends=" (cdr (assoc 'extends pr))
                        " | version=" (cdr (assoc 'registry-version pr)))))
@@ -297,7 +298,7 @@
             (unless (cdr (assoc 'ok pr))
               (displayln "IDWR-MESH-POLICY-ERROR | path=" pol-path " | error=" (cdr (assoc 'error pr)))
               (close-mesh-gateway! gw)
-              (exit 1))
+              (host-process-exit! 1))
             (displayln "IDWR-MESH-POLICY-LOADED | version=" (cdr (assoc 'policy-version pr))
                        " | tokens=" (cdr (assoc 'token-count pr)))))
         (when auto-reh?
@@ -334,7 +335,7 @@
                          " | m200=" (cdr (assoc 'models-200 sc))
                          " | u200=" (cdr (assoc 'transfer-200 sc))
                          " | t200=" (cdr (assoc 'telemetry-200 sc)))
-              (unless ok (exit 1)))))
+              (unless ok (host-process-exit! 1)))))
          ((> (.@ cfg max-seconds) 0)
           (let ((sig (cloud-daemon-wait-until-signal! gw max-seconds: (.@ cfg max-seconds)
                        on-sighup-fn: (lambda () (tenant-auth-poll-sighup-reload! gw)))))

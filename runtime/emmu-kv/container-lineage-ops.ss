@@ -7,8 +7,9 @@
 ;;; Castagnoli CRC32C, Atomic Epoch Ledger, and Static Wave Capability Constants
 ;;; (`runtime/emmu-kv/container-lineage-ops.ss`).
 ;;;
-;;; Uses native Gerbil Standard Library (`:std/vector/u8vector`, `:std/os/pid`,
-;;; `subf32vector-move!`) with ZERO C FFI and ZERO legacy wrappers.
+;;; Uses native Gerbil Standard Library (`:std/vector/u8vector`,
+;;; `subf32vector-move!`) and Tier-1 `HostOsTelemetryCap.`/`HostProcessCap.`
+;;; with ZERO C FFI and ZERO legacy wrappers.
 
 (import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe czw-cap-mask e2e-cap-mask tpr-cap-mask erw-cap-mask)
         :std/sync/atomic
@@ -21,7 +22,8 @@
                  make-substrate-plas-capability
                  register-substrate-plas-capability!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-kind host-process-current-pid))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -670,12 +672,12 @@
 ;; ---------------------------------------------------------------------------
 
 (def (vpt-megawave-cap-mask)
-  (cond-expand (darwin 15) (else 3)))
+  (if (eq? (host-os-port-kind) 'macos) 15 3))
 
 ;; czw/e2e/tpr/erw-cap-mask imported from runtime/substrate-bridge/host-os-probe
 
 (def (cgw-cap-mask)
-  (cond-expand (darwin 31) (else 24)))
+  (if (eq? (host-os-port-kind) 'macos) 31 24))
 
 (def (gss-cap-mask) 31)
 

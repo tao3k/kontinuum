@@ -11,20 +11,19 @@
 ;;;     (`id << 32 | off`, `size <= +arena-max-bytes+ < 2^32`) with O(1)
 ;;;     bounds-checked interior resolution and inlined `subu8vector-move!`
 ;;;     (0 syscalls, 0 raw pointers, 0 UAF).
-;;;   - File-backed shared slab rings (`mode == 0/1`, `path != ""`): Gerbil
-;;;     stdlib `:std/os/file` + `:std/os/device` + `:std/os/fcntl` +
-;;;     `:std/os/flock` with `unwind-protect` lock/flock/FD hygiene and
-;;;     acquire-release CAS exact-once close (ZERO project C FFI!).
+;;;   - File-backed shared slab rings (`mode == 0/1`, `path != ""`): routed
+;;;     through Tier-1 `HostBlockDeviceCap.` (`host.block-device`) with
+;;;     `unwind-protect` advisory-lock/handle hygiene and acquire-release CAS
+;;;     exact-once close (ZERO project C FFI, ZERO direct `:std/os/*`!).
 ;;;   - Exposes ADR-0203 `defmethod/tracked` `StillArenaEngine.` CLOS-MOP.
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :std/os/file
-                 open-file-device file-device-seek
-                 O_RDWR SEEK_SET SEEK_END)
-        (only-in :std/os/fcntl O_CREAT O_TRUNC)
-        (only-in :std/os/device device-read device-write device-close)
-        (only-in :std/os/flock flock flock/block LOCK_SH LOCK_EX LOCK_UN)
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
+                 host-block-device-open host-block-device-seek
+                 host-block-device-read host-block-device-write
+                 host-block-device-lock! host-block-device-unlock!
+                 host-block-device-close!)
         (only-in :clan/poo/object .def .o)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u64-le u8-put-u64-le!)
@@ -87,13 +86,13 @@
     (with-completion-fifo-gate mu-b
       body ...)))
 
-(defrule (with-flock-guard dev lock-flag body ...)
+(defrule (with-flock-guard dev lock-mode body ...)
   (let ((%d dev))
-    (flock/block %d lock-flag)
+    (host-block-device-lock! %d lock-mode)
     (unwind-protect
       (begin body ...)
       (with-catch (lambda (_) (void))
-                  (lambda () (flock %d LOCK_UN))))))
+                  (lambda () (host-block-device-unlock! %d))))))
 
 (def (%slot-open? (sl : arena-slot)) => :boolean
   (fx= (atomic-fxbox-ref sl.closed-b (memory-order acquire)) 0))
@@ -125,21 +124,21 @@
     (if sl #t #f)))
 
 (def (%dev-read-exact! dev off buf u8off len)
-  (file-device-seek dev off SEEK_SET)
+  (host-block-device-seek dev off 'set)
   (let lp ((got 0))
     (if (fx>= got len)
       #t
-      (let ((n (device-read dev buf (fx+ u8off got) (fx+ u8off len))))
+      (let ((n (host-block-device-read dev buf (fx+ u8off got) (fx+ u8off len))))
         (if (and (fixnum? n) (fx> n 0))
           (lp (fx+ got n))
           #f)))))
 
 (def (%dev-write-exact! dev off buf u8off len)
-  (file-device-seek dev off SEEK_SET)
+  (host-block-device-seek dev off 'set)
   (let lp ((put 0))
     (if (fx>= put len)
       #t
-      (let ((n (device-write dev buf (fx+ u8off put) (fx+ u8off len))))
+      (let ((n (host-block-device-write dev buf (fx+ u8off put) (fx+ u8off len))))
         (if (and (fixnum? n) (fx> n 0))
           (lp (fx+ put n))
           #f)))))
@@ -172,7 +171,7 @@
              1)))))
     ;; Reject unknown open modes (REQ-SASR-3 / M39c).
     ((and (not (fx= mode 0)) (not (fx= mode 1))) 0)
-    ;; Mode 0 (attach) / Mode 1 (create): file-backed via Gerbil `:std/os/file`.
+    ;; Mode 0 (attach) / Mode 1 (create): file-backed via Tier-1 `HostBlockDeviceCap.`.
     ((fx= (string-length path) 0) 0)
     ((and (fx= mode 1) (or (<= total-bytes 0) (> total-bytes +arena-max-bytes+))) 0)
     (else
@@ -180,15 +179,14 @@
            (lambda (_) 0)
            (lambda ()
              (let* ((create? (fx= mode 1))
-                    (flags   (if create? (fxior O_RDWR O_CREAT O_TRUNC) O_RDWR))
-                    (dev     (open-file-device path flags #o600))
+                    (dev     (host-block-device-open path create?))
                     (committed? #f))
                (unwind-protect
                  (let ((sz (if create?
                              (if (%dev-write-exact! dev (- total-bytes 1) (u8vector 0) 0 1)
                                total-bytes
                                0)
-                             (file-device-seek dev 0 SEEK_END))))
+                             (host-block-device-seek dev 0 'end))))
                    (if (or (<= sz 0) (> sz +arena-max-bytes+))
                      0
                      (let* ((id   (arena-dir-alloc-id! %arena-dir))
@@ -204,7 +202,7 @@
                        (u64vector-set! out-u64 1 sz)
                        1)))
                  (unless committed?
-                   (with-catch (lambda (_) (void)) (lambda () (device-close dev)))
+                   (with-catch (lambda (_) (void)) (lambda () (host-block-device-close! dev)))
                    (when (and create? (host-storage-file-exists? path))
                      (with-catch (lambda (_) (void)) (lambda () (host-storage-delete-file path)))))))))
          :fixnum))))
@@ -224,7 +222,7 @@
             (when dev
               (arena-slot-dev-set! sl #f)
               (with-catch (lambda (_) (void))
-                          (lambda () (device-close dev))))))
+                          (lambda () (host-block-device-close! dev))))))
         (let ((owned-path (arena-slot-path sl)))
           (when (and (eq? (arena-slot-kind sl) 'file)
                      (not (fx= do-unlink 0))
@@ -277,7 +275,7 @@
                       (with-catch
                         (lambda (_) 0)
                         (lambda ()
-                          (with-flock-guard dev LOCK_EX
+                          (with-flock-guard dev 'exclusive
                             (if (and (not (fx= op 1)) (not (%dev-read-exact! dev aoff tmp 0 8)))
                               0
                               (let ((cur (if (fx= op 1) 0 (u8-ref-u64-le tmp 0))))
@@ -323,7 +321,7 @@
                              (if (with-catch
                                    (lambda (_) #f)
                                    (lambda ()
-                                     (with-flock-guard dev LOCK_EX
+                                     (with-flock-guard dev 'exclusive
                                        (let lp ((rem len) (cur aoff))
                                          (if (fx<= rem 0)
                                            #t
@@ -360,7 +358,7 @@
                        (if (with-catch
                              (lambda (_) #f)
                              (lambda ()
-                               (with-flock-guard dev (if (fx= dir 1) LOCK_SH LOCK_EX)
+                               (with-flock-guard dev (if (fx= dir 1) 'shared 'exclusive)
                                  (cond
                                    ((fx= dir 0) (%dev-write-exact! dev aoff u8v u8off len))
                                    ((fx= dir 1) (%dev-read-exact!  dev aoff u8v u8off len))

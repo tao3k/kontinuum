@@ -19,10 +19,10 @@
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :std/os/device
-        :std/os/fcntl
-        :std/os/pipe
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-signal-install-handler!)
+        (only-in :tao3k/kontinuum/std/contracts/host-device-port-capability
+                 host-wake-pipe-open host-wake-pipe-close!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-env-get host-signal-install-handler! host-process-exit!)
         :std/net/http/server
         :std/time/timeout
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -76,8 +76,7 @@
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/objects
-        :tao3k/kontinuum/reasoning/decision-head/decision-head
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        :tao3k/kontinuum/reasoning/decision-head/decision-head)
 (export main)
 
 (def (gkv-receipt-opt? x)
@@ -632,8 +631,7 @@
            (linear-provider (c-kont-linear-active-provider-name active-backend linear-mode-canon w-dtype))
            (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp active-backend linear-mode-canon w-dtype) 1))
            (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)
-                        (let-values (((idev ofd) (pipe 'in)))
-                          (fcntl-setfl! ofd O_NONBLOCK)
+                        (let-values (((idev ofd) (host-wake-pipe-open)))
                           (c-kont-engine-set-wake-fd engine ofd)
                           (cons idev ofd))
                         (cons #f -1)))
@@ -766,9 +764,9 @@
         (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " ssm_live_slots=" live-ssm " dram_live_slabs=" live-dram)
         (force-output)
         (c-kont-engine-set-wake-fd engine -1)
-        (when (car wake-pair) (with-catch void (lambda () (device-close (car wake-pair)))))
+        (when (car wake-pair) (with-catch void (lambda () (host-wake-pipe-close! (car wake-pair)))))
         (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx-pf) (c-kont-batch-ctx-destroy bctx)
         (c-kont-engine-destroy engine) (emmu-arena-destroy! arena)
         (c-kont-model-destroy model) (c-kont-tok-destroy tok)
-        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0)) (exit 2)))
+        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0)) (host-process-exit! 2)))
       (void)))))

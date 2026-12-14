@@ -19,6 +19,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-kind
                  host-process-current-pid
                  host-process-run-capture
                  make-host-os-telemetry-capability
@@ -595,17 +596,17 @@
       (u32vector-set! out-u32-3 2 lvl)
       0)))
 
-(def (czw-cap-mask) (cond-expand (darwin 31) (else 17)))
-(def (e2e-cap-mask) (cond-expand (darwin 15) (else 13)))
-(def (tpr-cap-mask) (cond-expand (darwin 15) (else 10)))
-(def (erw-cap-mask) (cond-expand (darwin 31) (else 13)))
+(def (czw-cap-mask) (if (eq? (host-os-port-kind) 'macos) 31 17))
+(def (e2e-cap-mask) (if (eq? (host-os-port-kind) 'macos) 15 13))
+(def (tpr-cap-mask) (if (eq? (host-os-port-kind) 'macos) 15 10))
+(def (erw-cap-mask) (if (eq? (host-os-port-kind) 'macos) 31 13))
 
 ;; Register host telemetry slices into Tier-1 blind capability registries.
 (register-host-os-telemetry-capability!
   (make-host-os-telemetry-capability
     'runtime-substrate-bridge-host-os-probe
     (lambda () (cond (+macos?+ 'macos) (+linux?+ 'linux) (else 'portable)))
-    (lambda () (vector-ref (%get-static-topo) 8))
+    (lambda () (vector-ref (%get-static-topo) 9))
     host-process-rss-kb
     host-hw-total-cores
     #f

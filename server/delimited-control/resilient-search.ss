@@ -17,6 +17,7 @@
 ;;;        `abort-current-continuation` and save full-depth 30L/40L Metal AMX compute!
 
 (import :std/control
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -93,7 +94,7 @@
       (with-catch void (lambda () (close-port old-proc))))
     (set-box! (.@ sess proc-box) #f)
     (set-box! (.@ sess client-box) #f)
-    (session-open-worker! sess (car (command-line)) new-port)
+    (session-open-worker! sess (car (host-process-command-line)) new-port)
     (let ((dt (- (%now-ms) t0)))
       (set-box! (.@ engine crashes-recovered-box)
                 (+ (unbox (.@ engine crashes-recovered-box)) 1))
