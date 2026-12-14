@@ -28,7 +28,12 @@ verify-quint *args:
     fi
 
 [group('proofs')]
-verify-lean *args: (_formal "lean" args)
+verify-lean *args:
+    @just --justfile "{{ justfile() }}" _formal lean {{ args }}; \
+    lp="{{ lean_poo_dir }}"; \
+    if [ -d "$lp/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" _build-leanpoo-quint-oleans; \
+    fi
 
 [group('proofs')]
 verify-cbmc *args: (_formal "cbmc" args)
@@ -73,8 +78,13 @@ verify-quint-spec spec *args:
 
 [group('proofs')]
 verify-lean-suite suite *args:
-    @s=$(basename "{{ suite }}" .lean); \
-    just --justfile "{{ justfile() }}" _formal lean --filter "lean/${s}" {{ args }} && echo "LEAN_SUITE_OK (suite=${s} warning_as_error=true)"
+    @set -euo pipefail; \
+    s=$(basename "{{ suite }}" .lean); \
+    if [ -f "dev/proofs/lean/QuintProjection/${s}.lean" ] && [ -d "{{ lean_poo_dir }}/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" _build-leanpoo-quint-oleans; \
+    else \
+      just --justfile "{{ justfile() }}" _formal lean --filter "lean/${s}" {{ args }}; \
+    fi && echo "LEAN_SUITE_OK (suite=${s} warning_as_error=true)"
 
 [group('proofs')]
 verify-cbmc-harness harness *args:

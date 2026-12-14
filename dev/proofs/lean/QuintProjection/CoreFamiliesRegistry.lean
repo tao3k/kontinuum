@@ -18,6 +18,10 @@ import QuintProjection.Srfi226OneshotRedTeamSpec
 import QuintProjection.EngineHotswapCasTicketSpec
 import QuintProjection.ByzantineEpistemicMeshSpec
 import QuintProjection.EmmuSeqlockHydrateSpec
+import QuintProjection.TurnQuiescentConfigShadowSpec
+import QuintProjection.LockfreeEngineTopicDirectorySpec
+import QuintProjection.ActorServingSupervisorSpec
+import QuintProjection.ActorZeroMutexClosureSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -30,7 +34,10 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 - `bitemporal-causal-ir/` (3/3)
 - `thought-graph-ast-ascent-cegar/` (3/3)
 - `transactional-plan-rollback/` (`QntSpec.inheritFromFile` zero-rewrite POO red-team extension)
-- Top-level core protocols (`EngineHotswapCasTicketSpec`, `ByzantineEpistemicMeshSpec`, `EmmuSeqlockHydrateSpec`) -/
+- Top-level core protocols (`EngineHotswapCasTicketSpec`, `ByzantineEpistemicMeshSpec`,
+  `EmmuSeqlockHydrateSpec`, `TurnQuiescentConfigShadowSpec`,
+  `LockfreeEngineTopicDirectorySpec`, `ActorServingSupervisorSpec`,
+  `ActorZeroMutexClosureSpec`) -/
 
 namespace Kontinuum.QuintProjection.CoreFamiliesRegistry
 
@@ -124,6 +131,22 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_adversarial.qnt"
       "emmu_seqlock_directory_atomic_hydrate_adversarial"
-      (fun _ => EmmuSeqlockHydrate.adversarialArtifact) ]
+      (fun _ => EmmuSeqlockHydrate.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/turn_quiescent_config_shadow_evolution_adversarial.qnt"
+      "turn_quiescent_config_shadow_evolution_adversarial"
+      (fun _ => TurnQuiescentConfigShadow.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/lockfree_engine_index_and_topic_directory_adversarial.qnt"
+      "lockfree_engine_index_and_topic_directory_adversarial"
+      (fun _ => LockfreeEngineTopicDirectory.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_serving_supervisor_adversarial.qnt"
+      "actor_serving_supervisor_adversarial"
+      (fun _ => ActorServingSupervisor.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_protocol_zero_mutex_closure_adversarial.qnt"
+      "actor_protocol_zero_mutex_closure_adversarial"
+      (fun _ => ActorZeroMutexClosure.adversarialArtifact) ]
 
 end Kontinuum.QuintProjection.CoreFamiliesRegistry
