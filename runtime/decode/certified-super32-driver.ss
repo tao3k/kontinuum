@@ -36,6 +36,7 @@
                  cert-effective-super32-cutoff
                  cert-effective-super32-z-alpha
                  cert-effective-super32-eps-mass
+                 cert-topology-adapted-eps-mass
                  cert-admit-anchor-first-super32?
                  cert-effective-kv-bpat-bytes)
         "device-program.ss"
@@ -67,6 +68,17 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
 
+;; Pure IEEE-754 binary32 bit-pattern decoder for compiled attention `scale`.
+(def (%u32-bits->f32 (u : :integer)) => :flonum
+  (let* ((sign (if (fx= (bitwise-and (arithmetic-shift u -31) 1) 0) 1.0 -1.0))
+         (exp  (bitwise-and (arithmetic-shift u -23) #xFF))
+         (man  (bitwise-and u #x7FFFFF)))
+    (cond
+      ((fx= exp 0) 0.0)
+      ((fx= exp #xFF) 1.0)
+      (else (fl* sign (flexpt 2.0 (exact->inexact (fx- exp 127)))
+                 (fl+ 1.0 (fl/ (exact->inexact man) 8388608.0)))))))
+
 (def (%pack-tg! tape ci pso gx gy bx bufs imms)
   (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ pso gx gy 1 bx 1 1 bufs imms))
 
@@ -96,6 +108,7 @@
    (cap-blocks           : :fixnum)
    (swa-window           : :fixnum)
    (scale-u32            : :integer)
+   (scale-f32            : :flonum)
    (gated-q              : :fixnum)
    (kv-bytes-per-block   : :fixnum)
    (env-bytes-per-block  : :fixnum)
@@ -119,6 +132,8 @@
    certificate
    (sink-blocks    : :fixnum)
    (local-blocks   : :fixnum)
+   (n-total-layers : :fixnum)
+   (has-recurrent? : :boolean)
    (active-seq-len : :fixnum)
    (step-nonce     : :fixnum)
    (p-env          : :fixnum)
@@ -168,60 +183,73 @@
       (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
              (bb   (gpu-program-buf-bytes prog))
              (meta (make-u32vector +gpu-op-meta-u32s+ 0))
+             (tot-layers 0)
+             (has-rec?   #f)
              (slots-rev
                (let lp ((i 0) (lidx 0) (acc '()))
                  (if (fx>= i nops)
                    acc
                    (begin
                      (gpu-prog-read-op prog i meta)
-                     (if (fx= (u32vector-ref meta 0) +mg-op-gqa-attn+)
-                       (let* ((q-b    (u32vector-ref meta 1))
-                              (k-b    (u32vector-ref meta 2))
-                              (v-b    (u32vector-ref meta 3))
-                              (o-b    (u32vector-ref meta 4))
-                              (h-q    (u32vector-ref meta 25))
-                              (h-kv   (u32vector-ref meta 26))
-                              (d      (u32vector-ref meta 27))
-                              (raw-kc (u32vector-ref meta 28))
-                              (gatedq (u32vector-ref meta 29))
-                              (swa    (u32vector-ref meta 30))
-                              (sc32   (u32vector-ref meta 33))
-                              (kbytes (if (and (vector? bb) (fx>= k-b 0) (fx< k-b (vector-length bb)))
-                                        (:- (vector-ref bb k-b) :fixnum) 0))
-                              (kcap   (if (fx> raw-kc 0)
-                                        raw-kc
-                                        (if (and (fx> h-kv 0) (fx> d 0) (fx> kbytes 0))
-                                          (fxquotient kbytes (fx* h-kv d 2))
-                                          0)))
-                              (elems  (fx* kcap h-kv d))
-                              (f16?   (and (fx> elems 0) (fx= kbytes (fx* elems 2))))
-                              (cap-b  (fxmax 1 (fxquotient (fx+ kcap 31) 32)))
-                              (awords (fxmax 1 (fxquotient (fx+ cap-b 31) 32)))
-                              (env-sz (fx* h-kv cap-b d 2))
-                              (kv-bpb (fx* 32 h-kv d 4))
-                              (en-bpb (fx* h-kv d 4)))
-                         (if (and f16? (fx= swa 0) (fx> h-q 0) (fx> h-kv 0)
-                                  (fx> d 0) (fx<= d 512) (fx= (fxmodulo d 32) 0)
-                                  (fx= (fxmodulo h-q h-kv) 0))
-                           (let* ((mn-b (gpu-prog-alloc-raw-buf! prog env-sz 0))
-                                  (mx-b (gpu-prog-alloc-raw-buf! prog env-sz 0))
-                                  (am-b (gpu-prog-alloc-raw-buf! prog (fx* awords 4) 0)))
-                             (if (or (< mn-b 0) (< mx-b 0) (< am-b 0))
-                               (begin
-                                 (when (>= mn-b 0) (gpu-prog-free-buf! prog mn-b))
-                                 (when (>= mx-b 0) (gpu-prog-free-buf! prog mx-b))
-                                 (when (>= am-b 0) (gpu-prog-free-buf! prog am-b))
-                                 (lp (fx+ i 1) lidx acc))
-                               (begin
-                                 (gpu-prog-write-u32! prog am-b 0 (make-u32vector awords 0) awords)
-                                 (lp (fx+ i 1) (fx+ lidx 1)
-                                     (cons (make-certified-super32-layer-slot
-                                             lidx i q-b k-b v-b o-b mn-b mx-b am-b awords
-                                             h-q h-kv d kcap cap-b swa sc32 gatedq kv-bpb en-bpb
-                                             -1 -1 0 0 0 0 0 0 0)
-                                           acc)))))
-                           (lp (fx+ i 1) lidx acc)))
-                       (lp (fx+ i 1) lidx acc))))))
+                     (let ((kind (u32vector-ref meta 0)))
+                       (cond
+                         ((fx= kind +mg-op-gdn-recurrence+)
+                          (set! tot-layers (fx+ tot-layers 1))
+                          (set! has-rec? #t)
+                          (lp (fx+ i 1) lidx acc))
+                         ((fx= kind +mg-op-gqa-attn+)
+                          (set! tot-layers (fx+ tot-layers 1))
+                          (let* ((q-b    (u32vector-ref meta 1))
+                                 (k-b    (u32vector-ref meta 2))
+                                 (v-b    (u32vector-ref meta 3))
+                                 (o-b    (u32vector-ref meta 4))
+                                 (h-q    (u32vector-ref meta 25))
+                                 (h-kv   (u32vector-ref meta 26))
+                                 (d      (u32vector-ref meta 27))
+                                 (raw-kc (u32vector-ref meta 28))
+                                 (gatedq (u32vector-ref meta 29))
+                                 (swa    (u32vector-ref meta 30))
+                                 (sc32   (u32vector-ref meta 33))
+                                 (scf32  (%u32-bits->f32 sc32))
+                                 (kbytes (if (and (vector? bb) (fx>= k-b 0) (fx< k-b (vector-length bb)))
+                                           (:- (vector-ref bb k-b) :fixnum) 0))
+                                 (kcap   (if (fx> raw-kc 0)
+                                           raw-kc
+                                           (if (and (fx> h-kv 0) (fx> d 0) (fx> kbytes 0))
+                                             (fxquotient kbytes (fx* h-kv d 2))
+                                             0)))
+                                 (elems  (fx* kcap h-kv d))
+                                 (f16?   (and (fx> elems 0) (fx= kbytes (fx* elems 2))))
+                                 (cap-b  (fxmax 1 (fxquotient (fx+ kcap 31) 32)))
+                                 (awords (fxmax 1 (fxquotient (fx+ cap-b 31) 32)))
+                                 (env-sz (fx* h-kv cap-b d 2))
+                                 ;; `+ h-kv * cap-b * 2` tail bytes for per-block FP16 L2 Crest Factor (`Theorem C-12`)!
+                                 (mx-sz  (fx+ env-sz (fx* h-kv cap-b 2)))
+                                 (kv-bpb (fx* 32 h-kv d 4))
+                                 (en-bpb (fx+ (fx* h-kv d 4) (fx* h-kv 2))))
+                            (if (and f16? (fx= swa 0) (fx> h-q 0) (fx> h-kv 0)
+                                     (fx> d 0) (fx<= d 512) (fx= (fxmodulo d 32) 0)
+                                     (fx= (fxmodulo h-q h-kv) 0))
+                              (let* ((mn-b (gpu-prog-alloc-raw-buf! prog env-sz 0))
+                                     (mx-b (gpu-prog-alloc-raw-buf! prog mx-sz 0))
+                                     (am-b (gpu-prog-alloc-raw-buf! prog (fx* awords 4) 0)))
+                                (if (or (< mn-b 0) (< mx-b 0) (< am-b 0))
+                                  (begin
+                                    (when (>= mn-b 0) (gpu-prog-free-buf! prog mn-b))
+                                    (when (>= mx-b 0) (gpu-prog-free-buf! prog mx-b))
+                                    (when (>= am-b 0) (gpu-prog-free-buf! prog am-b))
+                                    (lp (fx+ i 1) lidx acc))
+                                  (begin
+                                    (gpu-prog-write-u32! prog am-b 0 (make-u32vector awords 0) awords)
+                                    (lp (fx+ i 1) (fx+ lidx 1)
+                                        (cons (make-certified-super32-layer-slot
+                                                lidx i q-b k-b v-b o-b mn-b mx-b am-b awords
+                                                h-q h-kv d kcap cap-b swa sc32 scf32 gatedq kv-bpb en-bpb
+                                                -1 -1 0 0 0 0 0 0 0)
+                                              acc)))))
+                              (lp (fx+ i 1) lidx acc))))
+                         (else
+                          (lp (fx+ i 1) lidx acc))))))))
              (slots (list->vector (reverse slots-rev)))
              (by-op (make-hash-table)))
         (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length slots)))
@@ -230,8 +258,9 @@
         (let ((z4 (make-u32vector 4 0)))
           (gpu-prog-write-u32! prog sbid 0 z4 4)
           (make-certified-super32-bank
-            prog c (fxmax 1 sink-blks) (fxmax 1 local-blks) 0 0
-            penv p128 p256 p512 pgen sbid z4 (make-u32vector 4 0) slots by-op #f))))))
+            prog c (fxmax 1 sink-blks) (fxmax 1 local-blks)
+            (fxmax (vector-length slots) tot-layers) has-rec?
+            0 0 penv p128 p256 p512 pgen sbid z4 (make-u32vector 4 0) slots by-op #f))))))
 
 (def (certified-super32-bank-free! (bank : certified-super32-bank)) => :void
   (using (b bank :- certified-super32-bank)
@@ -344,19 +373,23 @@
        tenc-opt
        (seq-len : :fixnum)) => :void
   (using (b bank :- certified-super32-bank)
-    (let* ((nl      (vector-length b.layers))
-           (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+    (let* ((nl        (vector-length b.layers))
+           (cur-cep   (gpu-prog-kv-compaction-epoch b.prog))
+           ;; Theorem C-11: `ZeroUlpExactCert.` (`eps = 0`) skips envelope construction,
+           ;; so steady streaming steps MUST NOT invalidate the compiled tape (`23/1` hit!).
+           (uses-env? (and (fl> (cert-effective-super32-eps-mass b.certificate) 0.0)
+                           (fl< (cert-effective-super32-z-alpha b.certificate) 1.0e5)))
            (need-full?
-             (and (fx> nl 0)
+             (and uses-env?
+                  (fx> nl 0)
                   (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
                     (or (not (fx= s0.env-compaction-epoch cur-cep))
                         (fx<= s0.indexed-n-kv 0)
                         (fx> s0.indexed-n-kv seq-len))))))
-      (when (and need-full? (fx> seq-len 1)
-                 (fl> (cert-effective-super32-eps-mass b.certificate) 0.0))
+      (when (and need-full? (fx> seq-len 1))
         (certified-super32-bank-sync-full! b (fx- seq-len 1)))
       (set! b.active-seq-len seq-len)
-      ;; Invalidate tape ONLY when crossing short-context bypass <-> active threshold!
+      ;; Invalidate tape ONLY when envelope was rebuilt or crossing short-context threshold!
       (let* ((prev-nb (if (fx> b.active-seq-len 0) (fxquotient (fx+ b.active-seq-len 31) 32) 0))
              (thr     (fx+ b.sink-blocks (fx+ b.local-blocks 2))))
         (when (and (graph-tape-encoder? tenc-opt) (or need-full? (fx<= prev-nb (fx+ thr 1))))
@@ -404,7 +437,11 @@
                             (cur-ep  (gpu-prog-kv-write-epoch b.prog))
                             (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
                             (eff-cut (cert-effective-super32-cutoff b.certificate (fxmax 1 seq-len)))
-                            (eps-m   (cert-effective-super32-eps-mass b.certificate))
+                            ;; Theorem C-13: Model-blind Topology Union-Bound adaptive `eps_mass`
+                            ;; (`amp = 1.0` on recurrent dual-channel models; tightened on SWA-island models!).
+                            (eps-m   (cert-topology-adapted-eps-mass
+                                       b.certificate b.n-total-layers (vector-length b.layers)
+                                       b.has-recurrent? s.scale-f32 s.head-dim))
                             (z-alp   (cert-effective-super32-z-alpha b.certificate))
                             (admit?  (cert-admit-anchor-first-super32?
                                        b.certificate s.swa-window B is-tree

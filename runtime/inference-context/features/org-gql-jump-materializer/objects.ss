@@ -22,12 +22,14 @@
         "./materializer.ss"
         "./org-gql-jump.ss"
         "./org-contract-bridge.ss"
-        "./residency-resonance.ss")
+        "./residency-resonance.ss"
+        "./holographic-corouting.ss")
 
 (export
   OrgGqlJumpMaterializer.
   MultiTierResidencyAllocator.
   ContextDecodeResonanceBus.
+  HolographicCoRouting.
   org-gql-jump-materializer-feature
   EnableOrgGqlJumpMaterializer)
 
@@ -106,7 +108,8 @@
   implementation: 'scale-free-dual-channel-org-gql-jump-materializer
   materializer: OrgGqlJumpMaterializer.
   allocator: MultiTierResidencyAllocator.
-  resonance: ContextDecodeResonanceBus.)
+  resonance: ContextDecodeResonanceBus.
+  holographic: HolographicCoRouting.)
 
 (def (EnableOrgGqlJumpMaterializer scope)
   (.mix (.o org-gql-jump-materializer: org-gql-jump-materializer-feature)

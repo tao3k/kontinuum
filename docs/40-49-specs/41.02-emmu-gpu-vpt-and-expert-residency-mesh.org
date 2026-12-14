@@ -47,6 +47,7 @@ GPU VPT page mappings and ComposedStrataMesh strata MUST guarantee lock-free epo
 | Module | Settled Architectural Role | Max Budget |
 |--------+----------------------------+------------|
 | =runtime/residency/composable-residency-mesh.ss= | Plane-2/Plane-3 ResidencyBoundaryContract. & ComposedStrataMesh. | 600L |
+| =runtime/residency/holographic-corouting-bridge.ss= | Law 8 HolographicLazyLoaderProto. & Whole-Architecture Context-Parameter Co-Routing Bridge | 600L |
 | =runtime/oopp-prefill/tiered-vpt-ring.ss= | Tiered Q4_K -> Q2_EMMU VPT strata & N-bank disjoint async ring | 480L |
 | =runtime/oopp-prefill/vpt-migration-dag.ss= | Single-CB on-GPU cold-tail VPT migration & shadow-bank hot-swap | 480L |
 | =profiles/platforms/macos-apple-silicon.ss= | Apple Silicon VPT + AMX mixed-dtype hardware capability descriptors | 420L |
@@ -279,5 +280,11 @@ Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors c
 - [[file:../../runtime/residency/composable-residency-mesh.ss::make-vpt-migration-stage][make-vpt-migration-stage]]
 - [[file:../../runtime/residency/composable-residency-mesh.ss::mesh-register-stratum][mesh-register-stratum]]
 - [[file:../../runtime/residency/composable-residency-mesh.ss::mesh-stratum-gpu-dtype][mesh-stratum-gpu-dtype]]
+- [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicLazyLoaderProto.][HolographicLazyLoaderProto.]]
+- [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicCoRoutingBridge.][HolographicCoRoutingBridge.]]
+- [[file:../../runtime/emmu-kv/lazy-model-extents.ss::lazy-model-record-routed-experts!][lazy-model-record-routed-experts!]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/HolographicContextParameterCoRoutingSafety.lean][HolographicContextParameterCoRoutingSafety.lean]]
+- [[file:../../dev/proofs/quint/inference-context-system/ics_holographic_context_parameter_corouting_spec.qnt][ics_holographic_context_parameter_corouting_spec.qnt]]
+- [[file:../../t/yanxu/Runtime/residency/holographic-corouting-pbt-test.ss::holographic-corouting-pbt-test][holographic-corouting-pbt-test]]
 - [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
 

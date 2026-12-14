@@ -102,3 +102,4 @@ All code, profile, and proof changes within domain =53.01= SHALL uphold the cons
 - [[file:../../dev/proofs/lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]]
 - [[file:../../dev/proofs/lean/UnorderedGraphKV.lean][UnorderedGraphKV.lean]]
 - [[file:../../dev/proofs/lean/ZeroTransitionRootArchitecture.lean][ZeroTransitionRootArchitecture.lean]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/HolographicContextParameterCoRoutingSafety.lean][HolographicContextParameterCoRoutingSafety.lean]]

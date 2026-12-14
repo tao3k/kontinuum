@@ -42,6 +42,9 @@
   cert-effective-super32-cutoff
   cert-effective-super32-z-alpha
   cert-effective-super32-eps-mass
+  cert-topology-union-divisor
+  cert-topology-adapted-eps-mass
+  cert-crest-effective-z-alpha
   cert-admit-anchor-first-super32?
   cert-effective-kv-bpat-bytes
   cert-admit-lossy-blocklist?
@@ -199,6 +202,49 @@
   (let* ((c (coerce-information-certificate cert))
          (v (.@ c eps-mass-bound)))
     (:- (if (flonum? v) v (exact->inexact v)) :flonum)))
+
+;; Theorem C-12 (`CertifiedContinuumSuper32Safety.lean`):
+;; Per-block L2 Crest Factor local `z_eff = max(z_alpha, min(5.568, crest))`.
+;; Catches isolated `sqrt(31) * sigma` single-token needles inside non-anchor blocks
+;; while preserving `z_alpha` on flat background blocks.
+(def (cert-crest-effective-z-alpha (z-alpha : :flonum) (blk-crest : :flonum)) => :flonum
+  (flmax z-alpha (flmin 5.568 (flmax 1.0 blk-crest))))
+
+;; Theorem C-13 (`CertifiedContinuumSuper32Safety.lean`):
+;; Model-blind SWA-island Topology Union-Bound amplification divisor derived purely
+;; from compiled `gpu-program` topology `(n-total-layers, n-global-layers, has-recurrent?,
+;; attn-scale, head-dim)` — ZERO hardcoded model names!
+;;   - Dual-channel recurrent architectures (`has-recurrent? = #t`) or all-global models: `1.0`.
+;;   - Non-recurrent SWA-island models (`n-global < n-total`):
+;;       `ceil(n-total / n-global) * max(1.0, sqrt(max(1.0, attn-scale * sqrt(head-dim))))`.
+(def (cert-topology-union-divisor
+       (n-total-layers : :fixnum)
+       (n-global-layers : :fixnum)
+       (has-recurrent? : :boolean)
+       (attn-scale : :flonum := 0.0625)
+       (head-dim : :fixnum := 256)) => :flonum
+  (if (or has-recurrent? (fx<= n-global-layers 0) (fx>= n-global-layers n-total-layers))
+    1.0
+    (let* ((swa-amp  (exact->inexact
+                       (fxmax 1 (fxquotient (fx+ n-total-layers (fx- n-global-layers 1))
+                                            n-global-layers))))
+           (dyn-raw  (fl* (flmax 0.0 attn-scale) (flsqrt (exact->inexact (fxmax 1 head-dim)))))
+           (dyn-amp  (if (fl> dyn-raw 1.5) (flsqrt dyn-raw) 1.0)))
+      (fl* swa-amp dyn-amp))))
+
+;; Monotone topology-adapted `eps_mass`: strictly `<= base-eps`, preserving `0.0` at `ZeroUlpExactCert.`.
+(def (cert-topology-adapted-eps-mass
+       cert
+       (n-total-layers : :fixnum)
+       (n-global-layers : :fixnum)
+       (has-recurrent? : :boolean)
+       (attn-scale : :flonum := 0.0625)
+       (head-dim : :fixnum := 256)) => :flonum
+  (let ((base (cert-effective-super32-eps-mass cert)))
+    (if (fl<= base 0.0)
+      0.0
+      (fl/ base (cert-topology-union-divisor
+                  n-total-layers n-global-layers has-recurrent? attn-scale head-dim)))))
 
 (def (cert-admit-lossy-blocklist? cert) => :boolean
   (let ((c (coerce-information-certificate cert)))

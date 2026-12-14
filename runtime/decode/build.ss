@@ -167,6 +167,7 @@
         "persistent-megakernel-rewriter"
         "prewarm-egraph-autolock"
         "certified-super32-driver"
+        "holographic-router-tap"
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"

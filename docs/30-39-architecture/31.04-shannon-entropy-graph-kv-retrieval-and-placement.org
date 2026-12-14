@@ -38,7 +38,7 @@ Consolidates 11 legacy architectural views and audit reports into an authoritati
 :END:
 
 #+begin_invariant
-Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law]]), decode efficiency is governed strictly by Bytes-per-Accepted-Token (BPAT ~ H(P_target | K) + D_KL(P_target || Q_draft)), content-addressed PackStore deduplication, Marlin/Super32 sparse donor retrieval, and demand-driven regional profile placement rather than brute-force DRAM paging.
+Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law]]), Law 7 (Continuous =InformationCertificate.= Lattice), and Law 8 (Context-Parameter Holographic Co-Routing), decode efficiency is governed strictly by Bytes-per-Accepted-Token (BPAT ~ H(P_target | K) + D_KL(P_target || Q_draft)), content-addressed PackStore deduplication, Certified Anchor-First Super32 attention, and unified Context-Parameter Holographic Co-Routing (=OrgContext / ISO GQL <-> EMUU-KV <-> Pure-Scheme LazyLoader Hot/Cold MoE <-> CertifiedSuper32= via =<= 128 B= FNV-64-sealed holograms) rather than brute-force DRAM paging or divorced context/parameter caches.
 #+end_invariant
 
 ** 31.04.20 Subsystem Decomposition & Code Anchors
@@ -48,6 +48,7 @@ Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-ent
 
 - Primary Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
 - Core First Law Decision: [[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT Decisions]], [[file:../../std/algorithms/entropy-tree-governor.ss][std/algorithms/entropy-tree-governor.ss]]
+- Whole-Architecture Holographic Co-Routing (Law 8): [[file:../../runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting.ss::HolographicCoRouting.][holographic-corouting.ss]], [[file:../../runtime/decode/holographic-router-tap.ss::HolographicRouterTap.][holographic-router-tap.ss]], [[file:../../runtime/emmu-kv/lazy-model-extents.ss::GgufExtentBacking.][lazy-model-extents.ss]], [[file:../../runtime/residency/holographic-corouting-bridge.ss::HolographicCoRoutingBridge.][holographic-corouting-bridge.ss]]
 - SysML v2 Structural Package: =KontinuumPostBandwidthComponents= (plus =KontinuumPostBandwidthComponents=)
 
 ** 31.04.30 Mechanized Formal Evidence & Proof Closure
@@ -87,4 +88,8 @@ Under the Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-ent
 - [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_evidence_search.qnt][profile_evidence_search.qnt]]
 - [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_regional_commit.qnt][profile_regional_commit.qnt]]
 - [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_service_feedback.qnt][profile_service_feedback.qnt]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/CertifiedContinuumSuper32Safety.lean][CertifiedContinuumSuper32Safety.lean]]
+- [[file:../../dev/proofs/lean/InferenceContextSystem/HolographicContextParameterCoRoutingSafety.lean][HolographicContextParameterCoRoutingSafety.lean]]
+- [[file:../../dev/proofs/quint/inference-context-system/ics_certified_continuum_super32_spec.qnt][ics_certified_continuum_super32_spec.qnt]]
+- [[file:../../dev/proofs/quint/inference-context-system/ics_holographic_context_parameter_corouting_spec.qnt][ics_holographic_context_parameter_corouting_spec.qnt]]
 - [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_witness_maintenance.qnt][profile_witness_maintenance.qnt]]

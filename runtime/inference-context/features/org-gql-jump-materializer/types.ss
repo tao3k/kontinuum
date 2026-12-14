@@ -19,7 +19,8 @@
                implementation: [(Exactly 'scale-free-dual-channel-org-gql-jump-materializer)]
                materializer: [Object]
                allocator: [Object]
-               resonance: [Object])
+               resonance: [Object]
+               holographic: [Object])
        identity: 'runtime/inference-context/org-gql-jump-materializer-feature-record))
 
 (def OrgGqlJumpMaterializerFeatureScopeType

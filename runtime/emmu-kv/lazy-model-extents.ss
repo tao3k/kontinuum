@@ -41,7 +41,8 @@
         lazy-model-import-slab-u8!
         lazy-model-hot-reload-expert-slab!
         lazy-model-expert-reload-gen
-        lazy-model-record-wave!)
+        lazy-model-record-wave!
+        lazy-model-record-routed-experts!)
 
 (def +u64-max+ +u64-mask+)
 
@@ -297,6 +298,7 @@
         (let llp ((l 0 :- :fixnum))
           (when (fx< l n-layers)
             (let* ((pfx   (string-append "blk." (number->string l) "."))
+                   (tgu   (hash-get tbl (string-append pfx "ffn_gate_up_exps.weight")))
                    (tgate (hash-get tbl (string-append pfx "ffn_gate_exps.weight")))
                    (tup   (hash-get tbl (string-append pfx "ffn_up_exps.weight")))
                    (tdown (hash-get tbl (string-append pfx "ffn_down_exps.weight"))))
@@ -319,8 +321,8 @@
                                            (cons (vector-ref st 1) (shard-path-of st)))))
                                (else #f))))
                          (es (number->string e))
-                         (s0 (mk-seg tgate (string-append pfx "ffn_gate." es ".weight")))
-                         (s1 (mk-seg tup   (string-append pfx "ffn_up."   es ".weight")))
+                         (s0 (if tgu (mk-seg tgu "") (mk-seg tgate (string-append pfx "ffn_gate." es ".weight"))))
+                         (s1 (if tgu #f (mk-seg tup (string-append pfx "ffn_up." es ".weight"))))
                          (s2 (mk-seg tdown (string-append pfx "ffn_down." es ".weight")))
                          (segs (filter (lambda (x) x) (list s0 s1 s2))))
                     (vector-set! exts idx segs))
@@ -341,7 +343,8 @@
                      (string=? name "output.weight")
                      (string=? name "output_norm.weight"))
                  (set! embed-b (+ embed-b blen)))
-                ((or (%str-suffix? name "ffn_gate_exps.weight")
+                ((or (%str-suffix? name "ffn_gate_up_exps.weight")
+                     (%str-suffix? name "ffn_gate_exps.weight")
                      (%str-suffix? name "ffn_up_exps.weight")
                      (%str-suffix? name "ffn_down_exps.weight")
                      (string=? name "per_layer_token_embd.weight"))
@@ -728,41 +731,55 @@
           #t
           #f)))))
 
-(def (lazy-model-record-wave! ctx backend-name) => :void
-  (when (and (lazy-overclock-ctx? ctx) (not (lazy-overclock-closed? ctx)))
-    (let* ((nl (lazy-overclock-ctx-n-layers ctx))
-           (ne (lazy-overclock-ctx-n-experts ctx))
-           (bk (lazy-overclock-ctx-backing ctx))
-           (k  (if bk (min ne (max 1 (.@ bk n-experts-per-tok))) (min ne 2)))
-           (metal? (and (string? backend-name) (string=? backend-name "metal"))))
-      ;; Auto lazy-load active routed slots & accumulate real dispatch hits
-      (let llp ((l 0 :- :fixnum))
-        (when (fx< l nl)
-          (let elp ((e 0 :- :fixnum))
-            (when (fx< e ne)
-              (when (or (fx< e k) (fx= l 0))
-                (lazy-load-expert! ctx l e)
+;; Record REAL live GPU-routed `(layer . expert)` activations into LazyLoader
+;; (`slot-hits`, `hot-pool-dispatch-hits`, and fail-closed `lazy-load-expert!`).
+;; Returns `(values warm-hot-hits cold-rescues)`.
+(def (lazy-model-record-routed-experts! ctx (coords : :list) (backend-name : :string := "metal"))
+  (if (or (not (lazy-overclock-ctx? ctx)) (lazy-overclock-closed? ctx))
+    (values 0 0)
+    (let ((nl (lazy-overclock-ctx-n-layers ctx))
+          (ne (lazy-overclock-ctx-n-experts ctx))
+          (bk (lazy-overclock-ctx-backing ctx))
+          (warm 0) (cold 0))
+      (for-each
+        (lambda (coord)
+          (let ((l (car coord)) (e (cdr coord)))
+            (when (and (fixnum? l) (fixnum? e) (fx>= l 0) (fx< l nl) (fx>= e 0) (fx< e ne))
+              (let* ((w0 (lazy-slot-word ctx l e)) (st0 (lazy-unpack-state w0))
+                     (hot? (or (fx= st0 2) (fx= st0 3))))
+                (if hot? (set! warm (fx+ warm 1)) (begin (set! cold (fx+ cold 1)) (lazy-load-expert! ctx l e)))
                 (lazy-overclock-with-lock ctx
                   (lambda ()
                     (unless (lazy-overclock-closed? ctx)
-                      (let* ((idx   (fx+ (fx* l ne) e))
-                             (hits  (lazy-overclock-ctx-slot-hits ctx))
-                             (slabs (lazy-overclock-ctx-hot-pool-slabs ctx)))
+                      (let* ((idx (fx+ (fx* l ne) e)) (hits (lazy-overclock-ctx-slot-hits ctx)))
                         (u64vector-set! hits idx (+ (u64vector-ref hits idx) 1))
-                        (when (u8vector? (vector-ref slabs idx))
-                          (lazy-overclock-ctx-hot-pool-dispatch-hits-set! ctx
-                            (+ (lazy-overclock-ctx-hot-pool-dispatch-hits ctx) 1))))))))
-              (elp (fx+ e 1))))
-          (llp (fx+ l 1))))
-      (when metal?
+                        (when (u8vector? (vector-ref (lazy-overclock-ctx-hot-pool-slabs ctx) idx))
+                          (lazy-overclock-ctx-hot-pool-dispatch-hits-set! ctx (+ (lazy-overclock-ctx-hot-pool-dispatch-hits ctx) 1)))))))))))
+        coords)
+      (when (and (string? backend-name) (string=? backend-name "metal"))
         (lazy-overclock-with-lock ctx
           (lambda ()
             (unless (lazy-overclock-closed? ctx)
               (when bk
                 (lazy-overclock-ctx-gpu-zero-copy-moe-bytes-set! ctx (.@ bk total-routed-bytes))
                 (lazy-overclock-ctx-gpu-copied-moe-bytes-set! ctx 0))
-              (lazy-overclock-ctx-gpu-fence-epoch-set! ctx
-                (+ (lazy-overclock-ctx-gpu-fence-epoch ctx) 1))
-              (lazy-overclock-ctx-gpu-wave-retires-set! ctx
-                (+ (lazy-overclock-ctx-gpu-wave-retires ctx) 1))))))))
+              (lazy-overclock-ctx-gpu-fence-epoch-set! ctx (+ (lazy-overclock-ctx-gpu-fence-epoch ctx) 1))
+              (lazy-overclock-ctx-gpu-wave-retires-set! ctx (+ (lazy-overclock-ctx-gpu-wave-retires ctx) 1))))))
+      (values warm cold))))
+
+(def (lazy-model-record-wave! ctx backend-name) => :void
+  (when (and (lazy-overclock-ctx? ctx) (not (lazy-overclock-closed? ctx)))
+    (let* ((nl (lazy-overclock-ctx-n-layers ctx))
+           (ne (lazy-overclock-ctx-n-experts ctx))
+           (bk (lazy-overclock-ctx-backing ctx))
+           (k  (if bk (min ne (max 1 (.@ bk n-experts-per-tok))) (min ne 2)))
+           (coords '()))
+      (let llp ((l 0 :- :fixnum))
+        (when (fx< l nl)
+          (let elp ((e 0 :- :fixnum))
+            (when (fx< e ne)
+              (when (or (fx< e k) (fx= l 0)) (set! coords (cons (cons l e) coords)))
+              (elp (fx+ e 1))))
+          (llp (fx+ l 1))))
+      (lazy-model-record-routed-experts! ctx (reverse coords) (if (string? backend-name) backend-name ""))))
   (void))

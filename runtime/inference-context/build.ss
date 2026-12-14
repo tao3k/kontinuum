@@ -38,6 +38,7 @@
         "features/org-gql-jump-materializer/org-gql-jump"
         "features/org-gql-jump-materializer/org-contract-bridge"
         "features/org-gql-jump-materializer/residency-resonance"
+        "features/org-gql-jump-materializer/holographic-corouting"
         "features/org-gql-jump-materializer/types"
         "features/org-gql-jump-materializer/objects"
         "features/org-gql-jump-materializer/interface"

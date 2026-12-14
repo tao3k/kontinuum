@@ -112,4 +112,23 @@
         (check (%has-substr? msl "kont_gqa_certified_super32_f16_d512") => #t)
         (check (%has-substr? msl "kont_gqa_certified_super32_f16_generic") => #t)
         (check (%has-substr? msl "cs32_is_org") => #t)
-        (check (%has-substr? msl "anchor_mask") => #t)))))
+        (check (%has-substr? msl "anchor_mask") => #t)
+        (check (%has-substr? msl "blk_crest") => #t)
+        (check (%has-substr? msl "crest_head") => #t)))
+
+    (test-case "Theorems C-12 & C-13: Per-block Crest Factor needle elevation & model-blind Topology Union Bound"
+      ;; Single-needle block (`sqrt(31) ≈ 5.568`) elevates `z_alpha = 2.5 -> 5.568`
+      (check (fl> (cert-crest-effective-z-alpha 2.5 5.568) 5.56) => #t)
+      ;; Flat background block (`crest = 1.4`) stays at `z_alpha = 2.5`
+      (check (fl= (cert-crest-effective-z-alpha 2.5 1.4) 2.5) => #t)
+      ;; Recurrent dual-channel topology (`32L / 8G, has-recurrent = #t`): `amp = 1.0`
+      (check (fl= (cert-topology-union-divisor 32 8 #t 0.0625 256) 1.0) => #t)
+      (check (fl= (cert-topology-adapted-eps-mass BoundedKlCert. 32 8 #t 0.0625 256) 2.0e-2) => #t)
+      ;; SWA-island non-recurrent topology (`30L / 5G, scale = 1.0, D = 512`): `amp > 20.0`, tightens `BoundedKl` below `1e-3`!
+      (let* ((div-swa (cert-topology-union-divisor 30 5 #f 1.0 512))
+             (eps-swa (cert-topology-adapted-eps-mass BoundedKlCert. 30 5 #f 1.0 512)))
+        (check (fl> div-swa 20.0) => #t)
+        (check (fl< eps-swa 1.0e-3) => #t)
+        (check (fl> eps-swa 0.0) => #t))
+      ;; ZeroUlpExactCert. invariant (`0.0 -> 0.0`) under ANY topology!
+      (check (fl= (cert-topology-adapted-eps-mass ZeroUlpExactCert. 30 5 #f 1.0 512) 0.0) => #t))))

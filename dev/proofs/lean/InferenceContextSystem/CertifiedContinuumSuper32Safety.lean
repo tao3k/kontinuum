@@ -493,4 +493,103 @@ theorem theorem_c10_online_mass_budget_conserved
     onlineAccumulateSkipped budget blockMasses 0 <= budget :=
   onlineAccumulateSkipped_le_budget budget blockMasses 0 (Nat.zero_le budget)
 
+-- ============================================================================
+-- 10. ZeroUlp Tape-Cache Preservation, Per-Block Crest Factor & Topology Union Bound
+-- ============================================================================
+
+/-- Steady-state tape invalidation guard (`Theorem C-11`):
+    When `epsMicro = 0` (`ZeroUlpExactCert.`), envelope sync is NOT required, so
+    `needEnvSync = false` and long-context steady steps (`nBlocks > threshold`)
+    MUST NOT invalidate compiled decode tapes (`0` spurious tape misses!). -/
+def shouldInvalidateCertifiedTape
+    (epsMicro : Nat) (needFull : Bool) (nBlocks threshold : Nat) : Bool :=
+  (needFull && (epsMicro > 0)) || (nBlocks <= threshold)
+
+theorem theorem_c11_zero_ulp_steady_tape_cache_preserved
+    (needFull : Bool) (nBlocks threshold : Nat)
+    (hLong : nBlocks > threshold) :
+    shouldInvalidateCertifiedTape 0 needFull nBlocks threshold = false := by
+  simp only [shouldInvalidateCertifiedTape, Nat.lt_irrefl, decide_false, Bool.and_false,
+             Bool.false_or, decide_eq_false_iff_not]
+  omega
+
+/-- Per-block L2 Crest Factor local effective `z_alpha` (`Theorem C-12`):
+    `zEffMilli(zAlphaMilli, crestMilli) = max(zAlphaMilli, min(5568, crestMilli))`.
+    Automatically elevates `z_eff` up to `sqrt(31) * 1000 ≈ 5568` on 32-token blocks
+    hiding an isolated single-token needle while preserving `zAlphaMilli` on flat blocks. -/
+def crestEffectiveZAlphaMilli (zAlphaMilli crestMilli : Nat) : Nat :=
+  Nat.max zAlphaMilli (Nat.min 5568 crestMilli)
+
+theorem theorem_c12_crest_factor_monotone_and_needle_safe
+    (zAlphaMilli crestMilli : Nat) :
+    zAlphaMilli <= crestEffectiveZAlphaMilli zAlphaMilli crestMilli
+    ∧ (crestMilli <= 5568 -> crestMilli <= crestEffectiveZAlphaMilli zAlphaMilli crestMilli)
+    ∧ (crestMilli <= zAlphaMilli -> crestEffectiveZAlphaMilli zAlphaMilli crestMilli = zAlphaMilli) := by
+  simp only [crestEffectiveZAlphaMilli]
+  refine ⟨Nat.le_max_left _ _, ?_, ?_⟩
+  · intro hle
+    have hmin : Nat.min 5568 crestMilli = crestMilli := Nat.min_eq_right hle
+    rw [hmin]
+    exact Nat.le_max_right _ _
+  · intro hle
+    have hmin : Nat.min 5568 crestMilli <= zAlphaMilli :=
+      Nat.le_trans (Nat.min_le_right _ _) hle
+    exact Nat.max_eq_left hmin
+
+/-- Model-blind SWA-island Topology Union-Bound amplification factor (`Theorem C-13`):
+    Derived purely from compiled `gpu-program` topology `(nTotalLayers, nGlobalLayers, hasRecurrent)`.
+    ZERO hardcoded model names!
+    - Recurrent / dual-channel architectures (`hasRecurrent = true`) or all-global models: `amp = 1`.
+    - Non-recurrent SWA-island architectures (`nGlobal < nTotal`): `amp = max(1, ceil(nTotal / nGlobal))`
+      times dynamic-range root factor `dynFactor >= 1`. -/
+def topologyUnionDivisor
+    (nTotalLayers nGlobalLayers : Nat) (hasRecurrent : Bool) (dynRangeFactor : Nat) : Nat :=
+  if hasRecurrent || (nGlobalLayers == 0) || (nGlobalLayers >= nTotalLayers) then
+    1
+  else
+    let swaAmp := Nat.max 1 ((nTotalLayers + nGlobalLayers - 1) / nGlobalLayers)
+    swaAmp * Nat.max 1 dynRangeFactor
+
+def topologyAdaptedEpsMicro
+    (baseEpsMicro nTotalLayers nGlobalLayers : Nat) (hasRecurrent : Bool) (dynRangeFactor : Nat) : Nat :=
+  baseEpsMicro / topologyUnionDivisor nTotalLayers nGlobalLayers hasRecurrent dynRangeFactor
+
+theorem theorem_c13_topology_union_bound_monotone_and_zero_ulp_invariant
+    (baseEpsMicro nTotalLayers nGlobalLayers dynRangeFactor : Nat) (hasRecurrent : Bool) :
+    topologyUnionDivisor nTotalLayers nGlobalLayers hasRecurrent dynRangeFactor >= 1
+    ∧ topologyAdaptedEpsMicro baseEpsMicro nTotalLayers nGlobalLayers hasRecurrent dynRangeFactor <= baseEpsMicro
+    ∧ topologyAdaptedEpsMicro 0 nTotalLayers nGlobalLayers hasRecurrent dynRangeFactor = 0 := by
+  have hdiv : topologyUnionDivisor nTotalLayers nGlobalLayers hasRecurrent dynRangeFactor >= 1 := by
+    simp only [topologyUnionDivisor]
+    split
+    · omega
+    · have h1 : Nat.max 1 ((nTotalLayers + nGlobalLayers - 1) / nGlobalLayers) >= 1 := Nat.le_max_left _ _
+      have h2 : Nat.max 1 dynRangeFactor >= 1 := Nat.le_max_left _ _
+      exact Nat.mul_pos h1 h2
+  refine ⟨hdiv, ?_, ?_⟩
+  · simp only [topologyAdaptedEpsMicro]
+    exact Nat.div_le_self _ _
+  · simp only [topologyAdaptedEpsMicro]
+    exact Nat.zero_div _
+
+/-- `[RED-NEG-C-6]`: Unadapted single-needle `z = 2.5` covers `< 50%` of `sqrt(31) ≈ 5.568`,
+    whereas Crest-Factor `z_eff` elevates strictly to `5.568`. -/
+theorem red_neg_c6_crest_factor_catches_sqrt31_needle :
+    2500 < 5568 ∧ crestEffectiveZAlphaMilli 2500 5568 = 5568 := by
+  refine ⟨by decide, by native_decide⟩
+
+/-- `[RED-NEG-C-7]`: SWA-island non-recurrent topology (`30` total / `5` global, `dynFactor = 5`)
+    strictly tightens `BoundedKl` (`20000 -> 666 <= 20000`), while recurrent dual-channel
+    topology (`32` total / `8` global, `hasRecurrent = true`) preserves `amp = 1` (`20000`). -/
+theorem red_neg_c7_topology_union_bound_separates_swa_island_and_recurrent :
+    topologyAdaptedEpsMicro 20000 30 5 false 5 = 666
+    ∧ topologyAdaptedEpsMicro 20000 32 8 true 1 = 20000 := by
+  refine ⟨by native_decide, by native_decide⟩
+
+/-- `[RED-NEG-C-8]`: Stale `needFull = true` on `ZeroUlpExact` (`eps = 0`) at `nBlocks = 79 > 6`
+    MUST NOT trigger tape invalidation (`false`). -/
+theorem red_neg_c8_zero_ulp_never_thrashes_tape :
+    shouldInvalidateCertifiedTape 0 true 79 6 = false := by
+  native_decide
+
 end Kontinuum.InferenceContextSystem.CertifiedContinuumSuper32

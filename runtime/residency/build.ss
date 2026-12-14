@@ -372,4 +372,5 @@
         "epistemic-chat-ics-emmu-kv-store"
         "epistemic-chat-ics-emmu-kv"
         "epistemic-chat-six-law-router"
+        "holographic-corouting-bridge"
         "multi-island-route-and-fingerprint-policy")))

@@ -275,4 +275,31 @@ module ics_certified_continuum_super32_spec {
         assert(invAll),
         setCert(CERT_ZERO_ULP),
       })
+
+  // Red-Blue Test 3 (Theorems C-11..C-13): ZeroUlp steady tape invariance,
+  // per-block Crest Factor needle elevation (`5568`), and topology union bound (`30/5 * 5 = 30`).
+  pure def shouldInvalidateTape(epsMicro: int, needFull: bool, nb: int, thr: int): bool =
+    (needFull and (epsMicro > 0)) or (nb <= thr)
+
+  pure def crestEffZ(zAlphaMilli: int, crestMilli: int): int = {
+    val c = if (crestMilli > 5568) 5568 else crestMilli
+    if (c > zAlphaMilli) c else zAlphaMilli
+  }
+
+  pure def topoUnionDiv(nTot: int, nGlob: int, hasRec: bool, dynF: int): int =
+    if (hasRec or nGlob <= 0 or nGlob >= nTot) 1
+    else ((nTot + nGlob - 1) / nGlob) * (if (dynF > 1) dynF else 1)
+
+  run crestFactorAndUnionBoundSafetyTest =
+    init
+      .then(prefillLongContext(2516, 3))
+      .then(all {
+        assert(not(shouldInvalidateTape(0, true, nBlocksOf(seqLen), SINK_B + LOCAL_B + 2))),
+        assert(crestEffZ(2500, 5568) == 5568),
+        assert(crestEffZ(2500, 1400) == 2500),
+        assert(20000 / topoUnionDiv(30, 5, false, 5) == 666),
+        assert(20000 / topoUnionDiv(32, 8, true, 1) == 20000),
+        assert(invAll),
+        setCert(CERT_BKL),
+      })
 }
