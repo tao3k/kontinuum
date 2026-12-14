@@ -377,18 +377,153 @@ theorem clusterRouterEppLifecycle_receipt_admitted :
 theorem clusterRouterEppLifecycle_subject_bound :
     clusterRouterEppLifecycleSubject.boundToRealCode = true :=
   CodeBoundEntry.admitted_implies_subject_bound clusterRouterEppLifecycleEntry clusterRouterEppLifecycle_entry_admitted
+
+def byzantineEpistemicMeshSubject : CodeSubject :=
+  code_subject "byzantine-epistemic-mesh"
+    sources: ["std/algorithms/byzantine-epistemic-mesh.ss" @@ "7966da0b8d1dc017786c627a32afcc3f"]
+    spec:    ("dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_spec.qnt" @@ "42b44d1a8cf5f54d412313bef0215ee0")
+    oracle:  ("t/conformance/byzantine-epistemic-mesh-itf-conformance.ss" @@ "4f8a6d6937837560da2a63a9ac9d94e9")
+
+def byzantineEpistemicMeshDigest : String :=
+  "1e688e64c6a75cfe5281a348e77b13dc"
+
+def byzantineEpistemicMeshProbes : List AdversarialProbe :=
+  [ conformanceProbe "byzantine-epistemic-mesh:itf-conformance",
+    faultKillProbe "byzantine-epistemic-mesh:non-vacuity-fault-kill",
+    concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence",
+    boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard" ]
+
+def byzantineEpistemicMeshReceipt : RefutationReceipt :=
+  code_bound_receipt byzantineEpistemicMeshSubject
+    digest:       byzantineEpistemicMeshDigest
+    observations: [ observedPass (conformanceProbe "byzantine-epistemic-mesh:itf-conformance") byzantineEpistemicMeshDigest,
+                    observedPass (faultKillProbe "byzantine-epistemic-mesh:non-vacuity-fault-kill") byzantineEpistemicMeshDigest,
+                    observedPass (concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence") byzantineEpistemicMeshDigest,
+                    observedPass (boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard") byzantineEpistemicMeshDigest ]
+
+def byzantineEpistemicMeshEntry : CodeBoundEntry :=
+  { layerName := "byzantine-epistemic-mesh"
+    subject := byzantineEpistemicMeshSubject
+    probes := byzantineEpistemicMeshProbes
+    digest := byzantineEpistemicMeshDigest
+    receipt := byzantineEpistemicMeshReceipt }
+
+theorem byzantineEpistemicMesh_entry_admitted :
+    byzantineEpistemicMeshEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "byzantine-epistemic-mesh" ["CodeBoundRoot"]
+    byzantineEpistemicMeshSubject byzantineEpistemicMeshProbes byzantineEpistemicMeshDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem byzantineEpistemicMesh_receipt_admitted :
+    byzantineEpistemicMeshReceipt.admitted byzantineEpistemicMeshSubject byzantineEpistemicMeshDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted byzantineEpistemicMeshEntry byzantineEpistemicMesh_entry_admitted
+
+theorem byzantineEpistemicMesh_subject_bound :
+    byzantineEpistemicMeshSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound byzantineEpistemicMeshEntry byzantineEpistemicMesh_entry_admitted
+
+def lockfreeTopicAndAffinityDirectorySubject : CodeSubject :=
+  code_subject "lockfree-topic-and-affinity-directory"
+    sources: ["runtime/concurrency/topic-directory.ss" @@ "9a871578ded44c23c3b1bb976595970a"]
+    spec:    ("dev/proofs/quint/lockfree_engine_index_and_topic_directory_spec.qnt" @@ "42b462886d7ed8f188b9d28323e3b2a9")
+    oracle:  ("t/conformance/topic-directory-itf-conformance.ss" @@ "0aff12ba54ca846caa07158f954ea172")
+
+def lockfreeTopicAndAffinityDirectoryDigest : String :=
+  "6feb01f45982522dc8406a7f1ccdb0e3"
+
+def lockfreeTopicAndAffinityDirectoryProbes : List AdversarialProbe :=
+  [ conformanceProbe "lockfree-topic-and-affinity-directory:itf-conformance",
+    faultKillProbe "lockfree-topic-and-affinity-directory:non-vacuity-fault-kill",
+    concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence",
+    boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity" ]
+
+def lockfreeTopicAndAffinityDirectoryReceipt : RefutationReceipt :=
+  code_bound_receipt lockfreeTopicAndAffinityDirectorySubject
+    digest:       lockfreeTopicAndAffinityDirectoryDigest
+    observations: [ observedPass (conformanceProbe "lockfree-topic-and-affinity-directory:itf-conformance") lockfreeTopicAndAffinityDirectoryDigest,
+                    observedPass (faultKillProbe "lockfree-topic-and-affinity-directory:non-vacuity-fault-kill") lockfreeTopicAndAffinityDirectoryDigest,
+                    observedPass (concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence") lockfreeTopicAndAffinityDirectoryDigest,
+                    observedPass (boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity") lockfreeTopicAndAffinityDirectoryDigest ]
+
+def lockfreeTopicAndAffinityDirectoryEntry : CodeBoundEntry :=
+  { layerName := "lockfree-topic-and-affinity-directory"
+    subject := lockfreeTopicAndAffinityDirectorySubject
+    probes := lockfreeTopicAndAffinityDirectoryProbes
+    digest := lockfreeTopicAndAffinityDirectoryDigest
+    receipt := lockfreeTopicAndAffinityDirectoryReceipt }
+
+theorem lockfreeTopicAndAffinityDirectory_entry_admitted :
+    lockfreeTopicAndAffinityDirectoryEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "lockfree-topic-and-affinity-directory" ["CodeBoundRoot"]
+    lockfreeTopicAndAffinityDirectorySubject lockfreeTopicAndAffinityDirectoryProbes lockfreeTopicAndAffinityDirectoryDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem lockfreeTopicAndAffinityDirectory_receipt_admitted :
+    lockfreeTopicAndAffinityDirectoryReceipt.admitted lockfreeTopicAndAffinityDirectorySubject lockfreeTopicAndAffinityDirectoryDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted lockfreeTopicAndAffinityDirectoryEntry lockfreeTopicAndAffinityDirectory_entry_admitted
+
+theorem lockfreeTopicAndAffinityDirectory_subject_bound :
+    lockfreeTopicAndAffinityDirectorySubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound lockfreeTopicAndAffinityDirectoryEntry lockfreeTopicAndAffinityDirectory_entry_admitted
+
+def clusterTrafficGovernanceSyncSubject : CodeSubject :=
+  code_subject "cluster-traffic-governance-sync"
+    sources: ["server/idwr-mesh/cluster-traffic-governance-state.ss" @@ "8720bd9a572417f9d22c6069abd2d8a0"]
+    spec:    ("dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt" @@ "7549822f562184b5fc88c96fcf70123b")
+    oracle:  ("t/conformance/cluster-traffic-governance-itf-conformance.ss" @@ "75b2a77ee5d527337a039a11f2926fbc")
+
+def clusterTrafficGovernanceSyncDigest : String :=
+  "5610d86d20a2409b3cff91fc0b4b54c7"
+
+def clusterTrafficGovernanceSyncProbes : List AdversarialProbe :=
+  [ conformanceProbe "cluster-traffic-governance-sync:itf-conformance",
+    faultKillProbe "cluster-traffic-governance-sync:non-vacuity-fault-kill",
+    boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
+    concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot" ]
+
+def clusterTrafficGovernanceSyncReceipt : RefutationReceipt :=
+  code_bound_receipt clusterTrafficGovernanceSyncSubject
+    digest:       clusterTrafficGovernanceSyncDigest
+    observations: [ observedPass (conformanceProbe "cluster-traffic-governance-sync:itf-conformance") clusterTrafficGovernanceSyncDigest,
+                    observedPass (faultKillProbe "cluster-traffic-governance-sync:non-vacuity-fault-kill") clusterTrafficGovernanceSyncDigest,
+                    observedPass (boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim") clusterTrafficGovernanceSyncDigest,
+                    observedPass (concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot") clusterTrafficGovernanceSyncDigest ]
+
+def clusterTrafficGovernanceSyncEntry : CodeBoundEntry :=
+  { layerName := "cluster-traffic-governance-sync"
+    subject := clusterTrafficGovernanceSyncSubject
+    probes := clusterTrafficGovernanceSyncProbes
+    digest := clusterTrafficGovernanceSyncDigest
+    receipt := clusterTrafficGovernanceSyncReceipt }
+
+theorem clusterTrafficGovernanceSync_entry_admitted :
+    clusterTrafficGovernanceSyncEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "cluster-traffic-governance-sync" ["CodeBoundRoot"]
+    clusterTrafficGovernanceSyncSubject clusterTrafficGovernanceSyncProbes clusterTrafficGovernanceSyncDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem clusterTrafficGovernanceSync_receipt_admitted :
+    clusterTrafficGovernanceSyncReceipt.admitted clusterTrafficGovernanceSyncSubject clusterTrafficGovernanceSyncDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted clusterTrafficGovernanceSyncEntry clusterTrafficGovernanceSync_entry_admitted
+
+theorem clusterTrafficGovernanceSync_subject_bound :
+    clusterTrafficGovernanceSyncSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound clusterTrafficGovernanceSyncEntry clusterTrafficGovernanceSync_entry_admitted
 def allLiveSubjects : List CodeSubject :=
-  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject ]
+  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject, byzantineEpistemicMeshSubject, lockfreeTopicAndAffinityDirectorySubject, clusterTrafficGovernanceSyncSubject ]
 
 def allLiveEntries : List CodeBoundEntry :=
-  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry ]
+  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry, byzantineEpistemicMeshEntry, lockfreeTopicAndAffinityDirectoryEntry, clusterTrafficGovernanceSyncEntry ]
 
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by
-  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound]
+  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound, byzantineEpistemicMesh_subject_bound, lockfreeTopicAndAffinityDirectory_subject_bound, clusterTrafficGovernanceSync_subject_bound]
 
 theorem all_live_entries_admitted :
     allLiveEntries.all CodeBoundEntry.admitted = true := by
-  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted]
+  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted, byzantineEpistemicMesh_entry_admitted, lockfreeTopicAndAffinityDirectory_entry_admitted, clusterTrafficGovernanceSync_entry_admitted]
 
 end Kontinuum.LiveRefutationReceipts

@@ -16,6 +16,9 @@
   - Anti-DoS Bounded E-Core Verification Budget Theorem (Zero 120Hz VSync Stall)
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace ByzantineProofCarryingEpistemicMeshSafety
 
 /-- Theorem 1 (Universal No-Go: Vote-Only Quorum Poisoning):
@@ -269,5 +272,12 @@ theorem blueteam_coupled_revocation_epoch_fencing
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdm
     have hStale := hAllStale p hInCaps
     omega
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.byzantineEpistemicMeshEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence"]
+  proves:         [blueteam_super_byzantine_single_packet_safety, blueteam_super_byzantine_stream_zero_poisoning, blueteam_anti_dos_verify_budget_preserves_vsync, blueteam_coupled_revocation_epoch_fencing]
 
 end ByzantineProofCarryingEpistemicMeshSafety

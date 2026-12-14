@@ -104,6 +104,7 @@
 (def +BPM-MIN-VSYNC-HEADROOM-US+ 4333)
 (def +BPM-DEFAULT-SLOTS+         16384)
 (def +BPM-EPOCH-MASK+            #x00000FFFFFFFFFFF)
+(def +BPM-MAX-SLOT-CAP+          (##fxarithmetic-shift-left 1 58))
 
 (define-still-slab-schema byzantine-mesh-audit-cell
   (feature: 'byzantine-epistemic-mesh-audit-slab)
@@ -135,6 +136,8 @@
   transparent: #t)
 
 (def (%next-pow2-min128 (n : :fixnum)) => :fixnum
+  (when (fx> n +BPM-MAX-SLOT-CAP+)
+    (error "byzantine-mesh-create: slot-cap exceeds max fixnum power-of-two bound" n))
   (let lp ((p 128 :- :fixnum))
     (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
@@ -157,7 +160,7 @@
          (avec  (byzantine-mesh-audit-cell-slab-vec aslab))
          (ab    (byzantine-mesh-audit-cell-slot-base
                   (byzantine-mesh-audit-cell-slab-pad aslab) 0))
-         (ep0   (fxand (fxmax 1 min-rev-epoch) +BPM-EPOCH-MASK+)))
+         (ep0   (fxmin +BPM-EPOCH-MASK+ (fxmax 1 min-rev-epoch))))
     (byzantine-mesh-audit-cell-revocation-epoch-set! avec ab ep0)
     (byzantine-mesh-audit-cell-last-headroom-us-set! avec ab +BPM-VSYNC-FRAME-US+)
     (make-byzantine-epistemic-mesh
@@ -353,42 +356,42 @@
 (def (byzantine-mesh-crdt-join-fast! (dst : byzantine-epistemic-mesh)
                                      (src : byzantine-epistemic-mesh)) => :boolean
   (let ((nw     (byzantine-epistemic-mesh-word-count dst))
-        (nw-src (byzantine-epistemic-mesh-word-count src))
-        (ep-dst (atomic-fxbox-ref (byzantine-epistemic-mesh-rev-epoch-box dst) (memory-order acquire)))
-        (ep-src (atomic-fxbox-ref (byzantine-epistemic-mesh-rev-epoch-box src) (memory-order acquire))))
+        (nw-src (byzantine-epistemic-mesh-word-count src)))
     (cond
       ((eq? dst src) #t)
-      ((or (not (fx= nw nw-src)) (fx< ep-src ep-dst)
+      ((or (not (fx= nw nw-src))
            (not (byzantine-mesh-cap-confined?
                   (byzantine-epistemic-mesh-host-cap-ceiling src)
                   (byzantine-epistemic-mesh-host-cap-ceiling dst))))
-       (let ((avec (byzantine-epistemic-mesh-audit-vec dst))
-             (ab   (byzantine-epistemic-mesh-audit-base dst)))
-         (when (fx< ep-src ep-dst)
-           (byzantine-mesh-audit-cell-stale-epoch-rejected-set!
-             avec ab (fx+ (byzantine-mesh-audit-cell-stale-epoch-rejected-ref avec ab) 1)))
-         #f))
+       #f)
       (else
        (with-completion-fifo-gate (byzantine-epistemic-mesh-write-lock dst)
-         (let* ((seq-box (byzantine-epistemic-mesh-seqlock-box dst))
-                (dvec    (byzantine-epistemic-mesh-bitset-u32 dst))
-                (svec    (byzantine-epistemic-mesh-bitset-u32 src))
-                (avec    (byzantine-epistemic-mesh-audit-vec dst))
-                (ab      (byzantine-epistemic-mesh-audit-base dst))
-                (s0      (atomic-fxbox-ref seq-box (memory-order relaxed))))
-           (atomic-fxbox-set! seq-box (##fx+ s0 1) (memory-order release))
-           (let lp ((i 0 :- :fixnum))
-             (when (##fx< i nw)
-               (let ((i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
-                 (##u32vector-set! dvec i  (##fxior (##u32vector-ref dvec i)  (##u32vector-ref svec i)))
-                 (##u32vector-set! dvec i1 (##fxior (##u32vector-ref dvec i1) (##u32vector-ref svec i1)))
-                 (##u32vector-set! dvec i2 (##fxior (##u32vector-ref dvec i2) (##u32vector-ref svec i2)))
-                 (##u32vector-set! dvec i3 (##fxior (##u32vector-ref dvec i3) (##u32vector-ref svec i3)))
-                 (lp (##fx+ i 4)))))
-           (byzantine-mesh-audit-cell-crdt-merges-set!
-             avec ab (##fx+ (byzantine-mesh-audit-cell-crdt-merges-ref avec ab) 1))
-           (atomic-fxbox-set! seq-box (##fx+ s0 2) (memory-order release))
-           #t))))))
+         (let ((ep-dst (atomic-fxbox-ref (byzantine-epistemic-mesh-rev-epoch-box dst) (memory-order acquire)))
+               (ep-src (atomic-fxbox-ref (byzantine-epistemic-mesh-rev-epoch-box src) (memory-order acquire)))
+               (avec   (byzantine-epistemic-mesh-audit-vec dst))
+               (ab     (byzantine-epistemic-mesh-audit-base dst)))
+           (if (fx< ep-src ep-dst)
+             (begin
+               (byzantine-mesh-audit-cell-stale-epoch-rejected-set!
+                 avec ab (##fx+ (byzantine-mesh-audit-cell-stale-epoch-rejected-ref avec ab) 1))
+               #f)
+             (let* ((seq-box (byzantine-epistemic-mesh-seqlock-box dst))
+                    (dvec    (byzantine-epistemic-mesh-bitset-u32 dst))
+                    (svec    (byzantine-epistemic-mesh-bitset-u32 src))
+                    (s0      (atomic-fxbox-ref seq-box (memory-order relaxed))))
+               (atomic-fxbox-set! seq-box (##fx+ s0 1) (memory-order release))
+               (let lp ((i 0 :- :fixnum))
+                 (when (##fx< i nw)
+                   (let ((i1 (##fx+ i 1)) (i2 (##fx+ i 2)) (i3 (##fx+ i 3)))
+                     (##u32vector-set! dvec i  (##fxior (##u32vector-ref dvec i)  (##u32vector-ref svec i)))
+                     (##u32vector-set! dvec i1 (##fxior (##u32vector-ref dvec i1) (##u32vector-ref svec i1)))
+                     (##u32vector-set! dvec i2 (##fxior (##u32vector-ref dvec i2) (##u32vector-ref svec i2)))
+                     (##u32vector-set! dvec i3 (##fxior (##u32vector-ref dvec i3) (##u32vector-ref svec i3)))
+                     (lp (##fx+ i 4)))))
+               (byzantine-mesh-audit-cell-crdt-merges-set!
+                 avec ab (##fx+ (byzantine-mesh-audit-cell-crdt-merges-ref avec ab) 1))
+               (atomic-fxbox-set! seq-box (##fx+ s0 2) (memory-order release))
+               #t))))))))
 
 (def (byzantine-mesh-revoke-epoch! (mesh : byzantine-epistemic-mesh)
                                    (purge-bitset? : :boolean := #f)) => :fixnum
@@ -399,7 +402,8 @@
              (avec    (byzantine-epistemic-mesh-audit-vec mesh))
              (ab      (byzantine-epistemic-mesh-audit-base mesh))
              (s0      (atomic-fxbox-ref seq-box (memory-order relaxed)))
-             (new-ep  (fxand (fx+ (atomic-fxbox-ref ep-box (memory-order acquire)) 1) +BPM-EPOCH-MASK+)))
+             (cur-ep  (atomic-fxbox-ref ep-box (memory-order acquire)))
+             (new-ep  (if (fx>= cur-ep +BPM-EPOCH-MASK+) +BPM-EPOCH-MASK+ (fx+ cur-ep 1))))
         (atomic-fxbox-set! seq-box (fx+ s0 1) (memory-order release))
         (when purge-bitset?
           (let ((bs (byzantine-epistemic-mesh-bitset-u32 mesh))

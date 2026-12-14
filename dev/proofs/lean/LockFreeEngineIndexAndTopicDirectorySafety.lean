@@ -20,6 +20,8 @@ Strict Division of Labor:
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.LockFreeEngineIndexAndTopicDirectory
 
@@ -303,5 +305,12 @@ theorem affinity_epoch_advance_monotone
       exact ⟨ep1, hfin, Nat.le_trans hle1 hle2⟩
 
 #eval IO.println "LEAN_LOCKFREE_ENGINE_TOPIC_OK"
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.lockfreeTopicAndAffinityDirectoryEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
+  proves:         [mirror_composeAll_monotone_and_lockfree, affinityMirror_composeAll_monotone_and_lockfree, affinity_tombstone_sealed_against_older_writes, affinity_epoch_advance_monotone]
 
 end Kontinuum.LockFreeEngineIndexAndTopicDirectory

@@ -12,6 +12,9 @@ Complete machine-checked proofs with zero external imports and zero unproven
 obligations.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace ClusterTrafficGovernanceSyncSafety
 
 /-- Fixed-point milli-token unit representing one full request token. -/
@@ -631,5 +634,12 @@ theorem epochs_monotonic (s : TrafficGovState) (act : GovAction) :
         by_cases hWc : ((if s.canaryTargetActive = true then newWeight else 0) != s.canaryWeight) = true
         · simp [hWc]
         · simp [hWc]
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.clusterTrafficGovernanceSyncEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
+  proves:         [bresenhamStep_preservesBound, throttledTenant_neverEvictedByNewTenant, sheddableReject_preservesTenantTokens, staleCanaryStep_neverMutatesAccumulator, epochs_monotonic]
 
 end ClusterTrafficGovernanceSyncSafety

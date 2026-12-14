@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Eight Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Eleven Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -74,7 +74,25 @@ bind_code_protocol clusterRouterEppLifecycleProtocol (Nat × Nat, Bool)
   require_probes: [boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
                    concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eight Live Subsystems -/
+bind_code_protocol byzantineEpistemicMeshProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          byzantineEpistemicMeshEntry
+  require_probes: [boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard",
+                   concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence"]
+
+bind_code_protocol lockfreeTopicAndAffinityDirectoryProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          lockfreeTopicAndAffinityDirectoryEntry
+  require_probes: [boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity",
+                   concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
+
+bind_code_protocol clusterTrafficGovernanceSyncProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          clusterTrafficGovernanceSyncEntry
+  require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
+                   concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eleven Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
   entries:  allLiveEntries
