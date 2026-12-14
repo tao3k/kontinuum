@@ -29,6 +29,8 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
+        :tao3k/kontinuum/std/algorithms/interval-pruner
+        :tao3k/kontinuum/reasoning/temporal-causality/think-risk-semiring
         :tao3k/kontinuum/std/lease/emmu-slab-arena
         :tao3k/kontinuum/runtime/decode/canonical-quotient-verifier
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
@@ -188,7 +190,7 @@
             (check (epoch-ledger-read sym) => -1)
             (check (epoch-ledger-persist! sym 5) => -1)
             (check (epoch-ledger-persist! reg 5.0) => -1))
-          (%rm-rf! dir)))
+          (%rm-rf! dir))))
 
     (test-case "pd-slab-stage: purge-vs-put race leaves zero closed ct zombies & clamps negative plen"
       (let* ((st-id   (string-append "gxtest-pd-slab-" (number->string (getpid))))
@@ -245,4 +247,50 @@
             (lp (fx+ i 1))))
         (let ((q (unbox (.@ r owner-fifo-box))))
           (check (cluster-router-owner-count r) => 0)
-          (check (fx<= (fx+ (length (car q)) (length (cdr q))) 4) => #t)))))))
+          (check (fx<= (fx+ (length (car q)) (length (cdr q))) 4) => #t))))
+
+    (test-case "interval-pruner: NaN/Inf keys/queries & negative sink/local fail closed"
+      (let* ((slab  (interval-pruner-create 4 8))
+             (ok-k  (make-f32vector 16 1.0))
+             (nan-k (make-f32vector 16 1.0))
+             (ok-q  (make-f32vector 8 1.0))
+             (nan-q (make-f32vector 8 1.0))
+             (kept  (make-u32vector 4 0))
+             (stats (make-u32vector 5 0)))
+        (f32vector-set! nan-k 9 +nan.0)
+        (f32vector-set! nan-q 3 +nan.0)
+        (check (interval-pruner-build-block! slab 0 ok-k 2 7 4) => 1)
+        (check (interval-pruner-build-block! slab 1 ok-k 2 7 4) => 1)
+        (check (interval-pruner-build-block! slab 2 ok-k 2 7 4) => 1)
+        (check (interval-pruner-build-block! slab 3 ok-k 2 7 4) => 1)
+        ;; NaN at token >= 1 MUST fail closed (never silently dropped)
+        (check (interval-pruner-build-block! slab 1 nan-k 2 7 4) => 0)
+        ;; Valid prune preserves sink & local blocks and exact bounds
+        (check (interval-pruner-prune! slab ok-q 4 7 1 1 100.0 kept stats) => 1)
+        (check (u32vector-ref stats 2) => 2)
+        (check (u32vector-ref stats 3) => 2)
+        ;; NaN query, NaN threshold, and negative sink/local MUST fail closed (0, never crash)
+        (check (interval-pruner-prune! slab nan-q 4 7 1 1 0.0 kept stats) => 0)
+        (check (interval-pruner-prune! slab ok-q 4 7 1 1 +nan.0 kept stats) => 0)
+        (check (interval-pruner-prune! slab ok-q 4 7 -1 1 0.0 kept stats) => 0)
+        (check (interval-pruner-prune! slab ok-q 4 7 1 -2 0.0 kept stats) => 0)))
+
+    (test-case "think-risk-semiring: NaN/Inf LCB, negative Mahalanobis & non-negative semiring fail closed"
+      (check (ascent-risk-oplus -10 5) => 0)
+      (check (ascent-risk-otimes -50 10) => 10)
+      (check (ascent-conformal-lcb-risk-milli +nan.0 0.05 100) => +ascent-risk-top32+)
+      (check (ascent-conformal-lcb-risk-milli 0.9 +nan.0 100) => +ascent-risk-top32+)
+      (check (ascent-conformal-lcb-risk-milli +inf.0 0.0 100) => +ascent-risk-top32+)
+      (check (ascent-conformal-lcb-risk-milli 0.9 0.0 -5) => +ascent-risk-top32+)
+      (check (ascent-conformal-lcb-risk-milli 0.9 0.0 999) => +ascent-risk-top32+)
+      (let* ((p-live (ascent-pack-provenance-60 2 22 15))
+             (p-ovf  (ascent-pack-provenance-60 2 22 (+ +ascent-risk-top32+ 99)))
+             (rep    (ascent-evaluate-conformal-semiring
+                       (list (list 'x 'a 'v p-live))
+                       '() '((a b)) '((b z)) '((x b v))
+                       lineage-epoch: 2 tau-cert-milli: 100
+                       frontier-closed?: #f opaque-frame?: #f completeness-witness?: #t)))
+        (check (ascent-provenance-risk-milli p-live) => 15)
+        (check (ascent-provenance-risk-milli p-ovf) => +ascent-risk-top32+)
+        (check (ascent-conformal-report-admitted? rep) => #f)
+        (check (ascent-conformal-report-total-risk-milli rep) => +ascent-risk-top32+)))))

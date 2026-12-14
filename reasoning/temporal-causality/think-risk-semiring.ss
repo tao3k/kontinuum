@@ -77,29 +77,42 @@
   (bitwise-and prov60 #xFFFFFFFF))
 
 ;;; Tropical Semiring Operations: `oplus = min`, `otimes = saturating 32-bit +`
+;;; Strictly enforces non-negative bounded domain `[0, +ascent-risk-top32+]`.
 (def (ascent-risk-oplus (r1 : :integer) (r2 : :integer)) => :integer
-  (if (<= r1 r2) r1 r2))
+  (let ((a (min +ascent-risk-top32+ (max 0 r1)))
+        (b (min +ascent-risk-top32+ (max 0 r2))))
+    (if (<= a b) a b)))
 
 (def (ascent-risk-otimes (r1 : :integer) (r2 : :integer)) => :integer
-  (if (or (>= r1 +ascent-risk-top32+) (>= r2 +ascent-risk-top32+))
-    +ascent-risk-top32+
-    (let ((s (+ r1 r2)))
-      (if (>= s +ascent-risk-top32+) +ascent-risk-top32+ s))))
+  (let ((a (max 0 r1))
+        (b (max 0 r2)))
+    (if (or (>= a +ascent-risk-top32+) (>= b +ascent-risk-top32+))
+      +ascent-risk-top32+
+      (let ((s (+ a b)))
+        (if (>= s +ascent-risk-top32+) +ascent-risk-top32+ s)))))
 
 ;;; Axiom III+ Conformal Lower-Confidence-Bound (`LCB`) + Mahalanobis OOD Fail-Closed Risk:
-;;;   Returns `+ascent-risk-top32+` whenever `mahal-x100 > mahal-ood-max-x100` or `p-hat <= eps-ece`.
+;;;   Returns `+ascent-risk-top32+` whenever `p-hat`/`eps-ece` is non-finite (NaN/Inf),
+;;;   `mahal-x100 < 0`, `mahal-x100 > mahal-ood-max-x100`, or `p-lcb <= 0.0`.
 (def (ascent-conformal-lcb-risk-milli (p-hat : :real)
                                       (eps-ece : :real)
                                       (mahal-x100 : :fixnum)
                                       (mahal-ood-max-x100 : :fixnum := +ascent-mahal-ood-max-x100+))
   => :integer
-  (let ((p-lcb (- (exact->inexact p-hat) (exact->inexact (max 0.0 eps-ece)))))
-    (if (or (> mahal-x100 mahal-ood-max-x100) (<= p-lcb 0.0))
+  (let ((pf (exact->inexact p-hat))
+        (ef (exact->inexact eps-ece)))
+    (if (or (not (flfinite? pf))
+            (not (flfinite? ef))
+            (< mahal-x100 0)
+            (> mahal-x100 mahal-ood-max-x100))
       +ascent-risk-top32+
-      (if (>= p-lcb 1.0)
-        0
-        (let ((r (inexact->exact (ceiling (* -1000.0 (log p-lcb))))))
-          (if (>= r +ascent-risk-top32+) +ascent-risk-top32+ (max 0 r)))))))
+      (let ((p-lcb (- pf (if (< ef 0.0) 0.0 ef))))
+        (if (or (not (flfinite? p-lcb)) (<= p-lcb 0.0))
+          +ascent-risk-top32+
+          (if (>= p-lcb 1.0)
+            0
+            (let ((r (inexact->exact (ceiling (* -1000.0 (log p-lcb))))))
+              (if (>= r +ascent-risk-top32+) +ascent-risk-top32+ (max 0 r)))))))))
 
 ;;; Axiom III+ Open-World Stratified Negation Polarity Law (`bts3b`):
 ;;;   Assigns `0` risk to `not(conflict)` / `!P(x)` IFF `frontier-closed? && !opaque-frame? && completeness-witness?`.

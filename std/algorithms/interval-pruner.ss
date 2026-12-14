@@ -92,7 +92,14 @@
             (fx< block-idx 0)
             (fx>= block-idx cap)
             (fx<= n-tokens 0)
-            (fx< (f32vector-length keys-f32) (fx* n-tokens d)))
+            (fx< (f32vector-length keys-f32) (fx* n-tokens d))
+            ;; Fail closed if any key element is NaN or +/-Inf (prevents silent NaN drop)
+            (let ((total (fx* n-tokens d)))
+              (let chk ((i 0))
+                (cond
+                  ((fx>= i total) #f)
+                  ((not (flfinite? (f32vector-ref keys-f32 i))) #t)
+                  (else (chk (fx+ i 1)))))))
       0
       (let ((kmin-u16 (interval-pruner-slab-k-min-fp16 slab))
             (kmax-u16 (interval-pruner-slab-k-max-fp16 slab))
@@ -166,7 +173,15 @@
             (fx<= n-blocks 0)
             (fx> n-blocks cap)
             (fx<= req-weaver-domain 0)
+            (fx< n-sink-blocks 0)
+            (fx< n-local-blocks 0)
+            (not (flfinite? threshold))
             (fx< (f32vector-length query-f32) d)
+            (let chk-q ((j 0))
+              (cond
+                ((fx>= j d) #f)
+                ((not (flfinite? (f32vector-ref query-f32 j))) #t)
+                (else (chk-q (fx+ j 1)))))
             (fx< (u32vector-length out-kept-u32) n-blocks)
             (fx< (u32vector-length out-stats-u32) 5))
       0
@@ -194,10 +209,11 @@
                   (u32vector-set! out-kept-u32 n-kept b)
                   (lp (fx+ b 1) (fx+ n-elig 1) (fx+ n-kept 1) n-pruned (fx+ n-prot 1)))
                 (let* ((ub (let ((base (fx* b d)))
-                             (%block-upper-bound query-f32 kmin-f32 kmax-f32 base d)))
-                       (ub-milli (inexact->exact (flround (fl* ub 1000.0)))))
-                  (if (interval-block-prunable? b n-blocks n-sink-blocks n-local-blocks
-                                                ub-milli th-milli)
+                             (%block-upper-bound query-f32 kmin-f32 kmax-f32 base d))))
+                  (if (and (flfinite? ub)
+                           (interval-block-prunable?
+                             b n-blocks n-sink-blocks n-local-blocks
+                             (inexact->exact (flround (fl* ub 1000.0))) th-milli))
                     (lp (fx+ b 1) (fx+ n-elig 1) n-kept (fx+ n-pruned 1) n-prot)
                     (begin
                       (u32vector-set! out-kept-u32 n-kept b)

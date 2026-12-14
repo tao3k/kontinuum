@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-# Unified Formal Verification Facade powered by `LeanPoo.Quint` (`leanpoo-quint`):
+# Unified Formal Verification Facade powered by `LeanPoo.Verification` (`leanpoo-verify`):
 # - Lean 4 parallel dependency-DAG verifier + per-import `.olean`/receipt cache
-#   + `ProcessGuard` (verifies all locally verifiable `.lean` files, root + subdirs)
-# - Direct-path + POO-projected Quint verifier (all `.qnt` files, 0-JVM Rust + cache)
-# - Anti-confirmation-bias ITF model-to-implementation differential conformance
+#   + `ProcessGuard` (`LeanPoo.Verification.LeanDag`)
+# - Quint feature adapter (`LeanPoo.Quint`): direct `.qnt` + POO-projected verifier
+# - Anti-confirmation-bias differential conformance + receipt bridge (`LeanPoo.Verification.Conformance`)
+# - Whole-repo import-graph discovery & isolated overlay production-code mutation
+#   verification (`LeanPoo.Verification.Discovery` + `SourceMutation`)
 # - Whole-repo formal coverage audit (`verify-formal-audit`)
 # - FunFlow CBMC C11 harness verifier (`dev/verify-formal-funflow.ss`)
 
@@ -39,8 +41,8 @@ verify-quint *args:
 verify-lean *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
-      "$lp/.lake/build/bin/leanpoo-quint" \
+    if [ -x "$lp/.lake/build/bin/leanpoo-verify" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
+      "$lp/.lake/build/bin/leanpoo-verify" \
         --lean-scan "$root/dev/proofs/lean" \
         --lean-path "$lp/.lake/build/lib/lean" \
         --olean-dir "$root/.cache/lean-olean" \
@@ -57,7 +59,7 @@ verify-cbmc *args: (_formal "cbmc" args)
 [group('proofs')]
 verify-formal *args:
     @lp="{{ lean_poo_dir }}"; \
-    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
+    if [ -x "$lp/.lake/build/bin/leanpoo-verify" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
       just --justfile "{{ justfile() }}" verify-lean {{ args }}; \
       just --justfile "{{ justfile() }}" verify-quint-all; \
       just --justfile "{{ justfile() }}" verify-cbmc {{ args }}; \
@@ -71,10 +73,10 @@ verify-formal *args:
 verify-formal-audit:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    if [ ! -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
-      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-quint)" >&2; exit 1; \
+    if [ ! -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-verify)" >&2; exit 1; \
     fi; \
-    "$lp/.lake/build/bin/leanpoo-quint" --audit \
+    "$lp/.lake/build/bin/leanpoo-verify" --audit \
       --root "$root" \
       --scan dev/proofs/quint \
       --lean-scan dev/proofs/lean \
@@ -87,12 +89,12 @@ verify-formal-audit:
 verify-conformance *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    if [ ! -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
-      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-quint)" >&2; exit 1; \
+    if [ ! -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-verify)" >&2; exit 1; \
     fi; \
     GERBIL_PATH="{{ GERBIL_PATH }}" \
     GERBIL_LOADPATH="{{ GERBIL_PATH }}/lib:{{ GERBIL_PATH }}/smp-home/lib" \
-    "$lp/.lake/build/bin/leanpoo-quint" --refute-suite \
+    "$lp/.lake/build/bin/leanpoo-verify" --refute-suite \
       "$root/t/conformance/refutation-suite.tsv" \
       --root "$root" \
       --cache-dir "$root/.cache/refutation-receipts" \
@@ -106,27 +108,63 @@ verify-conformance *args:
       --workers "{{ formal_workers }}" {{ args }}; \
     echo "KONTINUUM_CONFORMANCE_OK"
 
+# Whole-repo automatic `(production .ss <-> existing native gxtest)` discovery
+# via `LeanPoo.Verification.Discovery` (zero manual target registration).
+[group('proofs')]
+verify-repo-discovery *args:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    if [ ! -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-verify)" >&2; exit 1; \
+    fi; \
+    "$lp/.lake/build/bin/leanpoo-verify" --verify-mutations \
+      --root "$root" \
+      --pkg-prefix tao3k/kontinuum \
+      --test-dir t/yanxu \
+      --test-dir t/integration \
+      --test-dir t/conformance \
+      --list {{ args }}
+
+# Real production-code isolated-overlay mutation verification directly against
+# existing native `gxtest` suites via `LeanPoo.Verification.Discovery` + `SourceMutation`.
+[group('proofs')]
+verify-mutations *args:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    if [ ! -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing leanpoo-verify)" >&2; exit 1; \
+    fi; \
+    GERBIL_PATH="{{ GERBIL_PATH }}" \
+    GERBIL_LOADPATH="{{ GERBIL_PATH }}/lib:{{ GERBIL_PATH }}/smp-home/lib" \
+    gerbil env "$lp/.lake/build/bin/leanpoo-verify" --verify-mutations \
+      --root "$root" \
+      --pkg-prefix tao3k/kontinuum \
+      --test-dir t/conformance \
+      --test-dir t/yanxu \
+      --cache-dir "$root/.cache/source-mutations" \
+      --workers "{{ formal_workers }}" {{ args }}
+
 [group('proofs')]
 verify-quint-spec spec *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
     t="{{ trim_end_match(spec, '/') }}"; \
     s=$(basename "$t" .qnt); s="${s%_adversarial}"; \
-    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
+    if [ -x "$lp/.lake/build/bin/leanpoo-verify" ]; then \
       if [ -f "$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --fast --file "$t" --workers "{{ formal_workers }}" \
+        "$lp/.lake/build/bin/leanpoo-verify" --fast --file "$t" --workers "{{ formal_workers }}" \
           --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
       elif [ -f "dev/proofs/quint/$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --fast --file "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
+        "$lp/.lake/build/bin/leanpoo-verify" --fast --file "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
           --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
       elif [ -d "$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan "$t" --workers "{{ formal_workers }}" \
+        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan "$t" --workers "{{ formal_workers }}" \
           --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
       elif [ -d "dev/proofs/quint/$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
+        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
           --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
       else \
-        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan dev/proofs/quint --only "$s" --workers "{{ formal_workers }}" \
+        "$lp/.lake/build/bin/leanpoo-verify" --fast --scan dev/proofs/quint --only "$s" --workers "{{ formal_workers }}" \
           --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
       fi && echo "QUINT_SPEC_OK (spec=${s})"; \
     else \
@@ -139,19 +177,19 @@ verify-lean-suite suite *args:
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
     t="{{ trim_end_match(suite, '/') }}"; \
     s=$(basename "$t" .lean); \
-    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
+    if [ -x "$lp/.lake/build/bin/leanpoo-verify" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
       if [ -f "$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --lean-scan "$root/dev/proofs/lean" \
+        "$lp/.lake/build/bin/leanpoo-verify" --lean-scan "$root/dev/proofs/lean" \
           --lean-file "${t#dev/proofs/lean/}" --lean-path "$lp/.lake/build/lib/lean" \
           --olean-dir "$root/.cache/lean-olean" --cache-dir "$root/.cache/lean-verify" \
           --workers "{{ formal_workers }}" {{ args }}; \
       elif [ -f "dev/proofs/lean/$t" ]; then \
-        "$lp/.lake/build/bin/leanpoo-quint" --lean-scan "$root/dev/proofs/lean" \
+        "$lp/.lake/build/bin/leanpoo-verify" --lean-scan "$root/dev/proofs/lean" \
           --lean-file "$t" --lean-path "$lp/.lake/build/lib/lean" \
           --olean-dir "$root/.cache/lean-olean" --cache-dir "$root/.cache/lean-verify" \
           --workers "{{ formal_workers }}" {{ args }}; \
       else \
-        "$lp/.lake/build/bin/leanpoo-quint" --lean-scan "$root/dev/proofs/lean" \
+        "$lp/.lake/build/bin/leanpoo-verify" --lean-scan "$root/dev/proofs/lean" \
           --lean-only "$s" --lean-path "$lp/.lake/build/lib/lean" \
           --olean-dir "$root/.cache/lean-olean" --cache-dir "$root/.cache/lean-verify" \
           --workers "{{ formal_workers }}" {{ args }}; \
@@ -203,9 +241,9 @@ verify-formal-changed base="HEAD":
     ran=0; \
     if [ "${#l_files[@]}" -gt 0 ]; then \
       ran=1; \
-      if [ -x "$lp/.lake/build/bin/leanpoo-quint" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
+      if [ -x "$lp/.lake/build/bin/leanpoo-verify" ] && [ -d "$lp/.lake/build/lib/lean" ]; then \
         l_args=(); for lf in "${l_files[@]}"; do l_args+=(--lean-file "${lf#dev/proofs/lean/}"); done; \
-        "$lp/.lake/build/bin/leanpoo-quint" --lean-scan "$root/dev/proofs/lean" \
+        "$lp/.lake/build/bin/leanpoo-verify" --lean-scan "$root/dev/proofs/lean" \
           "${l_args[@]}" --lean-path "$lp/.lake/build/lib/lean" \
           --olean-dir "$root/.cache/lean-olean" --cache-dir "$root/.cache/lean-verify" \
           --workers "{{ formal_workers }}"; \
@@ -255,10 +293,10 @@ verify-openapi-contract-gate:
 _build-leanpoo-quint-oleans:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    if [ ! -x "$lp/.lake/build/bin/leanpoo-quint" ] || [ ! -d "$lp/.lake/build/lib/lean" ]; then \
-      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/bin/leanpoo-quint)" >&2; exit 1; \
+    if [ ! -x "$lp/.lake/build/bin/leanpoo-verify" ] || [ ! -d "$lp/.lake/build/lib/lean" ]; then \
+      echo "ERROR: Set KONTINUUM_LEAN_POO_DIR to a built tao3k/lean-poo checkout (missing $lp/.lake/build/bin/leanpoo-verify)" >&2; exit 1; \
     fi; \
-    "$lp/.lake/build/bin/leanpoo-quint" \
+    "$lp/.lake/build/bin/leanpoo-verify" \
       --lean-scan "$root/dev/proofs/lean" \
       --lean-subdir QuintProjection \
       --lean-path "$lp/.lake/build/lib/lean" \
@@ -300,7 +338,7 @@ verify-quint-all *args: _build-leanpoo-quint-oleans
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; olean="$root/.cache/lean-olean"; \
     (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
       lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" --check "$root"); \
-    "$lp/.lake/build/bin/leanpoo-quint" \
+    "$lp/.lake/build/bin/leanpoo-verify" \
       --fast --scan dev/proofs/quint --quiet --workers "{{ formal_workers }}" \
       --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
     echo "KONTINUUM_QUINT_ALL_VERIFY_OK"
@@ -311,7 +349,7 @@ verify-quint-all *args: _build-leanpoo-quint-oleans
 verify-quint-dir dir *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
-    "$lp/.lake/build/bin/leanpoo-quint" \
+    "$lp/.lake/build/bin/leanpoo-verify" \
       --fast --scan "{{ dir }}" --workers "{{ formal_workers }}" \
       --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}
 
