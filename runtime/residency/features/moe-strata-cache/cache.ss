@@ -27,9 +27,9 @@
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/emmu-kv/fabric-residency-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 

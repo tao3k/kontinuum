@@ -5,8 +5,8 @@
 ;;; Yuanxu Feature refinement object for `(residency +execution-residency)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor)
+        :tao3k/kontinuum/std/contracts/execution-platform-port-capability
+        :tao3k/kontinuum/std/lease/execution-residency-governor)
 
 (export ExecutionResidencyExports
         EnableExecutionResidency)

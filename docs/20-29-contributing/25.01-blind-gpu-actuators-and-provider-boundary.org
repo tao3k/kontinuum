@@ -177,6 +177,19 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    Two permanent mechanical gates bring the total zero-escape closure to 36
    gates: =NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE=0= and
    =NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE=0=.
+   Furthermore, all 12 pure-Scheme substrate controllers, platform catalogs,
+   profile-bundle registries, headroom models, and residency governors are
+   lifted as Single Sources of Truth into Tier-1
+   [[file:../../std/contracts/execution-platform-port-capability.ss][execution-platform-port-capability.ss]],
+   [[file:../../std/contracts/platform-catalog-port-capability.ss][platform-catalog-port-capability.ss]],
+   and [[file:../../std/lease/build.ss][std/lease/]] (proven in
+   [[file:../../dev/proofs/lean/TotalRuntimeSubstrateControllerDecouplingSafety.lean][TotalRuntimeSubstrateControllerDecouplingSafety.lean]],
+   [[file:../../dev/proofs/quint/total_runtime_substrate_controller_decoupling_negative_mutants.qnt][total_runtime_substrate_controller_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-runtime-substrate-controller-decoupling.sysml][total-runtime-substrate-controller-decoupling.sysml]]),
+   locked by the 37th permanent zero-escape hard gate
+   =NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES=0= across all 14
+   decoupled substrate modules.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 

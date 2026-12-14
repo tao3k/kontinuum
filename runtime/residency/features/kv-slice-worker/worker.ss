@@ -14,7 +14,7 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :tao3k/kontinuum/std/ops/clock now-s)

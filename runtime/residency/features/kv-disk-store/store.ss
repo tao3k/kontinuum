@@ -14,7 +14,7 @@
         :std/sync/completion
         :std/sync/concurrent
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        :tao3k/kontinuum/std/lease/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor

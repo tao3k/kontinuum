@@ -48,7 +48,7 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records-surface)
 
 (export

@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-ticket-wait-continue?)
         :tao3k/kontinuum/profiles/platforms/platform-profile)
 

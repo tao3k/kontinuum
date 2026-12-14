@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/protocols/objects
         "./delc-graph-session.ss"
         "./still-arena-ops.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
+        :tao3k/kontinuum/std/lease/profile-bundle
         "./container-lineage-ops.ss"
         "./spec-memo-index.ss"
         "./epoch-continuation-ring.ss"

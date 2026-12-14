@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-think-step-budget))
 
 (export

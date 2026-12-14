@@ -27,7 +27,7 @@
                  fp8-e4m3-pack fp8-e4m3-dequant
                  q8-0-kv-quantize-dequant-f32! ptq1-quantize-dequant-f32!
                  quant-mxfp4-rows-f32! dequant-rows-f32!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+        (only-in :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
                  kv-slot-bytes mla-slot-bytes))
 
 (export +dtype-f32+ +dtype-f16+ +dtype-q4-0+ +dtype-bf16+ +dtype-fp8-e4m3+

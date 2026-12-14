@@ -11,7 +11,7 @@
         (only-in :tao3k/kontinuum/std/contracts/types StructRecordType make-feature-scope-contract)
         (only-in :tao3k/kontinuum/std/lease/types LeasePolicyRecord LeaseLedgerType)
         (only-in :tao3k/kontinuum/std/telemetry/types TelemetryCollectorRecord)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom PlatformHeadroomPolicyRecord))
+        (only-in :tao3k/kontinuum/std/lease/residency-headroom PlatformHeadroomPolicyRecord))
 
 (export PlatformHeadroomPolicyRecord
         ResidencyGuardExportsType

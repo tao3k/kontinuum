@@ -342,8 +342,19 @@ def main() -> int:
     raw_hardcoded_os_prefix_path_outside_port = []
     non_substrate_imports_host_os_probe = []
     non_substrate_imports_substrate_isa_bridge = []
+    non_substrate_imports_decoupled_substrate_modules = []
     rx_sub_host_os_probe_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/host-os-probe\b")
     rx_sub_isa_bridge_imp = re.compile(r":tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge\b")
+    rx_sub_decoupled_14_imp = re.compile(
+        r":tao3k/kontinuum/runtime/substrate-bridge/(?:"
+        r"host-os-probe|substrate-bridge|execution-residency-platforms|"
+        r"platform-catalog|profile-bundle|residency-headroom|"
+        r"memory-floor-reclaim|memory-floor-governor|"
+        r"dispatch-residency-governor|slice-residency-governor|"
+        r"hybrid-compute-offload-router|moe-exfold-tripath|"
+        r"sparse-expert-residency|execution-residency-governor"
+        r")(?=[\s()\[\]{}\";]|$)"
+    )
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -575,6 +586,8 @@ def main() -> int:
                             non_substrate_imports_host_os_probe.append((p, idx))
                         if rx_sub_isa_bridge_imp.search(code):
                             non_substrate_imports_substrate_isa_bridge.append((p, idx))
+                        if rx_sub_decoupled_14_imp.search(code):
+                            non_substrate_imports_decoupled_substrate_modules.append((p, idx))
                     if rx_obsolete_sidecar.search(raw):
                         obsolete_sidecar_refs.append((p, idx))
                     if "with-catch" in code:
@@ -923,6 +936,7 @@ def main() -> int:
         f"RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_prefix_path_outside_port)} "
         f"NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE={len(non_substrate_imports_host_os_probe)} "
         f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={len(non_substrate_imports_substrate_isa_bridge)} "
+        f"NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES={len(non_substrate_imports_decoupled_substrate_modules)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1177,6 +1191,10 @@ def main() -> int:
     if non_substrate_imports_substrate_isa_bridge:
         hard_failures.append(
             f"NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE={non_substrate_imports_substrate_isa_bridge[:10]}"
+        )
+    if non_substrate_imports_decoupled_substrate_modules:
+        hard_failures.append(
+            f"NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES={non_substrate_imports_decoupled_substrate_modules[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

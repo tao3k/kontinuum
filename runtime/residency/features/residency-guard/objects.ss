@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yuanxu Feature mount for `(residency +residency-guard)`.
-;;; Pure Plane-2 headroom policy lives in `:tao3k/kontinuum/runtime/substrate-bridge/residency-headroom`.
+;;; Pure Plane-2 headroom policy lives in `:tao3k/kontinuum/std/lease/residency-headroom`.
 
 (import :clan/poo/object
-        :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom)
+        :tao3k/kontinuum/std/lease/residency-headroom)
 
-(export (import: :tao3k/kontinuum/runtime/substrate-bridge/residency-headroom)
+(export (import: :tao3k/kontinuum/std/lease/residency-headroom)
         ResidencyGuardExports
         EnableResidencyGuard)
 

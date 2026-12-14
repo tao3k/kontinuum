@@ -6,18 +6,13 @@
 ;;; Ports + Composite 8-Slice Hermetic Substrate World Controller
 ;;; (`std/contracts/substrate-platform-port-capability.ss`).
 ;;;
-;;; Decouples `server/` from direct imports of
-;;; `runtime/substrate-bridge/{execution-residency-platforms,platform-catalog,
-;;; profile-bundle}` via 3 orthogonal wait-free CLOS-MOP capability slices:
-;;;   (5) `substrate.execution-platform-port` (`ExecutionPlatformPortCap.`)
-;;;   (6) `substrate.platform-catalog-port`   (`PlatformCatalogPortCap.`)
-;;;   (7) `substrate.profile-bundle-port`     (`ProfileBundlePortCap.`)
-;;; and provides the atomic 8-slice composite controller
-;;; `with-hermetic-substrate-ports` that binds and LIFO-unwinds all 8 Tier-1
-;;; substrate-control ports in one operation.
+;;; Re-exports `ExecutionPlatformPortCap.` and `PlatformCatalogPortCap.` from
+;;; their dedicated Tier-1 SSOT modules, defines `ProfileBundlePortCap.`
+;;; (`substrate.profile-bundle-port`), and provides the atomic 8-slice
+;;; composite controller `with-hermetic-substrate-ports`.
 ;;;
-;;; Proven in `TotalSubstrateBoundaryDecouplingSafety.lean` (12 theorems) and
-;;; `total_substrate_boundary_decoupling_negative_mutants.qnt` (5/5 NEG-CAUGHT).
+;;; Proven in `TotalRuntimeSubstrateControllerDecouplingSafety.lean` (12 theorems)
+;;; and `total_runtime_substrate_controller_decoupling_negative_mutants.qnt` (5/5 NEG).
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
@@ -28,32 +23,15 @@
         "types.ss"
         "protocols.ss"
         "capability-mop.ss"
-        "substrate-residency-port-capability.ss")
+        "substrate-residency-port-capability.ss"
+        "execution-platform-port-capability.ss"
+        "platform-catalog-port-capability.ss")
 
 (export
-  ;; 6. Execution Platform Port
-  ExecutionPlatformPortContract
-  ExecutionPlatformPortCap.
-  make-execution-platform-port-capability
-  make-hermetic-execution-platform-port
-  execution-platform-port-capability?
-  register-execution-platform-port-capability!
-  unregister-execution-platform-port-capability!
-  active-execution-platform-port-capability
-  with-execution-platform-port-capability
-  substrate-active-execution-platform
-  ;; 7. Platform Catalog Port
-  PlatformCatalogPortContract
-  PlatformCatalogPortCap.
-  make-platform-catalog-port-capability
-  make-hermetic-platform-catalog-port
-  platform-catalog-port-capability?
-  register-platform-catalog-port-capability!
-  unregister-platform-catalog-port-capability!
-  active-platform-catalog-port-capability
-  with-platform-catalog-port-capability
-  substrate-probe-model-format-kind
-  substrate-resolve-linear-det-flag
+  ;; 6. Execution Platform Port (re-exported from Tier-1 SSOT)
+  (import: "execution-platform-port-capability.ss")
+  ;; 7. Platform Catalog Port (re-exported from Tier-1 SSOT)
+  (import: "platform-catalog-port-capability.ss")
   ;; 8. Profile Bundle Port
   ProfileBundlePortContract
   ProfileBundlePortCap.
@@ -82,126 +60,6 @@
   substrate-ports-all-hermetic?)
 
 (declare (block) (standard-bindings) (extended-bindings))
-
-;;; =========================================================================
-;;; 6. Execution Platform Port (`substrate.execution-platform-port`)
-;;; =========================================================================
-
-(define-type ExecutionPlatformPortContract
-  (.mix (Record active-platform: [ProcedureType])
-        CapabilitySliceContract))
-
-(.def (ExecutionPlatformPortCap. self [CapabilitySliceBase.])
-  feature-name: 'substrate-execution-platform-port-capability
-  slice-name:   'substrate.execution-platform-port
-  .contract:    ExecutionPlatformPortContract)
-
-(without-observation
-  (lambda ()
-    (.defmethod (engine-capabilities (cap (prototype ExecutionPlatformPortCap.)))
-      (qualifier policy-append)
-      '(clos-mop-substrate-execution-platform-port hermetic-substrate-decoupling))))
-
-(def (make-execution-platform-port-capability (id : :symbol) %active-plat)
-  (let ((cap (.mix (.o provider-id:     id
-                       registered?:     #t
-                       active-platform: %active-plat)
-                   ExecutionPlatformPortCap.)))
-    (.call cap .validate!)
-    cap))
-
-(def (make-hermetic-execution-platform-port
-       (id : :symbol := 'hermetic-execution-platform-port)
-       (platform-obj #f))
-  (let ((plat (or platform-obj
-                  (.o platform-id: "hermetic-virtual-platform"
-                      backend-name: "hermetic"
-                      unified-memory?: #t))))
-    (make-execution-platform-port-capability id (lambda () plat))))
-
-(def %default-hermetic-execution-platform-port
-  (make-hermetic-execution-platform-port 'default-hermetic-execution-platform-port))
-
-(def (execution-platform-port-capability? x) => :boolean
-  (capability-slice-instance? x ExecutionPlatformPortCap.))
-(def (register-execution-platform-port-capability! cap)
-  (unless (execution-platform-port-capability? cap)
-    (error "register-execution-platform-port-capability!: expected ExecutionPlatformPortCap." cap))
-  (register-capability-slice! 'substrate.execution-platform-port cap))
-(def (unregister-execution-platform-port-capability!)
-  (unregister-capability-slice! 'substrate.execution-platform-port))
-(def (active-execution-platform-port-capability)
-  (or (active-capability-slice 'substrate.execution-platform-port) %default-hermetic-execution-platform-port))
-(def (with-execution-platform-port-capability cap thunk)
-  (unless (execution-platform-port-capability? cap)
-    (error "with-execution-platform-port-capability: expected ExecutionPlatformPortCap." cap))
-  (with-capability-slice 'substrate.execution-platform-port cap thunk))
-
-(def (substrate-active-execution-platform)
-  ((.@ (active-execution-platform-port-capability) active-platform)))
-
-;;; =========================================================================
-;;; 7. Platform Catalog Port (`substrate.platform-catalog-port`)
-;;; =========================================================================
-
-(define-type PlatformCatalogPortContract
-  (.mix (Record probe-model-format-kind: [ProcedureType]
-                resolve-linear-det-flag: [ProcedureType])
-        CapabilitySliceContract))
-
-(.def (PlatformCatalogPortCap. self [CapabilitySliceBase.])
-  feature-name: 'substrate-platform-catalog-port-capability
-  slice-name:   'substrate.platform-catalog-port
-  .contract:    PlatformCatalogPortContract)
-
-(without-observation
-  (lambda ()
-    (.defmethod (engine-capabilities (cap (prototype PlatformCatalogPortCap.)))
-      (qualifier policy-append)
-      '(clos-mop-substrate-platform-catalog-port hermetic-substrate-decoupling))))
-
-(def (make-platform-catalog-port-capability (id : :symbol) %probe-fmt %resolve-det)
-  (let ((cap (.mix (.o provider-id:             id
-                       registered?:             #t
-                       probe-model-format-kind: %probe-fmt
-                       resolve-linear-det-flag: %resolve-det)
-                   PlatformCatalogPortCap.)))
-    (.call cap .validate!)
-    cap))
-
-(def (make-hermetic-platform-catalog-port
-       (id : :symbol := 'hermetic-platform-catalog-port)
-       (format-kind : :fixnum := 0)
-       (det-flag : :fixnum := 0))
-  (make-platform-catalog-port-capability
-    id
-    (lambda (_path) format-kind)
-    (lambda (_backend _mode _dtype) det-flag)))
-
-(def %default-hermetic-platform-catalog-port
-  (make-hermetic-platform-catalog-port 'default-hermetic-platform-catalog-port))
-
-(def (platform-catalog-port-capability? x) => :boolean
-  (capability-slice-instance? x PlatformCatalogPortCap.))
-(def (register-platform-catalog-port-capability! cap)
-  (unless (platform-catalog-port-capability? cap)
-    (error "register-platform-catalog-port-capability!: expected PlatformCatalogPortCap." cap))
-  (register-capability-slice! 'substrate.platform-catalog-port cap))
-(def (unregister-platform-catalog-port-capability!)
-  (unregister-capability-slice! 'substrate.platform-catalog-port))
-(def (active-platform-catalog-port-capability)
-  (or (active-capability-slice 'substrate.platform-catalog-port) %default-hermetic-platform-catalog-port))
-(def (with-platform-catalog-port-capability cap thunk)
-  (unless (platform-catalog-port-capability? cap)
-    (error "with-platform-catalog-port-capability: expected PlatformCatalogPortCap." cap))
-  (with-capability-slice 'substrate.platform-catalog-port cap thunk))
-
-(def (substrate-probe-model-format-kind (path : :string)) => :fixnum
-  (let ((r ((.@ (active-platform-catalog-port-capability) probe-model-format-kind) path)))
-    (if (fixnum? r) (:- r :fixnum) 0)))
-(def (substrate-resolve-linear-det-flag (backend-name : :string) (mode-str : :string) (weight-dtype : :fixnum)) => :fixnum
-  (let ((r ((.@ (active-platform-catalog-port-capability) resolve-linear-det-flag) backend-name mode-str weight-dtype)))
-    (if (fixnum? r) (:- r :fixnum) 0)))
 
 ;;; =========================================================================
 ;;; 8. Profile Bundle Port (`substrate.profile-bundle-port`)

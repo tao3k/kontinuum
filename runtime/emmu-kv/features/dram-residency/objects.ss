@@ -5,7 +5,7 @@
 ;;; Yuanxu Feature refinement object for `(emmu-kv +dram-residency)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        :tao3k/kontinuum/std/lease/execution-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena)
 

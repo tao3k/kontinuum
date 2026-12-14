@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-dram-restore-admit?))
 
 (export (struct-out dram-bank-state)

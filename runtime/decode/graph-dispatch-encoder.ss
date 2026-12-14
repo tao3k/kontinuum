@@ -9,7 +9,7 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call object-revision object-%state)
         (only-in :clan/poo/object/state make-object-state object-state-revision depend-on-state! invalidate-state!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/dispatch-residency-governor
                  DefaultDispatchPolicy. dispatch-residency-tape-cache-evict?
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         "graph-dispatch-spec.ss" "unified-wave-compiler.ss")

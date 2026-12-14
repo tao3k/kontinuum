@@ -19,7 +19,7 @@
                  SequenceMixingLayerContract
                  SuperWarpSparseAttention.
                  ChunkedWyGdnRecurrence.)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
+        (only-in :tao3k/kontinuum/std/lease/moe-exfold-tripath
                  ProtectedSpineMaskProto.
                  make-protected-spine-mask
                  ExFoldTableProto.

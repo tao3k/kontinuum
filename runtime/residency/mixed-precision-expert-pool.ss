@@ -37,7 +37,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .mix .call)
         :tao3k/kontinuum/runtime/residency/lowbit-emmu-slab-codec
-        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath)
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath)
 
 (export +expert-tier-cold+
         +expert-tier-q2-warm+

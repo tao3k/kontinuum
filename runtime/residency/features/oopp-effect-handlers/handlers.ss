@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
+        :tao3k/kontinuum/std/lease/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline

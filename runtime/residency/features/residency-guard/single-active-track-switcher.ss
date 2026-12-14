@@ -26,7 +26,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 

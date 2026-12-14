@@ -40,7 +40,7 @@
         (only-in :clan/poo/object .def .@ .call)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         "objects.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 

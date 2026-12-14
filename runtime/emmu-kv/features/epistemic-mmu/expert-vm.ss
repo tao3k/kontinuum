@@ -14,7 +14,7 @@
 ;;;     predictive prefetch, tri-domain QSBR inward-aligned eviction, and kernel
 ;;;     `mincore()` residency auditing.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
+(import :tao3k/kontinuum/std/contracts/platform-catalog-port-capability
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/residency-vm
         (only-in :clan/poo/object .o .@ .call .has?)

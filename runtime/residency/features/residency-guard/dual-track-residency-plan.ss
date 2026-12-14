@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         "objects.ss"
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        :tao3k/kontinuum/std/lease/memory-floor-governor
         "adaptive-circuit-breaker.ss")
 
 (export DualTrackResidencyPlanner.

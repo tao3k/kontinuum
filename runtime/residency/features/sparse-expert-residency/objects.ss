@@ -5,7 +5,7 @@
 ;;; Yuanxu Feature refinement object for `(residency +sparse-expert-residency)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency)
+        :tao3k/kontinuum/std/lease/sparse-expert-residency)
 
 (export SparseExpertResidencyExports
         EnableSparseExpertResidency)

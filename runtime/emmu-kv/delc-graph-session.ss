@@ -19,7 +19,7 @@
                  c4-ascent-analysis-pic-eligible-nodes
                  c4-ascent-analysis-dead-overrides
                  c4-ascent-analysis-edb-fact-count)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/lease/memory-floor-governor
                  memory-floor-governor?
                  floor-governor-acquire-wave-borrow!
                  floor-governor-release-wave-borrow!

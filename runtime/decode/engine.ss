@@ -21,9 +21,9 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
+        (only-in :tao3k/kontinuum/std/contracts/execution-platform-port-capability
                  make-cow-registry cow-registry-get cow-registry-put! cow-registry-keys platform-max-batch-cap)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-governor
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
         "types.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile

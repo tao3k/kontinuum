@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        :tao3k/kontinuum/std/lease/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
