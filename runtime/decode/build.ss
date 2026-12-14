@@ -193,5 +193,6 @@
         "features/structural-grammar/thought-graph-e2e-decode-harness"
         "features/structural-grammar/thought-graph-mcone-live-engine"
         "features/structural-grammar/thought-graph-schema-mcone-compiler"
+        "features/structural-grammar/thought-graph-cone-frontends"
         "features/elastic-wavefront-moe/moe"
         "features/spine-migration/migration")))

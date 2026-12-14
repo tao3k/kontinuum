@@ -83,7 +83,12 @@
   plan-schema-mcone-route
   assemble-schema-mcone-json
   detect-natural-stream-headings
-  execute-schema-mcone-request!)
+  execute-schema-mcone-request!
+  ;; Single-Source-of-Truth Helpers for Downstream `StructuralConeCompiler.` Subclasses
+  trim-ascii-str
+  cone-key->hole-symbol
+  make-failed-cone-dag
+  stratify-cone-specs->dag)
 
 (def (%now-ms) => :flonum
   (fl* (time->seconds (current-time)) 1000.0))
@@ -99,6 +104,8 @@
             (substring s i j)
             (lp-r (fx- j 1))))
         (lp-l (fx+ i 1))))))
+
+(def trim-ascii-str %trim-ascii)
 
 (def (%json-obj->alist obj) => :list
   (cond
@@ -634,6 +641,11 @@
                   nan-count: (thought-mcone-live-report-nan-count rep)
                   assembled-output: out-str field-values: fvals
                   field-state-proto: next-st live-report: rep))))))))
+
+;; Convenience aliases for downstream `StructuralConeCompiler.` subclasses (Single Source of Truth).
+(def cone-key->hole-symbol %key->hole-symbol)
+(def make-failed-cone-dag %make-failed-dag)
+(def stratify-cone-specs->dag %stratify-specs->compiled-dag)
 
 ;; Convenience dispatcher preserving ergonomic keyword arguments over any `StructuralConeCompiler.`.
 (def (execute-schema-mcone-request!

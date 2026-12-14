@@ -35,7 +35,8 @@
         "thought-graph-e2e-decode-harness.ss"
         "thought-graph-cxl-rdma-ring.ss"
         "thought-graph-mcone-live-engine.ss"
-        "thought-graph-schema-mcone-compiler.ss")
+        "thought-graph-schema-mcone-compiler.ss"
+        "thought-graph-cone-frontends.ss")
 
 (export DecodeStructuralGrammarExports
         EnableDecodeStructuralGrammar)
@@ -192,9 +193,14 @@
       (json-schema-mcone-compiler := JsonSchemaMconeCompiler.)
       (poo-reactive-schema-compiler := PooReactiveSchemaCompiler.)
       (natural-stream-fork-compiler := NaturalStreamForkCompiler.)
+      (tool-call-mcone-compiler := ToolCallMconeCompiler.)
+      (antlr4-product-mcone-compiler := Antlr4ProductMconeCompiler.)
+      (streaming-natural-fork-compiler := StreamingNaturalForkCompiler.)
+      (reactive-stream-fork-observer := ReactiveStreamForkObserver.)
       (cone-compile-spec := cone-compile-spec)
       (cone-assemble-output := cone-assemble-output)
       (cone-execute-request! := cone-execute-request!)
+      (execute-streaming-natural-fork! := execute-streaming-natural-fork!)
       (observe-poo-schema-slot-deps := observe-poo-schema-slot-deps)))
 
 (def (EnableDecodeStructuralGrammar (inherited :~ object?))

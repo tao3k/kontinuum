@@ -39,6 +39,7 @@
   trace-jit-verify-macro-wave!
   trace-jit-encode-gossip-frame
   trace-jit-decode-gossip-frame
+  trace-jit-gossip-frame-window
   trace-jit-admit-gossip-frame!
   trace-jit-stats
   EpistemicTraceJit.)
@@ -421,18 +422,21 @@
 ;;   [end-8 .. end-1]   u64 FNV-63 integrity seal over `[0 .. end-8)`
 (def (trace-jit-encode-gossip-frame
        (model-fingerprint : :integer)
-       (cartridge : trace-cartridge))
+       (cartridge : trace-cartridge)
+       anchor-window: (anchor-window : :fixnum := 0))
   => :u8vector
   (let* ((toks      (trace-cartridge-tokens cartridge))
          (n         (u32vector-length toks))
          (max-bytes (.@ KernelHardwareEnvelope. max-trace-cartridge-bytes))
-         (total     (fx+ 36 (fx* n 4))))
+         (total     (fx+ 36 (fx* n 4)))
+         (w-bits    (fxarithmetic-shift-left (fxand (fxmax 0 (fxmin 255 anchor-window)) #xFF) 8))
+         (flags     (fxior (if (trace-cartridge-canonical? cartridge) 1 0) w-bits)))
     (when (or (fx< n +jit-min-macro+) (fx> n +jit-max-macro+) (fx> total max-bytes))
       (error "trace cartridge violates gossip wire size envelope" n total max-bytes))
     (let ((buf (make-u8vector total 0)))
       (%put-u32-le! buf 0  +jit-wire-magic+)
       (%put-u16-le! buf 4  +jit-wire-ver+)
-      (%put-u16-le! buf 6  (if (trace-cartridge-canonical? cartridge) 1 0))
+      (%put-u16-le! buf 6  flags)
       (%put-u64-le! buf 8  model-fingerprint)
       (%put-u64-le! buf 16 (trace-cartridge-anchor-hash cartridge))
       (%put-u16-le! buf 24 n)
@@ -443,6 +447,13 @@
           (lp (fx+ i 1))))
       (%put-u64-le! buf (fx- total 8) (%fnv63-u8v buf (fx- total 8)))
       buf)))
+
+;; Read the FNV-63-sealed anchor window from a gossip frame (`0` -> legacy default `6`).
+(def (trace-jit-gossip-frame-window (buf : :u8vector)) => :fixnum
+  (if (fx< (u8vector-length buf) 8)
+    0
+    (let ((w (fxarithmetic-shift-right (%get-u16-le buf 6) 8)))
+      (if (fx= w 0) 6 w))))
 
 ;; Fail-closed decoder: returns `(values ok? reason model-fp cartridge-or-#f)`.
 (def (trace-jit-decode-gossip-frame (buf : :u8vector))
