@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.06 RFC-0006: Inference Context System (ICS): C4 Algebraic Context, Multi-Million-Token Pyramidal Residency & Non-Prefix Structural KV Hits
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* 01.06 RFC-0006: Inference Context System (ICS): C4 Algebraic Context, Multi-Million-Token Pyramidal Residency & Non-Prefix Structural KV Hits :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0006
+:CUSTOM_ID: jd-01-06
+:JD_AREA: 00-09
+:JD_ID: 01.06
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumInferenceContextSystem
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/InferenceContextSystem/CertifiedContextAlgebraAndStructuralKvHitSafety.lean
+:QUINT_SPEC: dev/proofs/quint/inference-context-system/ics_structural_kv_hit_and_pyramidal_residency.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CORE_FIRST_LAW :: [[id:kont-adr-0246-shannon-predictive-entropy-law-bpat][54.02 Shannon Predictive Entropy Law & BPAT Decisions]]
+- PEER_RFC_MVCC :: [[id:kont-rfc-0004][01.04 RFC-0004 Beyond-Transformer Inference Engine Axioms & Epistemic MVCC]]
+- PEER_RFC_MIMO :: [[id:kont-rfc-0005][01.05 RFC-0005 Four-Dimensional MIMO Megakernel & Quotient Axioms]]
+- EMMU_SPEC :: [[file:../40-49-specs/41.01-emmu-core-ontology-cartridge-and-packstore.org::#jd-41-01-10][41.01.10 EMMU Core Ontology & PackStore]]
+- DIST_MESH_SPEC :: [[file:../40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org::#jd-48-01-10][48.01.10 Distributed Federation & Cartridge Mesh]]
+- C4_PREFIX_PROOF :: [[file:../../dev/proofs/lean/C4ContextPrefix.lean::ancestor_emission][C4ContextPrefix.lean]]
+- PLACEMENT_PROOF :: [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::lower_bound][OrgContextRegionPlacement.lean]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/InferenceContextSystem/CertifiedContextAlgebraAndStructuralKvHitSafety.lean::theorem_ics_1a_pyramidal_envelope_dominates_children][CertifiedContextAlgebraAndStructuralKvHitSafety.lean]]
+:END:
+
+Extends Kontinuum's Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT]]) and the Constitutional Four Laws ([[file:../30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]], [[file:01.04-beyond-transformer-epistemic-mvcc-axioms.org][RFC-0004]], [[file:01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][RFC-0005]]) onto the Context Plane by establishing *Constitutional Laws 5 and 6* and defining the *Inference Context System (ICS)*: a zero-hardcoding, model-blind, POO/CLOS-MOP algebraic context runtime dual to =EMUU-KV=, =GDN/MLA= state residency, and =Decode=.
+
+** 01.06.10 Core Thesis: Breaking the 1D Prefix-Only Context Shackle & Scaling Beyond 1M Tokens
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-10
+:END:
+
+#+begin_invariant
+Kontinuum's Inference Context System (ICS) obeys two constitutional extensions of the Core First Law (=54.02=):
+- *Constitutional Law 5 — C4 Algebraic Context & Minimal Sufficient Residency Law*: Inference context SHALL be represented as a =C4=-certified partial-order DAG (=LeanPoo.C4.VerifiedOrder=) rather than a flat 1D text tape. Physical Tier-1 GPU residency for =500K+= single-host and =2M--3M+= distributed contexts SHALL scale strictly as $O(W_{\text{SWA}} + K_{\text{active}} + \log L_{\text{ctx}})$ governed by conditional mutual information $I(Y_{\text{future}}; C_i \mid C_{\setminus i})$, exact =min/max= 3-level Pyramidal Directed-Affine Super-Blocks (=Super32 -> Super1024 -> Super32768=), and optimal page-capacity placement (=OrgContextRegionPlacement=), with zero-MI regions folded via measure-conserving $\mu_C^{(2)}$ + Ternary =WY-Fold= capsules instead of lossy truncation.
+- *Constitutional Law 6 — Non-Prefix Structural KV-Hit, $O(\text{blast\_radius})$ Causal Splice & Context-Decode Resonance Law*: KV cache hits SHALL NOT be restricted to contiguous 1D prefixes. ICS SHALL support five algebraically certified structural KV-hit triggers (C4 Prefix, C4-Orthogonal =Delta-RoPE= Relocation at =0%= prefix overlap and =0-ULP=, C4 Commutative Sibling Isomorphism, $O(\text{blast\_radius})$ Sub-Region Causal Diff Splice, and Cross-Session =<= 2 KiB= Lemma / =< 256 B= Trace-JIT Hits), isolate strict =0-ULP= from opt-in =measure-conserving-splice= fail-closed, and close the bidirectional =Context <-> Decode= resonance loop under strict hysteresis ($\theta_{\text{promote}} > \theta_{\text{fold}}$) and the Maxwell observer bound.
+#+end_invariant
+
+Conventional serving engines (=vLLM= Automatic Prefix Caching, =SGLang= RadixAttention, prompt-caching APIs) remain locked inside three legacy assumptions:
+1. *Flat 1D Prefix-Only KV-Hit Shackle*: Reordering two retrieved documents =[Anchor, Doc_A, Doc_B]= $\to$ =[Anchor, Doc_B, Doc_A]= or editing one file at offset =20K= inside a =500K= repository collapses KV hits on every trailing token to =0%=, forcing full $O(L_{\text{ctx}})$ recomputation.
+2. *Linear KV Memory & Scan Cost at =500K--3M= Tokens*: Storing un-tiered FP16 KV across =30--64= layers requires =57 GiB= at =500K= and => 340 GiB= at =3M=, exceeding workstation UMA limits and inflating per-token decode =BPAT= linearly with $L_{\text{ctx}}$.
+3. *Context-Blind Inference vs. Engine-Blind Agents*: Agent frameworks serialize structured graphs, tool outputs, and repository trees into opaque strings, hiding causality, mutability strata, and structural contracts from the inference engine.
+
+** 01.06.20 Strict Architectural Separation: Agent Context System vs. Inference Context System (ICS)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-20
+:END:
+
+Kontinuum enforces a strict two-system boundary mediated by ONE dual-maintained, zero-hardcoding, GPU-agnostic algebraic library (=Context-C4-IR=):
+
+| Architectural Plane | Ownership | Core Responsibilities | Prohibited Concerns |
+|---------------------+-----------+-----------------------+---------------------|
+| *Agent Context System* (=AI Agentic Lab=) | Agent Layer | Task goals, retrieval policy, Tool/MCP orchestration, user/multi-agent permissions, business memory selection | Direct GPU/Metal/EMUU slab management, RoPE physics, kernel dispatch |
+| *Shared Dual-Maintained Library* (=Context-C4-IR=) | Co-Maintained Pure Scheme POO/CLOS-MOP Library | =C4= graph atoms & partial-order edges, 3-Stratum lifecycle tags, bi-temporal =(vt, kt)= intervals, content hashes, structural contract handles, wire serialization | Zero GPU/FFI imports, zero natural-language word lists, zero model-specific constants |
+| *Inference Context System (=ICS=)* (=Kontinuum=) | Inference Engine (=runtime/residency= + =runtime/emmu-kv= + =runtime/decode=) | =C4= linearizer & =5=-mode =StructuralKvHitLattice.=, 3-level Pyramidal Super-Blocks (=500K= single-host & =2M--3M+= distributed), =EMUU-KV=/=GDN=/=MLA= physical residency, $O(\text{blast\_radius})$ splicing, and =Context <-> Decode= resonance | Zero agent workflow orchestration, zero prompt injection, zero business-domain heuristics |
+
+Because =Context-C4-IR= exposes algebraic strata rather than opaque text strings, =ICS= can deliver deep engine-level specializations for Agent workloads while remaining 100% domain-agnostic:
+- *Stratum-0 (=Anchored Immutable=, =suffix = true=)*: System contracts, tool schemas, immutable repository/corpus baselines — algebraically protected by [[file:../../dev/proofs/lean/C4ContextPrefix.lean::ancestor_emission][C4 ancestor_emission]] for zero-copy sharing across all agents, branches, and cluster nodes.
+- *Stratum-1 (=Causal Mutable Cone=)*: Bi-temporal tool outputs, edited files, and retrieved evidence regions carrying explicit read/write sets — supporting orthogonal =Delta-RoPE= relocation and $O(\text{blast\_radius})$ causal diff splicing.
+- *Stratum-2 (=Ephemeral Working / Reasoning=)*: Exploratory =<think>= traces and transient scratchpads — automatically folded via =RFC-0004= =ASCENT= fixpoint halting, $\mu_C^{(2)}$ post-softcap mass conservation, and Ternary =WY-Fold= reclamation.
+
+** 01.06.30 Five-Mode Structural KV-Hit Lattice (Beyond Prefix-Only Caching)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-30
+:END:
+
+=ICS= replaces prefix-only KV lookup with a 5-mode =StructuralKvHitLattice.= where traditional prefix caching is merely degenerate =Mode 0=:
+
+| Hit Mode | Trigger Geometry | Prefix Overlap Required | Verify Track & Exactness Guarantee | Mechanism |
+|----------+------------------+-------------------------+------------------------------------+-----------|
+| *Mode 0*: =C4= Ancestor Prefix | Certified =suffix = true= ancestor chain | Contiguous prefix =[0..P)= | Default =strict-bit-zero-ulp= (=0-ULP= exact) | =C4 ancestor_emission= + =CrossTurnCartridge= live reuse |
+| *Mode 1A*: Orthogonal =Delta-RoPE= Relocation | Independent =C4=-orthogonal region (=Doc_B= moved from $p_0 \to p_1$) | *=0%= prefix overlap* | Default =strict-bit-zero-ulp= (=0-ULP= exact!) | Block-causal mask (attends strictly to =Stratum-0= + self) + in-register =Delta-RoPE= $R(\theta_{p_1 - p_0}) K_{p_0}$; relative offset $(p_1+i)-(p_1+j) = (p_0+i)-(p_0+j)$ is exact! |
+| *Mode 1B*: Opt-In Cross-Doc Causal Splice | Cross-attending region relocated after a different prefix | *=0%= prefix overlap* | Explicit opt-in =measure-conserving-splice= ($D_{\text{KL}} \le \delta$) | =Delta-RoPE= mount + sparse top-$\eta$ high-deviation boundary recompute; strictly rejected under default =strict-bit-zero-ulp= |
+| *Mode 2*: =C4= Commutative Sibling Isomorphism | Reordered orthogonal regions =[Anchor, B, A]= vs =[Anchor, A, B]= | Only shared =Stratum-0= anchor | Default =strict-bit-zero-ulp= (=0-ULP= exact!) | Canonical content-hash sibling ordering + Mode 1A pointer mount (=304K / 304K = 100%= hit vs =4K = 1.3%= prefix-only!) |
+| *Mode 3*: $O(\text{blast\_radius})$ Causal Diff Splice | Single atom mutated inside a =500K--3M= corpus | Unchanged sibling subtrees anywhere in graph | Strict on untouched prefix; opt-in =measure-conserving-splice= on downstream | =C4 transport_trace= + =bitemporal-cone-eval= retracts strictly affected cone; untouched slabs remain =100%= KV hit |
+| *Mode 4*: Cross-Session Capsule & Trace-JIT Hit | Relocatable reasoning/continuation motif | *=0%= prefix & =0%= doc overlap* | Local target GPU =0-ULP= verification | =<= 2 KiB= =EMUU= Lemma Capsule ($\mu_C^{(2)}$ + =WY-Fold=) & =< 256 B= Byzantine =Trace-JIT= frames |
+
+** 01.06.40 Low-Cost 500K Single-Host & 2M--3M+ Distributed Pyramidal Residency
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-40
+:END:
+
+To serve =500K= tokens affordably on a single =32 GiB= workstation (e.g., hybrid =25xSWA(1024) + 5xGlobal= =Gemma-4-26B-A4B= or =24xGDN + 8xAttn= =OpenJEV-4B=) and scale horizontally to =2M--3M+= tokens across distributed nodes (e.g., =DeepSeek= MLA / MoE clusters) without linear =BPAT= blowup:
+
+1. *3-Level Pyramidal Directed-Affine Super-Block Index (=Super32 -> Super1024 -> Super32768=)*:
+   - Level 0 (=Super32=) stores exact outward-rounded coordinatewise $[K_{\min}, K_{\max}]$ and $V_{\max}$ envelopes per 32 tokens.
+   - Level 1 (=Super1024=) merges 32 child =Super32= blocks via exact coordinatewise $\min/\max$; Level 2 (=Super32768=) merges 32 child =Super1024= blocks.
+   - Because $\max(A \cup B)$ and $\min(A \cup B)$ are exact over set unions, skipping a =32K= or =1K= parent block under =RFC-0005 Dim I-A= directed-affine bounds guarantees *zero false skips (=0-ULP=)* while collapsing =3,000,000=-token envelope checks from =93,750= flat scans to =732= hierarchical checks (*=> 128x= lower observer cost*).
+2. *Model-Blind Three-Tier Physical Residency & Optimal Page Placement*:
+   - *Tier-1 (Hot GPU HBM/UMA)*: Constant $O(1)$ =SWA= rings + bounded $K_{\text{active}}$ Global hot pages + Pyramidal envelope metadata ($\text{Tier1}(500\text{K}) < 512\text{ MiB}$, $\text{Tier1}(3\text{M}) < 1\text{ GiB}$ for hybrid SWA+Global, *> 120x smaller* than naive =57.2 GiB= flat FP16 KV!).
+   - *Tier-2 (Host DRAM / Compressed Latent Pool)*: =DeepSeek= MLA latent vectors $c_t^{\text{KV}}$, quantized cold =EMUU= slabs (=emmu-slab-quant-codecs.ss=), and =C4= shared parent regions.
+   - *Tier-3 (16 KiB Page-Aligned =mmap= Content-Addressed =PackStore= & Distributed C4 Shards)*: Complete =500K--3M+= cold history, =GDN= =Ternary WY-Fold= + =Short-Conv1D= shift-register capsules, and region-aligned cluster shards routed via [[file:../40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01 Cluster EPP]] + =PeerDirectStoreEpilogue.= (NVLink/RDMA) so =2M--3M= shared corpora are stored once across the cluster instead of replicated per replica.
+   - Placement across Tier-1/2/3 is computed by [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::optimum][OrgContextRegionPlacement]] optimal DP under strict page budget $B$ (zero hardcoded eviction heuristics).
+3. *Bidirectional =Context <-> Decode= Resonance Loop*:
+   - *Context $\to$ Decode*: Mounted =C4= regions arm =StructuralConeCompiler.= (=M-Cone=/=R1= zero-entropy assembly), context-scoped =SuffixTree= + =TraceJitWaveBridge.= macro-drafts, and dynamically scoped =ModelEmbeddingQuotientNormalizer.= (zero hardcoded words).
+   - *Decode $\to$ Context*: Live =Super32= survival bitmaps, attention mass, and =ASCENT= signals promote hot regions and measure-conserving-fold cold regions strictly through a deadband hysteresis gate ($\theta_{\text{promote}} > \theta_{\text{fold}}$) that provably eliminates promotion/eviction thrashing.
+
+** 01.06.50 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-50
+:END:
+
+*** Requirement: Strict Agent-Engine Separation via Dual-Maintained =Context-C4-IR=
+:PROPERTIES:
+:ID: kont-rfc-0006-req-1
+:REQ_ID: REQ-RFC-0006-1
+:END:
+
+The shared =Context-C4-IR= library SHALL represent context strictly as zero-hardcoding =C4=-certified POO/CLOS-MOP graphs with 3 lifecycle strata (=Stratum-0/1/2=), bi-temporal =(vt, kt)= intervals, and zero GPU/FFI or agent-workflow dependencies, guaranteeing =agentLeakCount == 0= across the Agent $\leftrightarrow$ =ICS= boundary.
+
+**** Scenario: Serving Multi-Agent Shared Corpus Without Engine-Side Agent Coupling
+- WHEN an external Agent Context System submits a =C4= context graph pinning a =200K=-token =Stratum-0= corpus and two mutable =Stratum-1= tool-result regions
+- THEN =ICS= SHALL linearize the graph via =C4 VerifiedOrder=, mount shared =Stratum-0= slabs zero-copy, and reject any incompatible diamond or unauthorized anchor mutation fail-closed without importing agent orchestration logic.
+
+*** Requirement: Five-Mode Non-Prefix Structural KV-Hit Lattice & Strict =0-ULP= Isolation
+:PROPERTIES:
+:ID: kont-rfc-0006-req-2
+:REQ_ID: REQ-RFC-0006-2
+:END:
+
+=ICS= SHALL admit non-prefix =C4=-orthogonal =Delta-RoPE= relocations (=Mode 1A=) and commutative sibling reorderings (=Mode 2=) under default =strict-bit-zero-ulp= with exact relative-offset invariance $(p_1+i)-(p_1+j)=(p_0+i)-(p_0+j)$, SHALL reject non-orthogonal cross-attending relocations (=RED-NEG ICS-2=) and mismatched =Stratum-0= anchors (=RED-NEG ICS-3=) fail-closed under =strict-bit-zero-ulp=, and SHALL admit cross-attending splices (=Mode 1B=) strictly under explicit opt-in =measure-conserving-splice= within $D_{\text{KL}} \le \delta$.
+
+**** Scenario: Reordered =304K= Multi-Document Request Achieves =100%= Structural KV Hit at =0%= Non-Anchor Prefix Overlap
+- WHEN Request 1 materializes =[Anchor(4K), Doc_A(100K), Doc_B(200K)]= and Request 2 submits =[Anchor(4K), Doc_B(200K), Doc_A(100K)]= as =C4=-orthogonal regions while an adversarial probe attempts to relocate a cross-attending region under =strict-bit-zero-ulp=
+- THEN =ICS= SHALL hit all =304,096= tokens (=74.2x= above =4,096=-token prefix-only hit) at =0= re-prefill tokens and strict =0-ULP=, while rejecting the cross-attending strict probe fail-closed.
+
+*** Requirement: Pyramidal =Super32 -> Super1024 -> Super32768= Soundness for =500K= Single-Host & =2M--3M+= Distributed Contexts
+:PROPERTIES:
+:ID: kont-rfc-0006-req-3
+:REQ_ID: REQ-RFC-0006-3
+:END:
+
+=ICS= SHALL aggregate parent super-block directed-affine envelopes strictly by exact coordinatewise $\min/\max$ (never mean pooling, =RED-NEG ICS-1=), SHALL bound Tier-1 GPU residency to $O(W_{\text{SWA}} + K_{\text{active}} + L_{\text{ctx}}/32)$ (=< 512 MiB= at =500K= and =< 1 GiB= at =3M= on hybrid SWA+Global models), and SHALL evaluate $\le O(s \cdot \log L_{\text{ctx}})$ envelopes per decode wave.
+
+**** Scenario: Scaling Hybrid SWA+Global Context From =500K= Single-Host to =3,000,000= Distributed Within Bounded Tier-1 RAM
+- WHEN a hybrid =25xSWA(1024) + 5xGlobal= model scales from =500K= single-host to =3,000,000= distributed tokens with $s_2 = 4$ surviving =Super32768= blocks and $s_1 = 16$ surviving =Super1024= blocks
+- THEN Tier-1 GPU residency SHALL remain strictly =< 1 GiB= (vs =57.2 GiB= naive flat KV at =500K=), envelope evaluations SHALL collapse from =93,750= to =732= (*=> 128x= reduction*), and every skipped block SHALL provably preserve =0-ULP= exactness.
+
+*** Requirement: Closed-Loop =Context <-> Decode= Resonance Under Strict Hysteresis
+:PROPERTIES:
+:ID: kont-rfc-0006-req-4
+:REQ_ID: REQ-RFC-0006-4
+:END:
+
+Decode-to-Context residency feedback SHALL enforce strict deadband hysteresis ($\theta_{\text{promote}} > \theta_{\text{fold}}$, =RED-NEG ICS-5=), ensuring zero flip-flop promotion/folding thrash while satisfying the Maxwell's Demon observer cost guard across all resonance actions.
+
+**** Scenario: Mid-Band Attention Heat Preserves Residency Tier Without Thrashing
+- WHEN a warm Tier-2 =C4= region reports Decode attention heat inside $(\theta_{\text{fold}}, \theta_{\text{promote}})$
+- THEN =ICS= SHALL retain its current residency tier with zero Tier-1/Tier-3 churn, promoting only at $\ge \theta_{\text{promote}}$ and measure-conserving-folding only at $\le \theta_{\text{fold}}$.
+
+** 01.06.60 Four-Layer Formal Proofs & Verification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-60
+:END:
+
+- *SysML v2 Structural & Requirement Contract* ([[file:../../dev/sysml/compiler/structural-context/inference-context-system.sysml][KontinuumInferenceContextSystem]]): Formalizes =REQ-ICS-1= through =REQ-ICS-5= across =ContextC4AlgebraLibrary=, =StructuralKvHitLattice=, =PyramidalSuperBlockIndex=, =MultiTierResidencyAllocator=, and =ContextDecodeResonanceBus=.
+- *Lean 4 Constructive Proofs (=0 sorry=, =0 axiom=, =-DwarningAsError=true=)*:
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/CertifiedContextAlgebraAndStructuralKvHitSafety.lean][CertifiedContextAlgebraAndStructuralKvHitSafety.lean]] (=305 LOC=): Proves Theorems =ICS-1a/1b/1c= (pyramidal =min/max= envelope monotonicity across multi-coordinate vectors & =93,750 -> 732= sub-linear =3M= scan), Theorems =ICS-2a/2b/2c= (=Delta-RoPE= relative-offset =0-ULP= invariance & =74.2x= structural KV-hit dominance over prefix-only caching), Theorem =ICS-3= (parametric =500K= =< 512 MiB= & =3M= =< 1 GiB= Tier-1 residency bound), Theorem =ICS-4= (strict resonance deadband hysteresis), and all 5 red-team falsifications (=[RED-NEG ICS-1..5]=).
+  - Upstream algebraic foundations unified by =RFC-0006=: [[file:../../dev/proofs/lean/C4ContextPrefix.lean][C4ContextPrefix.lean]] (=ancestor_emission=, =transport_trace=, =reuseOrder=) and [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean][OrgContextRegionPlacement.lean]] (optimal page-budget placement =lower_bound= & =attainable=).
+- *Quint Temporal Model Checking & Adversarial Red-Team Suite*:
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_structural_kv_hit_and_pyramidal_residency.qnt][ics_structural_kv_hit_and_pyramidal_residency.qnt]] (=360 LOC=): Verifies =6= global safety invariants (=invAllSafety=) across =8 / 8= deterministic positive & =[NEG-CAUGHT ICS-1..5]= traces plus =2,000= randomized temporal simulations $\times 25$ steps (=50,000= transitions, =0= violations).
