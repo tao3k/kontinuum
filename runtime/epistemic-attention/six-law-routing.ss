@@ -97,9 +97,9 @@
        (swa-window : :fixnum)
        (batch : :fixnum)
        (is-tree : :fixnum)
-       (kv-write-epoch : :fixnum)
+       (emuu-kv-write-epoch : :fixnum)
        (route-epoch : :fixnum)
-       (kv-compaction-epoch : :fixnum)
+       (emuu-kv-compaction-epoch : :fixnum)
        (route-compaction-epoch : :fixnum)
        (n-blocks : :fixnum)
        (kept-blocks : :list)
@@ -109,8 +109,8 @@
        (fx= swa-window 0)
        (fx= batch 1)
        (fx= is-tree 0)
-       (fx= kv-write-epoch route-epoch)
-       (fx= kv-compaction-epoch route-compaction-epoch)
+       (fx= emuu-kv-write-epoch route-epoch)
+       (fx= emuu-kv-compaction-epoch route-compaction-epoch)
        (fx> n-blocks 0)
        (pair? kept-blocks)
        (let ((klen (length kept-blocks)))
@@ -189,9 +189,9 @@
        (swa-window : :fixnum)
        (batch : :fixnum)
        (is-tree : :fixnum)
-       (kv-write-epoch : :fixnum)
+       (emuu-kv-write-epoch : :fixnum)
        (route-epoch : :fixnum)
-       (kv-compaction-epoch : :fixnum)
+       (emuu-kv-compaction-epoch : :fixnum)
        (route-compaction-epoch : :fixnum)
        (n-blocks : :fixnum)
        (kept-blocks : :list)
@@ -199,5 +199,5 @@
        (observer-bytes : :fixnum)) => six-law-attention-dispatch-plan
   (.call SixLawAttentionPolicy. .plan-dispatch
          routing-track n-q-heads n-kv-heads swa-window batch is-tree
-         kv-write-epoch route-epoch kv-compaction-epoch route-compaction-epoch
+         emuu-kv-write-epoch route-epoch emuu-kv-compaction-epoch route-compaction-epoch
          n-blocks kept-blocks kv-bytes-per-block observer-bytes))

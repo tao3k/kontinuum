@@ -438,7 +438,7 @@
          (m-bits   (oopp-wave-plan-mass-thresh-bits plan))
          (k-flr    (oopp-wave-plan-k-floor plan))
          (max-stk  (oopp-wave-plan-max-streak plan))
-         (lkv      (gpu-prog-layer-kv-pos prog))
+         (lkv      (gpu-prog-layer-emuu-kv-pos prog))
          (zero-f   (f32->u32-bits 0.0)))
     (graph-tape-begin-oopp-wave! enc)
     ;; Op 0: Token Embedding at full `cb`

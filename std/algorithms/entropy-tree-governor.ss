@@ -50,6 +50,7 @@
   entropy-governor-set-b1-bytes!
   entropy-governor-tau-for-width
   entropy-governor-select-width
+  entropy-governor-observe-silicon-entropy!
   entropy-governor-admit-cold-probe?
   entropy-governor-observe-wave!
   entropy-governor-verify-and-observe-quotient-wave!
@@ -297,7 +298,11 @@
    (quotient-waves        : :fixnum)
    (quotient-rejected     : :fixnum)
    (quotient-extra-toks   : :fixnum)
-   (last-byzantine-digest : :fixnum))
+   (last-byzantine-digest : :fixnum)
+   ;; Live silicon Shannon entropy feedback (`Theorems IE-3a..3c`, appended at tail for ABI!)
+   (live-h-valid?         : :boolean)
+   (live-h-ewma           : :flonum)
+   (live-h-throttles      : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-tree-governor)
@@ -321,7 +326,7 @@
     (if has-moe? 1.95 2.00)
     (if has-moe? 2.45 2.16)
     (if has-moe? 3.60 3.29)
-    0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0))
+    0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
   (using (g gov :- entropy-tree-governor)
@@ -330,7 +335,8 @@
     (set! g.total-wave-ms 0.0) (set! g.total-obs-ms 0.0)
     (set! g.high-surprisal-b1 0) (set! g.observer-throttles 0)
     (set! g.quotient-waves 0) (set! g.quotient-rejected 0)
-    (set! g.quotient-extra-toks 0) (set! g.last-byzantine-digest 0))
+    (set! g.quotient-extra-toks 0) (set! g.last-byzantine-digest 0)
+    (set! g.live-h-valid? #f) (set! g.live-h-ewma 0.0) (set! g.live-h-throttles 0))
   (void))
 
 (def (entropy-governor-set-b1-bytes! (gov : entropy-tree-governor) (bytes : :flonum)) => :void
@@ -413,9 +419,32 @@
             (make-entropy-width-decision
               best-b root-h-bits tier best-el best-c best-g (fl/ best-c best-el) best-ok?)))))))
 
+;; Feed fresh live silicon Shannon entropy (from `LogitEntropySensor.` or
+;; `ExactBitplaneLmHeadPruner.` exact margin) with asymmetric fail-closed EWMA:
+;;   - Non-finite or `< 0.0` fails closed to `16.0 bits`.
+;;   - High surprisal (`> 3.50 bits`) snaps upward in `0` waves.
+;;   - Calm waves decay smoothly (`0.75 * old + 0.25 * h`) to prevent jitter.
+(def (entropy-governor-observe-silicon-entropy!
+       (gov : entropy-tree-governor)
+       (h-bits : :flonum)) => :flonum
+  (using (g gov :- entropy-tree-governor)
+    (let* ((eff-h (if (or (not (flfinite? h-bits)) (fl< h-bits 0.0)) 16.0 h-bits))
+           (next  (cond
+                    ((not g.live-h-valid?) eff-h)
+                    ((fl> eff-h +entropy-tier2-max-bits+) (flmax g.live-h-ewma eff-h))
+                    (else (fl+ (fl* 0.75 g.live-h-ewma) (fl* 0.25 eff-h))))))
+      (set! g.live-h-valid? #t)
+      (set! g.live-h-ewma next)
+      next)))
+
 ;; Fast cold-probe gate for suffix/n-gram waves (eliminates negative-ROI cold
-;; probes like `w14 = 75.2ms` for 2 tokens on high-surprisal pure prose!):
-;; Admits a width-`B` suffix wave iff calibrated expected length strictly beats `tau(B)`.
+;; probes on high-surprisal creative prose — `Theorems IE-3a..3c`):
+;;   - Unconditionally preserves `cand-width <= 1`, `hot-streak?`, `strong-cons?`.
+;;   - Rejects negative-ROI cold probes (`match-len < 3`, i.e., weak unigram/bigram)
+;;     whenever live silicon entropy exceeds `3.50 bits` (`tier3-high-surprisal`),
+;;     while preserving exact `match-len >= 3` verbatim trigram matches!
+;;   - Continuously modulates `match-len <= 2` cold acceptance prior when live
+;;     silicon entropy is in `(1.00, 3.50] bits`.
 (def (entropy-governor-admit-cold-probe? (gov : entropy-tree-governor)
                                          (match-len : :fixnum)
                                          (cand-width : :fixnum)
@@ -423,16 +452,25 @@
                                          (strong-cons? : :boolean))
   => :boolean
   (using (g gov :- entropy-tree-governor)
-    (if (or (fx<= cand-width 1) hot-streak? strong-cons? (fx>= match-len 3))
-      #t
-      ;; Cold match-len <= 2: estimate geometric chain alpha from match-len & kappa
-      (let* ((alpha (fl* g.kappa-ewma (if (fx>= match-len 2) 0.58 0.35)))
-             (el    (if (fl>= alpha 0.999)
-                      (exact->inexact cand-width)
-                      (fl/ (fl- 1.0 (:- (expt alpha (exact->inexact cand-width)) :flonum))
-                           (fl- 1.0 alpha))))
-             (tau   (entropy-governor-tau-for-width g cand-width)))
-        (fl> el (fl* tau (fl+ 1.0 g.margin-eps)))))))
+    (cond
+      ((or (fx<= cand-width 1) hot-streak? strong-cons?)
+       #t)
+      ((and g.live-h-valid? (fl> g.live-h-ewma +entropy-tier2-max-bits+) (fx< match-len 3))
+       (set! g.live-h-throttles (fx+ g.live-h-throttles 1))
+       #f)
+      ((fx>= match-len 3)
+       #t)
+      (else
+       (let* ((h-scale (if (and g.live-h-valid? (fl> g.live-h-ewma +entropy-tier1-max-bits+))
+                         (flmax 0.25 (fl- 1.0 (fl* 0.15 g.live-h-ewma)))
+                         1.0))
+              (alpha   (fl* (fl* g.kappa-ewma h-scale) (if (fx>= match-len 2) 0.58 0.35)))
+              (el      (if (fl>= alpha 0.999)
+                         (exact->inexact cand-width)
+                         (fl/ (fl- 1.0 (:- (expt alpha (exact->inexact cand-width)) :flonum))
+                              (fl- 1.0 alpha))))
+              (tau     (entropy-governor-tau-for-width g cand-width)))
+         (fl> el (fl* tau (fl+ 1.0 g.margin-eps))))))))
 
 ;; Observe actual wave execution outcome, updating online `tau(B)`, calibration
 ;; `kappa`, and cumulative `BPAT` (Bytes-per-Accepted-Token) telemetry.
@@ -629,6 +667,9 @@
         (quotient-rejected     . ,g.quotient-rejected)
         (quotient-extra-toks   . ,g.quotient-extra-toks)
         (last-byzantine-digest . ,g.last-byzantine-digest)
+        (live-h-valid?         . ,g.live-h-valid?)
+        (live-h-ewma           . ,g.live-h-ewma)
+        (live-h-throttles      . ,g.live-h-throttles)
         (obs-time-ratio        . ,(if (fl> g.total-wave-ms 0.0)
                                     (fl/ g.total-obs-ms g.total-wave-ms)
                                     0.0))))))
@@ -644,6 +685,7 @@
   observer-ok?:                  entropy-observer-admissible?
   build-tree!:                   entropy-build-optimal-tree!
   select-width:                  entropy-governor-select-width
+  observe-silicon-entropy!:      entropy-governor-observe-silicon-entropy!
   observe-wave!:                 entropy-governor-observe-wave!
   token-chain-digest:            fnv1a-token-chain-digest
   quotient-verify:               verify-idempotent-quotient-wave

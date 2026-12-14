@@ -13,6 +13,7 @@
         "canonical-quotient-verifier"
         "causal-spec"
         "cegar-early-exit-driver"
+        "certified-envelope-sync"
         "superstage-fusion-rewriter"
         "composable-rewriter-stack"
         "concurrent-batch-server"

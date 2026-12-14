@@ -63,7 +63,7 @@
                (lambda () (gpu-prog-runtime-bufs prog)))))
     (graph-tape-set-oopp-kv-hooks!
       enc
-      (lambda () (gpu-prog-layer-kv-pos prog))
+      (lambda () (gpu-prog-layer-emuu-kv-pos prog))
       (lambda () (gpu-prog-oopp-compacted? prog))
       (lambda () (gpu-prog-oopp-attn-lidx prog)))
     enc))
@@ -614,7 +614,7 @@
                                      (when (and (= rc 0) (> bn 0))
                                        (exact-lmhead-pruner-update-seeds! p (%s32->list out-preds bn))))))
                                rc))
-        .compact-kv-plan!: (lambda (plan-u8) (gpu-prog-compact-kv-plan! prog plan-u8))
+        .compact-kv-plan!: (lambda (plan-u8) (gpu-prog-compact-emuu-kv-plan! prog plan-u8))
         .recur-snapshot!:  (lambda () (gpu-prog-recur-snapshot! prog))
         .recur-restore!:   (lambda () (gpu-prog-recur-restore! prog))
         .recur-replay!:    (lambda (na . rest)

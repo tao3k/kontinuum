@@ -28,14 +28,17 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/epistemic-attention/entropy-certificate-governor
         :tao3k/kontinuum/runtime/decode/certified-super32-driver
         :tao3k/kontinuum/runtime/decode/holographic-router-tap
         :tao3k/kontinuum/runtime/decode/holographic-moe-corouter
         :tao3k/kontinuum/runtime/decode/logit-entropy-sensor
+        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 
@@ -66,6 +69,7 @@
   epistemic-chat-attach-logit-entropy-sensor!
   epistemic-chat-detach-logit-entropy-sensor!
   epistemic-chat-poll-live-entropy!
+  epistemic-chat-poll-dual-sensor-entropy!
   epistemic-chat-logit-entropy-sensor-stats
   with-epistemic-chat-logit-entropy-sensor
   epistemic-chat-attach-autonomous-entropy-loop!
@@ -360,6 +364,30 @@
       (logit-entropy-sensor-poll-wave! (:- sens logit-entropy-sensor) B)
       (values #f 0.0 0.0 0.0))))
 
+;; Zero-blind-spot dual-sensor silicon entropy poller (`Theorems IE-2a..IE-2d`):
+;;   1. Prefers fresh `LogitEntropySensor.` (`gpuWaves > lastSeenGpuWaves`, op 20 ran).
+;;   2. Falls back to fresh `ExactBitplaneLmHeadPruner.` (`prunerWaveNonce > lastPrunerNonce`)
+;;      reading `4 B` exact `out_margin[0]` (`0 B` extra weight DRAM, `0` extra GPU dispatches!)
+;;      so `B = 1` pruned `Q6_K` steps (`Gemma-4-26B-A4B`) achieve 100% silicon entropy coverage!
+;;   3. Returns `#f` (`'none`) when neither nonce advanced (never replays stale waves).
+(def (epistemic-chat-poll-dual-sensor-entropy!
+       (drv : epistemic-chat-driver)
+       (B : :fixnum := 1)
+       (last-pruner-nonce : :fixnum := 0))
+  (let-values (((fresh? max-h spine-h min-mrg) (epistemic-chat-poll-live-entropy! drv B)))
+    (if fresh?
+      (values #t max-h spine-h min-mrg 'logit-sensor last-pruner-nonce)
+      (let ((prn (jacobi-device-driver-pruner-opt (epistemic-chat-driver-jdrv drv))))
+        (if (exact-lmhead-pruner? prn)
+          (let* ((p   (:- prn exact-lmhead-pruner))
+                 (cur (exact-lmhead-pruner-wave-nonce p)))
+            (if (fx> cur last-pruner-nonce)
+              (let* ((mrg (exact-lmhead-pruner-last-margin p 0))
+                     (h   (exact-margin->conservative-entropy-bits mrg)))
+                (values #t h h mrg 'pruner-margin cur))
+              (values #f 0.0 0.0 0.0 'none last-pruner-nonce)))
+          (values #f 0.0 0.0 0.0 'none last-pruner-nonce))))))
+
 (def (epistemic-chat-logit-entropy-sensor-stats (drv : epistemic-chat-driver))
   (let ((sens (epistemic-chat-logit-entropy-sensor drv)))
     (and sens (logit-entropy-sensor-stats (:- sens logit-entropy-sensor)))))
@@ -372,24 +400,30 @@
         (when sens (epistemic-chat-detach-logit-entropy-sensor! drv))))))
 
 ;; Close the live autonomous Law 1 -> Law 7 -> Law 8 feedback loop on BOTH `B = 1`
-;; streaming decode AND `K = 1` `M-Cone` parallel subgoals: every completed decode wave
-;; polls fresh GPU Block-Max Shannon Entropy `max-h` from `LogitEntropySensor.` and
-;; feeds it directly into `gov` (`EntropyCertificateContinuumGovernor.`) to update
-;; `CertifiedSuper32` + `HolographicMoeCoRouter.` ONLY on real tier transitions!
+;; streaming decode AND `K = 1` `M-Cone` parallel subgoals with ZERO blind spots:
+;; every completed wave polls fresh dual-sensor silicon entropy (`LogitEntropySensor.`
+;; OR `ExactBitplaneLmHeadPruner.` exact margin) and feeds BOTH:
+;;   1. `gov` (`EntropyCertificateContinuumGovernor.`) -> Law 7 KV + Law 8 MoE tiers, AND
+;;   2. `drv`'s `EntropyTreeGovernor.` -> Law 1 cold-probe admission guard!
 (def (epistemic-chat-attach-autonomous-entropy-loop!
        (drv : epistemic-chat-driver)
        (gov : entropy-cert-governor))
-  (let ((sens (epistemic-chat-attach-logit-entropy-sensor! drv)))
-    (if (not sens)
+  (let* ((sens   (epistemic-chat-attach-logit-entropy-sensor! drv))
+         (prn    (jacobi-device-driver-pruner-opt (epistemic-chat-driver-jdrv drv)))
+         (has-p? (exact-lmhead-pruner? prn)))
+    (if (and (not sens) (not has-p?))
       #f
-      (begin
+      (let ((last-pn (if has-p? (exact-lmhead-pruner-wave-nonce (:- prn exact-lmhead-pruner)) 0))
+            (egov    (epistemic-wave-session-entropy-gov (epistemic-chat-driver-wave-sess drv))))
         (set! (epistemic-chat-driver-wave-entropy-hook drv)
           (lambda (eff-b)
-            (let-values (((fresh? max-h _spine-h _min-mrg)
-                          (epistemic-chat-poll-live-entropy! drv eff-b)))
+            (let-values (((fresh? max-h spine-h _min-mrg _src nxt-pn)
+                          (epistemic-chat-poll-dual-sensor-entropy! drv eff-b last-pn)))
+              (set! last-pn nxt-pn)
               (when fresh?
+                (entropy-governor-observe-silicon-entropy! egov spine-h)
                 (epistemic-chat-apply-entropy-governor-wave! drv gov max-h)))))
-        sens))))
+        (or sens prn)))))
 
 (def (epistemic-chat-detach-autonomous-entropy-loop! (drv : epistemic-chat-driver)) => :void
   (set! (epistemic-chat-driver-wave-entropy-hook drv) #f)
@@ -463,6 +497,7 @@
   attach-entropy-sensor!: epistemic-chat-attach-logit-entropy-sensor!
   detach-entropy-sensor!: epistemic-chat-detach-logit-entropy-sensor!
   poll-live-entropy!:     epistemic-chat-poll-live-entropy!
+  poll-dual-sensor!:      epistemic-chat-poll-dual-sensor-entropy!
   entropy-sensor-stats:   epistemic-chat-logit-entropy-sensor-stats
   attach-auto-entropy!:   epistemic-chat-attach-autonomous-entropy-loop!
   detach-auto-entropy!:   epistemic-chat-detach-autonomous-entropy-loop!

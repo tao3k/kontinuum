@@ -107,7 +107,7 @@
   gpu-prog-shared-encoder-cell
   gpu-prog-shared-tape-encoder!
   gpu-prog-oopp-state-buf
-  gpu-prog-layer-kv-pos
+  gpu-prog-layer-emuu-kv-pos
   gpu-prog-oopp-compacted?
   gpu-prog-set-oopp-compacted!
   gpu-prog-oopp-layer-meta
@@ -116,10 +116,9 @@
   gpu-prog-advance-oopp-pos!
   gpu-prog-snapshot-oopp-cursors
   gpu-prog-restore-oopp-cursors!
-  gpu-prog-kv-write-epoch
-  gpu-prog-bump-kv-write-epoch!
-  gpu-prog-kv-compaction-epoch
-  gpu-prog-bump-kv-compaction-epoch!
+  gpu-prog-emuu-kv-write-epoch gpu-prog-bump-emuu-kv-write-epoch! gpu-prog-bump-emuu-kv-tail-epoch!
+  gpu-prog-emuu-kv-compaction-epoch gpu-prog-bump-emuu-kv-compaction-epoch!
+  gpu-prog-emuu-kv-prefix-epoch gpu-prog-bump-emuu-kv-prefix-epoch!
   gpu-prog-set-stage-slot!
   f32->u32-bits)
 
@@ -221,11 +220,11 @@
    shared-enc-cell
    ;; Platform-derived dynamic wave batch capacity & OOPP pyramidal compaction state
    batch-cap
-   oopp-state-buf layer-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
+   oopp-state-buf layer-emuu-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
    ;; N=2 async double-buffered staging banks (`slot 0` primary / `slot 1` alt) + max H cache
    toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?
-   ;; Monotonic KV write & compaction/rewind epochs for Super32 incremental freshness validation
-   kv-write-epoch kv-compaction-epoch)
+   ;; Monotonic KV write, compaction & prefix-invalidation epochs (appended at tail for ABI!)
+   emuu-kv-write-epoch emuu-kv-compaction-epoch emuu-kv-prefix-epoch)
   transparent: #t)
 
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
@@ -273,7 +272,7 @@
                 (create-shared-encoder-cell 'gpu-program-shared-encoder)
                 init-b
                 -1 (make-u32vector 64 0) #f #f '#() (make-u32vector init-b 0)
-                -1 -1 -1 0 0 #f #f 1 1))
+                -1 -1 -1 0 0 #f #f 1 1 1))
            (toks-b  (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (toks-b1 (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (plan-b  (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
@@ -556,10 +555,10 @@
 
 (def (gpu-prog-reset! prog)
   (set! (gpu-program-pos prog) 0)
-  (gpu-prog-bump-kv-write-epoch! prog)
-  (gpu-prog-bump-kv-compaction-epoch! prog)
+  (gpu-prog-bump-emuu-kv-write-epoch! prog)
+  (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
   (set! (gpu-program-stage-slot prog) 0)
-  (let ((lkv (gpu-program-layer-kv-pos prog)))
+  (let ((lkv (gpu-program-layer-emuu-kv-pos prog)))
     (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))
   (set! (gpu-program-oopp-compacted? prog) #f)
   (set! (gpu-program-last-plan-linear? prog) #f)
@@ -639,32 +638,36 @@
       (set! (gpu-program-recur-gdn-qkv prog) (list->vector (reverse gdn-qkv)))
       (set! (gpu-program-recur-gdn-ba prog)  (list->vector (reverse gdn-ba))))))
 
-(def (gpu-prog-kv-write-epoch prog) => :fixnum
-  (:- (gpu-program-kv-write-epoch prog) :fixnum))
-
-(def (gpu-prog-bump-kv-write-epoch! prog) => :fixnum
-  (let ((nxt (fx+ (:- (gpu-program-kv-write-epoch prog) :fixnum) 1)))
-    (set! (gpu-program-kv-write-epoch prog) nxt)
-    nxt))
-
-(def (gpu-prog-kv-compaction-epoch prog) => :fixnum
-  (:- (gpu-program-kv-compaction-epoch prog) :fixnum))
-
-(def (gpu-prog-bump-kv-compaction-epoch! prog) => :fixnum
-  (let ((nxt (fx+ (:- (gpu-program-kv-compaction-epoch prog) :fixnum) 1)))
-    (set! (gpu-program-kv-compaction-epoch prog) nxt)
-    nxt))
+(def (gpu-prog-emuu-kv-write-epoch prog) => :fixnum (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum))
+;; Fail-closed default write-epoch bump: invalidates BOTH write & prefix epochs!
+(def (gpu-prog-bump-emuu-kv-write-epoch! prog) => :fixnum
+  (let ((nxt (fx+ (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum) 1)))
+    (set! (gpu-program-emuu-kv-write-epoch prog) nxt) (gpu-prog-bump-emuu-kv-prefix-epoch! prog) nxt))
+;; Monotonic tail-append bump (`[pos0 .. pos0+n)`): preserves `emuu-kv-prefix-epoch` for O(1) envelope reuse!
+(def (gpu-prog-bump-emuu-kv-tail-epoch! prog) => :fixnum
+  (let ((nxt (fx+ (:- (gpu-program-emuu-kv-write-epoch prog) :fixnum) 1)))
+    (set! (gpu-program-emuu-kv-write-epoch prog) nxt) nxt))
+(def (gpu-prog-emuu-kv-compaction-epoch prog) => :fixnum (:- (gpu-program-emuu-kv-compaction-epoch prog) :fixnum))
+(def (gpu-prog-bump-emuu-kv-compaction-epoch! prog) => :fixnum
+  (let ((nxt (fx+ (:- (gpu-program-emuu-kv-compaction-epoch prog) :fixnum) 1)))
+    (set! (gpu-program-emuu-kv-compaction-epoch prog) nxt) nxt))
+(def (gpu-prog-emuu-kv-prefix-epoch prog) => :fixnum (:- (gpu-program-emuu-kv-prefix-epoch prog) :fixnum))
+(def (gpu-prog-bump-emuu-kv-prefix-epoch! prog) => :fixnum
+  (let ((nxt (fx+ (:- (gpu-program-emuu-kv-prefix-epoch prog) :fixnum) 1)))
+    (set! (gpu-program-emuu-kv-prefix-epoch prog) nxt) nxt))
 
 (def (gpu-prog-pos prog) (gpu-program-pos prog))
 (def (gpu-prog-set-pos! prog np)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (let* ((old (gpu-program-pos prog))
-           (lkv (gpu-program-layer-kv-pos prog))
+           (lkv (gpu-program-layer-emuu-kv-pos prog))
            (len (u32vector-length lkv)))
       (set! (gpu-program-pos prog) np)
-      (gpu-prog-bump-kv-write-epoch! prog)
-      (when (or (= np 0) (< np old))
-        (gpu-prog-bump-kv-compaction-epoch! prog))
+      (if (or (= np 0) (< np old))
+        (begin
+          (gpu-prog-bump-emuu-kv-write-epoch! prog)
+          (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
+        (gpu-prog-bump-emuu-kv-tail-epoch! prog))
       (cond
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
@@ -686,7 +689,7 @@
   (set! (gpu-program-stage-slot prog) (bitwise-and slot 1))
   (set! (gpu-program-last-plan-linear? prog) #f))
 (def (gpu-prog-oopp-state-buf prog) (%active-oopp-buf prog))
-(def (gpu-prog-layer-kv-pos prog) (gpu-program-layer-kv-pos prog))
+(def (gpu-prog-layer-emuu-kv-pos prog) (gpu-program-layer-emuu-kv-pos prog))
 (def (gpu-prog-oopp-compacted? prog) (gpu-program-oopp-compacted? prog))
 (def (gpu-prog-set-oopp-compacted! prog flag) (set! (gpu-program-oopp-compacted? prog) (and flag #t)))
 (def (gpu-prog-oopp-layer-meta prog) (gpu-program-oopp-layer-meta prog))
@@ -696,19 +699,21 @@
   (set! (gpu-program-oopp-attn-lidx prog) attn-lidx))
 (def (gpu-prog-advance-oopp-pos! prog cb layer-tokens-vec)
   (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) cb))
-  (gpu-prog-bump-kv-write-epoch! prog)
-  (let* ((lkv (gpu-program-layer-kv-pos prog))
+  (let* ((lkv (gpu-program-layer-emuu-kv-pos prog))
          (nl  (min (u32vector-length lkv) (vector-length layer-tokens-vec)))
          (comp? (gpu-program-oopp-compacted? prog)))
     (do ((l 0 (+ l 1))) ((= l nl))
       (let ((bl (vector-ref layer-tokens-vec l)))
         (u32vector-set! lkv l (+ (u32vector-ref lkv l) bl))
         (when (< bl cb) (set! comp? #t))))
-    (when comp?
-      (set! (gpu-program-oopp-compacted? prog) #t)
-      (gpu-prog-bump-kv-compaction-epoch! prog))))
+    (if comp?
+      (begin
+        (set! (gpu-program-oopp-compacted? prog) #t)
+        (gpu-prog-bump-emuu-kv-write-epoch! prog)
+        (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
+      (gpu-prog-bump-emuu-kv-tail-epoch! prog))))
 (def (gpu-prog-snapshot-oopp-cursors prog)
-  (let* ((src (gpu-program-layer-kv-pos prog))
+  (let* ((src (gpu-program-layer-emuu-kv-pos prog))
          (len (u32vector-length src))
          (cp  (make-u32vector len 0)))
     (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
@@ -716,9 +721,9 @@
 (def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
   (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
     (set! (gpu-program-pos prog) np)
-    (gpu-prog-bump-kv-write-epoch! prog)
-    (gpu-prog-bump-kv-compaction-epoch! prog)
-    (let ((dst (gpu-program-layer-kv-pos prog)))
+    (gpu-prog-bump-emuu-kv-write-epoch! prog)
+    (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
+    (let ((dst (gpu-program-layer-emuu-kv-pos prog)))
       (if (u32vector? lkv-snap)
         (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))
           (do ((i 0 (+ i 1))) ((= i n)) (u32vector-set! dst i (u32vector-ref lkv-snap i))))

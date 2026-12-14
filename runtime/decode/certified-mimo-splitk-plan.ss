@@ -114,7 +114,11 @@
    (active-splitk? : :boolean)
    (exact-waves   : :fixnum)
    (coll-waves    : :fixnum)
-   (freed?        : :boolean))
+   (freed?        : :boolean)
+   ;; Per-dyadic-batch-class cached Split-K `(P_ex, P_mid)` (`cls 0..4` for `B in {1,2,4,8,16}`)
+   ;; so alternating `B=1 <-> B=4 <-> B=8 <-> B=16` NEVER wipes the tape cache!
+   (cls-p-ex      : :u32vector)
+   (cls-p-mid     : :u32vector))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#certified-mimo-splitk-bundle)
@@ -141,7 +145,7 @@
     (if (not has-layers?)
       (make-certified-mimo-splitk-bundle
         pe128 pe256 pe512 pa128 pa256 pa512 pm128 pm256 pm512 pred
-        -1 -1 0 1 1 #f 0 0 #f)
+        -1 -1 0 1 1 #f 0 0 #f (make-u32vector 5 0) (make-u32vector 5 0))
       (let* ((po-b  (fx* max-batch max-hq +certified-mimo-max-total-splits+ max-d 4))
              (pml-b (fx* max-batch max-hq +certified-mimo-max-total-splits+ 8))
              (po    (gpu-prog-alloc-raw-buf! prog (fxmax 256 po-b) 0))
@@ -152,7 +156,8 @@
           (error "certified-mimo-bundle-resolve!: failed to allocate Split-K scratch" po pml))
         (make-certified-mimo-splitk-bundle
           pe128 pe256 pe512 pa128 pa256 pa512 pm128 pm256 pm512 pred
-          po pml (fx+ po-b pml-b) 1 1 #f 0 0 #f)))))
+          po pml (fx+ po-b pml-b) 1 1 #f 0 0 #f
+          (make-u32vector 5 0) (make-u32vector 5 0))))))
 
 (def (certified-mimo-bundle-free! prog (m : certified-mimo-splitk-bundle)) => :void
   (using (mb m :- certified-mimo-splitk-bundle)
@@ -162,27 +167,48 @@
       (when (fx>= mb.part-ml-bid 0) (gpu-prog-free-buf! prog mb.part-ml-bid))))
   (void))
 
-;; Update coarse Split-K tier state before wave submission; returns `#t` iff tape invalidation is needed.
+(def (%dyadic-cls-and-cap (B : :fixnum))
+  (cond
+    ((fx<= B 1) (values 0 1))
+    ((fx<= B 2) (values 1 2))
+    ((fx<= B 4) (values 2 4))
+    ((fx<= B 8) (values 3 8))
+    (else       (values 4 16))))
+
+;; Update per-dyadic-class Split-K tier state before wave submission.
+;; Returns `#t` ONLY when Split-K toggles `#f <-> #t` OR this specific dyadic
+;; batch class's `(P_ex, P_mid)` actually changed (e.g. context grew into a new
+;; sequence tier) — NEVER when alternating `B = 1 <-> B = 2/4/8/16`!
 (def (certified-mimo-bundle-prepare-wave!
        (m : certified-mimo-splitk-bundle)
        (B : :fixnum) (seq-len : :fixnum) (hist-blks : :fixnum)
        (sink-blks : :fixnum) (local-blks : :fixnum)
        (h-q : :fixnum) (h-kv : :fixnum) (head-dim : :fixnum)) => :boolean
   (using (mb m :- certified-mimo-splitk-bundle)
-    (let* ((use-sk? (and (not mb.freed?) (fx>= mb.part-o-bid 0)
-                         (certified-mimo-use-splitk? B seq-len)))
-           (gsize   (fxquotient h-q (fxmax 1 h-kv)))
-           (n-mid   (fxmax 0 (fx- hist-blks (fx+ sink-blks local-blks))))
-           (p-ex    (if use-sk? (certified-mimo-select-exact-splits seq-len h-kv gsize B head-dim) 1))
-           (p-mid   (if use-sk? (certified-mimo-select-mid-splits n-mid h-kv gsize B head-dim) 1))
-           (changed? (or (not (eq? use-sk? mb.active-splitk?))
-                         (and use-sk?
-                              (or (not (fx= p-ex mb.active-p-ex))
-                                  (not (fx= p-mid mb.active-p-mid)))))))
-      (set! mb.active-splitk? use-sk?)
-      (set! mb.active-p-ex p-ex)
-      (set! mb.active-p-mid p-mid)
-      changed?)))
+    (let-values (((cls b-cap) (%dyadic-cls-and-cap B)))
+      (let* ((use-sk? (and (not mb.freed?) (fx>= mb.part-o-bid 0)
+                           (certified-mimo-use-splitk? B seq-len)))
+             (gsize   (fxquotient h-q (fxmax 1 h-kv)))
+             (n-mid   (fxmax 0 (fx- hist-blks (fx+ sink-blks local-blks))))
+             (p-ex    (if use-sk? (certified-mimo-select-exact-splits seq-len h-kv gsize b-cap head-dim) 1))
+             (p-mid   (if use-sk? (certified-mimo-select-mid-splits n-mid h-kv gsize b-cap head-dim) 1))
+             (toggled? (not (eq? use-sk? mb.active-splitk?)))
+             (old-ex   (u32vector-ref mb.cls-p-ex cls))
+             (old-mid  (u32vector-ref mb.cls-p-mid cls))
+             (cls-chg? (and use-sk? (not toggled?) (fx> old-ex 0)
+                            (or (not (fx= p-ex old-ex))
+                                (not (fx= p-mid old-mid))))))
+        (when (or toggled? cls-chg?)
+          (do ((k 0 (fx+ k 1))) ((fx>= k 5))
+            (u32vector-set! mb.cls-p-ex k 0)
+            (u32vector-set! mb.cls-p-mid k 0)))
+        (when use-sk?
+          (u32vector-set! mb.cls-p-ex cls p-ex)
+          (u32vector-set! mb.cls-p-mid cls p-mid))
+        (set! mb.active-splitk? use-sk?)
+        (set! mb.active-p-ex p-ex)
+        (set! mb.active-p-mid p-mid)
+        (or toggled? cls-chg?)))))
 
 (def (%sel-pso (d : :fixnum) (p128 : :fixnum) (p256 : :fixnum) (p512 : :fixnum)) => :fixnum
   (case d ((128) p128) ((256) p256) ((512) p512) (else -1)))

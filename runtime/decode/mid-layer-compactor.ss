@@ -247,8 +247,8 @@
   (let* ((prog    (mid-layer-compactor-prog comp))
          (exit-op (mid-layer-compaction-site-exit-op (mid-layer-compactor-site comp)))
          (nops    (gpu-prog-op-count prog))
-         (rc1     (gpu-prog-compact-kv-plan! prog prefix-plan-u8 0 exit-op))
-         (rc2     (gpu-prog-compact-kv-plan! prog tail-plan-u8 exit-op nops)))
+         (rc1     (gpu-prog-compact-emuu-kv-plan! prog prefix-plan-u8 0 exit-op))
+         (rc2     (gpu-prog-compact-emuu-kv-plan! prog tail-plan-u8 exit-op nops)))
     (if (and (= rc1 0) (= rc2 0)) 0 (if (not (= rc1 0)) rc1 rc2))))
 
 (.def (MidLayerDeadBranchCompactor. self [AlgorithmEngineBase.])

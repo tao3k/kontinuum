@@ -6,7 +6,7 @@
 ;;;   1) Chunked F-Streaming Persistent Multi-Layer `Q4_0` CPS FFN Megakernel
 ;;;      with automatic safe fallback to the bit-identical `3*L` reference tape.
 ;;;   2) GQA Super32 Directed-Affine IEEE-754 Machine-Epsilon Annihilation with
-;;;      strict `kv-write-epoch` freshness gating (zero stale-bounds false skip).
+;;;      strict `emuu-kv-write-epoch` freshness gating (zero stale-bounds false skip).
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/decode/device-cps-annihilation-driver
 ;;;
@@ -270,15 +270,15 @@
 
 ;; Epoch-freshness and shape guard matching Lean 4 `super32AnnihilationAdmitted`.
 (def (device-gqa-super32-admit?
-       (kv-write-epoch : :fixnum)
+       (emuu-kv-write-epoch : :fixnum)
        (bounds-epoch : :fixnum)
        (h-q : :fixnum)
        (h-kv : :fixnum)
        (head-dim : :fixnum)
        (n-blocks : :fixnum)
-       kv-compaction-epoch: (kv-comp-ep : :fixnum := 1)
+       emuu-kv-compaction-epoch: (kv-comp-ep : :fixnum := 1)
        bounds-compaction-epoch: (b-comp-ep : :fixnum := 1)) => :boolean
-  (and (fx= bounds-epoch kv-write-epoch)
+  (and (fx= bounds-epoch emuu-kv-write-epoch)
        (fx= b-comp-ep kv-comp-ep)
        (fx>= h-kv 1)
        (fx>= h-q h-kv)
@@ -291,7 +291,7 @@
 ;; `super32IncrementalTailAdmitted` (Theorems 31 & 32).
 (def (device-gqa-super32-incremental-admit?
        (bounds-compaction-epoch : :fixnum)
-       (kv-compaction-epoch : :fixnum)
+       (emuu-kv-compaction-epoch : :fixnum)
        (bounds-epoch : :fixnum)
        (indexed-n-kv : :fixnum)
        (new-n-kv : :fixnum)
@@ -301,7 +301,7 @@
        (new-head-dim : :fixnum)
        (indexed-kv-cap : :fixnum)
        (new-kv-cap : :fixnum)) => :boolean
-  (and (fx= bounds-compaction-epoch kv-compaction-epoch)
+  (and (fx= bounds-compaction-epoch emuu-kv-compaction-epoch)
        (fx>= bounds-epoch 1)
        (fx>= indexed-n-kv 1)
        (fx< indexed-n-kv new-n-kv)
@@ -321,9 +321,9 @@
        (seq-len : :fixnum)
        (kv-cap : :fixnum)
        (swa-window : :fixnum)
-       (kv-write-epoch : :fixnum)
+       (emuu-kv-write-epoch : :fixnum)
        (bounds-epoch : :fixnum)
-       (kv-compaction-epoch : :fixnum)
+       (emuu-kv-compaction-epoch : :fixnum)
        (bounds-compaction-epoch : :fixnum)
        (indexed-n-kv : :fixnum)
        sink-blocks: (sink-blks : :fixnum := 2)
@@ -340,8 +340,8 @@
          (fx= (fxmodulo h-q h-kv) 0)
          (fx> seq-len 0)
          (fx<= seq-len eff-win)
-         (fx= kv-write-epoch bounds-epoch)
-         (fx= kv-compaction-epoch bounds-compaction-epoch)
+         (fx= emuu-kv-write-epoch bounds-epoch)
+         (fx= emuu-kv-compaction-epoch bounds-compaction-epoch)
          (fx= indexed-n-kv seq-len)
          (fx> n-blks (fx+ sink-blks local-blks)))))
 
@@ -483,8 +483,8 @@
     (let* ((eff-cap  (%gqa-effective-kv-cap kv-cap-in n-kv))
            (n-blocks (fxquotient (fx+ n-kv 31) 32))
            (cap-blks (fxquotient (fx+ eff-cap 31) 32))
-           (cur-ep   (gpu-prog-kv-write-epoch d.prog))
-           (cur-cep  (gpu-prog-kv-compaction-epoch d.prog))
+           (cur-ep   (gpu-prog-emuu-kv-write-epoch d.prog))
+           (cur-cep  (gpu-prog-emuu-kv-compaction-epoch d.prog))
            (tape     (make-u8vector +dev-disp-bytes+ 0))
            (bufs     (%gqa-super32-bufs q-bid k-bid v-bid kmin-bid kmax-bid o-bid d.stats-buf-id))
            (imms     (%gqa-super32-pack-imms
@@ -523,8 +523,8 @@
        local-blocks: (local-blks : :fixnum := 2)) => :boolean
   (using (d drv :- device-gqa-super32-driver)
     (let* ((eff-cap  (%gqa-effective-kv-cap kv-cap-in n-kv))
-           (cur-ep   (gpu-prog-kv-write-epoch d.prog))
-           (cur-cep  (gpu-prog-kv-compaction-epoch d.prog)))
+           (cur-ep   (gpu-prog-emuu-kv-write-epoch d.prog))
+           (cur-cep  (gpu-prog-emuu-kv-compaction-epoch d.prog)))
       (if (not (device-gqa-super32-incremental-admit?
                  d.bounds-compaction-epoch cur-cep d.bounds-epoch
                  d.indexed-n-kv n-kv
@@ -571,8 +571,8 @@
        local-blocks: (local-blks : :fixnum := 2))
   (using (d drv :- device-gqa-super32-driver)
     (let* ((eff-cap (%gqa-effective-kv-cap kv-cap-in n-kv))
-           (cur-ep  (gpu-prog-kv-write-epoch d.prog))
-           (cur-cep (gpu-prog-kv-compaction-epoch d.prog)))
+           (cur-ep  (gpu-prog-emuu-kv-write-epoch d.prog))
+           (cur-cep (gpu-prog-emuu-kv-compaction-epoch d.prog)))
       (cond
         ((and (fx= d.bounds-epoch cur-ep)
               (fx= d.bounds-compaction-epoch cur-cep)
@@ -601,7 +601,7 @@
                    kv-cap: eff-cap scale: scale cutoff: cutoff
                    sink-blocks: sink-blks local-blocks: local-blks)))))))
 
-;; Execute GQA attention with strict `kv-write-epoch` + `kv-compaction-epoch`
+;; Execute GQA attention with strict `emuu-kv-write-epoch` + `emuu-kv-compaction-epoch`
 ;; freshness enforcement. When `auto-rebuild?: #t`, automatically selects O(1)
 ;; incremental tail update on monotonic append or full rebuild on compaction.
 (def (device-gqa-super32-exec!
@@ -628,8 +628,8 @@
                        cutoff))
            (n-blocks (fxquotient (fx+ n-kv 31) 32))
            (cap-blks (fxquotient (fx+ eff-cap 31) 32))
-           (cur-ep   (gpu-prog-kv-write-epoch d.prog))
-           (cur-cep  (gpu-prog-kv-compaction-epoch d.prog)))
+           (cur-ep   (gpu-prog-emuu-kv-write-epoch d.prog))
+           (cur-cep  (gpu-prog-emuu-kv-compaction-epoch d.prog)))
       (when (and auto-rebuild?
                  (not force-ref?)
                  (or (not (fx= d.bounds-epoch cur-ep))
@@ -646,7 +646,7 @@
                             (fx= d.indexed-kv-cap eff-cap)
                             (device-gqa-super32-admit?
                               cur-ep d.bounds-epoch h-q h-kv head-dim n-blocks
-                              kv-compaction-epoch: cur-cep
+                              emuu-kv-compaction-epoch: cur-cep
                               bounds-compaction-epoch: d.bounds-compaction-epoch)))
              (pso      (if use-ann? d.p-ann-strided d.p-ref-strided))
              (tape     (make-u8vector +dev-disp-bytes+ 0))
@@ -674,11 +674,11 @@
 
 (def (device-gqa-super32-stats (drv : device-gqa-super32-driver)) => :list
   (using (d drv :- device-gqa-super32-driver)
-    (let ((cur-ep  (gpu-prog-kv-write-epoch d.prog))
-          (cur-cep (gpu-prog-kv-compaction-epoch d.prog)))
-      `((kv-write-epoch          . ,cur-ep)
+    (let ((cur-ep  (gpu-prog-emuu-kv-write-epoch d.prog))
+          (cur-cep (gpu-prog-emuu-kv-compaction-epoch d.prog)))
+      `((emuu-kv-write-epoch          . ,cur-ep)
         (bounds-epoch            . ,d.bounds-epoch)
-        (kv-compaction-epoch     . ,cur-cep)
+        (emuu-kv-compaction-epoch     . ,cur-cep)
         (bounds-compaction-epoch . ,d.bounds-compaction-epoch)
         (indexed-n-kv            . ,d.indexed-n-kv)
         (indexed-kv-cap          . ,d.indexed-kv-cap)
@@ -720,8 +720,8 @@
           (s s32-drv :- device-gqa-super32-driver))
     (let* ((eff-cap  (%gqa-effective-kv-cap kv-cap-in n-kv))
            (n-blocks (fxquotient (fx+ n-kv 31) 32))
-           (cur-ep   (gpu-prog-kv-write-epoch s.prog))
-           (cur-cep  (gpu-prog-kv-compaction-epoch s.prog))
+           (cur-ep   (gpu-prog-emuu-kv-write-epoch s.prog))
+           (cur-cep  (gpu-prog-emuu-kv-compaction-epoch s.prog))
            (mimo-ok? (mimo-coalesce-plan-admissible?
                        has-rec? streams prefix-len max-lane-need min-kv-cap
                        gdn-banked?: gdn-banked?))
@@ -733,7 +733,7 @@
                           (fx= s.indexed-kv-cap eff-cap)
                           (device-gqa-super32-admit?
                             cur-ep s.bounds-epoch h-q h-kv head-dim n-blocks
-                            kv-compaction-epoch: cur-cep
+                            emuu-kv-compaction-epoch: cur-cep
                             bounds-compaction-epoch: s.bounds-compaction-epoch)))
            (inc-ok?  (device-gqa-super32-incremental-admit?
                        s.bounds-compaction-epoch cur-cep s.bounds-epoch

@@ -162,7 +162,7 @@
             (gpu-prog-write-f32! prog b-k 0 k-v (fx* H-kv N-kv D))
             (gpu-prog-write-f32! prog b-v 0 v-v (fx* H-kv N-kv D))
 
-            ;; Before building envelopes, bounds-epoch == 0 != kv-write-epoch == 1 -> must NOT annihilate!
+            ;; Before building envelopes, bounds-epoch == 0 != emuu-kv-write-epoch == 1 -> must NOT annihilate!
             (let-values (((m0 sk0 ev0 ok0)
                           (device-gqa-super32-exec!
                             drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D)))
@@ -172,7 +172,7 @@
               (gpu-prog-read-f32! prog b-o 0 o-ref (fx* H-q D))
               (check (crucible-f32-all-finite-nonzero? o-ref (fx* H-q D)) => #t))
 
-            ;; Build fresh envelopes -> stamps bounds-epoch == kv-write-epoch
+            ;; Build fresh envelopes -> stamps bounds-epoch == emuu-kv-write-epoch
             (check (device-gqa-super32-rebuild-envelopes!
                      drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv N-kv D) => #t)
             (check (cdr (assq 'bounds-fresh? (device-gqa-super32-stats drv))) => #t)
@@ -189,7 +189,7 @@
 
             ;; Adversarial Red-Team KV Mutation Test:
             ;; Inject a huge dominant spike into middle block (t = 1024, previously skipped!)
-            ;; and advance `gpu-prog-set-pos!` (which bumps `kv-write-epoch`).
+            ;; and advance `gpu-prog-set-pos!` (which bumps `emuu-kv-write-epoch`).
             ;; Without the epoch staleness guard, stale `K_min`/`K_max` would falsely skip t=1024!
             (do ((hkv 0 (fx+ hkv 1))) ((fx>= hkv H-kv))
               (let ((idx (fx+ (fx* hkv N-kv D) (fx* 1024 D))))
@@ -307,7 +307,7 @@
               (lambda (pair)
                 (let ((next-n   (car pair))
                       (exp-blks (cdr pair)))
-                  (gpu-prog-bump-kv-write-epoch! prog)
+                  (gpu-prog-bump-emuu-kv-write-epoch! prog)
                   ;; Joint MIMO + CPS + Super32 plan recommends `'incremental-tail`
                   (let ((plan (device-wave-cps-super32-admit-plan
                                 cps-drv drv 4 128 256 kv-cap 2048 2048 2 H-q H-kv next-n D
@@ -356,8 +356,8 @@
                   (f32vector-set! v-v (fx+ idx d) -6.25))))
             (gpu-prog-write-f32! prog b-k 0 k-v (fx* H-kv kv-cap D))
             (gpu-prog-write-f32! prog b-v 0 v-v (fx* H-kv kv-cap D))
-            (gpu-prog-bump-kv-write-epoch! prog)
-            (gpu-prog-bump-kv-compaction-epoch! prog)
+            (gpu-prog-bump-emuu-kv-write-epoch! prog)
+            (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
 
             (check (device-gqa-super32-update-tail-envelopes!
                      drv b-q b-k b-v b-kmn b-kmx b-o H-q H-kv 2144 D kv-cap: kv-cap) => #f)

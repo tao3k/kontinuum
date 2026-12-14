@@ -19,7 +19,7 @@
 (export
   gpu-prog-begin-wave!
   gpu-prog-end-wave!
-  gpu-prog-compact-kv-plan!
+  gpu-prog-compact-emuu-kv-plan!
   gpu-prog-recur-snapshot!
   gpu-prog-recur-restore!
   gpu-prog-recur-replay!
@@ -28,6 +28,12 @@
 
 (def +emmu-kv-plan-bytes+ 1120)
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
+(def (%get-u32-le u off)
+  (bitwise-ior
+    (u8vector-ref u off)
+    (arithmetic-shift (u8vector-ref u (+ off 1)) 8)
+    (arithmetic-shift (u8vector-ref u (+ off 2)) 16)
+    (arithmetic-shift (u8vector-ref u (+ off 3)) 24)))
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
 (def (%write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
   (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
@@ -159,8 +165,8 @@
             (set! (ple-host-state-x-tm1 ple) (ple-host-state-wave-x-tm1 ple))
             (set! (ple-host-state-x-tm2 ple) (ple-host-state-wave-x-tm2 ple))))
         (set! (gpu-program-pos prog) (+ (gpu-program-pos prog) n))
-        (gpu-prog-bump-kv-write-epoch! prog)
-        (let ((lkv (gpu-program-layer-kv-pos prog)))
+        (gpu-prog-bump-emuu-kv-tail-epoch! prog)
+        (let ((lkv (gpu-program-layer-emuu-kv-pos prog)))
           (do ((l 0 (+ l 1))) ((= l (u32vector-length lkv)))
             (u32vector-set! lkv l (+ (u32vector-ref lkv l) n)))))
       (when (and (not (= run-lmhead 0))
@@ -186,7 +192,7 @@
           (u32vector-set! meta4-u32 3 moe-e)))
       0)))
 
-(def (gpu-prog-compact-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
+(def (gpu-prog-compact-emuu-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
   (if (or (not plan-u8) (< (u8vector-length plan-u8) +emmu-kv-plan-bytes+))
     -1
     (let ((pid (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0)))
@@ -209,7 +215,7 @@
             (let* ((nd   (length qkv-ops))
                    (tape (make-u8vector (* nd +dev-disp-bytes+) 0)))
               (let ((comp? (gpu-program-oopp-compacted? prog))
-                    (lkv   (gpu-program-layer-kv-pos prog))
+                    (lkv   (gpu-program-layer-emuu-kv-pos prog))
                     (alidx (gpu-program-oopp-attn-lidx prog)))
                 (let lp ((xs qkv-ops) (i 0))
                   (when (pair? xs)
@@ -230,8 +236,11 @@
                 (if (< tk 0) -5
                   (let ((wrc (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk)))
                     (when (= wrc 0)
-                      (gpu-prog-bump-kv-write-epoch! prog)
-                      (gpu-prog-bump-kv-compaction-epoch! prog))
+                      (if (and (not (gpu-program-oopp-compacted? prog))
+                               (>= (%get-u32-le plan-u8 4) (gpu-program-pos prog)))
+                        (gpu-prog-bump-emuu-kv-tail-epoch! prog)
+                        (gpu-prog-bump-emuu-kv-write-epoch! prog))
+                      (gpu-prog-bump-emuu-kv-compaction-epoch! prog))
                     wrc))))))))))
 
 (def (%submit-recur-copy! prog to-snap? skip-gdn-s?)
@@ -379,7 +388,7 @@
     (cond
       ((and (not do-cmp?) (not do-rep?)) 0)
       ((not do-cmp?) (%run-recur-replay-core! prog n-acc include-restore? #f #f))
-      ((not do-rep?) (gpu-prog-compact-kv-plan! prog plan-u8-opt))
+      ((not do-rep?) (gpu-prog-compact-emuu-kv-plan! prog plan-u8-opt))
       ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
       (else
        (when include-restore? (%ple-restore-host! prog))
@@ -389,7 +398,7 @@
               (pos0    (gpu-program-recur-snap-pos0 prog))
               (plan-b  (%active-plan-buf prog))
               (comp?   (gpu-program-oopp-compacted? prog))
-              (lkv     (gpu-program-layer-kv-pos prog))
+              (lkv     (gpu-program-layer-emuu-kv-pos prog))
               (alidx   (gpu-program-oopp-attn-lidx prog))
               (gdn-qkv (gpu-program-recur-gdn-qkv prog)) (gdn-ba (gpu-program-recur-gdn-ba prog))
               (n-gdn   (vector-length gdn-qkv))
@@ -407,7 +416,9 @@
               (nd 0) (gi 0) (qkv-i 0)
               (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
          (set! (gpu-program-last-plan-linear? prog) #f)
-         (gpu-prog-bump-kv-compaction-epoch! prog)
+         (when (or comp? (< (%get-u32-le plan-u8-opt 4) (gpu-program-pos prog)))
+           (gpu-prog-bump-emuu-kv-prefix-epoch! prog))
+         (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
          (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+)
          (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
          (do ((i 0 (+ i 1))) ((= i nops))

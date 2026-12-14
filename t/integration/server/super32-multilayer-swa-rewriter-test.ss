@@ -125,7 +125,7 @@
                    => '((0 . full) (1 . full) (2 . full)))
             (for-each
               (lambda (next-len)
-                (gpu-prog-bump-kv-write-epoch! prog)
+                (gpu-prog-bump-emuu-kv-write-epoch! prog)
                 (check (super32-layer-bank-sync-all! bank next-len)
                        => '((0 . incremental) (1 . incremental) (2 . incremental)))
                 ;; Verify literal 0-ULP across all 3 layers!
@@ -162,7 +162,7 @@
                     (f32vector-set! v1 (fx+ idx d) -3.75))))
               (gpu-prog-write-f32! prog (vector-ref l1 1) 0 k1 (fx* 2 2048 D))
               (gpu-prog-write-f32! prog (vector-ref l1 2) 0 v1 (fx* 2 2048 D)))
-            (gpu-prog-bump-kv-write-epoch! prog)
+            (gpu-prog-bump-emuu-kv-write-epoch! prog)
 
             ;; SWA Layer 0 MUST fail closed (`'swa-wrapped`); Global Layers 1 & 2 MUST increment!
             (check (super32-layer-bank-sync-all! bank 1024)
@@ -170,7 +170,7 @@
             ;; Layer 0 incremental admit MUST strictly be `#f` (Lean Theorem 35)
             (check (super32-layer-incremental-admit?
                      (vector-ref (super32-layer-bank-layers bank) 0)
-                     (gpu-prog-kv-compaction-epoch prog)
+                     (gpu-prog-emuu-kv-compaction-epoch prog)
                      1024) => #f)
 
             ;; Execute Layer 0 (SWA) -> MUST fall back; Layers 1 & 2 (Global) -> Super32 0-ULP!
@@ -251,8 +251,8 @@
                     (check (super32-layer-slot-rewritten-waves (vector-ref (super32-layer-bank-layers bank) 2)) => rw2-before))
 
                   ;; Compaction epoch bump invalidates ALL layers until rebuilt -> zero rewrites!
-                  (gpu-prog-bump-kv-write-epoch! prog)
-                  (gpu-prog-bump-kv-compaction-epoch! prog)
+                  (gpu-prog-bump-emuu-kv-write-epoch! prog)
+                  (gpu-prog-bump-emuu-kv-compaction-epoch! prog)
                   (let ((rw1-pre (super32-layer-slot-rewritten-waves (vector-ref (super32-layer-bank-layers bank) 1))))
                     (check (graph-tape-encode-range! tenc 0 3 1 1023 #f 0) => 3)
                     (check (super32-layer-slot-rewritten-waves (vector-ref (super32-layer-bank-layers bank) 1)) => rw1-pre))

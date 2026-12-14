@@ -47,6 +47,8 @@
   exact-lmhead-pruner-run!
   exact-lmhead-pruner-read-margins!
   exact-lmhead-pruner-last-margin
+  exact-lmhead-pruner-wave-nonce
+  exact-margin->conservative-entropy-bits
   exact-lmhead-pruner-last-stats)
 
 (def +q6k-msb3-sb-bytes+     128)
@@ -94,7 +96,9 @@
    stats-u32
    margin-f32
    consec-overflows
-   bypass-rem)
+   bypass-rem
+   ;; Monotonic GPU submission nonce for dual-sensor freshness (`Theorem IE-2d`, appended at tail for ABI!)
+   pruner-wave-nonce)
   transparent: #t)
 
 (def (exact-lmhead-pruner-q6k? pruner) => :boolean
@@ -195,7 +199,7 @@
                     b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
                     seeds hot 0 tape (make-u8vector (* 64 +dev-disp-bytes+) 0)
                     (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0)
-                    0 0)))))))
+                    0 0 0)))))))
 
 ;; Pre-resolve all `Q6_K` pruner PSOs on CPU (ZERO GPU dispatch) so first live B=1
 ;; pruned step never stalls on shader pipeline compilation.
@@ -336,9 +340,13 @@
 (def (exact-lmhead-pruner-submit! (pruner : exact-lmhead-pruner) (B : :fixnum)
                                   (temp 0.0) (g-seed 0) (softcap-override #f)
                                   (margin-slack 0.0))
-  (let ((nd (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack)))
-    (gpu-prog-submit-tape! (exact-lmhead-pruner-prog pruner)
-                           (exact-lmhead-pruner-tape-u8 pruner) nd)))
+  (let* ((nd (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack))
+         (tk (gpu-prog-submit-tape! (exact-lmhead-pruner-prog pruner)
+                                    (exact-lmhead-pruner-tape-u8 pruner) nd)))
+    (when (>= tk 0)
+      (set! (exact-lmhead-pruner-pruner-wave-nonce pruner)
+            (fx+ (:- (exact-lmhead-pruner-pruner-wave-nonce pruner) :fixnum) 1)))
+    tk))
 
 ;; Single-CB Fused Body + Exact Bitplane LM-Head Pruner Submit!
 ;; Appends the 7 pruner dispatches (including hardware `KONT_GPU_DISP_INDIRECT`) directly
@@ -362,7 +370,11 @@
              (mark    (if (not (fx= save-r 0)) 1 0)))
         (subu8vector-move! body-tape 0 body-nb ftape 0)
         (subu8vector-move! (exact-lmhead-pruner-tape-u8 pruner) 0 prn-nb ftape body-nb)
-        (gpu-prog-submit-tape! prog ftape tot-nd mark)))))
+        (let ((tk (gpu-prog-submit-tape! prog ftape tot-nd mark)))
+          (when (>= tk 0)
+            (set! (exact-lmhead-pruner-pruner-wave-nonce pruner)
+                  (fx+ (:- (exact-lmhead-pruner-pruner-wave-nonce pruner) :fixnum) 1)))
+          tk)))))
 
 (def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
                                (temp 0.0) (g-seed 0) (softcap-override #f)
@@ -381,6 +393,19 @@
 (def (exact-lmhead-pruner-last-margin (pruner : exact-lmhead-pruner) (slot : :fixnum := 0))
   (let ((mf (exact-lmhead-pruner-read-margins! pruner (+ slot 1))))
     (f32vector-ref mf slot)))
+
+(def (exact-lmhead-pruner-wave-nonce (pruner : exact-lmhead-pruner)) => :fixnum
+  (:- (exact-lmhead-pruner-pruner-wave-nonce pruner) :fixnum))
+
+;; Theorems IE-2a..IE-2c: Fail-closed antitone surprisal envelope from exact
+;; 0-ULP top-1/top-2 logit margin (in nats):
+;;   - non-finite or `< 0.0` -> `16.0 bits` (instant `ZeroUlpExactCert.`)
+;;   - exact tie `0.0`       -> `4.50 bits > 3.50 bits` (`ZeroUlpExactCert.`)
+;;   - slope `-0.75 bits/nat`, saturating at `0.0 bits` for `margin >= 6.0 nats`.
+(def (exact-margin->conservative-entropy-bits (margin-f32 : :flonum)) => :flonum
+  (if (or (not (flfinite? margin-f32)) (fl< margin-f32 0.0))
+    16.0
+    (flmax 0.0 (fl- 4.5 (fl* 0.75 margin-f32)))))
 
 (def (exact-lmhead-pruner-last-stats (pruner : exact-lmhead-pruner))
   (let ((st (exact-lmhead-pruner-stats-u32 pruner)))

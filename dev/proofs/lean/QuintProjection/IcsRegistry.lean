@@ -12,12 +12,13 @@ import QuintProjection.IcsSplitKCollectiveCertifiedSuper32Spec
 import QuintProjection.IcsHolographicMoeCoRoutingSpec
 import QuintProjection.IcsEntropyCertifiedSlcCoRoutingSpec
 import QuintProjection.IcsLiveEntropyFeedbackCoRoutingSpec
+import QuintProjection.IcsIncrementalEnvelopeDualSensorSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (13/13 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (14/14 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -76,6 +77,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_live_entropy_feedback_corouting_spec.qnt"
       "ics_live_entropy_feedback_corouting_spec"
-      (fun _ => IcsLiveEntropyFeedbackCoRouting.artifact) ]
+      (fun _ => IcsLiveEntropyFeedbackCoRouting.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_incremental_envelope_dual_sensor_spec.qnt"
+      "ics_incremental_envelope_dual_sensor_spec"
+      (fun _ => IcsIncrementalEnvelopeDualSensor.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

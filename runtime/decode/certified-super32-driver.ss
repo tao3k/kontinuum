@@ -26,8 +26,7 @@
 ;;;   - Strictly ZERO C/FFI imports, ZERO raw OS mutexes, ZERO mutable globals.
 
 (import (only-in :clan/poo/object .def .@)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 f32->u32-bits u32s->u8v-le pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops f32->u32-bits)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-ast
                  emit-gqa-certified-super32-f16-msl)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
@@ -45,6 +44,7 @@
         "device-program.ss"
         "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
+        "certified-envelope-sync.ss"
         "certified-mimo-splitk-plan.ss")
 
 (export
@@ -58,6 +58,7 @@
   certified-super32-bank-set-org-anchors!
   certified-super32-bank-clear-org-anchors!
   certified-super32-bank-invalidate-envelopes!
+  certified-super32-bank-sync-range!
   certified-super32-bank-sync-full!
   certified-super32-bank-reset-silicon-stats!
   certified-super32-bank-read-silicon-stats!
@@ -74,38 +75,6 @@
 
 (def (%h-dev (bid : :fixnum)) => :fixnum
   (bitwise-ior +dev-buf-device+ bid))
-
-(def (%pow2-fl (e : :fixnum)) => :flonum
-  (let* ((neg? (fx< e 0))
-         (ae   (if neg? (fx- 0 e) e)))
-    (let lp ((k ae) (base (if neg? 0.5 2.0)) (acc 1.0))
-      (if (fx<= k 0)
-        acc
-        (lp (arithmetic-shift k -1)
-            (fl* base base)
-            (if (fx= (bitwise-and k 1) 1) (fl* acc base) acc))))))
-
-;; Pure IEEE-754 binary32 bit-pattern decoder for compiled attention `scale`.
-(def (%u32-bits->f32 (u : :integer)) => :flonum
-  (let* ((sign (if (fx= (bitwise-and (arithmetic-shift u -31) 1) 0) 1.0 -1.0))
-         (exp  (bitwise-and (arithmetic-shift u -23) #xFF))
-         (man  (bitwise-and u #x7FFFFF)))
-    (cond
-      ((fx= exp 0) 0.0)
-      ((fx= exp #xFF) 1.0)
-      (else (fl* sign (%pow2-fl (:- (- exp 127) :fixnum))
-                 (fl+ 1.0 (fl/ (exact->inexact man) 8388608.0)))))))
-
-(def (%pack-tg! tape ci pso gx gy bx bufs imms)
-  (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ pso gx gy 1 bx 1 1 bufs imms))
-
-(def (%submit-and-wait! prog tape cnt) => :boolean
-  (let ((tk (gpu-prog-submit-tape! prog tape cnt)))
-    (if (< tk 0)
-      #f
-      (let ((rc (gpu-prog-wait-ticket! prog tk)))
-        (gpu-prog-release-tickets! prog)
-        (= rc 0)))))
 
 (defstruct certified-super32-layer-slot
   ((layer-idx            : :fixnum)
@@ -139,7 +108,9 @@
    (incr-env-updates     : :fixnum)
    (env-blocks-rebuilt   : :fixnum)
    (rewritten-waves      : :fixnum)
-   (bypass-waves         : :fixnum))
+   (bypass-waves         : :fixnum)
+   ;; Appended at tail for binary struct ABI safety (`IE-1a..1d`)
+   (env-prefix-epoch     : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#certified-super32-layer-slot)
@@ -265,7 +236,7 @@
                                  (gatedq (u32vector-ref meta 29))
                                  (swa    (u32vector-ref meta 30))
                                  (sc32   (u32vector-ref meta 33))
-                                 (scf32  (%u32-bits->f32 sc32))
+                                 (scf32  (u32-bits->f32-exact sc32))
                                  (kbytes (if (and (vector? bb) (fx>= k-b 0) (fx< k-b (vector-length bb)))
                                            (:- (vector-ref bb k-b) :fixnum) 0))
                                  (kcap   (if (fx> raw-kc 0)
@@ -300,7 +271,7 @@
                                         (cons (make-certified-super32-layer-slot
                                                 lidx i q-b k-b v-b o-b mn-b mx-b am-b awords
                                                 h-q h-kv d kcap cap-b swa sc32 scf32 gatedq kv-bpb en-bpb
-                                                -1 -1 0 0 0 0 0 0 0)
+                                                -1 -1 0 0 0 0 0 0 0 -1)
                                               acc)))))
                               (lp (fx+ i 1) lidx acc))))
                          (else
@@ -388,40 +359,53 @@
       (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
         (set! s.indexed-n-kv 0)
         (set! s.env-epoch -1)
-        (set! s.env-compaction-epoch -1))))
+        (set! s.env-compaction-epoch -1)
+        (set! s.env-prefix-epoch -1))))
   (void))
 
-;; One-shot GPU full envelope build across all global layers right after prefill
-;; (`< 0.3 ms`, 1 CB total!) so streaming multi-token decode stays 100% tape-cached
-;; with O(1) 1-block tail updates and ZERO CPU tape re-encoding!
-(def (certified-super32-bank-sync-full! (bank : certified-super32-bank) (seq-len : :fixnum)) => :boolean
+;; Prefix-safe single-CB GPU range envelope sync (`[start-blk .. end-blk)`).
+;; Used for both initial/reset full builds (`start-blk = 0, full? = #t`) and
+;; O(1) incremental monotonic tail appends (`start-blk = complete-blks, full? = #f`).
+(def (certified-super32-bank-sync-range!
+       (bank : certified-super32-bank)
+       (start-blk : :fixnum)
+       (end-blk : :fixnum)
+       (seq-len : :fixnum)
+       (full? : :boolean := #f)) => :boolean
   (using (b bank :- certified-super32-bank)
-    (let* ((nl     (vector-length b.layers))
-           (cur-ep (gpu-prog-kv-write-epoch b.prog))
-           (cur-cep (gpu-prog-kv-compaction-epoch b.prog)))
-      (if (or (fx<= nl 0) (fx<= seq-len 0))
-        #t
-        (let ((tape (make-u8vector (fx* nl +dev-disp-bytes+) 0))
-              (cnt  0))
-          (do ((i 0 (fx+ i 1))) ((fx>= i nl))
-            (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
-              (let* ((eff-len (fxmin seq-len s.kv-cap))
-                     (n-blks  (fxquotient (fx+ eff-len 31) 32)))
-                (when (fx> n-blks 0)
-                  (%pack-tg! tape cnt b.p-env n-blks s.h-kv 128
-                             `((0 ,(%h-dev s.k-bid))
-                               (1 ,(%h-dev s.kmin-bid))
-                               (2 ,(%h-dev s.kmax-bid)))
-                             `((3 ,(u32s->u8v-le (list s.h-kv eff-len s.head-dim s.kv-cap)))
-                               (4 ,(u32s->u8v-le (list n-blks s.cap-blocks 0 0)))))
-                  (set! cnt (fx+ cnt 1))
-                  (set! s.full-env-builds (fx+ s.full-env-builds 1))
-                  (set! s.env-blocks-rebuilt (fx+ s.env-blocks-rebuilt n-blks))
-                  (set! s.indexed-n-kv eff-len)
-                  (set! s.env-epoch cur-ep)
-                  (set! s.env-compaction-epoch cur-cep)))))
-          (set! b.active-seq-len seq-len)
-          (if (fx= cnt 0) #t (%submit-and-wait! b.prog tape cnt)))))))
+    (let ((ok? (certified-env-dispatch-range-1cb!
+                 b.prog b.p-env b.layers start-blk end-blk seq-len full?
+                 certified-super32-layer-slot-k-bid
+                 certified-super32-layer-slot-kmin-bid
+                 certified-super32-layer-slot-kmax-bid
+                 certified-super32-layer-slot-h-kv
+                 certified-super32-layer-slot-head-dim
+                 certified-super32-layer-slot-kv-cap
+                 certified-super32-layer-slot-cap-blocks
+                 (lambda (s is-full? n-span eff-len cur-ep cur-cep cur-pep)
+                   (using (sl s :- certified-super32-layer-slot)
+                     (if is-full?
+                       (set! sl.full-env-builds (fx+ sl.full-env-builds 1))
+                       (set! sl.incr-env-updates (fx+ sl.incr-env-updates 1)))
+                     (set! sl.env-blocks-rebuilt (fx+ sl.env-blocks-rebuilt n-span))
+                     (set! sl.indexed-n-kv eff-len)
+                     (set! sl.env-epoch cur-ep)
+                     (set! sl.env-compaction-epoch cur-cep)
+                     (set! sl.env-prefix-epoch cur-pep))))))
+      (set! b.active-seq-len seq-len)
+      ok?)))
+
+(def (certified-super32-bank-sync-full! (bank : certified-super32-bank) (seq-len : :fixnum)) => :boolean
+  (certified-super32-bank-sync-range! bank 0 0 seq-len #t))
+
+(def (%refresh-bank-tail-epochs! (b : certified-super32-bank) (cur-ep : :fixnum)
+                                 (cur-cep : :fixnum) (cur-pep : :fixnum)) => :void
+  (do ((i 0 (fx+ i 1))) ((fx>= i (vector-length b.layers)))
+    (using (s (vector-ref b.layers i) :- certified-super32-layer-slot)
+      (set! s.env-epoch cur-ep)
+      (set! s.env-compaction-epoch cur-cep)
+      (set! s.env-prefix-epoch cur-pep)))
+  (void))
 
 (def (certified-super32-bank-reset-silicon-stats! (bank : certified-super32-bank)) => :void
   (using (b bank :- certified-super32-bank)
@@ -446,7 +430,9 @@
   (using (b bank :- certified-super32-bank)
     (when (not (gpu-program-oopp-compacted? b.prog))
       (let* ((nl        (vector-length b.layers))
-             (cur-cep   (gpu-prog-kv-compaction-epoch b.prog))
+             (cur-ep    (gpu-prog-emuu-kv-write-epoch b.prog))
+             (cur-cep   (gpu-prog-emuu-kv-compaction-epoch b.prog))
+             (cur-pep   (gpu-prog-emuu-kv-prefix-epoch b.prog))
              ;; Theorem C-11: `ZeroUlpExactCert.` (`eps = 0`) skips envelope construction,
              ;; so steady streaming steps MUST NOT invalidate the compiled tape (`23/1` hit!).
              (uses-env? (and (fl> (cert-effective-super32-eps-mass b.certificate) 0.0)
@@ -459,20 +445,28 @@
                       (and (cert-admit-envelope-sync?
                              b.certificate hist-b b.sink-blocks b.local-blocks
                              s0.kv-bytes-per-block s0.env-bytes-per-block)
-                           (or (not (fx= s0.env-compaction-epoch cur-cep))
+                           (or (not (fx= s0.env-prefix-epoch cur-pep))
                                (fx<= s0.indexed-n-kv 0)
                                (fx> s0.indexed-n-kv seq-len)))))))
-        (when (and need-full? (fx> seq-len 1))
-          (certified-super32-bank-sync-full! b (fx- seq-len 1)))
-        (set! b.active-seq-len seq-len)
-        (set! b.active-pos0 (fxmax 0 (fx- seq-len 1)))
-        (set! b.active-batch 1)
-        (set! b.active-run-lm? #t)
-        ;; Invalidate tape ONLY when envelope was rebuilt or crossing thermodynamic threshold!
-        (let* ((prev-nb (if (fx> b.active-seq-len 0) (fxquotient (fx+ b.active-seq-len 31) 32) 0))
-               (thr     (fx+ b.sink-blocks (fx+ b.local-blocks +cert-min-thermo-mid-blocks+))))
-          (when (and (graph-tape-encoder? tenc-opt) (or need-full? (fx<= prev-nb (fx+ thr 1))))
-            (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))))
+        (let ((old-seq b.active-seq-len))
+          (cond
+            ((and need-full? (fx> seq-len 1))
+             (certified-super32-bank-sync-full! b (fx- seq-len 1)))
+            ((and uses-env? (fx> nl 0))
+             (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep)))
+          (set! b.active-seq-len seq-len)
+          (set! b.active-pos0 (fxmax 0 (fx- seq-len 1)))
+          (set! b.active-batch 1)
+          (set! b.active-run-lm? #t)
+          ;; Invalidate tape ONLY when envelope was rebuilt OR strictly crossing the
+          ;; thermodynamic activation threshold (never on steady short prompts `nb <= thr`!).
+          (let* ((thr        (fx+ b.sink-blocks (fx+ b.local-blocks +cert-min-thermo-mid-blocks+)))
+                 (old-nb     (if (fx> old-seq 0) (fxquotient (fx+ old-seq 31) 32) 0))
+                 (cur-nb     (if (fx> seq-len 0) (fxquotient (fx+ seq-len 31) 32) 0))
+                 (crossed?   (and (fx> old-seq 0)
+                                  (not (eq? (fx> old-nb thr) (fx> cur-nb thr))))))
+            (when (and (graph-tape-encoder? tenc-opt) (or need-full? crossed?))
+              (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder))))))))
   (void))
 
 ;; Automatic `pre-submit-hook` for ALL `B in [1..16]`, `is_tree in {0, 1, 2}` waves
@@ -481,8 +475,8 @@
 ;;   - `B = 1` linear: delegates to `certified-super32-bank-prepare-step!` (Theorem C-11
 ;;     zero-invalidation streaming!) and updates `wave_ctrl`.
 ;;   - `B in [2..16]` OR non-linear (`is_tree in {1, 2}`, incl. trailing-compacted
-;;     `eff-K = 1` `M-Cone`): syncs `[0 .. hist_end)` ONCE per `(kv-write-epoch,
-;;     kv-compaction-epoch)` (catching equal-length prompt overwrites fail-closed while
+;;     `eff-K = 1` `M-Cone`): syncs `[0 .. hist_end)` ONCE per `(emuu-kv-write-epoch,
+;;     emuu-kv-compaction-epoch)` (catching equal-length prompt overwrites fail-closed while
 ;;     performing `0` rebuilds across multi-step immutable-prefix `M-Cone`!), updates
 ;;     `16 B` `wave_ctrl` with ZERO tape invalidation!
 (def (certified-super32-bank-auto-pre-submit!
@@ -511,23 +505,25 @@
           (begin
             (certified-super32-bank-prepare-step! bank tenc (fx+ pos0 1))
             (%write-certified-wave-ctrl! b pos0 hist-blks 1 (fx+ pos0 1)))
-          (let* ((cur-ep   (gpu-prog-kv-write-epoch b.prog))
-                 (cur-cep  (gpu-prog-kv-compaction-epoch b.prog))
-                 (need-syn?
-                   (and uses-env?
-                        (fx> nl 0)
-                        (fx> hist-end 0)
-                        (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
-                          (and (cert-admit-envelope-sync?
-                                 b.certificate hist-blks b.sink-blocks b.local-blocks
-                                 s0.kv-bytes-per-block s0.env-bytes-per-block)
-                               (or (fx<= s0.indexed-n-kv 0)
-                                   (not (fx= s0.env-epoch cur-ep))
-                                   (not (fx= s0.env-compaction-epoch cur-cep))
-                                   (fx< s0.indexed-n-kv hist-end)
-                                   (fx> s0.indexed-n-kv pos0)))))))
-            (when need-syn?
-              (certified-super32-bank-sync-full! bank hist-end))
+          (let* ((cur-ep   (gpu-prog-emuu-kv-write-epoch b.prog))
+                 (cur-cep  (gpu-prog-emuu-kv-compaction-epoch b.prog))
+                 (cur-pep  (gpu-prog-emuu-kv-prefix-epoch b.prog)))
+            (when (and uses-env? (fx> nl 0) (fx> hist-end 0))
+              (using (s0 (vector-ref b.layers 0) :- certified-super32-layer-slot)
+                (when (cert-admit-envelope-sync?
+                        b.certificate hist-blks b.sink-blocks b.local-blocks
+                        s0.kv-bytes-per-block s0.env-bytes-per-block)
+                  (let ((act (plan-incremental-env-sync
+                               s0.indexed-n-kv pos0 cur-pep s0.env-prefix-epoch
+                               cur-ep s0.env-epoch cur-cep s0.env-compaction-epoch)))
+                    (cond
+                      ((eq? act 'full-rebuild)
+                       (certified-super32-bank-sync-full! bank hist-end))
+                      ((pair? act)
+                       (certified-super32-bank-sync-range!
+                         bank (:- (car act) :fixnum) (:- (cdr act) :fixnum) hist-end #f))
+                      ((eq? act 'zero-dispatch-refresh)
+                       (%refresh-bank-tail-epochs! b cur-ep cur-cep cur-pep)))))))
             (set! b.active-seq-len seq-len)
             (set! b.active-pos0 pos0)
             (set! b.active-batch B)
@@ -582,8 +578,8 @@
                    (using (s slot :- certified-super32-layer-slot)
                      (let* ((lin-b1? (and (fx= B 1) (gpu-program-last-plan-linear? b.prog)))
                             (seq-len b.active-seq-len)
-                            (cur-ep  (gpu-prog-kv-write-epoch b.prog))
-                            (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+                            (cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+                            (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
                             ;; Theorem C-13: Model-blind Topology Union-Bound adaptive `eps_mass`.
                             (eps-m   (cert-topology-adapted-eps-mass
                                        b.certificate b.n-total-layers (vector-length b.layers)

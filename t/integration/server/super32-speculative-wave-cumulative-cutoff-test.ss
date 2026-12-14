@@ -17,7 +17,7 @@
 ;;;      - Monotonic accept (`B=1`, `384 -> 420`): O(1) incremental tail rebuild,
 ;;;        dynamic cutoff strictly tightens, literal `0-ULP`.
 ;;;      - Draft-rejection rollback via `gpu-prog-set-pos! prog 388`:
-;;;        `kv-compaction-epoch` bump strictly blocks incremental update & rewrite until
+;;;        `emuu-kv-compaction-epoch` bump strictly blocks incremental update & rewrite until
 ;;;        `super32-layer-bank-prepare-wave!` executes `'full` rebuild; literal `0-ULP`.
 ;;;      - SWA overflow (`B=1`, `seq_len=1024 > swa=512`): SWA layer fails closed while
 ;;;        Global layer achieves `> 80%` Super32 skip at literal `0-ULP`.
@@ -190,7 +190,7 @@
                   (check (rw-fn 20 op1 4 noop-emit 1) => 0))
 
                 ;; Accepted draft tokens (384 -> 420) -> O(1) incremental + tighter cutoff + 0-ULP
-                (gpu-prog-bump-kv-write-epoch! prog)
+                (gpu-prog-bump-emuu-kv-write-epoch! prog)
                 (let ((w3 (super32-layer-bank-prepare-wave! bank 420 1)))
                   (check (cdr (assq 'wave-mode w3)) => 'decode-super32-synced)
                   (check (cdr (assq 'layer-actions w3)) => '((0 . incremental) (1 . incremental)))
@@ -206,8 +206,8 @@
                 ;; Draft-rejection rollback via `gpu-prog-set-pos! prog 388`
                 ;; (bumps BOTH write-epoch and compaction-epoch -> fail-closed until full rebuild!)
                 (gpu-prog-set-pos! prog 388)
-                (let ((cur-ep  (gpu-prog-kv-write-epoch prog))
-                      (cur-cep (gpu-prog-kv-compaction-epoch prog))
+                (let ((cur-ep  (gpu-prog-emuu-kv-write-epoch prog))
+                      (cur-cep (gpu-prog-emuu-kv-compaction-epoch prog))
                       (s0      (vector-ref (super32-layer-bank-layers bank) 0))
                       (s1      (vector-ref (super32-layer-bank-layers bank) 1)))
                   (check (super32-layer-incremental-admit? s0 cur-cep 388) => #f)
@@ -228,7 +228,7 @@
 
                 ;; SWA overflow (1024 > 512) -> Layer 0 fail-closed, Layer 1 incremental >80% skip & 0-ULP
                 ;; Verified across 5x deterministic repeatability runs
-                (gpu-prog-bump-kv-write-epoch! prog)
+                (gpu-prog-bump-emuu-kv-write-epoch! prog)
                 (let ((w5 (super32-layer-bank-prepare-wave! bank 1024 1)))
                   (check (cdr (assq 'layer-actions w5)) => '((0 . swa-wrapped) (1 . incremental)))
                   (check (rw-fn 10 op0 1 noop-emit 1) => 0)

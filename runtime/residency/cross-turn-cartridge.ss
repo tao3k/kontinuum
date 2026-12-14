@@ -10,7 +10,7 @@
 ;;;      paired with 64-bit FNV-1a Merkle prefix digests (`fnv64-tok-step`).
 ;;;   2. Maintains a bounded multi-slot checkpoint bank backed by
 ;;;      `gdn-lineage-pool` (saving Metal GDN recurrent buffers `S_t`/`conv_state`,
-;;;      exact per-layer compacted OOPP `layer-kv-pos[0..63]`, and `oopp-compacted?`).
+;;;      exact per-layer compacted OOPP `layer-emuu-kv-pos[0..63]`, and `oopp-compacted?`).
 ;;;   3. Enforces fail-closed SWA circular-ring anti-aliasing (`cur_kv - ckpt_kv < slack`)
 ;;;      so wrapped sliding-window slots are never aliased on rollback.
 ;;;   4. Computes ADR-0120 `select-gdn-cartridge-repr` & coupling-drift envelopes
@@ -109,7 +109,7 @@
    (next-in-tok    : :fixnum)
    (merkle-digest  : :integer)    ;; FNV-64 over `prefix-toks[0..pos-1]`
    (prefix-toks    : :s32vector)  ;; immutable snapshot of committed tokens `[0..pos)`
-   (layer-kv-pos   : :u32vector)  ;; per-layer compacted KV watermarks at snapshot time
+   (layer-emuu-kv-pos   : :u32vector)  ;; per-layer compacted KV watermarks at snapshot time
    (oopp-compacted? : :boolean)
    (repr-hint      : :symbol)     ;; ADR-0120 `'lowrank-wy` | `'dense-affine`
    (coupling-mode  : :symbol))    ;; ADR-0120 `'exact-single-layer` | `'weak-coupling-direct` | `'reanchor-required`
@@ -227,14 +227,14 @@
     (cross-turn-record-committed-span! m toks 0 len)))
 
 ;; Fail-closed circular SWA ring anti-aliasing check: verifies that no layer's
-;; circular SWA KV slots at `ckpt.layer-kv-pos[l]` were overwritten by subsequent
+;; circular SWA KV slots at `ckpt.layer-emuu-kv-pos[l]` were overwritten by subsequent
 ;; writes up to `cur-kv[l]`.
 (def (cartridge-checkpoint-swa-intact? (ckpt : cartridge-checkpoint)
                                        (cur-kv : :u32vector)
                                        (swa-slack : :fixnum)) => :boolean
   (if (fx<= swa-slack 0)
     #t
-    (let* ((ck-kv (cartridge-checkpoint-layer-kv-pos ckpt))
+    (let* ((ck-kv (cartridge-checkpoint-layer-emuu-kv-pos ckpt))
            (n     (fxmin (u32vector-length ck-kv) (u32vector-length cur-kv))))
       (let lp ((l 0))
         (if (fx>= l n)
@@ -251,7 +251,7 @@
                               (n-pf : :fixnum)) => cross-turn-prefill-plan
   (using (m mgr :- cross-turn-cartridge-manager)
     (let* ((cur-pos (if m.prog (gpu-prog-pos m.prog) m.live-len))
-           (cur-kv  (if m.prog (gpu-prog-layer-kv-pos m.prog) (make-u32vector 64 cur-pos)))
+           (cur-kv  (if m.prog (gpu-prog-layer-emuu-kv-pos m.prog) (make-u32vector 64 cur-pos)))
            (live-ok? (and (fx> m.live-len 0)
                           (fx= cur-pos m.live-len)
                           (fx<= m.live-len n-pf)
@@ -355,7 +355,7 @@
                    (m.prog
                     (gpu-prog-restore-oopp-cursors!
                       m.prog cpos
-                      (cartridge-checkpoint-layer-kv-pos ckpt)
+                      (cartridge-checkpoint-layer-emuu-kv-pos ckpt)
                       (cartridge-checkpoint-oopp-compacted? ckpt))
                     #t)
                    (else #t))))

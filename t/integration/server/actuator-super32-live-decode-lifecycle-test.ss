@@ -17,7 +17,7 @@
 ;;;        with literal `0-ULP` match against full-reference Metal 3 execution.
 ;;;      - `B=1` decode at `pos=383` (`seq_len=384 > 256`) strictly fails closed on SWA Layer 0
 ;;;        while Global Layer 1 continues Super32 annihilation at literal `0-ULP`.
-;;;      - Draft-rejection rollback via `(.call act .set-pos! 220)` bumps `kv-compaction-epoch`;
+;;;      - Draft-rejection rollback via `(.call act .set-pos! 220)` bumps `emuu-kv-compaction-epoch`;
 ;;;        subsequent `B=1` decode triggers mandatory full rebuild and achieves literal `0-ULP`.
 ;;;      - 5x deterministic repeatability.
 

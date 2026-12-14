@@ -161,7 +161,7 @@
              (fx= s.indexed-n-kv seq-len)
              (device-gqa-super32-admit?
                cur-write-epoch s.bounds-epoch s.h-q s.h-kv s.head-dim n-blocks
-               kv-compaction-epoch: cur-compaction-epoch
+               emuu-kv-compaction-epoch: cur-compaction-epoch
                bounds-compaction-epoch: s.bounds-compaction-epoch))))))
 
 ;; ============================================================================
@@ -418,8 +418,8 @@
   (using (b bank :- super32-layer-bank)
     (let* ((slot    (:- (vector-ref b.layers layer-idx) super32-layer-slot))
            (drv     (:- b.driver device-gqa-super32-driver))
-           (cur-ep  (gpu-prog-kv-write-epoch b.prog))
-           (cur-cep (gpu-prog-kv-compaction-epoch b.prog)))
+           (cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+           (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog)))
       (using ((s slot :- super32-layer-slot)
               (d drv  :- device-gqa-super32-driver))
         (let ((dispatch-env!
@@ -487,8 +487,8 @@
     (set! b.active-seq-len seq-len)
     (let* ((n       (vector-length b.layers))
            (drv     (:- b.driver device-gqa-super32-driver))
-           (cur-ep  (gpu-prog-kv-write-epoch b.prog))
-           (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+           (cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+           (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
            (cut-u32 (f32->u32-bits (super32-layer-bank-effective-cutoff b seq-len))))
       (using (d drv :- device-gqa-super32-driver)
         ;; Pass 1 (pure CPU): classify all layers and collect dirty GPU envelope dispatches
@@ -603,8 +603,8 @@
   (using (b bank :- super32-layer-bank)
     (let* ((slot     (:- (vector-ref b.layers layer-idx) super32-layer-slot))
            (drv      (:- b.driver device-gqa-super32-driver))
-           (cur-ep   (gpu-prog-kv-write-epoch b.prog))
-           (cur-cep  (gpu-prog-kv-compaction-epoch b.prog)))
+           (cur-ep   (gpu-prog-emuu-kv-write-epoch b.prog))
+           (cur-cep  (gpu-prog-emuu-kv-compaction-epoch b.prog)))
       (using ((s slot :- super32-layer-slot)
               (d drv  :- device-gqa-super32-driver))
         (let* ((eff-len  (fxmin seq-len s.kv-cap))
@@ -667,8 +667,8 @@
                      (if (not (super32-layer-slot? slot))
                        (if prev-fn (prev-fn i op B emit-tg! rem) 0)
                        (using (s slot :- super32-layer-slot)
-                         (let* ((cur-ep  (gpu-prog-kv-write-epoch b.prog))
-                                (cur-cep (gpu-prog-kv-compaction-epoch b.prog))
+                         (let* ((cur-ep  (gpu-prog-emuu-kv-write-epoch b.prog))
+                                (cur-cep (gpu-prog-emuu-kv-compaction-epoch b.prog))
                                 (seq-len b.active-seq-len)
                                 (pl      (gpu-program-tmp-plan-u8 b.prog))
                                 (is-tree (if (and (u8vector? pl) (fx>= (u8vector-length pl) 4))
