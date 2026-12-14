@@ -215,7 +215,7 @@
                              (if (and (< (+ i 1) n) (= pr (s32vector-ref toks (+ i 1))))
                                (lp (+ i 1))
                                (let ((na (+ i 1))) (set-box! pos (+ sp na)) (values na 0))))))))
-                   #f #f #f #f
+                   #f #f #f
                    (lambda () (unbox pos))
                    (lambda () 256)
                    '(2)))

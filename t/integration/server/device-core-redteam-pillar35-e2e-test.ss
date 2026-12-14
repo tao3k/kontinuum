@@ -106,7 +106,7 @@
       ;; A3 (RT-4): Post-Bandwidth Tier-0 IntentOpen firewall & honest NaN zero-ulp-verified=#f
       (let* ((bk (make-decode-backend
                    (lambda (_cur _temp _seed) (values 20 1)) ;; injects nanf=1!
-                   #f #f #f #f #f
+                   #f #f #f #f
                    (lambda () 0)
                    (lambda () 128)
                    '(999)))

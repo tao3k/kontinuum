@@ -357,6 +357,21 @@ def main() -> int:
     hardcoded_loopback_addr_outside_port = []
     hardcoded_toolchain_bin_outside_port = []
     dual_write_legacy_shadow_state = []
+    entropy_decode_legacy_shackles = []
+    rx_entropy_decode_legacy_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"decode-backend-self-draft-fn|"
+        r"self-draft-fn|"
+        r"\+mode-ridge-cap\+|"
+        r"\+m-topk-tree-hits\+|"
+        r"topk-tree-hits|"
+        r"topk_tree_hits|"
+        r"adaptive-k1-waves|"
+        r"adaptive_k1_waves|"
+        r"adaptive-branch-waves|"
+        r"adaptive_branch_waves"
+        r")(?![A-Za-z0-9_!?<>=-])"
+    )
     rx_dual_write_legacy_shadow = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"traffic-governance-ctrl-legacy-st|"
@@ -694,6 +709,8 @@ def main() -> int:
                             hardcoded_toolchain_bin_outside_port.append((p, idx))
                     if rx_dual_write_legacy_shadow.search(code):
                         dual_write_legacy_shadow_state.append((p, idx))
+                    if rx_entropy_decode_legacy_shackles.search(code):
+                        entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
                         if rx_sub_host_os_probe_imp.search(code):
                             non_substrate_imports_host_os_probe.append((p, idx))
@@ -1018,6 +1035,21 @@ def main() -> int:
         f"GLOBAL_SPINLOCK_HITS={len(global_spinlock_hits)} "
         f"RAW_BOOL_CAS_BUGS={len(raw_bool_cas_bugs)}"
     )
+    # Verify live EntropyTreeGovernor / Maxwell's Demon / fail-closed provider wiring
+    for req_rel, req_tokens in (
+        ("runtime/decode/engine.ss", ("entropy-governor-observe-wave!", "entropy-governor-admit-cold-probe?")),
+        ("server/speculative-plane/mode-selector.ss", ("entropy-observer-admissible?", "*sel-maxwell-throttles*")),
+        ("runtime/decode/speculative-draft-engine.ss", ("%spec-draft-provider-kind-admissible?",)),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    entropy_decode_legacy_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            entropy_decode_legacy_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1090,6 +1122,7 @@ def main() -> int:
         f"HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT={len(hardcoded_loopback_addr_outside_port)} "
         f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={len(hardcoded_toolchain_bin_outside_port)} "
         f"DUAL_WRITE_LEGACY_SHADOW_STATE={len(dual_write_legacy_shadow_state)} "
+        f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1404,6 +1437,10 @@ def main() -> int:
     if dual_write_legacy_shadow_state:
         hard_failures.append(
             f"DUAL_WRITE_LEGACY_SHADOW_STATE={dual_write_legacy_shadow_state[:10]}"
+        )
+    if entropy_decode_legacy_shackles:
+        hard_failures.append(
+            f"ENTROPY_DECODE_LEGACY_SHACKLES={entropy_decode_legacy_shackles[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

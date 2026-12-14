@@ -26,6 +26,8 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/lineage-pool
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-observer-admissible?)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
@@ -37,7 +39,6 @@
         :tao3k/kontinuum/server/speculative-plane/runtime-profile)
 
 (export +mode-auto+
-        +mode-ridge-cap+
         (struct-out wave-plan)
         calibrate-hardware-wave-curve!
         select-adaptive-prefill-chunk
@@ -53,7 +54,6 @@
         mode-selector-metrics)
 
 (def +mode-auto+ -1)
-(def +mode-ridge-cap+ -2)
 (def +hold-min-waves+ 2)
 (def +sla-urgent-slack-ms+ 150)
 
@@ -103,6 +103,7 @@
 (def *sel-hetero-waves* (make-atomic-fxbox 0))
 (def *sel-dfa-auto-staged* (make-atomic-fxbox 0))
 (def *sel-pressure-collapses* (make-atomic-fxbox 0))
+(def *sel-maxwell-throttles* (make-atomic-fxbox 0))
 (def *sel-us-total-fx* (make-atomic-fxbox 0))
 
 (def (get-req-mode-state! (rid : :string))
@@ -137,6 +138,7 @@
   (atomic-fxbox-set! *sel-hetero-waves* 0 (memory-order release))
   (atomic-fxbox-set! *sel-dfa-auto-staged* 0 (memory-order release))
   (atomic-fxbox-set! *sel-pressure-collapses* 0 (memory-order release))
+  (atomic-fxbox-set! *sel-maxwell-throttles* 0 (memory-order release))
   (atomic-fxbox-set! *sel-us-total-fx* 0 (memory-order release)))
 
 ;; Estimate expected committed tokens/pass `tau_hat` for request `r` at window `w`.
@@ -269,6 +271,7 @@
                  (cap-vec (make-vector r-cnt 0))
                  (mlen-vec (make-vector r-cnt 0))
                  (fp-vec (make-vector r-cnt 0))
+                 (obs-ms-vec (make-f64vector r-cnt 0.0))
                  (ms-vec (make-vector r-cnt #f))
                  (ctx-sum 0)
                  (urgent-any? #f)
@@ -289,14 +292,9 @@
               (cond
                ((fx>= r.speculative-w 0)
                 (vector-set! w-vec i (fxmin pol-max-w r.speculative-w)))
-               ((fx= r.speculative-w +mode-ridge-cap+)
-                (let ((w-rc (cond
-                             ((fx<= (fx* r-cnt 5) b-ridge) 4)
-                             ((fx<= (fx* r-cnt 3) b-ridge) 2)
-                             (else 0))))
-                  (vector-set! w-vec i (fxmin pol-max-w w-rc))))
                (else
-                ;; +mode-auto+: Zero-Waste Single-Pass Pre-Staging governed by `active-spec-policy`.
+                ;; +mode-auto+: Zero-Waste Single-Pass Pre-Staging governed by `active-spec-policy`
+                ;; and Shannon Predictive Entropy Maxwell's Demon observer admissibility.
                 (set! auto-any? #t)
                 (let* ((ms (get-req-mode-state! r.id))
                        (cur-pos (fx+ r.plen r.decode-step -1))
@@ -349,6 +347,7 @@
                                   (vector-set! cap-vec i cap)
                                   (vector-set! mlen-vec i ml)
                                   (vector-set! fp-vec i fp)
+                                  (f64vector-set! obs-ms-vec i (fl/ prop-us 1000.0))
                                   (f64vector-set! prob-vec i (match-accept-prob pol ml fp ms)))))))))))))))
           (p1 (fx+ i 1))))
 
@@ -403,26 +402,38 @@
               (init-lp (fx+ i 1))))
 
           (cond
-           ;; Exact global optimum for R == 1 (evaluates every w in [0..cap] against (T_gemm(1+w)+extra_kv+ssm)/E[tau(w)]).
+           ;; Exact global optimum for R == 1 (evaluates every w in [0..cap] against (T_gemm(1+w)+extra_kv+ssm)/E[tau(w)]
+           ;; gated by Shannon Predictive Entropy Maxwell's Demon observer cost admissibility).
            ((and (fx= r-cnt 1) (vector-ref ms-vec 0))
-            (let ((cap0 (fxmin (:- (vector-ref cap-vec 0) :fixnum) (fxmax 0 (fx- row-cap 1))))
-                  (p0 (f64vector-ref prob-vec 0)))
+            (let* ((cap0 (fxmin (:- (vector-ref cap-vec 0) :fixnum) (fxmax 0 (fx- row-cap 1))))
+                   (p0 (f64vector-ref prob-vec 0))
+                   (obs0-ms (f64vector-ref obs-ms-vec 0))
+                   (t1-ms (flmax 0.05 (fl+ (estimate-wave-ms 1) extra-kv)))
+                   (obs-ratio (fl/ obs0-ms t1-ms)))
               (when (fx> cap0 0)
                 (let ((best-w 0)
-                      (best-j (fl+ (estimate-wave-ms 1) extra-kv)))
+                      (best-j (fl+ (estimate-wave-ms 1) extra-kv))
+                      (maxwell-blocked? #f))
                   (let wlp ((w 1 :- :fixnum))
                     (when (fx<= w cap0)
                       (let* ((ew (geom-expected-tau w p0))
                              (ck0 (req-ckpts w))
                              (rej0 (fl- 1.0 (%fl-pow p0 w)))
                              (rep0 (req-replay-prob w p0))
-                             (jw (fl/ (fl+ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv)
-                                           (ssm-overhead-ms ck0 rej0 rep0))
-                                      (flmax 0.1 ew))))
-                        (when (fl< jw (fl* 0.995 best-j))
-                          (set! best-j jw)
-                          (set! best-w w)))
+                             (w-ms (fl+ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv)
+                                        (ssm-overhead-ms ck0 rej0 rep0)))
+                             (vtau (fl/ w-ms t1-ms))
+                             (md-ok? (or (fl<= obs-ratio 0.0001)
+                                         (entropy-observer-admissible? obs-ratio ew vtau)))
+                             (jw (fl/ w-ms (flmax 0.1 ew))))
+                        (if (not md-ok?)
+                          (set! maxwell-blocked? #t)
+                          (when (fl< jw (fl* 0.995 best-j))
+                            (set! best-j jw)
+                            (set! best-w w))))
                       (wlp (fx+ w 1))))
+                  (when (and (fx= best-w 0) maxwell-blocked?)
+                    (atomic-fxbox-fetch-add! *sel-maxwell-throttles* 1 (memory-order relaxed)))
                   (vector-set! w-vec 0 best-w)
                   (f64vector-set! tau-vec 0 (geom-expected-tau best-w p0))))))
 
@@ -676,4 +687,5 @@
           ("waves_m3" (atomic-fxbox-ref *sel-waves-m3* (memory-order acquire)))
           ("hetero_waves" (atomic-fxbox-ref *sel-hetero-waves* (memory-order acquire)))
           ("dfa_auto_forced_staged" (atomic-fxbox-ref *sel-dfa-auto-staged* (memory-order acquire)))
-          ("pressure_collapses" (atomic-fxbox-ref *sel-pressure-collapses* (memory-order acquire))))))
+          ("pressure_collapses" (atomic-fxbox-ref *sel-pressure-collapses* (memory-order acquire)))
+          ("maxwell_throttles" (atomic-fxbox-ref *sel-maxwell-throttles* (memory-order acquire))))))

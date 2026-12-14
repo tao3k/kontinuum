@@ -211,7 +211,7 @@
                  (cp (install-server-runtime-profile! st))
                  (hp (runtime-profile-health-payload))
                  (prov (make-draft-provider
-                         'qwen4-e2e-probe 'external
+                         'qwen4-e2e-probe 'endogenous
                          (lambda (_st _req _pos _mw _mb f)
                            (let* ((n1 (spec-tree-atomic-append! f 0 1))
                                   (n2 (if (fx> n1 0) (spec-tree-atomic-append! f n1 2) -1)))

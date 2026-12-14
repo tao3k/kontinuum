@@ -83,8 +83,6 @@
                       (if (>= i k) (reverse acc)
                           (let ((v (if (< i 2) (oracle (+ pos i)) (+ 900 i))))
                             (lp (+ i 1) (cons v acc)))))))
-                ;; reserved extra draft slot (#f — reduced-K self-draft purged per 54.02 Theorem 16)
-                #f
                 (lambda () pos)
                 (lambda () 256)
                 '(2))

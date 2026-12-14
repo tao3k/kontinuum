@@ -413,7 +413,6 @@
                           (lambda (cur _mx)
                             (set! mtp-calls (+ mtp-calls 1))
                             (if (= cur 100) '(200 300 301 302) '())))
-                     #f
                      (lambda () (unbox pos-b))
                      (lambda () 64)
                      '(999)))))

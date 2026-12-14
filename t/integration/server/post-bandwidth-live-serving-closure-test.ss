@@ -232,7 +232,7 @@
                                              ((fx= tk 10) (fx+ 11 (fxmodulo h 4)))
                                              (else 0))
                                        0)))
-                           #f #f #f #f #f
+                           #f #f #f #f
                            (lambda () pos) (lambda () 512) '(0))
                          (lambda (toks-s32 n _run-lm)
                            (let lp ((i 0) (last-tk 0) (h 0))

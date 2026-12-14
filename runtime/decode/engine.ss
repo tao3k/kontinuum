@@ -4,8 +4,8 @@
 ;;;
 ;;; Dedicated Model-Blind Speculative Decode Engine (`runtime/decode/engine.ss`).
 ;;; Multi-platform POO + `json-proto` strategies, COW strategy registry,
-;;; multi-tier drafting (Suffix/MTP/Self/Tree), lossless verify/rollback,
-;;; and ExecutionResidencyGovernor wave/horizon governance.
+;;; EntropyTreeGovernor-governed multi-tier drafting (Suffix/MTP/Tree),
+;;; lossless verify/rollback, and ExecutionResidencyGovernor wave governance.
 
 (import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
@@ -60,6 +60,8 @@
   make-decode-engine
   decode-engine?
   decode-engine-strategy
+  decode-engine-entropy-governor
+  decode-engine-bpat-stats
   decode-engine-attach-l2-propagator!
   decode-engine-l2-propagator
   decode-engine-reset!
@@ -140,7 +142,7 @@
 
 ;; -------------------------------------------------------------------------
 ;; 2. Core First Law (54.02) Shannon Predictive Entropy Wave Width Governor
-;;    + Legacy Adaptive Horizon Helpers
+;;    + Bounded Adaptive Horizon Clamps
 ;; -------------------------------------------------------------------------
 
 ;; Select optimal lossless speculative wave width `B*` strictly under the
@@ -211,7 +213,6 @@
 ;;   - verify-tree-fn:        #f or (toks-s32 pars-s32 masks-u64-opt n akb temp seed out-s32) -> (values n-acc nan-flag)
 ;;   - set-causal-experts-fn: #f or (mask-u64-8 active? budget) -> void
 ;;   - mtp-draft-fn:          #f or (cur-tok max-n) -> list of draft token IDs
-;;   - self-draft-fn:         #f or (cur-tok max-n topk eos-id) -> list of draft token IDs
 ;;   - pos-fn:                () -> current kv pos
 ;;   - max-seq-fn:            () -> max sequence length
 ;;   - eos-ids:               list of stop token IDs
@@ -221,7 +222,6 @@
    verify-tree-fn
    set-causal-experts-fn
    mtp-draft-fn
-   self-draft-fn
    pos-fn
    max-seq-fn
    eos-ids)
@@ -350,7 +350,6 @@
        (emmu-kv-tree-set-causal-experts! emmu-st mask-u64-8 active? budget)
        0)
      mtp-draft-fn
-     #f
      pos-fn
      mseq-fn
      eos-ids)))
@@ -400,19 +399,25 @@
    (suffix-miss-streak : :fixnum)
    (suffix-hits        : :fixnum)
    hot-suffix
-   l2-prop)
+   l2-prop
+   entropy-gov)
   transparent: #t
   id: tao3k/kontinuum#decode-engine)
 
 (def decode-engine? %decode-engine?)
 (def decode-engine-strategy %decode-engine-strategy)
+(def decode-engine-entropy-governor %decode-engine-entropy-gov)
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
+
+(def (decode-engine-bpat-stats (eng : %decode-engine))
+  (entropy-governor-stats (%decode-engine-entropy-gov eng)))
 
 (def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop)
   (set! (%decode-engine-l2-prop eng) prop)
   eng)
 
-(def (make-decode-engine strategy-or-name (backend : decode-backend))
+(def (make-decode-engine strategy-or-name (backend : decode-backend)
+                         entropy-gov: (egov #f))
   (let* ((strat (if (string? strategy-or-name)
                   (resolve-decode-strategy strategy-or-name)
                   strategy-or-name)))
@@ -420,7 +425,11 @@
     (let* ((smin (.@ strat suffix-min-n))
            (smax (.@ strat suffix-max-n))
            (mb   (.@ strat max-batch))
-           (ig   (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma)))))
+           (ig   (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
+           (gov  (if (entropy-tree-governor? egov)
+                   egov
+                   (create-entropy-tree-governor
+                     2380000000.0 #f (decode-backend-recurrent? backend)))))
       (make-%decode-engine strat
                            backend
                            (make-suffix-drafter smin smax 8192)
@@ -431,13 +440,15 @@
                            0
                            0
                            (make-empty-hot-suffix 0)
-                           #f))))
+                           #f
+                           gov))))
 
 (def (decode-engine-reset! (eng : %decode-engine) (prompt-toks '()))
   (let ((strat (%decode-engine-strategy eng))
         (sd    (%decode-engine-suffix eng))
         (l2p   (%decode-engine-l2-prop eng)))
     (suffix-drafter-reset! sd)
+    (entropy-governor-reset! (%decode-engine-entropy-gov eng))
     (when (pair? prompt-toks)
       (suffix-drafter-ingest-list! sd prompt-toks))
     (when l2p
@@ -575,6 +586,7 @@
          (toks-in   (%decode-engine-toks-in eng))
          (pars-in   (%decode-engine-toks-in eng))
          (toks-out  (%decode-engine-toks-out eng))
+         (egov      (%decode-engine-entropy-gov eng))
          (stoch?    (and (> temp 1e-4) (not allow-stoch-spec?))))
     (set! pars-in (%decode-engine-pars-in eng))
     ;; Pillar 3: Wire live Temporal-Causality ASCENT expert budget into pure-Scheme EMMU-KV
@@ -658,8 +670,15 @@
                                              (%propose-draft eng cur cap-g pos mseq))))
             (let* ((used-suffix?  (or from-suffix? lin-suf?))
                    (used-salvage? (and (not used-suffix?) (pair? sal-xs)))
-                   (dlen          (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
-                   (B             (+ 1 dlen)))
+                   (raw-dlen      (if (> tree-n 1) (- tree-n 1) (min cap-g (length draft))))
+                   (raw-B         (+ 1 raw-dlen))
+                   ;; EntropyTreeGovernor cold-probe gate: collapse negative-ROI cold
+                   ;; short-match suffix probes cleanly to `B* = 1`.
+                   (cold-ok?      (or (<= raw-B 1) (not used-suffix?)
+                                      (entropy-governor-admit-cold-probe?
+                                        egov eff-mn raw-B (> (%decode-engine-suffix-hits eng) 0) #f)))
+                   (dlen          (if cold-ok? raw-dlen 0))
+                   (B             (if cold-ok? raw-B 1)))
             (if (= B 1)
               ;; Fast B=1 path (zero batch overhead when no draft or stochastic temp)
               (let ((wt0 (%now-ms)))
@@ -672,6 +691,7 @@
                      (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
                      full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                   (let ((stop? (%eos? nxt eos-ids)))
+                    (entropy-governor-observe-wave! egov 1 1 (max 0.01 (- (%now-ms) wt0)))
                     (set! (%decode-engine-hot-suffix eng) (make-empty-hot-suffix (+ waves 1)))
                     (unless stop?
                       (when on-token-fn (on-token-fn nxt))
@@ -713,6 +733,7 @@
                        (.@ strat name) (.@ strat lossless?) emitted waves (+ d-prop dlen) d-acc
                        full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
                     (begin
+                      (entropy-governor-observe-wave! egov B n-acc (max 0.01 (- (%now-ms) wt0)))
                       ;; Update confidence-gated suffix backoff (require >=2 drafted hits `n-acc >= 3`
                       ;; to ramp horizon past initial probe cap, preventing 1-token prose collocations
                       ;; from unlocking wide B=13..32 suffix waves!)

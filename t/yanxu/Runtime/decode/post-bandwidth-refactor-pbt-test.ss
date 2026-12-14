@@ -127,7 +127,7 @@
                            (let ((p0 (advance-one! (s32vector-ref toks 0))))
                              (s32vector-set! out 0 p0)
                              (values 1 0)))
-                         #f #f #f #f
+                         #f #f #f
                          (lambda () pos)
                          (lambda () 2048)
                          '(9999))
@@ -189,7 +189,7 @@
              (pos 0)
              (bk (make-decode-backend
                    (lambda (tk _t _s) (set! pos (fx+ pos 1)) (values (fx+ tk 1) 0))
-                   #f #f #f #f #f (lambda () pos) (lambda () 512) '(9999)))
+                   #f #f #f #f (lambda () pos) (lambda () 512) '(9999)))
              ;; R2 test: IntentOpen MUST block L0 silent commit even when TLB matches!
              (io-hooks (make-default-epistemic-hooks
                          2200000000 #f slab

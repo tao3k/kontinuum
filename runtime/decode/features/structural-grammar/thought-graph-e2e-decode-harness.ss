@@ -214,7 +214,7 @@
                          (let ((na (fx+ i 1)))
                            (set-box! pos-b (fx+ p0 na))
                            (values na 0))))))))
-             #f #f #f #f
+             #f #f #f
              (lambda () (unbox pos-b))
              (lambda () (if (and (box? done-box-opt) (unbox done-box-opt)) 0 max-seq))
              (list +e2e-eos-tok+)))

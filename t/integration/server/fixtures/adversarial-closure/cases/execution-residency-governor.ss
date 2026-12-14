@@ -202,7 +202,7 @@
                  (bk (make-decode-backend
                        (lambda (_tok _t _s) (set! gpu-calls (+ gpu-calls 1)) (cons 7 0))
                        (lambda (_ti _b _t _s _to) (set! gpu-calls (+ gpu-calls 1)) (values 1 0))
-                       #f #f #f #f
+                       #f #f #f
                        (lambda () 4)
                        (lambda () 256)
                        '(2)))

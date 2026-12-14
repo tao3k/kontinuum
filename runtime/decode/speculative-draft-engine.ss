@@ -79,12 +79,16 @@
 (def +spec-draft-min-cost-bp+   800)
 (def +spec-draft-max-cost-bp+   8500)
 
-;; Pluggable speculative frontier provider descriptor.
+;; Pluggable speculative frontier provider descriptor (Shannon Predictive Entropy Law:
+;; purged co-resident external draft models and serial self-spec top-K trees are forbidden).
 (defstruct draft-provider
   ((id         : :symbol)
-   (kind       : :symbol)      ;; 'lineage | 'external | 'mtp | 'topk-tree
+   (kind       : :symbol)      ;; 'symbolic-dfa | 'lineage | 'mtp | 'endogenous | 'eagle3 | 'dflash
    (propose-fn : :procedure))  ;; (st req cur-pos max-w max-b f) -> (values nb drafted)
   final: #t)
+
+(def (%spec-draft-provider-kind-admissible? (k : :symbol)) => :boolean
+  (and (memq k '(symbolic-dfa lineage mtp endogenous eagle3 dflash)) #t))
 
 ;; =========================================================================
 ;; 1. Borrow-Fenced Drain-Before-Destroy Native Resource Lease Slot
@@ -398,25 +402,22 @@
 ;; 3. Authoritative Speculative Draft Coordinator & Lock-Free Scratch Pool
 ;; =========================================================================
 
-(def +metric-count+ 18)
+(def +metric-count+ 15)
 (def +m-sym-dfa-hits+    0)
 (def +m-sym-dfa-toks+    1)
 (def +m-lineage-hits+    2)
 (def +m-endogenous-hits+ 3)
 (def +m-mtp-hits+        4)
-(def +m-topk-tree-hits+  5)
-(def +m-adapt-k1+        6)
-(def +m-adapt-branch+    7)
-(def +m-root-fallbacks+  8)
-(def +m-drafted-nodes+   9)
-(def +m-lookahead-fires+ 10)
-(def +m-scratch-waves+   11)
-(def +m-iso-branches+    12)
-(def +m-hot-salvages+    13)
-(def +m-closed-l2-hits+  14)
-(def +m-cold-bypasses+   15)
-(def +m-l2-hits+         16)
-(def +m-l2-tries+        17)
+(def +m-root-fallbacks+  5)
+(def +m-drafted-nodes+   6)
+(def +m-lookahead-fires+ 7)
+(def +m-scratch-waves+   8)
+(def +m-iso-branches+    9)
+(def +m-hot-salvages+    10)
+(def +m-closed-l2-hits+  11)
+(def +m-cold-bypasses+   12)
+(def +m-l2-hits+         13)
+(def +m-l2-tries+        14)
 
 (defstruct speculative-draft-coordinator
   (reg-mu
@@ -496,11 +497,13 @@
   (atomic-fxbox-ref (speculative-draft-coordinator-ext-provider-gen-box coord) (memory-order acquire)))
 
 ;; Register endogenous draft provider, advancing monotonic generation.
-;; Returns positive provider generation, or `0` if coordinator is closed.
+;; Fail-closed: returns `0` if coordinator is closed or `prov.kind` is an
+;; inadmissible kind (not in `symbolic-dfa|lineage|mtp|endogenous|eagle3|dflash`).
 (def (spec-draft-register-endogenous-provider! (coord : speculative-draft-coordinator)
                                                (prov : draft-provider))
   => :fixnum
-  (if (spec-draft-coordinator-closed? coord)
+  (if (or (spec-draft-coordinator-closed? coord)
+          (not (%spec-draft-provider-kind-admissible? (draft-provider-kind prov))))
     0
     (:-
       (with-completion-fifo-gate (speculative-draft-coordinator-reg-mu coord)
@@ -686,9 +689,6 @@
            ((lineage-hits)           +m-lineage-hits+)
            ((endogenous-hits)        +m-endogenous-hits+)
            ((mtp-hits)               +m-mtp-hits+)
-           ((topk-tree-hits)         +m-topk-tree-hits+)
-           ((adaptive-k1-waves)      +m-adapt-k1+)
-           ((adaptive-branch-waves)  +m-adapt-branch+)
            ((root-fallbacks)         +m-root-fallbacks+)
            ((drafted-nodes)          +m-drafted-nodes+)
            ((lineage-scratch-waves)  +m-scratch-waves+)
@@ -715,9 +715,6 @@
           ("lineage_hits"          (%metric-ref coord +m-lineage-hits+))
           ("endogenous_hits"       (%metric-ref coord +m-endogenous-hits+))
           ("mtp_hits"              (%metric-ref coord +m-mtp-hits+))
-          ("topk_tree_hits"        (%metric-ref coord +m-topk-tree-hits+))
-          ("adaptive_k1_waves"     (%metric-ref coord +m-adapt-k1+))
-          ("adaptive_branch_waves" (%metric-ref coord +m-adapt-branch+))
           ("root_only_fallbacks"   (%metric-ref coord +m-root-fallbacks+))
           ("total_drafted_nodes"   (%metric-ref coord +m-drafted-nodes+))
           ("lookahead_hook_fires"  (%metric-ref coord +m-lookahead-fires+))
