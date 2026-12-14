@@ -15,6 +15,9 @@ import QuintProjection.BitemporalCausalIrSpec
 import QuintProjection.ThoughtGraphAstBase
 import QuintProjection.ThoughtGraphAstAdversarialSpec
 import QuintProjection.Srfi226OneshotRedTeamSpec
+import QuintProjection.EngineHotswapCasTicketSpec
+import QuintProjection.ByzantineEpistemicMeshSpec
+import QuintProjection.EmmuSeqlockHydrateSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -27,7 +30,7 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 - `bitemporal-causal-ir/` (3/3)
 - `thought-graph-ast-ascent-cegar/` (3/3)
 - `transactional-plan-rollback/` (`QntSpec.inheritFromFile` zero-rewrite POO red-team extension)
--/
+- Top-level core protocols (`EngineHotswapCasTicketSpec`, `ByzantineEpistemicMeshSpec`, `EmmuSeqlockHydrateSpec`) -/
 
 namespace Kontinuum.QuintProjection.CoreFamiliesRegistry
 
@@ -109,6 +112,18 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/transactional-plan-rollback/srfi226_lockfree_oneshot_fanout_adversarial.qnt"
       "srfi226_lockfree_oneshot_fanout_adversarial"
-      (fun _ => Srfi226OneshotRedTeam.adversarialArtifact) ]
+      (fun _ => Srfi226OneshotRedTeam.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_adversarial.qnt"
+      "refcount_safe_engine_hotswap_cas_ticket_adversarial"
+      (fun _ => EngineHotswapCasTicket.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/byzantine_proof_carrying_epistemic_mesh_adversarial.qnt"
+      "byzantine_proof_carrying_epistemic_mesh_adversarial"
+      (fun _ => ByzantineEpistemicMesh.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_adversarial.qnt"
+      "emmu_seqlock_directory_atomic_hydrate_adversarial"
+      (fun _ => EmmuSeqlockHydrate.adversarialArtifact) ]
 
 end Kontinuum.QuintProjection.CoreFamiliesRegistry

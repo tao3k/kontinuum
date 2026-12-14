@@ -19,7 +19,13 @@ _formal scope *args:
 list-formal *args: (_formal "all" "--list" args)
 
 [group('proofs')]
-verify-quint *args: (_formal "quint" args)
+verify-quint *args:
+    @lp="{{ lean_poo_dir }}"; \
+    if [ -d "$lp/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" verify-quint-all {{ args }}; \
+    else \
+      just --justfile "{{ justfile() }}" _formal quint {{ args }}; \
+    fi
 
 [group('proofs')]
 verify-lean *args: (_formal "lean" args)
@@ -28,16 +34,42 @@ verify-lean *args: (_formal "lean" args)
 verify-cbmc *args: (_formal "cbmc" args)
 
 [group('proofs')]
-verify-formal *args: (_formal "all" args)
+verify-formal *args:
     @lp="{{ lean_poo_dir }}"; \
     if [ -d "$lp/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" verify-lean {{ args }}; \
+      just --justfile "{{ justfile() }}" verify-cbmc {{ args }}; \
       just --justfile "{{ justfile() }}" verify-quint-all; \
+    else \
+      just --justfile "{{ justfile() }}" _formal all {{ args }}; \
     fi
 
 [group('proofs')]
 verify-quint-spec spec *args:
-    @s=$(basename "{{ trim_end_match(spec, '/') }}" .qnt); s="${s%_adversarial}"; \
-    just --justfile "{{ justfile() }}" _formal quint --filter "/${s}" {{ args }} && echo "QUINT_SPEC_OK (spec=${s})"
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    t="{{ trim_end_match(spec, '/') }}"; \
+    s=$(basename "$t" .qnt); s="${s%_adversarial}"; \
+    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
+      if [ -f "$t" ]; then \
+        "$lp/.lake/build/bin/leanpoo-quint" --fast --file "$t" --workers "{{ formal_workers }}" \
+          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+      elif [ -f "dev/proofs/quint/$t" ]; then \
+        "$lp/.lake/build/bin/leanpoo-quint" --fast --file "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
+          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+      elif [ -d "$t" ]; then \
+        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan "$t" --workers "{{ formal_workers }}" \
+          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+      elif [ -d "dev/proofs/quint/$t" ]; then \
+        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan "dev/proofs/quint/$t" --workers "{{ formal_workers }}" \
+          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+      else \
+        "$lp/.lake/build/bin/leanpoo-quint" --fast --scan dev/proofs/quint --only "$s" --workers "{{ formal_workers }}" \
+          --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+      fi && echo "QUINT_SPEC_OK (spec=${s})"; \
+    else \
+      just --justfile "{{ justfile() }}" _formal quint --filter "/${s}" {{ args }} && echo "QUINT_SPEC_OK (spec=${s})"; \
+    fi
 
 [group('proofs')]
 verify-lean-suite suite *args:
@@ -67,15 +99,22 @@ verify-formal-scope +targets:
 verify-formal-changed base="HEAD":
     @set -euo pipefail; \
     changed=$( { git diff --name-only "{{ base }}" 2>/dev/null || true; git diff --cached --name-only 2>/dev/null || true; git ls-files --others --exclude-standard 2>/dev/null || true; } | sort -u ); \
-    targets=""; \
+    targets=""; has_lp_quint=0; \
     while IFS= read -r f; do [ -n "$f" ] || continue; case "$f" in \
       dev/proofs/quint/*.qnt) [ -f "$f" ] && targets="$targets $f" ;; \
       dev/proofs/quint/*/*) feat=$(echo "$f" | cut -d/ -f4); [ -d "dev/proofs/quint/$feat" ] && targets="$targets $feat" ;; \
+      dev/proofs/lean/QuintProjection/*.lean) [ -f "$f" ] && has_lp_quint=1 ;; \
       dev/proofs/lean/*.lean) [ -f "$f" ] && ! grep -q '^import ' "$f" && targets="$targets $(basename "$f" .lean)" ;; \
       dev/proofs/cbmc/*/*) hc=$(echo "$f" | cut -d/ -f4); [ -f "dev/proofs/cbmc/$hc/harness.c" ] && targets="$targets $hc" ;; \
     esac; done <<< "$changed"; \
     targets=$(printf '%s\n' $targets | sort -u | tr '\n' ' '); \
-    [ -n "${targets// /}" ] || { echo "FORMAL_CHANGED_NONE (base={{ base }})"; exit 0; }; \
+    if [ "$has_lp_quint" = "1" ] && [ -d "{{ lean_poo_dir }}/.lake/build/lib/lean" ]; then \
+      just --justfile "{{ justfile() }}" verify-leanpoo-quint --quiet; \
+    fi; \
+    if [ -z "${targets// /}" ]; then \
+      [ "$has_lp_quint" = "1" ] || echo "FORMAL_CHANGED_NONE (base={{ base }})"; \
+      exit 0; \
+    fi; \
     just --justfile "{{ justfile() }}" verify-formal-scope $targets
 
 [group('proofs')]
