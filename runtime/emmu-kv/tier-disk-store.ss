@@ -52,7 +52,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-slab-arena
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-directory-files host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create
@@ -205,7 +206,7 @@
       #f
       (let* ((seq (atomic-fxbox-fetch-add! (emmu-disk-store-tmp-seq-b st) 1 (memory-order relaxed)))
              (tmp (string-append sdir "/.tmp."
-                                 (number->string (##os-getpid)) "."
+                                 (number->string (host-process-current-pid)) "."
                                  (number->string seq)))
              (ok? #f))
         (with-catch

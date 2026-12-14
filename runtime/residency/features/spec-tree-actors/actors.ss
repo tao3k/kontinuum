@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export
         (interface-out SpecTreeActorsIface)
@@ -63,7 +64,7 @@
 
 ;; Hardware-adaptive default worker count (never hardcoded to a fixed core count).
 (def (spec-tree-default-worker-count) => :fixnum
-  (let ((procs (:- (##current-vm-processor-count) :fixnum)))
+  (let ((procs (:- (host-os-port-processor-count) :fixnum)))
     (fxmin 8 (fxmax 2 procs))))
 
 ;; Wait-free 128-byte cache-line-isolated inline MOP Speculative Tree Frontier

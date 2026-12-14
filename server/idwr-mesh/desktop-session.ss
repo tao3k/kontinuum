@@ -15,7 +15,7 @@
 ;;;     completing the exact remaining tokens with 0 lost / 0 duplicated tokens.
 
 (import (only-in :clan/poo/object .def .o .@)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-spawn)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count host-process-spawn)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -79,7 +79,7 @@
 (def (session-open-worker! sess (gxi-bin (car (command-line))) (port-override #f))
   (let* ((gxi-bin (%resolve-worker-gxi-bin gxi-bin))
          (port (or port-override (.@ sess tcp-port)))
-         (p-opt (string-append "-:p" (number->string (fxmax 1 (##current-vm-processor-count)))))
+         (p-opt (string-append "-:p" (number->string (fxmax 1 (host-os-port-processor-count)))))
          (proc (host-process-spawn gxi-bin
                                    (list p-opt (.@ sess worker-script) (number->string port))
                                    stdin?: #f stdout?: #t stderr?: #f)))

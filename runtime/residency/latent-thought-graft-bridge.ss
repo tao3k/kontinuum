@@ -27,8 +27,7 @@
 ;;;      mutation of `h-out-f32` on any `400`/`403`/`422` rejection; literal
 ;;;      `0-ULP` identity when `alpha == 0.0`.
 
-(import (only-in :std/os/pid getpid)
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-u8vector-range)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u8-ref-u32-le u8-put-u64-le! u8-ref-u64-le f32vector-copy)
@@ -42,7 +41,8 @@
                  gdn-hex64
                  gdn-fnv64-f32vector
                  gdn-u32-low)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export +kltc-version+
         +kltc-header-bytes+
@@ -367,7 +367,7 @@
 (def (save-latent-capsule-bin! (path : :string) (bv : :u8vector))
   (let* ((dest (path-expand path))
          (seq  (fx+ 1 (atomic-fxbox-fetch-add! %ltgb-tmp-seq-b 1 'acquire-release)))
-         (tmp  (string-append dest ".ltgb." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (tmp  (string-append dest ".ltgb." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
          (len  (u8vector-length bv))
          (ok?  #f))
     (try

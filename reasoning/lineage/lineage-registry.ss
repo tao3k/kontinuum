@@ -62,7 +62,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/reasoning/lineage/declarative-engine
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 ;; ============================================================================
 ;; Domain 3: Declarative `EvolvableTelemetryGuard.` (`:: @ [TelemetryGuard. Evolvable.]`)
@@ -312,7 +313,7 @@
 (def (%next-manifest-tmp-path path)
   (let ((seq (fx+ (atomic-fxbox-fetch-add! %manifest-tmp-seq-b 1) 1)))
     (string-append path ".lin."
-                   (number->string (##os-getpid)) "."
+                   (number->string (host-process-current-pid)) "."
                    (number->string seq) ".tmp")))
 
 (def (%write-manifest-file! manifest path)

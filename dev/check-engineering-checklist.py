@@ -141,7 +141,14 @@ def main() -> int:
     rx_raw_net_io = re.compile(
         r"\((?:open-tcp-client|open-tcp-server|tcp-connect|tcp-listen|http-get|http-post)(?=[\s\)])"
     )
-    rx_obsolete_sidecar = re.compile(r"(sidecar-capabilities|ffi-idwr-emmu)")
+    rx_obsolete_sidecar = re.compile(r"(sidecar-capabilities|ffi-idwr-emmu|idwr-sidecar-cap-query!)")
+    rx_raw_os_pid = re.compile(r"(:std/os/pid|\(getpid\)|##os-getpid)")
+    rx_raw_os_signal = re.compile(
+        r"(:std/os/signal(?:-handler)?|\(add-signal-handler!|\(remove-signal-handler!)"
+    )
+    rx_raw_vm_proc_count = re.compile(r"##current-vm-processor-count")
+    rx_raw_system_type = re.compile(r"\(system-type(?=[\s\)])")
+    rx_raw_current_dir = re.compile(r"\(current-directory(?=[\s\)])")
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
     }
@@ -240,6 +247,11 @@ def main() -> int:
     raw_file_io_outside_port = []
     raw_net_io_outside_port = []
     obsolete_sidecar_refs = []
+    raw_os_pid_outside_port = []
+    raw_os_signal_outside_port = []
+    raw_vm_proc_count_outside_port = []
+    raw_system_type_outside_port = []
+    raw_current_dir_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -389,6 +401,17 @@ def main() -> int:
                         raw_ffi_imports_outside_adapter.append((p, idx))
                     if rx_os_proc_spawn.search(code) and p not in allowed_os_proc_files:
                         raw_os_proc_spawns_outside_port.append((p, idx))
+                    if p not in allowed_os_proc_files:
+                        if rx_raw_os_pid.search(code):
+                            raw_os_pid_outside_port.append((p, idx))
+                        if rx_raw_os_signal.search(code):
+                            raw_os_signal_outside_port.append((p, idx))
+                        if rx_raw_vm_proc_count.search(code):
+                            raw_vm_proc_count_outside_port.append((p, idx))
+                        if rx_raw_system_type.search(code):
+                            raw_system_type_outside_port.append((p, idx))
+                        if rx_raw_current_dir.search(code):
+                            raw_current_dir_outside_port.append((p, idx))
                     if p not in allowed_io_clock_port_files:
                         if rx_raw_clock.search(code):
                             raw_clock_outside_port.append((p, idx))
@@ -713,6 +736,11 @@ def main() -> int:
         f"RAW_PHYSICAL_CLOCK_OUTSIDE_PORT={len(raw_clock_outside_port)} "
         f"RAW_FILE_IO_OUTSIDE_PORT={len(raw_file_io_outside_port)} "
         f"RAW_NET_IO_OUTSIDE_PORT={len(raw_net_io_outside_port)} "
+        f"RAW_OS_PID_OUTSIDE_PORT={len(raw_os_pid_outside_port)} "
+        f"RAW_OS_SIGNAL_OUTSIDE_PORT={len(raw_os_signal_outside_port)} "
+        f"RAW_VM_PROC_COUNT_OUTSIDE_PORT={len(raw_vm_proc_count_outside_port)} "
+        f"RAW_SYSTEM_TYPE_OUTSIDE_PORT={len(raw_system_type_outside_port)} "
+        f"RAW_CURRENT_DIR_OUTSIDE_PORT={len(raw_current_dir_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -843,6 +871,26 @@ def main() -> int:
     if obsolete_sidecar_refs:
         hard_failures.append(
             f"OBSOLETE_SIDECAR_REFS={obsolete_sidecar_refs[:10]}"
+        )
+    if raw_os_pid_outside_port:
+        hard_failures.append(
+            f"RAW_OS_PID_OUTSIDE_PORT={raw_os_pid_outside_port[:10]}"
+        )
+    if raw_os_signal_outside_port:
+        hard_failures.append(
+            f"RAW_OS_SIGNAL_OUTSIDE_PORT={raw_os_signal_outside_port[:10]}"
+        )
+    if raw_vm_proc_count_outside_port:
+        hard_failures.append(
+            f"RAW_VM_PROC_COUNT_OUTSIDE_PORT={raw_vm_proc_count_outside_port[:10]}"
+        )
+    if raw_system_type_outside_port:
+        hard_failures.append(
+            f"RAW_SYSTEM_TYPE_OUTSIDE_PORT={raw_system_type_outside_port[:10]}"
+        )
+    if raw_current_dir_outside_port:
+        hard_failures.append(
+            f"RAW_CURRENT_DIR_OUTSIDE_PORT={raw_current_dir_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

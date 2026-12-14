@@ -32,7 +32,8 @@
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         "./types.ss"
-        "./supervisor.ss")
+        "./supervisor.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export
   NativeServingSupervisorPolicy.
@@ -93,7 +94,7 @@
   (let* ((hw       (if (adaptive-hardware-sample? hw-opt)
                      (:- hw-opt adaptive-hardware-sample)
                      (probe-adaptive-actor-hardware)))
-         (vm-procs (fxmax 1 (##current-vm-processor-count)))
+         (vm-procs (fxmax 1 (host-os-port-processor-count)))
          (cores    (fxmax 1 (fxmin (adaptive-hardware-sample-total-cores hw) vm-procs)))
          (avail    (fxmax 256 (adaptive-hardware-sample-avail-mib hw)))
          (plevel   (adaptive-hardware-sample-pressure-level hw))

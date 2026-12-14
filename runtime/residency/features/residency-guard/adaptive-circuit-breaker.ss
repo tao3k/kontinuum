@@ -41,7 +41,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         "objects.ss"
         :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export
   ;; 1. Pure Hardware-Adaptive Sizing & Watermark Math (Lean 4 Exact)
@@ -357,7 +358,7 @@
                                      burn-trip-mib-s: (burn-trip 0))
   => residency-breaker
   (let* ((h    (fxmax 4096 total-ram-mib))
-         (pc   (if (fx> pcores 0) pcores (fxmax 2 (##current-vm-processor-count))))
+         (pc   (if (fx> pcores 0) pcores (fxmax 2 (host-os-port-processor-count))))
          (gcap (adaptive-gpu-working-set-cap-mib h unified? gpu-hint)))
     (let-values (((rt rr rw) (adaptive-watermarks-mib h unified?)))
       (let* ((av0    (if (and (fixnum? init-avail) (fx>= init-avail 0))

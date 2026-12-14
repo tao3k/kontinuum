@@ -15,13 +15,13 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
-        (only-in :std/os/pid getpid)
-        (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-prefix-blocks-s32!)
+(only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-prefix-blocks-s32!)
         (only-in :tao3k/kontinuum/std/algorithms/content-packstore crc32c-u8vector)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-plas-capability
                  register-substrate-plas-capability!)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   ;; Container bounds & security validators (replaces 8 c-kont-st-*/gguf-*/container-check-* FFI)
@@ -647,7 +647,7 @@
          ((< cur 0) -1)
          ((and (> cur 0) (<= new-epoch cur)) -2)
          (else
-          (let ((tmp (string-append path ".tmp." (number->string (getpid)) "."
+          (let ((tmp (string-append path ".tmp." (number->string (host-process-current-pid)) "."
                                     (number->string (%next-epoch-tmp-seq!))))
                 (buf (make-u8vector 24 0)))
             (subu8vector-move! +epoch-ledger-magic+ 0 8 buf 0)

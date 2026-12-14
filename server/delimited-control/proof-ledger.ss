@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/runtime/residency/features/ascent-policy-cone/workflow-planner
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   idwr-proof-merkle-dag-admitted?
@@ -561,7 +562,7 @@
       (let* ((payload (list 'kont-idwr-proof-ledger-v1 rows))
              (eseal   (%sexp-seal payload))
              (seq     (fx+ (atomic-fxbox-fetch-add! %proof-tmp-seq-b 1 (memory-order relaxed)) 1))
-             (tmp     (string-append path ".pl." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+             (tmp     (string-append path ".pl." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
              (renamed? #f))
         (try
           (host-storage-call-with-output-file (list path: tmp truncate: #t)

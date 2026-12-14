@@ -11,11 +11,10 @@
 (import :std/encoding/json
         :std/format
         :std/misc/ports
-        :std/os/pid
-        (only-in :clan/poo/type element?)
+(only-in :clan/poo/type element?)
         "live-suite-contract.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-read-file-string host-storage-rename-file)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get))
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
 (export
   %ls-json-opts
@@ -62,7 +61,7 @@
     -1.0))
 
 (def (%atomic-write-proc! path writer)
-  (let ((tmp (format "%a.tmp.%a" path (getpid))))
+  (let ((tmp (format "%a.tmp.%a" path (host-process-current-pid))))
     (host-storage-call-with-output-file
       (list path: tmp create: 'maybe truncate: #t)
       (lambda (p) (writer p) (force-output p)))

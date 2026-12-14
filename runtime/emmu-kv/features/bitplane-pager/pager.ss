@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/parser
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         "types.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-info host-storage-open-input-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-file-info host-storage-open-input-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export BitplanePager.
         default-bitplane-worker-threads
@@ -55,7 +56,7 @@
 
 ;; Hardware-dynamic worker thread count derived from active Gambit VM processors.
 (def (default-bitplane-worker-threads) => :fixnum
-  (fxmax 1 (##current-vm-processor-count)))
+  (fxmax 1 (host-os-port-processor-count)))
 
 (def (bitplane-split-from-index! gidx tensor-name kbp-path)
   (let ((u8 (gguf-index->bitplane-split gidx tensor-name kbp-path)))

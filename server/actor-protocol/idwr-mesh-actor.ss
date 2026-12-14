@@ -27,8 +27,7 @@
 ;;;        candidate C11 patches and parses stderr into structured conflict tags.
 
 (import :gerbil/runtime/thread
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-process-resolve-executable host-process-run-capture)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         (only-in :clan/poo/object .call)
         :std/actor
@@ -455,7 +454,7 @@
 
 (def (%next-clang-tmp-path (prefix : :string) (ci : :fixnum)) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! %clang-tmp-seq 1 (memory-order acquire-release)))))
-    (string-append prefix "_" (number->string (##os-getpid)) "_"
+    (string-append prefix "_" (number->string (host-process-current-pid)) "_"
                    (number->string n) "_" (number->string ci) ".c")))
 
 (def (make-clang-syntax-verifier-engine eid cand-source-fn

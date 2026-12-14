@@ -21,8 +21,7 @@
 ;;;      (`spawn-idwr-tcp-bridge!`, `idwr-tcp-send-frame`, `stop-idwr-tcp-bridge!`).
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-process-resolve-executable host-process-run-capture)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
@@ -74,7 +73,7 @@
 
 (def (%next-oracle-tmp-path (prefix : :string) (ci : :fixnum) (ext : :string)) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! %oracle-tmp-seq 1 (memory-order acquire-release)))))
-    (string-append prefix "_" (number->string (##os-getpid)) "_"
+    (string-append prefix "_" (number->string (host-process-current-pid)) "_"
                    (number->string n) "_" (number->string ci) ext)))
 
 (def (idwr-tcp-frame-length-valid? blen (max-bytes +idwr-tcp-max-frame-bytes+)) => :boolean

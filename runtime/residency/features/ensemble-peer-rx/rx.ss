@@ -39,7 +39,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
-        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx)
+        :tao3k/kontinuum/runtime/residency/features/ensemble-peer-tx/tx
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export NativeTransportDisconnectPolicy.
         compute-adaptive-disconnect-workers
@@ -85,7 +86,7 @@
   (let ((hw (probe-adaptive-actor-hardware)))
     (compute-adaptive-disconnect-workers
       (adaptive-hardware-sample-total-cores hw)
-      (fxmax 1 (##current-vm-processor-count))
+      (fxmax 1 (host-os-port-processor-count))
       (adaptive-hardware-sample-pressure-level hw)
       policy: pol)))
 

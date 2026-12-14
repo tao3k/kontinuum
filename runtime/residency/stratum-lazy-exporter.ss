@@ -10,7 +10,8 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export c4-manifest-write!
         c4-manifest-read-digests)
@@ -25,7 +26,7 @@
 
 (def (%c4-manifest-write-atomic! (path : :string) (content : :string)) => :void
   (let* ((seq (fx+ (atomic-fxbox-fetch-add! %c4-manifest-atomic-seq-b 1 (memory-order relaxed)) 1))
-         (tmp (string-append path ".c4m." (number->string (##os-getpid)) "."
+         (tmp (string-append path ".c4m." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try

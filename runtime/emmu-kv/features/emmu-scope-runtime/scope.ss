@@ -9,7 +9,8 @@
         "types.ss"
         :std/crypto/digest
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export (import: "types.ss")
         make-emmu-scope-runtime-iface
@@ -288,7 +289,7 @@
 
 (def (%emmu-scope-write-atomic! (cart-path : :string) form) => :void
   (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %emmu-scope-atomic-seq 1 (memory-order acquire-release))))
-         (tmp (string-append cart-path ".escope." (number->string (##os-getpid)) "."
+         (tmp (string-append cart-path ".escope." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try

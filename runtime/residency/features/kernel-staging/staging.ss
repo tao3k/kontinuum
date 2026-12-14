@@ -26,7 +26,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/unary-quant-ast/unary-quant-fast-ast
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export register-kernel-spec-synthesizer!
         synthesize-kernel-profile
@@ -157,7 +158,7 @@
   (let ((seq (fx+ (:- (atomic-fxbox-fetch-add! %ks-tmp-seq-b 1 (memory-order acquire-release))
                       :fixnum)
                   1))
-        (pid (with-catch (lambda (_e) 0) (lambda () (##os-getpid)))))
+        (pid (with-catch (lambda (_e) 0) (lambda () (host-process-current-pid)))))
     (string-append path ".ks." (number->string pid) "." (number->string seq) ".tmp")))
 
 (def (%ks-cleanup-tmp! tmp)

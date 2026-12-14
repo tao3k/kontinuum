@@ -32,7 +32,8 @@
 
 (import :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export ascent-verify-cluster-rollout-drain
         ascent-verify-cluster-snapshot
@@ -489,7 +490,7 @@
 
 (def (%next-atomic-tmp-path path tag)
   (let ((seq (mesh-atomic-seq-next! %atomic-fs-seq))
-        (pid (with-exception-catcher (lambda (_e) 0) (lambda () (##os-getpid)))))
+        (pid (with-exception-catcher (lambda (_e) 0) (lambda () (host-process-current-pid)))))
     (string-append path "." tag "." (number->string pid) "." (number->string seq) ".tmp")))
 
 (def (%cleanup-tmp-silent! tmp)

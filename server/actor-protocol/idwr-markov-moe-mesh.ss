@@ -15,7 +15,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb host-process-current-pid)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
@@ -179,7 +179,7 @@
          (seal (%fnv64-string (%sexp->string payload)))
          (doc `(markov-journal (seal . ,seal) (payload . ,payload)))
          (seq (fx+ 1 (atomic-fxbox+/fetch! %mj-tmp-seq 1 (memory-order acquire-release))))
-         (tmp (string-append path ".mj." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (tmp (string-append path ".mj." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
       (host-storage-call-with-output-file (list path: tmp truncate: #t)

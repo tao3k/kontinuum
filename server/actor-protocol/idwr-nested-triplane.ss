@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export plan-mesh-residency
         make-savepoint-workspace
@@ -70,7 +71,7 @@
 
 (def (%next-sp-tmp-suffix) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! %sp-tmp-seq 1 (memory-order acquire-release)))))
-    (string-append ".sp." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
+    (string-append ".sp." (number->string (host-process-current-pid)) "." (number->string n) ".tmp")))
 
 (def (%sp-read-file (path : :string))
   (let ((p (host-storage-open-input-file path)))

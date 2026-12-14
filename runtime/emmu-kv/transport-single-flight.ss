@@ -16,7 +16,10 @@
 (import :std/crypto/digest
         :std/crypto/hmac
         :std/sync/atomic
-        :std/vector/u8vector)
+        :std/vector/u8vector
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-arch-name
+                 host-os-port-system-os-tag))
 
 (export
   +tp-reject-no-aead+
@@ -200,7 +203,6 @@
         (if (and (string? res) (fx> (string-length (:- res :string)) 0))
           (:- res :string)
           "posix-generic"))
-      (let* ((st   (system-type))
-             (arch (symbol->string (car st)))
-             (os   (symbol->string (caddr st))))
+      (let* ((arch (symbol->string (host-os-port-arch-name)))
+             (os   (symbol->string (host-os-port-system-os-tag))))
         (string-append arch "-" os)))))

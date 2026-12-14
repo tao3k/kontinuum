@@ -36,13 +36,13 @@
 ;;; Architectural Properties:
 ;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports, ZERO upward runtime imports.
 
-(import :std/os/pid
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
         "epistemic-tlb-slab.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   +slab-pack-header-bytes+
@@ -215,7 +215,7 @@
 
 (def (%next-tmp-path (base : :string) (tag : :string)) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! *slab-tmp-seq* 1 (memory-order acquire-release)))))
-    (string-append base "." tag "." (number->string (getpid)) "." (number->string n) ".tmp")))
+    (string-append base "." tag "." (number->string (host-process-current-pid)) "." (number->string n) ".tmp")))
 
 (def (%write-tmp-u8s! (tmp-path : :string) (chunks : :list)) => :boolean
   (with-catch

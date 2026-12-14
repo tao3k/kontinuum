@@ -61,23 +61,30 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
    which docks onto Tier-1 POO CLOS-MOP
    [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
-4. *Complete 7-Slice Physical-World Port Decoupling*: Across all 8 production
+4. *Complete 8-Slice Physical-World Port Decoupling*: Across all 8 production
    planes (=std/=, =profiles/=, =compiler/=, =kernel/=, =models/=, =reasoning/=,
    =runtime/=, =server/=), every physical-world boundary is mediated strictly by
-   7 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
+   8 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
    - =device.blind-gpu= ([[file:../../std/contracts/blind-gpu-device-capability.ss][blind-gpu-device-capability.ss]])
-   - =host.env=, =host.process=, =host.telemetry= ([[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]])
-   - =host.clock=, =host.storage=, =host.transport= ([[file:../../std/contracts/host-io-clock-port-capability.ss][host-io-clock-port-capability.ss]])
-   All 7 slices are proven unbounded in
-   [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]]
-   and
+   - =host.env=, =host.process= (exec/spawn/signal/PID/cwd), =host.telemetry=
+     (OS kind/page size/footprint/processor count/arch/OS tag/memory headroom),
+     and =host.signal= (symbolic SIGHUP/SIGTERM/SIGINT bus)
+     ([[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]])
+   - =host.clock=, =host.storage= (file I/O + advisory flock), and
+     =host.transport=
+     ([[file:../../std/contracts/host-io-clock-port-capability.ss][host-io-clock-port-capability.ss]])
+   All 8 slices are proven unbounded in
+   [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]],
    [[file:../../dev/proofs/lean/PhysicalIoClockPortDecouplingSafety.lean][PhysicalIoClockPortDecouplingSafety.lean]],
-   and checked against 9 adversarial negative mutants in
-   [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]]
    and
-   [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]].
-   Obsolete 4-domain C sidecar facades are completely excised with zero gradual
-   retirement shims.
+   [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]],
+   and checked against 14 adversarial negative mutants in
+   [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/proofs/quint/host_signal_identity_port_decoupling_negative_mutants.qnt][host_signal_identity_port_decoupling_negative_mutants.qnt]].
+   Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
+   completely excised with zero gradual retirement shims.
 
 ** 25.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:

@@ -19,7 +19,8 @@
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export parse-adapted-model-spec
         PolicyBoundTimelineProto.
@@ -70,7 +71,7 @@
 
 (def (%tl-write-atomic-string! (out-path : :string) (payload : :string))
   (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %tl-atomic-seq 1 (memory-order acquire-release))))
-         (tmp (string-append out-path ".tl." (number->string (##os-getpid)) "."
+         (tmp (string-append out-path ".tl." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try

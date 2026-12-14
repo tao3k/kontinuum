@@ -13,7 +13,8 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops
-                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+ fnv64-mix-u8))
+                 +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+ fnv64-mix-u8)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export +substrate-fw-magic+
         +substrate-fw-abi-version+
@@ -189,7 +190,7 @@
   (not (fx= (fxand (substrate-caps-isa-mask c) cap-bit) 0)))
 
 (def (query-substrate-caps) => substrate-caps
-  (let* ((threads (fxmax 1 (##current-vm-processor-count)))
+  (let* ((threads (fxmax 1 (host-os-port-processor-count)))
          (all-isa #xFFFFFFFF)
          (raw (make-substrate-caps
                 +substrate-fw-magic+

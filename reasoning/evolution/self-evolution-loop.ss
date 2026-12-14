@@ -35,7 +35,8 @@
                  policy-within-envelope?
                  make-default-sealed-policy)
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export (struct-out overclock-telemetry-window)
         (struct-out self-evolution-step-result)
@@ -586,7 +587,7 @@
       (error "self-evolution-save-lineage!: refusing non-regular target path" path)))
   (let* ((snap     (self-evolution-controller-snapshot ctrl))
          (seq      (fx+ 1 (atomic-fxbox+/fetch! %evo-loop-atomic-seq 1 (memory-order acquire-release))))
-         (tmp      (string-append path ".lin." (number->string (##os-getpid)) "."
+         (tmp      (string-append path ".lin." (number->string (host-process-current-pid)) "."
                                   (number->string seq) ".tmp"))
          (renamed? #f))
     (try

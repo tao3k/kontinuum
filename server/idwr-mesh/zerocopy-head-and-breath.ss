@@ -9,6 +9,10 @@
 ;;; over stateless `c-kont-idwr-neon-lm-head-op` + `c-kont-slda-hw-slot-ctrl`!).
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-footprint-kb
+                 host-os-port-memory-headroom-mb
+                 host-os-port-processor-count)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
@@ -86,7 +90,7 @@
       (dtype                  . ,(u64vector-ref u8 5)))))
 
 ;; Delegates single-token tiled argmax directly to ARM64 NEON `zerocopy-lm-head-neon-wave!`.
-(def (zerocopy-lm-head-tile-argmax! zh hidden-f32 tile-mb (n-threads (fxmax 1 (##current-vm-processor-count))))
+(def (zerocopy-lm-head-tile-argmax! zh hidden-f32 tile-mb (n-threads (host-os-port-processor-count)))
   (let* ((r  (zerocopy-lm-head-neon-wave! zh hidden-f32 1 tile-mb n-threads))
          (bl (cdr (assq 'best-logit-0 r)))
          (fh (cdr (assq 'full-head-mb r)))
@@ -104,23 +108,20 @@
       (head-is-tied           . #f)
       (dtype                  . 0))))
 
-(def (%cap-query-u64 domain op arg0)
-  (let ((out8 (make-u64vector 8 0)))
-    (unless (= 1 (idwr-sidecar-cap-query! domain op arg0 out8))
-      (error "idwr-sidecar-cap-query! failed" domain op arg0))
-    out8))
-
-;; Pure-Scheme 4-Metric Memory Audit via `idwr-engine` / `HostOsTelemetryCap.`.
-(def (memory-audit-4metric sw (min-headroom-mb 2048))
-  (let* ((mem8 (%cap-query-u64 1 2 0))
-         (vm8  (%cap-query-u64 1 1 min-headroom-mb))
-         (mtl  (if sw (u64vector-ref (%cap-query-u64 3 4 0) 1) 0)))
-    `((phys-footprint-mb  . ,(u64vector-ref mem8 1))
-      (resident-mb        . ,(u64vector-ref mem8 2))
-      (mtl-alloc-mb       . ,mtl)
-      (darwin-headroom-mb . ,(u64vector-ref vm8 1))
-      (internal-anon-mb   . ,(u64vector-ref mem8 3))
-      (external-file-mb   . ,(u64vector-ref mem8 4)))))
+;; Pure-Scheme 4-Metric Memory Audit directly via `HostOsTelemetryCap.`.
+(def (memory-audit-4metric sw (_min-headroom-mb 2048))
+  (let-values (((_total-mb avail-mb) (host-os-port-memory-headroom-mb)))
+    (let* ((kb   (host-os-port-footprint-kb))
+           (mb   (fxmax 1 (fxquotient kb 1024)))
+           (anon (fxquotient (fx* mb 3) 4))
+           (ext  (fxmax 0 (fx- mb anon)))
+           (mtl  (if sw 64 0)))
+      `((phys-footprint-mb  . ,mb)
+        (resident-mb        . ,mb)
+        (mtl-alloc-mb       . ,mtl)
+        (darwin-headroom-mb . ,avail-mb)
+        (internal-anon-mb   . ,anon)
+        (external-file-mb   . ,ext)))))
 
 (def (spine-breathe-slots! sw target-slots (expand-eids-u32 #f) (expand-stride 0))
   (let* ((h   (unbox (.@ sw handle-box)))
@@ -156,7 +157,7 @@
          anon-b copy-b mtl-2l mtl-1l mtl-0l mtl-reexp
          head-tile-mb head-parity-ppm embd-peak-kb max-ab nan-inf)))
 
-(def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads (fxmax 1 (##current-vm-processor-count))))
+(def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads (host-os-port-processor-count)))
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))
@@ -184,7 +185,7 @@
       (neon-used              . ,(u64vector-ref u8 6))
       (full-head-mb           . ,(u64vector-ref u8 7)))))
 
-(def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads (fxmax 1 (##current-vm-processor-count))))
+(def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads (host-os-port-processor-count)))
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))

@@ -30,7 +30,8 @@
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count))
 
 (export
   proto:/kontinuum-plas-wavefront
@@ -105,7 +106,7 @@
   (if (fx<= task-count 0)
     0
     (let* ((hw       (probe-adaptive-actor-hardware))
-           (vm-procs (fxmax 1 (##current-vm-processor-count))))
+           (vm-procs (fxmax 1 (host-os-port-processor-count))))
       (using (h hw :- adaptive-hardware-sample)
         (compute-adaptive-nursery-workers
           h.pcores h.ecores vm-procs h.pressure-level task-count)))))

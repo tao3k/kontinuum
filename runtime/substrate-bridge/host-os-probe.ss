@@ -19,10 +19,10 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-current-pid
                  host-process-run-capture
                  make-host-os-telemetry-capability
                  register-host-os-telemetry-capability!)
-        (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
                  make-substrate-host-capability
@@ -229,7 +229,7 @@
     (else              (quotient (* ram-mb 3) 4))))
 
 (def (%probe-dyn-macos st page-b mem-b now-ts (prev : %host-os-dyn-state)) => %host-os-dyn-state
-  (let* ((pid (getpid))
+  (let* ((pid (host-process-current-pid))
          (ram-mb (quotient mem-b 1048576))
          (cmd (list "/bin/sh" "-c"
                     (string-append
@@ -606,7 +606,16 @@
     'runtime-substrate-bridge-host-os-probe
     (lambda () (cond (+macos?+ 'macos) (+linux?+ 'linux) (else 'portable)))
     (lambda () (vector-ref (%get-static-topo) 8))
-    host-process-rss-kb))
+    host-process-rss-kb
+    host-hw-total-cores
+    #f
+    #f
+    (lambda ()
+      (let ((buf (make-u64vector 12 0)))
+        (host-os-telemetry-u64! buf)
+        (let* ((total-mb (fxmax 1 (:- (u64vector-ref buf 4) :fixnum)))
+               (avail-mb (fxmin total-mb (fxmax 0 (:- (quotient (u64vector-ref buf 5) 1048576) :fixnum)))))
+          (values total-mb avail-mb))))))
 
 (register-substrate-host-capability!
   (make-substrate-host-capability

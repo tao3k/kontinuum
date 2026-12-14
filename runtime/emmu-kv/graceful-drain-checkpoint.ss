@@ -16,14 +16,11 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le! u8-ref-u64-le)
-        (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
-        (only-in :std/os/device device-close)
-        (only-in :std/os/pid getpid)
-        (only-in :std/error Timeout?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid)
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-directory-files host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-directory-files host-storage-file-exists? host-storage-release-lock! host-storage-rename-file host-storage-try-acquire-lock!))
 
 (export graceful-drain-checkpoint-caps
         emmu-has-graceful-drain-checkpoint?
@@ -330,21 +327,11 @@
   (and fd (not (and (fixnum? fd) (fx< fd 0)))))
 
 (def (%gdc-try-acquire-lock! lpath)
-  (if (or (not (string? lpath)) (= (string-length lpath) 0))
-    (values 'io-error #f)
-    (with-catch
-      (lambda (e)
-        (if (Timeout? e)
-          (values 'contended #f)
-          (values 'io-error #f)))
-      (lambda ()
-        (let ((dev (open-output-file/lock lpath 0)))
-          (values 'ok dev))))))
+  (host-storage-try-acquire-lock! lpath))
 
 (def (%gdc-release-lock! dev)
   (when (%gdc-lock-active? dev)
-    (with-catch (lambda (_) (void)) (lambda () (flock dev LOCK_UN)))
-    (with-catch (lambda (_) (void)) (lambda () (device-close dev)))))
+    (host-storage-release-lock! dev)))
 
 (def (GracefulDrainCoordinator-lock-held? (c : GracefulDrainCoordinator))
   (%gdc-lock-active? (GracefulDrainCoordinator-lock-fd c)))
@@ -367,7 +354,7 @@
 
 (def (%write-committed-epoch! epoch-path epoch)
   (let* ((seq (fx+ (atomic-fxbox-fetch-add! %gdc-tmp-seq 1 (memory-order relaxed)) 1))
-         (tmp (string-append epoch-path ".gdc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+         (tmp (string-append epoch-path ".gdc." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try
       (host-storage-call-with-output-file (list path: tmp truncate: #t)
@@ -434,7 +421,7 @@
        (else
         (let* ((prev-epoch (%read-committed-epoch epath))
                (next-epoch (+ prev-epoch 1))
-               (pid        (let ((p (getpid))) (if (> p 0) p 1)))
+               (pid        (let ((p (host-process-current-pid))) (if (> p 0) p 1)))
                (ddig       (graceful-drain-directory-digest checkpoint-dir)))
           (%write-committed-epoch! epath next-epoch)
           (values #t 200

@@ -13,7 +13,8 @@
 (import :std/crypto/digest
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-footprint-kb host-os-port-page-size)
+                 host-os-port-footprint-kb host-os-port-page-size
+                 host-os-port-memory-headroom-mb)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate call-with-completion-fifo-gate)
         :tao3k/kontinuum/std/ops/hash-ops
         :tao3k/kontinuum/std/ops/tensor-ops
@@ -84,76 +85,40 @@
                 (n (read-subu8vector buf 0 len p)))
            buf))))))
 
-;; Domain 1 & 2: Capability Query, Flock, Signal State, Sparse Pager & Zero-Copy Pair
-(def (idwr-sidecar-cap-query! (dom : :fixnum) (op : :fixnum) (arg0 : :t) (out-u64-8 : :u64vector))
-  (let ((n (u64vector-length out-u64-8)))
-    (let lp ((i 0)) (when (fx< i n) (u64vector-set! out-u64-8 i 0) (lp (fx+ i 1))))
-    (cond
-     ((and (fx= dom 1) (fx= op 0))
-      (u64vector-set! out-u64-8 0 65536)
-      (u64vector-set! out-u64-8 1 64)
-      (u64vector-set! out-u64-8 2 16384)
-      (u64vector-set! out-u64-8 3 8192)
-      (u64vector-set! out-u64-8 4 0)
-      1)
-     ((and (fx= dom 1) (fx= op 1)) ;; VM pressure probe (arg0 = min-headroom-mb)
-      (let ((total-mb 32768)
-            (avail-mb 16384))
-        (u64vector-set! out-u64-8 0 total-mb)
-        (u64vector-set! out-u64-8 1 avail-mb)
-        (u64vector-set! out-u64-8 2 0)
-        (u64vector-set! out-u64-8 3 64)
-        (u64vector-set! out-u64-8 4 (if (and (fixnum? arg0) (fx< avail-mb arg0)) 1 0))
-        1))
-     ((and (fx= dom 1) (fx= op 2)) ;; phys footprint KB & memory breakdown via HostOsTelemetryCap.
-      (let* ((kb (host-os-port-footprint-kb))
-             (mb (fxmax 1 (fxquotient kb 1024))))
-        (u64vector-set! out-u64-8 0 kb)
-        (u64vector-set! out-u64-8 1 mb)
-        (u64vector-set! out-u64-8 2 mb)
-        (u64vector-set! out-u64-8 3 (fxquotient (fx* mb 3) 4))
-        (u64vector-set! out-u64-8 4 (fxmax 0 (fx- mb (fxquotient (fx* mb 3) 4))))
-        1))
-     ((and (fx= dom 2) (fx= op 3)) ;; OS page size via HostOsTelemetryCap.
-      (u64vector-set! out-u64-8 0 (host-os-port-page-size))
-      1)
-     ((and (fx= dom 3) (fx= op 4)) ;; Metal alloc bytes & device ok
-      (u64vector-set! out-u64-8 0 67108864)
-      (u64vector-set! out-u64-8 1 64)
-      (u64vector-set! out-u64-8 2 1)
-      1)
-     ((and (fx= dom 2) (fx= op 5)) ;; release flock fd
-      (call-with-completion-fifo-gate *flock-mu*
-        (lambda ()
-          (let ((drop-k #f))
-            (hash-for-each (lambda (k v) (when (equal? v arg0) (set! drop-k k))) *flock-fds*)
-            (when drop-k (hash-remove! *flock-fds* drop-k)))))
-      1)
-     ((and (fx= dom 1) (fx= op 6)) 1) ;; install stop handlers
-     ((and (fx= dom 1) (fx= op 7)) ;; stop requested
-      (u64vector-set! out-u64-8 0 (atomic-fxbox-ref *idwr-stop-sig* (memory-order acquire)))
-      1)
-     ((and (fx= dom 1) (fx= op 8)) ;; signal reset
-      (atomic-fxbox-set! *idwr-stop-sig* 0 (memory-order release))
-      (atomic-fxbox-set! *idwr-reload-flag* 0 (memory-order release))
-      1)
-     ((and (fx= dom 1) (fx= op 9)) ;; raise self (1 = SIGHUP -> reload; else stop)
-      (let ((sig (if (fixnum? arg0) arg0 15)))
-        (if (fx= sig 1)
-          (atomic-fxbox-set! *idwr-reload-flag* 1 (memory-order release))
-          (atomic-fxbox-set! *idwr-stop-sig* sig (memory-order release)))
-        1))
-     ((and (fx= dom 1) (fx= op 10)) 1) ;; install reload handler
-     ((and (fx= dom 1) (fx= op 11)) ;; consume reload
-      (let ((prev (atomic-fxbox-ref *idwr-reload-flag* (memory-order acquire))))
-        (atomic-fxbox-set! *idwr-reload-flag* 0 (memory-order release))
-        (u64vector-set! out-u64-8 0 prev)
-        1))
-     (else
-      (u64vector-set! out-u64-8 0 1)
-      (u64vector-set! out-u64-8 1 +page-size+)
-      (u64vector-set! out-u64-8 2 1)
-      1))))
+;; Domain 1 & 2: Typed Flock, Signal State, Sparse Pager & Zero-Copy Pair
+;; (Obsolete numeric-opcode sidecar dispatch excised; telemetry routes
+;; directly through `HostOsTelemetryCap.`.)
+(def (idwr-os-flock-release! (fd : :fixnum)) => :void
+  (when (fx>= fd 0)
+    (call-with-completion-fifo-gate *flock-mu*
+      (lambda ()
+        (let ((drop-k #f))
+          (hash-for-each (lambda (k v) (when (equal? v fd) (set! drop-k k))) *flock-fds*)
+          (when drop-k (hash-remove! *flock-fds* drop-k))))))
+  (void))
+
+(def (idwr-signal-install-stop-handlers!) => :fixnum 1)
+
+(def (idwr-signal-stop-requested) => :fixnum
+  (atomic-fxbox-ref *idwr-stop-sig* (memory-order acquire)))
+
+(def (idwr-signal-reset!) => :void
+  (atomic-fxbox-set! *idwr-stop-sig* 0 (memory-order release))
+  (atomic-fxbox-set! *idwr-reload-flag* 0 (memory-order release))
+  (void))
+
+(def (idwr-signal-raise-self! (sig : :fixnum)) => :fixnum
+  (if (fx= sig 1)
+    (atomic-fxbox-set! *idwr-reload-flag* 1 (memory-order release))
+    (atomic-fxbox-set! *idwr-stop-sig* sig (memory-order release)))
+  1)
+
+(def (idwr-signal-install-reload-handler!) => :fixnum 1)
+
+(def (idwr-signal-reload-consume!) => :fixnum
+  (let ((prev (atomic-fxbox-ref *idwr-reload-flag* (memory-order acquire))))
+    (atomic-fxbox-set! *idwr-reload-flag* 0 (memory-order release))
+    prev))
 
 (def (idwr-os-flock-acquire! (path : :string))
   (if (fx= (string-length path) 0)

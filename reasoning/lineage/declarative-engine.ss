@@ -60,7 +60,8 @@
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 ;; Declarative Mutable Gene Descriptor (stored in `Evolvable.evolvable_genes`).
 (def EvolutionGeneSpec
@@ -294,7 +295,7 @@
          (js       (call-with-output-string
                      (lambda (p) (write-json p (proto->json-hash contract vproto)))))
          (seq      (fx+ 1 (atomic-fxbox+/fetch! %evo-decl-atomic-seq 1 (memory-order acquire-release))))
-         (tmp      (string-append path ".evo." (number->string (##os-getpid)) "."
+         (tmp      (string-append path ".evo." (number->string (host-process-current-pid)) "."
                                   (number->string seq) ".tmp"))
          (renamed? #f))
     (try

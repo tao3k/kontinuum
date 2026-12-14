@@ -23,7 +23,8 @@
         :tao3k/kontinuum/reasoning/evolution/overclock-pareto
         :tao3k/kontinuum/reasoning/evolution/regime-markov-predictor
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export classify-workload-regime
         age-utility-toward-neutral-x100
@@ -491,7 +492,7 @@
                 (lambda ((path : :string))
                   (let* ((data (export-impl))
                          (seq  (fx+ 1 (atomic-fxbox-fetch-add! %rcm-tmp-seq-b 1 (memory-order relaxed))))
-                         (tmp  (string-append path ".rcm." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
+                         (tmp  (string-append path ".rcm." (number->string (host-process-current-pid)) "." (number->string seq) ".tmp"))
                          (ok?  #f))
                     (try
                       (host-storage-call-with-output-file (list path: tmp truncate: #t)

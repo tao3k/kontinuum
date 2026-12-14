@@ -19,8 +19,7 @@
 ;;;        (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
 
 (import (only-in :clan/poo/object .def .o .@)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-process-resolve-executable host-process-run-capture)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
@@ -137,7 +136,7 @@
                  (sbin  (or (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml"))
                  (path  (runtime-scratch-path
                           (string-append "kont_sysml_oracle_"
-                                         (number->string (##os-getpid)) "_"
+                                         (number->string (host-process-current-pid)) "_"
                                          (number->string seq) ".sysml")))
                  (sysml-src
                    (string-append
@@ -197,7 +196,7 @@
                  (cbin  (or (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc"))
                  (path  (runtime-scratch-path
                           (string-append "kont_cbmc_oracle_"
-                                         (number->string (##os-getpid)) "_"
+                                         (number->string (host-process-current-pid)) "_"
                                          (number->string seq) ".c")))
                  (c-src
                    (string-append

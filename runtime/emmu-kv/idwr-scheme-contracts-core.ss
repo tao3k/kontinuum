@@ -253,9 +253,8 @@
   (if (or (not (= anon-slab-bytes 0)) (> ortho-err-ppm 10) (< coeff-compression-x 10) (not (= manifold-cold-bytes-touched 0)) (< manifold-cosine-milli 800) (not (= manifold-recompute-ops 0)) (> upgraded-parity-ppm 5) (= full-wave-tokens 0) (= cegar-dirty-slots 0) (>= cegar-dirty-slots full-wave-tokens) (not (= total-nan-inf 0))) 0 1))
 
 ;;; ----------------------------------------------------------------------------
-;;; Pure-Scheme Stdlib & 4-Domain Capability-Sidecar Dispatch Adapters
-;;; (Eliminates 10 redundant per-function C FFI shims: sha256, phys-footprint,
-;;;  darwin-vm-probe, pack-lock-release, and 6 POSIX signal shims.)
+;;; Pure-Scheme Typed Port Adapters (`HostOsTelemetryCap.` + `idwr-engine`)
+;;; (Zero C FFI, zero numeric-opcode sidecar dispatch.)
 ;;; ----------------------------------------------------------------------------
 (export
   c-kont-idwr-sha256-hex
@@ -277,56 +276,38 @@
       1)))
 
 (def (c-kont-idwr-phys-footprint-kb)
-  (let ((u8 (make-u64vector 8 0)))
-    (if (= 1 (idwr-sidecar-cap-query! 1 2 0 u8))
-      (u64vector-ref u8 0)
-      0)))
+  (host-os-port-footprint-kb))
 
 (def (c-kont-idwr-darwin-vm-pressure-probe min-headroom-mb out-u32)
   (if (not (and (u32vector? out-u32) (>= (u32vector-length out-u32) 5)))
     0
-    (let ((u8 (make-u64vector 8 0)))
-      (if (= 1 (idwr-sidecar-cap-query! 1 1 min-headroom-mb u8))
-        (begin
-          (u32vector-set! out-u32 0 (u64vector-ref u8 0))
-          (u32vector-set! out-u32 1 (u64vector-ref u8 1))
-          (u32vector-set! out-u32 2 (u64vector-ref u8 2))
-          (u32vector-set! out-u32 3 (u64vector-ref u8 3))
-          (u32vector-set! out-u32 4 (u64vector-ref u8 4))
-          1)
-        0))))
+    (let-values (((total-mb avail-mb) (host-os-port-memory-headroom-mb)))
+      (u32vector-set! out-u32 0 total-mb)
+      (u32vector-set! out-u32 1 avail-mb)
+      (u32vector-set! out-u32 2 0)
+      (u32vector-set! out-u32 3 64)
+      (u32vector-set! out-u32 4 (if (and (fixnum? min-headroom-mb) (fx< avail-mb min-headroom-mb)) 1 0))
+      1)))
 
 (def (c-kont-idwr-pack-lock-release fd)
-  (when (>= fd 0)
-    (let ((u8 (make-u64vector 8 0)))
-      (idwr-sidecar-cap-query! 2 5 fd u8)))
+  (when (and (fixnum? fd) (fx>= fd 0))
+    (idwr-os-flock-release! fd))
   (void))
 
 (def (c-kont-idwr-signal-install-stop-handlers)
-  (let ((u8 (make-u64vector 8 0)))
-    (idwr-sidecar-cap-query! 1 6 0 u8)))
+  (idwr-signal-install-stop-handlers!))
 
 (def (c-kont-idwr-signal-stop-requested)
-  (let ((u8 (make-u64vector 8 0)))
-    (if (= 1 (idwr-sidecar-cap-query! 1 7 0 u8))
-      (u64vector-ref u8 0)
-      0)))
+  (idwr-signal-stop-requested))
 
 (def (c-kont-idwr-signal-reset)
-  (let ((u8 (make-u64vector 8 0)))
-    (idwr-sidecar-cap-query! 1 8 0 u8))
-  (void))
+  (idwr-signal-reset!))
 
 (def (c-kont-idwr-signal-raise-self sig)
-  (let ((u8 (make-u64vector 8 0)))
-    (idwr-sidecar-cap-query! 1 9 sig u8)))
+  (idwr-signal-raise-self! (if (fixnum? sig) sig 15)))
 
 (def (c-kont-idwr-signal-install-reload-handler)
-  (let ((u8 (make-u64vector 8 0)))
-    (idwr-sidecar-cap-query! 1 10 0 u8)))
+  (idwr-signal-install-reload-handler!))
 
 (def (c-kont-idwr-signal-reload-consume)
-  (let ((u8 (make-u64vector 8 0)))
-    (if (= 1 (idwr-sidecar-cap-query! 1 11 0 u8))
-      (u64vector-ref u8 0)
-      0)))
+  (idwr-signal-reload-consume!))

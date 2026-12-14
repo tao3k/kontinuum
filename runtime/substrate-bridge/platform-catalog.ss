@@ -11,6 +11,7 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-arch-name)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type))
 
 (export
@@ -72,7 +73,7 @@
     (else   "unsupported")))
 
 (def (host-arch-name) => :string
-  (let ((a (symbol->string (car (system-type)))))
+  (let ((a (symbol->string (host-os-port-arch-name))))
     (cond
      ((or (string=? a "arm64") (string=? a "aarch64")) "arm64")
      ((or (string=? a "x86_64") (string=? a "amd64"))  "x86_64")

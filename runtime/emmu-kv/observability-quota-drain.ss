@@ -15,9 +15,10 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
         :std/sync/completion
-        (only-in :std/os/signal SIGTERM SIGINT kill)
-        (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
-        (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-signal-install-handler!
+                 host-signal-remove-handler!
+                 host-signal-raise-self!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u32-le u8-ref-u64-le)
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
@@ -240,16 +241,16 @@
 (def (install-emmu-signal-handlers!)
   (if (fx= (atomic-fxbox-compare-and-swap! %oqd-sig-installed-b 0 1) 0)
     (begin
-      (add-signal-handler! SIGTERM (lambda () (%oqd-record-signal! 1)))
-      (add-signal-handler! SIGINT  (lambda () (%oqd-record-signal! 2)))
+      (host-signal-install-handler! 'sigterm (lambda () (%oqd-record-signal! 1)))
+      (host-signal-install-handler! 'sigint  (lambda () (%oqd-record-signal! 2)))
       #t)
     #t))
 
 (def (restore-emmu-signal-handlers!)
   (if (fx= (atomic-fxbox-compare-and-swap! %oqd-sig-installed-b 1 0) 1)
     (begin
-      (remove-signal-handler! SIGTERM)
-      (remove-signal-handler! SIGINT)
+      (host-signal-remove-handler! 'sigterm)
+      (host-signal-remove-handler! 'sigint)
       #t)
     #t))
 
@@ -271,10 +272,10 @@
       (begin
         (install-emmu-signal-handlers!)
         (let ((before (%oqd-poll-signal-count))
-              (signo  (if (= code 1) SIGTERM SIGINT))
+              (sig-sym (if (= code 1) 'sigterm 'sigint))
               (wait-c (make-completion 'oqd-signal-wait))
               (sentinel '#(oqd-timeout)))
-          (kill (getpid) signo)
+          (host-signal-raise-self! sig-sym)
           (let wait ((i 0))
             (when (and (= (%oqd-poll-signal-count) before) (< i 100))
               (%completion-wait-deadline!

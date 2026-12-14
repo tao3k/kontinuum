@@ -30,7 +30,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/ascent-mesh
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export make-fanout-engine-mesh
         make-epistemic-amb-ctx
@@ -314,7 +315,7 @@
 (def (%next-memtree-tmp-path path)
   (let ((seq (fx+ 1 (atomic-fxbox+/fetch! %memtree-tmp-seq 1 (memory-order acquire-release)))))
     (string-append path ".mt."
-                   (number->string (##os-getpid)) "."
+                   (number->string (host-process-current-pid)) "."
                    (number->string seq) ".tmp")))
 
 (def (%exact-int-range? x lo hi)

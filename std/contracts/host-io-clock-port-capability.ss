@@ -20,6 +20,9 @@
 
 (import :std/sync/atomic
         :std/io
+        (only-in :std/error Timeout?)
+        (only-in :std/os/flock open-output-file/lock flock LOCK_UN)
+        (only-in :std/os/device device-close)
         (only-in :std/misc/ports
                  read-file-string
                  read-file-u8vector
@@ -87,6 +90,8 @@
   host-storage-create-directory*
   host-storage-directory-files
   host-storage-copy-file
+  host-storage-try-acquire-lock!
+  host-storage-release-lock!
   ;; Host Transport Operations (`host.transport`)
   host-transport-open-tcp-client
   host-transport-open-tcp-server
@@ -195,7 +200,9 @@
                 create-directory:      [ProcedureType]
                 create-directory*:     [ProcedureType]
                 directory-files:       [ProcedureType]
-                copy-file:             [ProcedureType])
+                copy-file:             [ProcedureType]
+                try-acquire-lock!:     [ProcedureType]
+                release-lock!:         [ProcedureType])
         CapabilitySliceContract))
 
 (.def (HostStorageCap. self [CapabilitySliceBase.])
@@ -223,6 +230,24 @@
 (def (%posix-directory-files spec) (directory-files spec))
 (def (%posix-copy-file src dst) (copy-file src dst))
 
+(def (%posix-try-acquire-lock! lpath)
+  (if (or (not (string? lpath)) (fx= (string-length (:- lpath :string)) 0))
+    (values 'io-error #f)
+    (with-catch
+      (lambda (e)
+        (if (Timeout? e)
+          (values 'contended #f)
+          (values 'io-error #f)))
+      (lambda ()
+        (let ((dev (open-output-file/lock lpath 0)))
+          (values 'ok dev))))))
+
+(def (%posix-release-lock! handle)
+  (when (and handle (not (and (fixnum? handle) (fx< handle 0))))
+    (with-catch (lambda (_) (void)) (lambda () (flock handle LOCK_UN)))
+    (with-catch (lambda (_) (void)) (lambda () (device-close handle))))
+  (void))
+
 (.def (PosixHostStorageCap. self [HostStorageCap.])
   provider-id:           'posix-host-storage
   registered?:           #t
@@ -244,7 +269,9 @@
   create-directory:      %posix-create-directory
   create-directory*:     %posix-create-directory*
   directory-files:       %posix-directory-files
-  copy-file:             %posix-copy-file)
+  copy-file:             %posix-copy-file
+  try-acquire-lock!:     %posix-try-acquire-lock!
+  release-lock!:         %posix-release-lock!)
 
 (def (%settings->path spec) => :string
   (cond
@@ -352,8 +379,9 @@
 
 ;; Wait-free CAS-COW in-memory VFS (ZERO physical disk access, atomic rename!).
 (def (make-hermetic-host-storage-capability (initial-alist : :list := '()))
-  (let ((tbl-box  (make-atomic-box (:- initial-alist :list)))
-        (dirs-box (make-atomic-box '())))
+  (let ((tbl-box   (make-atomic-box (:- initial-alist :list)))
+        (dirs-box  (make-atomic-box '()))
+        (locks-box (make-atomic-box '())))
     (let* ((%lookup (lambda (p)
                       (let ((pair (%alist-get (:- (atomic-box-ref tbl-box (memory-order acquire)) :list) p)))
                         (and pair (cdr pair)))))
@@ -481,7 +509,27 @@
                     (let ((v (%lookup src)))
                       (unless v (error "hermetic-host-storage: copy source missing" src))
                       (%cas-update-box! tbl-box (lambda (xs) (%alist-set xs dst v)))
-                      (void))))
+                      (void)))
+                try-acquire-lock!:
+                  (lambda (lpath)
+                    (if (or (not (string? lpath)) (fx= (string-length (:- lpath :string)) 0))
+                      (values 'io-error #f)
+                      (let lp ()
+                        (let ((old (:- (atomic-box-ref locks-box (memory-order acquire)) :list)))
+                          (if (%alist-get old lpath)
+                            (values 'contended #f)
+                            (let ((nxt (cons (cons lpath #t) old)))
+                              (if (eq? (atomic-box-compare-and-swap!
+                                         locks-box old nxt (memory-order acquire-release))
+                                       old)
+                                (values 'ok (cons 'hermetic-flock lpath))
+                                (lp))))))))
+                release-lock!:
+                  (lambda (handle)
+                    (when (and (pair? handle) (eq? (car handle) 'hermetic-flock) (string? (cdr handle)))
+                      (let ((p (cdr handle)))
+                        (%cas-update-box! locks-box (lambda (xs) (%alist-del xs p)))))
+                    (void)))
             HostStorageCap.))))
 
 (def (host-storage-capability? x) => :boolean
@@ -530,6 +578,10 @@
   ((.@ (active-host-storage-capability) directory-files) spec))
 (def (host-storage-copy-file src dst)
   ((.@ (active-host-storage-capability) copy-file) src dst))
+(def (host-storage-try-acquire-lock! lpath)
+  ((.@ (active-host-storage-capability) try-acquire-lock!) lpath))
+(def (host-storage-release-lock! handle)
+  ((.@ (active-host-storage-capability) release-lock!) handle))
 
 ;; ── 3. HostTransportCap. (`host.transport`) ────────────────────────────────
 

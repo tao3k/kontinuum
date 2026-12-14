@@ -18,9 +18,10 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le!)
-        (only-in :std/os/signal SIGHUP kill)
-        (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
-        (only-in :std/os/pid getpid)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-signal-install-handler!
+                 host-signal-remove-handler!
+                 host-signal-raise-self!)
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-rename-file))
 
@@ -372,7 +373,7 @@
 
 (def (install-emmu-sighup-handler!)
   (atomic-fxbox-set! %acpr-sighup-installed-b 1)
-  (add-signal-handler! SIGHUP
+  (host-signal-install-handler! 'sighup
     (lambda ()
       (when (fx< (atomic-fxbox-ref %acpr-sighup-count-b) #x3fffffff)
         (atomic-fxbox-fetch-add! %acpr-sighup-count-b 1))))
@@ -381,7 +382,7 @@
 (def (restore-emmu-sighup-handler!)
   (if (fx= (atomic-fxbox-compare-and-swap! %acpr-sighup-installed-b 1 0) 1)
     (begin
-      (remove-signal-handler! SIGHUP)
+      (host-signal-remove-handler! 'sighup)
       #t)
     #t))
 
@@ -398,7 +399,7 @@
   (let ((before (poll-emmu-sighup-count))
         (wait-c (make-completion 'acpr-sighup-wait))
         (sentinel '#(acpr-timeout)))
-    (kill (getpid) SIGHUP)
+    (host-signal-raise-self! 'sighup)
     (let wait ((i 0))
       (when (and (= (poll-emmu-sighup-count) before) (< i 100))
         (%completion-wait-deadline!

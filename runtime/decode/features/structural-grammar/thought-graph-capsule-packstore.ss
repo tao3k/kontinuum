@@ -22,8 +22,7 @@
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `server/` imports, ZERO `Any`.
 
-(import :std/os/pid
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
@@ -36,7 +35,8 @@
         "thought-graph-ascent-bridge.ss"
         "thought-graph-wy-fold.ss"
         "thought-graph-lemma-capsule.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   +CAPSULE-PACKSTORE-ABI-DIGEST+
@@ -307,7 +307,7 @@
 
 (def (%write-atomic-sidecar! (path : :string) (bytes : :u8vector)) => :boolean
   (let* ((nonce (fx+ 1 (atomic-fxbox-fetch-add! *capsule-tmp-nonce* 1 (memory-order acquire-release))))
-         (tmp   (string-append path ".tmp." (number->string (getpid)) "." (number->string nonce))))
+         (tmp   (string-append path ".tmp." (number->string (host-process-current-pid)) "." (number->string nonce))))
     (:- (with-catch
           (lambda (_e)
             (with-catch void (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp))))

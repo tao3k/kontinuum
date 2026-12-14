@@ -26,7 +26,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor)
+        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export SingleActiveTrackPolicy.
         (struct-out single-active-track-entry)
@@ -140,7 +141,7 @@
          #t)))))
 
 (def (%rss-mib-safe) => :fixnum
-  (:- (quotient (max 0 (host-os-process-rss-bytes (##os-getpid))) 1048576) :fixnum))
+  (:- (quotient (max 0 (host-os-process-rss-bytes (host-process-current-pid))) 1048576) :fixnum))
 
 (def (%run-cb-bool fn) => :boolean
   (and (with-catch

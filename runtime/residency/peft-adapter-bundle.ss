@@ -29,7 +29,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le u8-put-u64-le!)
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-read-file-string host-storage-read-file-u8vector host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export bf16-bits->flonum
         flonum->bf16-bits
@@ -353,7 +354,7 @@
 
 (def (%peft-write-atomic! (path : :string) writer) => :void
   (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %peft-atomic-seq-b 1 'acquire-release)))
-         (tmp (string-append path ".peft." (number->string (##os-getpid)) "."
+         (tmp (string-append path ".peft." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try

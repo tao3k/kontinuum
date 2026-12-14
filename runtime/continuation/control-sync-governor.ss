@@ -24,7 +24,8 @@
         (only-in :clan/poo/object .def .cc)
         (only-in :clan/poo/type Record Bool Exactly String Symbol)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   +control-sync-max-sexp-bytes+
@@ -231,7 +232,7 @@
 ;; unwind-safe temporary unlink on failure.
 (def (write-atomic-sexp! (path : :string) (tag : :string) seq-box form) => :void
   (let* ((seq (atomic-fxbox-next-seq! seq-box))
-         (tmp (string-append path "." tag "." (number->string (##os-getpid)) "."
+         (tmp (string-append path "." tag "." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
     (try

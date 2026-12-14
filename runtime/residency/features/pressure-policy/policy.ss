@@ -26,7 +26,8 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
                  host-os-process-rss-bytes)
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        "./types.ss")
+        "./types.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
@@ -175,7 +176,7 @@
                                     rss-limit-pct: (lim-pct 75)
                                     rss-bytes: (rss-in #f)
                                     host-total-bytes: (tot-in #f))
-  (let* ((pid   (if (integer? pid-in) pid-in (##os-getpid)))
+  (let* ((pid   (if (integer? pid-in) pid-in (host-process-current-pid)))
          (pct   (max 0 (min 100 lim-pct)))
          (rss-b (if (integer? rss-in)
                   rss-in

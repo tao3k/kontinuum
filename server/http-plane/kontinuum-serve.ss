@@ -22,8 +22,7 @@
         :std/os/device
         :std/os/fcntl
         :std/os/pipe
-        :std/os/signal
-        :std/os/signal-handler
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-signal-install-handler!)
         :std/net/http/server
         :std/time/timeout
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
@@ -715,8 +714,8 @@
                       request-timeout: (IOTimeout 30)
                       response-timeout: (IOTimeout 300)))))
       (reset-server-shutdown!)
-      (add-signal-handler! SIGINT (lambda () (request-server-shutdown! st)))
-      (add-signal-handler! SIGTERM (lambda () (request-server-shutdown! st)))
+      (host-signal-install-handler! 'sigint (lambda () (request-server-shutdown! st)))
+      (host-signal-install-handler! 'sigterm (lambda () (request-server-shutdown! st)))
       (Server-start! httpd)
       (displayln
         (format-serve-ready-banner

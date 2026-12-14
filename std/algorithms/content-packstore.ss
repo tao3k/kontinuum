@@ -14,14 +14,14 @@
 ;;; tenant-scoped exact blob deduplication, 2-bit DRed tombstone retraction,
 ;;; and crash-atomic generational compaction.
 
-(import :std/os/pid
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-subu8vector crc32c-u8vector)
         :tao3k/kontinuum/std/contracts/objects
         "stratified-quant.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   crc32c-subu8vector
@@ -108,7 +108,7 @@
 
 (def (%next-tmp-path (base : :string) (tag : :string)) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! *tmp-seq* 1 (memory-order acquire-release)))))
-    (string-append base "." tag "." (number->string (getpid)) "." (number->string n) ".tmp")))
+    (string-append base "." tag "." (number->string (host-process-current-pid)) "." (number->string n) ".tmp")))
 
 (def (%write-atomic-u8s! (path : :string) (tag : :string) (chunks : :list)) => :boolean
   (let ((existing (%lstat-info path)))

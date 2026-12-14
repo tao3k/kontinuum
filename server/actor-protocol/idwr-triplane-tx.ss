@@ -25,8 +25,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :std/sync/atomic
         :std/sync/nursery
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-process-resolve-executable host-process-run-capture)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
@@ -74,7 +73,7 @@
 
 (def (%next-tx-tmp-suffix) => :string
   (let ((n (fx+ 1 (atomic-fxbox+/fetch! %tx-tmp-seq 1 (memory-order acquire-release)))))
-    (string-append ".tx." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
+    (string-append ".tx." (number->string (host-process-current-pid)) "." (number->string n) ".tmp")))
 
 (def (%write-file-atomic! (path : :string) (content : :string))
   (let ((tmp (string-append path (%next-tx-tmp-suffix))))

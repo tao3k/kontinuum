@@ -27,8 +27,7 @@
 
 (declare (not safe) (block))
 
-(import :std/os/pid
-        :std/sync/atomic
+(import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/mop .defmethod)
@@ -42,7 +41,8 @@
         "epistemic-tlb-slab.ss"
         "epistemic-slab-packstore.ss"
         "epistemic-decision-collapse.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-open-input-file host-storage-open-output-file host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
 
 (export
   +EDC-PACKSTORE-ABI-DIGEST+
@@ -308,7 +308,7 @@
     (if (and existing (not (eq? (file-info-type existing) 'regular)))
       #f
       (let* ((nonce (fx+ (atomic-fxbox-fetch-add! *packstore-tmp-nonce* 1 (memory-order acquire-release)) 1))
-             (tmp   (string-append path ".tmp." (number->string (getpid)) "." (number->string nonce))))
+             (tmp   (string-append path ".tmp." (number->string (host-process-current-pid)) "." (number->string nonce))))
         (with-catch
           (lambda (_e)
             (with-catch (lambda (_e2) #f)
