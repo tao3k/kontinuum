@@ -30,7 +30,8 @@
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "device-cps-annihilation-driver.ss"
-        "super32-graph-rewriter.ss")
+        "super32-graph-rewriter.ss"
+        "super-topm-topology.ss")
 
 (export
   +super-topm-default-max-m+
@@ -44,6 +45,7 @@
   super-topm-bank-set-tau!
   super-topm-bank-set-ucb-beta!
   super-topm-bank-set-cutoff!
+  super-topm-bank-set-split-pack!
   super-topm-bank-configure-auto!
   super-topm-bank-auto-pre-submit!
   super-topm-sublinear-budget
@@ -86,6 +88,7 @@
    (kmin-bid      : :fixnum)
    (kmax-bid      : :fixnum)
    (kmean-bid     : :fixnum)
+   (radii-bid     : :fixnum)
    (kept-bid      : :fixnum)
    (meta-bid      : :fixnum)
    (h-q           : :fixnum)
@@ -94,6 +97,7 @@
    (kv-cap        : :fixnum)
    (scale-u32     : :integer)
    (gated-q       : :fixnum)
+   (split-pack    : :fixnum)
    (kept-stride   : :fixnum)
    (top-m         : :fixnum)
    (env-bytes     : :fixnum)
@@ -186,48 +190,10 @@
        sink-blocks:   (sink-blks : :fixnum := 2)
        local-blocks:  (local-blks : :fixnum := 2)) => super-topm-bank
   (let-values (((p-env p-st1 p-d128 p-d256 p-d512 p-bd128 p-bd256 p-bd512) (%resolve-topm-psos! prog)))
-    (let* ((nops    (:- (gpu-prog-op-count prog) :fixnum))
-           (bb      (gpu-program-buf-bytes prog))
-           (meta    (make-u32vector +gpu-op-meta-u32s+ 0))
-           (kstride (fx+ max-top-m 4))
+    (let* ((kstride (fx+ max-top-m 4))
            (st-bid  (gpu-prog-alloc-raw-buf! prog 16 0))
            (wc-bid  (gpu-prog-alloc-raw-buf! prog 32 0))
-           (specs
-             (let lp ((i 0) (acc '()))
-               (if (fx>= i nops)
-                 (reverse acc)
-                 (begin
-                   (gpu-prog-read-op prog i meta)
-                   (if (fx= (u32vector-ref meta 0) +mg-op-gqa-attn+)
-                     (let* ((q-b    (u32vector-ref meta 1))
-                            (k-b    (u32vector-ref meta 2))
-                            (v-b    (u32vector-ref meta 3))
-                            (o-b    (u32vector-ref meta 4))
-                            (h-q    (u32vector-ref meta 25))
-                            (h-kv   (u32vector-ref meta 26))
-                            (d      (u32vector-ref meta 27))
-                            (kv-rng (u32vector-ref meta 28))
-                            (gatedq (u32vector-ref meta 29))
-                            (swa    (u32vector-ref meta 30))
-                            (sc32   (u32vector-ref meta 33))
-                            (kbytes (if (and (vector? bb) (fx>= k-b 0) (fx< k-b (vector-length bb)))
-                                      (:- (vector-ref bb k-b) :fixnum)
-                                      0))
-                            (row-b  (fx* h-kv d 2))
-                            (kcap   (cond
-                                      ((fx> kv-rng 0) kv-rng)
-                                      ((and (fx> row-b 0) (fx> kbytes 0) (fx= (fxmodulo kbytes row-b) 0))
-                                       (fxquotient kbytes row-b))
-                                      (else 0)))
-                            (is-f16 (and (fx> kcap 0) (fx= kbytes (fx* kcap row-b))))
-                            (d-ok?  (or (fx= d 128) (fx= d 256) (fx= d 512))))
-                       (if (and is-f16 (fx= swa 0) d-ok?
-                                (fx> h-q 0) (fx> h-kv 0) (fx> kcap 0)
-                                (fx= (fxmodulo h-q h-kv) 0))
-                         (lp (fx+ i 1)
-                             (cons (vector i q-b k-b v-b o-b h-q h-kv d kcap sc32 gatedq) acc))
-                         (lp (fx+ i 1) acc)))
-                     (lp (fx+ i 1) acc)))))))
+           (specs   (super-topm-discover-global-layers prog)))
       (when (or (< st-bid 0) (< wc-bid 0))
         (error "super-topm-bank-discover!: failed to allocate stats/ctrl buffers" st-bid wc-bid))
       (gpu-prog-write-u32! prog st-bid 0 (make-u32vector 4 0) 4)
@@ -250,28 +216,32 @@
                    (kcap     (:- (vector-ref sp 8) :fixnum))
                    (sc32     (vector-ref sp 9))
                    (gatedq   (:- (vector-ref sp 10) :fixnum))
+                   (spack    (:- (vector-ref sp 11) :fixnum))
                    (cap-blks (fxquotient (fx+ kcap 31) 32))
                    (eb       (fx* h-kv cap-blks d 2))
+                   (rad-b    (fx* h-kv cap-blks 16))
                    (kb-bytes (fx* +super-topm-max-batch+ h-kv kstride 4))
                    (mt-bytes (fx* h-kv 8))
                    (kmin-b   (gpu-prog-alloc-raw-buf! prog eb 0))
                    (kmax-b   (gpu-prog-alloc-raw-buf! prog eb 0))
                    (kmean-b  (gpu-prog-alloc-raw-buf! prog eb 0))
+                   (radii-b  (gpu-prog-alloc-raw-buf! prog rad-b 0))
                    (kept-b   (gpu-prog-alloc-raw-buf! prog kb-bytes 0))
                    (meta-b   (gpu-prog-alloc-raw-buf! prog mt-bytes 0)))
-              (when (or (< kmin-b 0) (< kmax-b 0) (< kmean-b 0) (< kept-b 0) (< meta-b 0))
+              (when (or (< kmin-b 0) (< kmax-b 0) (< kmean-b 0) (< radii-b 0) (< kept-b 0) (< meta-b 0))
                 (error "super-topm-bank-discover!: GPU buffer alloc failed"
-                       lidx eb kmin-b kmax-b kmean-b kept-b meta-b))
-              (set! tot-eb (fx+ tot-eb (fx* 3 eb) kb-bytes mt-bytes))
-              (let ((slot (make-super-topm-layer-slot
-                            lidx op-idx q-bid k-bid v-bid o-bid
-                            kmin-b kmax-b kmean-b kept-b meta-b
-                            h-q h-kv d kcap sc32 gatedq kstride
-                            (fxmin default-top-m max-top-m)
-                            (fx+ (fx* 3 eb) kb-bytes mt-bytes)
-                            0 0 0 0 0 0 1.0 0.0)))
-                (vector-set! vec lidx slot)
-                (hash-put! by-op op-idx slot)))
+                       lidx eb kmin-b kmax-b kmean-b radii-b kept-b meta-b))
+              (let ((slot-eb (fx+ (fx* 3 eb) rad-b kb-bytes mt-bytes)))
+                (set! tot-eb (fx+ tot-eb slot-eb))
+                (let ((slot (make-super-topm-layer-slot
+                              lidx op-idx q-bid k-bid v-bid o-bid
+                              kmin-b kmax-b kmean-b radii-b kept-b meta-b
+                              h-q h-kv d kcap sc32 gatedq spack kstride
+                              (fxmin default-top-m max-top-m)
+                              slot-eb
+                              0 0 0 0 0 0 1.0 0.0)))
+                  (vector-set! vec lidx slot)
+                  (hash-put! by-op op-idx slot))))
             (alloc-lp (cdr xs) (fx+ lidx 1))))
         (make-super-topm-bank
           prog vec by-op p-env p-st1 p-d128 p-d256 p-d512 p-bd128 p-bd256 p-bd512
@@ -296,6 +266,7 @@
                 (when (fx>= s.kmin-bid 0)  (gpu-prog-free-buf! b.prog s.kmin-bid))
                 (when (fx>= s.kmax-bid 0)  (gpu-prog-free-buf! b.prog s.kmax-bid))
                 (when (fx>= s.kmean-bid 0) (gpu-prog-free-buf! b.prog s.kmean-bid))
+                (when (fx>= s.radii-bid 0) (gpu-prog-free-buf! b.prog s.radii-bid))
                 (when (fx>= s.kept-bid 0)  (gpu-prog-free-buf! b.prog s.kept-bid))
                 (when (fx>= s.meta-bid 0)  (gpu-prog-free-buf! b.prog s.meta-bid)))))))))
   (void))
@@ -311,6 +282,20 @@
   (set! (super-topm-bank-ucb-beta bank) beta) (void))
 (def (super-topm-bank-set-cutoff! (bank : super-topm-bank) (cutoff : :flonum)) => :void
   (set! (super-topm-bank-cutoff-f32 bank) cutoff) (void))
+(def (super-topm-bank-set-split-pack! (bank : super-topm-bank) (split-pack : :fixnum)
+                                      tenc: (tenc-opt #f)) => :void
+  (using (b bank :- super-topm-bank)
+    (let ((n (vector-length b.layers))
+          (changed #f))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n))
+        (using (s (vector-ref b.layers i) :- super-topm-layer-slot)
+          (unless (fx= s.split-pack split-pack)
+            (set! s.split-pack split-pack)
+            (set! s.indexed-n-kv 0)
+            (set! changed #t))))
+      (when (and changed (graph-tape-encoder? tenc-opt))
+        (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))))
+  (void))
 
 (def (super-topm-bank-configure-auto!
        (bank : super-topm-bank)
@@ -414,12 +399,14 @@
                                    (1 ,(%h-dev (super-topm-layer-slot-kmin-bid s)))
                                    (2 ,(%h-dev (super-topm-layer-slot-kmax-bid s)))
                                    (3 ,(%h-dev (super-topm-layer-slot-kmean-bid s)))
-                                   (6 ,(%h-dev b.wave-ctrl-bid)))
+                                   (6 ,(%h-dev b.wave-ctrl-bid))
+                                   (7 ,(%h-dev (super-topm-layer-slot-radii-bid s))))
                                  `((4 ,(u32s->u8v-le (list (super-topm-layer-slot-h-q s)
                                                           (super-topm-layer-slot-h-kv s)
                                                           seq-len
                                                           (super-topm-layer-slot-head-dim s))))
-                                   (5 ,(u32s->u8v-le (list n-blocks cap-blks start-blk 0)))))
+                                   (5 ,(u32s->u8v-le (list n-blocks cap-blks start-blk
+                                                          (super-topm-layer-slot-split-pack s))))))
                       (pack-lp (cdr ds) (fx+ ci 1)))))
                 (unless (%submit-and-wait! b.prog tape dcnt)
                   (error "super-topm-bank-sync-all!: batched GPU envelope sync failed" dcnt seq-len))
@@ -681,24 +668,25 @@
                                 (st2-pack   (fxior (fxarithmetic-shift-left (fxand b.sink-blocks #xFFFF) 16)
                                                    (fxand b.local-blocks #xFFFF))))
                            (when b1-ok?
-                             ;; Dispatch 1 (SAME CB, `B == 1`): O(1) 1-block tail `[K_min, K_max, K_mean]` update
+                             ;; Dispatch 1 (SAME CB, `B == 1`): O(1) 1-block tail `[K_min, K_max, K_mean, block_radii]` update
                              (emit-tg!
                                b.p-env-mean 1 s.h-kv 1 128 1 1
                                `((0 ,(%h-dev s.k-bid)) (1 ,(%h-dev s.kmin-bid))
                                  (2 ,(%h-dev s.kmax-bid)) (3 ,(%h-dev s.kmean-bid))
-                                 (6 ,(%h-dev b.wave-ctrl-bid)))
-                               `((4 ,s.h-q ,s.h-kv 0 ,s.head-dim) (5 0 ,cap-blks #xFFFFFFFF 0))))
-                           ;; Stage-1 (SAME CB, `B == 1` or `2 <= B <= 16`): per-row `'prob-sum` + `strict_fs` Gate
+                                 (6 ,(%h-dev b.wave-ctrl-bid)) (7 ,(%h-dev s.radii-bid)))
+                               `((4 ,s.h-q ,s.h-kv 0 ,s.head-dim) (5 0 ,cap-blks #xFFFFFFFF ,s.split-pack))))
+                           ;; Stage-1 (SAME CB, `B == 1` or `2 <= B <= 16`): per-row Hybrid `'prob-sum` + `strict_fs` Gate
                            (emit-tg!
                              b.p-stage-one s.h-kv B 1 256 1 1
                              `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.kmean-bid))
                                (2 ,(%h-dev s.kmin-bid)) (3 ,(%h-dev s.kmax-bid))
                                (4 ,(%h-dev s.kept-bid)) (5 ,(%h-dev b.stats-bid))
-                               (6 ,(%h-dev s.meta-bid)) (10 ,(%h-dev b.wave-ctrl-bid)))
+                               (6 ,(%h-dev s.meta-bid)) (10 ,(%h-dev b.wave-ctrl-bid))
+                               (11 ,(%h-dev s.radii-bid)))
                              `((7 ,s.h-q ,s.h-kv ,B ,s.head-dim)
-                               (8 0 ,cap-blks ,s.top-m ,st1-pack)
+                               (8 ,s.split-pack ,cap-blks ,s.top-m ,st1-pack)
                                (9 ,s.scale-u32 ,beta-u32 ,tau-u32 ,track-ok)))
-                           ;; Stage-2 (SAME CB): Direct Sparse Top-M OR Zero-Overhead Exact `0-ULP` Fallback
+                           ;; Stage-2 (SAME CB): Direct Sparse Top-M OR Hybrid Dead-Block Exact `0-ULP` Fallback
                            (if b1-ok?
                              (emit-tg!
                                pso2 s.h-q 1 1 256 1 1
@@ -706,8 +694,9 @@
                                  (2 ,(%h-dev s.v-bid)) (3 ,(%h-dev s.o-bid))
                                  (4 ,(%h-dev s.kmin-bid)) (5 ,(%h-dev s.kmax-bid))
                                  (6 ,(%h-dev b.stats-bid)) (10 ,(%h-dev s.kept-bid))
-                                 (11 ,(%h-dev b.wave-ctrl-bid)))
-                               `((7 ,s.h-q ,s.h-kv 0 ,s.kept-stride)
+                                 (11 ,(%h-dev b.wave-ctrl-bid)) (12 ,(%h-dev s.kmean-bid))
+                                 (13 ,(%h-dev s.radii-bid)))
+                               `((7 ,s.h-q ,s.h-kv ,s.split-pack ,s.kept-stride)
                                  (8 0 ,cap-blks ,s.gated-q ,st2-pack)
                                  (9 ,s.scale-u32 ,cut-u32)))
                              (emit-tg!
@@ -717,9 +706,10 @@
                                  (4 ,(%h-dev (%active-plan-buf b.prog)))
                                  (5 ,(%h-dev s.kmin-bid))
                                  (6 ,(%h-dev b.stats-bid)) (10 ,(%h-dev s.kept-bid))
-                                 (11 ,(%h-dev b.wave-ctrl-bid)) (12 ,(%h-dev s.kmax-bid)))
+                                 (11 ,(%h-dev b.wave-ctrl-bid)) (12 ,(%h-dev s.kmax-bid))
+                                 (13 ,(%h-dev s.kmean-bid)) (14 ,(%h-dev s.radii-bid)))
                                `((7 ,s.h-q ,s.h-kv ,B ,s.kept-stride)
-                                 (8 0 ,cap-blks ,s.gated-q ,s.kv-cap)
+                                 (8 ,s.split-pack ,cap-blks ,s.gated-q ,s.kv-cap)
                                  (9 ,s.scale-u32 ,cut-u32 ,st2-pack))))
                            (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                            1)

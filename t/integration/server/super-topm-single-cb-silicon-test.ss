@@ -30,6 +30,7 @@
         :tao3k/kontinuum/runtime/decode/device-program-waves
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/decode/super-topm-topology
         :tao3k/kontinuum/runtime/decode/super-topm-rewriter
         :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -449,5 +450,129 @@
                       (check (.call act .super-topm-stats) => #f))
                     (lambda ()
                       (super-topm-bank-free! bank)))))))
+          (lambda ()
+            (gpu-prog-close! prog)))))
+
+    (test-case "GPU NeoX RoPE frequency-split hybrid exact 0-ULP dead-block annihilation beats pure box and global ball (B=1 and B=4)"
+      (let* ((kv-cap 4096)
+             (h-q    16)
+             (h-kv   4)
+             (D      256)
+             (max-b  4)
+             (split-pk (super-topm-neox-split-pack D 64 1e7 32))
+             (prog   (gpu-prog-create #f (fx+ kv-cap max-b))))
+        (check split-pk => 524290)
+        (dynamic-wind
+          void
+          (lambda ()
+            (stage-graph-msl-libraries! prog)
+            (let* ((q-row  (fx* h-q D))
+                   (q-len  (fx* max-b q-row))
+                   (kv-len (fx* kv-cap h-kv D))
+                   (q-v    (make-f32vector q-len 0.0))
+                   (k-u8   (make-u8vector (fx* kv-len 2) 0))
+                   (v-u8   (make-u8vector (fx* kv-len 2) 0))
+                   (b-q    (gpu-prog-alloc-raw-buf! prog (fx* q-len 4) 0))
+                   (b-k    (gpu-prog-alloc-raw-buf! prog (fx* (fx+ kv-cap max-b) h-kv D 2) 0))
+                   (b-v    (gpu-prog-alloc-raw-buf! prog (fx* (fx+ kv-cap max-b) h-kv D 2) 0))
+                   (b-o    (gpu-prog-alloc-raw-buf! prog (fx* max-b h-q D 4) 0))
+                   (two-pi 6.283185307179586))
+              (do ((b 0 (fx+ b 1))) ((fx>= b max-b))
+                (let ((roff (fx* b q-row))
+                      (sb   (fl+ 1.0 (fl* 0.02 (exact->inexact b)))))
+                  (do ((h 0 (fx+ h 1))) ((fx>= h h-q))
+                    (let ((qb (fx+ roff (fx* h D))))
+                      (do ((i 0 (fx+ i 1))) ((fx>= i 8))
+                        (f32vector-set! q-v (fx+ qb i) (fl* 4.0 sb))
+                        (f32vector-set! q-v (fx+ qb (fx+ 32 i)) (fl* 4.0 sb)))
+                      (do ((d 64 (fx+ d 1))) ((fx>= d 96))
+                        (f32vector-set! q-v (fx+ qb d) (fl* 4.0 sb)))))))
+              (let ((row-bytes (fx* h-kv D 2))
+                    (v-hot-u16 (%f32->f16-u16 1.0))
+                    (v-cld-u16 (%f32->f16-u16 -0.5))
+                    (k-hot-u16 (%f32->f16-u16 2.0))
+                    (k-cld-u16 (%f32->f16-u16 -4.25))
+                    (k-op-u16  (%f32->f16-u16 4.0))
+                    (k-on-u16  (%f32->f16-u16 -4.0)))
+                (do ((t 0 (fx+ t 1))) ((fx>= t kv-cap))
+                  (let* ((hot? (or (fx< t 32) (fx>= t (fx- kv-cap 64))))
+                         (ang  (fl* two-pi (fl/ (exact->inexact (fxand t 31)) 32.0)))
+                         (ca   (%f32->f16-u16 (fl* 5.0 (flcos ang))))
+                         (sa   (%f32->f16-u16 (fl* 5.0 (flsin ang))))
+                         (orth (if (fx= (fxand t 1) 0) k-op-u16 k-on-u16))
+                         (rb   (fx* t row-bytes)))
+                    (do ((hk 0 (fx+ hk 1))) ((fx>= hk h-kv))
+                      (let ((hb (fx+ rb (fx* hk D 2))))
+                        (if hot?
+                          (begin
+                            (do ((d 64 (fx+ d 1))) ((fx>= d 96))
+                              (%u8-put-u16-le! k-u8 (fx+ hb (fx* d 2)) k-hot-u16))
+                            (do ((d 0 (fx+ d 1))) ((fx>= d D))
+                              (%u8-put-u16-le! v-u8 (fx+ hb (fx* d 2)) v-hot-u16)))
+                          (begin
+                            (do ((i 0 (fx+ i 1))) ((fx>= i 8))
+                              (%u8-put-u16-le! k-u8 (fx+ hb (fx* i 2)) ca)
+                              (%u8-put-u16-le! k-u8 (fx+ hb (fx* (fx+ 32 i) 2)) sa))
+                            (do ((d 64 (fx+ d 1))) ((fx>= d 96))
+                              (%u8-put-u16-le! k-u8 (fx+ hb (fx* d 2)) k-cld-u16))
+                            (do ((d 128 (fx+ d 1))) ((fx>= d D))
+                              (%u8-put-u16-le! k-u8 (fx+ hb (fx* d 2)) orth))
+                            (do ((d 0 (fx+ d 1))) ((fx>= d D))
+                              (%u8-put-u16-le! v-u8 (fx+ hb (fx* d 2)) v-cld-u16)))))))))
+              (gpu-prog-write-f32! prog b-q 0 q-v q-len)
+              (gpu-prog-write-u8!  prog b-k 0 k-u8 (fx* kv-len 2))
+              (gpu-prog-write-u8!  prog b-v 0 v-u8 (fx* kv-len 2))
+              (%add-gqa-op! prog b-q b-k b-v b-o h-q h-kv D (fx+ kv-cap max-b))
+              (let* ((act  (make-metal-wave-actuator prog))
+                     (tenc (.@ act tape-encoder))
+                     (bank (super-topm-bank-discover!
+                             prog default-top-m: 16 max-top-m: 64
+                             routing-track: 'flat-strict-zero-ulp
+                             ucb-beta: 0.15 tau-l1: 0.60
+                             cutoff: 18.0))
+                     (run-op!
+                       (lambda (B pos0 epoch)
+                         (let* ((tk (.call act .submit-op-range! 0 1 B pos0 0 0 epoch))
+                                (rc (.call act .wait-ticket! tk epoch)))
+                           (.call act .release-tickets!)
+                           (check rc => 0)))))
+                (dynamic-wind
+                  void
+                  (lambda ()
+                    (for-each
+                      (lambda (B ep-base)
+                        (let* ((pos0 (fx- kv-cap B))
+                               (olen (fx* B h-q D))
+                               (ref  (make-f32vector olen 0.0))
+                               (nos  (make-f32vector olen 0.0))
+                               (hyb  (make-f32vector olen 0.0)))
+                          ;; 1. Native exact baseline
+                          (run-op! B pos0 ep-base)
+                          (gpu-prog-read-f32! prog b-o 0 ref olen)
+                          ;; 2. Unsplit (`split-pack = 0`): neither Box nor Global Ball skips
+                          (super-topm-bank-set-split-pack! bank 0 tenc: tenc)
+                          (super-topm-bank-prepare-wave! bank kv-cap B tenc: tenc)
+                          (super-topm-bank-reset-stats! bank)
+                          (with-super-topm-rewriter tenc bank
+                            (lambda () (run-op! B pos0 (fx+ ep-base 1))))
+                          (gpu-prog-read-f32! prog b-o 0 nos olen)
+                          (let ((st0 (super-topm-bank-stats bank)))
+                            (check (%bit-exact? ref nos) => #t)
+                            (check (cdr (assq 'blocks-skipped st0)) => 0))
+                          ;; 3. NeoX Frequency-Split Hybrid (`split-pack = 524290`):
+                          ;;    `Ball_F + Box_S` annihilates >90% dead blocks with 0-ULP parity!
+                          (super-topm-bank-set-split-pack! bank split-pk tenc: tenc)
+                          (super-topm-bank-prepare-wave! bank kv-cap B tenc: tenc)
+                          (super-topm-bank-reset-stats! bank)
+                          (with-super-topm-rewriter tenc bank
+                            (lambda () (run-op! B pos0 (fx+ ep-base 2))))
+                          (gpu-prog-read-f32! prog b-o 0 hyb olen)
+                          (let ((st1 (super-topm-bank-stats bank)))
+                            (check (%bit-exact? ref hyb) => #t)
+                            (check (fl> (cdr (assq 'kv-skip-ratio st1)) 0.90) => #t))))
+                      '(1 4)
+                      '(50 60)))
+                  (lambda ()
+                    (super-topm-bank-free! bank))))))
           (lambda ()
             (gpu-prog-close! prog)))))))
