@@ -12,13 +12,14 @@
 ;;; `BatchedCertifiedSuper32AndStackSafety.lean` + `FourDimComposedServingSafety.lean`):
 ;;;   - `op-rewriter` top-down:
 ;;;       1. `certified-super32`    (Law 7 continuous `InformationCertificate.`, `B = 1..16`, `is_tree in {0,1,2}`)
-;;;       2. `super-topm`           (Single-CB Top-M fallback if attached without `certified-super32`)
-;;;       3. `mimo-flash`           (Dim 3 exact GQA×Batch KV-shared Split-K flash decoding, `B = 1..16`)
-;;;       4. `super32`              (Dim 1A legacy exact annihilation at `B = 1`)
-;;;       5. `persistent-megakernel`(Dim 2 `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
-;;;       6. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
-;;;       7. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
-;;;   - `pre-submit-hook`: `certified-super32-auto` -> `super-topm-auto` -> `mimo-flash-bank` -> `external-pre-sub`
+;;;       2. `mimo-sparse-topm`     (Fused Dim 1 × Dim 3 Sparse-MIMO + `strict_fs` Exact MIMO Split-K Fallback)
+;;;       3. `super-topm`           (Single-CB Top-M fallback if attached without `mimo-sparse-topm`)
+;;;       4. `mimo-flash`           (Dim 3 exact GQA×Batch KV-shared Split-K flash decoding, `B = 1..16`)
+;;;       5. `super32`              (Dim 1A legacy exact annihilation at `B = 1`)
+;;;       6. `persistent-megakernel`(Dim 2 `Q4_0_GPU` 256t / raw `Q4_0` 128t PVM at `B = 1`)
+;;;       7. `q4gpu-arena`          (Base `Q4_0_GPU` Pareto arena for residual `B = 1..64`)
+;;;       8. `caller-external`      (Any pre-existing caller rewriter installed before C4 stack)
+;;;   - `pre-submit-hook`: `certified-super32-auto` -> `mimo-sparse-topm` -> `super-topm-auto` -> `mimo-flash-bank` -> `external-pre-sub`
 ;;;   - `post-op-hook`:    `holographic-router-tap` (`B >= 1` read-only) -> `external-post-op`
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
@@ -30,6 +31,7 @@
         "super32-graph-rewriter.ss"
         "mimo-flash-rewriter.ss"
         "super-topm-rewriter.ss"
+        "mimo-sparse-topm-driver.ss"
         "certified-super32-driver.ss"
         "holographic-router-tap.ss"
         "persistent-megakernel-rewriter.ss")
@@ -43,10 +45,12 @@
   c4-rewriter-stack-set-super32!
   c4-rewriter-stack-set-mimo-flash!
   c4-rewriter-stack-set-super-topm!
+  c4-rewriter-stack-set-mimo-sparse-topm!
   c4-rewriter-stack-set-certified-super32!
   c4-rewriter-stack-set-holographic-tap!
   c4-rewriter-stack-q4gpu-arena
   c4-rewriter-stack-active-mimo-flash
+  c4-rewriter-stack-active-mimo-sparse-topm
   c4-rewriter-stack-active-certified-super32
   c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-layers
@@ -62,6 +66,7 @@
    super32-bank         ;; `#f` or `super32-layer-bank`
    mimo-flash-bank      ;; `#f` or `mimo-flash-bank` (Dim 3 exact KV-shared Split-K)
    super-topm-bank      ;; `#f` or `super-topm-bank`
+   mimo-sparse-topm     ;; `#f` or `mimo-sparse-topm-bank` (Fused Dim 1 × Dim 3)
    certified-super32    ;; `#f` or `certified-super32-bank` (Law 7 SSOT)
    holographic-tap      ;; `#f` or `holographic-router-tap` (Law 8 SSOT)
    (installed? : :boolean))
@@ -69,7 +74,7 @@
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f #f #f #f #f #f))
 
 ;; Restore raw `op-rewriter`, `pre-submit-hook`, and `post-op-hook` onto `tenc`.
 (def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps prev-po) => :void
@@ -95,7 +100,8 @@
   (using (st stack :- c4-rewriter-stack)
     (let ((any-active?
             (and (or st.q4gpu-entry st.pvm-bank st.super32-bank st.mimo-flash-bank
-                     st.super-topm-bank st.certified-super32 st.holographic-tap)
+                     st.super-topm-bank st.mimo-sparse-topm st.certified-super32
+                     st.holographic-tap)
                  #t)))
       ;; Never disturb caller-owned hooks on `tenc` if this stack has
       ;; never been activated and still has zero active layers.
@@ -135,6 +141,9 @@
             (when (super-topm-bank? st.super-topm-bank)
               (super-topm-bank-install-rewriter!
                 tenc (:- st.super-topm-bank super-topm-bank)))
+            (when (mimo-sparse-topm-bank? st.mimo-sparse-topm)
+              (mimo-sparse-topm-bank-install-rewriter!
+                tenc (:- st.mimo-sparse-topm mimo-sparse-topm-bank)))
             (when (certified-super32-bank? st.certified-super32)
               (certified-super32-bank-install-rewriter!
                 tenc (:- st.certified-super32 certified-super32-bank)))
@@ -184,6 +193,13 @@
     (set! st.super-topm-bank (if (super-topm-bank? bank) bank #f))
     (c4-rewriter-stack-sync! stack tenc)))
 
+(def (c4-rewriter-stack-set-mimo-sparse-topm! (stack : c4-rewriter-stack)
+                                              (tenc : graph-tape-encoder)
+                                              bank) => :void
+  (using (st stack :- c4-rewriter-stack)
+    (set! st.mimo-sparse-topm (if (mimo-sparse-topm-bank? bank) bank #f))
+    (c4-rewriter-stack-sync! stack tenc)))
+
 (def (c4-rewriter-stack-set-certified-super32! (stack : c4-rewriter-stack)
                                                (tenc : graph-tape-encoder)
                                                bank) => :void
@@ -208,6 +224,12 @@
          (not (mimo-flash-bank-freed? (:- st.mimo-flash-bank mimo-flash-bank)))
          st.mimo-flash-bank)))
 
+(def (c4-rewriter-stack-active-mimo-sparse-topm (stack : c4-rewriter-stack))
+  (using (st stack :- c4-rewriter-stack)
+    (and (mimo-sparse-topm-bank? st.mimo-sparse-topm)
+         (not (mimo-sparse-topm-bank-freed? (:- st.mimo-sparse-topm mimo-sparse-topm-bank)))
+         st.mimo-sparse-topm)))
+
 (def (c4-rewriter-stack-active-certified-super32 (stack : c4-rewriter-stack))
   (using (st stack :- c4-rewriter-stack)
     (and (certified-super32-bank? st.certified-super32)
@@ -229,6 +251,7 @@
       (when (super32-layer-bank? st.super32-bank) (set! acc (cons 'super32 acc)))
       (when (mimo-flash-bank? st.mimo-flash-bank) (set! acc (cons 'mimo-flash acc)))
       (when (super-topm-bank? st.super-topm-bank) (set! acc (cons 'super-topm acc)))
+      (when (mimo-sparse-topm-bank? st.mimo-sparse-topm) (set! acc (cons 'mimo-sparse-topm acc)))
       (when (certified-super32-bank? st.certified-super32) (set! acc (cons 'certified-super32 acc)))
       (when (holographic-router-tap? st.holographic-tap) (set! acc (cons 'holographic-router-tap acc)))
       acc)))

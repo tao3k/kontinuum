@@ -35,6 +35,7 @@
         "features/msl-staging/super-block-routed-attn-ast"
         "features/msl-staging/super-block-topm-batch-ast"
         "features/msl-staging/mimo-kv-shared-flash-ast"
+        "features/msl-staging/mimo-sparse-topm-ast"
         "features/msl-staging/super-block-topm-ast"
         "features/tile-op-lattice/paired-k-dequant-helpers"
         "features/tile-op-lattice/spec-quant-formats"

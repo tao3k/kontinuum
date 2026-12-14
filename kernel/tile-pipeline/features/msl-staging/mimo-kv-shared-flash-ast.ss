@@ -27,7 +27,12 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-batch-ast)
 
-(export emit-gqa-mimo-flash-f16-kernels
+(export emit-mimo-slot-setup
+        emit-mimo-slot-update
+        emit-mimo-cb-suffix
+        emit-mimo-slot-store
+        emit-mimo-coop-load-pass
+        emit-gqa-mimo-flash-f16-kernels
         emit-gqa-mimo-flash-f16-msl)
 
 (def (%idx-list n)
@@ -37,7 +42,7 @@
 (def (%sym prefix idx)
   (string->symbol (string-append prefix (number->string idx))))
 
-(def (%emit-mimo-slot-setup tag D cs q-sym a-sym)
+(def (emit-mimo-slot-setup tag D cs q-sym a-sym)
   (let ((qidx  (string->symbol (string-append "qidx_" tag)))
         (val   (string->symbol (string-append "val_" tag)))
         (qc    (string->symbol (string-append "qc_" tag)))
@@ -82,7 +87,7 @@
       (decl float ,mv (neg (f 1e+30)))
       (decl float ,lv (f 0.0)))))
 
-(def (%emit-mimo-slot-update tag cs q-sym a-sym k-sym v-sym)
+(def (emit-mimo-slot-update tag cs q-sym a-sym k-sym v-sym)
   (let ((val   (string->symbol (string-append "val_" tag)))
         (tstr  (string->symbol (string-append "tstart_" tag)))
         (tlim  (string->symbol (string-append "tlim_" tag)))
@@ -112,7 +117,7 @@
                ,@(map (lambda (c) `(set! ,(a-sym c) (fma ,(v-sym c) b4 ,(a-sym c)))) cs)
                (+= ,lv be))))))))))
 
-(def (%emit-mimo-cb-suffix tag cs q-sym a-sym)
+(def (emit-mimo-cb-suffix tag cs q-sym a-sym)
   (let ((val   (string->symbol (string-append "val_" tag)))
         (bv    (string->symbol (string-append "b_" tag)))
         (tstr  (string->symbol (string-append "tstart_" tag)))
@@ -147,7 +152,7 @@
               ,@(map (lambda (c) `(set! ,(a-sym c) (fma ,(%sym "cbv" c) b4 ,(a-sym c)))) cs)
               (+= ,lv be)))))))))
 
-(def (%emit-mimo-slot-store tag D d4 cs a-sym)
+(def (emit-mimo-slot-store tag D d4 cs a-sym)
   (let ((val (string->symbol (string-append "val_" tag)))
         (bv  (string->symbol (string-append "b_" tag)))
         (hqv (string->symbol (string-append "hq_" tag)))
@@ -179,7 +184,7 @@
             (if (== lane (u 0))
               ((set! (ref part_ml p_slot) (call float2 ,mv ,lv)))))))))))
 
-(def (%emit-mimo-coop-load-pass idx d4 cs)
+(def (emit-mimo-coop-load-pass idx d4 cs (end-sym 'part_end))
   (let ((lt   (%sym "lt" idx))
         (sl   (%sym "sl" idx))
         (bs   (%sym "bs" idx))
@@ -188,7 +193,7 @@
         (sidx (%sym "sidx" idx))
         (sbas (%sym "sbase" idx)))
     `((decl uint ,lt (+ (+ t0 (u ,(* idx 8))) sg))
-      (if (< ,lt part_end)
+      (if (< ,lt ,end-sym)
         ((decl uint ,sl (?: need_mod (% ,lt kv_cap) ,lt))
          (decl ulong ,bs (+ (* (call ulong ,sl) kv_stride) h_off))
          (decl (device const half4 *) ,kp4 (cast (device const half4 *) (+ kv_k ,bs)))
@@ -261,10 +266,10 @@
        (decl uint cb_p     (ptr-field tm spine_pos0))
        (decl uint cb_s     (ptr-field tm reserved))
        (decl uint qidx_A   (+ (* q_grp (u ,q-per-tg)) sg))
-       ,@(%emit-mimo-slot-setup "A" D cs qA-sym aA-sym)
+       ,@(emit-mimo-slot-setup "A" D cs qA-sym aA-sym)
        ,@(if (= q-per-sg 2)
            (cons `(decl uint qidx_B (+ (+ (* q_grp (u ,q-per-tg)) (u 8)) sg))
-                 (%emit-mimo-slot-setup "B" D cs qB-sym aB-sym))
+                 (emit-mimo-slot-setup "B" D cs qB-sym aB-sym))
            '())
        (decl bool any_val ,(if (= q-per-sg 2) '(or val_A val_B) 'val_A))
        ;; Threadgroup-wide shared KV range `[t_min .. shared_end)` partitioned across `P` Split-K slabs (`Thm 5`):
@@ -291,7 +296,7 @@
        (decl bool need_mod   (and (> kv_cap (u 0)) (or cb_mode (> shared_end kv_cap))))
        ;; Cooperative 8-SG SRAM-Tiled KV Streaming (`T_TILE` tokens loaded ONCE, reused across `8..16` queries!)
        (for (decl uint t0 part_start) (< t0 part_end) (+= t0 (u ,t-tile))
-         ,@(apply append (map (lambda (k) (%emit-mimo-coop-load-pass k d4 cs)) lks))
+         ,@(apply append (map (lambda (k) (emit-mimo-coop-load-pass k d4 cs 'part_end)) lks))
          (tg-barrier)
          (decl uint cnt (call min (u ,t-tile) (- part_end t0)))
          ;; Simdgroup-uniform idle-SG skip (`Thm MF-4/MF-5`): both barriers stay strictly outer!
@@ -307,17 +312,17 @@
                        `(decl float4 ,(v-sym c)
                           (call float4 (ref sV (+ (+ joff (u ,(* c 32))) lane)))))
                      cs)
-              ,@(%emit-mimo-slot-update "A" cs qA-sym aA-sym k-sym v-sym)
+              ,@(emit-mimo-slot-update "A" cs qA-sym aA-sym k-sym v-sym)
               ,@(if (= q-per-sg 2)
-                  (%emit-mimo-slot-update "B" cs qB-sym aB-sym k-sym v-sym)
+                  (emit-mimo-slot-update "B" cs qB-sym aB-sym k-sym v-sym)
                   '()))))
          (tg-barrier))
        ;; Continuous-batching private suffix (`[RED-NEG 144]`): handled once by `p_idx == P - 1`
-       ,@(%emit-mimo-cb-suffix "A" cs qA-sym aA-sym)
-       ,@(if (= q-per-sg 2) (%emit-mimo-cb-suffix "B" cs qB-sym aB-sym) '())
+       ,@(emit-mimo-cb-suffix "A" cs qA-sym aA-sym)
+       ,@(if (= q-per-sg 2) (emit-mimo-cb-suffix "B" cs qB-sym aB-sym) '())
        ;; Store direct (`P == 1`) or Split-K partial (`P > 1`)
-       ,@(%emit-mimo-slot-store "A" D d4 cs aA-sym)
-       ,@(if (= q-per-sg 2) (%emit-mimo-slot-store "B" D d4 cs aB-sym) '()))))
+       ,@(emit-mimo-slot-store "A" D d4 cs aA-sym)
+       ,@(if (= q-per-sg 2) (emit-mimo-slot-store "B" D d4 cs aB-sym) '()))))
 
 ;; Barrier-free, 0-SRAM Split-K Log-Sum-Exp Merge Kernel (`Thm 6–7`, `[RED-NEG 143]`).
 ;; Grid: `(n_q, B, 1)`, TG: `(32, 1, 1)` (`1` simdgroup per `(hq, b)`).

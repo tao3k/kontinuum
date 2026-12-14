@@ -174,6 +174,7 @@
         "super32-graph-rewriter"
         "super-topm-topology"
         "super-topm-rewriter"
+        "mimo-sparse-topm-driver"
         "tile-pipeline-runner"
         "types"
         "unified-wave-compiler"
