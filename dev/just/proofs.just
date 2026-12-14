@@ -80,10 +80,11 @@ verify-formal-audit:
       --lean-scan dev/proofs/lean \
       --lean-path "$lp/.lake/build/lib/lean"
 
-# Anti-confirmation-bias model-to-implementation ITF differential conformance:
-# replays randomized Quint ITF traces directly against real production Scheme code.
+# Anti-confirmation-bias code-bound empirical refutation suite:
+# replays randomized Quint ITF traces directly against REAL production Scheme code
+# AND verifies active non-vacuity fault-injection kills under `ProcessGuard` + cache.
 [group('proofs')]
-verify-conformance traces="10" steps="30":
+verify-conformance *args:
     @set -euo pipefail; \
     root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
     if [ ! -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
@@ -91,12 +92,11 @@ verify-conformance traces="10" steps="30":
     fi; \
     GERBIL_PATH="{{ GERBIL_PATH }}" \
     GERBIL_LOADPATH="{{ GERBIL_PATH }}/lib:{{ GERBIL_PATH }}/smp-home/lib" \
-    "$lp/.lake/build/bin/leanpoo-quint" --conformance \
-      --spec "$root/dev/proofs/quint/turn_quiescent_config_shadow_evolution_spec.qnt" \
-      --invariant invAll \
-      --max-steps "{{ steps }}" \
-      --traces "{{ traces }}" \
-      -- gerbil env gxi "$root/dev/proofs/conformance/turn-quiescent-itf-conformance.ss"; \
+    "$lp/.lake/build/bin/leanpoo-quint" --refute-suite \
+      "$root/dev/proofs/conformance/refutation-suite.tsv" \
+      --root "$root" \
+      --cache-dir "$root/.cache/refutation-receipts" \
+      --workers "{{ formal_workers }}" {{ args }}; \
     echo "KONTINUUM_CONFORMANCE_OK"
 
 [group('proofs')]

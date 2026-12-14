@@ -191,66 +191,68 @@
                 (fxmax 0 (fx- (dram-bank-state-live-blocks ds) 1)))
           (%release-dram-u8-locked! ds (dram-slot-data-u8 slot)))))))
 
-;; Offload one HBM slab block into the DRAM bank with:
-;;   - fast-path COW mirror deduplication under `ds.mu`
-;;   - checked HBM read outside `ds.mu` with `unwind-protect` buffer rollback
-;;   - post-read single-winner COW dedup recheck (zero duplicate slabs / clobbers)
+;; Offload one live HBM slab block into the DRAM bank with:
+;;   - atomic `(bid, gen)` live-slab pin (`emmu-slab-retain-if-live-gen!`) so
+;;     unallocated/freed slabs fail closed and concurrent recycle cannot tear reads
+;;   - fast-path COW mirror dedup + post-read single-winner recheck under `ds.mu`
 (def (%offload-one-block! (a : emmu-slab-arena) (ds : dram-bank-state) (bid : :fixnum))
   (if (or (fx< bid 0) (not (emmu-arena-open? a)))
     #f
     (let ((gen (emmu-slab-gen a bid)))
-      (if (fx< gen 0)
+      (if (or (< gen 0) (not (fx= (emmu-slab-retain-if-live-gen! a bid gen) 1)))
         #f
-        (let* ((mkey (cons bid gen))
-               (existing
-                (with-dram-bank-lock (dram-bank-state-mu ds)
-                  (and (dram-bank-state-cow-dedup? ds)
-                       (let ((s (hash-get (dram-bank-state-hbm-mirror-map ds) mkey)))
-                         (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
-                           (begin
-                             (set! (dram-slot-refcount s) (fx+ (dram-slot-refcount s) 1))
-                             (set! (dram-bank-state-dedup-offload-hits ds)
-                                   (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
-                             (set! (dram-bank-state-offloaded-blocks ds)
-                                   (fx+ (dram-bank-state-offloaded-blocks ds) 1))
-                             s)
-                           #f))))))
-          (if (dram-slot? existing)
-            existing
-            (let* ((buf (with-dram-bank-lock (dram-bank-state-mu ds)
-                          (%acquire-dram-u8-locked! ds)))
-                   (committed-buf? #f))
-              (unwind-protect
-                (let ((rc (emmu-slab-read-bytes! a bid buf 0 (dram-bank-state-bpb ds))))
-                  (if (fx< rc 0)
-                    #f
-                    (with-dram-bank-lock (dram-bank-state-mu ds)
-                      (let ((winner (and (dram-bank-state-cow-dedup? ds)
-                                         (hash-get (dram-bank-state-hbm-mirror-map ds) mkey))))
-                        (if (and (dram-slot? winner) (fx> (dram-slot-refcount winner) 0))
-                          (begin
-                            (%release-dram-u8-locked! ds buf)
-                            (set! committed-buf? #t)
-                            (set! (dram-slot-refcount winner)
-                                  (fx+ (dram-slot-refcount winner) 1))
-                            (set! (dram-bank-state-dedup-offload-hits ds)
-                                  (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
-                            (set! (dram-bank-state-offloaded-blocks ds)
-                                  (fx+ (dram-bank-state-offloaded-blocks ds) 1))
-                            winner)
-                          (let* ((mk (if (dram-bank-state-cow-dedup? ds) mkey #f))
-                                 (slot (make-dram-slot buf 1 bid gen mk)))
-                            (when mk
-                              (hash-put! (dram-bank-state-hbm-mirror-map ds) mk slot))
-                            (set! (dram-bank-state-live-blocks ds)
-                                  (fx+ (dram-bank-state-live-blocks ds) 1))
-                            (set! (dram-bank-state-offloaded-blocks ds)
-                                  (fx+ (dram-bank-state-offloaded-blocks ds) 1))
-                            (set! committed-buf? #t)
-                            slot))))))
-                (unless committed-buf?
+        (unwind-protect
+          (let* ((mkey (cons bid gen))
+                 (existing
                   (with-dram-bank-lock (dram-bank-state-mu ds)
-                    (%release-dram-u8-locked! ds buf)))))))))))
+                    (and (dram-bank-state-cow-dedup? ds)
+                         (let ((s (hash-get (dram-bank-state-hbm-mirror-map ds) mkey)))
+                           (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                             (begin
+                               (set! (dram-slot-refcount s) (fx+ (dram-slot-refcount s) 1))
+                               (set! (dram-bank-state-dedup-offload-hits ds)
+                                     (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
+                               (set! (dram-bank-state-offloaded-blocks ds)
+                                     (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                               s)
+                             #f))))))
+            (if (dram-slot? existing)
+              existing
+              (let* ((buf (with-dram-bank-lock (dram-bank-state-mu ds)
+                            (%acquire-dram-u8-locked! ds)))
+                     (committed-buf? #f))
+                (unwind-protect
+                  (let ((rc (emmu-slab-read-bytes! a bid buf 0 (dram-bank-state-bpb ds))))
+                    (if (fx< rc 0)
+                      #f
+                      (with-dram-bank-lock (dram-bank-state-mu ds)
+                        (let ((winner (and (dram-bank-state-cow-dedup? ds)
+                                           (hash-get (dram-bank-state-hbm-mirror-map ds) mkey))))
+                          (if (and (dram-slot? winner) (fx> (dram-slot-refcount winner) 0))
+                            (begin
+                              (%release-dram-u8-locked! ds buf)
+                              (set! committed-buf? #t)
+                              (set! (dram-slot-refcount winner)
+                                    (fx+ (dram-slot-refcount winner) 1))
+                              (set! (dram-bank-state-dedup-offload-hits ds)
+                                    (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
+                              (set! (dram-bank-state-offloaded-blocks ds)
+                                    (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                              winner)
+                            (let* ((mk (if (dram-bank-state-cow-dedup? ds) mkey #f))
+                                   (slot (make-dram-slot buf 1 bid gen mk)))
+                              (when mk
+                                (hash-put! (dram-bank-state-hbm-mirror-map ds) mk slot))
+                              (set! (dram-bank-state-live-blocks ds)
+                                    (fx+ (dram-bank-state-live-blocks ds) 1))
+                              (set! (dram-bank-state-offloaded-blocks ds)
+                                    (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                              (set! committed-buf? #t)
+                              slot))))))
+                  (unless committed-buf?
+                    (with-dram-bank-lock (dram-bank-state-mu ds)
+                      (%release-dram-u8-locked! ds buf)))))))
+          (emmu-slab-release! a bid))))))
 
 ;; Begin a sliced HBM -> Tier-2 DRAM offload sequence.
 ;; Fails closed (`#f`) on invalid/released `seq`, closed arena, or failed SSM read.
