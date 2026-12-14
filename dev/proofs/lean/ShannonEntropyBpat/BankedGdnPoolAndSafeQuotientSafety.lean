@@ -342,5 +342,6 @@ open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.bankedGdnPoolAndSafeQuotientEntry
   require_probes: [LeanPoo.Object.CodeContractSyntax.permutationKillProbe "canonical-quotient:sibling-order-invariance"]
+  proves:         [theorem_50_bank_pool_uma_and_zero_bleed, @theorem_51_zero_hardcoding_min_id_quotient_sound, @theorem_52_federation_quotient_anti_shadowing_and_closure]
 
 end ShannonEntropyBpatRedBlue

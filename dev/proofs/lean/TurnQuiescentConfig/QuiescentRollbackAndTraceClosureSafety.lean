@@ -432,6 +432,7 @@ theorem arbitrary_trace_preserves_inv (physCap initWeight : Nat) (s : GovState)
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.turnQuiescentConfigGovernorEntry
+  entry:  Kontinuum.LiveRefutationReceipts.turnQuiescentConfigGovernorEntry
+  proves: [arbitrary_trace_preserves_inv]
 
 end Kontinuum.TurnQuiescentConfigSafety

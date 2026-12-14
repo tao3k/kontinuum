@@ -758,6 +758,7 @@ theorem blueTeam_post_destroy_firewall_freezes_table
 
 open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
-  entry: Kontinuum.LiveRefutationReceipts.emmuKvBranchStealTableEntry
+  entry:  Kontinuum.LiveRefutationReceipts.emmuKvBranchStealTableEntry
+  proves: [blueTeam_destroy_scrubs_and_conserves_zero_qsbr_pins, blueTeam_post_destroy_firewall_freezes_table]
 
 end EmmuKvBranchStealTableLifecycleSafety

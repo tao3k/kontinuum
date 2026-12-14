@@ -102,6 +102,7 @@ verify-conformance *args:
       --audit-lean dev/proofs/lean/LiveRefutationReceipts.lean \
       --audit-proof-dir dev/proofs/lean \
       --exclude-proof dev/proofs/lean/CodeBoundEmpiricalProtocols.lean \
+      --require-theorem-witness \
       --workers "{{ formal_workers }}" {{ args }}; \
     echo "KONTINUUM_CONFORMANCE_OK"
 

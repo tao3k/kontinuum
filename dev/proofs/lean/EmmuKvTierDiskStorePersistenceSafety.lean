@@ -392,5 +392,6 @@ open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.emmuKvTierDiskStoreEntry
   require_probes: [LeanPoo.Object.CodeContractSyntax.faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+  proves:         [blueLoadPrefixFailureZeroHbmLeak, blueKeySliceBoundsSound]
 
 end EmmuKvTierDiskStorePersistenceSafety

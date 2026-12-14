@@ -140,39 +140,74 @@
   (let ((snap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
     (values (car snap) (cdr snap))))
 
-;; Two-list amortized O(1) FIFO queue helpers for bounded `owner-map` eviction.
-(def (%fifo-push! qbox key)
+;; Two-list amortized O(1) generation-tagged FIFO queue with bounded compaction
+;; for `owner-map` eviction. Generation tagging prevents a stale tombstone left
+;; by `forget-owner!` from prematurely evicting a later re-insertion of the same
+;; key, and compaction at `> 2 * cap` prevents unbounded tombstone growth.
+(def (%fifo-push! qbox lenbox item)
   (let ((q (unbox qbox)))
-    (set-box! qbox (cons (car q) (cons key (cdr q))))))
+    (set-box! qbox (cons (car q) (cons item (cdr q))))
+    (set-box! lenbox (fx+ (unbox lenbox) 1))))
 
-(def (%fifo-pop! qbox)
+(def (%fifo-pop! qbox lenbox)
   (let* ((q    (unbox qbox))
          (head (car q))
          (tail (cdr q)))
     (cond
      ((pair? head)
       (set-box! qbox (cons (cdr head) tail))
+      (set-box! lenbox (fxmax 0 (fx- (unbox lenbox) 1)))
       (car head))
      ((pair? tail)
       (let ((rev (reverse tail)))
         (set-box! qbox (cons (cdr rev) '()))
+        (set-box! lenbox (fxmax 0 (fx- (unbox lenbox) 1)))
         (car rev)))
      (else #f))))
 
-(def (%evict-one-owner! omap qbox evict-atomic)
+(def (%owner-fifo-entry-live? omap gmap item)
+  (and (pair? item)
+       (let* ((k   (car item))
+              (gen (cdr item))
+              (cur (hash-get gmap k)))
+         (and cur (fx= cur gen) (hash-key? omap k)))))
+
+(def (%compact-owner-fifo! omap gmap qbox lenbox)
+  (let* ((q   (unbox qbox))
+         (all (append (car q) (reverse (cdr q))))
+         (live
+          (let lp ((xs all) (acc '()))
+            (if (null? xs)
+              (reverse acc)
+              (let ((it (car xs)))
+                (lp (cdr xs)
+                    (if (%owner-fifo-entry-live? omap gmap it)
+                      (cons it acc)
+                      acc)))))))
+    (set-box! qbox (cons live '()))
+    (set-box! lenbox (length live))))
+
+(def (%maybe-compact-owner-fifo! omap gmap qbox lenbox cap)
+  (when (fx> (unbox lenbox) (fx* 2 cap))
+    (%compact-owner-fifo! omap gmap qbox lenbox)))
+
+(def (%evict-one-owner! omap gmap qbox lenbox evict-atomic)
   (let lp ()
-    (let ((cand (%fifo-pop! qbox)))
+    (let ((cand (%fifo-pop! qbox lenbox)))
       (cond
-       ((and cand (hash-key? omap cand))
-        (hash-remove! omap cand)
-        (atomic-fxbox-fetch-add! evict-atomic 1 'acquire-release)
-        #t)
+       ((%owner-fifo-entry-live? omap gmap cand)
+        (let ((ck (car cand)))
+          (hash-remove! omap ck)
+          (hash-remove! gmap ck)
+          (atomic-fxbox-fetch-add! evict-atomic 1 'acquire-release)
+          #t))
        (cand (lp))
        (else
         (let ((ks (hash-keys omap)))
           (if (pair? ks)
-            (begin
-              (hash-remove! omap (car ks))
+            (let ((ck (car ks)))
+              (hash-remove! omap ck)
+              (hash-remove! gmap ck)
               (atomic-fxbox-fetch-add! evict-atomic 1 'acquire-release)
               #t)
             #f)))))))
@@ -180,21 +215,28 @@
 ;; Native `:std/sync/mutex-guard` bounded FIFO `owner-map` operations.
 (def (cluster-router-record-owner! r bearer-tok resp-id bidx)
   (when (and (string? resp-id) (fx> (string-length resp-id) 0))
-    (let ((k    (cluster-router-owner-key bearer-tok resp-id))
-          (omap (.@ r owner-map))
-          (qbox (.@ r owner-fifo-box))
-          (cap  (.@ r owner-map-capacity))
-          (ev   (.@ r owner-evictions-atomic)))
+    (let ((k      (cluster-router-owner-key bearer-tok resp-id))
+          (omap   (.@ r owner-map))
+          (gmap   (.@ r owner-gen-map))
+          (gbox   (.@ r owner-gen-box))
+          (qbox   (.@ r owner-fifo-box))
+          (lenbox (.@ r owner-fifo-len-box))
+          (cap    (.@ r owner-map-capacity))
+          (ev     (.@ r owner-evictions-atomic)))
       (with-completion-fifo-gate (.@ r mtx)
         (if (hash-key? omap k)
           (hash-put! omap k bidx)
           (begin
             (let ev-lp ()
               (when (and (fx>= (hash-length omap) cap)
-                         (%evict-one-owner! omap qbox ev))
+                         (%evict-one-owner! omap gmap qbox lenbox ev))
                 (ev-lp)))
-            (hash-put! omap k bidx)
-            (%fifo-push! qbox k)))))))
+            (let ((gen (fx+ (unbox gbox) 1)))
+              (set-box! gbox gen)
+              (hash-put! omap k bidx)
+              (hash-put! gmap k gen)
+              (%fifo-push! qbox lenbox (cons k gen))
+              (%maybe-compact-owner-fifo! omap gmap qbox lenbox cap))))))))
 
 (def (cluster-router-lookup-owner r bearer-tok resp-id)
   (if (and (string? resp-id) (fx> (string-length resp-id) 0))
@@ -205,9 +247,16 @@
 
 (def (cluster-router-forget-owner! r bearer-tok resp-id)
   (when (and (string? resp-id) (fx> (string-length resp-id) 0))
-    (let ((k (cluster-router-owner-key bearer-tok resp-id)))
+    (let ((k      (cluster-router-owner-key bearer-tok resp-id))
+          (omap   (.@ r owner-map))
+          (gmap   (.@ r owner-gen-map))
+          (qbox   (.@ r owner-fifo-box))
+          (lenbox (.@ r owner-fifo-len-box))
+          (cap    (.@ r owner-map-capacity)))
       (with-completion-fifo-gate (.@ r mtx)
-        (hash-remove! (.@ r owner-map) k)))))
+        (hash-remove! omap k)
+        (hash-remove! gmap k)
+        (%maybe-compact-owner-fifo! omap gmap qbox lenbox cap)))))
 
 (def (cluster-router-owner-count r)
   (with-completion-fifo-gate (.@ r mtx)
@@ -246,7 +295,7 @@
       admin-token mtx running-box srv-port-box srv-thread-box
       policy-snapshot-atomic
       handoff-proto-box rr-cursor-atomic
-      owner-map owner-fifo-box owner-map-capacity owner-evictions-atomic
+      owner-map owner-gen-map owner-gen-box owner-fifo-box owner-fifo-len-box owner-map-capacity owner-evictions-atomic
       lifecycle-atomic start-epochs-atomic stop-hooks-atomic active-handlers-atomic
       requests-atomic affinity-hits-atomic spectral-routes-atomic
       sse-streams-atomic sse-deltas-atomic sse-done-atomic
@@ -296,7 +345,10 @@
                      handoff-proto-box:             (box (state-handoff-proto-default))
                      rr-cursor-atomic:              (make-atomic-fxbox 0)
                      owner-map:                     (make-hash-table)
+                     owner-gen-map:                 (make-hash-table)
+                     owner-gen-box:                 (box 0)
                      owner-fifo-box:                (box (cons '() '()))
+                     owner-fifo-len-box:            (box 0)
                      owner-map-capacity:            ocap
                      owner-evictions-atomic:        (make-atomic-fxbox 0)
                      lifecycle-atomic:              (make-atomic-fxbox +router-lifecycle-stopped+)

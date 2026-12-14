@@ -26,6 +26,7 @@
 (import :std/test
         :std/os/pid
         :std/sync/atomic
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/lease/emmu-slab-arena
@@ -33,6 +34,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
         :tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank
         :tao3k/kontinuum/runtime/emmu-kv/tier-disk-store
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
+        :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
@@ -199,4 +202,37 @@
             (check (pd-slab-stage-purge-stage! st-id) => 1))
           (begin
             (pd-slab-stage-purge-stage! st-id)
-            (pd-slab-stage-bind-release-hook! st-id #f))))))))
+            (pd-slab-stage-bind-release-hook! st-id #f)))))
+
+    (test-case "cluster-router-epp: injective owner-key, generation-tagged FIFO reinsert & bounded compaction"
+      ;; 1. Cross-tenant delimiter-injection keys must never collide
+      (check (string=? (cluster-router-owner-key "foo" "bar::baz")
+                       (cluster-router-owner-key "foo::bar" "baz")) => #f)
+      ;; 2. Stale tombstone from forget-owner! must never evict a newer re-inserted key
+      (let ((r (make-cluster-router-epp
+                 backends: '("http://127.0.0.1:19591" "http://127.0.0.1:19592")
+                 admin-token: "epp-secret"
+                 owner-capacity: 2)))
+        (cluster-router-record-owner! r "t" "k1" 0)
+        (cluster-router-record-owner! r "t" "k2" 1)
+        (cluster-router-forget-owner! r "t" "k1")
+        (cluster-router-record-owner! r "t" "k1" 0)
+        (cluster-router-record-owner! r "t" "k3" 1)
+        (check (cluster-router-lookup-owner r "t" "k1") => 0)
+        (check (cluster-router-lookup-owner r "t" "k2") => #f)
+        (check (cluster-router-lookup-owner r "t" "k3") => 1)
+        ;; 3. Fail-closed constant-time admin check
+        (check (cluster-router-admin-authorized? r "epp-secret") => #t)
+        (check (cluster-router-admin-authorized? r "epp-secreT") => #f)
+        (check (cluster-router-admin-authorized? r "") => #f))
+      ;; 4. 400 record/forget churn cycles must stay strictly bounded (<= 2*cap)
+      (let ((r (make-cluster-router-epp backends: '("http://127.0.0.1:19591") owner-capacity: 2)))
+        (let lp ((i 0))
+          (when (fx< i 400)
+            (let ((k (string-append "r" (number->string i))))
+              (cluster-router-record-owner! r "t" k 0)
+              (cluster-router-forget-owner! r "t" k))
+            (lp (fx+ i 1))))
+        (let ((q (unbox (.@ r owner-fifo-box))))
+          (check (cluster-router-owner-count r) => 0)
+          (check (fx<= (fx+ (length (car q)) (length (cdr q))) 4) => #t)))))))

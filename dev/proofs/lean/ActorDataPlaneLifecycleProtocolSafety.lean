@@ -606,5 +606,6 @@ open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.actorDataPlaneLifecycleEntry
   require_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
+  proves:         [packedDrainUnboundedConservation, adaptiveDataPlaneMaxWorkersPositive, chooseDataPlaneWorkersBounded]
 
 end Kontinuum.ActorDataPlaneLifecycleProtocol

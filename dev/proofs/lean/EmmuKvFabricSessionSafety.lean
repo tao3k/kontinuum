@@ -776,5 +776,6 @@ open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.emmuKvFabricSessionEntry
   require_probes: [LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+  proves:         [arenaCloseIrreversibleTrace, fabricZeroTornTelemetryAlways, fabricZeroUnownedUnlinkAlways, fabricZeroForcedOobAlways]
 
 end EmmuKvFabricSessionSafety

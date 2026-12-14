@@ -381,5 +381,6 @@ open scoped LeanPoo.Object.CodeContractSyntax in
 bind_code_contract realCodeContract
   entry:          Kontinuum.LiveRefutationReceipts.emmuKvTierDramBankEntry
   require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+  proves:         [quiescent_bank_has_zero_leaked_buffers, rotateMirrorKey_then_release_leaves_zero_zombies, commitSlicedOffload_is_exact_once]
 
 end EmmuKvTierDramBankOffloadRestoreSafety

@@ -12,9 +12,13 @@
              `owner-map` capacity conservation, and fail-closed constant-time
              admin bearer verification.
 
-  Zero external imports; zero `sorry`; zero custom axioms; zero ASCII digits in
-  public declarations.
+  Zero `sorry`; zero custom axioms; zero ASCII digits in public declarations.
+  Couples unbounded domain safety theorems directly to live real-code
+  `cluster-router-epp` refutation receipts via `LeanPoo.Object.CodeContractSyntax`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace Kontinuum.Proofs.ClusterRouterEppSyncAndLifecycleSafety
 
@@ -451,5 +455,12 @@ theorem startStopCycle_exactOnceHooks (s : ClusterRouterState)
     sDone.stopHooksFired = s.stopHooksFired + 1 ∧
     sDone.activeListeners = 0 := by
   simp [applyRouterTrace, applyRouterAction, hStopped]
+
+open scoped LeanPoo.Object.CodeContractSyntax in
+bind_code_contract realCodeContract
+  entry:          Kontinuum.LiveRefutationReceipts.clusterRouterEppLifecycleEntry
+  require_probes: [LeanPoo.Object.CodeContractSyntax.boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
+                   LeanPoo.Object.CodeContractSyntax.concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
+  proves:         [reachableRouterState_satisfiesInv, reloadPolicy_strictlyIncrementsVersion, boundedOwnerInsert_neverExceedsCap, startStopCycle_exactOnceHooks]
 
 end Kontinuum.Proofs.ClusterRouterEppSyncAndLifecycleSafety

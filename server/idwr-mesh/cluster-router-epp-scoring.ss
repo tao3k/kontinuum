@@ -22,8 +22,11 @@
 (import (only-in :clan/poo/object .@ .ref)
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy)
 
+;; Injective length-prefixed `(bearer-tok, resp-id)` composite key preventing
+;; cross-tenant delimiter-injection collisions (`"a"+"b::c"` vs `"a::b"+"c"`).
 (def (cluster-router-owner-key bearer-tok resp-id)
-  (string-append (if (string? bearer-tok) bearer-tok "") "::" resp-id))
+  (let ((tok (if (string? bearer-tok) bearer-tok "")))
+    (string-append (number->string (string-length tok)) ":" tok "::" resp-id)))
 
 ;; Constant-time UTF-8 byte comparison avoiding short-circuit content timing leaks.
 (def (cluster-router-constant-time-eq? a b)

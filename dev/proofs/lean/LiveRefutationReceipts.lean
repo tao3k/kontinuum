@@ -32,16 +32,27 @@ def turnQuiescentConfigGovernorReceipt : RefutationReceipt :=
     observations: [ observedPass (conformanceProbe "turn-quiescent-config-governor:itf-conformance") turnQuiescentConfigGovernorDigest,
                     observedPass (faultKillProbe "turn-quiescent-config-governor:non-vacuity-fault-kill") turnQuiescentConfigGovernorDigest ]
 
-theorem turnQuiescentConfigGovernor_receipt_admitted :
-    turnQuiescentConfigGovernorReceipt.admitted turnQuiescentConfigGovernorSubject turnQuiescentConfigGovernorDigest = true := by
-  decide
-
 def turnQuiescentConfigGovernorEntry : CodeBoundEntry :=
   { layerName := "turn-quiescent-config-governor"
     subject := turnQuiescentConfigGovernorSubject
     probes := turnQuiescentConfigGovernorProbes
     digest := turnQuiescentConfigGovernorDigest
     receipt := turnQuiescentConfigGovernorReceipt }
+
+theorem turnQuiescentConfigGovernor_entry_admitted :
+    turnQuiescentConfigGovernorEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "turn-quiescent-config-governor" ["CodeBoundRoot"]
+    turnQuiescentConfigGovernorSubject turnQuiescentConfigGovernorProbes turnQuiescentConfigGovernorDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem turnQuiescentConfigGovernor_receipt_admitted :
+    turnQuiescentConfigGovernorReceipt.admitted turnQuiescentConfigGovernorSubject turnQuiescentConfigGovernorDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted turnQuiescentConfigGovernorEntry turnQuiescentConfigGovernor_entry_admitted
+
+theorem turnQuiescentConfigGovernor_subject_bound :
+    turnQuiescentConfigGovernorSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound turnQuiescentConfigGovernorEntry turnQuiescentConfigGovernor_entry_admitted
 
 def bankedGdnPoolAndSafeQuotientSubject : CodeSubject :=
   code_subject "banked-gdn-pool-and-safe-quotient"
@@ -67,16 +78,27 @@ def bankedGdnPoolAndSafeQuotientReceipt : RefutationReceipt :=
                     observedPass (faultKillProbe "banked-gdn-pool-and-safe-quotient:non-vacuity-fault-kill") bankedGdnPoolAndSafeQuotientDigest,
                     observedPass (permutationKillProbe "canonical-quotient:sibling-order-invariance") bankedGdnPoolAndSafeQuotientDigest ]
 
-theorem bankedGdnPoolAndSafeQuotient_receipt_admitted :
-    bankedGdnPoolAndSafeQuotientReceipt.admitted bankedGdnPoolAndSafeQuotientSubject bankedGdnPoolAndSafeQuotientDigest = true := by
-  decide
-
 def bankedGdnPoolAndSafeQuotientEntry : CodeBoundEntry :=
   { layerName := "banked-gdn-pool-and-safe-quotient"
     subject := bankedGdnPoolAndSafeQuotientSubject
     probes := bankedGdnPoolAndSafeQuotientProbes
     digest := bankedGdnPoolAndSafeQuotientDigest
     receipt := bankedGdnPoolAndSafeQuotientReceipt }
+
+theorem bankedGdnPoolAndSafeQuotient_entry_admitted :
+    bankedGdnPoolAndSafeQuotientEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "banked-gdn-pool-and-safe-quotient" ["CodeBoundRoot"]
+    bankedGdnPoolAndSafeQuotientSubject bankedGdnPoolAndSafeQuotientProbes bankedGdnPoolAndSafeQuotientDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem bankedGdnPoolAndSafeQuotient_receipt_admitted :
+    bankedGdnPoolAndSafeQuotientReceipt.admitted bankedGdnPoolAndSafeQuotientSubject bankedGdnPoolAndSafeQuotientDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted bankedGdnPoolAndSafeQuotientEntry bankedGdnPoolAndSafeQuotient_entry_admitted
+
+theorem bankedGdnPoolAndSafeQuotient_subject_bound :
+    bankedGdnPoolAndSafeQuotientSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound bankedGdnPoolAndSafeQuotientEntry bankedGdnPoolAndSafeQuotient_entry_admitted
 
 def emmuKvBranchStealTableSubject : CodeSubject :=
   code_subject "emmu-kv-branch-steal-table"
@@ -97,16 +119,27 @@ def emmuKvBranchStealTableReceipt : RefutationReceipt :=
     observations: [ observedPass (conformanceProbe "emmu-kv-branch-steal-table:itf-conformance") emmuKvBranchStealTableDigest,
                     observedPass (faultKillProbe "emmu-kv-branch-steal-table:non-vacuity-fault-kill") emmuKvBranchStealTableDigest ]
 
-theorem emmuKvBranchStealTable_receipt_admitted :
-    emmuKvBranchStealTableReceipt.admitted emmuKvBranchStealTableSubject emmuKvBranchStealTableDigest = true := by
-  decide
-
 def emmuKvBranchStealTableEntry : CodeBoundEntry :=
   { layerName := "emmu-kv-branch-steal-table"
     subject := emmuKvBranchStealTableSubject
     probes := emmuKvBranchStealTableProbes
     digest := emmuKvBranchStealTableDigest
     receipt := emmuKvBranchStealTableReceipt }
+
+theorem emmuKvBranchStealTable_entry_admitted :
+    emmuKvBranchStealTableEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "emmu-kv-branch-steal-table" ["CodeBoundRoot"]
+    emmuKvBranchStealTableSubject emmuKvBranchStealTableProbes emmuKvBranchStealTableDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem emmuKvBranchStealTable_receipt_admitted :
+    emmuKvBranchStealTableReceipt.admitted emmuKvBranchStealTableSubject emmuKvBranchStealTableDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted emmuKvBranchStealTableEntry emmuKvBranchStealTable_entry_admitted
+
+theorem emmuKvBranchStealTable_subject_bound :
+    emmuKvBranchStealTableSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound emmuKvBranchStealTableEntry emmuKvBranchStealTable_entry_admitted
 
 def emmuKvTierDramBankSubject : CodeSubject :=
   code_subject "emmu-kv-tier-dram-bank"
@@ -133,16 +166,27 @@ def emmuKvTierDramBankReceipt : RefutationReceipt :=
                     observedPass (faultKillProbe "emmu-kv-tier-dram-bank:non-vacuity-fault-kill") emmuKvTierDramBankDigest,
                     observedPass (boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed") emmuKvTierDramBankDigest ]
 
-theorem emmuKvTierDramBank_receipt_admitted :
-    emmuKvTierDramBankReceipt.admitted emmuKvTierDramBankSubject emmuKvTierDramBankDigest = true := by
-  decide
-
 def emmuKvTierDramBankEntry : CodeBoundEntry :=
   { layerName := "emmu-kv-tier-dram-bank"
     subject := emmuKvTierDramBankSubject
     probes := emmuKvTierDramBankProbes
     digest := emmuKvTierDramBankDigest
     receipt := emmuKvTierDramBankReceipt }
+
+theorem emmuKvTierDramBank_entry_admitted :
+    emmuKvTierDramBankEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "emmu-kv-tier-dram-bank" ["CodeBoundRoot"]
+    emmuKvTierDramBankSubject emmuKvTierDramBankProbes emmuKvTierDramBankDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem emmuKvTierDramBank_receipt_admitted :
+    emmuKvTierDramBankReceipt.admitted emmuKvTierDramBankSubject emmuKvTierDramBankDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted emmuKvTierDramBankEntry emmuKvTierDramBank_entry_admitted
+
+theorem emmuKvTierDramBank_subject_bound :
+    emmuKvTierDramBankSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound emmuKvTierDramBankEntry emmuKvTierDramBank_entry_admitted
 
 def emmuKvTierDiskStoreSubject : CodeSubject :=
   code_subject "emmu-kv-tier-disk-store"
@@ -169,16 +213,27 @@ def emmuKvTierDiskStoreReceipt : RefutationReceipt :=
                     observedPass (faultKillProbe "emmu-kv-tier-disk-store:non-vacuity-fault-kill") emmuKvTierDiskStoreDigest,
                     observedPass (faultKillProbe "tier-disk-store:inplace-corrupt-self-heal") emmuKvTierDiskStoreDigest ]
 
-theorem emmuKvTierDiskStore_receipt_admitted :
-    emmuKvTierDiskStoreReceipt.admitted emmuKvTierDiskStoreSubject emmuKvTierDiskStoreDigest = true := by
-  decide
-
 def emmuKvTierDiskStoreEntry : CodeBoundEntry :=
   { layerName := "emmu-kv-tier-disk-store"
     subject := emmuKvTierDiskStoreSubject
     probes := emmuKvTierDiskStoreProbes
     digest := emmuKvTierDiskStoreDigest
     receipt := emmuKvTierDiskStoreReceipt }
+
+theorem emmuKvTierDiskStore_entry_admitted :
+    emmuKvTierDiskStoreEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "emmu-kv-tier-disk-store" ["CodeBoundRoot"]
+    emmuKvTierDiskStoreSubject emmuKvTierDiskStoreProbes emmuKvTierDiskStoreDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem emmuKvTierDiskStore_receipt_admitted :
+    emmuKvTierDiskStoreReceipt.admitted emmuKvTierDiskStoreSubject emmuKvTierDiskStoreDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted emmuKvTierDiskStoreEntry emmuKvTierDiskStore_entry_admitted
+
+theorem emmuKvTierDiskStore_subject_bound :
+    emmuKvTierDiskStoreSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound emmuKvTierDiskStoreEntry emmuKvTierDiskStore_entry_admitted
 
 def emmuKvFabricSessionSubject : CodeSubject :=
   code_subject "emmu-kv-fabric-session"
@@ -207,16 +262,27 @@ def emmuKvFabricSessionReceipt : RefutationReceipt :=
                     observedPass (faultKillProbe "emmu-kv-fabric-session:non-vacuity-fault-kill") emmuKvFabricSessionDigest,
                     observedPass (concurrencyKillProbe "fabric-session:atomic-close-fence-barrier") emmuKvFabricSessionDigest ]
 
-theorem emmuKvFabricSession_receipt_admitted :
-    emmuKvFabricSessionReceipt.admitted emmuKvFabricSessionSubject emmuKvFabricSessionDigest = true := by
-  decide
-
 def emmuKvFabricSessionEntry : CodeBoundEntry :=
   { layerName := "emmu-kv-fabric-session"
     subject := emmuKvFabricSessionSubject
     probes := emmuKvFabricSessionProbes
     digest := emmuKvFabricSessionDigest
     receipt := emmuKvFabricSessionReceipt }
+
+theorem emmuKvFabricSession_entry_admitted :
+    emmuKvFabricSessionEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "emmu-kv-fabric-session" ["CodeBoundRoot"]
+    emmuKvFabricSessionSubject emmuKvFabricSessionProbes emmuKvFabricSessionDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem emmuKvFabricSession_receipt_admitted :
+    emmuKvFabricSessionReceipt.admitted emmuKvFabricSessionSubject emmuKvFabricSessionDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted emmuKvFabricSessionEntry emmuKvFabricSession_entry_admitted
+
+theorem emmuKvFabricSession_subject_bound :
+    emmuKvFabricSessionSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound emmuKvFabricSessionEntry emmuKvFabricSession_entry_admitted
 
 def actorDataPlaneLifecycleSubject : CodeSubject :=
   code_subject "actor-data-plane-lifecycle"
@@ -242,28 +308,87 @@ def actorDataPlaneLifecycleReceipt : RefutationReceipt :=
                     observedPass (faultKillProbe "actor-data-plane-lifecycle:non-vacuity-fault-kill") actorDataPlaneLifecycleDigest,
                     observedPass (concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge") actorDataPlaneLifecycleDigest ]
 
-theorem actorDataPlaneLifecycle_receipt_admitted :
-    actorDataPlaneLifecycleReceipt.admitted actorDataPlaneLifecycleSubject actorDataPlaneLifecycleDigest = true := by
-  decide
-
 def actorDataPlaneLifecycleEntry : CodeBoundEntry :=
   { layerName := "actor-data-plane-lifecycle"
     subject := actorDataPlaneLifecycleSubject
     probes := actorDataPlaneLifecycleProbes
     digest := actorDataPlaneLifecycleDigest
     receipt := actorDataPlaneLifecycleReceipt }
+
+theorem actorDataPlaneLifecycle_entry_admitted :
+    actorDataPlaneLifecycleEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "actor-data-plane-lifecycle" ["CodeBoundRoot"]
+    actorDataPlaneLifecycleSubject actorDataPlaneLifecycleProbes actorDataPlaneLifecycleDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem actorDataPlaneLifecycle_receipt_admitted :
+    actorDataPlaneLifecycleReceipt.admitted actorDataPlaneLifecycleSubject actorDataPlaneLifecycleDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted actorDataPlaneLifecycleEntry actorDataPlaneLifecycle_entry_admitted
+
+theorem actorDataPlaneLifecycle_subject_bound :
+    actorDataPlaneLifecycleSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound actorDataPlaneLifecycleEntry actorDataPlaneLifecycle_entry_admitted
+
+def clusterRouterEppLifecycleSubject : CodeSubject :=
+  code_subject "cluster-router-epp-lifecycle"
+    sources: [
+      "server/idwr-mesh/cluster-router-epp-state.ss" @@ "6603e10b8b160abc141a9c7f9a49e9ec",
+      "server/idwr-mesh/cluster-router-epp-scoring.ss" @@ "2adc5125936835cd6b427a99fa5b3ffe"
+    ]
+    spec:    ("dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt" @@ "f217d0c96ef6e2148f1d95efac6fa947")
+    oracle:  ("t/conformance/cluster-router-epp-itf-conformance.ss" @@ "9aa59de4f6fd393c1dae0b1051a0f92b")
+
+def clusterRouterEppLifecycleDigest : String :=
+  "86fd9f7760fc63999c873b296af18924"
+
+def clusterRouterEppLifecycleProbes : List AdversarialProbe :=
+  [ conformanceProbe "cluster-router-epp-lifecycle:itf-conformance",
+    faultKillProbe "cluster-router-epp-lifecycle:non-vacuity-fault-kill",
+    concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race",
+    boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction" ]
+
+def clusterRouterEppLifecycleReceipt : RefutationReceipt :=
+  code_bound_receipt clusterRouterEppLifecycleSubject
+    digest:       clusterRouterEppLifecycleDigest
+    observations: [ observedPass (conformanceProbe "cluster-router-epp-lifecycle:itf-conformance") clusterRouterEppLifecycleDigest,
+                    observedPass (faultKillProbe "cluster-router-epp-lifecycle:non-vacuity-fault-kill") clusterRouterEppLifecycleDigest,
+                    observedPass (concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race") clusterRouterEppLifecycleDigest,
+                    observedPass (boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction") clusterRouterEppLifecycleDigest ]
+
+def clusterRouterEppLifecycleEntry : CodeBoundEntry :=
+  { layerName := "cluster-router-epp-lifecycle"
+    subject := clusterRouterEppLifecycleSubject
+    probes := clusterRouterEppLifecycleProbes
+    digest := clusterRouterEppLifecycleDigest
+    receipt := clusterRouterEppLifecycleReceipt }
+
+theorem clusterRouterEppLifecycle_entry_admitted :
+    clusterRouterEppLifecycleEntry.admitted = true :=
+  CodeBoundEntry.admitted_of_observedPass_map
+    "cluster-router-epp-lifecycle" ["CodeBoundRoot"]
+    clusterRouterEppLifecycleSubject clusterRouterEppLifecycleProbes clusterRouterEppLifecycleDigest []
+    (by decide) (by decide) (by decide) (by decide)
+
+theorem clusterRouterEppLifecycle_receipt_admitted :
+    clusterRouterEppLifecycleReceipt.admitted clusterRouterEppLifecycleSubject clusterRouterEppLifecycleDigest = true :=
+  CodeBoundEntry.admitted_implies_receipt_admitted clusterRouterEppLifecycleEntry clusterRouterEppLifecycle_entry_admitted
+
+theorem clusterRouterEppLifecycle_subject_bound :
+    clusterRouterEppLifecycleSubject.boundToRealCode = true :=
+  CodeBoundEntry.admitted_implies_subject_bound clusterRouterEppLifecycleEntry clusterRouterEppLifecycle_entry_admitted
 def allLiveSubjects : List CodeSubject :=
-  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject ]
+  [ turnQuiescentConfigGovernorSubject, bankedGdnPoolAndSafeQuotientSubject, emmuKvBranchStealTableSubject, emmuKvTierDramBankSubject, emmuKvTierDiskStoreSubject, emmuKvFabricSessionSubject, actorDataPlaneLifecycleSubject, clusterRouterEppLifecycleSubject ]
 
 def allLiveEntries : List CodeBoundEntry :=
-  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry ]
+  [ turnQuiescentConfigGovernorEntry, bankedGdnPoolAndSafeQuotientEntry, emmuKvBranchStealTableEntry, emmuKvTierDramBankEntry, emmuKvTierDiskStoreEntry, emmuKvFabricSessionEntry, actorDataPlaneLifecycleEntry, clusterRouterEppLifecycleEntry ]
 
 theorem all_live_subjects_bound :
     allLiveSubjects.all CodeSubject.boundToRealCode = true := by
-  decide
+  simp [allLiveSubjects, turnQuiescentConfigGovernor_subject_bound, bankedGdnPoolAndSafeQuotient_subject_bound, emmuKvBranchStealTable_subject_bound, emmuKvTierDramBank_subject_bound, emmuKvTierDiskStore_subject_bound, emmuKvFabricSession_subject_bound, actorDataPlaneLifecycle_subject_bound, clusterRouterEppLifecycle_subject_bound]
 
 theorem all_live_entries_admitted :
     allLiveEntries.all CodeBoundEntry.admitted = true := by
-  decide
+  simp [allLiveEntries, turnQuiescentConfigGovernor_entry_admitted, bankedGdnPoolAndSafeQuotient_entry_admitted, emmuKvBranchStealTable_entry_admitted, emmuKvTierDramBank_entry_admitted, emmuKvTierDiskStore_entry_admitted, emmuKvFabricSession_entry_admitted, actorDataPlaneLifecycle_entry_admitted, clusterRouterEppLifecycle_entry_admitted]
 
 end Kontinuum.LiveRefutationReceipts

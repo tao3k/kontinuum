@@ -20,7 +20,7 @@ open LeanPoo.Object.CodeContractSyntax
 open LeanPoo.Proof
 open Kontinuum.LiveRefutationReceipts
 
-/-! ## 1. Seven Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+/-! ## 1. Eight Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
 
 @[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
   inv liveBytes := liveBytes ≤ 536870912
@@ -68,10 +68,17 @@ bind_code_protocol actorDataPlaneLifecycleProtocol (Nat × Nat, Bool)
   entry:          actorDataPlaneLifecycleEntry
   require_probes: [concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
 
-/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Seven Live Subsystems -/
+bind_code_protocol clusterRouterEppLifecycleProtocol (Nat × Nat, Bool)
+  protocol:       conservationBaseSpec
+  entry:          clusterRouterEppLifecycleEntry
+  require_probes: [boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
+                   concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All Eight Live Subsystems -/
 
 def_code_contract_suite kontinuumRuntimeContracts
-  entries: allLiveEntries
+  entries:  allLiveEntries
+  admitted: all_live_entries_admitted
 
 /-! ## 3. Direct Re-Exports of `LeanPoo` Kernel Drift & Patch-Invalidation Laws -/
 
