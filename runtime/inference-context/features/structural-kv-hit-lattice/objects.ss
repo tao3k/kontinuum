@@ -62,7 +62,9 @@
   certify-thermodynamic-route: ics-pyramidal-certify-thermodynamic-route
   project-causal-span-blocks: ics-project-causal-span-blocks
   project-org-snapshot-causal-blocks: ics-project-org-snapshot-causal-blocks
+  gqa-agg-mode-admissible?: ics-gqa-agg-mode-admissible?
   gqa-group-max-leaf-scores: ics-gqa-group-max-leaf-scores
+  gqa-group-shift-invariant-leaf-scores: ics-gqa-group-shift-invariant-leaf-scores
   allocate-cross-layer-waterfilling: ics-allocate-cross-layer-waterfilling
   stage-one-route-gqa: ics-pyramidal-stage-one-route-gqa
   certify-gqa-group-route: ics-certify-gqa-group-thermodynamic-route)

@@ -4,24 +4,28 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/cross-layer-allocator
 ;;;
-;;; Wave D16: Cross-Layer Total-Budget Water-Filling (`sum_l M_l == M_total`),
+;;; Wave D16-D17: Cross-Layer Total-Budget Water-Filling (`sum_l M_l == M_total`),
 ;;; Thought-Graph-AST (`OrgContext`) Causal-Star Anchor Projection, and Multi-Head
-;;; GQA Group Max-Over-Heads Stage-1 Scoring
-;;;   (Formally verified in `CrossLayerBudgetAndCausalAnchorSafety.lean`,
-;;;    Theorems 1-6 & `[RED-NEG 106..110]`):
+;;; Shift-Invariant Probability-Space GQA Group Scoring (`'prob-sum` / `'prob-max`)
+;;;   (Formally verified in `CrossLayerBudgetAndCausalAnchorSafety.lean`
+;;;    `[RED-NEG 106..110]` & `ShiftInvariantGqaAggregationSafety.lean`
+;;;    `[RED-NEG 111..115]`):
 ;;;   - `ics-project-causal-span-blocks`: maps `{Block[0], Block[last]}` and
 ;;;     `OrgContext` / `Thought-Graph-AST` resonant token spans or block hits into
 ;;;     a deduplicated, in-bounds, strictly budget-capped (`<= top-m`) anchor list
 ;;;     (`Theorem 4`, `[RED-NEG 107]`).
-;;;   - `ics-gqa-group-max-leaf-scores`: evaluates Stage-1 leaf scores across all
-;;;     `G = h_q / h_kv` query heads sharing one KV head via exact elementwise
-;;;     `max_h score(q_h, B)` — zero Q-averaging needle washout (`Theorem 5`,
-;;;     `[RED-NEG 108]`) and ZERO extra K/V DRAM reads!
+;;;   - `ics-gqa-group-max-leaf-scores` & `ics-gqa-group-shift-invariant-leaf-scores`:
+;;;     evaluates Stage-1 leaf scores across all `G = h_q / h_kv` query heads
+;;;     sharing one KV head — either raw `max_h` or shift-invariant probability-
+;;;     space `'prob-sum` (exact multi-head retained mass maximizer) / `'prob-max`
+;;;     (lone sharp-head spike protector), eliminating cross-head logit-scale
+;;;     monopoly (`[RED-NEG 111..113]`) with ZERO extra K/V DRAM reads!
 ;;;   - `ics-allocate-cross-layer-waterfilling`: allocates per-layer block budgets
 ;;;     `M_l in [m-min, n0_l]` strictly conserving `sum_l M_l == M_total` (ZERO
 ;;;     extra KV bytes, `Theorem 2`), greedily awarding marginal slots to the
-;;;     highest Stage-1 proxy softmax weight across global layers (`Theorem 3`,
-;;;     `[RED-NEG 106]`), fail-closed rejecting `flat-strict-zero-ulp` (`[RED-NEG 109]`).
+;;;     highest Stage-1 proxy softmax weight (or direct probability-space weight
+;;;     without double-softmax, `[RED-NEG 114]`) across global layers, fail-closed
+;;;     rejecting `flat-strict-zero-ulp` (`[RED-NEG 109]`).
 ;;;   - `ics-pyramidal-stage-one-route-gqa` & `ics-certify-gqa-group-thermodynamic-route`:
 ;;;     GQA group-aware Stage-1 routing & Stage-2 exact multi-head softmax audit.
 ;;;
@@ -39,16 +43,37 @@
         "thermodynamic-router.ss")
 
 (export
+  +ics-gqa-agg-raw-max+
+  +ics-gqa-agg-prob-sum+
+  +ics-gqa-agg-prob-max+
+  ics-gqa-agg-mode-admissible?
   (struct-out ics-cross-layer-allocation)
   (struct-out ics-gqa-group-thermo-cert)
   (struct-out ics-waterfill-sweep-entry)
   ics-project-causal-span-blocks
   ics-project-org-snapshot-causal-blocks
   ics-gqa-group-max-leaf-scores
+  ics-gqa-group-shift-invariant-leaf-scores
   ics-allocate-cross-layer-waterfilling
   ics-pyramidal-stage-one-route-gqa
   ics-certify-gqa-group-thermodynamic-route
   ics-eval-waterfilling-sweep-over-snapshots)
+
+;; GQA multi-head Stage-1 aggregation modes (`ShiftInvariantGqaAggregationSafety.lean`):
+;;   - `raw-max`:  elementwise `max_h score(q_h, B)` (susceptible to cross-head logit offset)
+;;   - `prob-sum`: exact shift-invariant `(1/G) * sum_h softmax(score(q_h, .))[B]`
+;;                 (maximizes expected multi-head retained softmax mass / minimizes mean L1)
+;;   - `prob-max`: exact shift-invariant `max_h softmax(score(q_h, .))[B]`
+;;                 (eliminates cross-head logit monopoly & protects lone sharp-head spikes)
+(def +ics-gqa-agg-raw-max+  'raw-max)
+(def +ics-gqa-agg-prob-sum+ 'prob-sum)
+(def +ics-gqa-agg-prob-max+ 'prob-max)
+
+(def (ics-gqa-agg-mode-admissible? (routing-track : :symbol) (agg-mode : :symbol)) => :boolean
+  (and (eq? routing-track +ics-routing-star-causal-routed-top-m+)
+       (or (eq? agg-mode +ics-gqa-agg-raw-max+)
+           (eq? agg-mode +ics-gqa-agg-prob-sum+)
+           (eq? agg-mode +ics-gqa-agg-prob-max+))))
 
 ;; Cross-Layer Total-Budget-Conserved Water-Filling Allocation Receipt.
 (defstruct ics-cross-layer-allocation
@@ -197,6 +222,49 @@
       (values q-fast (flsqrt q-slow-sq)
               (ics-precompute-query-subspace-norms q-f32 ix.slow-dim-indices ix.subspace-offsets)))))
 
+;; Compute a single query head's Stage-1 leaf scores into `dst` (ZERO extra K/V reads).
+(def (%eval-single-head-leaf-scores!
+       (idx : ics-pyramid-index)
+       (q-f32 : :f32vector)
+       (scale : :flonum)
+       (score-mode : :symbol)
+       (eff-beta : :flonum)
+       (dst : :f64vector))
+  (using (ix idx :- ics-pyramid-index)
+    (let ((n0 (vector-length ix.level-zero)))
+      (let-values (((q-fast q-slow q-sub) (%precompute-single-query idx q-f32)))
+        (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+          (let* ((nd     (vector-ref ix.level-zero b))
+                 (ub-raw (ics-node-hybrid-upper-bound idx nd q-f32 q-fast q-slow q-sub))
+                 (raw-sc
+                   (cond
+                     ((eq? score-mode +ics-stage-one-score-upper-bound+) ub-raw)
+                     ((eq? score-mode +ics-stage-one-score-centroid-proxy+)
+                      (ics-node-centroid-proxy-score idx nd q-f32 ub-raw))
+                     (else
+                      (ics-node-hybrid-ucb-score
+                        (ics-node-centroid-proxy-score idx nd q-f32 ub-raw)
+                        ub-raw eff-beta)))))
+            (f64vector-set! dst b (fl* scale raw-sc))))))))
+
+;; Exact additive shift-invariant softmax normalization `p[b] = exp(s[b] - max_j s[j]) / Z`
+;; (`Theorem 2` in `ShiftInvariantGqaAggregationSafety.lean`).
+(def (%normalize-head-logits-to-probs! (raw : :f64vector) (probs : :f64vector))
+  (let ((n0 (f64vector-length raw)))
+    (when (fx> n0 0)
+      (let ((rmax -1e30))
+        (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+          (let ((s (f64vector-ref raw b)))
+            (when (fl> s rmax) (set! rmax s))))
+        (let ((z 0.0))
+          (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+            (let ((w (flexp (fl- (f64vector-ref raw b) rmax))))
+              (f64vector-set! probs b w)
+              (set! z (fl+ z w))))
+          (let ((inv-z (if (fl> z 0.0) (fl/ 1.0 z) 0.0)))
+            (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+              (f64vector-set! probs b (fl* (f64vector-ref probs b) inv-z)))))))))
+
 ;; Theorem 5 & `[RED-NEG 108]`: compute Stage-1 leaf score vector `[n0]` as the
 ;; exact elementwise maximum across all query heads `q in q-list` sharing one KV
 ;; head (`max_{h in G} score(q_h, B)` — ZERO Q-averaging needle washout, ZERO
@@ -210,85 +278,128 @@
   (using (ix idx :- ics-pyramid-index)
     (let* ((n0 (vector-length ix.level-zero))
            (out (make-f64vector n0 -1e30))
+           (tmp (make-f64vector n0 0.0))
            (eff-beta (cond
                        ((eq? score-mode +ics-stage-one-score-upper-bound+) 1.0)
                        ((eq? score-mode +ics-stage-one-score-centroid-proxy+) 0.0)
                        (else ucb-beta))))
       (for-each
         (lambda (q-f32)
-          (let-values (((q-fast q-slow q-sub) (%precompute-single-query idx q-f32)))
-            (do ((b 0 (fx+ b 1))) ((fx>= b n0))
-              (let* ((nd     (vector-ref ix.level-zero b))
-                     (ub-raw (ics-node-hybrid-upper-bound idx nd q-f32 q-fast q-slow q-sub))
-                     (raw-sc
-                       (cond
-                         ((eq? score-mode +ics-stage-one-score-upper-bound+) ub-raw)
-                         ((eq? score-mode +ics-stage-one-score-centroid-proxy+)
-                          (ics-node-centroid-proxy-score idx nd q-f32 ub-raw))
-                         (else
-                          (ics-node-hybrid-ucb-score
-                            (ics-node-centroid-proxy-score idx nd q-f32 ub-raw)
-                            ub-raw eff-beta))))
-                     (sc (fl* scale raw-sc)))
-                (when (fl> sc (f64vector-ref out b))
-                  (f64vector-set! out b sc))))))
+          (%eval-single-head-leaf-scores! idx q-f32 scale score-mode eff-beta tmp)
+          (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+            (let ((sc (f64vector-ref tmp b)))
+              (when (fl> sc (f64vector-ref out b))
+                (f64vector-set! out b sc)))))
         q-list)
       out)))
 
-;; Convert a layer's Stage-1 score vector into `(values sorted-marginals norm-entropy)`
-;; where `sorted-marginals` holds descending proxy softmax weights for unpinned
-;; blocks (matching discrete concave Water-Filling in `Theorem 2` & `Theorem 3`).
+;; Wave D17 (`ShiftInvariantGqaAggregationSafety.lean`, Theorems 2-4, `[RED-NEG 111..113]`):
+;; Exact additive shift-invariant probability-space GQA group leaf scorer!
+;;   - `prob-sum`: `(1/G) * sum_{h in G} p_h(b)` — maximizes expected multi-head
+;;                 retained softmax mass and minimizes mean L1 across all G heads.
+;;   - `prob-max`: `max_{h in G} p_h(b)` — eliminates cross-head logit-scale
+;;                 monopoly while protecting lone sharp-head spikes.
+;;   - `raw-max`:  delegates to `ics-gqa-group-max-leaf-scores`.
+(def (ics-gqa-group-shift-invariant-leaf-scores
+       (idx : ics-pyramid-index)
+       (q-list : :list)
+       (scale : :flonum)
+       agg-mode: (agg-mode +ics-gqa-agg-prob-sum+)
+       score-mode: (score-mode +ics-stage-one-score-hybrid-ucb+)
+       ucb-beta: (ucb-beta 0.15)) => :f64vector
+  (if (eq? agg-mode +ics-gqa-agg-raw-max+)
+    (ics-gqa-group-max-leaf-scores
+      idx q-list scale score-mode: score-mode ucb-beta: ucb-beta)
+    (using (ix idx :- ics-pyramid-index)
+      (let* ((n0 (vector-length ix.level-zero))
+             (g  (length q-list))
+             (out (make-f64vector n0 0.0))
+             (raw (make-f64vector n0 0.0))
+             (prb (make-f64vector n0 0.0))
+             (eff-beta (cond
+                         ((eq? score-mode +ics-stage-one-score-upper-bound+) 1.0)
+                         ((eq? score-mode +ics-stage-one-score-centroid-proxy+) 0.0)
+                         (else ucb-beta))))
+        (when (and (fx> n0 0) (fx> g 0))
+          (for-each
+            (lambda (q-f32)
+              (%eval-single-head-leaf-scores! idx q-f32 scale score-mode eff-beta raw)
+              (%normalize-head-logits-to-probs! raw prb)
+              (if (eq? agg-mode +ics-gqa-agg-prob-max+)
+                (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+                  (let ((p (f64vector-ref prb b)))
+                    (when (fl> p (f64vector-ref out b))
+                      (f64vector-set! out b p))))
+                (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+                  (f64vector-set! out b (fl+ (f64vector-ref out b) (f64vector-ref prb b))))))
+            q-list)
+          (when (not (eq? agg-mode +ics-gqa-agg-prob-max+))
+            (let ((inv-g (fl/ 1.0 (exact->inexact g))))
+              (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+                (f64vector-set! out b (fl* (f64vector-ref out b) inv-g))))))
+        out))))
+
+;; Convert a layer's Stage-1 score vector into `(values sorted-marginals norm-entropy)`.
+;; When `scores-are-probs?` is `#t` (`Theorem 5` / `[RED-NEG 114]`), consumes
+;; non-negative probability-space weights directly (NO double-softmax distortion!),
+;; preserving exact expected multi-head marginal mass gains for Water-Filling.
 (def (%layer-proxy-marginals-and-entropy
        (scores : :f64vector)
        (m-min : :fixnum)
        (pin-sink? : :boolean)
        (pin-recent? : :boolean)
-       (causal-blocks : :list))
+       (causal-blocks : :list)
+       (scores-are-probs? : :boolean))
   (let* ((n0 (f64vector-length scores)))
     (if (fx<= n0 0)
       (values '() 0.0)
-      (let ((rmax -1e30))
-        (do ((b 0 (fx+ b 1))) ((fx>= b n0))
-          (let ((s (f64vector-ref scores b)))
-            (when (fl> s rmax) (set! rmax s))))
-        (let ((ws (make-f64vector n0 0.0))
-              (z  0.0))
+      (let ((ws (make-f64vector n0 0.0))
+            (z  0.0))
+        (if scores-are-probs?
           (do ((b 0 (fx+ b 1))) ((fx>= b n0))
-            (let ((w (flexp (fl- (f64vector-ref scores b) rmax))))
+            (let ((w (flmax 0.0 (f64vector-ref scores b))))
               (f64vector-set! ws b w)
               (set! z (fl+ z w))))
-          (let ((inv-z (if (fl> z 0.0) (fl/ 1.0 z) 0.0))
-                (ent   0.0))
+          (let ((rmax -1e30))
             (do ((b 0 (fx+ b 1))) ((fx>= b n0))
-              (let ((p (fl* (f64vector-ref ws b) inv-z)))
-                (f64vector-set! ws b p)
-                (when (fl> p 1e-15)
-                  (set! ent (fl- ent (fl* p (fllog p)))))))
-            (let* ((max-ent (if (fx> n0 1) (fllog (exact->inexact n0)) 1.0))
-                   (norm-h  (if (fl> max-ent 0.0) (fl/ ent max-ent) 0.0))
-                   (pins    (ics-project-causal-span-blocks
-                              n0 m-min
-                              pin-sink?: pin-sink?
-                              pin-recent?: pin-recent?
-                              causal-blocks: causal-blocks))
-                   (pin-ht  (make-hash-table))
-                   (_       (for-each (lambda (b) (hash-put! pin-ht b #t)) pins))
-                   (rem     (let loop ((b 0) (acc '()))
-                              (if (fx>= b n0)
-                                acc
-                                (loop (fx+ b 1)
-                                      (if (hash-get pin-ht b)
-                                        acc
-                                        (cons (f64vector-ref ws b) acc))))))
-                   (sorted  (c4-stable-sort rem (lambda (a b) (fl> a b))))
-                   (need-initial (fxmax 0 (fx- (fxmin m-min n0) (length pins))))
-                   ;; Drop the `need-initial` highest unpinned weights already covered by `m-min`.
-                   (tail-marginals
-                     (let drop ((xs sorted) (k need-initial))
-                       (if (or (null? xs) (fx<= k 0)) xs (drop (cdr xs) (fx- k 1))))))
-              (values tail-marginals norm-h))))))))
+              (let ((s (f64vector-ref scores b)))
+                (when (fl> s rmax) (set! rmax s))))
+            (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+              (let ((w (flexp (fl- (f64vector-ref scores b) rmax))))
+                (f64vector-set! ws b w)
+                (set! z (fl+ z w))))))
+        (let ((inv-z (if (fl> z 0.0) (fl/ 1.0 z) 0.0))
+              (ent   0.0))
+          (do ((b 0 (fx+ b 1))) ((fx>= b n0))
+            (let ((p (fl* (f64vector-ref ws b) inv-z)))
+              (f64vector-set! ws b p)
+              (when (fl> p 1e-15)
+                (set! ent (fl- ent (fl* p (fllog p)))))))
+          (let* ((max-ent (if (fx> n0 1) (fllog (exact->inexact n0)) 1.0))
+                 (norm-h  (if (fl> max-ent 0.0) (fl/ ent max-ent) 0.0))
+                 (pins    (ics-project-causal-span-blocks
+                            n0 m-min
+                            pin-sink?: pin-sink?
+                            pin-recent?: pin-recent?
+                            causal-blocks: causal-blocks))
+                 (pin-ht  (make-hash-table))
+                 (_       (for-each (lambda (b) (hash-put! pin-ht b #t)) pins))
+                 (rem     (let loop ((b 0) (acc '()))
+                            (if (fx>= b n0)
+                              acc
+                              (loop (fx+ b 1)
+                                    (if (hash-get pin-ht b)
+                                      acc
+                                      (cons (f64vector-ref ws b) acc))))))
+                 (sorted  (c4-stable-sort rem (lambda (a b) (fl> a b))))
+                 (need-initial (fxmax 0 (fx- (fxmin m-min n0) (length pins))))
+                 ;; Drop the `need-initial` highest unpinned weights already covered by `m-min`.
+                 (tail-marginals
+                   (let drop ((xs sorted) (k need-initial))
+                     (if (or (null? xs) (fx<= k 0)) xs (drop (cdr xs) (fx- k 1))))))
+            (values tail-marginals norm-h)))))))
 
-;; Theorems 2, 3, `[RED-NEG 106]`, `[RED-NEG 109]`:
+;; Theorems 2, 3, `[RED-NEG 106]`, `[RED-NEG 109]`, `[RED-NEG 114]`:
 ;; Total-Budget-Conserved Cross-Layer Water-Filling Allocator (`sum_l M_l == M_total`).
 ;; Zero extra KV DRAM bytes! Fail-closed rejects `flat-strict-zero-ulp`.
 (def (ics-allocate-cross-layer-waterfilling
@@ -298,7 +409,8 @@
        routing-track: (routing-track +ics-routing-star-causal-routed-top-m+)
        pin-sink?: (pin-sink? #t)
        pin-recent?: (pin-recent? #t)
-       causal-blocks: (causal-blocks '())) => ics-cross-layer-allocation
+       causal-blocks: (causal-blocks '())
+       scores-are-probs?: (scores-are-probs? #f)) => ics-cross-layer-allocation
   (let* ((nl   (length layer-score-vecs))
          (caps (map f64vector-length layer-score-vecs)))
     (cond
@@ -326,7 +438,8 @@
                (set! cap-sum (fx+ cap-sum cap))
                (let-values (((margs norm-h)
                              (%layer-proxy-marginals-and-entropy
-                               (car ls) base pin-sink? pin-recent? causal-blocks)))
+                               (car ls) base pin-sink? pin-recent? causal-blocks
+                               scores-are-probs?)))
                  (vector-set! marg-vec i margs)
                  (vector-set! ent-vec i norm-h)))
              (init-loop (cdr ls) (fx+ i 1))))
@@ -359,7 +472,7 @@
                   allocs (vector->list ent-vec) 'waterfill-budget-conserved))))))))))
 
 ;; GQA Group-Aware & Causal-Anchor-Aware Stage-1 Top-M Router
-;; (`Theorems 4, 5` & `[RED-NEG 107..108]`).
+;; (`Theorems 4, 5` & `[RED-NEG 107..108, 111..113]`).
 (def (ics-pyramidal-stage-one-route-gqa
        (idx : ics-pyramid-index)
        (q-list : :list)
@@ -368,6 +481,7 @@
        routing-track: (routing-track +ics-routing-star-causal-routed-top-m+)
        score-mode: (score-mode +ics-stage-one-score-hybrid-ucb+)
        ucb-beta: (ucb-beta 0.15)
+       gqa-agg-mode: (gqa-agg-mode +ics-gqa-agg-raw-max+)
        pin-sink?: (pin-sink? #t)
        pin-recent?: (pin-recent? #t)
        causal-blocks: (causal-blocks '())
@@ -390,7 +504,8 @@
            ucb-beta: ucb-beta
            pin-sink?: pin-sink?
            pin-recent?: pin-recent?))
-        ((not (ics-stage-one-mode-admissible? routing-track score-mode eff-beta))
+        ((or (not (ics-stage-one-mode-admissible? routing-track score-mode eff-beta))
+             (not (ics-gqa-agg-mode-admissible? routing-track gqa-agg-mode)))
          (make-ics-silicon-thermo-route
            routing-track score-mode eff-beta #f n0 top-m '() '() '() 0 1.0 'invalid-score-mode))
         ((or (fx< top-m 1) (fx> top-m n0))
@@ -399,8 +514,10 @@
         (else
          (let* ((scores (if (f64vector? precomputed-scores)
                           (:- precomputed-scores :f64vector)
-                          (ics-gqa-group-max-leaf-scores
-                            idx q-list scale score-mode: score-mode ucb-beta: eff-beta)))
+                          (ics-gqa-group-shift-invariant-leaf-scores
+                            idx q-list scale
+                            agg-mode: gqa-agg-mode
+                            score-mode: score-mode ucb-beta: eff-beta)))
                 (pins   (ics-project-causal-span-blocks
                           n0 top-m
                           pin-sink?: pin-sink?
@@ -509,7 +626,13 @@
                (tot-bgt  (list-ref sp 2))
                (smode    (list-ref sp 3))
                (beta     (list-ref sp 4))
-               (gqa-max? (list-ref sp 5))
+               (gqa-spec (list-ref sp 5))
+               (gqa-max? (and gqa-spec #t))
+               (agg-mode (cond
+                           ((symbol? gqa-spec) gqa-spec)
+                           (gqa-spec +ics-gqa-agg-raw-max+)
+                           (else +ics-gqa-agg-raw-max+)))
+               (prob-wf? (and gqa-max? (not (eq? agg-mode +ics-gqa-agg-raw-max+))))
                (causal?  (list-ref sp 6))
                (m-min    (list-ref sp 7))
                (c-blks   (if causal? org-blks '()))
@@ -518,8 +641,9 @@
                                       (q0    (vector-ref sn 2))
                                       (scale (vector-ref sn 3))
                                       (qgrp  (vector-ref sn 4)))
-                                  (ics-gqa-group-max-leaf-scores
+                                  (ics-gqa-group-shift-invariant-leaf-scores
                                     idx (if gqa-max? qgrp (list q0)) scale
+                                    agg-mode: agg-mode
                                     score-mode: smode ucb-beta: beta)))
                               snaps))
                (budgets  (if (or (fx<= nl 0) (eq? mode 'equal))
@@ -529,7 +653,8 @@
                              (ics-allocate-cross-layer-waterfilling
                                score-vs tot-bgt m-min: m-min
                                pin-sink?: pin-sink? pin-recent?: pin-recent?
-                               causal-blocks: c-blks))))
+                               causal-blocks: c-blks
+                               scores-are-probs?: prob-wf?))))
                (tot-blks 0) (sel-blks 0) (gqa-g 0)
                (h0-amax 0) (h0-sret 0.0) (h0-mret 1.0) (h0-sl1 0.0)
                (ga-amax 0) (ga-tot 0) (ga-sret 0.0) (ga-wret 1.0) (ga-sl1 0.0) (sred 0.0))
@@ -544,6 +669,7 @@
                      (rt   (ics-pyramidal-stage-one-route-gqa
                              idx (if gqa-max? qgrp (list (car qgrp))) sc m-l
                              score-mode: smode ucb-beta: beta
+                             gqa-agg-mode: agg-mode
                              pin-sink?: pin-sink? pin-recent?: pin-recent?
                              causal-blocks: c-blks precomputed-scores: (car svs)))
                      (gc   (ics-certify-gqa-group-thermodynamic-route idx keys qgrp sc rt))
