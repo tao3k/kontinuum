@@ -1,0 +1,355 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/inference-context/causal-mvcc-ascent
+;;;
+;;; RFC-0006 Part 7: `CausalAscentMvccEngine` (`REQ-ICS-7`, `REQ-ICS-8`, `REQ-ICS-9`):
+;;;   - F6 (`REQ-ICS-7`): Scale-invariant Two-Stage Thermodynamic Anti-Dilution
+;;;     Routing (`star-causal-routed-top-m`) vs strict quarter-ULP-honest
+;;;     `flat-strict-zero-ulp` track gate (Theorems ICS-9a/9b, `[RED-NEG ICS-11a/11b]`).
+;;;   - F7 (`REQ-ICS-8`): `C4` Precedence-Ordered Causal Answer-Feedback Branching
+;;;     (`Root -> Q -> A -> {Branch_1, Branch_2}`, global `SCC = 0` acyclicity),
+;;;     Wait-Free CAS-COW Multi-Agent MVCC Snapshot Store (`0` cross-agent bleed,
+;;;     immutable `Stratum-0`), and Epoch/QSBR Zero-Dangling `EMUU-KV` Slab
+;;;     Reclamation (Theorems ICS-10a..10d, `[RED-NEG ICS-12a/12b]`).
+;;;   - F8 (`REQ-ICS-9`): Epoch-Fenced `SCC = 0` `:gerbil-ascent` Relational
+;;;     Closure Admission (Theorem ICS-11b, `[RED-NEG ICS-13b]`).
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutexes, ZERO SpinLocks,
+;;; ZERO raw-boolean CAS bugs (`(eq? (atomic-box-compare-and-swap! ...) old)`).
+
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
+        :gerbil-ascent/program/api
+        "types.ss")
+
+(export
+  ;; F6 Two-Stage Thermodynamic Anti-Dilution Routing
+  ics-routing-drop-admissible?
+  ics-two-stage-thermodynamic-route
+  ;; F7 C4 Precedence Ordering & Sibling Orthogonality
+  ics-verify-c4-precedence-order
+  ics-nodes-c4-orthogonal?
+  ;; F7 Wait-Free CAS-COW MVCC Multi-Agent Store & Epoch/QSBR Slab Reclamation
+  (struct-out ics-mvcc-qsbr-store)
+  create-ics-mvcc-qsbr-store
+  ics-mvcc-current-snapshot
+  ics-mvcc-fork-agent-view
+  ics-mvcc-commit-stratum-one!
+  ics-mvcc-pin-reader!
+  ics-mvcc-unpin-reader!
+  ics-qsbr-retire-slab!
+  ics-qsbr-can-reclaim?
+  ics-qsbr-reclaim-safe-slabs!
+  ;; F8 Epoch-Fenced SCC=0 ASCENT Relational Closure
+  ics-admit-ascent-relation
+  ics-ascent-derive-reachable-and-cycles)
+
+;; ============================================================================
+;; 1. F6: Two-Stage Thermodynamic Anti-Dilution Routing (Theorems ICS-9a/9b)
+;; ============================================================================
+
+(def (ics-routing-drop-admissible?
+       (routing-track : :symbol)
+       (dropped-mass : :flonum)
+       (quarter-ulp-floor : :flonum)) => :boolean
+  (cond
+    ((eq? routing-track +ics-routing-flat-strict-zero-ulp+)
+     (fl<= dropped-mass quarter-ulp-floor))
+    ((eq? routing-track +ics-routing-star-causal-routed-top-m+)
+     #t)
+    (else #f)))
+
+(def (%take-n (xs : :list) (k : :fixnum)) => :list
+  (let loop ((rem xs) (n k) (acc '()))
+    (if (or (null? rem) (fx<= n 0))
+      (reverse acc)
+      (loop (cdr rem) (fx- n 1) (cons (car rem) acc)))))
+
+(def (%drop-n (xs : :list) (k : :fixnum)) => :list
+  (let loop ((rem xs) (n k))
+    (if (or (null? rem) (fx<= n 0))
+      rem
+      (loop (cdr rem) (fx- n 1)))))
+
+;; `region-masses` is an alist `((region-id . exp-mass-flonum) ...)`.
+;; Stage-1 selects the highest-mass `top-m` regions (or quarter-ULP surviving regions
+;; under `flat-strict-zero-ulp`) so peak concentration is scale-invariant in `N`!
+(def (ics-two-stage-thermodynamic-route
+       (routing-track : :symbol)
+       (region-masses : :list)
+       (top-m : :fixnum)
+       (quarter-ulp-floor : :flonum)) => ics-thermodynamic-route-result
+  (let ((n (length region-masses)))
+    (cond
+      ((fx= n 0)
+       (make-ics-thermodynamic-route-result
+         routing-track #f 0 '() '() 0.0 quarter-ulp-floor 0.0 0.0 1.0 'empty-region-set))
+      ((and (eq? routing-track +ics-routing-star-causal-routed-top-m+)
+            (or (fx< top-m 1) (fx> top-m n)))
+       (make-ics-thermodynamic-route-result
+         routing-track #f n '() '() 0.0 quarter-ulp-floor 0.0 0.0 1.0 'invalid-top-m))
+      (else
+       (let* ((sorted   (c4-stable-sort region-masses (lambda (a b) (fl> (cdr a) (cdr b)))))
+              (peak     (cdr (car sorted)))
+              (flat-den (let loop ((r sorted) (s 0.0))
+                          (if (null? r) s (loop (cdr r) (fl+ s (cdr (car r)))))))
+              (keep-cnt (if (eq? routing-track +ics-routing-star-causal-routed-top-m+)
+                          top-m
+                          ;; Under flat-strict-zero-ulp, only drop tails whose total
+                          ;; sum stays strictly <= quarter-ulp-floor (0-ULP honest!).
+                          (let ((rev (reverse sorted)))
+                            (let loop ((r rev) (drop-sum 0.0) (dropped 0))
+                              (if (or (null? r) (fx= (fx- n dropped) 1))
+                                (fx- n dropped)
+                                (let ((cand (fl+ drop-sum (cdr (car r)))))
+                                  (if (fl<= cand quarter-ulp-floor)
+                                    (loop (cdr r) cand (fx+ dropped 1))
+                                    (fx- n dropped))))))))
+              (kept     (%take-n sorted keep-cnt))
+              (dropped  (%drop-n sorted keep-cnt))
+              (drop-m   (let loop ((r dropped) (s 0.0))
+                          (if (null? r) s (loop (cdr r) (fl+ s (cdr (car r)))))))
+              (route-den (let loop ((r kept) (s 0.0))
+                           (if (null? r) s (loop (cdr r) (fl+ s (cdr (car r)))))))
+              (admit?   (ics-routing-drop-admissible? routing-track drop-m quarter-ulp-floor))
+              (f-share  (if (fl> flat-den 0.0) (fl/ peak flat-den) 0.0))
+              (r-share  (if (fl> route-den 0.0) (fl/ peak route-den) 0.0))
+              (gain     (if (fl> f-share 0.0) (fl/ r-share f-share) 1.0)))
+         (make-ics-thermodynamic-route-result
+           routing-track
+           admit?
+           n
+           (map car kept)
+           (map car dropped)
+           drop-m
+           quarter-ulp-floor
+           f-share
+           r-share
+           gain
+           (if admit?
+             (if (eq? routing-track +ics-routing-star-causal-routed-top-m+)
+               'two-stage-top-m-routed
+               'flat-strict-quarter-ulp-exact)
+             'rejected-non-annihilated-drop)))))))
+
+;; ============================================================================
+;; 2. F7: C4 Precedence Ordering (`SCC = 0`) & Sibling Orthogonality
+;; ============================================================================
+
+;; `edges` is a list of `(src-id . dst-id)`; `rank-ht` maps `node-id -> fixnum`.
+;; Returns `#t` iff every edge strictly increases C4 precedence rank (proving global `SCC = 0`).
+(def (ics-verify-c4-precedence-order
+       (edges : :list)
+       (rank-ht :~ hash-table?)) => :boolean
+  (let loop ((rem edges))
+    (if (null? rem)
+      #t
+      (let* ((e  (car rem))
+             (ru (hash-ref rank-ht (car e) #f))
+             (rv (hash-ref rank-ht (cdr e) #f)))
+        (and ru rv (fx< ru rv) (loop (cdr rem)))))))
+
+(def (%bfs-reachable? (edges : :list) (start : :string) (target : :string)) => :boolean
+  (let ((visited (make-hash-table)))
+    (let loop ((frontier (list start)))
+      (cond
+        ((null? frontier) #f)
+        (else
+         (let ((u (car frontier))
+               (rest (cdr frontier)))
+           (if (hash-key? visited u)
+             (loop rest)
+             (begin
+               (hash-put! visited u #t)
+               (let next-e ((es edges) (q rest))
+                 (if (null? es)
+                   (loop q)
+                   (let ((e (car es)))
+                     (if (string=? (car e) u)
+                       (if (string=? (cdr e) target)
+                         #t
+                         (next-e (cdr es) (cons (cdr e) q)))
+                       (next-e (cdr es) q)))))))))))))
+
+;; Two sibling branches `a` and `b` are C4-orthogonal iff neither can reach the other.
+(def (ics-nodes-c4-orthogonal? (edges : :list) (a : :string) (b : :string)) => :boolean
+  (and (not (string=? a b))
+       (not (%bfs-reachable? edges a b))
+       (not (%bfs-reachable? edges b a))))
+
+;; ============================================================================
+;; 3. F7: Wait-Free CAS-COW MVCC Multi-Agent Store & Epoch/QSBR Reclamation
+;; ============================================================================
+
+(defstruct ics-mvcc-qsbr-store
+  ((snap-box    :~ atomic-box?)  ;; holds `ics-mvcc-snapshot`
+   (readers-box :~ atomic-box?)  ;; holds alist `((reader-id . pinned-epoch) ...)`
+   (retired-box :~ atomic-box?)) ;; holds list of `ics-qsbr-slab-entry`
+  final: #t)
+
+(def (%copy-ht-add (ht :~ hash-table?) (k : :string) (v : :string)) => :t
+  (let ((cp (make-hash-table)))
+    (hash-for-each (lambda (ek ev) (hash-put! cp ek ev)) ht)
+    (hash-put! cp k v)
+    cp))
+
+(def (create-ics-mvcc-qsbr-store (anchor-digest : :string)) => ics-mvcc-qsbr-store
+  (make-ics-mvcc-qsbr-store
+    (make-atomic-box (make-ics-mvcc-snapshot 1 anchor-digest (make-hash-table) "root"))
+    (make-atomic-box '())
+    (make-atomic-box '())))
+
+(def (ics-mvcc-current-snapshot (store : ics-mvcc-qsbr-store)) => ics-mvcc-snapshot
+  (atomic-box-ref (ics-mvcc-qsbr-store-snap-box store) (memory-order acquire)))
+
+;; Fork an isolated copy-on-write agent view atop a base snapshot (`0` cross-agent bleed).
+(def (ics-mvcc-fork-agent-view
+       (base-snap : ics-mvcc-snapshot)
+       (agent-id : :string)
+       (atom-id : :string)
+       (new-digest : :string)) => ics-mvcc-snapshot
+  (using (s base-snap :- ics-mvcc-snapshot)
+    (make-ics-mvcc-snapshot
+      (fx+ s.epoch 1)
+      s.anchor-digest
+      (%copy-ht-add s.stratum-one atom-id new-digest)
+      agent-id)))
+
+;; Wait-free CAS-COW Stratum-1 commit preserving immutable Stratum-0 `anchor-digest`.
+(def (ics-mvcc-commit-stratum-one!
+       (store : ics-mvcc-qsbr-store)
+       (agent-id : :string)
+       (atom-id : :string)
+       (new-digest : :string)) => ics-mvcc-snapshot
+  (let ((box (ics-mvcc-qsbr-store-snap-box store)))
+    (let loop ()
+      (let* ((old (atomic-box-ref box (memory-order acquire)))
+             (nxt (ics-mvcc-fork-agent-view old agent-id atom-id new-digest)))
+        (if (eq? (atomic-box-compare-and-swap! box old nxt (memory-order acquire-release)) old)
+          nxt
+          (loop))))))
+
+(def (ics-mvcc-pin-reader!
+       (store : ics-mvcc-qsbr-store)
+       (reader-id : :string)) => :fixnum
+  (let* ((snap  (ics-mvcc-current-snapshot store))
+         (ep    (ics-mvcc-snapshot-epoch snap))
+         (rbox  (ics-mvcc-qsbr-store-readers-box store)))
+    (let loop ()
+      (let* ((old (atomic-box-ref rbox (memory-order acquire)))
+             (flt (filter (lambda (p) (not (string=? (car p) reader-id))) old))
+             (nxt (cons (cons reader-id ep) flt)))
+        (if (eq? (atomic-box-compare-and-swap! rbox old nxt (memory-order acquire-release)) old)
+          ep
+          (loop))))))
+
+(def (ics-mvcc-unpin-reader!
+       (store : ics-mvcc-qsbr-store)
+       (reader-id : :string)) => :boolean
+  (let ((rbox (ics-mvcc-qsbr-store-readers-box store)))
+    (let loop ()
+      (let* ((old (atomic-box-ref rbox (memory-order acquire)))
+             (nxt (filter (lambda (p) (not (string=? (car p) reader-id))) old)))
+        (if (eq? (atomic-box-compare-and-swap! rbox old nxt (memory-order acquire-release)) old)
+          #t
+          (loop))))))
+
+(def (ics-qsbr-retire-slab!
+       (store : ics-mvcc-qsbr-store)
+       (slab-id : :string)
+       (byte-size : :fixnum)) => ics-qsbr-slab-entry
+  (let* ((ep    (ics-mvcc-snapshot-epoch (ics-mvcc-current-snapshot store)))
+         (entry (make-ics-qsbr-slab-entry slab-id ep byte-size))
+         (tbox  (ics-mvcc-qsbr-store-retired-box store)))
+    (let loop ()
+      (let* ((old (atomic-box-ref tbox (memory-order acquire)))
+             (nxt (cons entry old)))
+        (if (eq? (atomic-box-compare-and-swap! tbox old nxt (memory-order acquire-release)) old)
+          entry
+          (loop))))))
+
+;; Theorem ICS-10d / [RED-NEG ICS-12b]: safe to reclaim iff EVERY active reader pins `r > retire-epoch`.
+(def (ics-qsbr-can-reclaim?
+       (retire-epoch : :fixnum)
+       (active-reader-epochs : :list)) => :boolean
+  (let loop ((rem active-reader-epochs))
+    (if (null? rem)
+      #t
+      (and (fx< retire-epoch (car rem))
+           (loop (cdr rem))))))
+
+;; Reclaims strictly those retired slabs cleared by ALL currently pinned readers.
+;; Returns `(cons reclaimed-entries still-pinned-entries)`.
+(def (ics-qsbr-reclaim-safe-slabs! (store : ics-mvcc-qsbr-store)) => :pair
+  (let* ((readers (atomic-box-ref (ics-mvcc-qsbr-store-readers-box store) (memory-order acquire)))
+         (r-eps   (map cdr readers))
+         (tbox    (ics-mvcc-qsbr-store-retired-box store)))
+    (let loop ()
+      (let* ((old  (atomic-box-ref tbox (memory-order acquire)))
+             (free '())
+             (keep '()))
+        (for-each
+          (lambda (e)
+            (if (ics-qsbr-can-reclaim? (ics-qsbr-slab-entry-retire-epoch e) r-eps)
+              (set! free (cons e free))
+              (set! keep (cons e keep))))
+          old)
+        (if (eq? (atomic-box-compare-and-swap! tbox old (reverse keep) (memory-order acquire-release)) old)
+          (cons (reverse free) (reverse keep))
+          (loop))))))
+
+;; ============================================================================
+;; 4. F8: Epoch-Fenced SCC=0 `:gerbil-ascent` Relational Closure
+;; ============================================================================
+
+;; Theorem ICS-11b / [RED-NEG ICS-13b]: reject cycle-inducing or stale zombie derivations fail-closed.
+(def (ics-admit-ascent-relation
+       (rank-ht :~ hash-table?)
+       (min-valid-epoch : :fixnum)
+       (src-id : :string)
+       (dst-id : :string)
+       (fact-epoch : :fixnum)) => ics-ascent-edge-verdict
+  (let ((r-src (hash-ref rank-ht src-id #f))
+        (r-dst (hash-ref rank-ht dst-id #f)))
+    (cond
+      ((or (not r-src) (not r-dst))
+       (make-ics-ascent-edge-verdict src-id dst-id fact-epoch #f 'missing-node-rank))
+      ((fx< fact-epoch min-valid-epoch)
+       (make-ics-ascent-edge-verdict src-id dst-id fact-epoch #f 'stale-zombie-epoch))
+      ((fx>= r-src r-dst)
+       (make-ics-ascent-edge-verdict src-id dst-id fact-epoch #f 'cycle-or-rank-inversion))
+      (else
+       (make-ics-ascent-edge-verdict src-id dst-id fact-epoch #t 'ascent-admitted)))))
+
+;; Live `:gerbil-ascent` semi-naive Datalog transitive closure & cycle detector over
+;; certified `(src-id . dst-id)` edges.
+(def (ics-ascent-derive-reachable-and-cycles (edges : :list)) => :pair
+  (let* ((id->num (make-hash-table))
+         (num->id (make-hash-table))
+         (next-id 1)
+         (intern! (lambda (s)
+                    (or (hash-get id->num s)
+                        (let ((n next-id))
+                          (set! next-id (fx+ n 1))
+                          (hash-put! id->num s n)
+                          (hash-put! num->id n s)
+                          n))))
+         (dep-rows (map (lambda (e) (list (intern! (car e)) (intern! (cdr e)))) edges))
+         (prog (relational-program
+                 (relation dep_edge (src dst) '())
+                 (relation reach (src dst))
+                 (relation cycle_node (nid))
+                 (rule (reach ?a ?b) (dep_edge ?a ?b))
+                 (rule (reach ?a ?c) (reach ?a ?b) (dep_edge ?b ?c))
+                 (rule (cycle_node ?n) (reach ?n ?n))
+                 (limits 1024 8192 32768)))
+         (sess (relational-open-program-session prog)))
+    (relational-program-transaction! sess `((dep_edge . ,dep-rows)))
+    (let* ((res        (relational-program-session-run sess))
+           (reach-rows (relational-program-query res 'reach))
+           (cycle-rows (relational-program-query res 'cycle_node)))
+      (cons (map (lambda (r) (cons (hash-get num->id (car r)) (hash-get num->id (cadr r))))
+                 reach-rows)
+            (map (lambda (r) (hash-get num->id (car r))) cycle-rows)))))

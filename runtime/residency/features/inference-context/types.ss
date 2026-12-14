@@ -15,6 +15,8 @@
 (export
   +ics-track-strict-zero-ulp+
   +ics-track-measure-conserving-splice+
+  +ics-routing-flat-strict-zero-ulp+
+  +ics-routing-star-causal-routed-top-m+
   +ics-tier-hot+
   +ics-tier-warm+
   +ics-tier-cold-folded+
@@ -34,10 +36,27 @@
   (struct-out ics-distributed-reduce-result)
   (struct-out ics-resonance-snapshot)
   (struct-out ics-resonance-decision)
+  ;; F6-F12 Scale-Free Runtime Structs
+  (struct-out ics-byte-span)
+  (struct-out ics-parser-plugin)
+  (struct-out ics-bpe-seam-cert)
+  (struct-out ics-thermodynamic-route-result)
+  (struct-out ics-mvcc-snapshot)
+  (struct-out ics-qsbr-slab-entry)
+  (struct-out ics-ascent-edge-verdict)
+  (struct-out ics-kv-numerical-witness)
+  (struct-out ics-org-gql-node)
+  (struct-out ics-org-gql-edge)
+  (struct-out ics-dual-jump-result)
+  (struct-out ics-zero-llm-index-report)
+  (struct-out ics-hot-trigger-proposal)
+  (struct-out ics-hot-trigger-verdict)
   InferenceContextFeatureContract)
 
-(def +ics-track-strict-zero-ulp+          'strict-bit-zero-ulp)
+(def +ics-track-strict-zero-ulp+           'strict-bit-zero-ulp)
 (def +ics-track-measure-conserving-splice+ 'measure-conserving-splice)
+(def +ics-routing-flat-strict-zero-ulp+    'flat-strict-zero-ulp)
+(def +ics-routing-star-causal-routed-top-m+ 'star-causal-routed-top-m)
 
 (def +ics-tier-hot+         'tier-hot)
 (def +ics-tier-warm+        'tier-warm)
@@ -214,6 +233,171 @@
    (next-tier  : :symbol)
    (action     : :symbol) ;; `'promote | `'fold | `'deadband-hold | `'maxwell-blocked
    (epoch      : :fixnum))
+  transparent: #t
+  final: #t)
+
+;; ============================================================================
+;; F6-F12 Scale-Free OrgContext x ISO GQL x ASCENT x R1/AST Trigger Structs
+;; ============================================================================
+
+;; Contiguous lossless byte-span emitted by any dynamically attached `:gerbil-parser` plugin.
+(defstruct ics-byte-span
+  ((span-id   : :string)
+   (kind      : :symbol)   ;; plugin-defined structural kind (zero hardcoded whitelist)
+   (byte-start : :fixnum)
+   (byte-end   : :fixnum)  ;; exclusive
+   (coref-min  : :fixnum)  ;; inclusive start of local co-reference block (`-1` if none)
+   (coref-max  : :fixnum)) ;; inclusive end of local co-reference block (`-1` if none)
+  transparent: #t
+  final: #t)
+
+;; Dynamic POO/CLOS-MOP structural parser plugin descriptor (F8, zero hardcoded format list).
+(defstruct ics-parser-plugin
+  ((name          : :symbol)
+   (grammar-kind  : :symbol)
+   (split-fn      : :procedure) ;; `(source-bytes-or-str) -> list of ics-byte-span`
+   (hard-delim-fn : :procedure)) ;; `(left-text right-text) -> boolean`
+  transparent: #t
+  final: #t)
+
+;; BPE seam merge-freedom certification receipt (Theorem ICS-11c).
+(defstruct ics-bpe-seam-cert
+  ((left-id          : :string)
+   (right-id         : :string)
+   (hard-delimiter?  : :boolean)
+   (merge-free?      : :boolean)
+   (certified?       : :boolean)
+   (expected-toks    : :fixnum)
+   (actual-concat    : :fixnum))
+  transparent: #t
+  final: #t)
+
+;; F6 Two-Stage Thermodynamic Anti-Dilution Routing Result (Theorems ICS-9a/9b).
+(defstruct ics-thermodynamic-route-result
+  ((routing-track      : :symbol)
+   (admitted?          : :boolean)
+   (total-regions      : :fixnum)
+   (selected-ids       : :list)
+   (dropped-ids        : :list)
+   (dropped-mass       : :flonum)
+   (quarter-ulp-floor  : :flonum)
+   (flat-peak-share    : :flonum)
+   (routed-peak-share  : :flonum)
+   (concentration-gain : :flonum)
+   (reason             : :symbol))
+  transparent: #t
+  final: #t)
+
+;; F7 Multi-Agent Copy-on-Write MVCC Snapshot (Theorem ICS-10c).
+(defstruct ics-mvcc-snapshot
+  ((epoch          : :fixnum)
+   (anchor-digest  : :string)
+   (stratum-one    :~ hash-table?) ;; immutable COW copy per commit: `atom-id -> content-digest`
+   (agent-id       : :string))
+  transparent: #t
+  final: #t)
+
+;; F7 Epoch/QSBR Retired EMUU-KV Slab Record (Theorem ICS-10d).
+(defstruct ics-qsbr-slab-entry
+  ((slab-id      : :string)
+   (retire-epoch : :fixnum)
+   (byte-size    : :fixnum))
+  transparent: #t
+  final: #t)
+
+;; F8 Epoch-Fenced SCC=0 ASCENT Relation Admission Verdict (Theorem ICS-11b).
+(defstruct ics-ascent-edge-verdict
+  ((src-id      : :string)
+   (dst-id      : :string)
+   (fact-epoch  : :fixnum)
+   (admitted?   : :boolean)
+   (reason      : :symbol))
+  transparent: #t
+  final: #t)
+
+;; F10 Six-Guard Numerical EMUU-KV Witness (Theorem ICS-14a).
+(defstruct ics-kv-numerical-witness
+  ((gql-text-matched?   : :boolean)
+   (same-model-weights? : :boolean)
+   (same-context-cut?   : :boolean)
+   (same-c4-origin?     : :boolean)
+   (bpe-seam-certified? : :boolean)
+   (discourse-intact?   : :boolean))
+  transparent: #t
+  final: #t)
+
+;; Scale-free lossless OrgContext node (zero hardcoded 1M/3M window cap, Theorem ICS-12a).
+(defstruct ics-org-gql-node
+  ((id             : :string)
+   (stratum        : :fixnum)
+   (c4-rank        : :fixnum)
+   (raw-text       : :string)
+   (content-digest : :string)
+   (token-len      : :fixnum)
+   (kv-bytes       : :fixnum)
+   (coref-spans    : :list)  ;; list of `(ant . pro)` pairs inside this discourse block
+   (witness        : ics-kv-numerical-witness))
+  transparent: #t
+  final: #t)
+
+;; Typed ISO GQL directed edge inside OrgContext (`RESONATED_WITH`, `DEPENDS_ON`, etc.).
+(defstruct ics-org-gql-edge
+  ((src-id     : :string)
+   (dst-id     : :string)
+   (label      : :symbol)
+   (fact-epoch : :fixnum)
+   (provenance : :symbol)) ;; `'symbolic-gql | `'ascent-derived | `'resonated-writeback | `'hot-r1-trigger
+  transparent: #t
+  final: #t)
+
+;; F9 Dual-Channel Graph Jump Result (`ISO GQL + ASCENT` U `Pyramidal` wake-up).
+(defstruct ics-dual-jump-result
+  ((symbolic-ids       : :list)
+   (pyramidal-ids      : :list)
+   (union-ids          : :list)
+   (mounted-zero-ulp   : :list)
+   (rejected-witness   : :list)
+   (writeback-admitted : :fixnum)
+   (writeback-rejected : :fixnum)
+   (active-kv-bytes    : :integer)
+   (durable-bytes      : :integer))
+  transparent: #t
+  final: #t)
+
+;; F11 Zero-LLM Maxwell-Bounded Incremental Indexing Report (Theorems ICS-15a/15b).
+(defstruct ics-zero-llm-index-report
+  ((extra-llm-calls : :fixnum)
+   (dirty-nodes     : :fixnum)
+   (total-nodes     : :fixnum)
+   (obs-cost        : :fixnum)
+   (saved-work      : :fixnum)
+   (base-work       : :fixnum)
+   (net-work        : :fixnum)
+   (maxwell-ok?     : :boolean))
+  transparent: #t
+  final: #t)
+
+;; F12 Entropy-Gated Hot-Turn R1-Hard/AST Trigger Proposal & Endorsement Verdict.
+(defstruct ics-hot-trigger-proposal
+  ((proposer-id           : :string)
+   (endorser-id           : :string)
+   (repair-choices        : :fixnum) ;; `0` = valid R1-Hard, `1` = unique minimal AST repair, `>= 2` = reject
+   (src-id                : :string)
+   (dst-id                : :string)
+   (edge-label            : :symbol)
+   (ascent-consistent?    : :boolean)
+   (side-channel-isolated? : :boolean)
+   (semantic-cost         : :fixnum)
+   (saved-work            : :fixnum))
+  transparent: #t
+  final: #t)
+
+(defstruct ics-hot-trigger-verdict
+  ((endorsed? : :boolean)
+   (reason    : :symbol)
+   (src-id    : :string)
+   (dst-id    : :string)
+   (label     : :symbol))
   transparent: #t
   final: #t)
 

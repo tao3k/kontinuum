@@ -372,6 +372,9 @@
         "features/inference-context/pyramidal-index"
         "features/inference-context/residency-resonance"
         "features/inference-context/silicon-bridge"
+        "features/inference-context/parser-plugin-bridge"
+        "features/inference-context/causal-mvcc-ascent"
+        "features/inference-context/org-gql-jump"
         "features/inference-context/objects"
         "features/inference-context/interface"
         "multi-island-route-and-fingerprint-policy")))
