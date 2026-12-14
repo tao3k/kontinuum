@@ -32,6 +32,7 @@
         json-proto-distributed-serving-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
@@ -237,7 +238,7 @@
             '())
       (let* ((rec       (%find-tenant-affinity-record lc dom is-admin? prev-id cache-key))
              (ps        (emmu-cache-pack-stats-alist (.@ gw emmu-cache)))
-             (sleeping? (unbox (.@ lc sleeping-box)))
+             (sleeping? (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0))
              (inflight  (unbox (.@ lc inflight-box))))
         (mesh-with-owned-lock mtx
           (lambda ()

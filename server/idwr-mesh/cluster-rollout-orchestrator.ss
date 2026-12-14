@@ -38,6 +38,7 @@
         cluster-rollout-orchestrator-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
@@ -170,17 +171,18 @@
                        (if (and (router-aref res 'ok #f) (= (router-aref res 'status 502) 200))
                          (http-json-parse (router-aref res 'body ""))
                          (lp (cdr xs))))))))
-    (http-write-json-response conn "200 OK"
-      (cluster-rollout-orchestrator-unified-interface-json
-        (unbox (.@ r policy-box))
-        (unbox (.@ r handoff-proto-box))
-        (unbox (.@ r membership-proto-box))
-        (unbox (.@ (.@ r health-rebalance-state) proto-box))
-        (traffic-governance-current-proto r)
-        (unbox (.@ (.@ r rollout-state) proto-box))
-        (unbox (.@ r policy-version-box))
-        (unbox (.@ r pool-version-box))
-        bproto))))
+    (let ((psnap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
+      (http-write-json-response conn "200 OK"
+        (cluster-rollout-orchestrator-unified-interface-json
+          (car psnap)
+          (unbox (.@ r handoff-proto-box))
+          (unbox (.@ r membership-proto-box))
+          (unbox (.@ (.@ r health-rebalance-state) proto-box))
+          (traffic-governance-current-proto r)
+          (unbox (.@ (.@ r rollout-state) proto-box))
+          (cdr psnap)
+          (unbox (.@ r pool-version-box))
+          bproto)))))
 
 (def (make-cluster-rollout-orchestrator-state)
   (let ((def-proto (.call ClusterRolloutOrchestrator. default-proto)))
@@ -321,7 +323,7 @@
                      (reg-res   (if need-reg? (cluster-router-register-node! r c-url) '((ok . #t)))))
                 (if (not (router-aref reg-res 'ok #f))
                   `((ok . #f) (status . 400) (error . ,(router-aref reg-res 'error "candidate_auto_register_failed")))
-                  (let* ((probes (probe-fn r (unbox (.@ r policy-box)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
+                  (let* ((probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
                          (_      (update-snap-fn r probes))
                          (b-pr   (%ro-find-probe probes b-url b-nid))
                          (c-pr   (%ro-find-probe probes c-url c-nid)))
@@ -406,7 +408,7 @@
             (let* ((b-url (router-aref snap 'b-url "")) (b-nid (router-aref snap 'b-nid ""))
                    (c-url (router-aref snap 'c-url "")) (c-nid (router-aref snap 'c-nid ""))
                    (steps (router-aref snap 'steps '(50 100))) (step-idx (router-aref snap 'step-idx 0))
-                   (probes (probe-fn r (unbox (.@ r policy-box)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
+                   (probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
                    (_      (update-snap-fn r probes))
                    (b-pr   (%ro-find-probe probes b-url b-nid))
                    (c-pr   (%ro-find-probe probes c-url c-nid))

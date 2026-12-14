@@ -36,6 +36,7 @@
         cluster-membership-drain-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
@@ -256,7 +257,7 @@
                     (set-box! (.@ r backends-box) nxt)
                     (set-box! (.@ r pool-version-box) pver)
                     (set-box! (.@ r registrations-box) (+ (unbox (.@ r registrations-box)) 1))
-                    (set-box! (.@ r last-healthy-box) (+ (unbox (.@ r last-healthy-box)) 1))
+                    (atomic-fxbox-fetch-add! (.@ r last-healthy-atomic) 1 'acquire-release)
                     `((ok . #t) (status . 200) (backend-idx . ,bidx)
                       (url . ,url) (pool-version . ,pver) (node-count . ,(length nxt))))))))))))))
 
@@ -313,7 +314,7 @@
       drain-target: src-idx)))
 
 (def (cluster-router-drain-node! r target-url target-nid probe-fn update-snap-fn)
-  (let* ((policy  (unbox (.@ r policy-box)))
+  (let* ((policy  (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
          (hproto  (unbox (.@ r handoff-proto-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
@@ -411,8 +412,7 @@
                                          (set-box! (.@ r pool-version-box) nv)
                                          (set-box! (.@ r evacuations-box)
                                                    (+ (unbox (.@ r evacuations-box)) ev-ok))
-                                         (set-box! (.@ r state-migrations-box)
-                                                   (+ (unbox (.@ r state-migrations-box)) ev-ok))
+                                         (atomic-fxbox-fetch-add! (.@ r state-migrations-atomic) ev-ok 'acquire-release)
                                          nv)))))
                       (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
                       `((ok . #t) (status . 200) (node-state . "drained")
@@ -421,7 +421,7 @@
                         (slept . ,slept?) (pool-version . ,pver)))))))))))))
 
 (def (cluster-router-deregister-node! r target-url target-nid force? probe-fn update-snap-fn)
-  (let* ((policy  (unbox (.@ r policy-box)))
+  (let* ((policy  (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
          (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))

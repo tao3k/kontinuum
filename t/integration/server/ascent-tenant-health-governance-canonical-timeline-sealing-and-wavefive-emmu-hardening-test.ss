@@ -25,6 +25,7 @@
 (import :std/test
         :std/interface
         :std/misc/ports
+        :std/sync/atomic
         (only-in :clan/poo/object .o .@ .call)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
@@ -79,7 +80,7 @@
 (def (%make-mock-router backends)
   (let ((bvec (list->vector backends)))
     (.o mtx:                  (make-completion-fifo-gate)
-        policy-box:           (box (cluster-router-policy-default))
+        policy-snapshot-atomic: (make-atomic-box (cons (cluster-router-policy-default) 1))
         handoff-proto-box:    (box (state-handoff-proto-default))
         membership-proto-box: (box (cluster-membership-proto-default))
         health-rebalance-state: (make-cluster-health-rebalance-state)
@@ -88,8 +89,8 @@
         draining-map:         (make-hash-table)
         drained-map:          (make-hash-table)
         pool-version-box:     (box 1)
-        last-healthy-box:     (box (length backends))
-        state-migrations-box: (box 0)
+        last-healthy-atomic:  (make-atomic-fxbox (length backends))
+        state-migrations-atomic: (make-atomic-fxbox 0)
         admin-token:          "adm-p106-test")))
 
 (defstruct mock-wire-transport (my-did) final: #t)

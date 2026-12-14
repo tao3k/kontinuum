@@ -19,6 +19,7 @@
         state-handoff-extra-unit-test)
 
 (import :std/test
+        :std/sync/atomic
         (only-in :clan/poo/object .o .@ .ref .call)
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -227,7 +228,7 @@
           (check (car reimp) => "200 OK")
           (check (hash-get (cadr reimp) "reimported") => #t))
         ;; Export while sleeping succeeds by default
-        (set-box! (.@ (.@ gw lifecycle) sleeping-box) #t)
+        (atomic-fxbox-set! (.@ (.@ gw lifecycle) sleep-word-atomic) 1 'release)
         (let ((exp1 (state-handoff-try-http-route!
                       gw reg "POST /v1/cluster/state/export HTTP/1.1"
                       "/v1/cluster/state/export"

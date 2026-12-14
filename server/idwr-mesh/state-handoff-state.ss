@@ -13,7 +13,7 @@
 ;;;   - Cross-tenant overwrite firewall (rejects import on tenant mismatch);
 ;;;   - Bounded amortized-O(1) FIFO resident response store eviction;
 ;;;   - Bounded inventory snapshot with truncation metadata;
-;;;   - Wait-free O(1) atomic telemetry synced with legacy lifecycle boxes.
+;;;   - Wait-free O(1) single-authority atomic telemetry shared directly on `lc`.
 ;;; ZERO raw `mutex-lock!`, ZERO custom fan-out wrappers, ZERO C/FFI, ZERO `Any`.
 
 (export +state-handoff-default-max-entries+
@@ -123,14 +123,14 @@
     (or (hash-get %handoff-lc-tbl lc)
         (let* ((store (unbox (.@ lc responses-store-box)))
                (ctrl (make-state-handoff-ctrl
-                       (make-atomic-box (unbox (.@ lc state-handoff-proto-box)))
+                       (.@ lc state-handoff-proto-atomic)
                        (make-atomic-fxbox 1)
                        (make-atomic-fxbox 0)
-                       (make-atomic-fxbox (unbox (.@ lc state-exports-box)))
-                       (make-atomic-fxbox (unbox (.@ lc state-imports-box)))
+                       (.@ lc state-exports-atomic)
+                       (.@ lc state-imports-atomic)
                        (make-atomic-fxbox 0)
                        (make-atomic-fxbox 0)
-                       (make-atomic-fxbox (unbox (.@ lc state-tamper-409-box)))
+                       (.@ lc state-tamper-409-atomic)
                        (make-atomic-fxbox 0)
                        (make-atomic-fxbox 0)
                        (make-atomic-fxbox 0)
@@ -156,34 +156,27 @@
           (%handoff-lc-fifo-push! %handoff-lc-fifo-ab lc)
           ctrl))))
 
-;; Wait-free fast-path protocol read backed by `atomic-box`, with mutex-guarded
+;; Wait-free fast-path protocol read backed by sole `atomic-box`, with mutex-guarded
 ;; lazy default initialization when unset.
 (def (gateway-state-handoff-proto gw)
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc))
-         (cur  (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl))))
+         (cur  (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl) 'acquire)))
     (or cur
         (with-completion-fifo-gate (.@ lc mtx)
-          (let ((again (or (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl))
-                           (unbox (.@ lc state-handoff-proto-box)))))
-            (if again
-              (begin
-                (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) again)
-                again)
+          (or (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl) 'acquire)
               (let ((p (state-handoff-proto-default)))
-                (set-box! (.@ lc state-handoff-proto-box) p)
-                (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) p)
-                p)))))))
+                (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) p 'release)
+                p))))))
 
 ;; Atomically install a validated protocol override and advance `proto-epoch`.
 (def (state-handoff-install-proto! gw nxt)
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc)))
     (with-completion-fifo-gate (.@ lc mtx)
-      (set-box! (.@ lc state-handoff-proto-box) nxt)
-      (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) nxt)
-      (atomic-fxbox-fetch-add! (state-handoff-ctrl-proto-reloads-atom ctrl) 1)
-      (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-proto-epoch-atom ctrl) 1) 1))))
+      (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) nxt 'release)
+      (atomic-fxbox-fetch-add! (state-handoff-ctrl-proto-reloads-atom ctrl) 1 'acquire-release)
+      (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-proto-epoch-atom ctrl) 1 'acquire-release) 1))))
 
 (def (state-handoff-node-id gw)
   (let* ((lc  (.@ gw lifecycle))
@@ -225,27 +218,19 @@
     (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-firewall-rejects-atom ctrl) 1) 1)))
 
 (def (state-handoff-record-tamper-reject! gw)
-  (let* ((lc   (.@ gw lifecycle))
-         (ctrl (%ctrl-for-lc lc))
-         (nxt  (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-tamper-rejects-atom ctrl) 1) 1)))
-    (with-completion-fifo-gate (.@ lc mtx)
-      (set-box! (.@ lc state-tamper-409-box) nxt))
-    nxt))
+  (let ((ctrl (%ctrl-for-lc (.@ gw lifecycle))))
+    (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-tamper-rejects-atom ctrl) 1 'acquire-release) 1)))
 
 ;; Synchronized sleep-state + resident-record lookup for state export.
 (def (state-handoff-store-export-lookup gw rid)
   (let ((lc (.@ gw lifecycle)))
     (with-completion-fifo-gate (.@ lc mtx)
-      (values (and (unbox (.@ lc sleeping-box)) #t)
+      (values (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0)
               (hash-get (unbox (.@ lc responses-store-box)) rid)))))
 
 (def (state-handoff-record-export! gw)
-  (let* ((lc   (.@ gw lifecycle))
-         (ctrl (%ctrl-for-lc lc))
-         (nxt  (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-exports-atom ctrl) 1) 1)))
-    (with-completion-fifo-gate (.@ lc mtx)
-      (set-box! (.@ lc state-exports-box) nxt))
-    nxt))
+  (let ((ctrl (%ctrl-for-lc (.@ gw lifecycle))))
+    (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-exports-atom ctrl) 1 'acquire-release) 1)))
 
 ;; Atomic cross-tenant overwrite firewall + bounded FIFO resident store import.
 ;; Returns 'imported, 'reimported, or 'tenant-conflict.
@@ -263,9 +248,8 @@
           'tenant-conflict)
          (existing
           (hash-put! store rid rec)
-          (let ((nxt (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-imports-atom ctrl) 1) 1)))
-            (set-box! (.@ lc state-imports-box) nxt))
-          (atomic-fxbox-fetch-add! (state-handoff-ctrl-reimports-atom ctrl) 1)
+          (atomic-fxbox-fetch-add! (state-handoff-ctrl-imports-atom ctrl) 1 'acquire-release)
+          (atomic-fxbox-fetch-add! (state-handoff-ctrl-reimports-atom ctrl) 1 'acquire-release)
           (atomic-fxbox-set! (state-handoff-ctrl-stored-count-atom ctrl) (hash-length store))
           'reimported)
          (else
@@ -292,8 +276,7 @@
           (%fifo-push! (state-handoff-ctrl-fifo-head-box ctrl)
                        (state-handoff-ctrl-fifo-tail-box ctrl)
                        rid)
-          (let ((nxt (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-imports-atom ctrl) 1) 1)))
-            (set-box! (.@ lc state-imports-box) nxt))
+          (atomic-fxbox-fetch-add! (state-handoff-ctrl-imports-atom ctrl) 1 'acquire-release)
           (atomic-fxbox-set! (state-handoff-ctrl-stored-count-atom ctrl) (hash-length store))
           'imported))))))
 
@@ -323,7 +306,7 @@
          (cap  (max 1 (atomic-fxbox-ref (state-handoff-ctrl-max-inventory-atom ctrl)))))
     (with-completion-fifo-gate (.@ lc mtx)
       (let* ((store    (unbox (.@ lc responses-store-box)))
-             (sleeping (and (unbox (.@ lc sleeping-box)) #t))
+             (sleeping (fx> (atomic-fxbox-ref (.@ lc sleep-word-atomic) 'acquire) 0))
              (total    (hash-length store))
              (out      '())
              (taken    0))

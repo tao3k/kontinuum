@@ -383,8 +383,17 @@ def main() -> int:
         r"rr-cursor-box|"
         r"%gw-read-counter|"
         r"in-flight-box|max-in-flight-box|serialized-count-box|"
-        r"barrier-armed-box|disconnect-aborts-box|last-disconn-sent-box"
+        r"barrier-armed-box|disconnect-aborts-box|last-disconn-sent-box|"
+        r"last-healthy-box|last-sleeping-box|"
+        r"policy-version-box|policy-snapshot-box|policy-version-atomic|"
+        r"state-migrations-box|"
+        r"sleeping-box|sleep-level-box|sleep-503-box|tenant-inflight-503-box|"
+        r"responses-seq-box|responses-hits-box|responses-misses-box|responses-cross-model-box|"
+        r"state-handoff-proto-box|state-exports-box|state-imports-box|state-tamper-409-box"
         r")(?![A-Za-z0-9_!?<>=-])"
+    )
+    rx_server_policy_box_shadow = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])policy-box(?![A-Za-z0-9_!?<>=-])"
     )
     rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
     rx_raw_port_lifecycle_subu8 = re.compile(
@@ -707,7 +716,9 @@ def main() -> int:
                             hardcoded_loopback_addr_outside_port.append((p, idx))
                         if rx_hardcoded_toolchain_bin.search(code):
                             hardcoded_toolchain_bin_outside_port.append((p, idx))
-                    if rx_dual_write_legacy_shadow.search(code):
+                    if rx_dual_write_legacy_shadow.search(code) or (
+                        p.startswith("server/") and rx_server_policy_box_shadow.search(code)
+                    ):
                         dual_write_legacy_shadow_state.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))

@@ -128,23 +128,17 @@
   (let ((nb (max 1 (length (cluster-router-backends r)))))
     (modulo (atomic-fxbox-ref (.@ r rr-cursor-atomic) 'acquire) nb)))
 
-;; Wait-free atomic health publication synced to legacy compatibility boxes.
+;; Wait-free atomic health publication on sole single-authority counters.
 (def (cluster-router-update-health-snapshot! r probes)
   (let-values (((healthy sleeping) (cluster-router-count-probe-health probes)))
     (atomic-fxbox-set! (.@ r last-healthy-atomic) healthy 'release)
     (atomic-fxbox-set! (.@ r last-sleeping-atomic) sleeping 'release)
-    (set-box! (.@ r last-healthy-box) healthy)
-    (set-box! (.@ r last-sleeping-box) sleeping)
     (values healthy sleeping)))
 
-;; Torn-free read of immutable `(policy . policy-version)` snapshot, reconciled
-;; with any snapshot restore written to legacy `policy-version-box`.
+;; Wait-free tear-free read of sole immutable `(policy . policy-version)` snapshot.
 (def (cluster-router-policy-snapshot r)
-  (let* ((snap (unbox (.@ r policy-snapshot-box)))
-         (pol  (car snap))
-         (ver  (cdr snap))
-         (lver (unbox (.@ r policy-version-box))))
-    (values pol (if (and (fixnum? lver) (fx> lver ver)) lver ver))))
+  (let ((snap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
+    (values (car snap) (cdr snap))))
 
 ;; Two-list amortized O(1) FIFO queue helpers for bounded `owner-map` eviction.
 (def (%fifo-push! qbox key)
@@ -225,10 +219,9 @@
     (with-exception-catcher
       (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
       (lambda ()
-        (let* ((snap (unbox (.@ r policy-snapshot-box)))
+        (let* ((snap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire))
                (base (car snap))
-               (lver (unbox (.@ r policy-version-box)))
-               (curv (if (and (fixnum? lver) (fx> lver (cdr snap))) lver (cdr snap)))
+               (curv (cdr snap))
                (nxt  (cond
                       ((and (string? p) (fx> (string-length p) 0))
                        (cluster-router-policy-load-file p base))
@@ -236,10 +229,7 @@
                        (cluster-router-policy-load-datum d base source: "admin-http"))
                       (else (error "missing_path_or_spec"))))
                (ver  (fx+ curv 1)))
-          (set-box! (.@ r policy-snapshot-box) (cons nxt ver))
-          (atomic-fxbox-set! (.@ r policy-version-atomic) ver 'release)
-          (set-box! (.@ r policy-box) nxt)
-          (set-box! (.@ r policy-version-box) ver)
+          (atomic-box-set! (.@ r policy-snapshot-atomic) (cons nxt ver) 'release)
           `((ok . #t) (status . 200)
             (policy-id . ,(.ref nxt 'policy-id))
             (policy-version . ,ver)
@@ -254,7 +244,7 @@
       health-rebalance-state traffic-gov-state rollout-state snapshot-state
       draining-map drained-map evacuations-box registrations-box deregistrations-box
       admin-token mtx running-box srv-port-box srv-thread-box
-      policy-box policy-version-box policy-snapshot-box policy-version-atomic
+      policy-snapshot-atomic
       handoff-proto-box rr-cursor-atomic
       owner-map owner-fifo-box owner-map-capacity owner-evictions-atomic
       lifecycle-atomic start-epochs-atomic stop-hooks-atomic active-handlers-atomic
@@ -262,8 +252,7 @@
       sse-streams-atomic sse-deltas-atomic sse-done-atomic
       failovers-atomic xtenant-rejects-atomic
       state-migrations-atomic state-migration-failures-atomic
-      last-healthy-atomic last-sleeping-atomic
-      last-healthy-box last-sleeping-box))
+      last-healthy-atomic last-sleeping-atomic))
   r)
 
 (def (make-cluster-router-epp
@@ -303,10 +292,7 @@
                      running-box:                   (box #f)
                      srv-port-box:                  (box #f)
                      srv-thread-box:                (box #f)
-                     policy-box:                    (box policy)
-                     policy-version-box:            (box 1)
-                     policy-snapshot-box:           (box (cons policy 1))
-                     policy-version-atomic:         (make-atomic-fxbox 1)
+                     policy-snapshot-atomic:        (make-atomic-box (cons policy 1))
                      handoff-proto-box:             (box (state-handoff-proto-default))
                      rr-cursor-atomic:              (make-atomic-fxbox 0)
                      owner-map:                     (make-hash-table)
@@ -328,36 +314,31 @@
                      state-migrations-atomic:       (make-atomic-fxbox 0)
                      state-migration-failures-atomic: (make-atomic-fxbox 0)
                      last-healthy-atomic:           (make-atomic-fxbox nb)
-                     last-sleeping-atomic:          (make-atomic-fxbox 0)
-                     last-healthy-box:              (box nb)
-                     last-sleeping-box:             (box 0))))
+                     last-sleeping-atomic:          (make-atomic-fxbox 0))))
     (%materialize-router-slots! r)))
 
 (def (cluster-router-stats-alist r)
   (let-values (((policy pver) (cluster-router-policy-snapshot r)))
-    (let* ((ha (atomic-fxbox-ref (.@ r last-healthy-atomic) 'acquire))
-           (hb (unbox (.@ r last-healthy-box)))
-           (healthy (if (and (fixnum? hb) (not (fx= ha hb))) hb ha)))
-      `((requests                 . ,(cluster-router-counter-ref r 'requests-atomic))
-        (affinity-hits            . ,(cluster-router-counter-ref r 'affinity-hits-atomic))
-        (spectral-routes          . ,(cluster-router-counter-ref r 'spectral-routes-atomic))
-        (sse-streams              . ,(cluster-router-counter-ref r 'sse-streams-atomic))
-        (sse-deltas               . ,(cluster-router-counter-ref r 'sse-deltas-atomic))
-        (sse-done                 . ,(cluster-router-counter-ref r 'sse-done-atomic))
-        (failovers                . ,(cluster-router-counter-ref r 'failovers-atomic))
-        (xtenant-rejects          . ,(cluster-router-counter-ref r 'xtenant-rejects-atomic))
-        (state-migrations         . ,(cluster-router-counter-ref r 'state-migrations-atomic))
-        (state-migration-failures . ,(cluster-router-counter-ref r 'state-migration-failures-atomic))
-        (owner-evictions          . ,(cluster-router-counter-ref r 'owner-evictions-atomic))
-        (start-epochs             . ,(cluster-router-counter-ref r 'start-epochs-atomic))
-        (stop-hooks               . ,(cluster-router-counter-ref r 'stop-hooks-atomic))
-        (active-handlers          . ,(cluster-router-counter-ref r 'active-handlers-atomic))
-        (healthy-backends         . ,healthy)
-        (sleeping-backends        . ,(cluster-router-counter-ref r 'last-sleeping-atomic))
-        (draining-backends        . ,(cluster-router-draining-count r))
-        (pool-version             . ,(unbox (.@ r pool-version-box)))
-        (proactive-evacuations    . ,(unbox (.@ r evacuations-box)))
-        (node-registrations       . ,(unbox (.@ r registrations-box)))
-        (node-deregistrations     . ,(unbox (.@ r deregistrations-box)))
-        (policy-version           . ,pver)
-        (policy-id                . ,(.ref policy 'policy-id))))))
+    `((requests                 . ,(cluster-router-counter-ref r 'requests-atomic))
+      (affinity-hits            . ,(cluster-router-counter-ref r 'affinity-hits-atomic))
+      (spectral-routes          . ,(cluster-router-counter-ref r 'spectral-routes-atomic))
+      (sse-streams              . ,(cluster-router-counter-ref r 'sse-streams-atomic))
+      (sse-deltas               . ,(cluster-router-counter-ref r 'sse-deltas-atomic))
+      (sse-done                 . ,(cluster-router-counter-ref r 'sse-done-atomic))
+      (failovers                . ,(cluster-router-counter-ref r 'failovers-atomic))
+      (xtenant-rejects          . ,(cluster-router-counter-ref r 'xtenant-rejects-atomic))
+      (state-migrations         . ,(cluster-router-counter-ref r 'state-migrations-atomic))
+      (state-migration-failures . ,(cluster-router-counter-ref r 'state-migration-failures-atomic))
+      (owner-evictions          . ,(cluster-router-counter-ref r 'owner-evictions-atomic))
+      (start-epochs             . ,(cluster-router-counter-ref r 'start-epochs-atomic))
+      (stop-hooks               . ,(cluster-router-counter-ref r 'stop-hooks-atomic))
+      (active-handlers          . ,(cluster-router-counter-ref r 'active-handlers-atomic))
+      (healthy-backends         . ,(cluster-router-counter-ref r 'last-healthy-atomic))
+      (sleeping-backends        . ,(cluster-router-counter-ref r 'last-sleeping-atomic))
+      (draining-backends        . ,(cluster-router-draining-count r))
+      (pool-version             . ,(unbox (.@ r pool-version-box)))
+      (proactive-evacuations    . ,(unbox (.@ r evacuations-box)))
+      (node-registrations       . ,(unbox (.@ r registrations-box)))
+      (node-deregistrations     . ,(unbox (.@ r deregistrations-box)))
+      (policy-version           . ,pver)
+      (policy-id                . ,(.ref policy 'policy-id)))))

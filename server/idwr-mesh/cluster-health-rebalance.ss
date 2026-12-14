@@ -37,6 +37,7 @@
         cluster-health-rebalance-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
@@ -312,7 +313,7 @@
                   (set-box! (.@ r pool-version-box) (+ (unbox (.@ r pool-version-box)) 1))))
               qadm)
             (set-box! (.@ hr sweeps-box) (+ (unbox (.@ hr sweeps-box)) 1))
-            (set-box! (.@ r last-healthy-box) eff-cnt)
+            (atomic-fxbox-set! (.@ r last-healthy-atomic) eff-cnt 'release)
             `((ok . #t)
               (sweeps . ,(unbox (.@ hr sweeps-box)))
               (healthy-backends . ,eff-cnt)
@@ -384,7 +385,7 @@
 (def (cluster-router-rebalance-cluster! r req-max-moves dry-run? probe-fn update-snap-fn)
   (let* ((hr      (%hr-state r))
          (hrproto (unbox (.@ hr proto-box)))
-         (policy  (unbox (.@ r policy-box)))
+         (policy  (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
          (hproto  (unbox (.@ r handoff-proto-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
@@ -542,8 +543,7 @@
                                           (when (> moved 0)
                                             (set-box! (.@ hr rebalance-moves-box)
                                                       (+ (unbox (.@ hr rebalance-moves-box)) moved))
-                                            (set-box! (.@ r state-migrations-box)
-                                                      (+ (unbox (.@ r state-migrations-box)) moved))
+                                            (atomic-fxbox-fetch-add! (.@ r state-migrations-atomic) moved 'acquire-release)
                                             (set-box! (.@ r pool-version-box)
                                                       (+ (unbox (.@ r pool-version-box)) 1)))
                                           (unbox (.@ r pool-version-box))))))

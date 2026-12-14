@@ -37,6 +37,7 @@
         cluster-state-snapshot-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
@@ -154,18 +155,19 @@
                        (if (and (router-aref res 'ok #f) (= (router-aref res 'status 502) 200))
                          (http-json-parse (router-aref res 'body ""))
                          (lp (cdr xs))))))))
-    (http-write-json-response conn "200 OK"
-      (cluster-state-snapshot-unified-interface-json
-        (unbox (.@ r policy-box))
-        (unbox (.@ r handoff-proto-box))
-        (unbox (.@ r membership-proto-box))
-        (unbox (.@ (.@ r health-rebalance-state) proto-box))
-        (traffic-governance-current-proto r)
-        (unbox (.@ (.@ r rollout-state) proto-box))
-        (unbox (.@ (.@ r snapshot-state) proto-box))
-        (unbox (.@ r policy-version-box))
-        (unbox (.@ r pool-version-box))
-        bproto))))
+    (let ((psnap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
+      (http-write-json-response conn "200 OK"
+        (cluster-state-snapshot-unified-interface-json
+          (car psnap)
+          (unbox (.@ r handoff-proto-box))
+          (unbox (.@ r membership-proto-box))
+          (unbox (.@ (.@ r health-rebalance-state) proto-box))
+          (traffic-governance-current-proto r)
+          (unbox (.@ (.@ r rollout-state) proto-box))
+          (unbox (.@ (.@ r snapshot-state) proto-box))
+          (cdr psnap)
+          (unbox (.@ r pool-version-box))
+          bproto)))))
 
 (def (make-cluster-state-snapshot-state (default-path #f))
   (.o proto-box:              (box (.call ClusterStateSnapshot. default-proto))
@@ -216,7 +218,7 @@
         ("cache_engine"          . "emmu-cache")
         ("generation"            . ,next-gen)
         ("pool_version"          . ,(unbox (.@ r pool-version-box)))
-        ("policy_version"        . ,(unbox (.@ r policy-version-box)))
+        ("policy_version"        . ,(cdr (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
         ("next_bidx"             . ,(unbox (.@ r next-bidx-box)))
         ("backends"              . ,b-list)
         ("owner_map"             . ,owners)
@@ -276,7 +278,7 @@
                   (backends-count . ,(length (hash-get payload "backends")))
                   (owners-count . ,(length (hash-get payload "owner_map")))
                   (pool-version . ,(unbox (.@ r pool-version-box)))
-                  (policy-version . ,(unbox (.@ r policy-version-box)))
+                  (policy-version . ,(cdr (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
                   (canary-weight-percent . ,(vector-ref (traffic-governance-canary-snapshot r) 2)))))))))))
 
 (def (cluster-state-snapshot-verify-file path)
@@ -457,8 +459,10 @@
         (set-box! (.@ r backends-box) backends)
         (set-box! (.@ r next-bidx-box) (max (http-json-extract-int payload "next_bidx" (+ max-idx 1)) (+ max-idx 1)))
         (set-box! (.@ r pool-version-box) (max 1 (http-json-extract-int payload "pool_version" 1)))
-        (set-box! (.@ r policy-version-box) (max 1 (http-json-extract-int payload "policy_version" 1)))
-        (set-box! (.@ r last-healthy-box) (length backends))
+        (let* ((cur-snap (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire))
+               (new-ver  (max 1 (http-json-extract-int payload "policy_version" 1))))
+          (atomic-box-set! (.@ r policy-snapshot-atomic) (cons (car cur-snap) new-ver) 'release))
+        (atomic-fxbox-set! (.@ r last-healthy-atomic) (length backends) 'release)
         (for-each (lambda (k) (hash-remove! omap k)) (hash-keys omap))
         (for-each (lambda (kv) (hash-put! omap (car kv) (cdr kv))) owner-pairs)
         (traffic-governance-install-canary! r (http-json-extract-str payload "canary_target" "") cw-val)
@@ -486,7 +490,7 @@
           `((ok . #t) (status . 200) (restored-from . ,restored-from) (generation . ,gen)
             (seal-hex . ,seal-hex) (backends-count . ,(length backends)) (owners-count . ,o-cnt)
             (pool-version . ,(unbox (.@ r pool-version-box)))
-            (policy-version . ,(unbox (.@ r policy-version-box)))
+            (policy-version . ,(cdr (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
             (canary-target . ,(vector-ref csnap 1))
             (canary-weight-percent . ,(vector-ref csnap 2))))))))
 

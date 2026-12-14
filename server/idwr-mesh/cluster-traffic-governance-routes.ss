@@ -22,6 +22,7 @@
   cluster-traffic-governance-try-http-route!)
 
 (import (only-in :clan/poo/object .def .@ .ref .call)
+        :std/sync/atomic
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -149,12 +150,13 @@
             decode-req status-line json-resp format-metrics))
 
 (def (cluster-traffic-governance-handle-interface! r conn bearer)
-  (let* ((policy  (unbox (.@ r policy-box)))
+  (let* ((psnap   (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire))
+         (policy  (car psnap))
          (hproto  (unbox (.@ r handoff-proto-box)))
          (mproto  (unbox (.@ r membership-proto-box)))
          (hrproto (unbox (.@ (.@ r health-rebalance-state) proto-box)))
          (tgproto (traffic-governance-current-proto r))
-         (ver     (unbox (.@ r policy-version-box)))
+         (ver     (cdr psnap))
          (pver    (unbox (.@ r pool-version-box)))
          (bproto  (let lp ((xs (cluster-router-backends r)))
                     (if (null? xs) #f

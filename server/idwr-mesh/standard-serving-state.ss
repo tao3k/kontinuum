@@ -119,29 +119,21 @@
           (set-box! tail-box '()))
         item))))
 
-(def (%initial-sleep-word lc)
-  (let ((slp (unbox (.@ lc sleeping-box)))
-        (lvl (unbox (.@ lc sleep-level-box))))
-    (cond
-     ((not slp) +standard-sleep-awake+)
-     ((and (fixnum? lvl) (fx= lvl 2)) +standard-sleep-level-two+)
-     (else +standard-sleep-level-one+))))
-
 (def (%state-for-lc lc)
   (with-completion-fifo-gate %lc-state-mu
     (or (hash-get %lc-state-tbl lc)
         (let* ((store (unbox (.@ lc responses-store-box)))
                (st (make-standard-protocol-state
-                     (make-atomic-fxbox (%initial-sleep-word lc))
+                     (.@ lc sleep-word-atomic)
                      (make-atomic-fxbox 0)
-                     (make-atomic-fxbox (unbox (.@ lc sleep-503-box)))
-                     (make-atomic-fxbox (unbox (.@ lc tenant-inflight-503-box)))
+                     (.@ lc sleep-503-atomic)
+                     (.@ lc tenant-inflight-503-atomic)
                      (make-atomic-fxbox 0)
                      (make-atomic-fxbox 0)
-                     (make-atomic-fxbox (unbox (.@ lc responses-seq-box)))
-                     (make-atomic-fxbox (unbox (.@ lc responses-hits-box)))
-                     (make-atomic-fxbox (unbox (.@ lc responses-misses-box)))
-                     (make-atomic-fxbox (unbox (.@ lc responses-cross-model-box)))
+                     (.@ lc responses-seq-atomic)
+                     (.@ lc responses-hits-atomic)
+                     (.@ lc responses-misses-atomic)
+                     (.@ lc responses-cross-model-atomic)
                      (make-atomic-fxbox 0)
                      (make-atomic-fxbox (hash-length store))
                      (make-atomic-fxbox +standard-default-max-responses+)
@@ -196,10 +188,8 @@
                            (cur (or (hash-get tbl tok) 0)))
                       (if (fx>= cur cap)
                         (begin
-                          (set-box! (.@ lc tenant-inflight-503-box)
-                                    (fx+ (unbox (.@ lc tenant-inflight-503-box)) 1))
                           (atomic-fxbox-fetch-add!
-                            (standard-protocol-state-inflight-rejects-atom st) 1)
+                            (standard-protocol-state-inflight-rejects-atom st) 1 'acquire-release)
                           `((ok . #f) (status . 503) (retry-after . 1)
                             (error . "tenant_concurrency_limit_exceeded")
                             (max-inflight . ,cap) (active-inflight . ,cur)))
@@ -251,23 +241,21 @@
       (level    . ,word)
       (epoch    . ,epoch))))
 
-;; Wait-free fast path when awake; synchronized rejection counter when sleeping.
+;; Wait-free fast path when awake; wait-free atomic rejection counter when sleeping.
 (def (standard-sleep-check-503! gw)
   (let* ((lc   (.@ gw lifecycle))
          (st   (%state-for-lc lc))
-         (word (atomic-fxbox-ref (standard-protocol-state-sleep-word-atom st))))
+         (word (atomic-fxbox-ref (standard-protocol-state-sleep-word-atom st) 'acquire)))
     (if (fx= word +standard-sleep-awake+)
       #f
-      (let ((mtx (.@ lc mtx)))
-        (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-rejects-atom st) 1)
-        (with-completion-fifo-gate mtx
-          (set-box! (.@ lc sleep-503-box) (fx+ (unbox (.@ lc sleep-503-box)) 1)))
+      (begin
+        (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-rejects-atom st) 1 'acquire-release)
         (list "503 Service Unavailable"
               (standard-openai-error-hash "server_error" "server_sleeping"
                                           "Server is sleeping; invoke POST /wake_up to resume.")
               '(("Retry-After" . "1")))))))
 
-;; Serialized sleep transition (`gpu-mutex -> lc.mtx`) updating packed atomic word + legacy boxes.
+;; Serialized sleep transition (`gpu-mutex -> lc.mtx`) updating sole packed atomic word.
 (def (standard-sleep-enter! gw lvl checkpoint-fn)
   (let* ((lc   (.@ gw lifecycle))
          (st   (%state-for-lc lc))
@@ -279,13 +267,11 @@
     (with-completion-fifo-gate gm
       (let ((ck (checkpoint-fn)))
         (with-completion-fifo-gate mtx
-          (set-box! (.@ lc sleeping-box) #t)
-          (set-box! (.@ lc sleep-level-box) word)
-          (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) word)
-          (let ((ep (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-epoch-atom st) 1) 1)))
+          (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) word 'release)
+          (let ((ep (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-epoch-atom st) 1 'acquire-release) 1)))
             (values ck word ep)))))))
 
-;; Serialized wake-up transition (`gpu-mutex -> lc.mtx`) updating packed atomic word + legacy boxes.
+;; Serialized wake-up transition (`gpu-mutex -> lc.mtx`) updating sole packed atomic word.
 (def (standard-sleep-wake! gw rehydrate-fn)
   (let* ((lc  (.@ gw lifecycle))
          (st  (%state-for-lc lc))
@@ -296,21 +282,14 @@
                   (lambda (_e) '((ok . #t) (rehydrated-sessions . 0)))
                   rehydrate-fn)))
         (with-completion-fifo-gate mtx
-          (set-box! (.@ lc sleeping-box) #f)
-          (set-box! (.@ lc sleep-level-box) 0)
-          (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) +standard-sleep-awake+)
-          (let ((ep (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-epoch-atom st) 1) 1)))
+          (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) +standard-sleep-awake+ 'release)
+          (let ((ep (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-epoch-atom st) 1 'acquire-release) 1)))
             (values rh ep)))))))
 
-;; Wait-free atomic response sequence allocator (mirrors `lc.responses-seq-box`).
+;; Wait-free sole-authority atomic response sequence allocator.
 (def (standard-responses-next-seq! gw)
-  (let* ((lc  (.@ gw lifecycle))
-         (st  (%state-for-lc lc))
-         (seq (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-responses-seq-atom st) 1) 1)))
-    (with-completion-fifo-gate (.@ lc mtx)
-      (when (fx> seq (unbox (.@ lc responses-seq-box)))
-        (set-box! (.@ lc responses-seq-box) seq)))
-    seq))
+  (let ((st (%state-for-lc (.@ gw lifecycle))))
+    (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-responses-seq-atom st) 1 'acquire-release) 1)))
 
 (def (standard-responses-store-get gw rid)
   (let* ((lc  (.@ gw lifecycle))
@@ -354,16 +333,10 @@
           (atomic-fxbox-set! (standard-protocol-state-responses-stored-atom st)
                              (hash-length store))))
       (if (string=? cache-st "MISS")
-        (begin
-          (set-box! (.@ lc responses-misses-box) (fx+ (unbox (.@ lc responses-misses-box)) 1))
-          (atomic-fxbox-fetch-add! (standard-protocol-state-responses-misses-atom st) 1))
-        (begin
-          (set-box! (.@ lc responses-hits-box) (fx+ (unbox (.@ lc responses-hits-box)) 1))
-          (atomic-fxbox-fetch-add! (standard-protocol-state-responses-hits-atom st) 1)))
+        (atomic-fxbox-fetch-add! (standard-protocol-state-responses-misses-atom st) 1 'acquire-release)
+        (atomic-fxbox-fetch-add! (standard-protocol-state-responses-hits-atom st) 1 'acquire-release))
       (when cross-model?
-        (set-box! (.@ lc responses-cross-model-box)
-                  (fx+ (unbox (.@ lc responses-cross-model-box)) 1))
-        (atomic-fxbox-fetch-add! (standard-protocol-state-responses-xm-atom st) 1)))))
+        (atomic-fxbox-fetch-add! (standard-protocol-state-responses-xm-atom st) 1 'acquire-release)))))
 
 (def (standard-responses-store-delete! gw rid)
   (let* ((lc  (.@ gw lifecycle))
@@ -406,7 +379,7 @@
             (cdr (assoc 'tokens pol))))
         `((policy-active . ,(if pol 1 0))
           (policy-ver    . ,(unbox (.@ lc auth-policy-version-box)))
-          (c503          . ,(unbox (.@ lc tenant-inflight-503-box)))
+          (c503          . ,(atomic-fxbox-ref (.@ lc tenant-inflight-503-atomic) 'acquire))
           (tenants       . ,rows))))))
 
 ;; Wait-free atomic telemetry snapshot (`O(1)`, zero locks).
