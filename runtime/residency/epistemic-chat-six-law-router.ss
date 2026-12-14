@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/routed-attention-driver
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-                 jacobi-metal-driver-tenc)
+                 jacobi-device-driver-tenc)
         :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
@@ -296,7 +296,7 @@
        (input-tok : :fixnum)) => six-law-silicon-execution-receipt
   (using (r rt :- epistemic-chat-six-law-router)
     (let* ((prog (model-session-graph (epistemic-chat-driver-sess r.chat-drv)))
-           (tenc (jacobi-metal-driver-tenc (epistemic-chat-driver-jdrv r.chat-drv)))
+           (tenc (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv r.chat-drv)))
            (st4  (make-u32vector 4 0)))
       (routed-attn-bank-set-track! r.bank routing-track)
       (routed-attn-bank-reset-silicon-stats! r.bank)

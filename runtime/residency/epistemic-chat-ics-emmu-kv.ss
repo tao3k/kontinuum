@@ -30,7 +30,7 @@
         (only-in :tao3k/kontinuum/runtime/oopp-prefill/six-law-prefill
                  six-law-compute-prefill-bpat)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-                 jacobi-metal-driver-tenc)
+                 jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
                  mb-pool-reset!
                  suffix-drafter-reset!)
@@ -97,7 +97,7 @@
     (set! (epistemic-chat-driver-drafter-seeded? drv) #t)
     (epistemic-session-warmup-decode-psos!
       (model-session-graph (epistemic-chat-driver-sess drv))
-      (jacobi-metal-driver-tenc (epistemic-chat-driver-jdrv drv))
+      (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv))
       '(1 2 4 8 16)))
   (void))
 

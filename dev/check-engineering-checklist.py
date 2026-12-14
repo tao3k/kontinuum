@@ -362,6 +362,22 @@ def main() -> int:
     slab_lifecycle_gossip_abduction_legacy_shackles = []
     atomic_lifecycle_cluster_timeline_legacy_shackles = []
     single_authority_emmu_inline_counter_track_shackles = []
+    device_agnostic_decode_actuator_jacobi_telemetry_shackles = []
+    rx_device_agnostic_decode_actuator_jacobi_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"make-metal-graph-decode-backend|"
+        r"make-metal-continuation-forward-fn|"
+        r"jacobi-metal-driver(?:-reset!|-stats|-[A-Za-z0-9_!?<>-]+)?|"
+        r"create-jacobi-metal-driver|"
+        r"jacobi-metal-seed-tokens!|"
+        r"jacobi-metal-observe-external-tokens!|"
+        r"jacobi-metal-draft-v!|"
+        r"jacobi-metal-exec-wave!|"
+        r"jacobi-metal-set-quotient!|"
+        r"JacobiMetalDriver\.|"
+        r"holographic-moe-corouter-read-silicon-stats!"
+        r")(?![A-Za-z0-9_!?<>=-])"
+    )
     rx_atomic_lifecycle_cluster_timeline_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"emmu-native-arena-closed\?-set!|"
@@ -842,6 +858,22 @@ def main() -> int:
                         or "(not (eq? (current-oopp-verify-track) +six-law-track-flat-strict-zero-ulp+))" in code
                     ):
                         single_authority_emmu_inline_counter_track_shackles.append((p, idx))
+                    if rx_device_agnostic_decode_actuator_jacobi_shackles.search(code):
+                        device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
+                    if p == "runtime/decode/engine.ss" and (
+                        "device-wave-actuator" in code
+                        or "graph-pipeline-objects" in code
+                        or "(with-catch void (lambda () (.call act" in code
+                        or "(with-catch (lambda (_e) #f) (lambda () (.call act" in code
+                    ):
+                        device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
+                    if p == "runtime/decode/features/jacobi-lookahead/objects.ss" and re.search(
+                        r"\(\s*(?:jacobi-metal-driver|create-metal-driver|metal-seed-tokens!|metal-observe-external!|metal-draft-v!|metal-exec-wave!|metal-driver-stats)\s*:=",
+                        code,
+                    ):
+                        device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
+                    if p == "runtime/decode/holographic-moe-corouter.ss" and "read-silicon-stats!:" in code:
+                        device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1228,6 +1260,20 @@ def main() -> int:
         else:
             single_authority_emmu_inline_counter_track_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("runtime/decode/engine.ss", ("(.has? actuator .enable-exact-lmhead-pruner!)", "(.has? act .pruner-stats)")),
+        ("runtime/decode/features/jacobi-lookahead/device-driver.ss", ("(defstruct jacobi-device-driver", "(struct-out jacobi-device-driver)")),
+        ("runtime/decode/holographic-moe-corouter.ss", ("holographic-moe-corouter-read-full-silicon-stats!", "read-full-stats!:")),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            device_agnostic_decode_actuator_jacobi_telemetry_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1305,6 +1351,7 @@ def main() -> int:
         f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={len(slab_lifecycle_gossip_abduction_legacy_shackles)} "
         f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={len(atomic_lifecycle_cluster_timeline_legacy_shackles)} "
         f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={len(single_authority_emmu_inline_counter_track_shackles)} "
+        f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={len(device_agnostic_decode_actuator_jacobi_telemetry_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1640,6 +1687,10 @@ def main() -> int:
     if single_authority_emmu_inline_counter_track_shackles:
         hard_failures.append(
             f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={single_authority_emmu_inline_counter_track_shackles[:10]}"
+        )
+    if device_agnostic_decode_actuator_jacobi_telemetry_shackles:
+        hard_failures.append(
+            f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={device_agnostic_decode_actuator_jacobi_telemetry_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

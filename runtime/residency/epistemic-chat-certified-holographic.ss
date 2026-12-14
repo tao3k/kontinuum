@@ -101,8 +101,8 @@
        sink-blocks:  (sink-blks : :fixnum := 2)
        local-blocks: (local-blks : :fixnum := 2))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-certified-super32-bank drv))
            (bank (or cur
                      (certified-super32-bank-discover!
@@ -136,7 +136,7 @@
           (certified-super32-bank-set-certificate! (:- b certified-super32-bank) cert))
         (when cr
           (holographic-moe-corouter-set-certificate! (:- cr holographic-moe-corouter) cert))
-        (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv))
+        (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv))
         #t))))
 
 ;; Upload `OrgContext` / `ISO GQL` Causal-Star anchor blocks into `drv`'s attached bank.
@@ -152,7 +152,7 @@
 (def (epistemic-chat-detach-certified-super32! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((b    (c4-rewriter-stack-certified-super32 d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (certified-super32-bank? b)
         (c4-rewriter-stack-set-certified-super32! d.c4-stack tenc #f)
         (certified-super32-bank-free! (:- b certified-super32-bank)))))
@@ -184,8 +184,8 @@
 ;; `post-op-hook` plane (auto-skips with `0 B` GPU alloc on dense models!).
 (def (epistemic-chat-attach-holographic-tap! (drv : epistemic-chat-driver))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-holographic-tap drv))
            (tap  (or cur (holographic-router-tap-discover! prog))))
       (if (or (not (holographic-router-tap? tap))
@@ -207,7 +207,7 @@
 (def (epistemic-chat-detach-holographic-tap! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((tap  (c4-rewriter-stack-holographic-tap d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (holographic-router-tap? tap)
         (c4-rewriter-stack-set-holographic-tap! d.c4-stack tenc #f)
         (holographic-router-tap-free! (:- tap holographic-router-tap)))))
@@ -231,8 +231,8 @@
        certificate: (cert ZeroUlpExactCert.)
        spine-rows:  (spine-rows : :fixnum := 1))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-holographic-moe-corouter drv))
            (cr   (or cur (holographic-moe-corouter-discover!
                            prog certificate: cert spine-rows: spine-rows))))
@@ -261,7 +261,7 @@
                (ep0  (holographic-moe-corouter-cert-epoch c))
                (nset (holographic-moe-corouter-upload-coords! c coords)))
           (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
-            (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv)))
+            (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv)))
           nset)))))
 
 ;; Clear Planes 1 & 2 rolling SLC working-set ring on turn/tenant reset (`0` bleed!).
@@ -283,7 +283,7 @@
                (ep0 (holographic-moe-corouter-cert-epoch c)))
           (holographic-moe-corouter-set-slc-ring-enabled! c on?)
           (when (not (fx= ep0 (holographic-moe-corouter-cert-epoch c)))
-            (c4-rewriter-stack-sync! d.c4-stack (jacobi-metal-driver-tenc d.jdrv)))
+            (c4-rewriter-stack-sync! d.c4-stack (jacobi-device-driver-tenc d.jdrv)))
           #t)))))
 
 ;; Feed live wave Shannon predictive entropy (`h-bits`) into `gov` (`EntropyCertificateContinuumGovernor.`)
@@ -302,7 +302,7 @@
 (def (epistemic-chat-detach-holographic-moe-corouter! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((cr   (c4-rewriter-stack-holographic-moe-cr d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (holographic-moe-corouter? cr)
         (c4-rewriter-stack-set-holographic-moe-corouter! d.c4-stack tenc #f)
         (holographic-moe-corouter-free! (:- cr holographic-moe-corouter)))))
@@ -328,8 +328,8 @@
 ;; `C4RewriterStack.` `post-op-hook` plane (works identically on dense AND MoE models!).
 (def (epistemic-chat-attach-logit-entropy-sensor! (drv : epistemic-chat-driver))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-logit-entropy-sensor drv))
            (sens (or cur (logit-entropy-sensor-discover! prog))))
       (if (or (not (logit-entropy-sensor? sens))
@@ -345,7 +345,7 @@
 (def (epistemic-chat-detach-logit-entropy-sensor! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((sens (c4-rewriter-stack-logit-entropy-sens d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (logit-entropy-sensor? sens)
         (c4-rewriter-stack-set-logit-entropy-sensor! d.c4-stack tenc #f)
         (logit-entropy-sensor-free! (:- sens logit-entropy-sensor)))))

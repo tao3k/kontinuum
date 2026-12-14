@@ -6,7 +6,10 @@
 ;;; Recurrent/KV Reconcile Property-Based, Multi-Backend Portability & Live Device Suite.
 
 (import :std/test
-        (only-in :clan/poo/object .o .@)
+        (only-in :clan/poo/object .o .@ .call)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 active-graph-pipeline-profile)
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
@@ -333,8 +336,10 @@
         (when (and gguf tokp (file-exists? gguf) (file-exists? tokp))
           (let* ((sess   (open-model-session gguf 512 tokp))
                  (prog   (model-session-graph sess))
+                 (_stg   (.call (active-graph-pipeline-profile) .stage-all! prog))
                  (eos    (model-session-eos-ids sess))
-                 (bk     (make-metal-graph-decode-backend prog eos #f #t #f #f #f #t))
+                 (act-w  (make-metal-wave-actuator prog))
+                 (bk     (make-actuator-decode-backend act-w eos #f #f #f #f #f #t))
                  (act    (make-device-stratum-actuator-iface prog bk #f 1000000 #f 0))
                  (prompt "Write two independent helper constants and a summary expression.")
                  (edges  (list (make-mcone-dep-edge 0 2 'symbol-def)

@@ -70,7 +70,7 @@
        serial-b1-ref-tps: (serial-b1-ref-tps : :flonum := 50.0))
   (using (d drv :- epistemic-chat-driver)
     (let* ((%prog (model-session-graph d.sess))
-           (%tenc (jacobi-metal-driver-tenc d.jdrv))
+           (%tenc (jacobi-device-driver-tenc d.jdrv))
            (%eos  (%filtered-eos-ids d.sess))
            (%b1b  (entropy-tree-governor-b1-bytes
                     (epistemic-wave-session-entropy-gov d.wave-sess)))
@@ -128,7 +128,7 @@
        serial-b1-ref-tps: (serial-b1-ref-tps : :flonum := 50.0))
   (using (d drv :- epistemic-chat-driver)
     (let* ((prog (model-session-graph d.sess))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (eos  (%filtered-eos-ids d.sess))
            (b1b  (entropy-tree-governor-b1-bytes
                    (epistemic-wave-session-entropy-gov d.wave-sess)))

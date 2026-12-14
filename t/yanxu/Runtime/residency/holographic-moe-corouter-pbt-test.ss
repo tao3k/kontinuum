@@ -184,11 +184,13 @@
                         (do ((i 0 (fx+ i 1))) ((fx>= i (fx* 8 K)))
                           (check (f32->u32-bits (f32vector-ref got i))
                                  => (f32->u32-bits (f32vector-ref ws0 i))))
-                        (let-values (((raw kept holo _resc)
-                                      (holographic-moe-corouter-read-silicon-stats! cr)))
+                        (let-values (((raw kept holo _resc slc swr)
+                                      (holographic-moe-corouter-read-full-silicon-stats! cr)))
                           (check raw => 0)
                           (check kept => 0)
-                          (check holo => 0))))
+                          (check holo => 0)
+                          (check slc => 0)
+                          (check swr => 0))))
 
                     ;; 2. HM-2 + HM-3 + HM-5 + HM-6 under `is_tree = 2` (`M-Cone`) across `B in {4, 8, 12, 16}`!
                     (for-each
@@ -208,8 +210,8 @@
                                   (holographic-moe-corouter-reset-silicon-stats! cr)
                                   (%dispatch-coroute! prog cr b-ids b-w B K E 1 a-q16 1 1 flq16)
                                   (gpu-prog-read-f32! prog b-w 0 got1 (fx* B K))
-                                  (let-values (((raw1 kept1 holo1 _r1)
-                                                (holographic-moe-corouter-read-silicon-stats! cr)))
+                                  (let-values (((raw1 kept1 holo1 _r1 _slc1 _swr1)
+                                                (holographic-moe-corouter-read-full-silicon-stats! cr)))
                                     ;; HM-6 Strict BPAT Dominance
                                     (check (fx<= kept1 raw1) => #t)
                                     (check (fx> raw1 0) => #t)
@@ -245,8 +247,8 @@
                                   (holographic-moe-corouter-reset-silicon-stats! cr)
                                   (%dispatch-coroute! prog cr b-ids b-w B K E 2 a-q16 1 1 flq16)
                                   (gpu-prog-read-f32! prog b-w 0 got2 (fx* B K))
-                                  (let-values (((raw2 kept2 holo2 _r2)
-                                                (holographic-moe-corouter-read-silicon-stats! cr)))
+                                  (let-values (((raw2 kept2 holo2 _r2 _slc2 _swr2)
+                                                (holographic-moe-corouter-read-full-silicon-stats! cr)))
                                     (check (fx<= kept2 raw2) => #t)
                                     (check holo2 => 0)))))) ;; ZERO cross-layer bleed from layer 1!
                           (list ArgmaxInvariantCert. BoundedKlCert.)))

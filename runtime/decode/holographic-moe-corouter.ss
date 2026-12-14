@@ -53,7 +53,6 @@
   holographic-moe-corouter-clear-coords!
   holographic-moe-corouter-clear-slc-ring!
   holographic-moe-corouter-reset-silicon-stats!
-  holographic-moe-corouter-read-silicon-stats!
   holographic-moe-corouter-read-full-silicon-stats!
   holographic-moe-corouter-install!
   holographic-moe-corouter-restore!
@@ -323,12 +322,6 @@
                 (u32vector-ref c.stats-u32 4)
                 (u32vector-ref c.stats-u32 5))))))
 
-;; Backward-compatible 4-value silicon stats reader: `(values raw kept holo-org rescues)`.
-(def (holographic-moe-corouter-read-silicon-stats! (cr : holographic-moe-corouter))
-  (let-values (((raw kept org resc _slc _swr)
-                (holographic-moe-corouter-read-full-silicon-stats! cr)))
-    (values raw kept org resc)))
-
 ;; Install 1-CB 100% Dyadic Tape-Cached `post-op-hook` firing `kont_holo_moe_coroute_b`
 ;; immediately after `+mg-op-router-topk+` whenever `4 <= B <= 16` AND certificate is
 ;; non-exact (`alpha_q16 > 0`).
@@ -441,7 +434,6 @@
   clear-coords!:          holographic-moe-corouter-clear-coords!
   clear-slc-ring!:        holographic-moe-corouter-clear-slc-ring!
   reset-silicon-stats!:   holographic-moe-corouter-reset-silicon-stats!
-  read-silicon-stats!:    holographic-moe-corouter-read-silicon-stats!
   read-full-stats!:       holographic-moe-corouter-read-full-silicon-stats!
   install!:               holographic-moe-corouter-install!
   restore!:               holographic-moe-corouter-restore!

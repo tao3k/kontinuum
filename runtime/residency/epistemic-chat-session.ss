@@ -106,7 +106,7 @@
 (defstruct epistemic-chat-driver
   (sess
    (cartridge       : cross-turn-cartridge-manager)
-   (jdrv            : jacobi-metal-driver)
+   (jdrv            : jacobi-device-driver)
    (wave-sess       : epistemic-wave-session)
    (grammar-reg     : :t)
    (bpe-codec       : :t)
@@ -263,7 +263,7 @@
                              (begin (dflash-engine-install-tap-hook! df tenc) df)))))
          (eff-sl (or sub-ms-slot
                      (and (not keg3-path) (not dflash) (make-native-mtp-sub-ms-draft-slot sess))))
-         (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
+         (jdrv   (create-jacobi-device-driver g tenc max-j: 0 init-budget: 0
                                              pruner-opt: prn sub-ms-slot: eff-sl
                                              quotient-opt: qsess))
          (tjb    (cond
@@ -351,7 +351,7 @@
                    policy: policy normalizer: normalizer))
                 (else (error "epistemic-chat-set-verify-mode!: unknown verify-mode" mode)))))
       (set! d.quotient-sess qs)
-      (jacobi-metal-set-quotient! d.jdrv qs)
+      (jacobi-device-set-quotient! d.jdrv qs)
       (when (trace-jit-wave-bridge? d.trace-jit)
         (trace-jit-bridge-set-quotient! (:- d.trace-jit trace-jit-wave-bridge) qs))
       mode)))
@@ -426,7 +426,7 @@
       (pb-session-discard-pending-r1! d.wave-sess)
       (pb-session-flush! d.wave-sess #t)
       (let* ((prog   (model-session-graph d.sess))
-             (tenc   (jacobi-metal-driver-tenc d.jdrv))
+             (tenc   (jacobi-device-driver-tenc d.jdrv))
              (plan   (cross-turn-plan-prefill d.cartridge s32 n-pf))
              (act    (cross-turn-prefill-plan-action plan))
              (eff-st (epistemic-prefill-resolve-start!
@@ -583,7 +583,7 @@
           (when (and (pair? xs) (fx< j in-n))
             (s32vector-set! sync-v j (:- (car xs) :fixnum))
             (flp (cdr xs) (fx+ j 1))))
-        (gpu-prog-sync-forced-span! (model-session-graph d.sess) (jacobi-metal-driver-tenc d.jdrv) sync-v in-n 0)
+        (gpu-prog-sync-forced-span! (model-session-graph d.sess) (jacobi-device-driver-tenc d.jdrv) sync-v in-n 0)
         (cross-turn-record-committed-span! d.cartridge sync-v 0 in-n))
       (set! d.cur-tok (:- (list-ref itoks (fx- in-n 1)) :fixnum)))
     in-n))
@@ -648,7 +648,7 @@
               (let ((pos (gpu-prog-pos (model-session-graph d.sess)))
                     (sb  (:- d.super32-bank super32-layer-bank)))
                 (when (and (fx>= pos 1024) (super32-layer-bank-has-admissible-layer? sb pos))
-                  (super32-layer-bank-prepare-wave! sb pos 1 tenc: (jacobi-metal-driver-tenc d.jdrv)))))
+                  (super32-layer-bank-prepare-wave! sb pos 1 tenc: (jacobi-device-driver-tenc d.jdrv)))))
             (let-values (((n-acc nanf reg) (pb-session-step! d.wave-sess cur acc rem)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (%finish-turn! d emitted n-em t0 (fx+ nan-c (fxmax 1 nanf)) #f)
@@ -714,7 +714,7 @@
     (pb-session-discard-pending-r1! d.wave-sess)
     (pb-session-flush! d.wave-sess #t)
     (let* ((prog    (model-session-graph d.sess))
-           (tenc    (jacobi-metal-driver-tenc d.jdrv))
+           (tenc    (jacobi-device-driver-tenc d.jdrv))
            (vocab-n (model-session-vocab-size d.sess))
            (eos-ids (filter (lambda (id)
                               (not (and (fx>= id 0) (fx< id vocab-n)

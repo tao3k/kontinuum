@@ -31,7 +31,7 @@
 ;;;      deliberately mismatched cartridge into `active` and proves live Metal 3
 ;;;      target wave verification STILL commits exact `T_exact` (`0` KV corruption)!
 ;;;   6. Opt-In `Canonical-Quotient-0-ULP` live Metal 3 verification via
-;;;      `jacobi-metal-set-quotient!` (`quotient-verify-table-idempotent? = #t`).
+;;;      `jacobi-device-set-quotient!` (`quotient-verify-table-idempotent? = #t`).
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutexes, ZERO hardcoded host paths, ZERO mocks.
 
@@ -305,7 +305,7 @@
                     (let* ((prompt-p1 (s32vector 40 41 42 43 0 1 2 3 4 5))
                            (prompt-p2 (s32vector 52 53 54 55 0 1 2 3 4 5))
                            ;; Baseline cold `B=1` without Trace-JIT (`32` tokens = `2 x B=16` exact tiles!)
-                           (jdrv-base (create-jacobi-metal-driver prog-a tenc-a max-j: 0 init-budget: 0))
+                           (jdrv-base (create-jacobi-device-driver prog-a tenc-a max-j: 0 init-budget: 0))
                            (ws-base   (create-epistemic-wave-session jdrv-base trace-jit-opt: #f)))
                       (let-values (((exact-toks base-waves base-tj)
                                     (%run-live-session-turn! ws-base prog-a tenc-a prompt-p1 32)))
@@ -319,7 +319,7 @@
                         (let* ((tjb-a  (create-trace-jit-wave-bridge
                                          prog-opt: prog-a anchor-window: 6 promote-hits: 2
                                          learn-stride: 1))
-                               (jdrv-a (create-jacobi-metal-driver prog-a tenc-a max-j: 0 init-budget: 0))
+                               (jdrv-a (create-jacobi-device-driver prog-a tenc-a max-j: 0 init-budget: 0))
                                (ws-a   (create-epistemic-wave-session jdrv-a trace-jit-opt: tjb-a)))
                           (check (trace-jit-wave-bridge-learn-span-len tjb-a) => 15)
                           (do ((sess-i 0 (fx+ sess-i 1))) ((fx>= sess-i 8))
@@ -342,7 +342,7 @@
                                              learn-stride: 1))
                                    (tjb-alien (create-trace-jit-wave-bridge
                                                 model-fingerprint: fp-alien anchor-window: 6))
-                                   (jdrv-b (create-jacobi-metal-driver prog-b tenc-b max-j: 0 init-budget: 0))
+                                   (jdrv-b (create-jacobi-device-driver prog-b tenc-b max-j: 0 init-budget: 0))
                                    (ws-b   (create-epistemic-wave-session jdrv-b trace-jit-opt: tjb-b))
                                    (f0     (car frames)))
                               (check (trace-jit-wave-bridge-learn-span-len tjb-b) => 15)
@@ -399,7 +399,7 @@
                                      (jit-p (trace-jit-wave-bridge-jit tjb-poison))
                                      (ah    (trace-jit-anchor-hash '(0 1 2 3 4 5) 6))
                                      (bad-c (make-trace-cartridge ah (u32vector 61 62 63 60 59 58 57 56) 9 9 0 1 #f #t))
-                                     (jdrv-p (create-jacobi-metal-driver prog-b tenc-b max-j: 0 init-budget: 0))
+                                     (jdrv-p (create-jacobi-device-driver prog-b tenc-b max-j: 0 init-budget: 0))
                                      (ws-p   (create-epistemic-wave-session jdrv-p trace-jit-opt: tjb-poison)))
                                 (hash-put! (epistemic-trace-jit-active jit-p) ah bad-c)
                                 (let-values (((poison-toks _pw p-tj)
@@ -413,7 +413,7 @@
                                            64 (lambda (t) (string-append "tok_" (number->string t)))
                                            policy: 'whitespace-punct)))
                                 (check (quotient-verify-table-idempotent? qs) => #t)
-                                (jacobi-metal-set-quotient! jdrv-b qs)
+                                (jacobi-device-set-quotient! jdrv-b qs)
                                 (let-values (((q-toks q-waves q-tj)
                                               (%run-live-session-turn! ws-b prog-b tenc-b prompt-p2 32)))
                                   (check q-toks => exact-toks)
@@ -424,7 +424,7 @@
                               ;; `SuffixTreeDrafter` mid-turn (`sx-n = 2`), while `W6` holds
                               ;; a promoted `16`-token cartridge -> `DraftFederationArbiter.`
                               ;; lets `W6` win and still completes `32` tokens in `2` waves!
-                              (jacobi-metal-set-quotient! jdrv-b #f)
+                              (jacobi-device-set-quotient! jdrv-b #f)
                               (let ((shadow-p (s32vector 21 22 54 55 0 1 2 3 4 5)))
                                 (let-values (((s-toks s-waves s-tj)
                                               (%run-live-session-turn! ws-b prog-b tenc-b shadow-p 32)))

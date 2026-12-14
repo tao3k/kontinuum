@@ -28,6 +28,8 @@
                  dyadic-prewarm-close!
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 active-graph-pipeline-profile)
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
@@ -288,14 +290,16 @@
         (if (not sess)
           #f
           (let* ((prog (model-session-graph sess))
+                 (_stg (.call (active-graph-pipeline-profile) .stage-all! prog))
                  (tenc (make-metal-tape-encoder prog))
                  (eoss (model-session-eos-ids sess))
-                 (bk   (make-metal-graph-decode-backend
-                         prog eoss (model-session-mtp-draft-fn sess)
-                         #t #f #f
+                 (act  (make-metal-wave-actuator prog))
+                 (bk   (make-actuator-decode-backend
+                         act eoss (model-session-mtp-draft-fn sess)
+                         #f
                          (lambda (na lslot . rest)
                            (apply model-session-mtp-advance! sess na lslot rest))
-                         require-0ulp?))
+                         #f #f require-0ulp?))
                  (wb   (with-catch (lambda (_e) 200000000)
                          (lambda () (max 1048576 (host-file-info-size (host-storage-file-info gguf-path))))))
                  (seq-n (atomic-fxbox-fetch-add! %dg-hook-seq-b 1 (memory-order relaxed)))

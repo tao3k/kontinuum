@@ -7,12 +7,11 @@
 ;;; EntropyTreeGovernor-governed multi-tier drafting (Suffix/MTP/Tree),
 ;;; lossless verify/rollback, and ExecutionResidencyGovernor wave governance.
 
-(import (only-in :clan/poo/object .def .@ .+ .call)
+(import (only-in :clan/poo/object .def .@ .+ .call .has?)
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
@@ -27,7 +26,6 @@
                  exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
         "types.ss"
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        "device-wave-actuator.ss"
         "causal-spec.ss"
         "continuation-batch.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
@@ -44,7 +42,7 @@
   register-decode-json-file!
   registered-decode-strategies
   resolve-decode-strategy
-  ;; Core First Law (54.02) Shannon Predictive Entropy Governor & Quotient Verify helpers
+  ;; Shannon Predictive Entropy First-Law Governor & Quotient Verify helpers
   entropy-governed-wave-width
   entropy-governed-quotient-verify-wave!
   clamp-gamma
@@ -56,7 +54,6 @@
   decode-backend-pruner-stats
   decode-backend-enable-certified-moe-sparse! decode-backend-disable-certified-moe-sparse! decode-backend-moe-sparse-stats
   make-actuator-decode-backend
-  make-metal-graph-decode-backend
   make-decode-engine
   decode-engine?
   decode-engine-strategy
@@ -252,22 +249,24 @@
 
 (def (decode-backend-update-lmhead-seeds! bk tok-list)
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
-    (when (and act (pair? tok-list))
-      (with-catch void (lambda () (.call act .update-lmhead-seeds! tok-list))))))
+    (when (and act (pair? tok-list) (.has? act .update-lmhead-seeds!))
+      (.call act .update-lmhead-seeds! tok-list))))
 
 (def (decode-backend-pruner-stats bk)
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
-    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .pruner-stats))))))
+    (and act (.has? act .pruner-stats) (.call act .pruner-stats))))
 
 (def (decode-backend-enable-certified-moe-sparse! bk (active-k 4) (strict-0ulp? #t))
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
-    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .enable-certified-moe-sparse! active-k strict-0ulp?))))))
+    (and act (.has? act .enable-certified-moe-sparse!)
+         (.call act .enable-certified-moe-sparse! active-k strict-0ulp?))))
 (def (decode-backend-disable-certified-moe-sparse! bk)
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
-    (when act (with-catch void (lambda () (.call act .disable-certified-moe-sparse!))))))
+    (when (and act (.has? act .disable-certified-moe-sparse!))
+      (.call act .disable-certified-moe-sparse!))))
 (def (decode-backend-moe-sparse-stats bk)
   (let* ((m (%backend-meta-ref bk)) (act (and m (%backend-meta-actuator m))))
-    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .moe-sparse-stats))))))
+    (and act (.has? act .moe-sparse-stats) (.call act .moe-sparse-stats))))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
@@ -280,6 +279,8 @@
                                    (require-0ulp? #f)
                                    (profile-override #f)
                                    (draft-sl-toggle-fn #f))
+  (when (and require-0ulp? (.has? actuator .enable-exact-lmhead-pruner!))
+    (.call actuator .enable-exact-lmhead-pruner!))
   (let-values (((fwd-fn _sched-st _sched)
                 (make-continuation-forward-fn
                   actuator scheduler-proto aux-thunk-box require-0ulp? profile-override)))
@@ -357,32 +358,6 @@
         (hash-put! +backend-meta-table+ bk
                    (make-%backend-meta (and has-rec? #t) (and has-ple? #t) actuator)))
       bk))))
-
-;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.
-(def (make-metal-graph-decode-backend graph eos-ids
-                                      (mtp-draft-fn #f)
-                                      (use-scheme-amx? #t)
-                                      (pipeline-proto #f)
-                                      (kv-proto #f)
-                                      (mtp-advance-fn #f)
-                                      (require-0ulp? #f)
-                                      (profile UnifiedAmxProfile.)
-                                      (ranked-shortlist-core #f))
-  (let ((pp (cond
-             ((not pipeline-proto) (active-graph-pipeline-profile))
-             ((string? pipeline-proto) (resolve-graph-pipeline-profile pipeline-proto))
-             (else pipeline-proto))))
-    (if use-scheme-amx?
-      (.call pp .stage-all! graph)
-      (.call pp .stage-libraries! graph)))
-  (let* ((prof (or profile UnifiedAmxProfile.))
-         (act (make-metal-wave-actuator graph prof))
-         (sl-toggle (and ranked-shortlist-core
-                         (make-metal-draft-shortlist-toggle graph act ranked-shortlist-core))))
-    (when require-0ulp?
-      (with-catch void (lambda () (.call act .enable-exact-lmhead-pruner!))))
-    (make-actuator-decode-backend
-      act eos-ids mtp-draft-fn kv-proto mtp-advance-fn #f #f require-0ulp? prof sl-toggle)))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Speculative Decode Engine State Machine

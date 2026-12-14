@@ -47,7 +47,6 @@
   with-actuator-super32-annihilation
   with-actuator-persistent-megakernel
   make-metal-draft-shortlist-toggle
-  make-metal-continuation-forward-fn
   metal-process-major-page-faults
   gpu-prog-prewarm-dyadic-waves!
   gpu-prog-run-step!
@@ -773,15 +772,3 @@
     (if (dyadic-prewarm-coordinator? coord-opt)
       (dyadic-prewarm-run! coord-opt work)
       (begin (work) 'prewarmed)))))
-
-(def (make-metal-continuation-forward-fn prog _has-rec?
-                                         (scheduler-proto #f)
-                                         (aux-thunk-box #f)
-                                         (require-0ulp? #f)
-                                         (profile UnifiedAmxProfile.))
-  (make-continuation-forward-fn
-    (make-metal-wave-actuator prog profile)
-    scheduler-proto
-    aux-thunk-box
-    require-0ulp?
-    profile))

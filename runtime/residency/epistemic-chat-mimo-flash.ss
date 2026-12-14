@@ -65,8 +65,8 @@
        max-splits:   (max-splits   : :fixnum := +mimo-flash-max-splits+)
        fixed-splits: (fixed-splits : :fixnum := 0))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-mimo-flash-bank drv))
            (bank (or cur
                      (mimo-flash-bank-discover!
@@ -89,7 +89,7 @@
 (def (epistemic-chat-detach-mimo-flash! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((b    (c4-rewriter-stack-mimo-flash-bank d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (mimo-flash-bank? b)
         (c4-rewriter-stack-set-mimo-flash! d.c4-stack tenc #f)
         (mimo-flash-bank-free! (:- b mimo-flash-bank)))))
@@ -174,8 +174,8 @@
        max-splits:         (max-sp    : :fixnum  := +mimo-flash-max-splits+)
        fixed-splits:       (fix-sp    : :fixnum  := 0))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-mimo-sparse-topm-bank drv))
            (bank (or cur
                      (mimo-sparse-topm-bank-discover!
@@ -214,7 +214,7 @@
 (def (epistemic-chat-detach-mimo-sparse-topm! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((b    (c4-rewriter-stack-mimo-sparse-topm d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (mimo-sparse-topm-bank? b)
         (c4-rewriter-stack-set-mimo-sparse-topm! d.c4-stack tenc #f)
         (mimo-sparse-topm-bank-free! (:- b mimo-sparse-topm-bank)))))

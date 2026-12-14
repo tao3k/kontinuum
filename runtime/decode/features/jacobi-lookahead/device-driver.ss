@@ -33,8 +33,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
-  ;; Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver (`REQ-DELC-65`)
-  (struct-out jacobi-metal-driver)
+  ;; Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver
+  (struct-out jacobi-device-driver)
   create-jacobi-device-driver
   jacobi-device-driver-reset!
   jacobi-device-seed-tokens!
@@ -45,17 +45,7 @@
   moe-causal-cone-zero-drop-mask
   jacobi-device-set-quotient!
   jacobi-device-driver-stats
-  JacobiDeviceDriver.
-  ;; Compatibility aliases
-  create-jacobi-metal-driver
-  jacobi-metal-driver-reset!
-  jacobi-metal-seed-tokens!
-  jacobi-metal-observe-external-tokens!
-  jacobi-metal-draft-v!
-  jacobi-metal-exec-wave!
-  jacobi-metal-set-quotient!
-  jacobi-metal-driver-stats
-  JacobiMetalDriver.)
+  JacobiDeviceDriver.)
 
 ;; ============================================================================
 ;; 1. Live GPU `V ∪ J` Disjoint Jacobi Lookahead + Gap `G4` MoE Reuse Driver
@@ -90,7 +80,7 @@
            #t
            (lp (fx+ i 1))))))))
 
-(defstruct jacobi-metal-driver
+(defstruct jacobi-device-driver
   (prog
    tenc
    (planner          : jacobi-lookahead-planner)
@@ -120,14 +110,14 @@
   transparent: #t
   final: #t)
 
-(def (create-jacobi-metal-driver prog tenc
+(def (create-jacobi-device-driver prog tenc
                                  max-j:        (max-j : :fixnum := 2)
                                  init-budget:  (init-budget : :fixnum := 1)
                                  pruner-opt:   (pruner-opt #f)
                                  sub-ms-slot:  (sub-ms-slot #f)
                                  baseline-us:  (baseline-us : :flonum := 18000.0)
                                  quotient-opt: (quotient-opt #f))
-  => jacobi-metal-driver
+  => jacobi-device-driver
   (let* ((has-moe? (and prog (%prog-has-moe? prog)))
          (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
          (has-ple? (and prog (gpu-prog-has-ple? prog) #t))
@@ -139,7 +129,7 @@
                      +jacobi-default-pool-capacity+
                      sub-ms-slot))
          (kv-tree  (make-emmu-kv-tree (if prog (gpu-prog-max-seq prog) 2048))))
-    (make-jacobi-metal-driver
+    (make-jacobi-device-driver
       prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
@@ -160,8 +150,8 @@
              (ok (and d0 (or (fx< p 0) (and (fx< p b) (vector-ref mask p))))))
         (vector-set! mask b ok)))))
 
-(def (jacobi-device-read-moe-row-stats! (drv : jacobi-metal-driver) (B : :fixnum))
-  (using (d drv :- jacobi-metal-driver)
+(def (jacobi-device-read-moe-row-stats! (drv : jacobi-device-driver) (B : :fixnum))
+  (using (d drv :- jacobi-device-driver)
     (let ((n (fxmax 0 (fxmin 64 B))))
       (if (or (not d.has-moe?) (fx< d.confine-buf-id 0) (fx<= n 0))
         (values (make-u32vector n 0) (make-f32vector n 0.0))
@@ -172,13 +162,13 @@
             (u32vector-set! dr b (u32vector-ref d.drops-u32 (fx+ 1 b)))
             (f32vector-set! rh b (fl/ (exact->inexact (u32vector-ref d.drops-u32 (fx+ 65 b))) 1000000.0))))))))
 
-(def (jacobi-metal-set-quotient! (drv : jacobi-metal-driver) quotient-opt) => :void
-  (set! (jacobi-metal-driver-quotient-opt drv) quotient-opt)
+(def (jacobi-device-set-quotient! (drv : jacobi-device-driver) quotient-opt) => :void
+  (set! (jacobi-device-driver-quotient-opt drv) quotient-opt)
   (void))
 
-(def (jacobi-metal-driver-reset! (drv : jacobi-metal-driver)
+(def (jacobi-device-driver-reset! (drv : jacobi-device-driver)
                                  (init-budget : :fixnum := 3)) => :void
-  (using (d drv :- jacobi-metal-driver)
+  (using (d drv :- jacobi-device-driver)
     (jacobi-planner-reset! d.planner init-budget)
     (emmu-kv-tree-reset! d.kv-tree)
     (do ((i 0 (fx+ i 1))) ((fx>= i 8)) (s32vector-set! d.hist-ring i -1))
@@ -195,8 +185,8 @@
 
 ;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
 ;; prompt or prior-turn token sequence into the bounded Jacobi n-gram pool.
-(def (jacobi-metal-seed-tokens! (drv : jacobi-metal-driver) toks) => :fixnum
-  (using (d drv :- jacobi-metal-driver)
+(def (jacobi-device-seed-tokens! (drv : jacobi-device-driver) toks) => :fixnum
+  (using (d drv :- jacobi-device-driver)
     (let* ((vec (cond
                   ((s32vector? toks) toks)
                   ((vector? toks)
@@ -234,12 +224,12 @@
 
 ;; Synchronize driver history, bigram pool, ROI canary state, and LM-head seeds
 ;; after an external step (`R1` forced stride, `MoECertifiedSparseDriver`, or `CEGAR`).
-(def (jacobi-metal-observe-external-tokens! (drv : jacobi-metal-driver)
+(def (jacobi-device-observe-external-tokens! (drv : jacobi-device-driver)
                                             (root-tok : :fixnum)
                                             (emitted : :s32vector)
                                             (n-emit : :fixnum)
                                             (wave-us : :flonum)) => :void
-  (using (d drv :- jacobi-metal-driver)
+  (using (d drv :- jacobi-device-driver)
     (when (fx> n-emit 0)
       (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-tok))
       (set! d.prev-tok (if (fx>= n-emit 2)
@@ -264,7 +254,7 @@
       (set! d.tokens-committed (fx+ d.tokens-committed n-emit))))
   (void))
 
-(def (%push-hist-and-harvest! (d : jacobi-metal-driver) (tok : :fixnum)) => :void
+(def (%push-hist-and-harvest! (d : jacobi-device-driver) (tok : :fixnum)) => :void
   (let* ((pool (jacobi-lookahead-planner-pool d.planner))
          (ring d.hist-ring)
          (len  d.hist-len))
@@ -297,12 +287,12 @@
 ;;   2. Unigram pool or `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`) ONLY when
 ;;      the online Break-Even ROI Gate has `lookahead-budget > 0`, ensuring
 ;;      strict 0-regret `B=1` throughput on incompressible novel prose!
-(def (jacobi-metal-draft-v! (drv : jacobi-metal-driver)
+(def (jacobi-device-draft-v! (drv : jacobi-device-driver)
                             (root-tok : :fixnum)
                             (out-toks : :s32vector)
                             (out-pars : :s32vector)
                             (cap : :fixnum := 8)) => :fixnum
-  (using (d drv :- jacobi-metal-driver)
+  (using (d drv :- jacobi-device-driver)
     (let* ((hw-lim (if d.has-rec? 8 16))
            (lim (fxmin (fxmin cap hw-lim)
                        (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
@@ -354,7 +344,7 @@
 ;;   - Commits ONLY `V` via `emmu-kv-commit-greedy-path! ... v-n` (`0` KV/GDN contamination!)
 ;;   - Harvests `J` predictions `[v-n .. tot - 1]` into Jacobi N-gram pool & ROI gate!
 ;; Returns `(values n-acc nan-inf j-n wave-drops)`.
-(def (jacobi-metal-exec-wave! (drv : jacobi-metal-driver)
+(def (jacobi-device-exec-wave! (drv : jacobi-device-driver)
                               (v-toks : :s32vector)
                               (v-pars : :s32vector)
                               (v-n : :fixnum)
@@ -362,7 +352,7 @@
                               (akb : :fixnum := 0)
                               (max-cap-override : :fixnum := 0)
                               (forced-prefix-len : :fixnum := 0))
-  (using (d drv :- jacobi-metal-driver)
+  (using (d drv :- jacobi-device-driver)
     (let* ((prog     d.prog)
            (tenc     d.tenc)
            (nops     (gpu-prog-op-count prog))
@@ -541,8 +531,8 @@
                       (set! d.confined-drops (fx+ d.confined-drops w-drops))
                       (values n-acc 0 eff-jn w-drops))))))))))))
 
-(def (jacobi-metal-driver-stats (drv : jacobi-metal-driver)) => :list
-  (using (d drv :- jacobi-metal-driver)
+(def (jacobi-device-driver-stats (drv : jacobi-device-driver)) => :list
+  (using (d drv :- jacobi-device-driver)
     (let ((roi (jacobi-planner-roi-snapshot d.planner)))
       `((has-moe?         . ,d.has-moe?)
         (has-rec?         . ,d.has-rec?)
@@ -566,19 +556,9 @@
   feature-name:        'decode-disjoint-parallel-jacobi-lookahead-device
   implementation-name: 'zero-extra-expert-dram-v-union-j-device-driver
   zero-ulp-exact?:     #t
-  create:              create-jacobi-metal-driver
-  seed-tokens!:        jacobi-metal-seed-tokens!
-  draft-v!:            jacobi-metal-draft-v!
-  exec-wave!:          jacobi-metal-exec-wave!
-  set-quotient!:       jacobi-metal-set-quotient!
-  stats:               jacobi-metal-driver-stats)
-
-(def create-jacobi-device-driver            create-jacobi-metal-driver)
-(def jacobi-device-driver-reset!            jacobi-metal-driver-reset!)
-(def jacobi-device-seed-tokens!             jacobi-metal-seed-tokens!)
-(def jacobi-device-observe-external-tokens! jacobi-metal-observe-external-tokens!)
-(def jacobi-device-draft-v!                 jacobi-metal-draft-v!)
-(def jacobi-device-exec-wave!               jacobi-metal-exec-wave!)
-(def jacobi-device-set-quotient!            jacobi-metal-set-quotient!)
-(def jacobi-device-driver-stats             jacobi-metal-driver-stats)
-(def JacobiMetalDriver.                     JacobiDeviceDriver.)
+  create:              create-jacobi-device-driver
+  seed-tokens!:        jacobi-device-seed-tokens!
+  draft-v!:            jacobi-device-draft-v!
+  exec-wave!:          jacobi-device-exec-wave!
+  set-quotient!:       jacobi-device-set-quotient!
+  stats:               jacobi-device-driver-stats)

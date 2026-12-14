@@ -78,7 +78,7 @@
                  holographic-moe-corouter? holographic-moe-corouter-set-certificate!
                  holographic-moe-corouter-upload-coords! holographic-moe-corouter-stats)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-                 jacobi-metal-driver-tenc)
+                 jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
                  holographic-corouting-signature
                  holographic-corouting-signature?
@@ -643,7 +643,7 @@
            (drv  (and (epistemic-chat-ics-bridge? cb)
                       (epistemic-chat-ics-bridge-chat-drv-opt cb)))
            (tenc (and (epistemic-chat-driver? drv)
-                      (jacobi-metal-driver-tenc (epistemic-chat-driver-jdrv drv))))
+                      (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv))))
            (run! (lambda ()
                    (if (and tenc (holographic-router-tap? b.router-tap-opt)
                             (holographic-router-tap-supported? b.router-tap-opt))

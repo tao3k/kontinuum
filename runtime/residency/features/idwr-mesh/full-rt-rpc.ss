@@ -15,7 +15,9 @@
 
 (import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .call)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -250,20 +252,24 @@
                            (strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
                                               (lambda () (resolve-decode-strategy strat-nm))))
                            (bk    (or (full-rt-worker-ctx-backend st)
-                                      (let ((b (make-metal-graph-decode-backend
-                                                 (model-session-graph rt)
-                                                 (model-session-eos-ids rt)
-                                                 (model-session-mtp-draft-fn rt)
-                                                 (.@ strat use-scheme-amx?)
-                                                 #f
-                                                 #f
-                                                 (lambda (na lslot . rest)
-                                                   (apply model-session-mtp-advance! rt na lslot rest))
-                                                 use-span?
-                                                 #f
-                                                 #f)))
-                                        (set! (full-rt-worker-ctx-backend st) b)
-                                        b)))
+                                      (let* ((prog (model-session-graph rt))
+                                             (pp   (active-graph-pipeline-profile)))
+                                        (if (.@ strat use-scheme-amx?)
+                                          (.call pp .stage-all! prog)
+                                          (.call pp .stage-libraries! prog))
+                                        (let* ((act (make-metal-wave-actuator prog))
+                                               (b   (make-actuator-decode-backend
+                                                      act
+                                                      (model-session-eos-ids rt)
+                                                      (model-session-mtp-draft-fn rt)
+                                                      #f
+                                                      (lambda (na lslot . rest)
+                                                        (apply model-session-mtp-advance! rt na lslot rest))
+                                                      #f
+                                                      #f
+                                                      use-span?)))
+                                          (set! (full-rt-worker-ctx-backend st) b)
+                                          b))))
                            (out-u8   (make-u8vector 256 0))
                            (wave-buf (make-u8vector 24576 0))
                            (wave-pos (box 0))

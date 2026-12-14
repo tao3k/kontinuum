@@ -57,8 +57,8 @@
        sink-blocks:        (sink-blks : :fixnum := 2)
        local-blocks:       (local-blks : :fixnum := 2))
   (using (d drv :- epistemic-chat-driver)
-    (let* ((prog (jacobi-metal-driver-prog d.jdrv))
-           (tenc (jacobi-metal-driver-tenc d.jdrv))
+    (let* ((prog (jacobi-device-driver-prog d.jdrv))
+           (tenc (jacobi-device-driver-tenc d.jdrv))
            (cur  (epistemic-chat-super-topm-bank drv))
            (bank (or cur
                      (super-topm-bank-discover!
@@ -91,7 +91,7 @@
 (def (epistemic-chat-detach-super-topm! (drv : epistemic-chat-driver)) => :void
   (using (d drv :- epistemic-chat-driver)
     (let ((b    (c4-rewriter-stack-super-topm-bank d.c4-stack))
-          (tenc (jacobi-metal-driver-tenc d.jdrv)))
+          (tenc (jacobi-device-driver-tenc d.jdrv)))
       (when (super-topm-bank? b)
         (c4-rewriter-stack-set-super-topm! d.c4-stack tenc #f)
         (super-topm-bank-free! (:- b super-topm-bank)))))

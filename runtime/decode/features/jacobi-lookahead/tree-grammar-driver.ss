@@ -204,7 +204,7 @@
 ;; ============================================================================
 
 (defstruct epistemic-wave-session
-  ((jdrv : jacobi-metal-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
+  ((jdrv : jacobi-device-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
    (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
    (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (trace-jit-opt : :t) (entropy-gov : entropy-tree-governor)
    (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
@@ -219,7 +219,7 @@
    (grammar-tree-nodes : :fixnum) (trace-jit-waves : :fixnum) (moe-sparse-b1-steps : :fixnum) (cegar-b1-steps : :fixnum) (g5-tail-flushes : :fixnum))
   transparent: #t final: #t)
 
-(def (create-epistemic-wave-session (jdrv : jacobi-metal-driver)
+(def (create-epistemic-wave-session (jdrv : jacobi-device-driver)
                                     grammar-opt:      (grammar-opt #f)
                                     grammar-raw-opt:  (grammar-raw-opt #f)
                                     grammar-hard-r1?: (grammar-hard-r1? #f)
@@ -230,7 +230,7 @@
                                     trace-jit-opt:    (trace-jit-opt #f)
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
-  (let* ((prog (jacobi-metal-driver-prog jdrv))
+  (let* ((prog (jacobi-device-driver-prog jdrv))
          (mbuf (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
                  (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
     (make-epistemic-wave-session
@@ -244,8 +244,8 @@
       (and (dflash-block-engine? dflash-opt) dflash-opt)
       (and (trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
       (create-entropy-tree-governor 2380000000.0
-                                    (jacobi-metal-driver-has-moe? jdrv)
-                                    (jacobi-metal-driver-has-rec? jdrv))
+                                    (jacobi-device-driver-has-moe? jdrv)
+                                    (jacobi-device-driver-has-rec? jdrv))
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 64 0) (make-s32vector 65 0) 0
       (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
       -1 -1 1 0 0 0.0 0.0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
@@ -283,7 +283,7 @@
         (let ((n s.pending-r1-len))
           (set! s.pending-r1-len 0)
           (gpu-prog-sync-forced-span!
-            (jacobi-metal-driver-prog s.jdrv) (jacobi-metal-driver-tenc s.jdrv) s.r1-sync-buf n 0)))
+            (jacobi-device-driver-prog s.jdrv) (jacobi-device-driver-tenc s.jdrv) s.r1-sync-buf n 0)))
       ;; ADR-0246 RB-8E/BT-8E: never pay eager short-burst MoE KV flush (< 12 dirty tokens) mid-turn!
       (when (and s.moe-sparse-opt
                  (fx> (moe-certified-sparse-driver-dirty-sparse-hits s.moe-sparse-opt) 0)
@@ -295,7 +295,7 @@
 (def (pb-session-reset! (sess : epistemic-wave-session) (init-budget : :fixnum := 1)) => :void
   (using (s sess :- epistemic-wave-session)
     (pb-session-flush! s)
-    (jacobi-metal-driver-reset! s.jdrv init-budget)
+    (jacobi-device-driver-reset! s.jdrv init-budget)
     (mb-pool-reset! s.mb-pool)
     (suffix-drafter-reset! s.suffix-drv)
     (when s.grammar-opt (StructuralGrammarOracleIface-reset-oracle! s.grammar-opt))
@@ -322,7 +322,7 @@
     (let* ((vec (any-seq->s32 toks)) (n (s32vector-length vec)))
       (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0)
       (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
-      (jacobi-metal-seed-tokens! s.jdrv vec)
+      (jacobi-device-seed-tokens! s.jdrv vec)
       (suffix-drafter-seed-tokens! s.suffix-drv vec)
       (when s.trace-jit-opt (trace-jit-bridge-seed-tokens! s.trace-jit-opt vec #t))
       (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
@@ -354,7 +354,7 @@
     (when s.trace-jit-opt
       (trace-jit-bridge-observe-committed!
         s.trace-jit-opt cur-tok out-accepted n-acc tj-hit?
-        (and (jacobi-metal-driver-quotient-opt s.jdrv) #t)))
+        (and (jacobi-device-driver-quotient-opt s.jdrv) #t)))
     (when (fx= (multi-branch-draft-pool-ring-len s.mb-pool) 0)
       (mb-pool-observe-token! s.mb-pool cur-tok))
     (when (fx= (suffix-window-drafter-len s.suffix-drv) 0)
@@ -391,7 +391,7 @@
     (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
     (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
     (%pb-record-emitted! s cur-tok out-accepted 1)
-    (jacobi-metal-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us)
+    (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us)
     (entropy-governor-observe-wave!
       s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
     (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
@@ -409,8 +409,8 @@
                                    (max-emit : :fixnum := 32))
   (using (s sess :- epistemic-wave-session)
     (let* ((d       s.jdrv)
-           (prog    (jacobi-metal-driver-prog d))
-           (tenc    (jacobi-metal-driver-tenc d))
+           (prog    (jacobi-device-driver-prog d))
+           (tenc    (jacobi-device-driver-tenc d))
            (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted)
                                                     (fx- (gpu-prog-max-seq prog) (gpu-prog-pos prog))))))
            (t0      (%now-us)))
@@ -423,7 +423,7 @@
           (values 0 nanf why)
           (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
             (%pb-record-emitted! s cur-tok out-accepted n-em)
-            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted n-em w-us)
+            (jacobi-device-observe-external-tokens! d cur-tok out-accepted n-em w-us)
             (set! s.r0-cst-waves (fx+ s.r0-cst-waves 1))
             (set! s.r0-cst-tokens (fx+ s.r0-cst-tokens reused-m))
             (set! s.total-waves (fx+ s.total-waves 1))
@@ -440,10 +440,10 @@
                        (max-emit : :fixnum := 32))
   (using (s sess :- epistemic-wave-session)
     (let* ((d       s.jdrv)
-           (prog    (jacobi-metal-driver-prog d))
-           (tenc    (jacobi-metal-driver-tenc d))
-           (has-r?  (jacobi-metal-driver-has-rec? d))
-           (has-m?  (jacobi-metal-driver-has-moe? d))
+           (prog    (jacobi-device-driver-prog d))
+           (tenc    (jacobi-device-driver-tenc d))
+           (has-r?  (jacobi-device-driver-has-rec? d))
+           (has-m?  (jacobi-device-driver-has-moe? d))
            (pos0    (gpu-prog-pos prog))
            (max-seq (gpu-prog-max-seq prog))
            (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted) (fx- max-seq pos0)))))
@@ -482,7 +482,7 @@
               (if (fx> spec-n 0)
                 ;; Fused single-wave `R1` forced prefix + speculative suffix tree!
                 (let-values (((n-acc nanf _jn _drops)
-                              (jacobi-metal-exec-wave! d s.v-toks-buf s.v-pars-buf fn out-accepted 0 wave-cap r1-k)))
+                              (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf fn out-accepted 0 wave-cap r1-k)))
                   (if (or (fx<= n-acc 0) (fx> nanf 0))
                     (values 0 1 'r1-fused-error)
                     (begin
@@ -492,7 +492,7 @@
                       (set! s.r1-fused-waves (fx+ s.r1-fused-waves 1))
                       (set! s.r1-fused-spec-bonus (fx+ s.r1-fused-spec-bonus (fxmax 0 (fx- n-acc (fx+ r1-k 1)))))
                       (when (fx> br-n 0) (set! s.tree-branch-waves (fx+ s.tree-branch-waves 1)))
-                      (when (jacobi-metal-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
+                      (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                       (set! s.total-waves (fx+ s.total-waves 1))
                       (set! s.total-tokens (fx+ s.total-tokens n-acc))
                       (values n-acc 0 'r1-fused-tree))))
@@ -547,7 +547,7 @@
                           (if lazy-done? (eagle-engine-invalidate-taps! s.eagle-opt)
                             (eagle-engine-set-win-slot! s.eagle-opt (if (fx<= sync-n +eagle-max-tap-rows+) (fx- sync-n 1) 0))))
                         (%pb-record-emitted! s cur-tok out-accepted n-em tot-k)
-                        (jacobi-metal-observe-external-tokens! d cur-tok out-accepted n-em w-us)
+                        (jacobi-device-observe-external-tokens! d cur-tok out-accepted n-em w-us)
                         (entropy-governor-observe-wave!
                           s.entropy-gov sync-n n-em (fl/ w-us 1000.0) 0.0 (if lazy-done? 0.0 -1.0))
                         (set! s.r1-hard-waves (fx+ s.r1-hard-waves 1))
@@ -579,13 +579,13 @@
                       (s32vector-set! out-accepted 0 nt)
                       (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
                       (%pb-record-emitted! s cur-tok out-accepted 1)
-                      (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                      (jacobi-device-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
                       (set! s.total-waves (fx+ s.total-waves 1))
                       (set! s.total-tokens (fx+ s.total-tokens 1))
                       (values 1 0 'r1-closed-shortlist)))))
               ;; Draft 16K Prefix-Trie Tree `V` (`turn-0?` fast-path; confidence-tiered ramp).
-              (let* ((planner (jacobi-metal-driver-planner d))
+              (let* ((planner (jacobi-device-driver-planner d))
                  (budget  (jacobi-lookahead-planner-lookahead-budget planner))
                  (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
                  (turn-0? (fx= s.turn-tokens-emitted 0))
@@ -690,7 +690,7 @@
                      (pb-session-flush! s)
                      (let* ((seed s.step-seed)
                             (rc   (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4
-                                                      (jacobi-metal-driver-pruner-opt d))))
+                                                      (jacobi-device-driver-pruner-opt d))))
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
@@ -702,14 +702,14 @@
                      (pb-session-flush! s)
                      (let ((eff-cap (if tj-hit? (trace-jit-linear-wave-cap has-r? has-m? hot? room) wave-cap)))
                      (let-values (((n-acc nanf jn _drops)
-                                   (jacobi-metal-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
+                                   (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
                        (if (or (fx<= n-acc 0) (fx> nanf 0))
                          (values 0 1 'wave-error)
                          (begin
                            (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                            (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
                            (when s.eagle-opt
-                             (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-metal-driver-kv-tree d))))
+                             (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
                            (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt n-acc))
                            ;; Exact dense/GDN hardware weight sweep: frozen dense weights are streamed
@@ -722,7 +722,7 @@
                              0.0 s.last-eagle-el)
                            (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (when (fx> jn 0)
-                             (let* ((st (jacobi-metal-driver-kv-tree d))
+                             (let* ((st (jacobi-device-driver-kv-tree d))
                                     (eff-n (emmu-kv-tree-state-eff-n st)) (eff-vc (fxmax 1 (fx- eff-n jn)))
                                     (etoks (emmu-kv-tree-state-eff-tokens st))
                                     (epars (emmu-kv-tree-state-eff-parents st))
@@ -733,7 +733,7 @@
                                      (mb-pool-observe-pair! s.mb-pool (s32vector-ref etoks pi)
                                                             (s32vector-ref etoks si) (s32vector-ref preds si)))))))
                            (when (fx> br-cnt 0) (set! s.tree-branch-waves (fx+ s.tree-branch-waves 1)))
-                           (when (jacobi-metal-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
+                           (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                            (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
                            (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
                            (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))
@@ -760,7 +760,7 @@
       (g5-tail-flushes     . ,s.g5-tail-flushes)
       (suffix              . ,(suffix-drafter-stats s.suffix-drv))
       (pool                . ,(mb-pool-stats s.mb-pool))
-      (jacobi              . ,(jacobi-metal-driver-stats s.jdrv))
+      (jacobi              . ,(jacobi-device-driver-stats s.jdrv))
       (trace-jit           . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
       (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt)))

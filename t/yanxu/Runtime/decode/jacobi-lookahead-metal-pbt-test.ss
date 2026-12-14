@@ -9,7 +9,7 @@
 ;;; (`t/yanxu/Runtime/decode/jacobi-lookahead-metal-pbt-test.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .has?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/compiler/abi/c/tree
@@ -77,15 +77,17 @@
 (def jacobi-lookahead-metal-pbt-test
   (test-suite "ADR-0243 Campaign 4: Jacobi Lookahead Metal Driver & Gap G4 MoE Confinement"
     (test-case "1. POO AlgorithmContract & DecodeJacobiLookaheadExports completeness"
-      (check (element? AlgorithmContract JacobiMetalDriver.) => #t)
-      (check (.@ JacobiMetalDriver. feature-name) => 'decode-disjoint-parallel-jacobi-lookahead-device)
-      (check (.@ JacobiMetalDriver. zero-ulp-exact?) => #t)
-      (check (.@ DecodeJacobiLookaheadExports jacobi-metal-driver) => JacobiMetalDriver.)
-      (check (procedure? (.@ DecodeJacobiLookaheadExports create-metal-driver)) => #t)
+      (check (element? AlgorithmContract JacobiDeviceDriver.) => #t)
+      (check (.@ JacobiDeviceDriver. feature-name) => 'decode-disjoint-parallel-jacobi-lookahead-device)
+      (check (.@ JacobiDeviceDriver. zero-ulp-exact?) => #t)
+      (check (.@ DecodeJacobiLookaheadExports jacobi-device-driver) => JacobiDeviceDriver.)
+      (check (procedure? (.@ DecodeJacobiLookaheadExports create-device-driver)) => #t)
       (check (procedure? (.@ DecodeJacobiLookaheadExports make-sub-ms-slot)) => #t)
-      (check (procedure? (.@ DecodeJacobiLookaheadExports metal-draft-v!)) => #t)
-      (check (procedure? (.@ DecodeJacobiLookaheadExports metal-exec-wave!)) => #t)
-      (check (procedure? (.@ DecodeJacobiLookaheadExports metal-driver-stats)) => #t))
+      (check (procedure? (.@ DecodeJacobiLookaheadExports device-draft-v!)) => #t)
+      (check (procedure? (.@ DecodeJacobiLookaheadExports device-exec-wave!)) => #t)
+      (check (procedure? (.@ DecodeJacobiLookaheadExports device-driver-stats)) => #t)
+      (check (.has? DecodeJacobiLookaheadExports jacobi-metal-driver) => #f)
+      (check (.has? DecodeJacobiLookaheadExports create-metal-driver) => #f))
 
     (test-case "2. 5-Backend Portable Tile IR Lowering & C-AST Validation for mg_moe_confine_lookahead_b"
       (for-each
@@ -187,7 +189,7 @@
                 (do ((k 0 (+ k 1))) ((>= k n-acc))
                   (check (< (u32vector-ref acc k) v-n) => #t))))))))
 
-    (test-case "5. SubMsDraftSlotIface closure adapter roundtrip with JacobiMetalDriver"
+    (test-case "5. SubMsDraftSlotIface closure adapter roundtrip with JacobiDeviceDriver"
       (let* ((seen  (box '()))
              (slot  (make-closure-sub-ms-draft-slot-iface
                       (lambda (_anchor out-toks max-j)
@@ -198,7 +200,7 @@
                       (lambda (toks len)
                         (set-box! seen (cons len (unbox seen))))
                       (lambda () (set-box! seen '()))))
-             (mdrv  (create-jacobi-metal-driver #f #f max-j: 3 init-budget: 3 sub-ms-slot: slot))
+             (ddrv  (create-jacobi-device-driver #f #f max-j: 3 init-budget: 3 sub-ms-slot: slot))
              (out-t (make-s32vector 8 0))
              (out-p (make-s32vector 8 -1))
              (seq   (s32vector 42 77 88 99)))
@@ -208,11 +210,11 @@
         (let ((prop (make-s32vector 4 0)))
           (check (SubMsDraftSlotIface-propose-lookahead! slot 42 prop 3) => 2)
           (check (s32vector-ref prop 0) => 77))
-        (let ((vn (jacobi-metal-draft-v! mdrv 42 out-t out-p 4)))
+        (let ((vn (jacobi-device-draft-v! ddrv 42 out-t out-p 4)))
           (check (and (>= vn 1) (<= vn 4)) => #t)
           (check (s32vector-ref out-t 0) => 42)
           (check (s32vector-ref out-p 0) => -1))
-        (jacobi-metal-driver-reset! mdrv 3)
-        (let ((st (jacobi-metal-driver-stats mdrv)))
+        (jacobi-device-driver-reset! ddrv 3)
+        (let ((st (jacobi-device-driver-stats ddrv)))
           (check (cdr (assq 'extra-moe-experts st)) => 0)
           (check (cdr (assq 'waves-run st)) => 0))))))
