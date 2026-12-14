@@ -33,18 +33,29 @@ package KontinuumInferenceContextSystem {
     requirement <'REQ-ICS-3'> PyramidalDirectedAffineMultiMillionResidency {
         doc /* Single-host 500K+ and distributed 2M-3M+ contexts MUST maintain
              * bounded O(W_swa + K_active + log L) Tier-1 GPU residency using
-             * a 3-level exact min/max Pyramidal Directed-Affine Envelope Tree
-             * (Super32 -> Super1024 -> Super32768) backed by Tier-2 DRAM /
-             * MLA-compressed slabs, Tier-3 16 KiB Content-Addressed PackStore,
-             * and C4 Region-Aligned Distributed Sharding. */
+             * a Hybrid Frequency-Split 3-Level Pyramidal Envelope Tree
+             * (Super32 -> Super1024 -> Super32768 combining exact 2D radial
+             * norms on fast RoPE planes with hierarchical Centroid-Ball ∩
+             * Directed-Affine Box on slow/NoPE semantic planes), backed by
+             * lossless FP16/MLA Tier-3 PackStore for strict-bit-zero-ulp and
+             * explicit opt-in quantized cold tiers for measure-conserving-splice. */
     }
 
     requirement <'REQ-ICS-4'> DualTrackZeroUlpAndMeasureConservingSplice {
-        doc /* Default strict-bit-zero-ulp mode SHALL admit ONLY C4 prefix hits
-             * and strictly orthogonal Delta-RoPE hits with matching Stratum-0
-             * anchor fingerprints; cross-attending non-prefix splices SHALL
-             * require explicit opt-in measure-conserving-splice mode carrying
-             * a bounded KL/Boltzmann-mass certificate (mu_C^(2) + WY-Fold). */
+        doc /* Default strict-bit-zero-ulp mode SHALL admit ONLY C4 prefix hits,
+             * C4 Star-Causal orthogonal regions (pinned at canonical origin
+             * p_start = |Anchor| so RoPE stays <= L_train even at 3M tokens),
+             * and lossless FP16/MLA cold slabs; sequential cross-attending
+             * Delta-RoPE splices, deep-layer GDN reordering, and quantized
+             * cold slabs SHALL be rejected fail-closed under strict mode. */
+    }
+
+    requirement <'REQ-ICS-6'> DistributedCanonicalOrderAndGdnMonoidClosure {
+        doc /* Distributed 2M-3M+ partial Softmax tiles MUST carry sealed
+             * (C4RootDigest, epoch) snapshots and reduce strictly in canonical
+             * C4 VerifiedOrder regardless of RDMA arrival order; hybrid GDN
+             * linear-recurrent blocks SHALL compose strictly via associative
+             * Affine State-Transition Monoids (M, B) without false commutativity. */
     }
 
     requirement <'REQ-ICS-5'> ClosedLoopContextDecodeResonanceAndHysteresis {
@@ -96,5 +107,6 @@ package KontinuumInferenceContextSystem {
         satisfy requirement PyramidalDirectedAffineMultiMillionResidency by pyramid;
         satisfy requirement DualTrackZeroUlpAndMeasureConservingSplice by allocator;
         satisfy requirement ClosedLoopContextDecodeResonanceAndHysteresis by resonance;
+        satisfy requirement DistributedCanonicalOrderAndGdnMonoidClosure by allocator;
     }
 }
