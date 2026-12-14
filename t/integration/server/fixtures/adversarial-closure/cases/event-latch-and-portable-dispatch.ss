@@ -18,8 +18,7 @@
 (import :std/sync/atomic
         :std/sync/threads
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/concurrency/features/event-latch/types
-        :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        :tao3k/kontinuum/std/ops/event-latch-ops
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/std/contracts/execution-platform-port-capability
         :tao3k/kontinuum/runtime/residency/interface

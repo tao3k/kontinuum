@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/micro-stream

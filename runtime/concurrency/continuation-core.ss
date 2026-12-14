@@ -20,7 +20,7 @@
 ;;;       * `frame-demand-in-cone?` conservatively includes `opaque-top?` frames.
 ;;;       * Zero-resume ASCENT EDB row projection (`frame-demand->ascent-rows`).
 
-(import "./control.ss")
+(import :tao3k/kontinuum/std/ops/control-ops)
 
 (export (struct-out continuation-resource)
         (struct-out continuation-clone-error)

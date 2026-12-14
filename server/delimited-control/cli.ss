@@ -32,7 +32,7 @@
                  active-serve-default-model-id)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-since!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine

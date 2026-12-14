@@ -16,7 +16,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        "./atomic.ss"
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./continuation-watch-index.ss"
         "./continuation-registry.ss"
         "./micro-stream.ss"

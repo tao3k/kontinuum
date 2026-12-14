@@ -245,3 +245,5 @@
 
 (def (host-console-read-line)
   ((.@ (active-host-console-capability) read-line!)))
+
+(for-each materialize-capability-slice! (list HostConsoleCap. PosixHostConsoleCap.))

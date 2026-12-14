@@ -22,8 +22,8 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :std/sync/completion
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/lease/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-runtime

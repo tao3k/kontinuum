@@ -12,7 +12,7 @@
         :tao3k/kontinuum/models/hybrid-ssm/objects
         :tao3k/kontinuum/profiles/inference/weight-binding-core
         :tao3k/kontinuum/models/profile/objects
-        "./profiles.ss")
+        :tao3k/kontinuum/profiles/inference/model-graph-families)
 
 (export QwenBase.
         Qwen2Spec.

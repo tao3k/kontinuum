@@ -435,3 +435,5 @@
 
 ;; Dock Tier-1 yield port downward into Tier-0 `std/types/still-slab` hook.
 (still-slab-set-yield-hook! host-thread-yield!)
+
+(for-each materialize-capability-slice! (list HostThreadCap. NativeHostThreadCap.))

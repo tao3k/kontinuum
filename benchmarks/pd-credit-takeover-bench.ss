@@ -6,7 +6,7 @@
 ;;; `COLD-HIBERNATED` Tier Offload & `TimeoutHomeTakeover` Benchmark
 ;;; (`benchmarks/pd-credit-takeover-bench.ss`, ADR-0073 §3.9 Laws 2 & 6 / `REQ-ANIP-2/6/7`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock)

@@ -364,6 +364,7 @@ def main() -> int:
     single_authority_emmu_inline_counter_track_shackles = []
     device_agnostic_decode_actuator_jacobi_telemetry_shackles = []
     disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles = []
+    eager_cap_materialization_and_reply_fault_isolation_violations = []
     rx_disjoint_cascade_proposal_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
         r"spec-cascade-propose-drafts!|"
@@ -1323,6 +1324,46 @@ def main() -> int:
         else:
             disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("std/contracts/capability-mop.ss", ("(def (materialize-capability-slice!", "(materialize-capability-slice! cap-proto)", "(materialize-capability-slice! new-proto)", "(materialize-capability-slice! override-proto)")),
+        ("std/contracts/host-io-clock-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-os-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-http-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-thread-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-device-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-console-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-crypto-ensemble-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-endpoints-and-paths-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/blind-gpu-device-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/gpu-tape-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/hermetic-world-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/execution-platform-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/host-os-probe-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/platform-catalog-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/substrate-isa-caps-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/substrate-platform-port-capability.ss", ("materialize-capability-slice!",)),
+        ("std/contracts/substrate-residency-port-capability.ss", ("materialize-capability-slice!",)),
+        ("runtime/inference-engine/execution-engine-protos.ss", ("(for-each force-object",)),
+        ("profiles/platforms/platform-profile.ss", ("(for-each force-object",)),
+        ("runtime/emmu-kv/objects.ss", ("(for-each force-object",)),
+        ("runtime/decode/continuation-batch.ss", ("(for-each force-object", "OverlapFiberScheduler.")),
+        ("runtime/residency/features/ensemble-peer-rx/rx.ss", ("direct-reply-callback-fault-count", "%direct-reply-callback-faults")),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    eager_cap_materialization_and_reply_fault_isolation_violations.append((req_rel, f"missing:{tok}"))
+        else:
+            eager_cap_materialization_and_reply_fault_isolation_violations.append((req_rel, "missing:file"))
+
+    rx_path = "runtime/residency/features/ensemble-peer-rx/rx.ss"
+    if os.path.exists(rx_path):
+        with open(rx_path, "r", encoding="utf-8", errors="replace") as rf:
+            if re.search(r"\(with-catch\s+void\s*\(lambda\s*\(\)\s*\(dp\.callback\b", rf.read()):
+                eager_cap_materialization_and_reply_fault_isolation_violations.append((rx_path, "silent-direct-reply-callback-catch"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1402,6 +1443,7 @@ def main() -> int:
         f"SINGLE_AUTHORITY_EMMU_INLINE_COUNTER_TRACK_SHACKLES={len(single_authority_emmu_inline_counter_track_shackles)} "
         f"DEVICE_AGNOSTIC_DECODE_ACTUATOR_JACOBI_TELEMETRY_SHACKLES={len(device_agnostic_decode_actuator_jacobi_telemetry_shackles)} "
         f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={len(disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles)} "
+        f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={len(eager_cap_materialization_and_reply_fault_isolation_violations)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1745,6 +1787,10 @@ def main() -> int:
     if disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles:
         hard_failures.append(
             f"DISJOINT_CASCADE_SLAB_ZERO_ALLOC_PROPOSAL_TRUTHFUL_CONTAINMENT_SHACKLES={disjoint_cascade_slab_zero_alloc_proposal_truthful_containment_shackles[:10]}"
+        )
+    if eager_cap_materialization_and_reply_fault_isolation_violations:
+        hard_failures.append(
+            f"EAGER_CAPABILITY_MATERIALIZATION_AND_DIRECT_REPLY_FAULT_ISOLATION_VIOLATIONS={eager_cap_materialization_and_reply_fault_isolation_violations[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

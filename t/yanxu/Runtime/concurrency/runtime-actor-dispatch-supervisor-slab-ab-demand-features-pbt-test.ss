@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/types
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         (prefix-in :tao3k/kontinuum/runtime/continuation/features/demand-ascent/interface cda.)
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/reasoning/temporal-causality/store)

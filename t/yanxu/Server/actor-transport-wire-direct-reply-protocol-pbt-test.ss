@@ -469,4 +469,38 @@
               (with-catch void (lambda () (thread-join! th2 2.0))))
             (begin
               (with-catch void (lambda () (ensemble-host-close! ha)))
-              (with-catch void (lambda () (ensemble-host-close! hb))))))))))
+              (with-catch void (lambda () (ensemble-host-close! hb))))))))
+
+    (test-case "DirectReplyPeer callback fault isolates receiver and increments observable atomic fault counter"
+      (reset-direct-reply-callback-fault-count!)
+      (let* ((before   (direct-reply-callback-fault-count))
+             (tbl      (make-concurrent-table 16 equal? equal?-hash))
+             (ok-cnt   (make-atomic-fxbox 0))
+             (ok-box   (box #f))
+             (bad-cb   (lambda (_target _seq _msg) (error "direct-reply-callback-injected-fault")))
+             (bad-dp   (DirectReplyPeer bad-cb 'bad-target %natwdrp-proto 901))
+             (good-dp  (DirectReplyPeer %count-direct-reply-cb (cons ok-cnt ok-box) %natwdrp-proto 902))
+             (bad-ev   (vector bad-dp "did:peer:b" 901 %natwdrp-proto (Handle "did:peer:b" "srv") (make-atomic-fxbox 0) #f))
+             (good-ev  (vector good-dp "did:peer:b" 902 %natwdrp-proto (Handle "did:peer:b" "srv") (make-atomic-fxbox 0) #f))
+             (bad-env  (Envelope source: (Handle "did:peer:b" "srv")
+                                 dest: (Handle "did:peer:a" "__reply/901")
+                                 message: 'boom
+                                 protocol: %natwdrp-proto
+                                 continue: 901
+                                 options: #f))
+             (good-env (Envelope source: (Handle "did:peer:b" "srv")
+                                 dest: (Handle "did:peer:a" "__reply/902")
+                                 message: 'healthy
+                                 protocol: %natwdrp-proto
+                                 continue: 902
+                                 options: #f)))
+        (concurrent-table-set! tbl "__reply/901" bad-ev)
+        (concurrent-table-set! tbl "__reply/902" good-ev)
+        ;; Faulty callback MUST NOT crash caller and MUST increment fault counter by exact +1
+        (check (deliver-inbound-reply-entry! tbl "__reply/901" bad-ev bad-env) => #t)
+        (check (direct-reply-callback-fault-count) => (fx+ before 1))
+        ;; Subsequent healthy delivery remains completely unaffected
+        (check (deliver-inbound-reply-entry! tbl "__reply/902" good-ev good-env) => #t)
+        (check (atomic-fxbox-ref ok-cnt (memory-order acquire)) => 1)
+        (check (unbox ok-box) => 'healthy)
+        (check (direct-reply-callback-fault-count) => (fx+ before 1))))))

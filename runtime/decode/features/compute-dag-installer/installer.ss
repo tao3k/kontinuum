@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         "./types.ss")

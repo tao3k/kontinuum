@@ -590,3 +590,5 @@
 
 (def (host-ensemble-capability-context-close! cap-ctx)
   ((.@ (active-host-ensemble-capability) capability-context-close!) cap-ctx))
+
+(for-each materialize-capability-slice! (list HostCryptoCap. OpenSslHostCryptoCap. HostEnsembleCap. PosixHostEnsembleCap.))

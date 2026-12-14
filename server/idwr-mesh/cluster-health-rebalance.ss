@@ -47,7 +47,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))

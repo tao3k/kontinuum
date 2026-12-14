@@ -26,9 +26,9 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
-        :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/reasoning/decision-head/decision-head-backend

@@ -364,3 +364,5 @@
 (def (platform-reclaim-waterline-pct (plat #f)) => :fixnum
   (let ((p (or plat (active-execution-platform))))
     (fxmin 99 (fxmax 50 (:- (.@ p reclaim-waterline-pct) :fixnum)))))
+
+(for-each materialize-capability-slice! (list MetalAppleSiliconPlatform. CudaHopperBlackwellPlatform. RocmCdnaPlatform. VulkanPortablePlatform. AscendNpuPlatform. CpuSimdPlatform. ExecutionPlatformPortCap. %default-hermetic-execution-platform-port))

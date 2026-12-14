@@ -14,7 +14,7 @@
 ;;;   - `ArchitecturalGainBounds.lean` (Thm 5 `2*|A| + c < |E|` DRed crossover)
 
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        "./atomic.ss"
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./continuation-core.ss"
         "./continuation-watch-index.ss")
 

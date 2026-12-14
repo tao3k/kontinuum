@@ -18,7 +18,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
-        (only-in :tao3k/kontinuum/runtime/concurrency/control with-cleanup-fast)
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-cleanup-fast)
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine

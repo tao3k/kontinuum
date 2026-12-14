@@ -12,8 +12,7 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/models/mtl-graph/compiler
-        :tao3k/kontinuum/models/qwen/profiles
-        :tao3k/kontinuum/models/gemma/profiles
+        :tao3k/kontinuum/profiles/inference/model-graph-families
         (only-in :tao3k/kontinuum/profiles/platforms/objects
                  active-machine-profile
                  with-machine-profile))

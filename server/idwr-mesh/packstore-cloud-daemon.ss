@@ -25,7 +25,7 @@
 (import (only-in :clan/poo/object .def .o .@ .slot?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache

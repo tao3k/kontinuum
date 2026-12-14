@@ -11,7 +11,7 @@
 ;;; (`EmmuKvLinearChain.`, `EmmuKvBranchingTree.`, `EmmuKvCausalGovernedTree.`)
 ;;; override ONLY delta slots with ZERO duplicated control-plane logic!
 
-(import (only-in :clan/poo/object .def .o .@ .call .+)
+(import (only-in :clan/poo/object .def .o .@ .call .+ force-object)
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -221,3 +221,12 @@
       (substrate-has-emmu-merkle-hybrid? := substrate-has-emmu-merkle-hybrid?)
       (substrate-has-emmu-spec-tree-i8mm-gdn? := substrate-has-emmu-spec-tree-i8mm-gdn?)
       (substrate-has-emmu-metal-async-ffn? := substrate-has-emmu-metal-async-ffn?)))
+
+(for-each force-object
+  (list EmmuKvTreeProto.
+        EmmuKvLinearChain.
+        EmmuKvBranchingTree.
+        EmmuKvCausalGovernedTree.
+        DelcGraphKvBase.
+        DelcSuperpositionJtmsPolicy.
+        EmmuKvBaseScope.))

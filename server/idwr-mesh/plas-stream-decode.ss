@@ -42,7 +42,7 @@
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-unit-f32! rmsnorm-unit-rows-f32!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire

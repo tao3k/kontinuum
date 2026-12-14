@@ -190,7 +190,6 @@
         "idwr-scheme-contracts-mesh"
         "interface"
         "lazy-overclock"
-        "long-horizon-coordinator"
         "offheap-lane-planners"
         "offheap-tcp-wire"
         "radix-prefix-cache"

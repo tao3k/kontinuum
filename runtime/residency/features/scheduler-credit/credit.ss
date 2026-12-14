@@ -44,7 +44,7 @@
                  telemetry-sink-slot-index
                  telemetry-sink-snapshot)
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/concurrency/micro-stream

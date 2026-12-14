@@ -16,12 +16,8 @@
                  engine-diagnostics)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/ops/control-ops
-        (prefix-in :tao3k/kontinuum/runtime/concurrency/atomic rt-atomic.)
-        (prefix-in :tao3k/kontinuum/runtime/concurrency/control rt-ctrl.)
         :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/profiles/inference/model-graph-families
-        (prefix-in :tao3k/kontinuum/models/qwen/profiles qwen-fac.)
-        (prefix-in :tao3k/kontinuum/models/gemma/profiles gemma-fac.)
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/evolution/engine)
@@ -50,11 +46,7 @@
             (bad   (.call Gemma4Profile. .derive (.o arch: ""))))
         (check (.@ tuned default-softcap) => 18.0)
         (check (engine-contract-admissible? tuned 'test) => #t)
-        (check (engine-contract-admissible? bad 'test) => #f))
-      ;; Compatibility facades in `models/{qwen,gemma}/profiles.ss` are identical SSOT objects
-      (check (eq? qwen-fac.Qwen35Profile. Qwen35Profile.) => #t)
-      (check (eq? qwen-fac.Qwen4Profile. Qwen4Profile.) => #t)
-      (check (eq? gemma-fac.Gemma4Profile. Gemma4Profile.) => #t))
+        (check (engine-contract-admissible? bad 'test) => #f)))
 
     (test-case "2. UniversalMachine. & C3-MRO descendants participate in recursive CLOS-MOP contract-and"
       (for-each
@@ -107,10 +99,6 @@
         (check (.call UniversalMachine. .resolve-model 'edge-spec-moe) => #f)))
 
     (test-case "4. Tier-1 SSOT atomic-cell-ops (60-bit header bijection & tri-domain QSBR) and control-ops"
-      ;; Compatibility facades in `runtime/concurrency/{atomic,control}` are identical SSOT procedures
-      (check (eq? rt-atomic.cont-word-pack cont-word-pack) => #t)
-      (check (eq? rt-atomic.qsbr-tri-domain-reclaimable? qsbr-tri-domain-reclaimable?) => #t)
-      (check (eq? rt-ctrl.make-prompt-token make-prompt-token) => #t)
       ;; Exact 60-bit continuation header bijection across corner & large epoch values
       (for-each
         (lambda (tup)

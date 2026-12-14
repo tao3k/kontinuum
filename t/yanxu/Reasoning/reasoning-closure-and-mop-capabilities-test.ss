@@ -20,11 +20,9 @@
         :tao3k/kontinuum/std/contracts/evolution-hw-capability
         :tao3k/kontinuum/std/contracts/semantic-scorer-capability
         :tao3k/kontinuum/std/ops/event-latch-ops
-        (prefix-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects rt-latch.)
         :tao3k/kontinuum/reasoning/evolution/engine
         :tao3k/kontinuum/reasoning/evidence/semantic-speech-act-router
-        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
-        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/long-horizon-coordinator rt-lh.))
+        :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator)
 
 (export reasoning-closure-and-mop-capabilities-test)
 
@@ -32,8 +30,6 @@
   (test-suite "Reasoning Closure & Authentic POO CLOS-MOP Capabilities"
 
     (test-case "Tier-1 EventLatch SSOT identity, CLOS-MOP coordinator & zero-lost-wakeup broadcast"
-      (check (eq? create-event-latch rt-latch.create-event-latch) => #t)
-      (check (eq? EventLatchCoordinator. rt-latch.EventLatchCoordinator.) => #t)
       (let* ((latch (create-event-latch 'tier1-mop-test))
              (ep0   (event-latch-epoch latch))
              (caps  (engine-capabilities EventLatchCoordinator.)))
@@ -143,8 +139,6 @@
       (unregister-semantic-scorer-capability!))
 
     (test-case "Canonical Reasoning.lineage long-horizon-coordinator polymorphic POO emmu dispatch"
-      (check (eq? make-long-horizon-coordinator rt-lh.make-long-horizon-coordinator) => #t)
-      (check (eq? lh-coord-epistemic-step! rt-lh.lh-coord-epistemic-step!) => #t)
       (let* ((coord (make-long-horizon-coordinator))
              (installed-radius (box -1))
              (mock-emmu

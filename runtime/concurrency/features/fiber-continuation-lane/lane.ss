@@ -21,8 +21,8 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 

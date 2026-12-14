@@ -428,3 +428,5 @@
 
 (def (resolve-linear-det-flag (backend-name : :string) (mode-str : :string) (weight-dtype : :fixnum)) => :fixnum
   (substrate-resolve-linear-det-flag backend-name mode-str weight-dtype))
+
+(for-each materialize-capability-slice! (list PlatformCatalogPortCap. %default-hermetic-platform-catalog-port))

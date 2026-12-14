@@ -18,7 +18,7 @@
 (import :std/control
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-signal-pid!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-timeout!)
         :tao3k/kontinuum/server/delimited-control/resilient-search

@@ -9,11 +9,9 @@
   defbuild-script:
   (.o spec:
       '("actor-coordination"
-        "atomic"
         "continuation-core"
         "continuation-registry"
         "continuation-watch-index"
-        "control"
         "credit-stock"
         "features/actor-coordination/interface"
         "features/actor-coordination/types"
@@ -34,8 +32,6 @@
         "features/adaptive-actor-supervisor/objects"
         "features/adaptive-actor-supervisor/types"
         "features/event-latch/interface"
-        "features/event-latch/objects"
-        "features/event-latch/types"
         "features/fiber-continuation-lane/interface"
         "features/fiber-continuation-lane/objects"
         "features/fiber-continuation-lane/types"

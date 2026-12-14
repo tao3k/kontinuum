@@ -7,7 +7,7 @@
 ;;; (`runtime/decode/features/spec-verify-lanes/lanes.ss`).
 
 (import :tao3k/kontinuum/runtime/inference-engine/engine-runtime
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime

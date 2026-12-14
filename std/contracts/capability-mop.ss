@@ -23,7 +23,7 @@
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object?)
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object? force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Type. Record Symbol Bool element?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype prototype-instance?)
@@ -51,7 +51,8 @@
   invoke-capability-slice/fallback
   predicate-capability-slice?
   make-capability-handle-type
-  capability-slice-instance?)
+  capability-slice-instance?
+  materialize-capability-slice!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -87,6 +88,11 @@
 
 (def (capability-slice-instance? x (base-proto CapabilitySliceBase.)) => :boolean
   (and (object? x) (prototype-instance? base-proto x) #t))
+
+(def (materialize-capability-slice! cap-proto)
+  (when (object? cap-proto)
+    (force-object cap-proto))
+  cap-proto)
 
 ;; ── 2. Authentic CLOS-MOP Generics & Method Combinations ───────────────────
 
@@ -162,6 +168,7 @@
                (engine-contract-admissible? cap-proto 'register))
     (error "register-capability-slice!: CLOS contract-and admissibility rejected provider"
            slice-name cap-proto))
+  (materialize-capability-slice! cap-proto)
   (let cas-loop ()
     (let* ((cur (atomic-box-ref %capability-registry-box (memory-order acquire)))
            (nxt (%alist-set cur slice-name cap-proto))
@@ -182,6 +189,7 @@
                    (engine-contract-admissible? new-proto 'register))
         (error "update-capability-slice!: CLOS contract-and admissibility rejected provider"
                slice-name new-proto))
+      (materialize-capability-slice! new-proto)
       (let* ((nxt (%alist-set cur slice-name new-proto))
              (prev (atomic-box-compare-and-swap!
                      %capability-registry-box cur nxt (memory-order acquire-release))))
@@ -206,10 +214,11 @@
       (let ((reg (assq slice-name (atomic-box-ref %capability-registry-box (memory-order acquire)))))
         (and reg (cdr reg))))))
 
-(def (resolve-capability-slice (slice-name : :symbol) (fallback-unregistered #f))
-  (or (active-capability-slice slice-name)
-      (or fallback-unregistered
-          (.mix (.o slice-name: slice-name) UnregisteredCapabilitySlice.))))
+(def (resolve-capability-slice (sname : :symbol) (fallback-unregistered #f))
+  (or (active-capability-slice sname)
+      (materialize-capability-slice!
+        (or fallback-unregistered
+            (.mix (.o slice-name: sname) UnregisteredCapabilitySlice.)))))
 
 (def (with-capability-slice (slice-name : :symbol) override-proto thunk)
   (unless (and (capability-slice-instance? override-proto)
@@ -217,6 +226,7 @@
                (engine-contract-admissible? override-proto 'scoped-override))
     (error "with-capability-slice: CLOS contract-and admissibility rejected override"
            slice-name override-proto))
+  (materialize-capability-slice! override-proto)
   (parameterize ((current-capability-overrides
                   (cons (cons slice-name override-proto) (current-capability-overrides))))
     (thunk)))
@@ -249,3 +259,6 @@
   .with-slice:         with-capability-slice
   .invoke:             invoke-capability-slice
   .predicate?:         predicate-capability-slice?)
+
+(for-each materialize-capability-slice!
+  (list CapabilitySliceBase. UnregisteredCapabilitySlice. CapabilityRegistry.))

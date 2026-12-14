@@ -13,7 +13,7 @@
         :std/sync/atom
         :std/sync/completion
         :std/sync/concurrent
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/lease/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime

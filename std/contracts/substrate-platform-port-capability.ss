@@ -272,3 +272,5 @@
           (else #f)))
     #t
     #f))
+
+(for-each materialize-capability-slice! (list ProfileBundlePortCap. HermeticSubstratePortsCap. %default-hermetic-profile-bundle-port))

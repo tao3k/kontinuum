@@ -137,3 +137,5 @@
       ((.@ cap flush-dispatch-caches!))
       (%flush-default-hook-registry!)))
   (void))
+
+(for-each materialize-capability-slice! (list DispatchCacheFlushCap. DefaultRegistryDispatchCacheFlush.))

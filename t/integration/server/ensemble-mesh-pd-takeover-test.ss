@@ -32,7 +32,7 @@
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/residency/features/ensemble-host/host
         :tao3k/kontinuum/server/actor-protocol/engine-actor

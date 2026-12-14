@@ -18,7 +18,7 @@
 
 (import :std/test
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 

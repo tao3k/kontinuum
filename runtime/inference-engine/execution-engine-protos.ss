@@ -199,3 +199,13 @@
   feature-name: 'execution-engine-telemetry
   implementation-name: 'still-slab-execution-engine-collector
   telemetry-sink: #f)
+
+(for-each force-object
+  (list ExecutionEngineProto.
+        CpuExecutionEngineProto.
+        MetalExecutionEngineProto.
+        CudaExecutionEngineProto.
+        AscendExecutionEngineProto.
+        RocmExecutionEngineProto.
+        VulkanExecutionEngineProto.
+        ExecutionEngineTelemetryCollector.))

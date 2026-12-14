@@ -26,6 +26,9 @@
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/contracts/capability-mop
         :tao3k/kontinuum/std/contracts/gpu-prog-staging-capability
+        :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+        :tao3k/kontinuum/std/contracts/host-os-port-capability
+        :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
         :tao3k/kontinuum/profiles/platforms/platform-profile
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
@@ -269,4 +272,26 @@
         (let ((reg (registered-model-arches)))
           (for-each
             (lambda (a) (check (and (member a reg) #t) => #t))
-            arches))))))
+            arches))))
+
+    (test-case "std/contracts & execution-engine-protos: eager POO capability materialization under 8-thread reads"
+      (let* ((res-default
+               (%run-concurrent-workers
+                 8
+                 (lambda (_wid)
+                   (and (boolean? (host-storage-file-exists? "/nonexistent-kontinuum-slot-race-probe"))
+                        (flonum? (host-clock-now-s))
+                        (or (not (host-env-get "KONTINUUM_NONEXISTENT_ENV_PROBE")) #t)
+                        (fx= (backend-available "cpu") 1)
+                        (eq? (.@ CpuExecutionEngineProto. engine-tag) 'kont-engine)))))
+             (vclk (make-virtual-host-clock-capability 1234.0 0.0)))
+        (check (andmap values res-default) => #t)
+        (with-host-clock-capability vclk
+          (lambda ()
+            (let ((res-override
+                    (%run-concurrent-workers
+                      8
+                      (lambda (_wid)
+                        (and (fl= (host-clock-now-s) 1234.0)
+                             (eq? (.@ (active-host-clock-capability) provider-id) 'virtual-host-clock))))))
+              (check (andmap values res-override) => #t))))))))

@@ -15,7 +15,7 @@
 
 (import :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        "./atomic.ss"
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./continuation-registry.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-send))
 

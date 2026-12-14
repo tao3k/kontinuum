@@ -8,13 +8,13 @@
 ;;; (`:std/sync/concurrent`) compile strictly fail-closed on Actor-Fanout toolchains
 ;;; with ZERO mutex-fallback clones.
 
-(import "./atomic.ss"
-        "./control.ss"
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops
         "./continuation-core.ss"
         "./prompt-compiler.ss"
         "./nursery.ss")
-(export (import: "./atomic.ss")
-        (import: "./control.ss")
+(export (import: :tao3k/kontinuum/std/ops/atomic-cell-ops)
+        (import: :tao3k/kontinuum/std/ops/control-ops)
         (import: "./continuation-core.ss")
         (import: "./prompt-compiler.ss")
         (import: "./nursery.ss"))

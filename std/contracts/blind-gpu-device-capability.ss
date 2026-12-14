@@ -319,3 +319,5 @@
 
 (def (blind-gpu-dev-release-tickets! dev)
   (invoke-capability-slice/fallback 'device.blind-gpu UnregisteredBlindGpuDeviceCap. 'release-tickets! dev))
+
+(for-each materialize-capability-slice! (list BlindGpuDeviceCap. UnregisteredBlindGpuDeviceCap.))

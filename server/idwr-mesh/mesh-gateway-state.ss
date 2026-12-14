@@ -92,7 +92,7 @@
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?
                  dynamic-config-active-gen)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec)

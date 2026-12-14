@@ -14,7 +14,7 @@
 ;;; into Yuanxu test suites AND AOT Actor-Fanout `kontinuum-serve` (`gsc -O`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         (only-in :tao3k/kontinuum/std/algorithms/quant-codecs
                  quant-mxfp4-rows-f32!

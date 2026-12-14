@@ -5,7 +5,7 @@
 ;;; True Gambit-Multicore Core Parallel Map, Draft/Bitset Staging & Host Batch Sampling
 ;;; (`runtime/residency/features/batch-prep-lanes/core.ss`, split from `server/compute-plane/batch-prep.ss`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/std/algorithms/lineage-pool

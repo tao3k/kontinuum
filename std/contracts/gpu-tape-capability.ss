@@ -192,3 +192,5 @@
   (let ((r (invoke-capability-slice/fallback 'gpu.crucible UnregisteredGpuCrucibleCap. 'dispatch-batch!
                                              ops-u32 n-ops iters)))
     (if (integer? r) r 0)))
+
+(for-each materialize-capability-slice! (list GpuCrucibleCap. UnregisteredGpuCrucibleCap.))

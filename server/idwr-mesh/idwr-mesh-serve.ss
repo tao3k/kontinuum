@@ -27,7 +27,7 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-timeout!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router

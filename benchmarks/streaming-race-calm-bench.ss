@@ -5,7 +5,7 @@
 ;;; Actor-Fanout Streaming Tree-Race `<= 1` Token Cancel & CALM Quorum Benchmark
 ;;; (`benchmarks/streaming-race-calm-bench.ss`, ADR-0073 §3.9 Law 3 / `REQ-ANIP-3`).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/race-coordinator)
 
 (export main)

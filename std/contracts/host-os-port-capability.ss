@@ -774,3 +774,5 @@
 (def (host-signal-raise-self! (sig-sym : :symbol)) => :boolean
   (let ((cap (or (active-capability-slice 'host.signal) PosixHostSignalCap.)))
     (and ((.@ cap raise-self!) sig-sym) #t)))
+
+(for-each materialize-capability-slice! (list HostEnvCap. PosixHostEnvCap. HostProcessCap. PosixHostProcessCap. HostOsTelemetryCap. PortableDefaultHostOsTelemetryCap. HostSignalCap. PosixHostSignalCap.))

@@ -18,7 +18,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        "./atomic.ss"
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         "./features/topic-directory/objects.ss")
 
 (export ;; Partitioned remote fact-retraction TopicDirectory (`REQ-ANIP-4`)

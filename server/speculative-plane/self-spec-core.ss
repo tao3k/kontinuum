@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines

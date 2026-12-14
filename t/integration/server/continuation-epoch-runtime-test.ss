@@ -7,8 +7,8 @@
 
 (import :std/test
         :std/sync/atomic
-        :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler

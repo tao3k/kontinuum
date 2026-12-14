@@ -21,11 +21,11 @@
 ;;;     5. `leviathan-chen-verify-step` / `specinfer-tree-verify-step` — exact unbiased temp > 0
 ;;;     6. `check-uma-zero-pagefault-budget` — 32 GiB UMA admission + `ru_majflt` telemetry
 
-(import (only-in :clan/poo/object .def .o .@ .+ .call .cc)
+(import (only-in :clan/poo/object .def .o .@ .+ .call .cc force-object)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
@@ -628,3 +628,10 @@
                 (else -11)))))))
      st
      sched)))
+
+(for-each force-object
+  (list BatchContinuationScheduler.
+        StratumSliceScheduler.
+        EarlyExitContinuationScheduler.
+        OverlapFiberScheduler.
+        VsyncParetoMicroQuantumScheduler.))

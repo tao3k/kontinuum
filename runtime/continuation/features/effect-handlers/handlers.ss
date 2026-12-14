@@ -28,8 +28,8 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
@@ -78,7 +78,7 @@
         default-effect-handlers-telemetry-sink
         EffectHandlersTelemetryCollector.
         ;; Re-export unified atomic/barrier/resource/demand/registry/compiler core:
-        (import: :tao3k/kontinuum/runtime/concurrency/atomic)
+        (import: :tao3k/kontinuum/std/ops/atomic-cell-ops)
         (struct-out commit-barrier-error)
         with-cleanup-fast
         with-commit-barrier

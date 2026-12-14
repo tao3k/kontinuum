@@ -20,7 +20,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :clan/poo/object .o .@ object?)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-signal!
                  event-latch-wait-predicate!

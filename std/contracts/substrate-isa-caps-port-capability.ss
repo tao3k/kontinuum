@@ -408,3 +408,5 @@
     (and (substrate-caps-valid? caps)
          (fx= (substrate-caps-policy-bits caps) 0)
          (substrate-caps-has-isa? caps +cap-plan-bytecode+))))
+
+(for-each materialize-capability-slice! (list SubstrateIsaCapsPortCap. %default-hermetic-substrate-isa-caps-port))

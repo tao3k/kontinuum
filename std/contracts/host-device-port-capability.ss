@@ -554,3 +554,5 @@
 
 (def (host-device-foreign-handle? x) => :boolean
   (and (##foreign? x) #t))
+
+(for-each materialize-capability-slice! (list HostBlockDeviceCap. PosixHostBlockDeviceCap. HostWakePipeCap. PosixHostWakePipeCap.))

@@ -187,3 +187,5 @@
       ((.@ cap on-model-destroy!) m)
       (%run-default-model-destroy-hooks! m)))
   (void))
+
+(for-each materialize-capability-slice! (list ModelLifecycleCap. DefaultRegistryModelLifecycle.))

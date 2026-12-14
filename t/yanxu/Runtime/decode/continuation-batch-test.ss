@@ -7,7 +7,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/decode/continuation-batch)
 
 (export continuation-batch-test)

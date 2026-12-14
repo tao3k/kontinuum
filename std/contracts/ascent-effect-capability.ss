@@ -96,3 +96,5 @@
     (if cap
       ((.@ cap dispatch-effect!) tag payload default-thunk)
       (default-thunk))))
+
+(for-each materialize-capability-slice! (list AscentEffectDispatcherCap. DefaultPassthroughAscentEffectDispatcher.))

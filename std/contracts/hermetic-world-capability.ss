@@ -388,3 +388,5 @@
         (cons 'host-ram-mb       (host-hw-ram-mb))
         (cons 'isa-pool-threads  (substrate-caps-pool-threads (active-substrate-caps)))
         (cons 'active-slices     (total-hermetic-world-audit-active-slices))))
+
+(for-each materialize-capability-slice! (list HermeticWorldCap. TotalHermeticWorldCap.))

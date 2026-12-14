@@ -18,7 +18,7 @@
 (import :std/sync/atomic
         :std/sync/mutex-guard
         (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        :tao3k/kontinuum/std/ops/event-latch-ops
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects)
 

@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/lease/objects
-        :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/std/ops/control-ops
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/bitplane-fastweight-actors/effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline

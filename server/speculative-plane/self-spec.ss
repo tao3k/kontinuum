@@ -13,7 +13,7 @@
         :std/sync/completion
         :std/sync/threads
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard

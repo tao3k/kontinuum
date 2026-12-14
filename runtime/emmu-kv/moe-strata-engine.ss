@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/strata-qsbr-hooks-capability
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock)
 

@@ -169,3 +169,5 @@
 
 (def (evolution-hw-cap-pso-generation)
   (evolution-hw-pso-generation (resolve-evolution-hw-actuator)))
+
+(for-each materialize-capability-slice! (list EvolutionHwActuatorCap. DefaultNoopEvolutionHwActuator.))

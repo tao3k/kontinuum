@@ -791,3 +791,5 @@
 
 (def (host-http-client-response-text resp) => :string
   (utf8->string (host-http-client-response-content resp)))
+
+(for-each materialize-capability-slice! (list HostClockCap. GambitHostClockCap. HostStorageCap. PosixHostStorageCap. HostTransportCap. PosixHostTransportCap.))

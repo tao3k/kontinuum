@@ -357,3 +357,5 @@
               n
               (lp))))))
     (:- (write-subu8vector buf start end port) :fixnum)))
+
+(for-each materialize-capability-slice! (list HostEndpointsAndPathsCap. NativeHostEndpointsAndPathsCap.))

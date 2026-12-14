@@ -35,7 +35,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/actor-protocol/engine-actor

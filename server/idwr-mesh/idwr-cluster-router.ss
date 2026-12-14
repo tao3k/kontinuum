@@ -18,7 +18,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-exit!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router

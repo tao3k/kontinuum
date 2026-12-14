@@ -13,7 +13,7 @@
 ;;;   2. `ws-steal-pool` (C-accelerated Chase-Lev `WSDeque`) vs static equal slicing on
 ;;;      a skewed heterogeneous CPU wave (simulating uneven BPE / cold Byte-DFA masks).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/micro-stream)
 
 (export main)

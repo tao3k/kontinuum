@@ -9,8 +9,8 @@
 (import :std/sync/nursery
         :std/sync/barrier
         :std/sync/channel
-        "./atomic.ss"
-        "./control.ss")
+        :tao3k/kontinuum/std/ops/atomic-cell-ops
+        :tao3k/kontinuum/std/ops/control-ops)
 
 (export thread-runtime-kind
         with-thread-nursery

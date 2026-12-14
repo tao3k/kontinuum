@@ -594,3 +594,5 @@
 (def (substrate-hybrid-make-offload-router
        (nl : :fixnum) (ne : :fixnum) (p0b : :integer) (p1b : :integer) (budget-b : :integer))
   ((.@ (active-hybrid-offload-router-port-capability) make-router) nl ne p0b p1b budget-b))
+
+(for-each materialize-capability-slice! (list SparseExpertResidencyPortCap. DispatchResidencyPortCap. SliceResidencyPortCap. MemoryFloorGovernorPortCap. HybridOffloadRouterPortCap. %default-hermetic-sparse-expert-port %default-hermetic-dispatch-residency-port %default-hermetic-slice-residency-port %default-hermetic-memory-floor-port %default-hermetic-hybrid-offload-port))

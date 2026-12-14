@@ -18,7 +18,7 @@
 ;;;   - Lean 4: `dev/proofs/lean/PlasCjkMultiPlatformSafety.lean` (Thms 26-36)
 ;;;   - Quint:  `dev/proofs/quint/plas-cjk-multiplatform/` (inv11-12, inv14-18)
 
-(import (only-in :clan/poo/object .def .o .@ .+ .call .cc)
+(import (only-in :clan/poo/object .def .o .@ .+ .call .cc object? force-object)
         (only-in :clan/poo/type define-type Record String Bool)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/platform-probe-capability
@@ -155,6 +155,8 @@
           (cons "cpu-simd"        CpuSimdProfile.))))
 
 (def (register-accelerator-profile! name profile-proto)
+  (when (object? profile-proto)
+    (force-object profile-proto))
   (hash-put! *accelerator-profile-registry* name profile-proto)
   profile-proto)
 
@@ -440,3 +442,15 @@
     (values
       (and tbl (.+ EngramPriorTable. (.o profile: profile table: tbl)))
       rep)))
+
+(for-each force-object
+  (list UnifiedAmxProfile.
+        DiscreteTensorProfile.
+        DiscreteMatrixProfile.
+        DiscreteCubeProfile.
+        VulkanComputeProfile.
+        CpuSimdProfile.
+        MemoryAdmitter.
+        UnifiedMemoryAdmitter.
+        DiscreteHbmAdmitter.
+        WaveActuator.))

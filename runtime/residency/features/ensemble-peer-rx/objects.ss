@@ -33,6 +33,8 @@
       (disconnect-policy := NativeTransportDisconnectPolicy.)
       (compute-adaptive-disconnect-workers := compute-adaptive-disconnect-workers)
       (resolve-adaptive-disconnect-workers := resolve-adaptive-disconnect-workers)
+      (direct-reply-callback-fault-count := direct-reply-callback-fault-count)
+      (reset-direct-reply-callback-fault-count! := reset-direct-reply-callback-fault-count!)
       (deliver-inbound-reply-entry! := deliver-inbound-reply-entry!)
       (dispatch-inbound-envelope-tables! := dispatch-inbound-envelope-tables!)
       (dispatch-inbound-fast-rpc-tables! := dispatch-inbound-fast-rpc-tables!)

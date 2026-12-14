@@ -4,5 +4,5 @@
 ;;;
 ;;; Unified Gemma Model-Family POO Prototypes (`models/gemma/objects.ss`).
 
-(import "./profiles.ss")
+(import :tao3k/kontinuum/profiles/inference/model-graph-families)
 (export GemmaBase. Gemma4Profile.)

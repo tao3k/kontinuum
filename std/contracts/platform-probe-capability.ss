@@ -97,3 +97,5 @@
     (if cap
       ((.@ cap sample-majflt))
       0)))
+
+(for-each materialize-capability-slice! (list ProcessMajfltProbeCap. DefaultZeroProcessMajfltProbe.))

@@ -50,6 +50,8 @@
         compute-adaptive-disconnect-workers
         resolve-adaptive-disconnect-workers
         remove-eq-item
+        direct-reply-callback-fault-count
+        reset-direct-reply-callback-fault-count!
         deliver-inbound-reply-entry!
         dispatch-inbound-envelope-tables!
         dispatch-inbound-fast-rpc-tables!
@@ -98,13 +100,26 @@
 ;; 2. Wait-Free Inbound Envelope & Remote Wire `DirectReplyPeer` Dispatch
 ;; ============================================================================
 
+(def %direct-reply-callback-faults (make-atomic-fxbox 0))
+
+(def (direct-reply-callback-fault-count) => :fixnum
+  (atomic-fxbox-ref %direct-reply-callback-faults (memory-order acquire)))
+
+(def (reset-direct-reply-callback-fault-count!) => :void
+  (atomic-fxbox-set! %direct-reply-callback-faults 0 (memory-order release))
+  (void))
+
 (def (%deliver-reply-slot0! slot0 (env : Envelope)) => :void
   (if (DirectReplyPeer? slot0)
     (using (dp slot0 :- DirectReplyPeer)
       (when (and (##eqv? env.continue dp.seqno)
                  (let ((p1 env.protocol) (p2 dp.protocol))
                    (or (##eq? p1 p2) (##string=? p1 p2))))
-        (with-catch void (lambda () (dp.callback dp.target dp.seqno env.message)))))
+        (with-catch
+          (lambda (_e)
+            (atomic-fxbox-fetch-add! %direct-reply-callback-faults 1 (memory-order acquire-release))
+            (void))
+          (lambda () (dp.callback dp.target dp.seqno env.message)))))
     (thread-send-fast! slot0 env))
   (void))
 

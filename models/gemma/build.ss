@@ -10,5 +10,4 @@
   (.o spec:
       '("types"
         "interface"
-        "objects"
-        "profiles")))
+        "objects")))

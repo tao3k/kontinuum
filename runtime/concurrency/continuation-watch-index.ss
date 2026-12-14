@@ -19,7 +19,7 @@
 ;;;     whether `10` or `1,000,000` continuation actors are parked.
 ;;;   - Zero dependency on `server/` or `csrc/` FFI (Lever E compliant).
 
-(import "./atomic.ss"
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-send))
 
 (export (struct-out watch-bucket)

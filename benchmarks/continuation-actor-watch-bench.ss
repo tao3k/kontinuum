@@ -14,7 +14,7 @@
 ;;;   4. Live `M = 4,000` concurrent Gambit green-thread Actors (`WATCH-ONLY` +
 ;;;      zero-hop `make-mailbox-wake-fn` push delivery; `4` hit, `3,996` immune).
 
-(import :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry)
 

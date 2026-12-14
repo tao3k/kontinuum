@@ -393,3 +393,5 @@
 (def (e2e-cap-mask) (if (eq? (%active-probe-os-kind) 'macos) 15 13))
 (def (tpr-cap-mask) (if (eq? (%active-probe-os-kind) 'macos) 15 10))
 (def (erw-cap-mask) (if (eq? (%active-probe-os-kind) 'macos) 31 13))
+
+(for-each materialize-capability-slice! (list HostOsProbePortCap. %default-hermetic-host-os-probe-port))

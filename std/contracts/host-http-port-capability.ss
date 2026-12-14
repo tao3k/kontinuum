@@ -720,3 +720,5 @@
     (begin
       (BufferedWriter-flush bw)
       (void))))
+
+(for-each materialize-capability-slice! (list HostHttpServerCap. PosixHostHttpServerCap. HostEntropyCap. OsHostEntropyCap.))
