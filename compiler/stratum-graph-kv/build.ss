@@ -16,6 +16,7 @@
         "objects"
         "compiler-sync-governor"
         "core"
+        "context-algebra-ir"
         "agent-shield"
         "ascent-live"
         "relations")))

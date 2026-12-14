@@ -367,4 +367,11 @@
         "features/idwr-mesh/actor-amb"
         "features/subspace-head-bank/bank"
         "features/subspace-head-bank/governor"
+        "features/inference-context/types"
+        "features/inference-context/hit-lattice"
+        "features/inference-context/pyramidal-index"
+        "features/inference-context/residency-resonance"
+        "features/inference-context/silicon-bridge"
+        "features/inference-context/objects"
+        "features/inference-context/interface"
         "multi-island-route-and-fingerprint-policy")))
