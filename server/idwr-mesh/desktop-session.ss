@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-processor-count host-process-command-line host-process-spawn)
+                 host-os-port-processor-count host-process-command-line host-process-handle-status host-process-spawn)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -174,6 +174,6 @@
           (proc (unbox (.@ sess proc-box))))
       (set-box! (.@ sess closed-box) #t)
       (when client (with-catch void (lambda () (remote-moe-shutdown! client))))
-      (let ((st (if proc (process-status proc) 0)))
+      (let ((st (if proc (host-process-handle-status proc) 0)))
         (when proc (with-catch void (lambda () (close-port proc))))
         st))))

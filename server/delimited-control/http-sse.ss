@@ -13,7 +13,7 @@
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
 (import :gerbil/runtime/thread
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line host-process-handle-status)
         :std/actor
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
@@ -334,7 +334,7 @@
             (new-port (unbox (.@ eng next-port-box))))
         (set-box! (.@ eng next-port-box) (+ new-port 1))
         (when old-proc
-          (with-catch void (lambda () (process-status old-proc)))
+          (with-catch void (lambda () (host-process-handle-status old-proc)))
           (with-catch void (lambda () (close-port old-proc))))
         (set-box! (.@ sess proc-box) #f)
         (set-box! (.@ sess client-box) #f)

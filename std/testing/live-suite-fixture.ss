@@ -12,7 +12,7 @@
         :std/format
         (only-in :clan/poo/type element?)
         "live-suite-contract.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file host-storage-set-mtime-s!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
 (export
@@ -74,14 +74,13 @@
   (%atomic-write-proc! path (lambda (p) (pretty-print form p))))
 
 ;; Guarantee strictly advancing mtime when updating watched `interface.ss` / JSON overlays
-;; even on filesystems with coarse 1-second timestamp granularity, using Gambit's
-;; native `file-last-access-and-modification-times-set!` (zero polling sleep).
+;; even on filesystems with coarse 1-second timestamp granularity, via Tier-1
+;; `HostStorageCap.` (`host-storage-set-mtime-s!`, zero polling sleep, hermetic-safe).
 (def (%atomic-write-advancing-mtime! path writer)
   (let ((prev (%file-mtime-sec path)))
     (%atomic-write-proc! path writer)
     (when (and (>= prev 0.0) (<= (%file-mtime-sec path) prev))
-      (let ((target (seconds->time (+ (max prev (host-clock-now-s)) 1.0))))
-        (file-last-access-and-modification-times-set! path target target)))
+      (host-storage-set-mtime-s! path (+ (max prev (host-clock-now-s)) 1.0)))
     path))
 
 ;; -------------------------------------------------------------------------

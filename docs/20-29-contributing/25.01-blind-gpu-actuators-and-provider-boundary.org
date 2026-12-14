@@ -115,9 +115,15 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    [[file:../../dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt][total_os_device_wake_pipe_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]],
    [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt][total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt]],
    and
-   [[file:../../dev/proofs/quint/total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt][total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt]].
-   Across all 8 production planes outside Tier-1 ports, 28 permanent mechanical
+   [[file:../../dev/proofs/quint/total_hermetic_world_and_os_closure_negative_mutants.qnt][total_hermetic_world_and_os_closure_negative_mutants.qnt]],
+   with Lean 4 composite world proof
+   [[file:../../dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean][TotalHermeticWorldAndOsClosureSafety.lean]]
+   and unified 15-slice controller
+   [[file:../../std/contracts/hermetic-world-capability.ss][std/contracts/hermetic-world-capability.ss]]
+   (=HermeticWorldCap.= / =with-hermetic-world=).
+   Across all 8 production planes outside Tier-1 ports, 32 permanent mechanical
    gates lock =RAW_STD_OS_IMPORTS_OUTSIDE_PORT=0=,
    =RAW_COMMAND_LINE_OUTSIDE_PORT=0=, =RAW_PROCESS_EXIT_OUTSIDE_PORT=0=,
    =RAW_COND_EXPAND_OS_OUTSIDE_PORT=0=,
@@ -128,8 +134,12 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=, =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=,
    =RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT=0=, =RAW_BARE_STDIO_OUTSIDE_PORT=0=,
    =RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT=0=,
-   =RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT=0=, and
-   =RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT=0=.
+   =RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT=0= (strictly =std/contracts/host-*= only),
+   =RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT=0=,
+   =RAW_ENV_MUTATION_OUTSIDE_PORT=0=,
+   =RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT=0=,
+   =RAW_FILE_TIME_MUTATION_OUTSIDE_PORT=0=, and
+   =RAW_THREAD_PRIORITY_OUTSIDE_PORT=0=.
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 

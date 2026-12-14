@@ -172,6 +172,10 @@ def main() -> int:
     rx_raw_vm_intrinsic = re.compile(
         r"##(?:gc|process-statistics|wait-for-io!|foreign\?|os-|device-|process-|open-|path-|file-|tty-|console-)[\w-]*"
     )
+    rx_raw_env_mutation = re.compile(r"\((?:setenv|unsetenv)(?=[\s\)])")
+    rx_raw_proc_handle_ops = re.compile(r"\((?:process-pid|process-status)(?=[\s\)])")
+    rx_raw_file_time_mut = re.compile(r"\((?:file-last-access-and-modification-times-set!|seconds->time)(?=[\s\)])")
+    rx_raw_thread_prio = re.compile(r"\(thread-base-priority-set!(?=[\s\)])")
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
     }
@@ -198,7 +202,6 @@ def main() -> int:
         "std/contracts/host-device-port-capability.ss",
         "std/contracts/host-http-port-capability.ss",
         "std/contracts/host-console-port-capability.ss",
-        "runtime/substrate-bridge/host-os-probe.ss",
     }
     allowed_vm_intrinsic_files = {
         "std/contracts/host-os-port-capability.ss",
@@ -328,6 +331,10 @@ def main() -> int:
     raw_path_expand_norm_outside_port = []
     raw_hardcoded_os_bin_path_outside_port = []
     raw_vm_intrinsic_outside_port = []
+    raw_env_mutation_outside_port = []
+    raw_proc_handle_ops_outside_port = []
+    raw_file_time_mut_outside_port = []
+    raw_thread_prio_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -516,6 +523,15 @@ def main() -> int:
                             raw_path_expand_norm_outside_port.append((p, idx))
                         if rx_raw_std_io_phys_open.search(code):
                             raw_std_io_phys_open_outside_port.append((p, idx))
+                        if rx_raw_file_time_mut.search(code):
+                            raw_file_time_mut_outside_port.append((p, idx))
+                    if p not in allowed_os_proc_files:
+                        if rx_raw_env_mutation.search(code):
+                            raw_env_mutation_outside_port.append((p, idx))
+                        if rx_raw_proc_handle_ops.search(code):
+                            raw_proc_handle_ops_outside_port.append((p, idx))
+                        if rx_raw_thread_prio.search(code):
+                            raw_thread_prio_outside_port.append((p, idx))
                     if p not in allowed_http_port_files:
                         if rx_raw_http_server.search(code):
                             raw_http_server_outside_port.append((p, idx))
@@ -881,6 +897,10 @@ def main() -> int:
         f"RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT={len(raw_path_expand_norm_outside_port)} "
         f"RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_bin_path_outside_port)} "
         f"RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT={len(raw_vm_intrinsic_outside_port)} "
+        f"RAW_ENV_MUTATION_OUTSIDE_PORT={len(raw_env_mutation_outside_port)} "
+        f"RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT={len(raw_proc_handle_ops_outside_port)} "
+        f"RAW_FILE_TIME_MUTATION_OUTSIDE_PORT={len(raw_file_time_mut_outside_port)} "
+        f"RAW_THREAD_PRIORITY_OUTSIDE_PORT={len(raw_thread_prio_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1103,6 +1123,22 @@ def main() -> int:
     if raw_vm_intrinsic_outside_port:
         hard_failures.append(
             f"RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT={raw_vm_intrinsic_outside_port[:10]}"
+        )
+    if raw_env_mutation_outside_port:
+        hard_failures.append(
+            f"RAW_ENV_MUTATION_OUTSIDE_PORT={raw_env_mutation_outside_port[:10]}"
+        )
+    if raw_proc_handle_ops_outside_port:
+        hard_failures.append(
+            f"RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT={raw_proc_handle_ops_outside_port[:10]}"
+        )
+    if raw_file_time_mut_outside_port:
+        hard_failures.append(
+            f"RAW_FILE_TIME_MUTATION_OUTSIDE_PORT={raw_file_time_mut_outside_port[:10]}"
+        )
+    if raw_thread_prio_outside_port:
+        hard_failures.append(
+            f"RAW_THREAD_PRIORITY_OUTSIDE_PORT={raw_thread_prio_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

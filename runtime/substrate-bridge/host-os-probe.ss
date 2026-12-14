@@ -16,11 +16,21 @@
 ;;;     native Gambit-Multicore `thread-base-priority-set!` + thread-local QoS class.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 PortableDefaultHostOsTelemetryCap.
                  host-os-port-kind
+                 host-os-port-page-size
+                 host-os-port-footprint-kb
+                 host-os-port-processor-count
+                 host-os-port-system-os-tag
+                 host-os-port-memory-headroom-mb
+                 host-os-port-set-thread-priority!
+                 host-os-port-procfs-root
                  host-process-current-pid
+                 host-process-resolve-executable
                  host-process-run-capture
                  make-host-os-telemetry-capability
                  register-host-os-telemetry-capability!)
@@ -86,8 +96,28 @@
   transparent: #t
   final: #t)
 
-(def +macos?+ (host-storage-file-exists? "/System/Library/Frameworks/Metal.framework"))
-(def +linux?+ (and (not +macos?+) (host-storage-file-exists? "/proc/meminfo")))
+;; Dynamically derive host platform from Tier-1 `HostOsTelemetryCap.` (`PortableDefaultHostOsTelemetryCap.`
+;; for native hardware probes) — ZERO hardcoded `/System/Library/` or `/proc/` paths!
+(def (%native-os-kind) => :symbol
+  (let ((k ((.@ PortableDefaultHostOsTelemetryCap. os-kind))))
+    (if (symbol? k) (:- k :symbol) 'portable)))
+
+(def (%macos-host?) => :boolean (eq? (%native-os-kind) 'macos))
+(def (%linux-host?) => :boolean (eq? (%native-os-kind) 'linux))
+
+(def (%hermetic-telemetry-active?) => :boolean
+  (eq? (host-os-port-system-os-tag) 'hermetic))
+
+(def (%sh-bin) => :string
+  (let ((p (host-process-resolve-executable "sh")))
+    (if (string? p) (:- p :string) "sh")))
+
+(def (%ps-bin) => :string
+  (let ((p (host-process-resolve-executable "ps")))
+    (if (string? p) (:- p :string) "ps")))
+
+(def (%procfs-path (rel : :string)) => :string
+  (string-append (host-os-port-procfs-root) "/" rel))
 
 (def (%run-cmd-str cmd)
   (with-catch
@@ -152,7 +182,7 @@
 
 (def (%probe-static-macos)
   (let* ((txt (%run-cmd-str
-                '("/bin/sh" "-c"
+                (list (%sh-bin) "-c"
                   "for k in hw.logicalcpu hw.physicalcpu hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu hw.perflevel0.cpusperl2 hw.perflevel1.cpusperl2 hw.memsize hw.cachelinesize hw.pagesize hw.perflevel0.l2cachesize hw.perflevel1.l2cachesize hw.perflevel0.l1dcachesize hw.perflevel1.l1dcachesize hw.l2cachesize; do sysctl -n \"$k\" 2>/dev/null || echo 0; done")))
          (ls  (list->vector (%split-lines txt)))
          (get (lambda (i def)
@@ -178,11 +208,11 @@
     (vector 1 tot-c phys-c pcore ecore p-l2c e-l2c mem-b cl-b page-b p-l2-b e-l2-b p-l1d-b e-l1d-b)))
 
 (def (%probe-static-linux)
-  (let* ((cpu-txt (%read-file-str "/proc/cpuinfo"))
+  (let* ((cpu-txt (%read-file-str (%procfs-path "cpuinfo")))
          (ncpu    (max 1 (let lp ((ls (%split-lines cpu-txt)) (c 0))
                            (if (null? ls) c
                              (lp (cdr ls) (if (str-prefix? "processor" (car ls)) (fx+ c 1) c))))))
-         (mem-txt (%read-file-str "/proc/meminfo"))
+         (mem-txt (%read-file-str (%procfs-path "meminfo")))
          (mem-kb  (let lp ((ls (%split-lines mem-txt)))
                     (cond
                       ((null? ls) (* 8192 1024))
@@ -193,8 +223,8 @@
 
 (def (%get-static-topo)
   (or (atomic-box-ref %static-topo-box (memory-order acquire))
-      (let ((fresh (cond (+macos?+ (%probe-static-macos))
-                         (+linux?+ (%probe-static-linux))
+      (let ((fresh (cond ((%macos-host?) (%probe-static-macos))
+                         ((%linux-host?) (%probe-static-linux))
                          (else (vector 0 4 4 4 0 4 0 (* 4096 1048576) 64 4096 (* 1024 1024) 0 32768 0)))))
         (atomic-box-compare-and-swap! %static-topo-box #f fresh (memory-order acquire-release))
         (atomic-box-ref %static-topo-box (memory-order acquire)))))
@@ -232,7 +262,7 @@
 (def (%probe-dyn-macos st page-b mem-b now-ts (prev : %host-os-dyn-state)) => %host-os-dyn-state
   (let* ((pid (host-process-current-pid))
          (ram-mb (quotient mem-b 1048576))
-         (cmd (list "/bin/sh" "-c"
+         (cmd (list (%sh-bin) "-c"
                     (string-append
                       "vm_stat 2>/dev/null; echo ---PRES---; "
                       "sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo 0; "
@@ -342,7 +372,7 @@
 
 (def (%probe-dyn-linux st page-b mem-b now-ts (prev : %host-os-dyn-state)) => %host-os-dyn-state
   (let* ((ram-mb  (quotient mem-b 1048576))
-         (mem-txt (%read-file-str "/proc/meminfo"))
+         (mem-txt (%read-file-str (%procfs-path "meminfo")))
          (avail-kb 0) (buf-kb 0) (cache-kb 0) (sw-tot-kb 0) (sw-free-kb 0) (anon-kb 0)
          (_ (for-each
               (lambda (ln)
@@ -354,7 +384,7 @@
                   ((str-prefix? "SwapFree:" ln)     (set! sw-free-kb (%parse-first-int ln 0)))
                   ((str-prefix? "AnonPages:" ln)    (set! anon-kb    (%parse-first-int ln 0)))))
               (%split-lines mem-txt)))
-         (vm-txt (%read-file-str "/proc/vmstat"))
+         (vm-txt (%read-file-str (%procfs-path "vmstat")))
          (pswpout 0) (pgmaj 0)
          (_2 (for-each
                (lambda (ln)
@@ -362,7 +392,7 @@
                    ((str-prefix? "pswpout " ln)    (set! pswpout (%parse-first-int ln 0)))
                    ((str-prefix? "pgmajfault " ln) (set! pgmaj   (%parse-first-int ln 0)))))
                (%split-lines vm-txt)))
-         (statm     (%split-ws (%read-file-str "/proc/self/statm")))
+         (statm     (%split-ws (%read-file-str (%procfs-path "self/statm"))))
          (rss-pg    (if (and (pair? statm) (pair? (cdr statm))) (%parse-int-or (cadr statm) 0) 0))
          (rss-kb    (quotient (* rss-pg page-b) 1024))
          (probe-ok? (> avail-kb 0))
@@ -408,8 +438,8 @@
                    (<= (- now (%host-os-dyn-state-ts latest)) 0.2))
             (values (%host-os-dyn-state-dyn-cache latest) (%host-os-dyn-state-det-cache latest))
             (let ((nxt
-                   (cond (+macos?+ (%probe-dyn-macos st page-b mem-b now latest))
-                         (+linux?+ (%probe-dyn-linux st page-b mem-b now latest))
+                   (cond ((%macos-host?) (%probe-dyn-macos st page-b mem-b now latest))
+                         ((%linux-host?) (%probe-dyn-linux st page-b mem-b now latest))
                          ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
                          (else
                           (let ((pk (max 32768 (%host-os-dyn-state-peak-kb latest))))
@@ -456,12 +486,21 @@
                    (gcap  (%xnu-gpu-cap-mib tot 0)))
               (make-host-memory-telemetry
                 tot avail avail 0 0 0 0 0 0 lvl pct gcap 0 0 0 0
-                (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) +macos?+)))
-          (let* ((st     (%get-static-topo))
-                 (mem-b  (vector-ref st 7))
-                 (page-b (vector-ref st 9)))
-            (let-values (((_dyn det) (%get-dyn-telemetry-pair st page-b mem-b)))
-              (:- det host-memory-telemetry))))))))
+                (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) (%macos-host?))))
+          (if (%hermetic-telemetry-active?)
+            (let-values (((tot avail) (host-os-port-memory-headroom-mb)))
+              (let* ((ncpu  (host-os-port-processor-count))
+                     (pct   (if (> tot 0) (quotient (* avail 100) tot) 0))
+                     (lvl   (cond ((or (<= tot 0) (< pct 15)) 2) ((< pct 25) 1) (else 0)))
+                     (gcap  (%xnu-gpu-cap-mib tot 0)))
+                (make-host-memory-telemetry
+                  tot avail avail 0 0 0 0 0 0 lvl pct gcap 0 0 0 0
+                  ncpu ncpu 0 (eq? (host-os-port-kind) 'macos))))
+            (let* ((st     (%get-static-topo))
+                   (mem-b  (vector-ref st 7))
+                   (page-b (vector-ref st 9)))
+              (let-values (((_dyn det) (%get-dyn-telemetry-pair st page-b mem-b)))
+                (:- det host-memory-telemetry)))))))))
 
 ;; Real cross-platform host memory headroom snapshot returning
 ;; `(values total-ram-mib live-avail-mib pressure-sym)` (`'nominal | 'warn | 'critical`).
@@ -488,47 +527,76 @@
   (let ((n (u64vector-length outv)))
     (if (fx< n 12)
       0
-      (let* ((st     (%get-static-topo))
-             (mem-b  (vector-ref st 7))
-             (page-b (vector-ref st 9))
-             (ram-mb (quotient mem-b 1048576)))
-        (let-values (((dyn _det) (%get-dyn-telemetry-pair st page-b mem-b)))
-          (u64vector-set! outv 0  (vector-ref st 0))                    ;; backend-kind
-          (u64vector-set! outv 1  (vector-ref st 3))                    ;; pcore
-          (u64vector-set! outv 2  (vector-ref st 4))                    ;; ecore
-          (u64vector-set! outv 3  (vector-ref st 1))                    ;; total-cores
-          (u64vector-set! outv 4  ram-mb)                               ;; ram-mb
-          (u64vector-set! outv 5  (vector-ref dyn 0))                   ;; avail-ram-bytes
-          (u64vector-set! outv 6  (vector-ref dyn 1))                   ;; vm-pressure
-          (u64vector-set! outv 7  (vector-ref st 8))                    ;; cacheline-bytes
-          (u64vector-set! outv 8  (quotient (vector-ref st 10) 1024))   ;; p-l2-kb
-          (u64vector-set! outv 9  (vector-ref dyn 2))                   ;; rss-kb
-          (u64vector-set! outv 10 (vector-ref dyn 3))                   ;; peak-rss-kb
-          (u64vector-set! outv 11 (vector-ref dyn 4))                   ;; majflt
-          (when (fx>= n 19)
-            (u64vector-set! outv 12 (vector-ref st 2))                  ;; phys-cpus
-            (u64vector-set! outv 13 (vector-ref st 5))                  ;; p-cpus-per-l2
-            (u64vector-set! outv 14 (vector-ref st 6))                  ;; e-cpus-per-l2
-            (u64vector-set! outv 15 page-b)                             ;; page-bytes
-            (u64vector-set! outv 16 (vector-ref st 11))                 ;; e-l2-bytes
-            (u64vector-set! outv 17 (vector-ref st 12))                 ;; p-l1d-bytes
-            (u64vector-set! outv 18 (vector-ref st 13)))                ;; e-l1d-bytes
-          1)))))
+      (if (%hermetic-telemetry-active?)
+        (let-values (((tot-mb avail-mb) (host-os-port-memory-headroom-mb)))
+          (let* ((ncpu   (host-os-port-processor-count))
+                 (page-b (host-os-port-page-size))
+                 (rss-kb (host-os-port-footprint-kb))
+                 (bk     (if (eq? (host-os-port-kind) 'macos) 1 0))
+                 (pct    (if (> tot-mb 0) (quotient (* avail-mb 100) tot-mb) 0))
+                 (pres   (cond ((or (<= tot-mb 0) (< pct 15)) 2) ((< pct 25) 1) (else 0))))
+            (u64vector-set! outv 0  bk)
+            (u64vector-set! outv 1  ncpu)
+            (u64vector-set! outv 2  0)
+            (u64vector-set! outv 3  ncpu)
+            (u64vector-set! outv 4  tot-mb)
+            (u64vector-set! outv 5  (* avail-mb 1048576))
+            (u64vector-set! outv 6  pres)
+            (u64vector-set! outv 7  128)
+            (u64vector-set! outv 8  4096)
+            (u64vector-set! outv 9  rss-kb)
+            (u64vector-set! outv 10 rss-kb)
+            (u64vector-set! outv 11 0)
+            (when (fx>= n 19)
+              (u64vector-set! outv 12 ncpu)
+              (u64vector-set! outv 13 (fxmin 4 ncpu))
+              (u64vector-set! outv 14 0)
+              (u64vector-set! outv 15 page-b)
+              (u64vector-set! outv 16 0)
+              (u64vector-set! outv 17 131072)
+              (u64vector-set! outv 18 0))
+            1))
+        (let* ((st     (%get-static-topo))
+               (mem-b  (vector-ref st 7))
+               (page-b (vector-ref st 9))
+               (ram-mb (quotient mem-b 1048576)))
+          (let-values (((dyn _det) (%get-dyn-telemetry-pair st page-b mem-b)))
+            (u64vector-set! outv 0  (vector-ref st 0))
+            (u64vector-set! outv 1  (vector-ref st 3))
+            (u64vector-set! outv 2  (vector-ref st 4))
+            (u64vector-set! outv 3  (vector-ref st 1))
+            (u64vector-set! outv 4  ram-mb)
+            (u64vector-set! outv 5  (vector-ref dyn 0))
+            (u64vector-set! outv 6  (vector-ref dyn 1))
+            (u64vector-set! outv 7  (vector-ref st 8))
+            (u64vector-set! outv 8  (quotient (vector-ref st 10) 1024))
+            (u64vector-set! outv 9  (vector-ref dyn 2))
+            (u64vector-set! outv 10 (vector-ref dyn 3))
+            (u64vector-set! outv 11 (vector-ref dyn 4))
+            (when (fx>= n 19)
+              (u64vector-set! outv 12 (vector-ref st 2))
+              (u64vector-set! outv 13 (vector-ref st 5))
+              (u64vector-set! outv 14 (vector-ref st 6))
+              (u64vector-set! outv 15 page-b)
+              (u64vector-set! outv 16 (vector-ref st 11))
+              (u64vector-set! outv 17 (vector-ref st 12))
+              (u64vector-set! outv 18 (vector-ref st 13)))
+            1))))))
 
 (def (host-os-process-rss-bytes (pid : :fixnum))
-  (if (fx<= pid 0)
-    0
-    (cond
-      (+linux?+
-       (let* ((st (%get-static-topo))
-              (pg (vector-ref st 9))
-              (ws (%split-ws (%read-file-str (string-append "/proc/" (number->string pid) "/statm")))))
-         (if (and (pair? ws) (pair? (cdr ws)))
-           (* (%parse-int-or (cadr ws) 0) pg)
-           0)))
-      (+macos?+
-       (* (%parse-int-or (%run-cmd-str (list "/bin/ps" "-o" "rss=" "-p" (number->string pid))) 0) 1024))
-      (else 0))))
+  (cond
+    ((fx<= pid 0) 0)
+    ((%hermetic-telemetry-active?) (* (host-os-port-footprint-kb) 1024))
+    ((%linux-host?)
+     (let* ((st (%get-static-topo))
+            (pg (vector-ref st 9))
+            (ws (%split-ws (%read-file-str (%procfs-path (string-append (number->string pid) "/statm"))))))
+       (if (and (pair? ws) (pair? (cdr ws)))
+         (* (%parse-int-or (cadr ws) 0) pg)
+         0)))
+    ((%macos-host?)
+     (* (%parse-int-or (%run-cmd-str (list (%ps-bin) "-o" "rss=" "-p" (number->string pid))) 0) 1024))
+    (else 0)))
 
 ;; Pure Gambit-Multicore thread lane QoS (`op < 0` query; `0=hot-p-core, 1=bg-e-core, 2=all-async`).
 (def %qos-mu  (make-completion-fifo-gate 'host-os-qos))
@@ -543,8 +611,7 @@
           :fixnum)
       (let* ((qc   (cond ((fx= op 0) #x21) ((fx= op 1) #x09) (else #x19)))
              (prio (cond ((fx= op 0) 10)   ((fx= op 1) 1)    (else 5))))
-        (with-catch (lambda (_) (void))
-                    (lambda () (thread-base-priority-set! th prio)))
+        (host-os-port-set-thread-priority! th prio)
         (with-completion-fifo-gate %qos-mu
           (hash-put! %qos-tbl th qc))
         1))))
@@ -605,7 +672,7 @@
 (register-host-os-telemetry-capability!
   (make-host-os-telemetry-capability
     'runtime-substrate-bridge-host-os-probe
-    (lambda () (cond (+macos?+ 'macos) (+linux?+ 'linux) (else 'portable)))
+    %native-os-kind
     (lambda () (vector-ref (%get-static-topo) 9))
     host-process-rss-kb
     host-hw-total-cores

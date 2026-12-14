@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-env-set!)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-output-port))
 
 (export
@@ -70,10 +70,10 @@
                (not (and (fx> (string-length (cadr xs)) 0)
                          (char=? (string-ref (cadr xs) 0) #\-))))
         (begin
-          (setenv "KONTINUUM_DRY_RUN_BOOT" (cadr xs))
+          (host-env-set! "KONTINUUM_DRY_RUN_BOOT" (cadr xs))
           (lp (cddr xs)))
         (begin
-          (setenv "KONTINUUM_DRY_RUN_BOOT" "1")
+          (host-env-set! "KONTINUUM_DRY_RUN_BOOT" "1")
           (lp (cdr xs)))))
      (else
       (let ((p (assoc (car xs) flag->env)))
@@ -83,7 +83,7 @@
          ((null? (cdr xs))
           (values #f (string-append "missing value for flag: " (car xs))))
          (else
-          (setenv (cdr p) (cadr xs))
+          (host-env-set! (cdr p) (cadr xs))
           (lp (cddr xs)))))))))
 
 (def (parse-kontinuum-cli-command args (has-model-env? #f))

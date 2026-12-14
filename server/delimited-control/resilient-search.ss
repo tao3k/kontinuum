@@ -17,7 +17,10 @@
 ;;;        `abort-current-continuation` and save full-depth 30L/40L Metal AMX compute!
 
 (import :std/control
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-process-command-line
+                 host-process-handle-pid
+                 host-process-handle-status)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
@@ -51,7 +54,7 @@
 
 (def (session-worker-pid sess)
   (let ((p (unbox (.@ sess proc-box))))
-    (if p (process-pid p) 0)))
+    (if p (host-process-handle-pid p) 0)))
 
 (.def (ResilientSearchEngine. self [EpistemicEngine.])
   engine-id:             'resilient-delimited-search-engine
@@ -90,7 +93,7 @@
     (set-box! (.@ engine next-port-box) (+ new-port 1))
     ;; Reap dead OS worker cleanly without blocking
     (when old-proc
-      (with-catch void (lambda () (process-status old-proc)))
+      (with-catch void (lambda () (host-process-handle-status old-proc)))
       (with-catch void (lambda () (close-port old-proc))))
     (set-box! (.@ sess proc-box) #f)
     (set-box! (.@ sess client-box) #f)

@@ -18,6 +18,7 @@
         "host-console-port-capability"
         "host-http-port-capability"
         "host-crypto-ensemble-port-capability"
+        "hermetic-world-capability"
         "compiler-exec-capability"
         "gpu-tape-capability"
         "quiescent-catalog-capability"

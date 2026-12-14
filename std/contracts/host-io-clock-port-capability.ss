@@ -96,6 +96,7 @@
   host-storage-create-directory*
   host-storage-directory-files
   host-storage-copy-file
+  host-storage-set-mtime-s!
   host-storage-try-acquire-lock!
   host-storage-release-lock!
   host-storage-path-expand
@@ -215,6 +216,7 @@
                 create-directory*:     [ProcedureType]
                 directory-files:       [ProcedureType]
                 copy-file:             [ProcedureType]
+                set-mtime-s!:          [ProcedureType]
                 try-acquire-lock!:     [ProcedureType]
                 release-lock!:         [ProcedureType]
                 path-expand:           [ProcedureType]
@@ -245,6 +247,10 @@
 (def (%posix-create-directory* p) (create-directory* p))
 (def (%posix-directory-files spec) (directory-files spec))
 (def (%posix-copy-file src dst) (copy-file src dst))
+(def (%posix-set-mtime-s! p mtime-s)
+  (let ((t (seconds->time mtime-s)))
+    (file-last-access-and-modification-times-set! p t t)
+    (void)))
 (def (%posix-path-expand p base) (if base (path-expand p base) (path-expand p)))
 (def (%posix-path-normalize p) (path-normalize p))
 
@@ -288,6 +294,7 @@
   create-directory*:     %posix-create-directory*
   directory-files:       %posix-directory-files
   copy-file:             %posix-copy-file
+  set-mtime-s!:          %posix-set-mtime-s!
   try-acquire-lock!:     %posix-try-acquire-lock!
   release-lock!:         %posix-release-lock!
   path-expand:           %posix-path-expand
@@ -439,12 +446,16 @@
 (def (make-hermetic-host-storage-capability (initial-alist : :list := '())
                                             cwd:  (virtual-cwd  : :string := "/")
                                             home: (virtual-home : :string := "/vfs/home"))
-  (let ((tbl-box   (make-atomic-box (:- initial-alist :list)))
-        (dirs-box  (make-atomic-box '()))
-        (locks-box (make-atomic-box '())))
+  (let ((tbl-box    (make-atomic-box (:- initial-alist :list)))
+        (dirs-box   (make-atomic-box '()))
+        (mtimes-box (make-atomic-box '()))
+        (locks-box  (make-atomic-box '())))
     (let* ((%lookup (lambda (p)
                       (let ((pair (%alist-get (:- (atomic-box-ref tbl-box (memory-order acquire)) :list) p)))
                         (and pair (cdr pair)))))
+           (%mtime  (lambda (p)
+                      (let ((pair (%alist-get (:- (atomic-box-ref mtimes-box (memory-order acquire)) :list) p)))
+                        (if pair (cdr pair) (host-clock-now-s)))))
            (%open-in (lambda (spec)
                        (let* ((p (:- (%settings->path spec) :string))
                               (v (%lookup p)))
@@ -501,9 +512,9 @@
                   (lambda (p _rest)
                     (let ((v (%lookup p)))
                       (cond
-                        (v (vector 'hermetic-file-info 'regular (%vfs-payload-size v) (host-clock-now-s)))
+                        (v (vector 'hermetic-file-info 'regular (%vfs-payload-size v) (%mtime p)))
                         ((%alist-get (:- (atomic-box-ref dirs-box (memory-order acquire)) :list) p)
-                         (vector 'hermetic-file-info 'directory 0 (host-clock-now-s)))
+                         (vector 'hermetic-file-info 'directory 0 (%mtime p)))
                         (else (error "hermetic-host-storage: file not found" p)))))
                 file-size:
                   (lambda (p)
@@ -573,6 +584,11 @@
                       (unless v (error "hermetic-host-storage: copy source missing" src))
                       (%cas-update-box! tbl-box (lambda (xs) (%alist-set xs dst v)))
                       (void)))
+                set-mtime-s!:
+                  (lambda (p mtime-s)
+                    (let ((fl (if (flonum? mtime-s) mtime-s (exact->inexact mtime-s))))
+                      (%cas-update-box! mtimes-box (lambda (xs) (%alist-set xs p fl))))
+                    (void))
                 try-acquire-lock!:
                   (lambda (lpath)
                     (if (or (not (string? lpath)) (fx= (string-length (:- lpath :string)) 0))
@@ -658,6 +674,8 @@
   ((.@ (active-host-storage-capability) directory-files) spec))
 (def (host-storage-copy-file src dst)
   ((.@ (active-host-storage-capability) copy-file) src dst))
+(def (host-storage-set-mtime-s! (p : :string) mtime-s)
+  ((.@ (active-host-storage-capability) set-mtime-s!) p mtime-s))
 (def (host-storage-try-acquire-lock! lpath)
   ((.@ (active-host-storage-capability) try-acquire-lock!) lpath))
 (def (host-storage-release-lock! handle)
