@@ -14,6 +14,7 @@ import QuintProjection.StreamingConeTraceCascadeSpec
 import QuintProjection.BitemporalCausalIrSpec
 import QuintProjection.ThoughtGraphAstBase
 import QuintProjection.ThoughtGraphAstAdversarialSpec
+import QuintProjection.Srfi226OneshotRedTeamSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -25,6 +26,7 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 - `shannon-entropy-bpat/` (8/8)
 - `bitemporal-causal-ir/` (3/3)
 - `thought-graph-ast-ascent-cegar/` (3/3)
+- `transactional-plan-rollback/` (`QntSpec.inheritFromFile` zero-rewrite POO red-team extension)
 -/
 
 namespace Kontinuum.QuintProjection.CoreFamiliesRegistry
@@ -103,6 +105,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/thought-graph-ast-ascent-cegar/thought_graph_ast_ascent_cegar_adversarial.qnt"
       "thought_graph_ast_ascent_cegar_adversarial"
-      (fun _ => ThoughtGraphAstAdversarial.artifact) ]
+      (fun _ => ThoughtGraphAstAdversarial.artifact),
+    mkTarget
+      "dev/proofs/quint/transactional-plan-rollback/srfi226_lockfree_oneshot_fanout_adversarial.qnt"
+      "srfi226_lockfree_oneshot_fanout_adversarial"
+      (fun _ => Srfi226OneshotRedTeam.adversarialArtifact) ]
 
 end Kontinuum.QuintProjection.CoreFamiliesRegistry

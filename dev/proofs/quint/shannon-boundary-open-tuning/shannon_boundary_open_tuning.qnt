@@ -322,10 +322,11 @@ module shannon_boundary_open_tuning {
   // ── 10 End-to-End Safety & Anti-Reward-Hacking Invariants ──
 
   val invZeroSilentCrossTierCut: bool =
-    (admittedBoundary.prodTier == admittedBoundary.consTier)
-      ? (admittedBoundary.migration == "no-migration-needed")
-      : (admittedBoundary.syncMode != "fused-in-register" and
-         admittedBoundary.migration != "no-migration-needed")
+    if (admittedBoundary.prodTier == admittedBoundary.consTier)
+      (admittedBoundary.migration == "no-migration-needed")
+    else
+      (admittedBoundary.syncMode != "fused-in-register" and
+       admittedBoundary.migration != "no-migration-needed")
 
   val invStatefulCowNeverFusedInRegister: bool =
     (admittedBoundary.syncMode == "fused-in-register")

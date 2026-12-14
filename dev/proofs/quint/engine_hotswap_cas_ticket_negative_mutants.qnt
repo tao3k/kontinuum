@@ -157,7 +157,7 @@ module neg_hotswap_non_atomic_double_await {
   }
 
   // FAULT: omits `if (tk.status == 2)` CAS-once check and releases again!
-  action brokenAwait(tid: int) = all {
+  action brokenAwait(tid: int): bool = all {
     tickets.keys().contains(tid),
     val tk = tickets.get(tid)
     val p = plans.get(tk.planId)

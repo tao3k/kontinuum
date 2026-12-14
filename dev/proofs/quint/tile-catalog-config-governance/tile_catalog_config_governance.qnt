@@ -126,9 +126,9 @@ module tile_catalog_config_governance {
     sealsPinned and bundleOk and boundsOk
   }
 
-  pure def hotSwapColdSlotsPreserved(cur: TileCatalogConfig, next: TileCatalogConfig): bool = {
-    next.targetPlatformId == cur.targetPlatformId and
-    next.maxSramBytes == cur.maxSramBytes
+  pure def hotSwapColdSlotsPreserved(cur: TileCatalogConfig, nextCfg: TileCatalogConfig): bool = {
+    nextCfg.targetPlatformId == cur.targetPlatformId and
+    nextCfg.maxSramBytes == cur.maxSramBytes
   }
 
   pure def federatedCapsuleGateOk(
@@ -475,31 +475,35 @@ module tile_catalog_config_governance {
   action adminRollbackTileCatalog = all {
     not(activeTurnOpen),
     not(thinkFenceOpen),
-    val restoredCal =
-      if (userCaseLocked) userCaseCalibrationMilli else prevCommittedConfig.calibrationMilli
-    val restored = { ...prevCommittedConfig, calibrationMilli: restoredCal }
-    configGen' = configGen + 1,
-    catalogEpoch' = catalogEpoch + 1,
-    pinnedTurnEpoch' = catalogEpoch + 1,
-    activeConfig' = restored,
-    stagedConfig' = restored,
-    prevCommittedConfig' = restored,
-    stagedPending' = false,
-    activeTurnOpen' = false,
-    thinkFenceOpen' = false,
-    bootLayers' = bootLayers,
-    bootResolvedDir' = bootResolvedDir,
-    bootResolvedDriftBps' = bootResolvedDriftBps,
-    userCaseLocked' = userCaseLocked,
-    userCaseCalibrationMilli' = userCaseCalibrationMilli,
-    evolutionCalibrationMilli' = evolutionCalibrationMilli,
-    localBaselineSpeedupBps' = localBaselineSpeedupBps,
-    lastAdmittedPeerCapsule' = lastAdmittedPeerCapsule,
-    hasAdmittedPeerCapsule' = hasAdmittedPeerCapsule,
-    lastAdmitted' = true,
-    lastOutcome' = "rolled-back-quiescent",
-    tornReads' = tornReads,
-    weightReloads' = weightReloads
+    {
+      val restoredCal =
+        if (userCaseLocked) userCaseCalibrationMilli else prevCommittedConfig.calibrationMilli
+      val restored = { ...prevCommittedConfig, calibrationMilli: restoredCal }
+      all {
+        configGen' = configGen + 1,
+        catalogEpoch' = catalogEpoch + 1,
+        pinnedTurnEpoch' = catalogEpoch + 1,
+        activeConfig' = restored,
+        stagedConfig' = restored,
+        prevCommittedConfig' = restored,
+        stagedPending' = false,
+        activeTurnOpen' = false,
+        thinkFenceOpen' = false,
+        bootLayers' = bootLayers,
+        bootResolvedDir' = bootResolvedDir,
+        bootResolvedDriftBps' = bootResolvedDriftBps,
+        userCaseLocked' = userCaseLocked,
+        userCaseCalibrationMilli' = userCaseCalibrationMilli,
+        evolutionCalibrationMilli' = evolutionCalibrationMilli,
+        localBaselineSpeedupBps' = localBaselineSpeedupBps,
+        lastAdmittedPeerCapsule' = lastAdmittedPeerCapsule,
+        hasAdmittedPeerCapsule' = hasAdmittedPeerCapsule,
+        lastAdmitted' = true,
+        lastOutcome' = "rolled-back-quiescent",
+        tornReads' = tornReads,
+        weightReloads' = weightReloads
+      }
+    }
   }
 
   action receiveFederatedCatalogCapsule(cap: FederatedCatalogCapsule): bool = {

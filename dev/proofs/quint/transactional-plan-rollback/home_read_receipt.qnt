@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 module home_read_receipt {
   import home_entry_read as H from "./home_entry_read"
-  import metal_receipt_custody as M from "./metal_receipt_custody"
-  import pool_issuer_restart as P from "./pool_issuer_restart"
+  import metal_receipt_custody as M from "../async-metal-pipeline/metal_receipt_custody"
+  import pool_issuer_restart as P from "../async-metal-pipeline/pool_issuer_restart"
 
   // owner and incarnation of the host-readable destination are fixed before submit.
   type Key={entry:H::Key, gen:int, ticket:P::Ticket, row:M::Native, dest:int}

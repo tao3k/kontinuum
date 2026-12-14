@@ -31,7 +31,7 @@ verify-cbmc *args: (_formal "cbmc" args)
 verify-formal *args: (_formal "all" args)
     @lp="{{ lean_poo_dir }}"; \
     if [ -d "$lp/.lake/build/lib/lean" ]; then \
-      just --justfile "{{ justfile() }}" verify-leanpoo-quint; \
+      just --justfile "{{ justfile() }}" verify-quint-all; \
     fi
 
 [group('proofs')]
@@ -207,6 +207,25 @@ verify-quint-all *args: _build-leanpoo-quint-oleans
         --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}); \
     fi; \
     echo "KONTINUUM_QUINT_ALL_VERIFY_OK"
+
+# Verify all `.qnt` files under a specific directory via `LeanPoo.Quint.Loader`
+# + `ProcessGuard` + content-addressed receipt cache.
+[group('proofs')]
+verify-quint-dir dir *args:
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; lp="{{ lean_poo_dir }}"; \
+    if [ -x "$lp/.lake/build/bin/leanpoo-quint" ]; then \
+      "$lp/.lake/build/bin/leanpoo-quint" \
+        --fast --scan "{{ dir }}" --workers "{{ formal_workers }}" \
+        --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}; \
+    else \
+      just --justfile "{{ justfile() }}" _build-leanpoo-quint-oleans; \
+      olean="$root/.cache/leanpoo-quint-olean"; \
+      (cd "$lp" && lake env env LEAN_PATH="$lp/.lake/build/lib/lean:$olean" \
+        lean --run "$root/dev/proofs/lean/QuintProjection/Main.lean" \
+        --verify --fast --scan "{{ dir }}" --workers "{{ formal_workers }}" \
+        --root "$root" --cache-dir "$root/.cache/quint-verify" {{ args }}); \
+    fi
 
 # Bounded Apalache SMT model checking + red-team mutant refutation via
 # `LeanPoo.Quint.Runner`'s host-bounded multi-port server pool and receipt cache.
