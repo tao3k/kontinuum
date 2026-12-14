@@ -25,6 +25,7 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-ast
                  emit-gqa-super-topm-f16-msl)
         "device-program.ss"
+        "unified-wave-compiler.ss"
         "graph-dispatch-encoder.ss"
         "device-cps-annihilation-driver.ss"
         "super-topm-rewriter.ss"
@@ -124,6 +125,7 @@
    (tau-cap          : :flonum)
    (waterfill-shifts : :fixnum)
    (rollback-syncs   : :fixnum)
+   (active-run-lm?   : :boolean)
    (freed?           : :boolean))
   transparent: #t
   final: #t
@@ -199,7 +201,7 @@
             adaptive-tau? tau-l1
             (flmax 0.0 tau-slope)
             (flmin 1.95 (flmax 0.0 tau-cap))
-            0 0 #f))))))
+            0 0 #t #f))))))
 
 (def (mimo-sparse-topm-bank-free! (bank : mimo-sparse-topm-bank)) => :void
   (using (b bank :- mimo-sparse-topm-bank)
@@ -419,7 +421,8 @@
   (using (b bank :- mimo-sparse-topm-bank)
     (if b.freed?
       `((wave-mode . bank-freed-bypass) (batch . ,batch) (seq-len . ,seq-len))
-      (let* ((pos0    (fxmax 0 (fx- seq-len (fxmax 1 batch))))
+      (let* ((_rlm    (set! b.active-run-lm? #t))
+             (pos0    (fxmax 0 (fx- seq-len (fxmax 1 batch))))
              (want-p  (if (fx> b.fixed-splits 0)
                         b.fixed-splits
                         (mimo-sparse-topm-select-splits seq-len b.max-splits)))
@@ -441,9 +444,11 @@
        (pos0 : :fixnum)
        (run-lm? : :boolean)) => :void
   (using (b bank :- mimo-sparse-topm-bank)
+    (set! b.active-run-lm? run-lm?)
     (let* ((base b.base)
            (prog (super-topm-bank-prog base)))
       (when (and (not b.freed?)
+                 run-lm?
                  (not (gpu-program-oopp-compacted? prog))
                  (fx>= B 1)
                  (fx<= B +super-topm-max-batch+))
@@ -498,6 +503,7 @@
             (let ((kind (u32vector-ref op 0)))
               (cond
                 ((and (not b.freed?)
+                      b.active-run-lm?
                       (not (gpu-program-oopp-compacted? prog))
                       (fx= kind +mg-op-gqa-attn+)
                       (fx>= B 1)
@@ -544,6 +550,7 @@
                                   (gsize    (fxquotient s.h-q s.h-kv))
                                   (qptg     (mimo-flash-q-per-tg s.head-dim))
                                   (ngrp     (%ceil-div (fx* gsize B) qptg))
+                                  (col      (graph-tape-encoder-patch-col tenc))
                                   (wc-bid   (super-topm-bank-wave-ctrl-bid base))
                                   (st-bid   (super-topm-bank-stats-bid base)))
                              (when b1-ok?
@@ -556,35 +563,44 @@
                                  `((4 ,s.h-q ,s.h-kv 0 ,s.head-dim)
                                    (5 0 ,cap-blks #xFFFFFFFF ,s.split-pack))))
                              ;; Stage-1 (SAME CB): Shift-Invariant `'prob-sum` + `strict_fs` Gate
-                             (emit-tg!
-                               (super-topm-bank-p-stage-one base) s.h-kv B 1 256 1 1
-                               `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.kmean-bid))
-                                 (2 ,(%h-dev s.kmin-bid)) (3 ,(%h-dev s.kmax-bid))
-                                 (4 ,(%h-dev s.kept-bid)) (5 ,(%h-dev st-bid))
-                                 (6 ,(%h-dev s.meta-bid)) (10 ,(%h-dev wc-bid))
-                                 (11 ,(%h-dev s.radii-bid)))
-                               `((7 ,s.h-q ,s.h-kv ,B ,s.head-dim)
-                                 (8 ,s.split-pack ,cap-blks ,s.top-m ,pack-gk)
-                                 (9 ,s.scale-u32 ,beta-u32 ,tau-u32 ,track-ok)))
+                             (let ((b1 (emit-tg!
+                                         (super-topm-bank-p-stage-one base) s.h-kv B 1 256 1 1
+                                         `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.kmean-bid))
+                                           (2 ,(%h-dev s.kmin-bid)) (3 ,(%h-dev s.kmax-bid))
+                                           (4 ,(%h-dev s.kept-bid)) (5 ,(%h-dev st-bid))
+                                           (6 ,(%h-dev s.meta-bid)) (10 ,(%h-dev wc-bid))
+                                           (11 ,(%h-dev s.radii-bid)))
+                                         `((7 ,s.h-q ,s.h-kv ,B ,s.head-dim)
+                                           (8 ,s.split-pack ,cap-blks ,s.top-m ,pack-gk)
+                                           (9 ,s.scale-u32 ,beta-u32 ,tau-u32 ,track-ok)))))
+                               (when col
+                                 (tape-patch-record-batch-mul! col (fx+ b1 12) 1)
+                                 (tape-patch-record-batch-mul! col (fx+ b1 184) 1)))
                              ;; Stage-2 (SAME CB): Fused Sparse-MIMO Union OR Exact MIMO Split-K Fallback
-                             (emit-tg!
-                               pso2 s.h-kv ngrp P 256 1 1
-                               `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.k-bid))
-                                 (2 ,(%h-dev s.v-bid)) (3 ,(%h-dev b.part-o-bid))
-                                 (4 ,(%h-dev b.part-ml-bid))
-                                 (5 ,(%h-dev (%active-plan-buf prog)))
-                                 (6 ,(%h-dev s.o-bid)) (7 ,(%h-dev s.kept-bid))
-                                 (8 ,(%h-dev st-bid)) (9 ,(%h-dev wc-bid)))
-                               `((10 ,s.h-q ,s.h-kv ,B ,P)
-                                 (11 ,pack-gk ,s.kv-cap 0 ,s.scale-u32)))
+                             (let ((b2 (emit-tg!
+                                         pso2 s.h-kv ngrp P 256 1 1
+                                         `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.k-bid))
+                                           (2 ,(%h-dev s.v-bid)) (3 ,(%h-dev b.part-o-bid))
+                                           (4 ,(%h-dev b.part-ml-bid))
+                                           (5 ,(%h-dev (%active-plan-buf prog)))
+                                           (6 ,(%h-dev s.o-bid)) (7 ,(%h-dev s.kept-bid))
+                                           (8 ,(%h-dev st-bid)) (9 ,(%h-dev wc-bid)))
+                                         `((10 ,s.h-q ,s.h-kv ,B ,P)
+                                           (11 ,pack-gk ,s.kv-cap 0 ,s.scale-u32)))))
+                               (when col
+                                 (tape-patch-record-batch-ceil-div! col (fx+ b2 12) gsize qptg)
+                                 (tape-patch-record-batch-mul! col (fx+ b2 184) 1)))
                              ;; Reduce (SAME CB, ONLY when `P > 1`): Barrier-free 0-SRAM LSE Merge
                              (when (fx> P 1)
-                               (emit-tg!
-                                 b.p-reduce s.h-q B 1 32 1 1
-                                 `((0 ,(%h-dev b.part-o-bid)) (1 ,(%h-dev b.part-ml-bid))
-                                   (2 ,(%h-dev s.q-bid)) (3 ,(%h-dev s.o-bid)))
-                                 `((4 ,s.h-q ,s.head-dim ,B ,P)
-                                   (5 ,s.gated-q 0 0 0))))
+                               (let ((b3 (emit-tg!
+                                           b.p-reduce s.h-q B 1 32 1 1
+                                           `((0 ,(%h-dev b.part-o-bid)) (1 ,(%h-dev b.part-ml-bid))
+                                             (2 ,(%h-dev s.q-bid)) (3 ,(%h-dev s.o-bid)))
+                                           `((4 ,s.h-q ,s.head-dim ,B ,P)
+                                             (5 ,s.gated-q 0 0 0)))))
+                                 (when col
+                                   (tape-patch-record-batch-mul! col (fx+ b3 12) 1)
+                                   (tape-patch-record-batch-mul! col (fx+ b3 184) 1))))
                              (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                              1)
                            (if prev-fn (prev-fn i op B emit-tg! rem) 0)))))))

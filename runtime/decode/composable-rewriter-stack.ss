@@ -56,6 +56,7 @@
   c4-rewriter-stack-active-certified-super32
   c4-rewriter-stack-active-holographic-tap
   c4-rewriter-stack-active-holographic-moe-corouter
+  c4-rewriter-stack-requires-full-kv?
   c4-rewriter-stack-active-layers
   c4-rewriter-stack-with-pvm-suspended
   C4RewriterStack.)
@@ -262,6 +263,19 @@
          (not (holographic-moe-corouter-freed? (:- st.holographic-moe-cr holographic-moe-corouter)))
          st.holographic-moe-cr)))
 
+;; Declarative SSOT predicate (`FullKvPrefillAndLiveMconeHandoffSafety.lean`):
+;; returns `#t` iff ANY active unfreed full-KV attention accelerator is attached
+;; onto `stack`, requiring uncompacted full-KV prefill (`oopp-compacted? == #f`).
+(def (c4-rewriter-stack-requires-full-kv? (stack : c4-rewriter-stack)) => :boolean
+  (using (st stack :- c4-rewriter-stack)
+    (and (or (c4-rewriter-stack-active-certified-super32 stack)
+             (c4-rewriter-stack-active-mimo-sparse-topm stack)
+             (c4-rewriter-stack-active-mimo-flash stack)
+             (and (super-topm-bank? st.super-topm-bank)
+                  (not (super-topm-bank-freed? (:- st.super-topm-bank super-topm-bank))))
+             (super32-layer-bank? st.super32-bank))
+         #t)))
+
 (def (c4-rewriter-stack-active-layers (stack : c4-rewriter-stack)) => :list
   (using (st stack :- c4-rewriter-stack)
     (let ((acc '()))
@@ -300,4 +314,5 @@
   zero-ulp-exact?:     #t
   create:              create-c4-rewriter-stack
   sync!:               c4-rewriter-stack-sync!
+  requires-full-kv?:   c4-rewriter-stack-requires-full-kv?
   active-layers:       c4-rewriter-stack-active-layers)

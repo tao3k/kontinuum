@@ -154,6 +154,7 @@
    (active-seq-len   : :fixnum)
    (active-pos0      : :fixnum)
    (active-batch     : :fixnum)
+   (active-run-lm?   : :boolean)
    (last-b1-linear?  : :boolean)
    (step-nonce       : :fixnum)
    (auto-waves       : :fixnum)
@@ -323,7 +324,7 @@
           (make-certified-super32-bank
             prog c (fxmax 1 sink-blks) (fxmax 1 local-blks)
             (fxmax (vector-length slots) tot-layers) has-rec?
-            0 0 1 #t 0 0 0
+            0 0 1 #t #t 0 0 0
             penv p128 p256 p512 pgen pb128 pb256 pb512 sk-bnd
             sbid wcbid z4 (make-u32vector 4 0) (make-u32vector 4 0)
             slots by-op #f))))))
@@ -466,6 +467,7 @@
         (set! b.active-seq-len seq-len)
         (set! b.active-pos0 (fxmax 0 (fx- seq-len 1)))
         (set! b.active-batch 1)
+        (set! b.active-run-lm? #t)
         ;; Invalidate tape ONLY when envelope was rebuilt or crossing thermodynamic threshold!
         (let* ((prev-nb (if (fx> b.active-seq-len 0) (fxquotient (fx+ b.active-seq-len 31) 32) 0))
                (thr     (fx+ b.sink-blocks (fx+ b.local-blocks +cert-min-thermo-mid-blocks+))))
@@ -490,6 +492,7 @@
        (pos0 : :fixnum)
        (run-lm? : :boolean)) => :void
   (using (b bank :- certified-super32-bank)
+    (set! b.active-run-lm? run-lm?)
     (when (and (not b.freed?) run-lm? (not (gpu-program-oopp-compacted? b.prog))
                (fx>= B 1) (fx<= B +certified-super32-max-batch+))
       (let* ((nl         (vector-length b.layers))
@@ -572,7 +575,7 @@
         (lambda (i op B emit-tg! rem)
           (let ((kind (u32vector-ref op 0)))
             (cond
-              ((and (not b.freed?) (not (gpu-program-oopp-compacted? b.prog)) (fx= kind +mg-op-gqa-attn+))
+              ((and (not b.freed?) b.active-run-lm? (not (gpu-program-oopp-compacted? b.prog)) (fx= kind +mg-op-gqa-attn+))
                (let ((slot (hash-get b.layers-by-op i)))
                  (if (not (certified-super32-layer-slot? slot))
                    (if prev-fn (prev-fn i op B emit-tg! rem) 0)

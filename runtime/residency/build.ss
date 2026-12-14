@@ -338,6 +338,7 @@
         "features/request-cascade/cascade"
         "features/triple-overlap-scheduler/scheduler"
         "epistemic-session-warmup"
+        "epistemic-full-kv-prefill"
         "epistemic-chat-session"
         "epistemic-chat-super-topm"
         "epistemic-chat-mcone-bridge"

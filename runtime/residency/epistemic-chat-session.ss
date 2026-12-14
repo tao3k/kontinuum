@@ -46,6 +46,7 @@
                  entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+        :tao3k/kontinuum/runtime/residency/epistemic-full-kv-prefill
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
@@ -422,54 +423,59 @@
       ;; Any lazy terminal R1 span is folded directly into this turn's delta prefill!
       (pb-session-discard-pending-r1! d.wave-sess)
       (pb-session-flush! d.wave-sess #t)
-      (let* ((plan   (cross-turn-plan-prefill d.cartridge s32 n-pf))
+      (let* ((prog   (model-session-graph d.sess))
+             (tenc   (jacobi-metal-driver-tenc d.jdrv))
+             (plan   (cross-turn-plan-prefill d.cartridge s32 n-pf))
              (act    (cross-turn-prefill-plan-action plan))
-             (st-pos (cross-turn-prefill-plan-start-pos plan))
-             (eff-st (cond
-                       ((eq? act 'live-continue) st-pos)
-                       ((eq? act 'cartridge-restore)
-                        (if (cross-turn-restore-checkpoint!
-                              d.cartridge (cross-turn-prefill-plan-checkpoint plan))
-                          st-pos
-                          (begin (model-session-reset! d.sess) 0)))
-                       (else
-                        (model-session-reset! d.sess)
-                        0)))
-             (del-n  (fx- n-pf eff-st)))
+             (eff-st (epistemic-prefill-resolve-start!
+                       prog d.c4-stack d.cartridge plan
+                       (lambda () (model-session-reset! d.sess))))
+             (del-n  (fx- n-pf eff-st))
+             (exact? (eq? (epistemic-prefill-select-mode d.c4-stack) 'exact-linear-chunked)))
         (when (fx= eff-st 0)
           (cross-turn-set-live-trajectory! d.cartridge '#s32() 0)
           (when d.dflash-engine (dflash-engine-reset! d.dflash-engine)))
-        (when (and (eq? act 'cartridge-restore) d.dflash-engine)
+        (when (and (eq? act 'cartridge-restore) (fx> eff-st 0) d.dflash-engine)
           (dflash-engine-rollback-ctx! d.dflash-engine eff-st))
         (when (fx> del-n 0)
-          (if (and d.eagle-engine (eagle-tree-draft-engine-has-weights? d.eagle-engine))
-            ;; Ground EAGLE-3 Draft KV per prefill chunk so every `tap_snap[0..c-1]`
-            ;; aligns 1:1 with `s32[off+1..off+c]` (zero chunk-overwrite corruption!).
-            (begin
-              (eagle-engine-update-frspec-context! d.eagle-engine s32)
-              (let lp ((cs (plan-optimal-prefill-chunks del-n 2048)) (pos eff-st) (first? #t))
-                (when (pair? cs)
-                  (let* ((c  (:- (car cs) :fixnum))
-                         (dv (make-s32vector c 0))
-                         (ps (make-s32vector (fx+ c 1) 0)))
-                    (do ((i 0 (fx+ i 1))) ((fx>= i c))
-                      (let ((tk (s32vector-ref s32 (fx+ pos i))))
-                        (s32vector-set! dv i tk)
-                        (s32vector-set! ps i tk)))
-                    (s32vector-set! ps c (s32vector-ref s32 (fx+ pos c)))
-                    (model-session-prefill-delta! d.sess dv n-pf)
-                    (eagle-engine-commit-prefill! d.eagle-engine ps (and (fx= eff-st 0) first?))
-                    (lp (cdr cs) (fx+ pos c) #f)))))
-            (let ((delta-v (make-s32vector del-n 0)))
-              (do ((i 0 (fx+ i 1))) ((fx>= i del-n))
-                (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
-              (model-session-prefill-delta! d.sess delta-v n-pf)))
+          (let ((eagle-on? (and d.eagle-engine (eagle-tree-draft-engine-has-weights? d.eagle-engine))))
+            (when eagle-on? (eagle-engine-update-frspec-context! d.eagle-engine s32))
+            (if exact?
+              (epistemic-prefill-exact-linear-delta!
+                prog tenc s32 eff-st del-n
+                on-chunk:
+                (and eagle-on?
+                     (lambda (pos c first?)
+                       (let ((ps (make-s32vector (fx+ c 1) 0)))
+                         (do ((i 0 (fx+ i 1))) ((fx> i c))
+                           (s32vector-set! ps i (s32vector-ref s32 (fx+ pos i))))
+                         (eagle-engine-commit-prefill! d.eagle-engine ps (and (fx= eff-st 0) first?))))))
+              (if eagle-on?
+                ;; Ground EAGLE-3 Draft KV per prefill chunk so every `tap_snap[0..c-1]`
+                ;; aligns 1:1 with `s32[off+1..off+c]` (zero chunk-overwrite corruption!).
+                (let lp ((cs (plan-optimal-prefill-chunks del-n 2048)) (pos eff-st) (first? #t))
+                  (when (pair? cs)
+                    (let* ((c  (:- (car cs) :fixnum))
+                           (dv (make-s32vector c 0))
+                           (ps (make-s32vector (fx+ c 1) 0)))
+                      (do ((i 0 (fx+ i 1))) ((fx>= i c))
+                        (let ((tk (s32vector-ref s32 (fx+ pos i))))
+                          (s32vector-set! dv i tk)
+                          (s32vector-set! ps i tk)))
+                      (s32vector-set! ps c (s32vector-ref s32 (fx+ pos c)))
+                      (model-session-prefill-delta! d.sess dv n-pf)
+                      (eagle-engine-commit-prefill! d.eagle-engine ps (and (fx= eff-st 0) first?))
+                      (lp (cdr cs) (fx+ pos c) #f))))
+                (let ((delta-v (make-s32vector del-n 0)))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i del-n))
+                    (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
+                  (model-session-prefill-delta! d.sess delta-v n-pf)))))
           (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
+          (when (and exact? (fx= eff-st 0) (fx>= n-pf 256))
+            (cross-turn-capture-checkpoint! d.cartridge (s32vector-ref s32 n-pf)))
           ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
           (when (fx= eff-st 0)
-            (epistemic-session-warmup-decode-psos! (model-session-graph d.sess)
-                                                   (jacobi-metal-driver-tenc d.jdrv)
-                                                   '(1 2 4 8 16))))
+            (epistemic-session-warmup-decode-psos! prog tenc '(1 2 4 8 16))))
         (let ((seed-tok (s32vector-ref s32 n-pf)))
           (set! d.cur-tok seed-tok)
           (set! d.turn-seq (fx+ d.turn-seq 1))
@@ -699,7 +705,8 @@
        max-lanes:        (max-lanes : :fixnum := 0)
        spec-opt:         (spec-opt #f)) => thought-mcone-live-report
   (using (d drv :- epistemic-chat-driver)
-    (epistemic-chat-invalidate-after-mcone! d)
+    (pb-session-discard-pending-r1! d.wave-sess)
+    (pb-session-flush! d.wave-sess #t)
     (let* ((prog    (model-session-graph d.sess))
            (tenc    (jacobi-metal-driver-tenc d.jdrv))
            (vocab-n (model-session-vocab-size d.sess))
@@ -713,6 +720,7 @@
                                  (if (string? (cdr pr)) (model-session-encode-text d.sess (cdr pr)) (cdr pr))))
                          subgoal-stems))
            (b1-b    (entropy-tree-governor-b1-bytes (epistemic-wave-session-entropy-gov d.wave-sess)))
+           (live-p  (let-values (((lp _k) (epistemic-resolve-mcone-live-prefix! prog d.cartridge prefix))) lp))
            (rep     (dynamic-wind
                       void
                       (lambda ()
@@ -720,6 +728,8 @@
                           prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
                           spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
                           max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b
+                          reuse-live-prefix-pos: live-p
+                          pending-dirty?: #f
                           gdn-pool-opt: d.mimo-gdn-pool))
                       (lambda ()
                         (epistemic-chat-invalidate-after-mcone! d)))))
