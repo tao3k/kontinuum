@@ -1,0 +1,507 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv
+;;;
+;;; Native `EMUU-KV` Non-Prefix Structural Slab Execution Bridge connecting
+;;; `Runtime.InferenceContext` (Orgize / ISO GQL / 5-Mode Structural Lattice)
+;;; DIRECTLY onto Kontinuum's real `Runtime.EmmuKv` (`emmu-native-arena`
+;;; Plane-A lock-free seqlock + `DRed` + `gdn-lineage-pool` + 1-CB Metal 3
+;;; `EMUU-KV` physical slab blits).
+;;;
+;;; Formal Proofs: `SiliconEmmuKvSlabReuseSafety.lean` (Theorems 1..6 &
+;;; `[RED-NEG 96..101]`) + `ics_silicon_emmu_kv_slab_spec.qnt`.
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO raw mutexes, ZERO SpinLocks,
+;;; ZERO top-level mutable globals, ZERO hardcoded model dimensions or paths.
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@ .ref)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
+                 jacobi-metal-driver-tenc)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
+                 mb-pool-reset!
+                 suffix-drafter-reset!)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
+                 epistemic-wave-session-mb-pool
+                 epistemic-wave-session-suffix-drv
+                 pb-session-discard-pending-r1!
+                 pb-session-flush!
+                 pb-session-seed-tokens!)
+        :tao3k/kontinuum/runtime/residency/cross-turn-cartridge
+        :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-session
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
+        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
+
+(export
+  (import: :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store)
+  epistemic-chat-emmu-kv-plan-org-turn
+  epistemic-chat-emmu-kv-plan-org-layer
+  epistemic-chat-emmu-kv-run-org-turn!
+  epistemic-chat-emmu-kv-run-org-layer!
+  epistemic-chat-emmu-kv-dual-gql-jump
+  EpistemicChatIcsEmmuKv.)
+
+(def (%now-ms) => :flonum
+  (fl* (host-clock-now-s) 1000.0))
+
+(def (%list->s32 (xs : :list)) => :s32vector
+  (let* ((n (length xs)) (v (make-s32vector n 0)))
+    (let lp ((cur xs) (i 0))
+      (when (fx< i n)
+        (s32vector-set! v i (:- (car cur) :fixnum))
+        (lp (cdr cur) (fx+ i 1))))
+    v))
+
+(def (%take-first (xs : :list) (k : :fixnum)) => :list
+  (let lp ((cur xs) (rem k) (acc '()))
+    (if (or (fx<= rem 0) (null? cur))
+      (reverse acc)
+      (lp (cdr cur) (fx- rem 1) (cons (car cur) acc)))))
+
+(def (%restore-gdn-or-fail! pool (gid : :fixnum)) => :void
+  (when (and pool (fx>= gid 0))
+    (let-values (((rc _rpos _rep _rtok) (gdn-pool-restore-slot! pool gid 0)))
+      (unless (fx= rc 0)
+        (error "epistemic-chat-emmu-kv: gdn-pool-restore-slot! failed" gid rc))))
+  (void))
+
+(def (%seed-wave-drafters! (drv : epistemic-chat-driver) (full-tape : :list)) => :void
+  (let* ((ws  (epistemic-chat-driver-wave-sess drv))
+         (s32 (%list->s32 full-tape)))
+    (mb-pool-reset! (epistemic-wave-session-mb-pool ws))
+    (suffix-drafter-reset! (epistemic-wave-session-suffix-drv ws))
+    (pb-session-seed-tokens! ws s32)
+    (set! (epistemic-chat-driver-drafter-seeded? drv) #t)
+    (epistemic-session-warmup-decode-psos!
+      (model-session-graph (epistemic-chat-driver-sess drv))
+      (jacobi-metal-driver-tenc (epistemic-chat-driver-jdrv drv))
+      '(1 2 4 8 16)))
+  (void))
+
+;; ============================================================================
+;; 1. Planning Over Native `EMUU-KV` Plane-A + `agentic-ai-lab` Org/GQL Graph
+;; ============================================================================
+
+(def (epistemic-chat-emmu-kv-plan-org-turn
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (org-doc-text : :string)
+       tenant: (tenant (make-default-ics-tenant-scope))
+       source-id: (source-id "session/org-live.org")
+       has-gdn-override?: (has-gdn-ov 'auto)) => ics-emmu-kv-turn-plan
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (let* ((sections (ics-parse-org-sections-lossless e.plugin-reg org-doc-text))
+           (cut      ((.@ OrgGqlJumpMaterializer. parse-org-document) source-id 1 org-doc-text))
+           (egraph   ((.@ OrgGqlJumpMaterializer. build-org-element-graph)
+                      'kontinuum/live-emmu-kv (list cut) #t))
+           (has-gdn? (if (eq? has-gdn-ov 'auto)
+                       (and (ics-gpu-topology? e.topology-opt)
+                            (ics-gpu-topology-has-gdn-layers? (:- e.topology-opt ics-gpu-topology)))
+                       (not (not has-gdn-ov))))
+           (st       (atomic-box-ref e.state-box (memory-order acquire)))
+           (bindings (vector-ref st 0)))
+      (if (null? sections)
+        (make-ics-emmu-kv-turn-plan
+          'cold-prefill #f 'empty-org-document "" #f '() '() '() 0 0 egraph)
+        (let-values (((anchor siblings) (ics-partition-org-sections sections)))
+          (if (not anchor)
+            (make-ics-emmu-kv-turn-plan
+              'missing-stratum-zero-anchor #f 'missing-stratum-zero-anchor "" #f '() '() '() 0 0 egraph)
+            (let* ((anc-dig    (ics-org-section-slice-content-digest anchor))
+                   (n-sib      (length siblings))
+                   (canon      (if (fx>= n-sib 2) (ics-canonical-sort-sections siblings) siblings))
+                   (reordered? (and (fx>= n-sib 2)
+                                    (not (equal? (map ics-org-section-slice-id siblings)
+                                                 (map ics-org-section-slice-id canon))))))
+              (if (and (fx>= n-sib 2)
+                       (not (ics-mode-two-reorder-admissible? e.verify-track has-gdn?)))
+                (begin
+                  (epistemic-chat-emmu-kv-bump-counter! ekv 7 1)
+                  (make-ics-emmu-kv-turn-plan
+                    'strict-gdn-non-commutative-rejected #f 'strict-gdn-non-commutative-rejected
+                    anc-dig #f siblings '() (map ics-org-section-slice-id siblings) 0 0 egraph))
+                (let-values (((anc-hit anc-tr anc-dr)
+                              (epistemic-chat-emmu-kv-lookup-certified
+                                e.arena bindings tenant anc-dig anc-dig
+                                'mode-0-prefix e.verify-track has-gdn?)))
+                  (let lp ((xs canon) (hits '()) (misses '()) (trejs anc-tr) (drejs anc-dr))
+                    (if (null? xs)
+                      (let* ((h-ids (reverse hits))
+                             (m-ids (reverse misses))
+                             (mode  (cond
+                                      ((and (fx= n-sib 1) (pair? h-ids)) 'mode-1a-star)
+                                      ((and (fx>= n-sib 2) (null? m-ids))
+                                       (if reordered? 'mode-2-reorder 'mode-1a-star))
+                                      ((and (fx>= n-sib 2) (pair? h-ids) (pair? m-ids)) 'mode-3-diff)
+                                      (anc-hit 'mode-0-prefix)
+                                      (else 'cold-prefill))))
+                        (epistemic-chat-emmu-kv-bump-counter! ekv 5 trejs)
+                        (make-ics-emmu-kv-turn-plan
+                          mode #t mode anc-dig (and anc-hit #t) canon h-ids m-ids trejs drejs egraph))
+                      (let* ((sec   (car xs))
+                             (hmode (if (fx>= n-sib 2) 'mode-2-sibling 'mode-1-star)))
+                        (let-values (((hit-b tr dr)
+                                      (epistemic-chat-emmu-kv-lookup-certified
+                                        e.arena bindings tenant anc-dig
+                                        (ics-org-section-slice-content-digest sec)
+                                        hmode e.verify-track has-gdn?)))
+                          (if hit-b
+                            (lp (cdr xs) (cons (ics-org-section-slice-id sec) hits) misses
+                                (fx+ trejs tr) (fx+ drejs dr))
+                            (lp (cdr xs) hits (cons (ics-org-section-slice-id sec) misses)
+                                (fx+ trejs tr) (fx+ drejs dr))))))))))))))))
+
+;; Plan directly from a POO / L1-JSON `OrgContextLayer.` DAG (`[RED-NEG 102..105]`):
+;; enforces `InferenceContextEmmuKvContractSchema.` + inherited inline `:org-contract`
+;; rules FAIL-CLOSED BEFORE any Metal 3 `EMUU-KV` slab blit!
+;; Returns `(values turn-plan layer-resolution)`.
+(def (epistemic-chat-emmu-kv-plan-org-layer
+       (ekv : epistemic-chat-ics-emmu-kv)
+       entry-spec
+       (read-source-fn #f)
+       tenant: (tenant (make-default-ics-tenant-scope))
+       has-gdn-override?: (has-gdn-ov 'auto))
+  (let ((res (ics-resolve-org-contract-layer-dag entry-spec read-source-fn)))
+    (if (not (ics-org-layer-resolution-admitted? res))
+      (values (make-ics-emmu-kv-turn-plan
+                'org-contract-violation-rejected #f (ics-org-layer-resolution-reason res)
+                "" #f '() '() '() 0 0 #f)
+              res)
+      (let* ((lg      (ics-org-layer-resolution-layer-graph-opt res))
+             (cuts    (and lg (.ref lg 'ordered-cuts)))
+             (doc-cut (and (pair? cuts) (car (reverse cuts))))
+             (src     (if doc-cut (.ref doc-cut 'source) ""))
+             (sid     (if doc-cut (.ref doc-cut 'identity) "session/layer.org"))
+             (plan    (epistemic-chat-emmu-kv-plan-org-turn
+                        ekv src tenant: tenant source-id: sid
+                        has-gdn-override?: has-gdn-ov)))
+        (values plan res)))))
+
+;; ============================================================================
+;; 2. Live Metal 3 `EMUU-KV` Non-Prefix Org Turn Execution (`K = 1`)
+;; ============================================================================
+
+;; Exact `O(blast_radius)` `EMUU-KV` `DRed` causal invalidation (`Theorem OC-3`,
+;; `[RED-NEG 104]`): when `section-id` changes digest, invalidates BOTH the superseded
+;; slot AND every transitive `:AFTER:` / `:DEPENDS_ON:` causal dependent in `emmu-native-arena`,
+;; while leaving orthogonal Stratum-1 siblings 100% resident!
+(def (%dred-invalidate-superseded-section!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (tenant : ics-tenant-scope)
+       (anchor-dig : :string)
+       (section-id : :string)
+       (new-dig : :string)
+       (after-edges : :list)) => :void
+  (let* ((st    (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire)))
+         (dtag  (ics-tenant-domain-tag-u32 tenant))
+         (bs    (vector-ref st 0))
+         (edited?
+          (let lp ((xs bs))
+            (and (pair? xs)
+                 (let ((bn (:- (car xs) ics-emmu-kv-slot-binding)))
+                   (or (and (fx= (ics-emmu-kv-slot-binding-domain-tag bn) dtag)
+                            (string=? (ics-emmu-kv-slot-binding-anchor-digest bn) anchor-dig)
+                            (string=? (ics-emmu-kv-slot-binding-section-id bn) section-id)
+                            (not (string=? (ics-emmu-kv-slot-binding-content-digest bn) new-dig)))
+                       (lp (cdr xs))))))))
+    (when edited?
+      (let ((blast (ics-compute-org-dred-blast-radius after-edges (list section-id))))
+        (for-each
+          (lambda (b)
+            (using (bn b :- ics-emmu-kv-slot-binding)
+              (when (and (fx= bn.domain-tag dtag)
+                         (string=? bn.anchor-digest anchor-dig)
+                         (member bn.section-id blast)
+                         (not (and (string=? bn.section-id section-id)
+                                   (string=? bn.content-digest new-dig))))
+                (epistemic-chat-emmu-kv-dred-invalidate! ekv bn.slot-id 1))))
+          bs))))
+  (void))
+
+(def (%ensure-anchor-emmu-mounted!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       sess prog pool topo
+       (tenant : ics-tenant-scope)
+       (anchor : ics-org-section-slice)
+       (has-gdn? : :boolean))
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (let* ((anc-dig (ics-org-section-slice-content-digest anchor))
+           (st      (atomic-box-ref e.state-box (memory-order acquire))))
+      (let-values (((hit-b _tr _dr)
+                    (epistemic-chat-emmu-kv-lookup-certified
+                      e.arena (vector-ref st 0) tenant anc-dig anc-dig
+                      'mode-0-prefix e.verify-track has-gdn?)))
+        (if (and hit-b (ics-emmu-kv-slab? (ics-emmu-kv-slot-binding-emmu-slab-opt hit-b)))
+          ;; Deferred single-pass mount: Anchor slab will be mounted ONCE either before
+          ;; a missed sibling prefill or during the final assembly mount (zero redundant CB!).
+          (values hit-b 0 (ics-emmu-kv-slot-binding-token-len hit-b) 0.0 0.0)
+          (let* ((tp0  (%now-ms))
+                 (toks (model-session-encode-text sess (ics-org-section-slice-raw-text anchor)))
+                 (len  (length toks))
+                 (s32  (%list->s32 toks)))
+            (model-session-reset! sess)
+            (model-session-prefill-delta! sess s32 len)
+            (let* ((pfms (flmax 0.0 (fl- (%now-ms) tp0)))
+                   (tb0  (%now-ms))
+                   (gsb  (ics-capture-emmu-kv-slab! prog topo 0 len))
+                   (gid  (if (and has-gdn? pool)
+                           (gdn-pool-alloc-and-snapshot!
+                             pool -1 1 (if (pair? toks) (car (reverse toks)) 0))
+                           -1))
+                   (bms  (flmax 0.0 (fl- (%now-ms) tb0)))
+                   (bn   (epistemic-chat-emmu-kv-publish-slot!
+                           ekv tenant (ics-org-section-slice-id anchor) anc-dig anc-dig
+                           0 toks len gsb gid (ics-emmu-kv-slab-total-bytes gsb))))
+              (unless bn
+                (ics-free-emmu-kv-slab! prog gsb)
+                (when (and pool (fx>= gid 0)) (gdn-pool-release-slot! pool gid))
+                (error "epistemic-chat-emmu-kv: UMA budget / EMUU-KV arena full on Anchor"))
+              (values bn len 0 bms pfms))))))))
+
+(def (%resolve-section-emmu-binding!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       sess prog pool topo
+       (tenant : ics-tenant-scope)
+       (anc-bn : ics-emmu-kv-slot-binding)
+       (sec : ics-org-section-slice)
+       (hmode : :symbol)
+       (has-gdn? : :boolean)
+       (after-edges : :list))
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (let* ((anc-dig (ics-emmu-kv-slot-binding-anchor-digest anc-bn))
+           (p-anc   (ics-emmu-kv-slot-binding-token-len anc-bn))
+           (sid     (ics-org-section-slice-id sec))
+           (sdig    (ics-org-section-slice-content-digest sec))
+           (st      (atomic-box-ref e.state-box (memory-order acquire))))
+      (let-values (((hit-b _tr _dr)
+                    (epistemic-chat-emmu-kv-lookup-certified
+                      e.arena (vector-ref st 0) tenant anc-dig sdig
+                      hmode e.verify-track has-gdn?)))
+        (if (and hit-b (ics-emmu-kv-slab? (ics-emmu-kv-slot-binding-emmu-slab-opt hit-b)))
+          (begin
+            (epistemic-chat-emmu-kv-bump-counter! ekv 3 1)
+            (values hit-b 0 (ics-emmu-kv-slot-binding-token-len hit-b) 0.0 0.0))
+          (begin
+            (%dred-invalidate-superseded-section! ekv tenant anc-dig sid sdig after-edges)
+            (let ((tb0 (%now-ms)))
+              (unless (ics-mount-emmu-kv-slab!
+                        prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 p-anc)
+                (error "epistemic-chat-emmu-kv: anchor mount failed before section prefill" sid))
+              (when has-gdn?
+                (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id anc-bn)))
+              (gpu-prog-set-pos! prog p-anc)
+              (let* ((b1   (flmax 0.0 (fl- (%now-ms) tb0)))
+                     (tp0  (%now-ms))
+                     (toks (model-session-encode-text sess (ics-org-section-slice-raw-text sec)))
+                     (slen (length toks))
+                     (s32  (%list->s32 toks)))
+                (model-session-prefill-delta! sess s32 (fx+ p-anc slen))
+                (let* ((pm1 (flmax 0.0 (fl- (%now-ms) tp0)))
+                       (tb1 (%now-ms))
+                       (gsb (ics-capture-emmu-kv-slab! prog topo p-anc slen))
+                       (gid (if (and has-gdn? pool)
+                              (gdn-pool-alloc-and-snapshot!
+                                pool -1 1 (if (pair? toks) (car (reverse toks)) 0))
+                              -1))
+                       (b2  (flmax 0.0 (fl- (%now-ms) tb1)))
+                       (nb  (epistemic-chat-emmu-kv-publish-slot!
+                              ekv tenant sid anc-dig sdig
+                              1 toks slen gsb gid (ics-emmu-kv-slab-total-bytes gsb))))
+                  (epistemic-chat-emmu-kv-bump-counter! ekv 4 1)
+                  (unless nb
+                    (ics-free-emmu-kv-slab! prog gsb)
+                    (when (and pool (fx>= gid 0)) (gdn-pool-release-slot! pool gid))
+                    (error "epistemic-chat-emmu-kv: UMA budget / EMUU-KV arena full on section" sid))
+                  (values nb slen 0 (fl+ b1 b2) pm1))))))))))
+
+(def (epistemic-chat-emmu-kv-run-org-turn!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       (org-doc-text : :string)
+       (query-text : :string)
+       (max-tokens : :fixnum)
+       tenant: (tenant (make-default-ics-tenant-scope))
+       source-id: (source-id "session/org-live.org")) => ics-emmu-kv-turn-report
+  (using (e ekv :- epistemic-chat-ics-emmu-kv)
+    (unless (and (epistemic-chat-ics-bridge? e.bridge-opt)
+                 (epistemic-chat-driver?
+                   (epistemic-chat-ics-bridge-chat-drv-opt (:- e.bridge-opt epistemic-chat-ics-bridge)))
+                 (ics-gpu-topology? e.topology-opt))
+      (error "epistemic-chat-emmu-kv-run-org-turn!: requires live EpistemicChatIcsBridge"))
+    (let* ((br   (:- e.bridge-opt epistemic-chat-ics-bridge))
+           (drv  (:- (epistemic-chat-ics-bridge-chat-drv-opt br) epistemic-chat-driver))
+           (sess (epistemic-chat-driver-sess drv))
+           (prog (model-session-graph sess))
+           (pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+           (topo (:- e.topology-opt ics-gpu-topology))
+           (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
+           (plan (epistemic-chat-emmu-kv-plan-org-turn ekv org-doc-text tenant: tenant source-id: source-id))
+           (sections (ics-parse-org-sections-lossless e.plugin-reg org-doc-text))
+           (q-toks (model-session-encode-text sess query-text))
+           (q-len  (length q-toks)))
+      (when (fx< q-len 2)
+        (error "epistemic-chat-emmu-kv-run-org-turn!: query must tokenize to >= 2 tokens" q-len))
+      (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+      (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
+      (if (not (ics-emmu-kv-turn-plan-admitted? plan))
+        (let* ((tp0      (%now-ms))
+               (all-toks (append (model-session-encode-text sess org-doc-text) q-toks))
+               (n        (length all-toks))
+               (n-pf     (fx- n 1))
+               (s32      (%list->s32 (%take-first all-toks n-pf))))
+          (model-session-reset! sess)
+          (model-session-prefill-delta! sess s32 n-pf)
+          (let ((pfms (flmax 0.0 (fl- (%now-ms) tp0))))
+            (set! (epistemic-chat-driver-cur-tok drv) (list-ref all-toks n-pf))
+            (set! (epistemic-chat-driver-tape-ids drv) all-toks)
+            (%seed-wave-drafters! drv all-toks)
+            (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
+              (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
+                (make-ics-emmu-kv-turn-report
+                  plan rtxt rids n n-pf 0 0.0 pfms dms nanc
+                  (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))
+        (let-values (((anchor _sibs) (ics-partition-org-sections sections)))
+          (let* ((after-edges (ics-org-sections-after-edges sections))
+                 (canon  (ics-emmu-kv-turn-plan-canonical-sections plan))
+                 (hmode  (if (fx>= (length canon) 2) 'mode-2-sibling 'mode-1-star))
+                 (pf-tot 0) (sk-tot 0) (bl-ms 0.0) (pf-ms 0.0)
+                 (sec-bindings '()))
+            (let-values (((anc-bn a-pf a-sk a-bl a-pm)
+                          (%ensure-anchor-emmu-mounted! ekv sess prog pool topo tenant anchor has-gdn?)))
+              (set! pf-tot (fx+ pf-tot a-pf))
+              (set! sk-tot (fx+ sk-tot a-sk))
+              (set! bl-ms  (fl+ bl-ms a-bl))
+              (set! pf-ms  (fl+ pf-ms a-pm))
+              ;; Pre-pass Mode 3 `:AFTER:` DRed invalidation BEFORE resolving sibling hits
+              ;; so transitive causal dependents are invalidated before lookup (`Theorem OC-3`).
+              (let ((anc-dig (ics-emmu-kv-slot-binding-anchor-digest anc-bn)))
+                (for-each
+                  (lambda (sec)
+                    (%dred-invalidate-superseded-section!
+                      ekv tenant anc-dig
+                      (ics-org-section-slice-id sec)
+                      (ics-org-section-slice-content-digest sec)
+                      after-edges))
+                  canon))
+              (for-each
+                (lambda (sec)
+                  (let-values (((bn spf ssk sbl spm)
+                                (%resolve-section-emmu-binding!
+                                  ekv sess prog pool topo tenant anc-bn sec hmode has-gdn? after-edges)))
+                    (set! pf-tot (fx+ pf-tot spf))
+                    (set! sk-tot (fx+ sk-tot ssk))
+                    (set! bl-ms  (fl+ bl-ms sbl))
+                    (set! pf-ms  (fl+ pf-ms spm))
+                    (set! sec-bindings (cons bn sec-bindings))))
+                canon)
+            (let* ((p-anc       (ics-emmu-kv-slot-binding-token-len anc-bn))
+                   (ordered-bns (reverse sec-bindings))
+                   (sum-sec     (let lp ((xs ordered-bns) (acc 0))
+                                  (if (null? xs) acc
+                                      (lp (cdr xs) (fx+ acc (ics-emmu-kv-slot-binding-token-len (car xs)))))))
+                   (tot-ctx     (fx+ p-anc sum-sec))
+                   (q-pf-n      (fx- q-len 1))
+                   (tot-all     (fx+ tot-ctx q-pf-n))
+                   (pin-ids     (cons (ics-emmu-kv-slot-binding-slot-id anc-bn)
+                                      (map ics-emmu-kv-slot-binding-slot-id ordered-bns))))
+              (epistemic-chat-emmu-kv-set-pins! ekv pin-ids)
+              (let ((tb0 (%now-ms)))
+                (unless (ics-mount-emmu-kv-slab!
+                          prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt anc-bn) 0 tot-all)
+                  (error "epistemic-chat-emmu-kv: final anchor EMUU-KV mount rejected" tot-all))
+                (let lp ((xs ordered-bns) (cursor p-anc))
+                  (when (pair? xs)
+                    (let* ((bn  (car xs))
+                           (len (ics-emmu-kv-slot-binding-token-len bn)))
+                      (unless (ics-mount-emmu-kv-slab!
+                                prog topo (ics-emmu-kv-slot-binding-emmu-slab-opt bn) cursor tot-all)
+                        (error "epistemic-chat-emmu-kv: section EMUU-KV mount rejected" cursor len tot-all))
+                      (when (and has-gdn? (fx= (length ordered-bns) 1))
+                        (%restore-gdn-or-fail! pool (ics-emmu-kv-slot-binding-gdn-slot-id bn)))
+                      (lp (cdr xs) (fx+ cursor len)))))
+                (gpu-prog-set-pos! prog tot-ctx)
+                (set! bl-ms (fl+ bl-ms (flmax 0.0 (fl- (%now-ms) tb0)))))
+              (let* ((q-s32 (%list->s32 (%take-first q-toks q-pf-n)))
+                     (tp0   (%now-ms)))
+                (model-session-prefill-delta! sess q-s32 tot-all)
+                (set! pf-ms  (fl+ pf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
+                (set! pf-tot (fx+ pf-tot q-pf-n))
+                (let ((full-tape (append (ics-emmu-kv-slot-binding-token-ids anc-bn)
+                                         (apply append (map ics-emmu-kv-slot-binding-token-ids ordered-bns))
+                                         q-toks)))
+                  (set! (epistemic-chat-driver-cur-tok drv) (list-ref q-toks q-pf-n))
+                  (set! (epistemic-chat-driver-tape-ids drv) full-tape)
+                  (%seed-wave-drafters! drv full-tape)
+                  (let-values (((rtxt rids dms nanc) (epistemic-chat-generate-turn! drv max-tokens)))
+                    (epistemic-chat-emmu-kv-set-pins! ekv '())
+                    (let ((st (atomic-box-ref e.state-box (memory-order acquire))))
+                      (make-ics-emmu-kv-turn-report
+                        plan rtxt rids (fx+ tot-ctx q-len) pf-tot sk-tot
+                        bl-ms pf-ms dms nanc
+                        (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))))))))))))))
+
+;; Execute a live `EMUU-KV` turn directly from a POO or L1-JSON `OrgContextLayer.` DAG
+;; (e.g. `runtime/inference-context/templates/orthogonal-corpus/corpus.layer.json`).
+;; Hard `:org-contract` violations fail closed with ZERO GPU prefill/blit (`[RED-NEG 102]`).
+(def (epistemic-chat-emmu-kv-run-org-layer!
+       (ekv : epistemic-chat-ics-emmu-kv)
+       entry-spec
+       read-source-fn
+       (query-text : :string)
+       (max-tokens : :fixnum)
+       tenant: (tenant (make-default-ics-tenant-scope)))
+  (let-values (((plan res) (epistemic-chat-emmu-kv-plan-org-layer ekv entry-spec read-source-fn tenant: tenant)))
+    (if (not (ics-org-layer-resolution-admitted? res))
+      (let ((st (atomic-box-ref (epistemic-chat-ics-emmu-kv-state-box ekv) (memory-order acquire))))
+        (values (make-ics-emmu-kv-turn-report
+                  plan "" '() 0 0 0 0.0 0.0 0.0 0
+                  (vector-ref st 1) (length (vector-ref st 0)) (vector-ref st 6))
+                res))
+      (let* ((lg      (ics-org-layer-resolution-layer-graph-opt res))
+             (cuts    (.ref lg 'ordered-cuts))
+             (doc-cut (car (reverse cuts))))
+        (values (epistemic-chat-emmu-kv-run-org-turn!
+                  ekv (.ref doc-cut 'source) query-text max-tokens
+                  tenant: tenant source-id: (.ref doc-cut 'identity))
+                res)))))
+
+(def (epistemic-chat-emmu-kv-dual-gql-jump
+       (plan : ics-emmu-kv-turn-plan)
+       (seed-ids : :list)
+       (allowed-relations : :t)
+       (max-hops : :fixnum)
+       (pyramidal-wake-ids : :list)
+       (k-cap : :fixnum)
+       (writeback-src : :string))
+  ((.@ OrgGqlJumpMaterializer. org-graph-dual-channel-jump)
+   (ics-emmu-kv-turn-plan-org-element-graph plan)
+   seed-ids allowed-relations max-hops pyramidal-wake-ids k-cap writeback-src))
+
+(.def (EpistemicChatIcsEmmuKv. self [AlgorithmEngineBase.])
+  feature-name:           'residency-epistemic-chat-ics-native-emmu-kv
+  implementation-name:    'emmu-native-arena-seqlock-dred-and-metal-slab-bridge
+  zero-ulp-exact?:        #t
+  zero-prefix-shackle?:   #t
+  backed-by-emmu-kv?:     #t
+  open:                   open-epistemic-chat-emmu-kv
+  arena:                  epistemic-chat-emmu-kv-arena
+  parse-org-sections:     ics-parse-org-sections-lossless
+  canonical-sort:         ics-canonical-sort-sections
+  publish-slot!:          epistemic-chat-emmu-kv-publish-slot!
+  dred-invalidate!:       epistemic-chat-emmu-kv-dred-invalidate!
+  evict-slot!:            epistemic-chat-emmu-kv-evict-slot!
+  plan-org-turn:          epistemic-chat-emmu-kv-plan-org-turn
+  plan-org-layer:         epistemic-chat-emmu-kv-plan-org-layer
+  run-org-turn!:          epistemic-chat-emmu-kv-run-org-turn!
+  run-org-layer!:         epistemic-chat-emmu-kv-run-org-layer!
+  dual-gql-jump:          epistemic-chat-emmu-kv-dual-gql-jump
+  close!:                 epistemic-chat-emmu-kv-close!
+  stats:                  epistemic-chat-emmu-kv-stats)

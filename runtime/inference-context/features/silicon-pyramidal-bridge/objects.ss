@@ -24,7 +24,13 @@
   topology-discovery: ics-discover-gpu-topology
   layer-keys-extractor: ics-extract-live-layer-keys-f32
   layer-query-extractor: ics-extract-live-layer-query-f32
-  live-pyramid-builder: ics-build-live-layer-pyramid)
+  live-pyramid-builder: ics-build-live-layer-pyramid
+  layer-emmu-kv-slab-byte-size: ics-layer-emmu-kv-slab-byte-size
+  topology-emmu-kv-slab-byte-size: ics-topology-emmu-kv-slab-byte-size
+  emmu-kv-slab-mount-admissible?: ics-emmu-kv-slab-mount-admissible?
+  capture-emmu-kv-slab!: ics-capture-emmu-kv-slab!
+  mount-emmu-kv-slab!: ics-mount-emmu-kv-slab!
+  free-emmu-kv-slab!: ics-free-emmu-kv-slab!)
 
 (.def InferenceContextSystem.
   ir: ContextC4AlgebraLibrary.

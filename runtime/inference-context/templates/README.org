@@ -1,0 +1,50 @@
+#+title: Kontinuum Inference Context Org Contract Templates
+:PROPERTIES:
+:ID: kontinuum-ics-org-template-catalog
+:CONTRACT_ID: context.org.v1
+:CONTRACT_REVISION: 1
+:END:
+
+* Architecture: Org Contract + Org Elements + OrgContextLayer DAG over Native EMUU-KV
+
+Kontinuum's =Runtime.InferenceContext= directly reuses =tao3k/agentic-ai-lab='s
+=OrgContractSchema.= (POO/MOP =.defgeneric org-contract-schema-admit!=),
+=Org Elements= single-pass native projection (=org-scan-projection-document=),
+and =OrgContextLayer.= POO/L1-JSON DAG resolution (=resolve-org-context-layers=)
+to govern native =EMUU-KV= (=emmu-native-arena= Plane-A seqlock + hardware
+=domain-tag= + =DRed= causal invalidation + 1-CB Metal 3 physical slabs) with
+ZERO positional heuristics and ZERO arbitrary context-length caps.
+
+- *Policy Layer* ([[file:contracts/emmu-kv-stratum-contract.org][contracts/emmu-kv-stratum-contract.org]]):
+  Declares inert =#+begin_src scheme :org-contract= rules (zero =eval=, pure
+  Scheme =OrgDocRuleType=):
+  - Hard =error= boundaries block GPU =EMUU-KV= mounting fail-closed when a
+    document lacks =:EMUU_VERIFY_TRACK:= or lacks exactly one Stratum-0 Anchor
+    (=:EMUU_STRATUM: 0=).
+  - Soft =warning= advisories guide freeform =* Discourse Notes= without
+    restricting divergent prose.
+- *Orthogonal Evidence Corpus* ([[file:orthogonal-corpus/corpus.org][orthogonal-corpus/corpus.org]] +
+  [[file:orthogonal-corpus/corpus.layer.json][orthogonal-corpus/corpus.layer.json]]):
+  Exercises =Mode 2= C4-canonical sibling reorder (=100% 0-ULP= on pure-attention
+  models such as =Gemma-4-26B-A4B=) and =Mode 3= localized edits with explicit
+  =:AFTER:= causal edges driving exact =O(blast_radius)= =emmu-dred-invalidate-native!=
+  while preserving orthogonal Stratum-1 slabs untouched.
+- *Star-Causal Branching Session* ([[file:star-session/session.org][star-session/session.org]] +
+  [[file:star-session/session.layer.json][star-session/session.layer.json]]):
+  Exercises =Mode 1A-Star= single-branch bounce across both hybrid GDN models
+  (=OpenJEV-4B=) and pure-attention models (=Gemma-4-26B-A4B=), pinning the
+  Stratum-0 Anchor + active branch in =emmu-native-arena= + =gdn-lineage-pool=.
+- *Streaming Prose Discourse Subtree* ([[file:streaming-discourse/discourse.org][streaming-discourse/discourse.org]] +
+  [[file:streaming-discourse/discourse.layer.json][streaming-discourse/discourse.layer.json]]):
+  Combines Shannon Predictive Entropy =L0..L3= progressive disclosure
+  (=:DISCLOSURE_LEVEL:=), non-blocking soft contract advisories, and hot-turn
+  =R1=/AST GQL trigger proposals under =Proposer != Endorser=.
+
+* Invariants (Formally Verified in Lean 4 & Quint)
+
+- Formal proofs: =OrgContractEmmuKvLayerSafety.lean= (Theorems =OC-1..OC-5= &
+  =[RED-NEG 102..105]=) + =ics_org_contract_emmu_kv_layer_spec.qnt=.
+- Never embed credentials or treat any source block as executable code.
+- Changing section content while keeping its =:ID:= triggers automatic
+  =emmu-dred-invalidate-native!= over the edited node and its transitive
+  =:AFTER:= / =:DEPENDS_ON:= causal dependents (=0= stale ghosts).

@@ -16,7 +16,8 @@
 ;;;     Frequency-Split `PyramidalSuperBlockIndex` and verify exact `0` false skips
 ;;;     on real silicon!
 
-(import :tao3k/kontinuum/runtime/decode/device-program
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
+        :tao3k/kontinuum/runtime/decode/device-program
         "../../ics-types.ss"
         "../structural-kv-hit-lattice/pyramidal-index.ss"
         "../org-gql-jump-materializer/residency-resonance.ss")
@@ -24,17 +25,25 @@
 (export
   (struct-out ics-gpu-topology)
   (struct-out ics-gpu-attn-layer-info)
+  (struct-out ics-emmu-kv-slab)
   ics-f16-bits->flonum
   ics-u32-bits->f32
   ics-discover-gpu-topology
   ics-extract-live-layer-keys-f32
   ics-extract-live-layer-query-f32
-  ics-build-live-layer-pyramid)
+  ics-build-live-layer-pyramid
+  ics-layer-emmu-kv-slab-byte-size
+  ics-topology-emmu-kv-slab-byte-size
+  ics-emmu-kv-slab-mount-admissible?
+  ics-capture-emmu-kv-slab!
+  ics-mount-emmu-kv-slab!
+  ics-free-emmu-kv-slab!)
 
 (defstruct ics-gpu-attn-layer-info
   ((op-idx     : :fixnum)
    (q-bid      : :fixnum)
    (k-bid      : :fixnum)
+   (v-bid      : :fixnum)
    (h-q        : :fixnum)
    (h-kv       : :fixnum)
    (head-dim   : :fixnum)
@@ -45,6 +54,17 @@
    (gated-q    : :fixnum)
    (scale-u32  : :integer)
    (dtype      : :symbol))
+  transparent: #t
+  final: #t)
+
+;; Model-blind GPU-resident lossless Metal 3 `EMUU-KV` Physical Slab
+;; (`SiliconEmmuKvSlabReuseSafety.lean`).
+(defstruct ics-emmu-kv-slab
+  ((token-len      : :fixnum)
+   (src-origin-pos : :fixnum)
+   (total-bytes    : :integer)
+   (layer-bufs     : :list)     ;; list of `(layer-idx k-snap-bid v-snap-bid k-bytes)`
+   (freed?         : :boolean))
   transparent: #t
   final: #t)
 
@@ -59,6 +79,17 @@
   transparent: #t
   final: #t)
 
+;; Exact IEEE-754 binary64 power-of-2 (`2^e`) via binary squaring (zero `_pow` libm link dependency).
+(def (%ics-pow2-fl (e : :fixnum)) => :flonum
+  (let* ((neg? (fx< e 0))
+         (ae   (if neg? (fx- 0 e) e)))
+    (let lp ((k ae) (base (if neg? 0.5 2.0)) (acc 1.0))
+      (if (fx<= k 0)
+        acc
+        (lp (arithmetic-shift k -1)
+            (fl* base base)
+            (if (fx= (bitwise-and k 1) 1) (fl* acc base) acc))))))
+
 ;; Exact pure-Scheme IEEE-754 binary16 (`uint16`) -> Scheme flonum decoder.
 (def (ics-f16-bits->flonum (bits : :fixnum)) => :flonum
   (let* ((sign (if (fx= (bitwise-and bits #x8000) 0) 1.0 -1.0))
@@ -68,12 +99,12 @@
      ((fx= exp 0)
       (if (fx= mant 0)
         0.0
-        (fl* sign (fl* (exact->inexact mant) (flexpt 2.0 -24.0)))))
+        (fl* sign (fl* (exact->inexact mant) (%ics-pow2-fl -24)))))
      ((fx= exp 31)
       (if (fx= mant 0) (fl* sign +inf.0) +nan.0))
      (else
-      (fl* sign (fl* (fl+ 1.0 (fl* (exact->inexact mant) (flexpt 2.0 -10.0)))
-                     (flexpt 2.0 (exact->inexact (fx- exp 15)))))))))
+      (fl* sign (fl* (fl+ 1.0 (fl* (exact->inexact mant) (%ics-pow2-fl -10)))
+                     (%ics-pow2-fl (fx- exp 15))))))))
 
 ;; Exact pure-Scheme IEEE-754 binary32 (`uint32`) -> Scheme flonum decoder.
 (def (ics-u32-bits->f32 (bits : :integer)) => :flonum
@@ -84,12 +115,12 @@
      ((= exp 0)
       (if (= mant 0)
         0.0
-        (fl* sign (fl* (exact->inexact mant) (flexpt 2.0 -149.0)))))
+        (fl* sign (fl* (exact->inexact mant) (%ics-pow2-fl -149)))))
      ((= exp 255)
       (if (= mant 0) (fl* sign +inf.0) +nan.0))
      (else
-      (fl* sign (fl* (fl+ 1.0 (fl* (exact->inexact mant) (flexpt 2.0 -23.0)))
-                     (flexpt 2.0 (exact->inexact (- exp 127)))))))))
+      (fl* sign (fl* (fl+ 1.0 (fl* (exact->inexact mant) (%ics-pow2-fl -23)))
+                     (%ics-pow2-fl (:- (- exp 127) :fixnum))))))))
 
 (def +ics-gpu-op-meta-u32s+ 40)
 
@@ -123,6 +154,7 @@
          ((fx= kind +mg-op-gqa-attn+)
           (let* ((q-b      (u32vector-ref meta 1))
                  (k-b      (u32vector-ref meta 2))
+                 (v-b      (u32vector-ref meta 3))
                  (h-q      (u32vector-ref meta 25))
                  (h-kv     (u32vector-ref meta 26))
                  (d        (u32vector-ref meta 27))
@@ -151,7 +183,7 @@
                 (set! n-glob (fx+ n-glob 1)))
               (set! layers
                     (cons (make-ics-gpu-attn-layer-info
-                            i q-b k-b h-q h-kv d rdim rtheta kcap swa gatedq sc32 dtype)
+                            i q-b k-b v-b h-q h-kv d rdim rtheta kcap swa gatedq sc32 dtype)
                           layers))))))))
     (make-ics-gpu-topology
       n-swa swa-w n-glob n-gdn (fx> n-gdn 0) max-d
@@ -267,3 +299,164 @@
                 top-fanout: top-fanout
                 subspace-dim: subspace-dim)))
     (values idx keys-f32)))
+
+;; ============================================================================
+;; Model-Blind 1-CB POD Blit Metal 3 `EMUU-KV` Physical Slab Primitives
+;; (`SiliconEmmuKvSlabReuseSafety.lean` Theorems 2 & 5, `[RED-NEG 96/99]`)
+;; ============================================================================
+
+;; Exact byte count for ONE `EMUU-KV` tensor (`K` or `V`) of `tok-len` tokens on `layer`.
+(def (ics-layer-emmu-kv-slab-byte-size (layer : ics-gpu-attn-layer-info) (tok-len : :fixnum)) => :integer
+  (using (l layer :- ics-gpu-attn-layer-info)
+    (let ((elem-bytes (if (eq? l.dtype 'f16) 2 4)))
+      (* (max 0 tok-len) l.h-kv l.head-dim elem-bytes))))
+
+;; Exact total GPU bytes (`K` + `V`) across all unique attention `(k-bid, v-bid)` layers.
+(def (ics-topology-emmu-kv-slab-byte-size (topo : ics-gpu-topology) (tok-len : :fixnum)) => :integer
+  (let* ((layers (ics-gpu-topology-attn-layers topo))
+         (n      (vector-length layers))
+         (seen   (make-hash-table))
+         (tot    0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) tot)
+      (let* ((l (vector-ref layers i))
+             (kb (ics-gpu-attn-layer-info-k-bid l)))
+        (unless (hash-key? seen kb)
+          (hash-put! seen kb #t)
+          (set! tot (+ tot (* 2 (ics-layer-emmu-kv-slab-byte-size l tok-len)))))))))
+
+;; Theorem 2 & `[RED-NEG 96]`: Fail-closed byte-bounds & circular SWA anti-aliasing guard.
+(def (ics-emmu-kv-slab-mount-admissible?
+       (topo : ics-gpu-topology)
+       (dst-pos : :fixnum)
+       (tok-len : :fixnum)
+       (total-mounted : :fixnum)) => :boolean
+  (if (or (fx<= tok-len 0) (fx< dst-pos 0) (fx< total-mounted (fx+ dst-pos tok-len)))
+    #f
+    (let* ((layers (ics-gpu-topology-attn-layers topo))
+           (n      (vector-length layers)))
+      (let lp ((i 0))
+        (if (fx>= i n)
+          #t
+          (let ((l (vector-ref layers i)))
+            (using (ly l :- ics-gpu-attn-layer-info)
+              (if (and (fx<= (fx+ dst-pos tok-len) ly.kv-cap)
+                       (fx<= total-mounted ly.kv-cap)
+                       (or (fx<= ly.swa-win 0)
+                           (fx<= total-mounted ly.swa-win)))
+                (lp (fx+ i 1))
+                #f))))))))
+
+;; Execute a batched list of `(src-bid src-off dst-bid dst-off nbytes)` GPU-to-GPU
+;; DMA blits inside ONE single Metal 3 CommandBuffer (`< 0.5 ms`, Maxwell-optimal!).
+(def (%submit-emmu-kv-blit-batch! prog (ops : :list)) => :void
+  (let ((nd (length ops)))
+    (when (fx> nd 0)
+      (let ((tape (make-u8vector (fx* nd +dev-disp-bytes+) 0)))
+        (let lp ((xs ops) (idx 0))
+          (when (pair? xs)
+            (let ((op (car xs)))
+              (pack-gpu-blit-copy-256b!
+                tape idx
+                (vector-ref op 0) (vector-ref op 2)
+                (vector-ref op 4) (vector-ref op 1) (vector-ref op 3)))
+            (lp (cdr xs) (fx+ idx 1))))
+        (let ((tk (gpu-prog-submit-tape! prog tape nd)))
+          (when (fx< tk 0)
+            (error "ics-silicon-bridge: 1-CB EMUU-KV slab blit submit failed" tk nd))
+          (let ((wrc (gpu-prog-wait-ticket! prog tk)))
+            (when (fx< wrc 0)
+              (error "ics-silicon-bridge: 1-CB EMUU-KV slab blit wait failed" wrc nd)))))))
+  (void))
+
+;; Capture contiguous token slice `[src-pos .. src-pos + tok-len)` from ALL unique
+;; attention layers' `(k-bid, v-bid)` into private Metal 3 `EMUU-KV` slab buffers in ONE CB.
+(def (ics-capture-emmu-kv-slab!
+       prog
+       (topo : ics-gpu-topology)
+       (src-pos : :fixnum)
+       (tok-len : :fixnum)) => ics-emmu-kv-slab
+  (unless (ics-emmu-kv-slab-mount-admissible? topo src-pos tok-len (fx+ src-pos tok-len))
+    (error "ics-capture-emmu-kv-slab!: out-of-bounds or SWA wraparound rejected ([RED-NEG 96])"
+           src-pos tok-len))
+  (let* ((layers (ics-gpu-topology-attn-layers topo))
+         (n      (vector-length layers))
+         (seen   (make-hash-table))
+         (bufs   '())
+         (blits  '())
+         (tot-b  0))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n))
+      (let ((l (vector-ref layers i)))
+        (using (ly l :- ics-gpu-attn-layer-info)
+          (unless (hash-key? seen ly.k-bid)
+            (hash-put! seen ly.k-bid #t)
+            (let* ((kb   (ics-layer-emmu-kv-slab-byte-size ly tok-len))
+                   (ksnp (gpu-prog-alloc-raw-buf! prog kb 1))
+                   (vsnp (gpu-prog-alloc-raw-buf! prog kb 1)))
+              (set! tot-b (+ tot-b (* 2 kb)))
+              (set! bufs (cons (vector i ksnp vsnp kb) bufs))
+              (if (eq? ly.dtype 'f16)
+                (let ((src-off (fx* src-pos ly.h-kv ly.head-dim 2)))
+                  (set! blits (cons (vector ly.k-bid src-off ksnp 0 kb) blits))
+                  (set! blits (cons (vector ly.v-bid src-off vsnp 0 kb) blits)))
+                (let ((head-slice-b (fx* tok-len ly.head-dim 4)))
+                  (do ((h 0 (fx+ h 1))) ((fx>= h ly.h-kv))
+                    (let ((src-off (fx* (fx+ (fx* h ly.kv-cap) src-pos) ly.head-dim 4))
+                          (dst-off (fx* h head-slice-b)))
+                      (set! blits (cons (vector ly.k-bid src-off ksnp dst-off head-slice-b) blits))
+                      (set! blits (cons (vector ly.v-bid src-off vsnp dst-off head-slice-b) blits)))))))))))
+    (%submit-emmu-kv-blit-batch! prog (reverse blits))
+    (make-ics-emmu-kv-slab tok-len src-pos tot-b (reverse bufs) #f)))
+
+;; Mount a previously captured `EMUU-KV` physical slab into `[dst-pos .. dst-pos + tok-len)`
+;; across ALL attention layers in ONE Metal 3 CommandBuffer (`0` prefill GEMM!).
+;; Strictly enforces Theorem 2 / `[RED-NEG 96]` fail-closed before submitting blits.
+(def (ics-mount-emmu-kv-slab!
+       prog
+       (topo : ics-gpu-topology)
+       (slab : ics-emmu-kv-slab)
+       (dst-pos : :fixnum)
+       (total-mounted : :fixnum)) => :boolean
+  (using (sb slab :- ics-emmu-kv-slab)
+    (if (or sb.freed?
+            (not (ics-emmu-kv-slab-mount-admissible? topo dst-pos sb.token-len total-mounted)))
+      #f
+      (let* ((layers (ics-gpu-topology-attn-layers topo))
+             (blits  '()))
+        (for-each
+          (lambda (ent)
+            (let* ((li   (:- (vector-ref ent 0) :fixnum))
+                   (ksnp (:- (vector-ref ent 1) :fixnum))
+                   (vsnp (:- (vector-ref ent 2) :fixnum))
+                   (kb   (:- (vector-ref ent 3) :fixnum))
+                   (ly   (vector-ref layers li)))
+              (using (l ly :- ics-gpu-attn-layer-info)
+                (if (eq? l.dtype 'f16)
+                  (let ((dst-off (fx* dst-pos l.h-kv l.head-dim 2)))
+                    (set! blits (cons (vector ksnp 0 l.k-bid dst-off kb) blits))
+                    (set! blits (cons (vector vsnp 0 l.v-bid dst-off kb) blits)))
+                  (let ((head-slice-b (fx* sb.token-len l.head-dim 4)))
+                    (do ((h 0 (fx+ h 1))) ((fx>= h l.h-kv))
+                      (let ((src-off (fx* h head-slice-b))
+                            (dst-off (fx* (fx+ (fx* h l.kv-cap) dst-pos) l.head-dim 4)))
+                        (set! blits (cons (vector ksnp src-off l.k-bid dst-off head-slice-b) blits))
+                        (set! blits (cons (vector vsnp src-off l.v-bid dst-off head-slice-b) blits)))))))))
+          sb.layer-bufs)
+        (%submit-emmu-kv-blit-batch! prog (reverse blits))
+        #t))))
+
+;; Explicit zero-leak `EMUU-KV` GPU buffer release (Theorem 5 & `[RED-NEG 99]`).
+(def (ics-free-emmu-kv-slab! prog (slab : ics-emmu-kv-slab)) => :integer
+  (using (sb slab :- ics-emmu-kv-slab)
+    (if sb.freed?
+      0
+      (let ((freed-b sb.total-bytes))
+        (for-each
+          (lambda (ent)
+            (let ((ksnp (:- (vector-ref ent 1) :fixnum))
+                  (vsnp (:- (vector-ref ent 2) :fixnum)))
+              (when (fx>= ksnp 0) (gpu-prog-free-buf! prog ksnp))
+              (when (fx>= vsnp 0) (gpu-prog-free-buf! prog vsnp))))
+          sb.layer-bufs)
+        (set! sb.freed? #t)
+        (set! sb.layer-bufs '())
+        freed-b))))

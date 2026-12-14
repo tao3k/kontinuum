@@ -21,6 +21,7 @@
                  agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal)
         "./materializer.ss"
         "./org-gql-jump.ss"
+        "./org-contract-bridge.ss"
         "./residency-resonance.ss")
 
 (export
@@ -45,6 +46,16 @@
   org-graph-dual-channel-jump: ics-org-graph-dual-channel-jump
   ast-auto-repair: agentic-ai-lab-ai-agentic-context-ast-auto-repair
   endorse-org-trigger: agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal
+  ;; Native POO OrgContractSchema + Org Elements + OrgContextLayer DAG bridge
+  emmu-kv-contract-schema: InferenceContextEmmuKvContractSchema.
+  emmu-kv-contract-catalog: InferenceContextOrgContractCatalog
+  extract-org-element-sections: ics-extract-org-element-sections
+  resolve-org-contract-layer-dag: ics-resolve-org-contract-layer-dag
+  compute-org-dred-blast-radius: ics-compute-org-dred-blast-radius
+  make-org-layer: make-org-context-layer
+  extend-org-layer: extend-org-context-layer
+  org-layer-from-json: org-context-layer-from-json-string
+  make-memory-org-resolver: make-memory-org-source-resolver
   ;; Persistent functional OrgContext × GQL jump & hardware budgets
   symbolic-hop-reachable: org-gql-symbolic-hop-reachable
   execute-dual-channel-jump: org-gql-execute-dual-channel-jump

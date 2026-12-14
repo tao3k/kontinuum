@@ -368,4 +368,6 @@
         "features/subspace-head-bank/bank"
         "features/subspace-head-bank/governor"
         "epistemic-chat-ics-bridge"
+        "epistemic-chat-ics-emmu-kv-store"
+        "epistemic-chat-ics-emmu-kv"
         "multi-island-route-and-fingerprint-policy")))
