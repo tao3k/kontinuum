@@ -16,16 +16,19 @@
 ;;;     intersecting `min(BoxBound, CentroidBallBound)` for `100% 0-ULP` zero-false-skip
 ;;;     pruning across `500K` single-host and `2M-3M+` distributed contexts!
 
-(import "types.ss")
+(import "types.ss"
+        "subspace-bounds.ss")
 
 (export
   +ics-default-leaf-stride+
   +ics-default-mid-fanout+
   +ics-default-top-fanout+
   +ics-default-annihilation-margin+
+  +ics-default-subspace-dim+
   ics-classify-frequency-planes
   ics-build-pyramidal-index
   ics-node-hybrid-upper-bound
+  ics-node-monolithic-hybrid-upper-bound
   ics-node-axis-box-upper-bound
   ics-pyramidal-query-surviving
   ics-pyramidal-verify-zero-false-skip
@@ -86,7 +89,8 @@
        (tok-start : :fixnum)
        (tok-end : :fixnum)
        (fast-pairs : :u32vector)
-       (slow-dims : :u32vector)) => ics-pyramid-node
+       (slow-dims : :u32vector)
+       (subspace-offsets : :u32vector)) => ics-pyramid-node
   (let* ((nf (u32vector-length fast-pairs))
          (ns (u32vector-length slow-dims))
          (count (fxmax 1 (fx- tok-end tok-start)))
@@ -139,10 +143,14 @@
               (set! sq (fl+ sq (fl* diff diff)))))
           (let ((dist (flsqrt sq)))
             (when (fl> dist max-rho) (set! max-rho dist)))))
-      (make-ics-pyramid-node
-        0 block-idx tok-start tok-end
-        fast-rad fast-min fast-max slow-min slow-max slow-mu
-        (fl+ (fl* max-rho +ics-outward-rel-eps+) +ics-outward-abs-eps+)))))
+      (let ((sub-radii (ics-compute-leaf-subspace-radii
+                         keys-f32 head-dim tok-start tok-end slow-dims slow-mu
+                         subspace-offsets +ics-outward-rel-eps+ +ics-outward-abs-eps+)))
+        (make-ics-pyramid-node
+          0 block-idx tok-start tok-end
+          fast-rad fast-min fast-max slow-min slow-max slow-mu
+          (fl+ (fl* max-rho +ics-outward-rel-eps+) +ics-outward-abs-eps+)
+          sub-radii)))))
 
 ;; Merge contiguous child nodes `[c-start, c-end)` into one parent node (`level > 0`):
 ;;   - Fast radial norms: exact `flmax` (Theorem 7, curing `[RED-NEG 73]`).
@@ -155,7 +163,8 @@
        (c-start : :fixnum)
        (c-end : :fixnum)
        (nf : :fixnum)
-       (ns : :fixnum)) => ics-pyramid-node
+       (ns : :fixnum)
+       (subspace-offsets : :u32vector)) => ics-pyramid-node
   (let* ((n-ch (fxmax 1 (fx- c-end c-start)))
          (inv-n (fl/ 1.0 (exact->inexact n-ch)))
          (first-ch (vector-ref children c-start))
@@ -206,26 +215,33 @@
                   (set! sq (fl+ sq (fl* diff diff)))))
               (let ((cand (fl+ (flsqrt sq) cn.slow-rho)))
                 (when (fl> cand max-rho) (set! max-rho cand)))))))
-      (make-ics-pyramid-node
-        level block-idx tok-start tok-end
-        fast-rad fast-min fast-max slow-min slow-max slow-mu
-        (fl+ (fl* max-rho +ics-outward-rel-eps+) +ics-outward-abs-eps+)))))
+      (let ((sub-radii (ics-merge-parent-subspace-radii
+                         children c-start c-end slow-mu subspace-offsets
+                         ics-pyramid-node-slow-mu ics-pyramid-node-slow-sub-rho
+                         +ics-outward-rel-eps+ +ics-outward-abs-eps+)))
+        (make-ics-pyramid-node
+          level block-idx tok-start tok-end
+          fast-rad fast-min fast-max slow-min slow-max slow-mu
+          (fl+ (fl* max-rho +ics-outward-rel-eps+) +ics-outward-abs-eps+)
+          sub-radii)))))
 
 (def (%build-parent-level
        (children : :vector)
        (level : :fixnum)
        (fanout : :fixnum)
        (nf : :fixnum)
-       (ns : :fixnum)) => :vector
+       (ns : :fixnum)
+       (subspace-offsets : :u32vector)) => :vector
   (let* ((n-ch (vector-length children))
          (n-par (if (fx= n-ch 0) 0 (fxquotient (fx+ n-ch (fx- fanout 1)) fanout)))
          (out (make-vector n-par #f)))
     (do ((p 0 (fx+ p 1))) ((fx>= p n-par) out)
       (let* ((cs (fx* p fanout))
              (ce (fxmin n-ch (fx+ cs fanout))))
-        (vector-set! out p (%merge-parent-node children level p cs ce nf ns))))))
+        (vector-set! out p (%merge-parent-node children level p cs ce nf ns subspace-offsets))))))
 
-;; Build complete 3-level Hybrid Frequency-Split Pyramidal Index (`Super32 -> Super1024 -> Super32768`).
+;; Build complete 3-level Hybrid Frequency-Split Pyramidal Index (`Super32 -> Super1024 -> Super32768`)
+;; with parametric Three-Way Orthogonal Subspace bounds (`subspace-dim`).
 (def (ics-build-pyramidal-index
        (keys-f32 : :f32vector)
        (n-toks : :fixnum)
@@ -234,44 +250,40 @@
        rope-theta: (rope-theta 1000000.0)
        leaf-stride: (leaf-stride +ics-default-leaf-stride+)
        mid-fanout: (mid-fanout +ics-default-mid-fanout+)
-       top-fanout: (top-fanout +ics-default-top-fanout+))
+       top-fanout: (top-fanout +ics-default-top-fanout+)
+       subspace-dim: (subspace-dim +ics-default-subspace-dim+))
   => ics-pyramid-index
   (let* ((mid-w (fx* leaf-stride mid-fanout)))
     (let-values (((fast-pairs slow-dims)
                   (ics-classify-frequency-planes head-dim rotary-dim rope-theta mid-w)))
       (let* ((nf (u32vector-length fast-pairs))
              (ns (u32vector-length slow-dims))
+             (sub-offs (ics-plan-subspace-offsets ns subspace-dim))
              (n-l0 (if (fx<= n-toks 0) 0
                        (fxquotient (fx+ n-toks (fx- leaf-stride 1)) leaf-stride)))
              (l0 (make-vector n-l0 #f)))
         (do ((b 0 (fx+ b 1))) ((fx>= b n-l0))
           (let* ((ts (fx* b leaf-stride))
                  (te (fxmin n-toks (fx+ ts leaf-stride))))
-            (vector-set! l0 b (%build-leaf-node keys-f32 head-dim b ts te fast-pairs slow-dims))))
-        (let* ((l1 (%build-parent-level l0 1 mid-fanout nf ns))
-               (l2 (%build-parent-level l1 2 top-fanout nf ns)))
+            (vector-set! l0 b (%build-leaf-node keys-f32 head-dim b ts te fast-pairs slow-dims sub-offs))))
+        (let* ((l1 (%build-parent-level l0 1 mid-fanout nf ns sub-offs))
+               (l2 (%build-parent-level l1 2 top-fanout nf ns sub-offs)))
           (make-ics-pyramid-index
             n-toks head-dim rotary-dim rope-theta
             leaf-stride mid-fanout top-fanout
-            fast-pairs slow-dims l0 l1 l2))))))
+            fast-pairs slow-dims sub-offs l0 l1 l2))))))
 
-;; Exact Hybrid Frequency-Split upper bound for one query `q-f32` against `node`
-;; (Theorem ICS-6a & ICS-6b: intersection of sound bounds is strictly `<=` BOTH):
-;;   `sum_{p in fast} min(||q_p||_2 * r_max[p], BoxBound(p)) + min(BoxBound(slow), CentroidBall(slow))`
-(def (ics-node-hybrid-upper-bound
+;; Exact fast-pair hybrid upper bound: `sum_{p in fast} min(||q_p||_2 * r_max[p], BoxBound(p))`.
+(def (%eval-fast-pairs-upper-bound
        (idx : ics-pyramid-index)
        (node : ics-pyramid-node)
        (q-f32 : :f32vector)
-       (q-fast-norms : :f32vector)
-       (q-slow-norm : :flonum)) => :flonum
+       (q-fast-norms : :f32vector)) => :flonum
   (using ((ix idx :- ics-pyramid-index)
           (nd node :- ics-pyramid-node))
     (let ((nf (u32vector-length ix.fast-pair-indices))
-          (ns (u32vector-length ix.slow-dim-indices))
-          (fast-ub 0.0)
-          (slow-box 0.0)
-          (slow-dot-mu 0.0))
-      (do ((i 0 (fx+ i 1))) ((fx>= i nf))
+          (fast-ub 0.0))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nf) fast-ub)
         (let* ((p (u32vector-ref ix.fast-pair-indices i))
                (i2 (fx* i 2))
                (qx (f32vector-ref q-f32 (fx* p 2)))
@@ -285,20 +297,45 @@
                            (if (fl>= qy 0.0)
                              (fl* qy (f32vector-ref nd.fast-max (fx+ i2 1)))
                              (fl* qy (f32vector-ref nd.fast-min (fx+ i2 1)))))))
-          (set! fast-ub (fl+ fast-ub (flmin rad-ub bx-ub)))))
-      (do ((i 0 (fx+ i 1))) ((fx>= i ns))
-        (let* ((d (u32vector-ref ix.slow-dim-indices i))
-               (qv (f32vector-ref q-f32 d)))
-          (set! slow-box
-                (fl+ slow-box
-                     (if (fl>= qv 0.0)
-                       (fl* qv (f32vector-ref nd.slow-max i))
-                       (fl* qv (f32vector-ref nd.slow-min i)))))
-          (set! slow-dot-mu
-                (fl+ slow-dot-mu (fl* qv (f32vector-ref nd.slow-mu i))))))
-      (let* ((slow-ball (fl+ slow-dot-mu (fl* q-slow-norm nd.slow-rho)))
-             (slow-ub (flmin slow-box slow-ball)))
-        (fl+ (fl+ fast-ub slow-ub) +ics-outward-abs-eps+)))))
+          (set! fast-ub (fl+ fast-ub (flmin rad-ub bx-ub))))))))
+
+;; Monolithic Hybrid Frequency-Split upper bound (`min(Box_all, Ball_all)` on slow planes),
+;; retained for quantitative dominance verification (`ThreeWay <= Monolithic <= AxisBox`).
+(def (ics-node-monolithic-hybrid-upper-bound
+       (idx : ics-pyramid-index)
+       (node : ics-pyramid-node)
+       (q-f32 : :f32vector)
+       (q-fast-norms : :f32vector)
+       (q-slow-norm : :flonum)) => :flonum
+  (using ((ix idx :- ics-pyramid-index)
+          (nd node :- ics-pyramid-node))
+    (let ((fast-ub (%eval-fast-pairs-upper-bound idx node q-f32 q-fast-norms))
+          (slow-ub (ics-eval-monolithic-slow-upper-bound
+                     q-f32 ix.slow-dim-indices nd.slow-min nd.slow-max
+                     nd.slow-mu nd.slow-rho q-slow-norm)))
+      (fl+ (fl+ fast-ub slow-ub) +ics-outward-abs-eps+))))
+
+;; Exact Three-Way Orthogonal Subspace Hybrid Frequency-Split upper bound
+;; (`SubspacePyramidalTighteningSafety.lean` Theorems 2 & 3):
+;;   `fast-ub + min(Box_all, Ball_all, sum_{g} min(Box_g, Ball_g)) + abs_eps`
+(def (ics-node-hybrid-upper-bound
+       (idx : ics-pyramid-index)
+       (node : ics-pyramid-node)
+       (q-f32 : :f32vector)
+       (q-fast-norms : :f32vector)
+       (q-slow-norm : :flonum)
+       (q-sub-norms-opt #f)) => :flonum
+  (using ((ix idx :- ics-pyramid-index)
+          (nd node :- ics-pyramid-node))
+    (let* ((q-sub (if (f32vector? q-sub-norms-opt)
+                    (:- q-sub-norms-opt :f32vector)
+                    (ics-precompute-query-subspace-norms q-f32 ix.slow-dim-indices ix.subspace-offsets)))
+           (fast-ub (%eval-fast-pairs-upper-bound idx node q-f32 q-fast-norms))
+           (slow-ub (ics-eval-three-way-slow-upper-bound
+                      q-f32 ix.slow-dim-indices ix.subspace-offsets
+                      nd.slow-min nd.slow-max nd.slow-mu nd.slow-rho nd.slow-sub-rho
+                      q-slow-norm q-sub)))
+      (fl+ (fl+ fast-ub slow-ub) +ics-outward-abs-eps+))))
 
 ;; Baseline pure axis-aligned box upper bound (for F2 tightness measurement).
 (def (ics-node-axis-box-upper-bound
@@ -333,7 +370,8 @@
         (let* ((d (u32vector-ref ix.slow-dim-indices i))
                (qv (f32vector-ref q-f32 d)))
           (set! q-slow-sq (fl+ q-slow-sq (fl* qv qv)))))
-      (values q-fast (flsqrt q-slow-sq)))))
+      (values q-fast (flsqrt q-slow-sq)
+              (ics-precompute-query-subspace-norms q-f32 ix.slow-dim-indices ix.subspace-offsets)))))
 
 ;; Top-down 3-level pyramidal pruning (`Level-2 -> Level-1 -> Level-0`).
 (def (ics-pyramidal-query-surviving
@@ -344,7 +382,7 @@
        margin: (margin +ics-default-annihilation-margin+))
   => ics-pyramid-query-result
   (using (ix idx :- ics-pyramid-index)
-    (let-values (((q-fast q-slow-norm) (%precompute-query-norms idx q-f32)))
+    (let-values (((q-fast q-slow-norm q-sub-norms) (%precompute-query-norms idx q-f32)))
       (let* ((cutoff (fl- running-max margin))
              (n2 (vector-length ix.level-two))
              (n1 (vector-length ix.level-one))
@@ -354,21 +392,21 @@
         (do ((i2 0 (fx+ i2 1))) ((fx>= i2 n2))
           (set! e2 (fx+ e2 1))
           (let* ((nd2 (vector-ref ix.level-two i2))
-                 (ub2 (fl* scale (ics-node-hybrid-upper-bound idx nd2 q-f32 q-fast q-slow-norm))))
+                 (ub2 (fl* scale (ics-node-hybrid-upper-bound idx nd2 q-f32 q-fast q-slow-norm q-sub-norms))))
             (when (fl> ub2 cutoff)
               (let ((c1-s (fx* i2 ix.top-fanout))
                     (c1-e (fxmin n1 (fx* (fx+ i2 1) ix.top-fanout))))
                 (do ((i1 c1-s (fx+ i1 1))) ((fx>= i1 c1-e))
                   (set! e1 (fx+ e1 1))
                   (let* ((nd1 (vector-ref ix.level-one i1))
-                         (ub1 (fl* scale (ics-node-hybrid-upper-bound idx nd1 q-f32 q-fast q-slow-norm))))
+                         (ub1 (fl* scale (ics-node-hybrid-upper-bound idx nd1 q-f32 q-fast q-slow-norm q-sub-norms))))
                     (when (fl> ub1 cutoff)
                       (let ((c0-s (fx* i1 ix.mid-fanout))
                             (c0-e (fxmin n0 (fx* (fx+ i1 1) ix.mid-fanout))))
                         (do ((i0 c0-s (fx+ i0 1))) ((fx>= i0 c0-e))
                           (set! e0 (fx+ e0 1))
                           (let* ((nd0 (vector-ref ix.level-zero i0))
-                                 (ub0 (fl* scale (ics-node-hybrid-upper-bound idx nd0 q-f32 q-fast q-slow-norm))))
+                                 (ub0 (fl* scale (ics-node-hybrid-upper-bound idx nd0 q-f32 q-fast q-slow-norm q-sub-norms))))
                             (when (fl> ub0 cutoff)
                               (set! surv (cons i0 surv)))))))))))))
         (let* ((surv-list (reverse surv))

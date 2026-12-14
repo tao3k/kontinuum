@@ -170,4 +170,9 @@
               (check (org-snapshot-find-atom snap "turn-a-2") => #f)
               (check (org-context-atom-raw-text (org-snapshot-find-atom snap "turn-a-3")) => "B1 exact answer.")
               (check (org-snapshot-scc-zero? snap) => #t)
-              (check (cdr (assq 'retracted-atoms st3)) => 4))))))))
+              (check (cdr (assq 'retracted-atoms st3)) => 4))
+            ;; Headless audit returns clean zero-slack telemetry struct
+            (let ((ha (epistemic-chat-ics-live-pyramidal-audit! br 0)))
+              (check (epistemic-chat-ics-silicon-audit-audited-layers ha) => 0)
+              (check (epistemic-chat-ics-silicon-audit-mean-box-slack ha) => 0.0)
+              (check (epistemic-chat-ics-silicon-audit-mean-hybrid-slack ha) => 0.0))))))))

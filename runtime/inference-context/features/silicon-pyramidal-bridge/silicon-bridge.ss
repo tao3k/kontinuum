@@ -255,7 +255,8 @@
        rope-theta: (rope-theta (ics-gpu-attn-layer-info-rope-theta layer))
        leaf-stride: (leaf-stride +ics-default-leaf-stride+)
        mid-fanout: (mid-fanout +ics-default-mid-fanout+)
-       top-fanout: (top-fanout +ics-default-top-fanout+))
+       top-fanout: (top-fanout +ics-default-top-fanout+)
+       subspace-dim: (subspace-dim +ics-default-subspace-dim+))
   (let* ((keys-f32 (ics-extract-live-layer-keys-f32 prog layer n-toks kv-head: kv-head))
          (idx (ics-build-pyramidal-index
                 keys-f32 n-toks (ics-gpu-attn-layer-info-head-dim layer)
@@ -263,5 +264,6 @@
                 rope-theta: rope-theta
                 leaf-stride: leaf-stride
                 mid-fanout: mid-fanout
-                top-fanout: top-fanout)))
+                top-fanout: top-fanout
+                subspace-dim: subspace-dim)))
     (values idx keys-f32)))

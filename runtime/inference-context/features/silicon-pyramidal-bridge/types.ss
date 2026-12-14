@@ -147,8 +147,9 @@
    (fast-max    : :f32vector)  ;; length `2 * n-fast-pairs`: coordinatewise exact max (for `min(rad, box)`)
    (slow-min    : :f32vector)  ;; length `n-slow-dims`: coordinatewise exact min
    (slow-max    : :f32vector)  ;; length `n-slow-dims`: coordinatewise exact max
-   (slow-mu     : :f32vector)  ;; length `n-slow-dims`: hierarchical centroid
-   (slow-rho    : :flonum))    ;; hierarchical Euclidean ball radius around `slow-mu`
+   (slow-mu      : :f32vector)  ;; length `n-slow-dims`: hierarchical centroid
+   (slow-rho     : :flonum)     ;; monolithic hierarchical Euclidean ball radius around `slow-mu`
+   (slow-sub-rho : :f32vector)) ;; length `G`: per-subspace hierarchical radii (`Theorem 4`)
   transparent: #t
   final: #t)
 
@@ -162,7 +163,8 @@
    (mid-fanout       : :fixnum)
    (top-fanout       : :fixnum)
    (fast-pair-indices : :u32vector) ;; RoPE pair indices `p` (`dims 2p, 2p+1`) using 2D radial norm
-   (slow-dim-indices  : :u32vector) ;; slow RoPE + NoPE dims using `Box ∩ CentroidBall`
+   (slow-dim-indices  : :u32vector) ;; slow RoPE + NoPE dims using 3-way `Box ∩ Ball ∩ Subspace`
+   (subspace-offsets  : :u32vector) ;; length `G + 1` monotonic partition offsets into `slow-dim-indices`
    (level-zero       : :vector)     ;; vector of `ics-pyramid-node`
    (level-one        : :vector)
    (level-two        : :vector))

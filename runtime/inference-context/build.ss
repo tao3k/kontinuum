@@ -26,6 +26,7 @@
         "features/org-gql-jump-materializer/interface"
         "features/silicon-pyramidal-bridge/types"
         "features/silicon-pyramidal-bridge/hit-lattice"
+        "features/silicon-pyramidal-bridge/subspace-bounds"
         "features/silicon-pyramidal-bridge/pyramidal-index"
         "features/silicon-pyramidal-bridge/residency-resonance"
         "features/silicon-pyramidal-bridge/silicon-bridge"
