@@ -85,25 +85,7 @@
 
 (def (%str-has-ci? hay needle) (and (%str-find-ci hay needle) #t))
 
-(def (%extract-signed-int (s : :string) (key-eq : :string) (fallback 0))
-  (serving-bounded-signed-decimal s key-eq fallback))
-
-(def (%extract-token-sym (s : :string) (key-eq : :string) (fallback 'abduced-repair))
-  (let ((idx (%str-find-ci s key-eq)))
-    (if (not idx)
-      fallback
-      (let* ((n (string-length s))
-             (p0 (fx+ idx (string-length key-eq))))
-        (let lp ((i p0))
-          (if (and (fx< i n)
-                   (let ((c (string-ref s i)))
-                     (or (char-alphabetic? c) (char-numeric? c) (char=? c #\-) (char=? c #\_))))
-            (lp (fx+ i 1))
-            (if (fx> i p0)
-              (string->symbol (string-downcase (substring s p0 i)))
-              fallback)))))))
-
-;; Opt-in compatibility schema descriptor built purely via `DeclarativeCausalOperator`
+;; Opt-in default incident schema descriptor built purely via `DeclarativeCausalOperator`
 ;; for legacy callers that do not attach an explicit `domain_schema` JSON object.
 (def %compat-incident-schema
   (build-declarative-operator-schema
@@ -165,35 +147,11 @@
            raw-bws))))
 
 ;; Parse one neural `MODE=ABDUCT` repair proposal line into an untrusted `abduced-proposal`.
-;; Primary path: domain-agnostic `schema-parse-structured-abduct-line` (`res:<name>=<delta>`, `restore:<subj>:<pred>=<val>`).
-;; Compatibility adapter handles legacy `hsm_delta=` / `restore_wal=` tokens when no explicit `res:` tokens are present.
+;; Strictly delegates to domain-agnostic `schema-parse-structured-abduct-line`
+;; (`res:<name>=<delta>`, `restore:<subj>:<pred>=<val>`, `preserve_floor=true`).
 (def (causal-ir-parse-abduced-line (raw : :string) (vt : :fixnum) (schema #f))
-  (let* ((eff-schema (if (declarative-operator-schema? schema) schema %compat-incident-schema))
-         (generic (schema-parse-structured-abduct-line eff-schema raw vt)))
-    (if (and (abduced-proposal? generic)
-             (or (pair? (abduced-proposal-resource-deltas generic))
-                 (abduced-proposal-restores-fact generic)
-                 (not (or (%str-has-ci? raw "hsm_delta=") (%str-has-ci? raw "restore_wal=")))))
-      generic
-      (if (not (or (%str-has-ci? raw "id=") (%str-has-ci? raw "hsm_delta=")))
-        #f
-        (let* ((aid    (%extract-token-sym raw "id=" 'abduced-repair))
-               (hdelta (%extract-signed-int raw "hsm_delta=" 0))
-               (rpo?   (and (%str-has-ci? raw "rpo_zero=true") (not (%str-has-ci? raw "rpo_zero=false"))))
-               (aud?   (and (%str-has-ci? raw "audit_freeze=true") (not (%str-has-ci? raw "audit_freeze=false"))))
-               (eg     (exact->inexact (max 0 (%extract-signed-int raw "egress=" 2))))
-               (rwal?  (%str-has-ci? raw "restore_wal=true"))
-               (rfact  (if rwal? (list 'us-east 'wal-ok 'true (fx- vt 5) (fx+ vt 15)) #f)))
-          (make-abduced-proposal
-            aid
-            (format "Abduced repair action %a (hsm_delta=%a, rpo_zero=%a, audit_freeze=%a)"
-                    aid hdelta rpo? aud?)
-            rpo? aud?
-            '()
-            (if (fx= hdelta 0) '() (list (cons 'hsm-active hdelta)))
-            (if (fx> hdelta 0) '((hsm-active . 2)) '())
-            eg
-            rfact))))))
+  (let ((eff-schema (if (declarative-operator-schema? schema) schema %compat-incident-schema)))
+    (schema-parse-structured-abduct-line eff-schema raw vt)))
 
 ;; Closed-Loop Real Device `MODE=ABDUCT` Counterfactual Ping-Pong (`Lean 4 Thm 16 & 17`, `REQ-DELC-60`):
 ;;   Feeds ONLY the compact Minimal Unsat Core into the device operator using the caller's
@@ -226,8 +184,7 @@
                       (stop-fn (lambda (acc)
                                  (or (%str-has-ci? acc "\n")
                                      (and (%str-has-ci? acc "id=")
-                                          (or (%str-has-ci? acc "preserve_floor=")
-                                              (%str-has-ci? acc "restore_wal=")))))))
+                                          (%str-has-ci? acc "preserve_floor="))))))
                  (let-values (((tot sv) (begin-root-fn wire)))
                    (set! ptoks (fx+ ptoks tot))
                    (set! saved (fx+ saved sv))

@@ -36,6 +36,8 @@
         *ssm-inplace-borrows-b*
         %arena-open?
         %seq-released?
+        emmu-slab-arena-closed?
+        emmu-seq-released?
         %slab-alloc-locked!
         %slab-alloc-zeroed-locked!
         %slab-retain-locked!
@@ -105,8 +107,7 @@
    (dram-state       : :t)       ;; attached by tier-dram-bank.ss
    (c-view           : :t)       ;; optional cached POD pointer in ffi-engine
    (c-view-free-fn   : :t)
-   (closed?          : :boolean) ;; kept synchronized with closed-b for backward compatibility
-   (closed-b         : :t)       ;; atomic-fxbox: 0=open, 1=closed
+   (closed-b         : :t)       ;; single-source atomic-fxbox: 0=open, 1=closed
    (zero-u8          : :t))      ;; pre-allocated zero block buffer (0 B/op alloc zero-fill)
   final: #t)
 
@@ -133,17 +134,23 @@
    (qwen4-free-fn : :t)
    (c-handle      : :t)       ;; optional POD view cached by ffi-engine
    (c-free-fn     : :t)
-   (released?     : :boolean) ;; kept synchronized with released-b for backward compatibility
-   (released-b    : :t))      ;; atomic-fxbox: 0=live, 1=released
+   (released-b    : :t))      ;; single-source atomic-fxbox: 0=live, 1=released
   final: #t)
+
+(def (emmu-slab-arena-closed? (a : :t)) => :boolean
+  (or (not (emmu-slab-arena? a))
+      (not (fx= (atomic-fxbox-ref (emmu-slab-arena-closed-b a) (memory-order acquire)) 0))))
+
+(def (emmu-seq-released? (seq : :t)) => :boolean
+  (or (not (emmu-seq? seq))
+      (not (fx= (atomic-fxbox-ref (emmu-seq-released-b seq) (memory-order acquire)) 0))))
 
 (def (%arena-open? (a : emmu-slab-arena))
   (and (emmu-slab-arena? a)
        (fx= (atomic-fxbox-ref (emmu-slab-arena-closed-b a) (memory-order acquire)) 0)))
 
 (def (%seq-released? (seq : emmu-seq))
-  (or (not (emmu-seq? seq))
-      (not (fx= (atomic-fxbox-ref (emmu-seq-released-b seq) (memory-order acquire)) 0))))
+  (emmu-seq-released? seq))
 
 (def (emmu-arena-open? (a : :t))
   (and (emmu-slab-arena? a)
@@ -177,7 +184,7 @@
                    (make-completion-fifo-gate 'emmu-slab-arena)
                    (make-s32vector max-blocks 0) gens
                    (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
-                   0 0 0 0 0 0 #f #f #f #f #f
+                   0 0 0 0 0 0 #f #f #f #f
                    (make-atomic-fxbox 0) zero-buf)))
               (make-emmu-slab-arena
                #f max-blocks bytes-per-block 0 (:- raw-bytes :fixnum)
@@ -185,7 +192,7 @@
                (make-completion-fifo-gate 'emmu-slab-arena)
                (make-s32vector max-blocks 0) gens
                (make-s32vector max-blocks 0) (make-s32vector max-blocks 0)
-               0 0 0 0 0 0 #f #f #f #f #f
+               0 0 0 0 0 0 #f #f #f #f
                (make-atomic-fxbox 0) zero-buf))))))))
 
 ;; Exact-once acquire-release atomic destroy with lock drain and unlocked teardown.
@@ -194,7 +201,6 @@
              (fx= (atomic-fxbox-swap! (emmu-slab-arena-closed-b a) 1 (memory-order acquire-release)) 0))
     (let ((cv #f) (cv-fn #f) (sp #f) (ops #f) (addr 0) (alloc-bytes 0))
       (with-arena-lock (emmu-slab-arena-mu a)
-        (set! (emmu-slab-arena-closed? a) #t)
         (set! cv (emmu-slab-arena-c-view a))
         (set! cv-fn (emmu-slab-arena-c-view-free-fn a))
         (set! (emmu-slab-arena-c-view a) #f)

@@ -69,8 +69,8 @@
             ;; Warm cartridge in live `spec-wave-cascade` AND on Node A's listener JIT
             ;; (`>= 8` verified observations to satisfy `KernelHardwareEnvelope.min-k-anonymity`)
             (do ((i 0 (fx+ i 1))) ((fx>= i 8))
-              (spec-cascade-record-committed! model-fp 1 hist-1 (s32vector-length hist-1))
-              (trace-jit-record-verified-span! jit-a anchor macro))
+              (spec-cascade-record-committed! model-fp 1 hist-1 (s32vector-length hist-1) session-id: i)
+              (trace-jit-record-verified-span! jit-a anchor macro session-id: i))
 
             (let ((frame-u8 (spec-cascade-export-trace-gossip model-fp anchor)))
               (check (u8vector? frame-u8) => #t)

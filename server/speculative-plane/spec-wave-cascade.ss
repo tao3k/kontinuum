@@ -198,7 +198,8 @@
 
 (def (%live-trace-jit-record! (model-digest : :integer)
                               (hist : :s32vector)
-                              (hlen : :fixnum)) => :void
+                              (hlen : :fixnum)
+                              (session-id #f)) => :void
   (when (%live-trace-jit-allowed?)
     (let ((aw (%live-trace-jit-anchor-window)))
       (when (fx>= hlen (fx+ aw 4))
@@ -210,7 +211,8 @@
           (when (and anc-u32 span-u32)
             (with-completion-fifo-gate *live-trace-jit-gate*
               (let ((jit (%ensure-live-trace-jit-locked! model-digest)))
-                (trace-jit-record-verified-span! jit anc-u32 span-u32))))))))
+                (trace-jit-record-verified-span!
+                  jit anc-u32 span-u32 session-id: session-id))))))))
   (void))
 
 (def (%live-trace-jit-propose! (model-digest : :integer)
@@ -265,7 +267,10 @@
                (ah (trace-jit-anchor-hash anchor-tokens (epistemic-trace-jit-anchor-window j)))
                (c  (hash-get (epistemic-trace-jit-active j) ah)))
           (and (trace-cartridge? c)
-               (trace-jit-encode-gossip-frame model-digest (:- c trace-cartridge))))))))
+               (trace-jit-encode-gossip-frame
+                 model-digest
+                 (:- c trace-cartridge)
+                 anchor-window: (epistemic-trace-jit-anchor-window j))))))))
 
 ;; Export up to `max-frames` promoted local relocatable cartridges for `model-digest`
 ;; as `< 256 B` gossip wire frames (zero raw prompt text).
@@ -275,13 +280,19 @@
       (let ((jit (hash-get *live-trace-jit-table* model-digest)))
         (if (not (epistemic-trace-jit? jit))
           '()
-          (let ((acc '()) (cnt 0))
+          (let ((j (:- jit epistemic-trace-jit))
+                (acc '())
+                (cnt 0))
             (hash-for-each
               (lambda (_ah cart)
                 (when (and (fx< cnt cap) (trace-cartridge? cart))
-                  (set! acc (cons (trace-jit-encode-gossip-frame model-digest (:- cart trace-cartridge)) acc))
+                  (set! acc (cons (trace-jit-encode-gossip-frame
+                                    model-digest
+                                    (:- cart trace-cartridge)
+                                    anchor-window: (epistemic-trace-jit-anchor-window j))
+                                  acc))
                   (set! cnt (fx+ cnt 1))))
-              (epistemic-trace-jit-active (:- jit epistemic-trace-jit)))
+              (epistemic-trace-jit-active j))
             (reverse acc)))))))
 
 ;; Fill `slab.tail4` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
@@ -310,7 +321,8 @@
 (def (spec-cascade-record-committed! (model-digest : :integer)
                                      (quant-mode : :fixnum)
                                      (hist : :s32vector)
-                                     (hlen : :fixnum)) => :boolean
+                                     (hlen : :fixnum)
+                                     session-id: (session-id #f)) => :boolean
   (if (fx< hlen 5)
     #f
     (let ((smt-ok?
@@ -334,7 +346,7 @@
                              (lp (fx+ i 1)))))))))
                (lambda () #f))
              :boolean)))
-      (%live-trace-jit-record! model-digest hist hlen)
+      (%live-trace-jit-record! model-digest hist hlen session-id)
       smt-ok?)))
 
 ;; Thread-safe per-worker continuation chainer using disjoint `cascade-worker-slab`.

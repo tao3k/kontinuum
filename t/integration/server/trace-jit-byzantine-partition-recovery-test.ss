@@ -47,10 +47,10 @@
                          trace-jit-replay-window-opt: rw-a
                          port: 0))
              (port-a   (byzantine-gossip-peer-listener-port lst-a)))
-        ;; Warm 2 honest cartridges on Peer A (`>= 8` hits)
+        ;; Warm 2 honest cartridges on Peer A (`>= 8` distinct sessions)
         (do ((i 0 (fx+ i 1))) ((fx>= i 8))
-          (trace-jit-record-verified-span! jit-a a1 m1)
-          (trace-jit-record-verified-span! jit-a a2 m2))
+          (trace-jit-record-verified-span! jit-a a1 m1 session-id: i)
+          (trace-jit-record-verified-span! jit-a a2 m2 session-id: i))
 
         ;; Build Peer B's mixed Byzantine + honest payload
         (let* ((cart-a1  (hash-get (epistemic-trace-jit-active jit-a) (trace-jit-anchor-hash a1 6)))
@@ -59,7 +59,7 @@
                ;; Valid distinct cartridge #3
                (jit-bsrc (create-epistemic-trace-jit model-fingerprint: model-fp anchor-window: 6 promote-hits: 2))
                (_warm-b  (do ((i 0 (fx+ i 1))) ((fx>= i 8))
-                           (trace-jit-record-verified-span! jit-bsrc a3 m3)))
+                           (trace-jit-record-verified-span! jit-bsrc a3 m3 session-id: i)))
                (cart-b3  (hash-get (epistemic-trace-jit-active jit-bsrc) (trace-jit-anchor-hash a3 6)))
                (u8-b3    (trace-jit-encode-gossip-frame model-fp cart-b3))
                (env-b3   (trace-jit-gossip-frame->wire-hash model-fp u8-b3))

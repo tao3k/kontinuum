@@ -92,7 +92,7 @@
   (if (or (not (emmu-slab-arena? a)) (not (%arena-open? a)) (fx<= max-blocks 0))
     #f
     (make-emmu-seq a max-blocks 0 (make-s32vector max-blocks -1) #f 0 -1
-                   #f #f #f #f #f (make-atomic-fxbox 0))))
+                   #f #f #f #f (make-atomic-fxbox 0))))
 
 ;; Lock-consistent O(1) logical COW fork via immutable persistent `pt-seg`.
 ;; Strict lock hierarchy: parent `a.mu` -> child `ssm-pool.mu`.
@@ -138,7 +138,7 @@
                               ns)))))
                        (child-ssm (if (and (fx>= sid 0) (emmu-slab-arena? sp)) sid -1)))
                   (make-emmu-seq a maxb nb (make-s32vector maxb -1) seg nb child-ssm
-                                 #f #f #f #f #f (make-atomic-fxbox 0)))))))))))
+                                 #f #f #f #f (make-atomic-fxbox 0)))))))))))
 
 ;; Lock-consistent prefix fork with SSM retain check & block rollback.
 (def (emmu-seq-fork-prefix (parent : :t) (keep-blocks : :fixnum))
@@ -162,7 +162,7 @@
                   (let lp ((i 0))
                     (if (fx>= i nb)
                       (make-emmu-seq a maxb nb bids #f 0 (if has-ssm? sid -1)
-                                     #f #f #f #f #f (make-atomic-fxbox 0))
+                                     #f #f #f #f (make-atomic-fxbox 0))
                       (let ((bid (%seq-block-at-raw parent i)))
                         (if (fx< (%slab-retain-locked! a bid) 0)
                           (begin
@@ -192,7 +192,7 @@
               (let lp ((i 0))
                 (if (fx>= i nb)
                   (make-emmu-seq a maxb nb bids #f 0 -1
-                                 #f #f #f #f #f (make-atomic-fxbox 0))
+                                 #f #f #f #f (make-atomic-fxbox 0))
                   (let* ((src-bid (%seq-block-at-raw parent i))
                          (dst-bid (%slab-alloc-locked! a)))
                     (if (or (fx< src-bid 0) (fx< dst-bid 0))
@@ -407,7 +407,6 @@
       (with-arena-lock (emmu-slab-arena-mu a)
         (when (fx= (atomic-fxbox-swap! (emmu-seq-released-b seq) 1 (memory-order acquire-release)) 0)
           (set! claimed? #t)
-          (set! (emmu-seq-released? seq) #t)
           (set! c-h (emmu-seq-c-handle seq))
           (set! c-fn (emmu-seq-c-free-fn seq))
           (set! (emmu-seq-c-handle seq) #f)
@@ -454,7 +453,6 @@
                    (not (%seq-released? dst))
                    (not (%seq-released? src))
                    (fx= (atomic-fxbox-swap! (emmu-seq-released-b src) 1 (memory-order acquire-release)) 0))
-          (set! (emmu-seq-released? src) #t)
           (let ((old-nb (emmu-seq-num-blocks dst))
                 (old-bids (emmu-seq-block-ids dst))
                 (old-seg (emmu-seq-prefix-seg dst))
@@ -542,7 +540,7 @@
                   (s32vector-set! out-bids i (s32vector-ref bids-s32 i))
                   (mv (fx+ i 1))))
               (make-emmu-seq a max-blocks prefix-len out-bids #f 0 -1
-                             #f #f #f #f #f (make-atomic-fxbox 0)))))))))
+                             #f #f #f #f (make-atomic-fxbox 0)))))))))
 
 ;; Atomic decoupled SSM sole-owner checks and race-free transfers (`a.mu -> sp.mu`).
 (def (emmu-seq-ssm-is-sole-owner (seq : :t))

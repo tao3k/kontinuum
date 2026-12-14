@@ -359,6 +359,7 @@ def main() -> int:
     dual_write_legacy_shadow_state = []
     serving_boundary_legacy_shackles = []
     wire_lease_clos_epoch_legacy_shackles = []
+    slab_lifecycle_gossip_abduction_legacy_shackles = []
     entropy_decode_legacy_shackles = []
     rx_entropy_decode_legacy_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
@@ -418,6 +419,14 @@ def main() -> int:
         r"%dedup-candidate-triples"
         r")(?![A-Za-z0-9_!?<>=-])"
     )
+    rx_slab_lifecycle_shadow_mut = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"emmu-slab-arena-closed\?-set!|"
+        r"emmu-seq-released\?-set!"
+        r")(?![A-Za-z0-9_!?<>=-])|"
+        r"\(\s*set!\s*\(\s*(?:emmu-slab-arena-closed\?|emmu-seq-released\?)(?=\s)"
+    )
+    rx_abduction_bridge_legacy_tokens = re.compile(r"hsm_delta=|restore_wal=")
     rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
     rx_raw_port_lifecycle_subu8 = re.compile(
         r"\((?:close-port|close-input-port|close-output-port|read-subu8vector|write-subu8vector)(?=[\s\)])"
@@ -747,6 +756,12 @@ def main() -> int:
                         serving_boundary_legacy_shackles.append((p, idx))
                     if rx_wire_lease_clos_epoch_legacy_shackles.search(code):
                         wire_lease_clos_epoch_legacy_shackles.append((p, idx))
+                    if rx_slab_lifecycle_shadow_mut.search(code):
+                        slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
+                    if p == "runtime/decode/epistemic-trace-jit.ss" and "(if (fx= w 0) 6 w)" in code:
+                        slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
+                    if p == "server/http-plane/causal-abduction-bridge.ss" and rx_abduction_bridge_legacy_tokens.search(code):
+                        slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1088,6 +1103,20 @@ def main() -> int:
         else:
             entropy_decode_legacy_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("std/lease/emmu-slab-storage.ss", ("emmu-slab-arena-closed?", "emmu-seq-released?")),
+        ("runtime/decode/epistemic-trace-jit.ss", ("+jit-anonymous-session-key+", "'missing-anchor-window")),
+        ("server/http-plane/causal-abduction-bridge.ss", ("schema-parse-structured-abduct-line",)),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    slab_lifecycle_gossip_abduction_legacy_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            slab_lifecycle_gossip_abduction_legacy_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1162,6 +1191,7 @@ def main() -> int:
         f"DUAL_WRITE_LEGACY_SHADOW_STATE={len(dual_write_legacy_shadow_state)} "
         f"SERVING_BOUNDARY_LEGACY_SHACKLES={len(serving_boundary_legacy_shackles)} "
         f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={len(wire_lease_clos_epoch_legacy_shackles)} "
+        f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={len(slab_lifecycle_gossip_abduction_legacy_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1485,6 +1515,10 @@ def main() -> int:
     if wire_lease_clos_epoch_legacy_shackles:
         hard_failures.append(
             f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={wire_lease_clos_epoch_legacy_shackles[:10]}"
+        )
+    if slab_lifecycle_gossip_abduction_legacy_shackles:
+        hard_failures.append(
+            f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={slab_lifecycle_gossip_abduction_legacy_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

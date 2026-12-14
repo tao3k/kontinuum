@@ -369,18 +369,29 @@
             (%rm-rf-quiet! audit-dir)
             (%rm-rf-quiet! ckpt-dir)))))
 
-    (test-case "5. Causal abduction bridge: overflow-proof decimal, owned grounding & atomic lineage"
-      ;; Adversarial oversized digits clamp cleanly without fixnum overflow
+    (test-case "5. Causal abduction bridge: overflow-proof declarative decimal, fail-closed unprefixed tokens & atomic lineage"
+      ;; Adversarial oversized digits clamp cleanly without fixnum overflow under canonical declarative syntax
       (let ((prop-pos (causal-ir-parse-abduced-line
-                        "ABDUCT id=repair-a hsm_delta=999999999999999999999999 rpo_zero=true audit_freeze=true egress=123456789012345"
+                        "ABDUCT id=repair-a res:hsm-active=999999999999999999999999 preserve_floor=true egress=123456789012345"
                         10))
             (prop-neg (causal-ir-parse-abduced-line
-                        "ABDUCT id=repair-b hsm_delta=-999999999999999999999999 rpo_zero=true audit_freeze=true"
-                        10)))
+                        "ABDUCT id=repair-b res:hsm-active=-999999999999999999999999 preserve_floor=true"
+                        10))
+            (prop-unprefixed (causal-ir-parse-abduced-line
+                               "ABDUCT hsm_delta=1 restore_wal=true"
+                               10))
+            (prop-id-only (causal-ir-parse-abduced-line
+                            "ABDUCT id=repair-c hsm_delta=1 restore_wal=true"
+                            10)))
         (check (abduced-proposal? prop-pos) => #t)
-        (check (cdar (abduced-proposal-resource-deltas prop-pos)) => +serving-max-decimal-mag+)
+        (check (cdar (abduced-proposal-resource-deltas prop-pos)) => 1000000000)
         (check (abduced-proposal? prop-neg) => #t)
-        (check (cdar (abduced-proposal-resource-deltas prop-neg)) => (fx- 0 +serving-max-decimal-mag+)))
+        (check (cdar (abduced-proposal-resource-deltas prop-neg)) => -1000000000)
+        ;; Fail-closed: legacy unprefixed incident tokens produce zero mutations
+        (check prop-unprefixed => #f)
+        (check (abduced-proposal? prop-id-only) => #t)
+        (check (abduced-proposal-resource-deltas prop-id-only) => '())
+        (check (abduced-proposal-restores-fact prop-id-only) => #f))
       ;; Grounding + 4-actor concurrent quality certification (zero lock leak, coherent summary)
       (let* ((w (create-causal-world))
              (_ (begin

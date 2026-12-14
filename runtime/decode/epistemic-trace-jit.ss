@@ -53,6 +53,8 @@
 (def +jit-wire-ver+    1)
 (def +jit-min-macro+   4)
 (def +jit-max-macro+   48)
+(def +jit-default-window+ 6)
+(def +jit-anonymous-session-key+ '%anonymous-session)
 
 (def (%fnv63-step (h : :integer) (v : :integer)) => :integer
   (bitwise-and (* (bitwise-xor h (bitwise-and v #xFFFFFFFF)) +jit-fnv-prime+)
@@ -223,21 +225,21 @@
     (epistemic-trace-jit-session-sets jit)))
 
 ;; Record a distinct session observation for `ah`. Returns `#t` iff `k-anonymity`
-;; should increment (either legacy caller with `session-id = #f`, or a newly
-;; observed distinct `session-id` — preventing single-tenant `k-anonymity` inflation).
+;; should increment. Unattributed callers (`session-id = #f`) collapse into one
+;; canonical anonymous bucket (`k-anonymity <= 1 < min-k`), preventing single-tenant
+;; `k-anonymity` inflation into cross-node gossip.
 (def (%record-session-k-anon! (jit : epistemic-trace-jit) (ah : :integer) session-id) => :boolean
-  (if (not session-id)
-    #t
-    (let* ((ssets (epistemic-trace-jit-session-sets jit))
-           (smap  (or (hash-get ssets ah)
+  (let* ((eff-sid (or session-id +jit-anonymous-session-key+))
+         (ssets   (epistemic-trace-jit-session-sets jit))
+         (smap    (or (hash-get ssets ah)
                       (let ((ht (make-hash-table)))
                         (hash-put! ssets ah ht)
                         ht))))
-      (if (hash-key? smap session-id)
-        #f
-        (begin
-          (hash-put! smap session-id #t)
-          #t)))))
+    (if (hash-key? smap eff-sid)
+      #f
+      (begin
+        (hash-put! smap eff-sid #t)
+        #t))))
 
 ;; Record a verified deterministic token span following `anchor-context`.
 ;; Promotes into the active relocatable L2 cartridge table once confirmed across
@@ -424,13 +426,15 @@
 (def (trace-jit-encode-gossip-frame
        (model-fingerprint : :integer)
        (cartridge : trace-cartridge)
-       anchor-window: (anchor-window : :fixnum := 0))
+       anchor-window: (anchor-window : :fixnum := +jit-default-window+))
   => :u8vector
+  (when (or (fx<= anchor-window 0) (fx> anchor-window 255))
+    (error "trace cartridge violates gossip anchor window envelope" anchor-window))
   (let* ((toks      (trace-cartridge-tokens cartridge))
          (n         (u32vector-length toks))
          (max-bytes (.@ KernelHardwareEnvelope. max-trace-cartridge-bytes))
          (total     (fx+ 36 (fx* n 4)))
-         (w-bits    (fxarithmetic-shift-left (fxand (fxmax 0 (fxmin 255 anchor-window)) #xFF) 8))
+         (w-bits    (fxarithmetic-shift-left (fxand anchor-window #xFF) 8))
          (flags     (fxior (if (trace-cartridge-canonical? cartridge) 1 0) w-bits)))
     (when (or (fx< n +jit-min-macro+) (fx> n +jit-max-macro+) (fx> total max-bytes))
       (error "trace cartridge violates gossip wire size envelope" n total max-bytes))
@@ -449,12 +453,11 @@
       (%put-u64-le! buf (fx- total 8) (%fnv63-u8v buf (fx- total 8)))
       buf)))
 
-;; Read the FNV-63-sealed anchor window from a gossip frame (`0` -> legacy default `6`).
+;; Read the exact FNV-63-sealed anchor window from a gossip frame (`0` if truncated or unset).
 (def (trace-jit-gossip-frame-window (buf : :u8vector)) => :fixnum
   (if (fx< (u8vector-length buf) 8)
     0
-    (let ((w (fxarithmetic-shift-right (%get-u16-le buf 6) 8)))
-      (if (fx= w 0) 6 w))))
+    (fxarithmetic-shift-right (%get-u16-le buf 6) 8)))
 
 ;; Read the FNV-63-sealed `canonical?` mode bit (`flags bit0`) from a gossip frame.
 (def (trace-jit-gossip-frame-canonical? (buf : :u8vector)) => :boolean
@@ -474,12 +477,15 @@
        (values #f 'bad-version 0 #f))
       (else
        (let* ((flags    (%get-u16-le buf 6))
+              (w        (fxarithmetic-shift-right flags 8))
               (mfp      (%get-u64-le buf 8))
               (ah       (%get-u64-le buf 16))
               (n        (%get-u16-le buf 24))
               (k-anon   (%get-u16-le buf 26))
               (expected (fx+ 36 (fx* n 4))))
          (cond
+           ((fx= w 0)
+            (values #f 'missing-anchor-window mfp #f))
            ((or (fx< n +jit-min-macro+) (fx> n +jit-max-macro+) (not (fx= len expected)))
             (values #f 'invalid-macro-length mfp #f))
            ((not (= (%get-u64-le buf (fx- len 8)) (%fnv63-u8v buf (fx- len 8))))

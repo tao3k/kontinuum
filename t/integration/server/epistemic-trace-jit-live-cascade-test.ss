@@ -33,7 +33,7 @@
                             promote-hits: 2))
              (_warm       (let lp ((k 0))
                             (when (fx< k 9)
-                              (trace-jit-record-verified-span! peer-jit anchor macro-span)
+                              (trace-jit-record-verified-span! peer-jit anchor macro-span session-id: k)
                               (lp (fx+ k 1)))))
              (ah          (trace-jit-anchor-hash anchor 6))
              (cart        (hash-get (epistemic-trace-jit-active peer-jit) ah))
