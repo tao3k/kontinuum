@@ -22,6 +22,12 @@ import QuintProjection.TurnQuiescentConfigShadowSpec
 import QuintProjection.LockfreeEngineTopicDirectorySpec
 import QuintProjection.ActorServingSupervisorSpec
 import QuintProjection.ActorZeroMutexClosureSpec
+import QuintProjection.ActorLockfreeCoordinationSpec
+import QuintProjection.ActorDataPlaneLifecycleSpec
+import QuintProjection.DelimitedControlDynamicConfigSpec
+import QuintProjection.EmmuZeroCopyPersistenceRecoverySpec
+import QuintProjection.ActorDirectForwardDispatchSpec
+import QuintProjection.ActorFullServerConvergenceSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -37,7 +43,10 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 - Top-level core protocols (`EngineHotswapCasTicketSpec`, `ByzantineEpistemicMeshSpec`,
   `EmmuSeqlockHydrateSpec`, `TurnQuiescentConfigShadowSpec`,
   `LockfreeEngineTopicDirectorySpec`, `ActorServingSupervisorSpec`,
-  `ActorZeroMutexClosureSpec`) -/
+  `ActorZeroMutexClosureSpec`, `ActorLockfreeCoordinationSpec`,
+  `ActorDataPlaneLifecycleSpec`, `DelimitedControlDynamicConfigSpec`,
+  `EmmuZeroCopyPersistenceRecoverySpec`, `ActorDirectForwardDispatchSpec`,
+  `ActorFullServerConvergenceSpec`) -/
 
 namespace Kontinuum.QuintProjection.CoreFamiliesRegistry
 
@@ -147,6 +156,30 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/actor_protocol_zero_mutex_closure_adversarial.qnt"
       "actor_protocol_zero_mutex_closure_adversarial"
-      (fun _ => ActorZeroMutexClosure.adversarialArtifact) ]
+      (fun _ => ActorZeroMutexClosure.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_lockfree_coordination_adversarial.qnt"
+      "actor_lockfree_coordination_adversarial"
+      (fun _ => ActorLockfreeCoordination.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_data_plane_lifecycle_adversarial.qnt"
+      "actor_data_plane_lifecycle_adversarial"
+      (fun _ => ActorDataPlaneLifecycle.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/delimited_control_dynamic_config_adversarial.qnt"
+      "delimited_control_dynamic_config_adversarial"
+      (fun _ => DelimitedControlDynamicConfig.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/emmu_zero_copy_persistence_recovery_adversarial.qnt"
+      "emmu_zero_copy_persistence_recovery_adversarial"
+      (fun _ => EmmuZeroCopyPersistenceRecovery.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_direct_forward_dispatch_adversarial.qnt"
+      "actor_direct_forward_dispatch_adversarial"
+      (fun _ => ActorDirectForwardDispatch.adversarialArtifact),
+    mkTarget
+      "dev/proofs/quint/actor_full_server_convergence_adversarial.qnt"
+      "actor_full_server_convergence_adversarial"
+      (fun _ => ActorFullServerConvergence.adversarialArtifact) ]
 
 end Kontinuum.QuintProjection.CoreFamiliesRegistry

@@ -92,8 +92,16 @@ verify-cbmc-harness harness *args:
     just --justfile "{{ justfile() }}" _formal cbmc --filter "cbmc/${n}/" {{ args }} && echo "CBMC_HARNESS_OK (harness=${n})"
 
 [group('proofs')]
-verify-formal-unit unit *args: (_formal "all" "--unit" unit args)
-    @echo "FORMAL_UNIT_OK (unit={{ unit }})"
+verify-formal-unit unit *args:
+    @set -euo pipefail; \
+    lp="{{ lean_poo_dir }}"; \
+    if [ -d "$lp/.lake/build/lib/lean" ] && [ -d "dev/proofs/quint/{{ unit }}" ] && [[ " {{ args }} " != *" --list "* ]]; then \
+      just --justfile "{{ justfile() }}" verify-quint-dir "dev/proofs/quint/{{ unit }}"; \
+      just --justfile "{{ justfile() }}" _formal non-quint --unit "{{ unit }}" {{ args }}; \
+    else \
+      just --justfile "{{ justfile() }}" _formal all --unit "{{ unit }}" {{ args }}; \
+    fi; \
+    echo "FORMAL_UNIT_OK (unit={{ unit }})"
 
 [group('proofs')]
 verify-formal-scope +targets:
