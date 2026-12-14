@@ -32,6 +32,7 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
+        :tao3k/kontinuum/runtime/residency/epistemic-chat-super-topm
         :tao3k/kontinuum/runtime/inference-context/types
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/objects
@@ -65,6 +66,9 @@
   epistemic-chat-ics-dual-jump!
   epistemic-chat-ics-endorse-trigger!
   epistemic-chat-ics-run-turn!
+  epistemic-chat-ics-attach-super-topm!
+  epistemic-chat-ics-detach-super-topm!
+  epistemic-chat-ics-super-topm-stats
   epistemic-chat-ics-stats
   EpistemicChatIcsBridge.)
 
@@ -679,6 +683,33 @@
               audit
               jump-pl)))))))
 
+(def (epistemic-chat-ics-attach-super-topm!
+       (bridge : epistemic-chat-ics-bridge)
+       routing-track:      (track : :symbol := 'star-causal-routed-top-m)
+       base-top-m:         (base-m : :fixnum := 16)
+       tau-l1:             (tau-l1 : :flonum := 1.20)
+       ucb-beta:           (ucb-beta : :flonum := 0.15)
+       auto-sublinear?:    (auto-sub? : :boolean := #t)
+       waterfill-interval: (wf-int : :fixnum := 16))
+  (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
+    (and (epistemic-chat-driver? drv)
+         (epistemic-chat-attach-super-topm!
+           (:- drv epistemic-chat-driver)
+           routing-track: track base-top-m: base-m
+           tau-l1: tau-l1 ucb-beta: ucb-beta
+           auto-sublinear?: auto-sub? waterfill-interval: wf-int))))
+
+(def (epistemic-chat-ics-detach-super-topm! (bridge : epistemic-chat-ics-bridge)) => :void
+  (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
+    (when (epistemic-chat-driver? drv)
+      (epistemic-chat-detach-super-topm! (:- drv epistemic-chat-driver))))
+  (void))
+
+(def (epistemic-chat-ics-super-topm-stats (bridge : epistemic-chat-ics-bridge))
+  (let ((drv (epistemic-chat-ics-bridge-chat-drv-opt bridge)))
+    (and (epistemic-chat-driver? drv)
+         (epistemic-chat-super-topm-stats (:- drv epistemic-chat-driver)))))
+
 (def (epistemic-chat-ics-stats (bridge : epistemic-chat-ics-bridge)) => :list
   (using (b bridge :- epistemic-chat-ics-bridge)
     (let* ((st     (atomic-box-ref b.state-box (memory-order acquire)))
@@ -728,4 +759,7 @@
   dual-jump!:          epistemic-chat-ics-dual-jump!
   endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
   run-turn!:           epistemic-chat-ics-run-turn!
+  attach-super-topm!:  epistemic-chat-ics-attach-super-topm!
+  detach-super-topm!:  epistemic-chat-ics-detach-super-topm!
+  super-topm-stats:    epistemic-chat-ics-super-topm-stats
   stats:               epistemic-chat-ics-stats)

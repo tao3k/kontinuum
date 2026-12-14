@@ -23,6 +23,7 @@
   graph-tape-set-shortlist! graph-tape-clear-shortlist!
   graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
   graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook!
+  graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
   graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf!
   graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
   graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg!
@@ -48,7 +49,7 @@
    last-E last-k last-tw-buf gdn-idx ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
-   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook)
+   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook pre-submit-hook)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -66,7 +67,7 @@
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
       0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn -1 0 0 -1 0
-      #f #f #f -1 0 #f #f)))
+      #f #f #f -1 0 #f #f #f)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -113,6 +114,11 @@
 (def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-op-rewriter enc) #f))
 (def (graph-tape-set-post-op-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-post-op-hook enc) (cons tag fn)))
 (def (graph-tape-clear-post-op-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-post-op-hook enc) #f))
+(def (graph-tape-set-pre-submit-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-pre-submit-hook enc) (cons tag fn)))
+(def (graph-tape-clear-pre-submit-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-pre-submit-hook enc) #f))
+(def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
+  (let ((psh (graph-tape-encoder-pre-submit-hook enc)))
+    (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
 (def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
   (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder))
@@ -776,5 +782,7 @@
                   (values cp nd save-r))))))))))
 
 (def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
-  (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
-    ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))
+  (let ((lm? (not (fx= run-lmhead 0))))
+    (graph-tape-run-pre-submit! enc op-start op-end B pos0 lm? akb)
+    (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 lm? akb)))
+      ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0)))))

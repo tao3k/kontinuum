@@ -339,6 +339,7 @@
         "features/triple-overlap-scheduler/scheduler"
         "epistemic-session-warmup"
         "epistemic-chat-session"
+        "epistemic-chat-super-topm"
         "epistemic-chat-mcone-bridge"
         "microkernel-cogov-async-policy"
         "active-dram-fabric"

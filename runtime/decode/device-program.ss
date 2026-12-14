@@ -663,7 +663,8 @@
            (len (u32vector-length lkv)))
       (set! (gpu-program-pos prog) np)
       (gpu-prog-bump-kv-write-epoch! prog)
-      (gpu-prog-bump-kv-compaction-epoch! prog)
+      (when (or (= np 0) (< np old))
+        (gpu-prog-bump-kv-compaction-epoch! prog))
       (cond
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))

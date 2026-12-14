@@ -351,6 +351,7 @@
                                         (margin-slack 0.0))
   (let* ((prog (exact-lmhead-pruner-prog pruner))
          (nops (gpu-prog-op-count prog)))
+    (graph-tape-run-pre-submit! tenc 0 nops B pos0 #t akb)
     (let-values (((body-tape body-nd save-r)
                   (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) B pos0 #f akb)))
       (let* ((prn-nd  (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack))

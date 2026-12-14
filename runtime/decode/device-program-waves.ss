@@ -407,6 +407,7 @@
               (nd 0) (gi 0) (qkv-i 0)
               (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
          (set! (gpu-program-last-plan-linear? prog) #f)
+         (gpu-prog-bump-kv-compaction-epoch! prog)
          (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+)
          (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
          (do ((i 0 (+ i 1))) ((= i nops))

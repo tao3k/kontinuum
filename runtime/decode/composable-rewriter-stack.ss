@@ -38,6 +38,7 @@
 
 (defstruct c4-rewriter-stack
   (external-prev    ;; saved external `(tag . fn)` or `#f`
+   external-pre-sub ;; saved external pre-submit `(tag . fn)` or `#f`
    q4gpu-entry      ;; `#f` or `(vector arena mode min-b max-b)`
    pvm-bank         ;; `#f` or `persistent-megakernel-bank`
    super32-bank     ;; `#f` or `super32-layer-bank`
@@ -47,13 +48,16 @@
   id: tao3k/kontinuum#c4-rewriter-stack)
 
 (def (create-c4-rewriter-stack) => c4-rewriter-stack
-  (make-c4-rewriter-stack #f #f #f #f #f #f))
+  (make-c4-rewriter-stack #f #f #f #f #f #f #f))
 
-;; Restore a raw `(tag . fn)` or `#f` onto `tenc` without clobbering cache invalidation.
-(def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev) => :void
+;; Restore raw op-rewriter and pre-submit hooks onto `tenc`.
+(def (%restore-raw-rewriter! (tenc : graph-tape-encoder) prev prev-ps) => :void
   (if prev
     (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
     (graph-tape-clear-op-rewriter! tenc))
+  (if prev-ps
+    (graph-tape-set-pre-submit-hook! tenc (car prev-ps) (cdr prev-ps))
+    (graph-tape-clear-pre-submit-hook! tenc))
   (graph-tape-invalidate-tapes! tenc)
   (void))
 
@@ -70,12 +74,14 @@
         ;; Capture any pre-existing external caller rewriter on initial activation
         (when (and any-active? (not st.installed?))
           (set! st.external-prev (graph-tape-encoder-op-rewriter tenc))
+          (set! st.external-pre-sub (graph-tape-encoder-pre-submit-hook tenc))
           (set! st.installed? #t))
-        ;; Always reset to `external-prev` first, then layer bottom-up
-        (%restore-raw-rewriter! tenc st.external-prev)
+        ;; Always reset to `external-prev` / `external-pre-sub` first, then layer bottom-up
+        (%restore-raw-rewriter! tenc st.external-prev st.external-pre-sub)
         (if (not any-active?)
           (begin
             (set! st.external-prev #f)
+            (set! st.external-pre-sub #f)
             (set! st.installed? #f))
           (begin
             (when (vector? st.q4gpu-entry)

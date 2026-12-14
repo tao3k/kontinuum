@@ -31,6 +31,7 @@
                  device-gqa-super32-create!
                  device-gqa-super32-free!)
         "super32-graph-rewriter.ss"
+        "super-topm-rewriter.ss"
         "gpu-native-weight-arena.ss"
         (only-in "mimo-wave-coalescer.ss"
                  mimo-coalescer-run-continuous-queue!
@@ -217,6 +218,8 @@
         (s32-drv    (box #f))
         (s32-bank   (box #f))
         (s32-on?    (box #f))
+        (stopm-bank (box #f))
+        (stopm-on?  (box #f))
         (pvm-bank   (box #f))
         (pvm-on?    (box #f))
         (step-tok1  (make-s32vector 1 0))
@@ -371,6 +374,52 @@
                      (rewriter-installed? . ,(and (c4-rewriter-stack-super32-bank rw-stack) #t))
                      (spec-verify-bypasses . ,(super32-layer-bank-spec-verify-bypasses (:- b super32-layer-bank)))
                      (layers . ,(super32-layer-bank-stats (:- b super32-layer-bank)))))))
+        .enable-super-topm!:
+          (lambda (routing-track: (track 'star-causal-routed-top-m)
+                   base-top-m: (base-m 16) tau-l1: (tau 1.20)
+                   ucb-beta: (beta 0.15) cutoff: (cut +default-super32-cutoff-f32+)
+                   auto-sublinear?: (auto-sub? #t) waterfill-interval: (wf-int 16))
+            (let ((b (or (unbox stopm-bank)
+                         (super-topm-bank-discover!
+                           prog default-top-m: base-m routing-track: track
+                           ucb-beta: (exact->inexact beta) tau-l1: (exact->inexact tau)
+                           cutoff: (exact->inexact cut)))))
+              (if (or (not (super-topm-bank? b))
+                      (fx<= (vector-length (super-topm-bank-layers (:- b super-topm-bank))) 0))
+                #f
+                (begin
+                  (set-box! stopm-bank b)
+                  (super-topm-bank-set-track! (:- b super-topm-bank) track)
+                  (super-topm-bank-set-tau! (:- b super-topm-bank) (exact->inexact tau))
+                  (super-topm-bank-set-ucb-beta! (:- b super-topm-bank) (exact->inexact beta))
+                  (super-topm-bank-set-cutoff! (:- b super-topm-bank) (exact->inexact cut))
+                  (super-topm-bank-configure-auto!
+                    (:- b super-topm-bank) auto-sublinear?: auto-sub?
+                    base-top-m: base-m waterfill-interval: wf-int)
+                  (c4-rewriter-stack-set-super-topm! rw-stack tenc b)
+                  (set-box! stopm-on? #t)
+                  #t))))
+        .disable-super-topm!:
+          (lambda ()
+            (set-box! stopm-on? #f)
+            (c4-rewriter-stack-set-super-topm! rw-stack tenc #f)
+            (void))
+        .free-super-topm!:
+          (lambda ()
+            (set-box! stopm-on? #f)
+            (c4-rewriter-stack-set-super-topm! rw-stack tenc #f)
+            (let ((b (unbox stopm-bank)))
+              (when (super-topm-bank? b)
+                (super-topm-bank-free! (:- b super-topm-bank))
+                (set-box! stopm-bank #f)))
+            (void))
+        .super-topm-stats:
+          (lambda ()
+            (let ((b (unbox stopm-bank)))
+              (and (super-topm-bank? b)
+                   (cons (cons 'enabled? (unbox stopm-on?))
+                         (cons (cons 'rewriter-installed? (and (c4-rewriter-stack-super-topm-bank rw-stack) #t))
+                               (super-topm-bank-stats (:- b super-topm-bank)))))))
         .run-mimo-queue!:
           (lambda (prefix-toks request-prompts (max-gen 64)
                    max-lanes: (max-lanes 0) max-gens: (max-gens #f)

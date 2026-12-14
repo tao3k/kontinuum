@@ -43,6 +43,9 @@
   super-topm-bank-set-track!
   super-topm-bank-set-tau!
   super-topm-bank-set-ucb-beta!
+  super-topm-bank-set-cutoff!
+  super-topm-bank-configure-auto!
+  super-topm-bank-auto-pre-submit!
   super-topm-sublinear-budget
   super-topm-bank-apply-sublinear-budget!
   super-topm-bank-set-layer-budgets!
@@ -135,6 +138,11 @@
    (active-seq-len     : :fixnum)
    (active-batch       : :fixnum)
    (total-env-bytes    : :fixnum)
+   (auto-sublinear?    : :boolean)
+   (base-top-m         : :fixnum)
+   (sublinear-tier-m   : :fixnum)
+   (waterfill-interval : :fixnum)
+   (auto-waves         : :fixnum)
    (freed?             : :boolean))
   transparent: #t
   final: #t
@@ -160,18 +168,9 @@
       (values p-env p-st1 p-d128 p-d256 p-d512 p-bd128 p-bd256 p-bd512))))
 
 (def (%topm-pso-for-dim (b : super-topm-bank) (d : :fixnum)) => :fixnum
-  (case d
-    ((128) (super-topm-bank-p-topm-d128 b))
-    ((256) (super-topm-bank-p-topm-d256 b))
-    ((512) (super-topm-bank-p-topm-d512 b))
-    (else -1)))
-
+  (case d ((128) (super-topm-bank-p-topm-d128 b)) ((256) (super-topm-bank-p-topm-d256 b)) ((512) (super-topm-bank-p-topm-d512 b)) (else -1)))
 (def (%topm-batch-pso-for-dim (b : super-topm-bank) (d : :fixnum)) => :fixnum
-  (case d
-    ((128) (super-topm-bank-p-topm-b-d128 b))
-    ((256) (super-topm-bank-p-topm-b-d256 b))
-    ((512) (super-topm-bank-p-topm-b-d512 b))
-    (else -1)))
+  (case d ((128) (super-topm-bank-p-topm-b-d128 b)) ((256) (super-topm-bank-p-topm-b-d256 b)) ((512) (super-topm-bank-p-topm-b-d512 b)) (else -1)))
 
 ;; Model-blind scan of any compiled `gpu-program` for all Global FP16
 ;; (`swa-window == 0`, `head-dim ∈ {128, 256, 512}`) attention ops.
@@ -281,7 +280,7 @@
           routing-track ucb-beta tau-l1 cutoff val-margin
           sink-blks local-blks max-top-m
           (fx* nl (fxmin default-top-m max-top-m))
-          0 1 tot-eb #f)))))
+          0 1 tot-eb #f (fxmin default-top-m max-top-m) -1 0 0 #f)))))
 
 (def (super-topm-bank-free! (bank : super-topm-bank)) => :void
   (using (b bank :- super-topm-bank)
@@ -306,36 +305,38 @@
   (when (and (not (super-topm-bank-freed? bank)) (fx> (super-topm-bank-active-seq-len bank) 0))
     (%write-wave-ctrl! bank (super-topm-bank-active-seq-len bank) (super-topm-bank-active-batch bank)))
   (void))
-
 (def (super-topm-bank-set-tau! (bank : super-topm-bank) (tau-l1 : :flonum)) => :void
-  (set! (super-topm-bank-tau-l1 bank) tau-l1)
-  (void))
-
+  (set! (super-topm-bank-tau-l1 bank) tau-l1) (void))
 (def (super-topm-bank-set-ucb-beta! (bank : super-topm-bank) (beta : :flonum)) => :void
-  (set! (super-topm-bank-ucb-beta bank) beta)
+  (set! (super-topm-bank-ucb-beta bank) beta) (void))
+(def (super-topm-bank-set-cutoff! (bank : super-topm-bank) (cutoff : :flonum)) => :void
+  (set! (super-topm-bank-cutoff-f32 bank) cutoff) (void))
+
+(def (super-topm-bank-configure-auto!
+       (bank : super-topm-bank)
+       auto-sublinear?:    (auto-sub? : :boolean := #t)
+       base-top-m:         (base-m : :fixnum := 16)
+       waterfill-interval: (wf-int : :fixnum := 16)) => :void
+  (using (b bank :- super-topm-bank)
+    (set! b.auto-sublinear? auto-sub?)
+    (set! b.base-top-m (fxmax 2 (fxmin b.max-top-m base-m)))
+    (set! b.sublinear-tier-m -1)
+    (set! b.waterfill-interval (fxmax 0 wf-int)))
   (void))
 
-;; Proven Sublinear Context-Adaptive Top-M Schedule
-;; (`ZeroOverheadFallbackAndHalfFourSafety.lean` Theorem 4 & `[RED-NEG 123]`):
-;;   - `<= 8K`  (`<= 256` blocks): `base-m` (e.g. `16`, `93.75%` skip)
-;;   - `<= 16K` (`<= 512` blocks): `base-m + base-m / 2` (e.g. `24`, `95.31%` skip)
-;;   - `<= 32K` (`<= 1024` blocks): `2 * base-m` (e.g. `32`, `96.88%` skip)
-;;   - `> 32K`  (`> 1024` blocks): `2 * base-m + base-m / 2` (e.g. `40`)
-;; Strictly monotone and clamped to `[2 .. max-m]`.
-(def (super-topm-sublinear-budget (base-m : :fixnum)
-                                  (max-m : :fixnum)
-                                  (n-blocks : :fixnum)) => :fixnum
+;; Sublinear context-adaptive Top-M schedule (`<=256 -> M`, `<=512 -> 1.5M`, `<=1024 -> 2M`, `>1024 -> 2.5M`).
+(def (super-topm-sublinear-budget (base-m : :fixnum) (max-m : :fixnum) (n-blocks : :fixnum)) => :fixnum
   (let* ((half (fxquotient (fxmax 2 base-m) 2))
-         (raw  (cond
-                 ((fx<= n-blocks 256)  base-m)
-                 ((fx<= n-blocks 512)  (fx+ base-m half))
-                 ((fx<= n-blocks 1024) (fx* 2 base-m))
-                 (else                 (fx+ (fx* 2 base-m) half)))))
+         (raw  (cond ((fx<= n-blocks 256)  base-m)
+                     ((fx<= n-blocks 512)  (fx+ base-m half))
+                     ((fx<= n-blocks 1024) (fx* 2 base-m))
+                     (else                 (fx+ (fx* 2 base-m) half)))))
     (fxmax 2 (fxmin max-m raw))))
 
 ;; Apply sublinear context-adaptive Top-M budget across all Global layers.
-;; Invalidates `tenc-opt` tape cache ONLY when at least one layer's `top-m`
-;; actually changes (zero steady-state invalidations!).
+;; Tracks `sublinear-tier-m` (`[RED-NEG 133]`): ONLY mutates layer budgets and
+;; invalidates `tenc-opt` at actual tier crossings (`<= 3` across 32K!), preserving
+;; water-filled per-layer allocations between crossings with zero tape thrash!
 (def (super-topm-bank-apply-sublinear-budget!
        (bank : super-topm-bank)
        (seq-len : :fixnum)
@@ -343,20 +344,21 @@
        tenc:   (tenc-opt #f)) => :fixnum
   (using (b bank :- super-topm-bank)
     (let* ((n-blks  (fxquotient (fx+ (fxmax 1 seq-len) 31) 32))
-           (new-m   (super-topm-sublinear-budget base-m b.max-top-m n-blks))
-           (nl      (vector-length b.layers))
-           (changed #f)
-           (tot     0))
-      (do ((i 0 (fx+ i 1))) ((fx>= i nl))
-        (let ((s (:- (vector-ref b.layers i) super-topm-layer-slot)))
-          (unless (fx= (super-topm-layer-slot-top-m s) new-m)
-            (set! (super-topm-layer-slot-top-m s) new-m)
-            (set! changed #t))
-          (set! tot (fx+ tot new-m))))
-      (set! b.total-sparse-bgt tot)
-      (when (and changed (graph-tape-encoder? tenc-opt))
-        (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))
-      new-m)))
+           (new-m   (super-topm-sublinear-budget base-m b.max-top-m n-blks)))
+      (if (fx= new-m b.sublinear-tier-m)
+        new-m
+        (let ((nl (vector-length b.layers)) (changed #f) (tot 0))
+          (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+            (let ((s (:- (vector-ref b.layers i) super-topm-layer-slot)))
+              (unless (fx= (super-topm-layer-slot-top-m s) new-m)
+                (set! (super-topm-layer-slot-top-m s) new-m)
+                (set! changed #t))
+              (set! tot (fx+ tot new-m))))
+          (set! b.sublinear-tier-m new-m)
+          (set! b.total-sparse-bgt tot)
+          (when (and changed (graph-tape-encoder? tenc-opt))
+            (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder)))
+          new-m)))))
 
 (def (super-topm-bank-set-layer-budgets! (bank : super-topm-bank) (budgets : :list)
                                          tenc: (tenc-opt #f)) => :void
@@ -485,6 +487,8 @@
        tenc: (tenc-opt #f)) => :list
   (using (b bank :- super-topm-bank)
     (cond
+      (b.freed?
+       `((wave-mode . bank-freed-bypass) (batch . ,batch) (seq-len . ,seq-len)))
       ((fx> batch +super-topm-max-batch+)
        `((wave-mode . oversize-batch-bypass) (batch . ,batch) (seq-len . ,seq-len)))
       ((fx> batch 1)
@@ -600,24 +604,44 @@
                   (cons (super-topm-layer-slot-top-m (:- (vector-ref b.layers i) super-topm-layer-slot))
                         acc)))))))))
 
-;; Install Single-CB composable op-rewriter on `tenc`:
-;; intercepts `B == 1` Global FP16 `+mg-op-gqa-attn+` ops and emits TWO consecutive
-;; dispatches inside the SAME Metal command buffer:
-;;   1) `kont_gqa_super_f16_stage_one_route` (shift-invariant `'prob-sum` + `strict_fs` gate)
-;;   2) `kont_gqa_super_f16_topm_d{128,256,512}` (Top-M DRAM skip OR exact `0-ULP` fallback)
+(def (super-topm-bank-auto-pre-submit!
+       (bank : super-topm-bank)
+       (tenc : graph-tape-encoder)
+       (B : :fixnum)
+       (pos0 : :fixnum)
+       (run-lm? : :boolean)) => :void
+  (using (b bank :- super-topm-bank)
+    (when (and (not b.freed?) run-lm? (fx>= B 1) (fx<= B +super-topm-max-batch+))
+      (let ((seq-len (fx+ pos0 B)))
+        (when (and (fx> b.waterfill-interval 0)
+                   (fx> b.auto-waves 0)
+                   (fx= (fxmodulo b.auto-waves b.waterfill-interval) 0)
+                   (eq? b.routing-track 'star-causal-routed-top-m))
+          (super-topm-bank-rebalance-waterfill! bank tenc: tenc))
+        (when b.auto-sublinear?
+          (super-topm-bank-apply-sublinear-budget! bank seq-len base-m: b.base-top-m tenc: tenc))
+        (super-topm-bank-prepare-wave! bank seq-len B tenc: tenc)
+        (set! b.auto-waves (fx+ b.auto-waves 1)))))
+  (void))
+
+;; Install Single-CB composable op-rewriter + automatic pre-submit hook on `tenc`.
 (def (super-topm-bank-install-rewriter!
        (tenc : graph-tape-encoder)
        (bank : super-topm-bank))
   (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
          (prev-fn (and prev (cdr prev))))
     (using (b bank :- super-topm-bank)
+      (graph-tape-set-pre-submit-hook!
+        tenc 'super-topm-bank
+        (lambda (enc _os _oe B pos0 run-lm? _akb)
+          (super-topm-bank-auto-pre-submit! bank enc B pos0 run-lm?)))
       (graph-tape-set-op-rewriter!
         tenc
         (list 'super-topm-bank (vector-length b.layers) (and prev (car prev)))
         (lambda (i op B emit-tg! rem)
           (let ((kind (u32vector-ref op 0)))
             (cond
-              ((fx= kind +mg-op-gqa-attn+)
+              ((and (not b.freed?) (fx= kind +mg-op-gqa-attn+))
                (let ((slot (hash-get b.layers-by-op i)))
                  (if (not (super-topm-layer-slot? slot))
                    (if prev-fn (prev-fn i op B emit-tg! rem) 0)
@@ -641,11 +665,13 @@
                                             (fx>= s.indexed-n-kv hist-end) (fx> hist-blks min-blks))))
                        (if (or b1-ok? bn-ok?)
                          (let* ((cap-blks   (fxquotient (fx+ s.kv-cap 31) 32))
-                                (eff-cut    (flmax b.cutoff-f32
-                                                   (super32-cumulative-cutoff
-                                                     seq-len
-                                                     base: +default-super32-cutoff-f32+
-                                                     value-margin: b.value-margin-f32)))
+                                (eff-cut    (if (fl<= b.cutoff-f32 0.0)
+                                              0.0
+                                              (flmax b.cutoff-f32
+                                                     (super32-cumulative-cutoff
+                                                       seq-len
+                                                       base: +default-super32-cutoff-f32+
+                                                       value-margin: b.value-margin-f32))))
                                 (cut-u32    (f32->u32-bits eff-cut))
                                 (beta-u32   (f32->u32-bits b.ucb-beta))
                                 (tau-u32    (f32->u32-bits b.tau-l1))
@@ -689,11 +715,12 @@
                                `((0 ,(%h-dev s.q-bid)) (1 ,(%h-dev s.k-bid))
                                  (2 ,(%h-dev s.v-bid)) (3 ,(%h-dev s.o-bid))
                                  (4 ,(%h-dev (%active-plan-buf b.prog)))
+                                 (5 ,(%h-dev s.kmin-bid))
                                  (6 ,(%h-dev b.stats-bid)) (10 ,(%h-dev s.kept-bid))
-                                 (11 ,(%h-dev b.wave-ctrl-bid)))
+                                 (11 ,(%h-dev b.wave-ctrl-bid)) (12 ,(%h-dev s.kmax-bid)))
                                `((7 ,s.h-q ,s.h-kv ,B ,s.kept-stride)
                                  (8 0 ,cap-blks ,s.gated-q ,s.kv-cap)
-                                 (9 ,s.scale-u32 0))))
+                                 (9 ,s.scale-u32 ,cut-u32 ,st2-pack))))
                            (set! s.rewritten-waves (fx+ s.rewritten-waves 1))
                            1)
                          (if prev-fn (prev-fn i op B emit-tg! rem) 0)))))))
@@ -703,6 +730,7 @@
     prev))
 
 (def (super-topm-bank-restore-rewriter! (tenc : graph-tape-encoder) prev) => :void
+  (graph-tape-clear-pre-submit-hook! tenc)
   (if prev
     (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
     (graph-tape-clear-op-rewriter! tenc))
