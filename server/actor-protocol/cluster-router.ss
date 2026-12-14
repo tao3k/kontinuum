@@ -108,7 +108,7 @@
                       (epoch-ledger-open-and-advance! ledger-path)))
          (boot-ep (if ledger (coordinator-epoch-ledger-boot-epoch ledger) 1))
          (cs (make-cluster-state
-               ehost ahost ledger #f '() #f
+               ehost ahost ledger #f '()
                (make-atomic-fxbox boot-ep)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)

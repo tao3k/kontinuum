@@ -19,6 +19,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export (struct-out emmu-native-arena)
+        emmu-native-arena-closed?
         +emmu-native-phase-free+
         +emmu-native-phase-plasma+
         +emmu-native-phase-liquid+
@@ -67,7 +68,6 @@
 (defstruct emmu-native-arena
   (mu
    capacity
-   closed?
    closed-b       ; atomic-fxbox (0=open, 1=closed exact-once fence)
    next-gen
    ;; Firewall state
@@ -149,7 +149,6 @@
       (make-emmu-native-arena
        (make-completion-fifo-gate 'emmu-native-arena)
        capacity
-       #f
        (make-atomic-fxbox 0)
        1
        0
@@ -177,7 +176,6 @@
   (when (emmu-native-arena? a)
     (when (fx= (atomic-fxbox-swap! (emmu-native-arena-closed-b a) 1 (memory-order acquire-release)) 0)
       (%with-arena-lock-fast a
-        (emmu-native-arena-closed?-set! a #t)
         (emmu-native-arena-quarantined-set! a 1))))
   (void))
 
@@ -185,6 +183,9 @@
   (if (not (emmu-native-arena? a))
     #t
     (fx= (atomic-fxbox-ref (emmu-native-arena-closed-b a) (memory-order acquire)) 1)))
+
+(def (emmu-native-arena-closed? a) => :boolean
+  (emmu-arena-closed-native? a))
 
 ;; Plane A and Plane B are separate Gambit vector objects (strictly disjoint).
 (def (emmu-planes-disjoint-native a) => :fixnum

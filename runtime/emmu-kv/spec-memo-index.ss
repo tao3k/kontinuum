@@ -13,6 +13,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate))
 
 (export (struct-out smt-native-index)
+        smt-native-index-closed?
         +smt-native-anchor-k+
         +smt-native-max-draft+
         +smt-native-max-batch+
@@ -46,7 +47,6 @@
   (mu
    cap-traces
    max-trace-len
-   closed?
    closed-b
    slots           ; vector of smt-trace-slot or #f
    anchor-ht       ; equal? hash-table: (vector model-digest quant-mode t0 t1 t2 t3) -> latest smt-anchor-ref
@@ -103,7 +103,6 @@
      (make-completion-fifo-gate 'smt-native-index)
      cap-traces
      max-trace-len
-     #f
      (make-atomic-fxbox 0)
      (make-vector cap-traces #f)
      (make-hash-table)
@@ -123,7 +122,6 @@
              (fx= (atomic-fxbox-swap! (smt-native-index-closed-b idx) 1 (memory-order acquire-release)) 0))
     (%with-smt-lock idx
       (lambda ()
-        (smt-native-index-closed?-set! idx #t)
         (hash-clear! (smt-native-index-anchor-ht idx))
         (let* ((slots (smt-native-index-slots idx))
                (n     (vector-length slots)))
@@ -138,9 +136,11 @@
   (or (not (smt-native-index? idx))
       (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0))))
 
+(def (smt-native-index-closed? idx) => :boolean
+  (smt-closed-native? idx))
+
 (def (%smt-closed-locked? (idx : smt-native-index)) => :boolean
-  (or (smt-native-index-closed? idx)
-      (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0))))
+  (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0)))
 
 (def (%insert-anchor! ht key ref)
   ;; Fresher trace sharing the exact 4-token anchor replaces the older anchor immediately (O(1), 0 list alloc).

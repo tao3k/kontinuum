@@ -99,7 +99,7 @@
 (def (probe-atomic-close-fence-and-security! tmp-dir)
   ;; Probe 1: Bug #4 regression guard (preemption window after atomic closed-b = 1)
   (let* ((r  (epoch-ring-create 16))
-         (cb (##structure-ref r 9 (##structure-type r) 'conformance-probe)))
+         (cb (epoch-ring-closed-b r)))
     (atomic-fxbox-swap! cb 1 (memory-order acquire-release))
     (unless (epoch-ring-destroyed? r)
       (error "Atomic close probe: ring must report destroyed"))

@@ -226,7 +226,7 @@
               (let ((hres (dispatch-pd-handoff!
                             ;; Test via direct live engine-actor call (real scheduler admission + finish-req!).
                             (let ((cs (make-cluster-state
-                                        #f #f #f (make-mutex 'tc) '() (make-hash-table)
+                                        #f #f #f (make-mutex 'tc) '()
                                         (make-atomic-fxbox 1)
                                         (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                                         (make-atomic-fxbox 0) (make-atomic-fxbox 0)

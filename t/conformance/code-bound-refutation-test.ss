@@ -38,6 +38,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epoch-continuation-ring
+        :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index
         :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage)
 
@@ -155,7 +156,7 @@
 
     (test-case "fabric-session: atomic close-fence blocks post-close mutations & exact epoch guard"
       (let* ((r  (epoch-ring-create 16))
-             (cb (##structure-ref r 9 (##structure-type r) 'gxtest-probe)))
+             (cb (epoch-ring-closed-b r)))
         (atomic-fxbox-swap! cb 1 (memory-order acquire-release))
         (check (epoch-ring-destroyed? r) => #t)
         (check (epoch-ring-fence-epoch! r) => 0)
@@ -166,8 +167,17 @@
             (out6 (make-u64vector 6 0)))
         (atomic-fxbox-swap! (smt-native-index-closed-b idx) 1 (memory-order acquire-release))
         (check (smt-closed-native? idx) => #t)
+        (check (smt-native-index-closed? idx) => #t)
         (check (smt-record-native! idx 1 0 0 1 toks 6) => 0)
         (check (smt-stats-native idx out6) => 0))
+      (let ((na (emmu-arena-create-native 4)))
+        (check (emmu-native-arena-closed? na) => #f)
+        (atomic-fxbox-swap! (emmu-native-arena-closed-b na) 1 (memory-order acquire-release))
+        (check (emmu-native-arena-closed? na) => #t)
+        (check (emmu-pricing-sweep-native! na 0 10 5 64 0.5 0.5) => 0)
+        (check (emmu-verify-milestone-native! na 0) => 0)
+        (check (emmu-firewall-reset-native! na) => 0)
+        (check (emmu-vm-record-hit-native! na 0 1) => 0))
       (let ((dir (string-append "/tmp/kont-epoch-reg-" (number->string (getpid)))))
         (%rm-rf! dir)
         (create-directory dir)

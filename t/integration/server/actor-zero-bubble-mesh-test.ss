@@ -432,7 +432,7 @@
                               (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
                               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
                        (cs (make-cluster-state p-host p-ah #f (make-mutex 'pd-raw-cs)
-                             (list w-p w-d) (make-hash-table) (make-atomic-fxbox 1)
+                             (list w-p w-d) (make-atomic-fxbox 1)
                              (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                              (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                              (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

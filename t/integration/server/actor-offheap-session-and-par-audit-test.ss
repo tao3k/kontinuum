@@ -227,7 +227,7 @@
                            (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
                      (cs (make-cluster-state chost (ensemble-host-actor-host chost) #f (make-mutex 'pd3-cs)
-                           (list dw) (make-hash-table) (make-atomic-fxbox 1)
+                           (list dw) (make-atomic-fxbox 1)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

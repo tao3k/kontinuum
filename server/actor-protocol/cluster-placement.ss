@@ -66,7 +66,6 @@
    (epoch-ledger        :? coordinator-epoch-ledger) ;; #f or POSIX atomic fsync+rename epoch ledger
    (fallback-pool       :- :t)          ;; inline atomic lazy fallback dispatch pool (0 mutexes)
    (workers             :- :t)          ;; inline atomic COW list of cluster-worker
-   (affinity            : :t)           ;; retained for 17-field ABI compatibility (runtime uses AffinityDirectory)
    (epoch-b             : AtomicFxBox)  ;; monotonic clusterEpoch
    (affinity-hits-b     : AtomicFxBox)
    (cost-spills-b       : AtomicFxBox)  ;; cost-aware spills off congested KV-pinned nodes
@@ -132,7 +131,7 @@
      (else (lp (cdr ws))))))
 
 ;; Per-`cluster-state` wait-free TopicDirectory + AffinityDirectory (`REQ-ANIP-2/4/5`),
-;; attached via `eq?` `ConcurrentTable` to keep `make-cluster-state` ABI 100% unchanged.
+;; attached via `eq?` `ConcurrentTable` for zero-lock affinity routing.
 (def %cluster-mesh-ct (new-eq-concurrent-table 32))
 
 (def (%get-cluster-mesh (cs : cluster-state))

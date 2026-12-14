@@ -136,7 +136,7 @@
       (seed: 873)
       ((n-bumps (gen-fixnum-range 1 12)))
       (let* ((cs (make-cluster-state
-                   #f #f #f #f '() #f
+                   #f #f #f #f '()
                    (make-atomic-fxbox 1)
                    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -257,7 +257,7 @@
 
     (test-case "Concurrent Cluster-Placement CAS worker register + epoch bumps never regress"
       (let* ((cs (make-cluster-state
-                   #f #f #f #f '() #f
+                   #f #f #f #f '()
                    (make-atomic-fxbox 1)
                    (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0) (make-atomic-fxbox 0)

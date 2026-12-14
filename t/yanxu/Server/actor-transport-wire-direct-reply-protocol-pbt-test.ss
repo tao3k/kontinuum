@@ -440,7 +440,7 @@
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
                      (cs (make-cluster-state
                            ha (ensemble-host-actor-host ha) #f (make-mutex 'natwdrp-cs)
-                           (list w1 w2) (make-hash-table)
+                           (list w1 w2)
                            (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                            (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

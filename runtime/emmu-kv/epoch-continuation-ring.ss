@@ -19,6 +19,7 @@
 (export
   epoch-ring
   epoch-ring?
+  epoch-ring-closed-b
   epoch-ring-destroyed?
   epoch-ring-create
   epoch-ring-destroy!
@@ -33,7 +34,7 @@
 (def +epoch-ring-max-cap+ 1048576)
 
 (defstruct epoch-ring
-  (capacity mask mu head tail epoch slots closed? closed-b)
+  (capacity mask mu head tail epoch slots closed-b)
   final: #t)
 
 (def (%valid-u64? x) => :boolean
@@ -57,7 +58,6 @@
       0
       1
       (make-u64vector (fx* capacity-pow2 4) 0)
-      #f
       (make-atomic-fxbox 0))))
 
 (def (epoch-ring-destroyed? r) => :boolean
@@ -65,15 +65,13 @@
       (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0))))
 
 (def (%ring-closed-locked? (r : epoch-ring)) => :boolean
-  (or (epoch-ring-closed? r)
-      (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0))))
+  (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0)))
 
 (def (epoch-ring-destroy! r) => :void
   (when (and (epoch-ring? r)
              (fx= (atomic-fxbox-swap! (epoch-ring-closed-b r) 1 (memory-order acquire-release)) 0))
     (%with-ring-lock r
       (lambda ()
-        (epoch-ring-closed?-set! r #t)
         (epoch-ring-head-set! r 0)
         (epoch-ring-tail-set! r 0)
         (let* ((slots (epoch-ring-slots r))

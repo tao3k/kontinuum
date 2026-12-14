@@ -167,7 +167,8 @@
              (n0      (timeline-atomic-tmp-nonce))
              (path    (string-append "/tmp/kont_stsl_pbt_"
                                      (number->string (##os-getpid)) ".tl"))
-             (badp    (string-append path ".bad")))
+             (badp    (string-append path ".bad"))
+             (v1p     (string-append path ".v1")))
         (try
           (check (timeline-store-commit-step-entry! store-a sid "main" (cons 0 0) e1) => #t)
           (check (timeline-store-commit-step-entry! store-a sid "main" (cons 1 (cdr (assq 'seal e1))) e2) => #t)
@@ -177,19 +178,25 @@
                  (tamp-e3 (%mutate-alist-key e3 'cursor-tok 999999))
                  (tamp-bs `(("main" . ,(timeline-make-branch-rec "" 0 (list tamp-e3 e2 e1)))))
                  (tamp-pl (list 'kont-idwr-session-dag-v2 sid "main" tamp-bs))
-                 (tamp-rc (list tamp-pl (timeline-envelope-seal tamp-pl))))
+                 (tamp-rc (list tamp-pl (timeline-envelope-seal tamp-pl)))
+                 (v1-pl   (list 'kont-idwr-session-timeline-v1 sid (list e3 e2 e1)))
+                 (v1-rc   (list v1-pl (timeline-envelope-seal v1-pl))))
             (timeline-write-atomic-record! badp tamp-rc)
+            (timeline-write-atomic-record! v1p v1-rc)
             (check (pair? saved) => #t)
             (check (> n1 n0) => #t)
             ;; Even with a valid envelope seal, alist-field tamper MUST fail closed
             (check (timeline-load-disk! store-b badp) => #f)
+            ;; Even with a valid envelope seal, excised v1 single-branch format MUST fail closed
+            (check (timeline-load-disk! store-b v1p) => #f)
             (let ((ok-load (timeline-load-disk! store-b path)))
               (check (pair? ok-load) => #t)
               (check (cdr (assq 'seal-verified ok-load)) => #t)
               (check (cdr (assq 'turns-loaded ok-load)) => 3)))
           (finally
             (with-catch (lambda (_e) #f) (lambda () (when (file-exists? path) (delete-file path))))
-            (with-catch (lambda (_e) #f) (lambda () (when (file-exists? badp) (delete-file badp))))))))
+            (with-catch (lambda (_e) #f) (lambda () (when (file-exists? badp) (delete-file badp))))
+            (with-catch (lambda (_e) #f) (lambda () (when (file-exists? v1p) (delete-file v1p))))))))
 
     (test-case "exact-once-close-and-tracked-clos-mop-pipeline"
       (let* ((store   (make-session-timeline-store))

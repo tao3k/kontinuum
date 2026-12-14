@@ -5,9 +5,9 @@
 ;;; Namespace: :tao3k/kontinuum/server/delimited-control/session-timeline-persistence
 ;;; Feature: Wait-free `:std/sync/atomic` temp-file nonce sequencing, atomic
 ;;;            `.tmp -> rename-file` record persistence with fail-safe cleanup,
-;;;            whole-DAG FNV-1a envelope sealing, and fail-closed v1/v2 disk
-;;;            save/load on lock-free `ConcurrentTable` and exact-once
-;;;            closed-store fencing.
+;;;            whole-DAG FNV-1a envelope sealing, and fail-closed canonical v2
+;;;            multi-branch DAG disk save/load on lock-free `ConcurrentTable`
+;;;            and exact-once closed-store fencing.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO mutexes.
 
@@ -113,7 +113,7 @@
                 (latest-proof-cert . ,(timeline-entry-proof-cert (car aent)))
                 (envelope-seal     . ,eseal)))))))))
 
-;; Fail-closed loader supporting both v1 single-branch and v2 multi-branch DAG:
+;; Fail-closed loader accepting strictly canonical multi-branch DAG v2 records:
 ;; verifies envelope FNV-1a seal, unique branch names, contiguous turn order,
 ;; and full field-bound cut seal across every branch before atomic install.
 (def (timeline-load-disk! store path (override-session-id #f))
@@ -176,46 +176,6 @@
                               (turns-loaded      . ,(length aent))
                               (latest-cursor     . ,(cdr (assq 'cursor-tok (car aent))))
                               (latest-proof-cert . ,(timeline-entry-proof-cert (car aent)))
-                              (envelope-seal     . ,stored-eseal)
-                              (seal-verified     . #t))))))
-                    (begin
-                      (%store-bump-atomic! store 'seal-rejects)
-                      #f))))
-               ;; v1 backwards-compatible single-branch snapshot
-               ((and (eq? tag 'kont-idwr-session-timeline-v1)
-                     (= (length payload) 3)
-                     (string? (list-ref payload 1))
-                     (pair? (list-ref payload 2)))
-                (let* ((orig-sid   (list-ref payload 1))
-                       (entries    (list-ref payload 2))
-                       (target-sid (if (and (string? override-session-id)
-                                            (> (string-length override-session-id) 0))
-                                     override-session-id
-                                     orig-sid)))
-                  (if (timeline-entries-contiguous? entries)
-                    (let ((dag `((active-branch . "main")
-                                 (branches      . (("main" . ,(timeline-make-branch-rec "" 0 entries))))))
-                          (tbl (.@ store timelines-tbl)))
-                      (let ((installed? #f))
-                        (concurrent-table-update! tbl target-sid
-                          (lambda (existed? old)
-                            (if (%store-closed? store)
-                              (begin (set! installed? #f) (if existed? old #f))
-                              (begin (set! installed? #t) dag))))
-                        (when installed?
-                          (%store-record-key! store target-sid))
-                        (if (not installed?)
-                          #f
-                          (begin
-                            (%store-bump-atomic! store 'head-rev)
-                            (%store-bump-atomic! store 'commits)
-                            (%store-bump-atomic! store 'disk-loads)
-                            `((session-id        . ,target-sid)
-                              (active-branch     . "main")
-                              (branch-count      . 1)
-                              (turns-loaded      . ,(length entries))
-                              (latest-cursor     . ,(cdr (assq 'cursor-tok (car entries))))
-                              (latest-proof-cert . ,(timeline-entry-proof-cert (car entries)))
                               (envelope-seal     . ,stored-eseal)
                               (seal-verified     . #t))))))
                     (begin

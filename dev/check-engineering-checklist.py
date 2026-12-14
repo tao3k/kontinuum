@@ -360,6 +360,26 @@ def main() -> int:
     serving_boundary_legacy_shackles = []
     wire_lease_clos_epoch_legacy_shackles = []
     slab_lifecycle_gossip_abduction_legacy_shackles = []
+    atomic_lifecycle_cluster_timeline_legacy_shackles = []
+    rx_atomic_lifecycle_cluster_timeline_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"emmu-native-arena-closed\?-set!|"
+        r"smt-native-index-closed\?-set!|"
+        r"epoch-ring-closed\?-set!|"
+        r"dram-offload-seq-committed\?-set!|"
+        r"dram-offload-seq-destroyed\?-set!|"
+        r"cluster-state-affinity(?:-set!)?|"
+        r"kont-idwr-session-timeline-v1"
+        r")(?![A-Za-z0-9_!?<>=-])"
+    )
+    dual_lifecycle_field_pairs = (
+        ("closed?", ("closed-b", "closed-box")),
+        ("released?", ("released-b", "released-box")),
+        ("destroyed?", ("destroyed-b", "destroyed-box")),
+        ("committed?", ("committed-b", "committed-box")),
+        ("stopped?", ("stopped-b", "stopped-box")),
+        ("disposed?", ("disposed-b", "disposed-box")),
+    )
     entropy_decode_legacy_shackles = []
     rx_entropy_decode_legacy_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
@@ -607,6 +627,39 @@ def main() -> int:
                     if not file_has_sync_gate and rx_ht_sync_gate.search(code0):
                         file_has_sync_gate = True
                 code_joined = "\n".join(strip_comments(x) for x in lines)
+                if "(defstruct " in code_joined:
+                    ds_i = 0
+                    while True:
+                        ds_idx = code_joined.find("(defstruct ", ds_i)
+                        if ds_idx < 0:
+                            break
+                        ds_depth = 0
+                        ds_j = ds_idx
+                        while ds_j < len(code_joined):
+                            if code_joined[ds_j] == "(":
+                                ds_depth += 1
+                            elif code_joined[ds_j] == ")":
+                                ds_depth -= 1
+                                if ds_depth == 0:
+                                    break
+                            ds_j += 1
+                        ds_form = code_joined[ds_idx : ds_j + 1]
+                        ds_name_m = re.match(r"\(defstruct\s+([A-Za-z0-9_?!-]+)", ds_form)
+                        ds_name = ds_name_m.group(1) if ds_name_m else "unknown"
+                        for sh_tok, at_toks in dual_lifecycle_field_pairs:
+                            if re.search(
+                                r"(?<![A-Za-z0-9_?!-])" + re.escape(sh_tok) + r"(?![A-Za-z0-9_?!-])",
+                                ds_form,
+                            ):
+                                for at_tok in at_toks:
+                                    if re.search(
+                                        r"(?<![A-Za-z0-9_?!-])" + re.escape(at_tok) + r"(?![A-Za-z0-9_?!-])",
+                                        ds_form,
+                                    ):
+                                        atomic_lifecycle_cluster_timeline_legacy_shackles.append(
+                                            (p, f"dual-lifecycle-struct:{ds_name}:{sh_tok}+{at_tok}")
+                                        )
+                        ds_i = ds_j + 1
                 if "compare-and-swap!" in code_joined:
                     for m_cas in rx_raw_bool_cas.finditer(code_joined):
                         cas_ln = code_joined.count("\n", 0, m_cas.start()) + 1
@@ -762,6 +815,12 @@ def main() -> int:
                         slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
                     if p == "server/http-plane/causal-abduction-bridge.ss" and rx_abduction_bridge_legacy_tokens.search(code):
                         slab_lifecycle_gossip_abduction_legacy_shackles.append((p, idx))
+                    if rx_atomic_lifecycle_cluster_timeline_shackles.search(code):
+                        atomic_lifecycle_cluster_timeline_legacy_shackles.append((p, idx))
+                    if p == "server/actor-protocol/cluster-placement.ss" and re.search(
+                        r"\(\s*affinity\s*:\s*:t\s*\)", code
+                    ):
+                        atomic_lifecycle_cluster_timeline_legacy_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1117,6 +1176,22 @@ def main() -> int:
         else:
             slab_lifecycle_gossip_abduction_legacy_shackles.append((req_rel, "missing:file"))
 
+    for req_rel, req_tokens in (
+        ("runtime/emmu-kv/epistemic-arena.ss", ("emmu-native-arena-closed?",)),
+        ("runtime/emmu-kv/spec-memo-index.ss", ("smt-native-index-closed?",)),
+        ("runtime/emmu-kv/epoch-continuation-ring.ss", ("epoch-ring-closed-b",)),
+        ("runtime/emmu-kv/tier-dram-bank.ss", ("dram-offload-seq-destroyed?", "dram-offload-seq-committed?")),
+        ("server/delimited-control/session-timeline-persistence.ss", ("kont-idwr-session-dag-v2",)),
+    ):
+        if os.path.exists(req_rel):
+            with open(req_rel, "r", encoding="utf-8", errors="replace") as rf:
+                req_txt = rf.read()
+            for tok in req_tokens:
+                if tok not in req_txt:
+                    atomic_lifecycle_cluster_timeline_legacy_shackles.append((req_rel, f"missing:{tok}"))
+        else:
+            atomic_lifecycle_cluster_timeline_legacy_shackles.append((req_rel, "missing:file"))
+
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
         f"STD_IMPORTS_HIGHER={len(std_imports_higher)} "
@@ -1192,6 +1267,7 @@ def main() -> int:
         f"SERVING_BOUNDARY_LEGACY_SHACKLES={len(serving_boundary_legacy_shackles)} "
         f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={len(wire_lease_clos_epoch_legacy_shackles)} "
         f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={len(slab_lifecycle_gossip_abduction_legacy_shackles)} "
+        f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={len(atomic_lifecycle_cluster_timeline_legacy_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1519,6 +1595,10 @@ def main() -> int:
     if slab_lifecycle_gossip_abduction_legacy_shackles:
         hard_failures.append(
             f"SLAB_LIFECYCLE_GOSSIP_ABDUCTION_LEGACY_SHACKLES={slab_lifecycle_gossip_abduction_legacy_shackles[:10]}"
+        )
+    if atomic_lifecycle_cluster_timeline_legacy_shackles:
+        hard_failures.append(
+            f"ATOMIC_LIFECYCLE_CLUSTER_TIMELINE_LEGACY_SHACKLES={atomic_lifecycle_cluster_timeline_legacy_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(
