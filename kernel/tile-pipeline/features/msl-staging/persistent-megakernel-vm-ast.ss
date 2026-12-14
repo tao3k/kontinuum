@@ -34,7 +34,9 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
                  emit-persistent-megakernel-q4gpu-kernels)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-dual-occupancy-ast
-                 emit-persistent-megakernel-dual-occupancy-kernels))
+                 emit-persistent-megakernel-dual-occupancy-kernels)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-direct-proj-ast
+                 emit-persistent-megakernel-direct-proj-kernels))
 
 (export
   +persistent-vm-ctrl-slot-words+
@@ -558,4 +560,5 @@
               (%emit-pvm-act-helpers)
               (list k-ffn-block k-qkv-block k-ffn-chain2)
               (emit-persistent-megakernel-q4gpu-kernels L)
-              (emit-persistent-megakernel-dual-occupancy-kernels L)))))
+              (emit-persistent-megakernel-dual-occupancy-kernels L)
+              (emit-persistent-megakernel-direct-proj-kernels L)))))

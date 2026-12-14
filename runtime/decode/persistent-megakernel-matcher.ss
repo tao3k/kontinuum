@@ -31,10 +31,14 @@
   (struct-out pvm-ffn-match)
   (struct-out pvm-qkv-match)
   (struct-out pvm-cat2-match)
+  (struct-out pvm-direct-qkv-match)
+  (struct-out pvm-direct-cat2-match)
   pvm-scratch-buf-dead-after?
   pvm-match-ffn-at
   pvm-match-qkv-at
-  pvm-match-cat2-at)
+  pvm-match-cat2-at
+  pvm-match-direct-qkv-at
+  pvm-match-direct-cat2-at)
 
 (def +pvm-op-rmsnorm+      1)
 (def +pvm-op-linear+       4)
@@ -104,6 +108,33 @@
    (N0         : :fixnum)
    (N1         : :fixnum)
    (eps-bits   : :fixnum))
+  final: #t)
+
+(defstruct pvm-direct-qkv-match
+  ((x-buf    : :fixnum)
+   (w-q      : :fixnum)
+   (w-k      : :fixnum)
+   (w-v      : :fixnum)
+   (out-q    : :fixnum)
+   (out-k    : :fixnum)
+   (out-v    : :fixnum)
+   (K        : :fixnum)
+   (Nq       : :fixnum)
+   (Nk       : :fixnum)
+   (Nv       : :fixnum)
+   (add-q    : :fixnum)
+   (add-k    : :fixnum)
+   (add-v    : :fixnum))
+  final: #t)
+
+(defstruct pvm-direct-cat2-match
+  ((x-buf    : :fixnum)
+   (w-a      : :fixnum)
+   (w-b      : :fixnum)
+   (out-cat  : :fixnum)
+   (K        : :fixnum)
+   (N0       : :fixnum)
+   (N1       : :fixnum))
   final: #t)
 
 ;; Conservative liveness check: returns `#t` iff scratch buffer `bid` is NOT read
@@ -292,4 +323,83 @@
             (make-pvm-cat2-match
               x-in x-norm (if (fx= has-wn 1) w-norm 0) has-wn
               wa wb out-cat H0 n0 n1 eps0)
+            #f))))))
+
+;; Pattern match a 3-op barrier-free QKV fan-out starting at `idx`:
+;; `LINEAR_Q(Q4_0) -> LINEAR_K(Q4_0) -> LINEAR_V(Q4_0)` sharing input `x-buf`
+;; with strictly disjoint output buffers (`DirectGridProjectionAndMultiProfilePvmSafety.lean`
+;; Theorem 7 & `[RED-NEG 67]`).
+(def (pvm-match-direct-qkv-at read-op-fn (idx : :fixnum) (op-end : :fixnum))
+  (if (fx< (fx- op-end idx) 3)
+    #f
+    (let* ((o0 (read-op-fn idx))
+           (o1 (read-op-fn (fx+ idx 1)))
+           (o2 (read-op-fn (fx+ idx 2))))
+      (if (not (and (fx= (u32vector-ref o0 0) +pvm-op-linear+)
+                    (fx= (u32vector-ref o1 0) +pvm-op-linear+)
+                    (fx= (u32vector-ref o2 0) +pvm-op-linear+)))
+        #f
+        (let* ((x0 (u32vector-ref o0 1))
+               (wq (u32vector-ref o0 9))  (wk (u32vector-ref o1 9))  (wv (u32vector-ref o2 9))
+               (tq (u32vector-ref o0 17)) (tk (u32vector-ref o1 17)) (tv (u32vector-ref o2 17))
+               (oq (u32vector-ref o0 2))  (ok (u32vector-ref o1 2))  (ov (u32vector-ref o2 2))
+               (nq (u32vector-ref o0 25)) (nk (u32vector-ref o1 25)) (nv (u32vector-ref o2 25))
+               (kq (u32vector-ref o0 26)) (kk (u32vector-ref o1 26)) (kv (u32vector-ref o2 26))
+               (aq (u32vector-ref o0 27)) (ak (u32vector-ref o1 27)) (av (u32vector-ref o2 27))
+               (mq (u32vector-ref o0 28)) (mk (u32vector-ref o1 28)) (mv (u32vector-ref o2 28)))
+          (if (and (pvm-valid-buf? x0)
+                   (pvm-valid-buf? wq) (pvm-valid-buf? wk) (pvm-valid-buf? wv)
+                   (pvm-valid-buf? oq) (pvm-valid-buf? ok) (pvm-valid-buf? ov)
+                   (fx= (u32vector-ref o1 1) x0) (fx= (u32vector-ref o2 1) x0)
+                   (not (fx= oq x0)) (not (fx= ok x0)) (not (fx= ov x0))
+                   (not (fx= oq ok)) (not (fx= oq ov)) (not (fx= ok ov))
+                   (pvm-dim-valid-64? kq) (fx= kk kq) (fx= kv kq)
+                   (fx> nq 0) (fx> nk 0) (fx> nv 0)
+                   (fx= tq +pvm-quant-q4-0+) (fx= tk +pvm-quant-q4-0+) (fx= tv +pvm-quant-q4-0+)
+                   (or (fx= mq 0) (fx= mq 1)) (or (fx= mk 0) (fx= mk 1)) (or (fx= mv 0) (fx= mv 1)))
+            (make-pvm-direct-qkv-match
+              x0 wq wk wv oq ok ov kq nq nk nv aq ak av)
+            #f))))))
+
+;; Pattern match a 3-op barrier-free Cat2 fan-out starting at `idx`:
+;; `LINEAR_A(Q4_0, add=0) -> LINEAR_B(Q4_0, add=0) -> PAIR_CONCAT(axis=2)`
+;; with strict dead-scratch proof on both `tmp-a` and `tmp-b` (`[RED-NEG 68]`).
+(def (pvm-match-direct-cat2-at read-op-fn (idx : :fixnum) (op-end : :fixnum))
+  (if (fx< (fx- op-end idx) 3)
+    #f
+    (let* ((o0 (read-op-fn idx))
+           (o1 (read-op-fn (fx+ idx 1)))
+           (o2 (read-op-fn (fx+ idx 2))))
+      (if (not (and (fx= (u32vector-ref o0 0) +pvm-op-linear+)
+                    (fx= (u32vector-ref o1 0) +pvm-op-linear+)
+                    (fx= (u32vector-ref o2 0) +pvm-op-pair-concat+)))
+        #f
+        (let* ((x0      (u32vector-ref o0 1))
+               (wa      (u32vector-ref o0 9))  (wb    (u32vector-ref o1 9))
+               (ta      (u32vector-ref o0 17)) (tb    (u32vector-ref o1 17))
+               (tmp-a   (u32vector-ref o0 2))  (tmp-b (u32vector-ref o1 2))
+               (n0      (u32vector-ref o0 25)) (n1    (u32vector-ref o1 25))
+               (ka      (u32vector-ref o0 26)) (kb    (u32vector-ref o1 26))
+               (aa      (u32vector-ref o0 27)) (ab    (u32vector-ref o1 27))
+               (ma      (u32vector-ref o0 28)) (mb    (u32vector-ref o1 28))
+               (out-cat (u32vector-ref o2 3)))
+          (if (and (pvm-valid-buf? x0)
+                   (pvm-valid-buf? wa) (pvm-valid-buf? wb)
+                   (pvm-valid-buf? tmp-a) (pvm-valid-buf? tmp-b) (pvm-valid-buf? out-cat)
+                   (not (fx= out-cat x0)) (not (fx= tmp-a x0)) (not (fx= tmp-b x0))
+                   (not (fx= tmp-a tmp-b))
+                   (fx= (u32vector-ref o1 1) x0)
+                   (fx= (u32vector-ref o2 1) tmp-a)
+                   (fx= (u32vector-ref o2 2) tmp-b)
+                   (fx= (u32vector-ref o2 25) n0)
+                   (fx= (u32vector-ref o2 26) n1)
+                   (fx= (u32vector-ref o2 27) 2)
+                   (pvm-dim-valid-64? ka) (fx= kb ka)
+                   (fx> n0 0) (fx> n1 0)
+                   (fx= ta +pvm-quant-q4-0+) (fx= tb +pvm-quant-q4-0+)
+                   (fx= aa 0) (fx= ab 0)
+                   (or (fx= ma 0) (fx= ma 1)) (or (fx= mb 0) (fx= mb 1))
+                   (pvm-scratch-buf-dead-after? read-op-fn tmp-a (fx+ idx 3) op-end)
+                   (pvm-scratch-buf-dead-after? read-op-fn tmp-b (fx+ idx 3) op-end))
+            (make-pvm-direct-cat2-match x0 wa wb out-cat ka n0 n1)
             #f))))))

@@ -105,6 +105,7 @@
         "features/graph-ast/gpu-native-quant-tiles"
         "features/msl-staging/persistent-megakernel-q4gpu-ast"
         "features/msl-staging/persistent-megakernel-dual-occupancy-ast"
+        "features/msl-staging/persistent-megakernel-direct-proj-ast"
         "features/msl-staging/persistent-megakernel-vm-ast"
         "features/graph-ast/split-k-quant-tiles"
         "features/graph-ast/ordered-spine-fused-quant-tiles"

@@ -205,10 +205,14 @@
                                         (persistent-megakernel-live-autotune!
                                           g tenc (:- pvm-b persistent-megakernel-bank)
                                           lock-winner?: #f))))
+                           (wprof   (let ((p (assq 'winner-profile raw-res))) (and p (cdr p))))
                            (wtg     (cdr (assq 'winner-tg-threads raw-res)))
                            (wk      (cdr (assq 'winner-k-res raw-res))))
                       (if (fixnum? wk)
                         (begin
+                          (when (symbol? wprof)
+                            (persistent-megakernel-bank-set-profile!
+                              (:- pvm-b persistent-megakernel-bank) wprof))
                           (when (fixnum? wtg)
                             (persistent-megakernel-bank-set-q4gpu-tg-threads!
                               (:- pvm-b persistent-megakernel-bank) wtg))

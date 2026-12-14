@@ -37,6 +37,7 @@
         "device-program.ss"
         "device-program-waves.ss"
         "graph-dispatch-encoder.ss"
+        "persistent-megakernel-matcher.ss"
         "persistent-megakernel-rewriter.ss")
 
 (export
@@ -219,14 +220,23 @@
             (gpu-prog-release-tickets! prog)
             (lp (fx+ k 1) (cons dt samples))))))))
 
-(def (%dedup-candidate-pairs (pairs : :list) (max-cands : :fixnum) (sram-bytes : :fixnum)) => :list
-  (let lp ((xs pairs) (n 0) (acc '()))
+;; Normalize candidate specs into deduplicated Top-K `(profile tg-threads eff-k-res)`
+;; triples (`DirectGridProjectionAndMultiProfilePvmSafety.lean` Theorem 10):
+;; accepts `(profile tg k)` 3-tuples or legacy `(tg . k)` pairs (defaulting to `'full-pvm`).
+(def (%dedup-candidate-triples (specs : :list) (max-cands : :fixnum) (sram-bytes : :fixnum)) => :list
+  (let lp ((xs specs) (n 0) (acc '()))
     (if (or (null? xs) (fx>= n max-cands))
       (reverse acc)
-      (let* ((p   (car xs))
-             (tg  (if (fx= (:- (car p) :fixnum) 128) 128 256))
-             (ek  (persistent-megakernel-effective-k-res (:- (cdr p) :fixnum) tg sram-bytes))
-             (key (cons tg ek)))
+      (let* ((s    (car xs))
+             (prof (if (and (pair? s) (symbol? (car s))) (car s) 'full-pvm))
+             (tg0  (if (and (pair? s) (symbol? (car s))) (:- (cadr s) :fixnum) (:- (car s) :fixnum)))
+             (k0   (if (and (pair? s) (symbol? (car s))) (:- (caddr s) :fixnum) (:- (cdr s) :fixnum)))
+             (tg   (if (eq? prof 'direct-proj) 256 (if (fx= tg0 128) 128 256)))
+             (sb   (if (eq? prof 'direct-proj) 4096 sram-bytes))
+             (ek   (if (eq? prof 'direct-proj)
+                     (fxmax 1 k0)
+                     (persistent-megakernel-effective-k-res k0 tg sb)))
+             (key  (list prof tg ek)))
         (if (member key acc)
           (lp (cdr xs) n acc)
           (lp (cdr xs) (fx+ n 1) (cons key acc)))))))
@@ -234,12 +244,35 @@
 (def (%rewriter-is-pvm? rw) => :boolean
   (and (pair? rw) (pair? (car rw)) (eq? (caar rw) 'persistent-megakernel-bank)))
 
+(def (%has-direct-proj-subgraphs? (prog : gpu-program) (op-start : :fixnum) (op-end : :fixnum)) => :boolean
+  (let* ((nops  (fxmax 0 (fx- op-end op-start)))
+         (cache (make-vector (fxmax 1 nops) #f))
+         (rd    (lambda (idx)
+                  (let* ((off (fx- idx op-start))
+                         (cur (vector-ref cache off)))
+                    (if cur cur
+                      (let ((v (make-u32vector +gpu-op-meta-u32s+ 0)))
+                        (gpu-prog-read-op prog idx v)
+                        (vector-set! cache off v)
+                        v))))))
+    (let lp ((i op-start))
+      (if (fx>= i op-end)
+        #f
+        (let ((op (rd i)))
+          (if (and (fx= (u32vector-ref op 0) +pvm-op-linear+)
+                   (or (pvm-match-direct-cat2-at rd i op-end)
+                       (pvm-match-direct-qkv-at rd i op-end)))
+            #t
+            (lp (fx+ i 1))))))))
+
 ;; Live-silicon prewarm E-Graph Top-3 PSO auto-tuner on real cold-resident weights.
-;; Searches the 2D `(tg-threads . k-res)` occupancy lattice (`DualOccupancyQ4GpuPvmSafety.lean`
-;; Theorems 14-15) across `{128t, 256t}` when `Q4_0_GPU` is enabled.
+;; Searches the 3D `(profile, tg-threads, k-res)` lattice
+;; (`DirectGridProjectionAndMultiProfilePvmSafety.lean` Theorems 10-13) across
+;; `'direct-proj` (`4,096 B` SRAM direct-grid `Cat2`+`QKV` + wide `Tri-Proj QKV`)
+;; and `'full-pvm` (`128t` + `256t`) when `Q4_0_GPU` is enabled.
 ;; Guarantees:
 ;;   - Zero weight reload/eviction.
-;;   - `dynamic-wind` restores `pos`, recurrent/GDN flags, occupancy, and `probe-buf`.
+;;   - `dynamic-wind` restores `pos`, recurrent/GDN flags, profile, occupancy, and `probe-buf`.
 ;;   - Strict `0-ULP` bit-for-bit verification against baseline on every candidate.
 ;;   - Strict speedup gate (`winner-us < base-us`); fails closed to baseline otherwise.
 ;;   - Wall-clock budget cutoff (`budget-ms`, default 3000 ms).
@@ -254,8 +287,8 @@
        candidate-k-list:  (candidate-k-list #f)
        candidate-configs: (candidate-configs #f)
        budget-ms:         (budget-ms +prewarm-autolock-default-budget-ms+)
-       warmup:            (warmup 1)
-       iters:             (iters 5)
+       warmup:            (warmup 2)
+       iters:             (iters 7)
        lock-winner?:      (lock-winner? #t))
   (let* ((t-start-us (flmax 0.0 (%now-us)))
          (nops       (gpu-prog-op-count prog))
@@ -263,18 +296,20 @@
          (q4gpu?     (persistent-megakernel-bank-q4gpu-enabled? bank))
          (cur-tg     (if q4gpu? (persistent-megakernel-bank-q4gpu-tg-threads bank) 128))
          (sram-b     (if q4gpu? 12356 +prewarm-autolock-kernel-sram-bytes+))
-         (raw-pairs  (cond
+         (has-dproj? (and q4gpu? (%has-direct-proj-subgraphs? prog op-start eff-end)))
+         (raw-specs  (cond
                        ((pair? candidate-configs) candidate-configs)
                        ((pair? candidate-k-list)
-                        (map (lambda (k) (cons cur-tg (:- k :fixnum))) candidate-k-list))
-                       (q4gpu? '((128 . 3) (128 . 2) (256 . 2)))
-                       (else   '((128 . 2) (128 . 3) (128 . 4)))))
-         (eff-pairs  (%dedup-candidate-pairs raw-pairs +prewarm-autolock-max-candidates+ sram-b))
+                        (map (lambda (k) (list 'full-pvm cur-tg (:- k :fixnum))) candidate-k-list))
+                       (has-dproj? '((direct-proj 256 4) (full-pvm 128 3) (full-pvm 256 2)))
+                       (q4gpu?     '((full-pvm 128 3) (full-pvm 128 2) (full-pvm 256 2)))
+                       (else       '((full-pvm 128 2) (full-pvm 128 3) (full-pvm 128 4)))))
+         (eff-specs  (%dedup-candidate-triples raw-specs +prewarm-autolock-max-candidates+ sram-b))
          (eg-plan    (persistent-megakernel-egraph-plan
-                       (map cdr eff-pairs) +prewarm-autolock-max-candidates+))
+                       (map caddr eff-specs) +prewarm-autolock-max-candidates+))
          (eg-ok?     (and (cdr (assq 'egraph-fused-plan? eg-plan))
                           (cdr (assq 'cps-plan-admitted? eg-plan))))
-         (cands      (if eg-ok? eff-pairs '()))
+         (cands      (if eg-ok? eff-specs '()))
          (detected   (if (and (fx>= probe-buf 0) (fx> probe-len 0))
                        (cons probe-buf probe-len)
                        (%detect-primary-probe-buf prog op-start eff-end))))
@@ -284,6 +319,7 @@
           (reason            . ,(cond ((fx<= eff-end op-start) 'empty-op-range)
                                       ((null? cands)           'no-egraph-admitted-candidates)
                                       (else                    'no-probe-buffer-detected)))
+          (winner-profile    . #f)
           (winner-tg-threads . #f)
           (winner-k-res      . #f)
           (base-us           . 0.0)
@@ -305,9 +341,11 @@
              (old-ro    (gpu-program-wave-gdn-readonly? prog))
              (old-rw    (graph-tape-encoder-op-rewriter tenc))
              (base-rw   (if (%rewriter-is-pvm? old-rw) #f old-rw))
+             (old-prof  (persistent-megakernel-bank-profile bank))
              (old-k     (persistent-megakernel-bank-k-res bank))
              (old-tg    (persistent-megakernel-bank-q4gpu-tg-threads bank))
              (has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
+             (winner-pr #f)
              (winner-tg #f)
              (winner-k  #f)
              (winner-us 1e18)
@@ -334,16 +372,18 @@
                                              pbuf probe-in plen warmup iters)))
               (set! base-us b-us)
               (set! base-nd b-nd)
-              ;; 2. Evaluate Top-3 E-Graph `(tg-threads . k-res)` candidates within `budget-ms`
+              ;; 2. Evaluate Top-3 E-Graph `(profile tg-threads k-res)` candidates within `budget-ms`
               (let lp ((ps cands))
                 (when (and (pair? ps)
                            (fx< tested +prewarm-autolock-max-candidates+)
                            (fl< (fl/ (fl- (%now-us) t-start-us) 1000.0) budget-ms))
-                  (let* ((pair-cfg (car ps))
-                         (tg       (:- (car pair-cfg) :fixnum))
-                         (k        (:- (cdr pair-cfg) :fixnum)))
+                  (let* ((spec (car ps))
+                         (prof (car spec))
+                         (tg   (:- (cadr spec) :fixnum))
+                         (k    (:- (caddr spec) :fixnum)))
                     (when has-rec? (gpu-prog-recur-restore! prog))
                     (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
+                    (persistent-megakernel-bank-set-profile! bank prof)
                     (when q4gpu?
                       (persistent-megakernel-bank-set-q4gpu-tg-threads! bank tg))
                     (persistent-megakernel-bank-set-k-res! bank k)
@@ -359,17 +399,19 @@
                         (set! tested (fx+ tested 1))
                         (when zulp? (set! zulp-ok (fx+ zulp-ok 1)))
                         (set! evals
-                          (cons `((tg-threads . ,tg) (k-res . ,k) (zero-ulp? . ,zulp?)
-                                  (collapsed? . ,collapsed?) (dispatches . ,c-nd)
-                                  (cand-us . ,c-us) (speedup . ,sp) (admitted? . ,faster?))
+                          (cons `((profile . ,prof) (tg-threads . ,tg) (k-res . ,k)
+                                  (zero-ulp? . ,zulp?) (collapsed? . ,collapsed?)
+                                  (dispatches . ,c-nd) (cand-us . ,c-us)
+                                  (speedup . ,sp) (admitted? . ,faster?))
                                 evals))
                         (when (and faster? (fl< c-us winner-us))
+                          (set! winner-pr prof)
                           (set! winner-tg tg)
                           (set! winner-k k)
                           (set! winner-us c-us)
                           (set! winner-nd c-nd))))
                     (lp (cdr ps)))))))
-          ;; Unconditional state restoration (`DualOccupancyQ4GpuPvmSafety.lean`)
+          ;; Unconditional state restoration (`DirectGridProjectionAndMultiProfilePvmSafety.lean` Thm 13)
           (lambda ()
             (when has-rec? (gpu-prog-recur-restore! prog))
             (gpu-prog-write-f32! prog pbuf 0 saved-buf plen)
@@ -377,6 +419,7 @@
             (set! (gpu-program-wave-save-recur-in? prog) old-save)
             (set! (gpu-program-wave-gdn-readonly? prog) old-ro)
             (persistent-megakernel-bank-restore-rewriter! tenc old-rw)
+            (persistent-megakernel-bank-set-profile! bank old-prof)
             (persistent-megakernel-bank-set-q4gpu-tg-threads! bank old-tg)
             (persistent-megakernel-bank-set-k-res! bank old-k)))
         ;; 3. Commit winner lock OR fail-closed to baseline
@@ -385,6 +428,8 @@
                (sp-win  (if (and winner-k (fl> winner-us 0.0)) (fl/ base-us winner-us) 1.0)))
           (when locked?
             (persistent-megakernel-bank-restore-rewriter! tenc base-rw)
+            (when (symbol? winner-pr)
+              (persistent-megakernel-bank-set-profile! bank winner-pr))
             (when (and q4gpu? (fixnum? winner-tg))
               (persistent-megakernel-bank-set-q4gpu-tg-threads! bank (:- winner-tg :fixnum)))
             (persistent-megakernel-bank-set-k-res! bank (:- winner-k :fixnum))
@@ -394,6 +439,7 @@
             `((locked?           . ,locked?)
               (reason            . ,(if winner-k (if locked? 'locked-fastest-zero-ulp 'evaluated-only)
                                       'baseline-retained-fail-closed))
+              (winner-profile    . ,winner-pr)
               (winner-tg-threads . ,winner-tg)
               (winner-k-res      . ,winner-k)
               (base-us           . ,base-us)

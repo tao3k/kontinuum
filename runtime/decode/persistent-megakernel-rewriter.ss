@@ -33,6 +33,9 @@
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-dual-occupancy-ast
                  +persistent-vm-dual-occ-tg-threads+
                  +persistent-vm-dual-occ-sram-bytes+)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-direct-proj-ast
+                 +direct-proj-b1-tg-threads+
+                 +direct-proj-b1-sram-bytes+)
         "device-program.ss"
         "graph-dispatch-encoder.ss"
         "gpu-native-weight-arena.ss"
@@ -50,9 +53,11 @@
   persistent-megakernel-bank-gpu-cores
   persistent-megakernel-bank-k-res
   persistent-megakernel-bank-q4gpu-tg-threads
+  persistent-megakernel-bank-profile
   persistent-megakernel-bank-q4gpu-enabled?
   persistent-megakernel-bank-set-k-res!
   persistent-megakernel-bank-set-q4gpu-tg-threads!
+  persistent-megakernel-bank-set-profile!
   persistent-megakernel-bank-reset-stats!
   persistent-megakernel-bank-create!
   persistent-megakernel-bank-free!
@@ -87,6 +92,12 @@
 (def (%ceil-div32 n) => :fixnum
   (fxarithmetic-shift-right (fx+ n 31) 5))
 
+(def (%ceil-div64 n) => :fixnum
+  (fxarithmetic-shift-right (fx+ n 63) 6))
+
+(def (%normalize-pvm-profile p) => :symbol
+  (if (eq? p 'direct-proj) 'direct-proj 'full-pvm))
+
 ;; Dual hardware-parametric co-residency cap (`DualOccupancyQ4GpuPvmSafety.lean` Theorem 5):
 ;; clamps `req-k` by BOTH `floor(512 / tg-threads)` AND `floor(49,152 / sram-bytes)`.
 (def (persistent-megakernel-effective-k-res (req-k : :fixnum) (tg-threads : :fixnum)
@@ -115,6 +126,7 @@
    (gpu-cores            : :fixnum)
    (k-res                : :fixnum)
    (q4gpu-tg-threads     : :fixnum)
+   (profile              : :symbol)
    (ctrl-buf-id          : :fixnum)
    (p-ffn-block          : :fixnum)
    (p-qkv-block          : :fixnum)
@@ -128,12 +140,18 @@
    (p-q4gpu-t128-qkv     : :fixnum)
    (p-q4gpu-t128-chain2  : :fixnum)
    (p-q4gpu-t128-cat2    : :fixnum)
+   (p-direct-cat2-m1     : :fixnum)
+   (p-direct-qkv-m1      : :fixnum)
+   (p-direct-qkv-m8      : :fixnum)
+   (p-direct-qkv-m16     : :fixnum)
    (op-cache             : :vector)
    (next-ctrl-slot       : :fixnum)
    (ffn-chain2-hits      : :fixnum)
    (ffn-block-hits       : :fixnum)
    (qkv-block-hits       : :fixnum)
    (cat2-block-hits      : :fixnum)
+   (direct-proj-hits     : :fixnum)
+   (tri-qkv-wide-hits    : :fixnum)
    (q4gpu-dispatches     : :fixnum)
    (ops-collapsed        : :fixnum)
    (dispatches-saved     : :fixnum)
@@ -153,6 +171,10 @@
          (fx>= b.p-q4gpu-t128-qkv 0)
          (fx>= b.p-q4gpu-t128-chain2 0)
          (fx>= b.p-q4gpu-t128-cat2 0)
+         (fx>= b.p-direct-cat2-m1 0)
+         (fx>= b.p-direct-qkv-m1 0)
+         (fx>= b.p-direct-qkv-m8 0)
+         (fx>= b.p-direct-qkv-m16 0)
          #t)))
 
 (def (%read-op-cached (bank : persistent-megakernel-bank) (idx : :fixnum))
@@ -191,10 +213,12 @@
        (prog : gpu-program)
        k-res:            (k-res : :fixnum := +persistent-vm-default-k-res+)
        q4gpu-tg-threads: (q4gpu-tg-threads : :fixnum := +persistent-vm-q4gpu-tg-threads+)
+       profile:          (profile : :symbol := 'full-pvm)
        q4gpu-arena:      (q4gpu-arena #f))
   (let* ((cores (max 1 (%active-gpu-cores)))
          (kr    (max 1 k-res))
          (q4tg  (%normalize-q4gpu-tg-threads q4gpu-tg-threads))
+         (prof  (%normalize-pvm-profile profile))
          (wmap  (and (q4gpu-weight-arena? q4gpu-arena)
                      (q4gpu-weight-arena-wmap q4gpu-arena)))
          (nops  (gpu-prog-op-count prog))
@@ -214,26 +238,33 @@
              (p-128-qkv (res "kont_persistent_qkv_vm_q4gpu_t128_block"))
              (p-128-ch2 (res "kont_persistent_ffn_vm_q4gpu_t128_chain2"))
              (p-128-cat (res "kont_persistent_cat2_vm_q4gpu_t128_block"))
+             (p-d-cat1  (res "kont_direct_cat2_vm_q4gpu_m1"))
+             (p-d-qkv1  (res "kont_direct_qkv_vm_q4gpu_m1"))
+             (p-d-qkv8  (res "kont_direct_qkv_vm_q4gpu_m8"))
+             (p-d-qkv16 (res "kont_direct_qkv_vm_q4gpu_m16"))
              (c-bytes   (fx* +persistent-vm-max-ctrl-slots+ +persistent-vm-ctrl-slot-bytes+))
              (c-buf     (gpu-prog-alloc-raw-buf! prog c-bytes 0)))
         (if (or (fx< p-ffn 0) (fx< p-qkv 0) (fx< p-ch2 0)
                 (fx< p-g-ffn 0) (fx< p-g-qkv 0) (fx< p-g-ch2 0) (fx< p-g-cat2 0)
                 (fx< p-128-ffn 0) (fx< p-128-qkv 0) (fx< p-128-ch2 0) (fx< p-128-cat 0)
+                (fx< p-d-cat1 0) (fx< p-d-qkv1 0) (fx< p-d-qkv8 0) (fx< p-d-qkv16 0)
                 (fx< c-buf 0))
           (begin
             (when (fx>= c-buf 0) (gpu-prog-free-buf! prog c-buf))
             (error "failed to resolve Persistent Megakernel VM PSOs or ctrl buffer"
                    p-ffn p-qkv p-ch2 p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
-                   p-128-ffn p-128-qkv p-128-ch2 p-128-cat c-buf))
+                   p-128-ffn p-128-qkv p-128-ch2 p-128-cat
+                   p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16 c-buf))
           (begin
             (let ((zeros (make-u32vector (fx* +persistent-vm-max-ctrl-slots+ +persistent-vm-ctrl-slot-words+) 0)))
               (gpu-prog-write-u32! prog c-buf 0 zeros (u32vector-length zeros)))
             (make-persistent-megakernel-bank
-              prog cores kr q4tg c-buf p-ffn p-qkv p-ch2
+              prog cores kr q4tg prof c-buf p-ffn p-qkv p-ch2
               wmap p-g-ffn p-g-qkv p-g-ch2 p-g-cat2
               p-128-ffn p-128-qkv p-128-ch2 p-128-cat
+              p-d-cat1 p-d-qkv1 p-d-qkv8 p-d-qkv16
               (make-vector (max 1 nops) #f)
-              0 0 0 0 0 0 0 0 0 #f)))))))
+              0 0 0 0 0 0 0 0 0 0 0 #f)))))))
 
 (def (persistent-megakernel-bank-free! (bank : persistent-megakernel-bank)) => :void
   (using (b bank :- persistent-megakernel-bank)
@@ -468,9 +499,112 @@
             (fx+ (persistent-megakernel-bank-dispatches-saved b) 3))
       4)))
 
-;; Install a composable multi-op `op-rewriter` on `tenc` that collapses `B = 1`
-;; Q4_0 FFN chains (6-8 ops), FFN blocks (3-4 ops), QKV blocks (4 ops), and
-;; GDN RMSNorm+Cat2 blocks (4 ops) into resident Persistent Megakernel VM dispatches.
+(def (%direct-qkv-q4gpu-bids (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match))
+  (let ((wmap (persistent-megakernel-bank-q4gpu-wmap b)))
+    (and (hash-table? wmap)
+         (pvm-dim-valid-64? (pvm-direct-qkv-match-K m))
+         (let ((bq (hash-get wmap (pvm-direct-qkv-match-w-q m)))
+               (bk (hash-get wmap (pvm-direct-qkv-match-w-k m)))
+               (bv (hash-get wmap (pvm-direct-qkv-match-w-v m))))
+           (and (fixnum? bq) (fixnum? bk) (fixnum? bv)
+                (vector bq bk bv))))))
+
+(def (%direct-cat2-q4gpu-bids (b : persistent-megakernel-bank) (m : pvm-direct-cat2-match))
+  (let ((wmap (persistent-megakernel-bank-q4gpu-wmap b)))
+    (and (hash-table? wmap)
+         (pvm-dim-valid-64? (pvm-direct-cat2-match-K m))
+         (let ((ba (hash-get wmap (pvm-direct-cat2-match-w-a m)))
+               (bb (hash-get wmap (pvm-direct-cat2-match-w-b m))))
+           (and (fixnum? ba) (fixnum? bb)
+                (vector ba bb))))))
+
+;; Emit barrier-free `B = 1` `4,096 B` SRAM direct-grid `Cat2` (`3` ops -> `1`).
+(def (%emit-direct-cat2-m1! (b : persistent-megakernel-bank) (m : pvm-direct-cat2-match) gbids emit-tg!) => :fixnum
+  (using (m :- pvm-direct-cat2-match)
+    (let ((gx (fx+ (%ceil-div32 m.N0) (%ceil-div32 m.N1))))
+      (emit-tg!
+        (persistent-megakernel-bank-p-direct-cat2-m1 b)
+        gx 1 1 +direct-proj-b1-tg-threads+ 1 1
+        `((0 ,(%h-scratch (vector-ref gbids 0)))
+          (1 ,(%h-scratch (vector-ref gbids 1)))
+          (2 ,(%h-scratch m.x-buf))
+          (3 ,(%h-scratch m.out-cat)))
+        `((4 ,m.N0 ,m.N1 ,m.K 0)))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
+            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-direct-proj-hits b)
+            (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b)
+            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
+      (set! (persistent-megakernel-bank-dispatches-saved b)
+            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
+      3)))
+
+;; Emit barrier-free `B = 1` `4,096 B` SRAM direct-grid `QKV` (`3` ops -> `1`).
+(def (%emit-direct-qkv-m1! (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match) gbids emit-tg!) => :fixnum
+  (using (m :- pvm-direct-qkv-match)
+    (let ((gx (fx+ (%ceil-div32 m.Nq) (fx+ (%ceil-div32 m.Nk) (%ceil-div32 m.Nv))))
+          (fl (fxior m.add-q
+                     (fxarithmetic-shift-left m.add-k 1)
+                     (fxarithmetic-shift-left m.add-v 2))))
+      (emit-tg!
+        (persistent-megakernel-bank-p-direct-qkv-m1 b)
+        gx 1 1 +direct-proj-b1-tg-threads+ 1 1
+        `((0 ,(%h-scratch (vector-ref gbids 0)))
+          (1 ,(%h-scratch (vector-ref gbids 1)))
+          (2 ,(%h-scratch (vector-ref gbids 2)))
+          (3 ,(%h-scratch m.x-buf))
+          (4 ,(%h-scratch m.out-q))
+          (5 ,(%h-scratch m.out-k))
+          (6 ,(%h-scratch m.out-v)))
+        `((7 ,m.K ,m.Nq ,m.Nk ,m.Nv)
+          (8 ,fl 0 0 0)))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
+            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-direct-proj-hits b)
+            (fx+ (persistent-megakernel-bank-direct-proj-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b)
+            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
+      (set! (persistent-megakernel-bank-dispatches-saved b)
+            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
+      3)))
+
+;; Emit barrier-free wide-wave (`B in [3..64]`) `BN = 64` Dual-N MMA Tri-Proj QKV (`3` ops -> `1`).
+(def (%emit-direct-qkv-mma! (b : persistent-megakernel-bank) (m : pvm-direct-qkv-match)
+                            gbids (B : :fixnum) emit-tg!) => :fixnum
+  (using (m :- pvm-direct-qkv-match)
+    (let* ((pso (if (fx<= B 8)
+                  (persistent-megakernel-bank-p-direct-qkv-m8 b)
+                  (persistent-megakernel-bank-p-direct-qkv-m16 b)))
+           (gx  (fx+ (%ceil-div64 m.Nq) (fx+ (%ceil-div64 m.Nk) (%ceil-div64 m.Nv))))
+           (gy  (if (fx<= B 16) 1 (fxquotient (fx+ B 15) 16)))
+           (fl  (fxior m.add-q
+                       (fxarithmetic-shift-left m.add-k 1)
+                       (fxarithmetic-shift-left m.add-v 2))))
+      (emit-tg!
+        pso gx gy 1 256 1 1
+        `((0 ,(%h-scratch (vector-ref gbids 0)))
+          (1 ,(%h-scratch (vector-ref gbids 1)))
+          (2 ,(%h-scratch (vector-ref gbids 2)))
+          (3 ,(%h-scratch m.x-buf))
+          (4 ,(%h-scratch m.out-q))
+          (5 ,(%h-scratch m.out-k))
+          (6 ,(%h-scratch m.out-v)))
+        `((7 ,m.K) (8 ,m.Nq) (9 ,m.Nk) (10 ,m.Nv) (11 ,B) (12 ,fl)))
+      (set! (persistent-megakernel-bank-q4gpu-dispatches b)
+            (fx+ (persistent-megakernel-bank-q4gpu-dispatches b) 1))
+      (set! (persistent-megakernel-bank-tri-qkv-wide-hits b)
+            (fx+ (persistent-megakernel-bank-tri-qkv-wide-hits b) 1))
+      (set! (persistent-megakernel-bank-ops-collapsed b)
+            (fx+ (persistent-megakernel-bank-ops-collapsed b) 3))
+      (set! (persistent-megakernel-bank-dispatches-saved b)
+            (fx+ (persistent-megakernel-bank-dispatches-saved b) 2))
+      3)))
+
+;; Install a composable multi-op `op-rewriter` on `tenc`:
+;;   - `B in [3..64]` (`q4gpu?`): barrier-free `Tri-Proj QKV` (`3` ops -> `1` dispatch).
+;;   - `B = 1`, `profile == 'direct-proj`: barrier-free `4 KiB`-SRAM direct-grid `Cat2` & `QKV`.
+;;   - `B = 1`, `profile == 'full-pvm`: resident work-stealing `FFN-chain2` / `FFN` / `QKV` / `Cat2`.
 (def (persistent-megakernel-bank-install-rewriter!
        (tenc : graph-tape-encoder)
        (bank : persistent-megakernel-bank))
@@ -480,37 +614,67 @@
     (using (b bank :- persistent-megakernel-bank)
       (graph-tape-set-op-rewriter!
         tenc
-        (list 'persistent-megakernel-bank b.gpu-cores b.k-res b.q4gpu-tg-threads
+        (list 'persistent-megakernel-bank b.gpu-cores b.k-res b.q4gpu-tg-threads b.profile
               (and (hash-table? b.q4gpu-wmap) #t) (and prev (car prev)))
         (lambda (i op B emit-tg! rem)
-          (let ((op-end (fx+ i rem)))
-            (if (or b.freed? (not (fx= B 1)) (not (fx= (u32vector-ref op 0) +pvm-op-rmsnorm+)))
-              (begin
-                (when (and (not b.freed?) (fx= (u32vector-ref op 0) +pvm-op-rmsnorm+) (not (fx= B 1)))
-                  (set! b.fallback-skips (fx+ b.fallback-skips 1)))
-                (if prev-fn (prev-fn i op B emit-tg! rem) 0))
-              (let ((m0 (pvm-match-ffn-at read-op i op-end)))
-                (cond
-                  (m0
-                   (let* ((next-i (fx+ i (pvm-ffn-match-ops-consumed m0)))
-                          (m1     (pvm-match-ffn-at read-op next-i op-end)))
-                     (if (and m1
-                              (fx= (pvm-ffn-match-x-in m1)   (pvm-ffn-match-x-in m0))
-                              (fx= (pvm-ffn-match-x-norm m1) (pvm-ffn-match-x-norm m0))
-                              (fx= (pvm-ffn-match-h-mid m1)  (pvm-ffn-match-h-mid m0))
-                              (fx= (pvm-ffn-match-H m1)      (pvm-ffn-match-H m0)))
-                       (%emit-ffn-chain2! bank m0 m1 emit-tg!)
-                       (%emit-ffn-block! bank m0 emit-tg!))))
-                  ((pvm-match-qkv-at read-op i op-end)
-                   => (lambda (mq) (%emit-qkv-block! bank mq emit-tg!)))
-                  ((let ((mc (pvm-match-cat2-at read-op i op-end)))
-                     (and mc
-                          (let ((gb (%cat2-q4gpu-bids bank mc)))
-                            (and gb (cons mc gb)))))
-                   => (lambda (p) (%emit-cat2-block! bank (car p) (cdr p) emit-tg!)))
-                  (else
-                   (set! b.fallback-skips (fx+ b.fallback-skips 1))
-                   (if prev-fn (prev-fn i op B emit-tg! rem) 0)))))))))
+          (let ((op-end (fx+ i rem))
+                (k0     (u32vector-ref op 0)))
+            (cond
+              (b.freed?
+               (if prev-fn (prev-fn i op B emit-tg! rem) 0))
+              ;; Wide-wave (`B in [3..64]`) barrier-free `Tri-Proj QKV` (both profiles when `q4gpu?`)
+              ((and (fx>= B 3) (fx<= B 64) (fx= k0 +pvm-op-linear+) (hash-table? b.q4gpu-wmap)
+                    (fx>= b.p-direct-qkv-m8 0) (fx>= b.p-direct-qkv-m16 0))
+               (let* ((mq (pvm-match-direct-qkv-at read-op i op-end))
+                      (gb (and mq (%direct-qkv-q4gpu-bids bank mq))))
+                 (if gb
+                   (%emit-direct-qkv-mma! bank mq gb B emit-tg!)
+                   (if prev-fn (prev-fn i op B emit-tg! rem) 0))))
+              ;; Non-`B = 1` ops delegate cleanly
+              ((not (fx= B 1))
+               (when (fx= k0 +pvm-op-rmsnorm+)
+                 (set! b.fallback-skips (fx+ b.fallback-skips 1)))
+               (if prev-fn (prev-fn i op B emit-tg! rem) 0))
+              ;; `B = 1` `'direct-proj` profile: `4,096 B` SRAM direct-grid `Cat2` & `QKV`
+              ((eq? b.profile 'direct-proj)
+               (if (and (fx= k0 +pvm-op-linear+) (hash-table? b.q4gpu-wmap))
+                 (cond
+                   ((let* ((mc (pvm-match-direct-cat2-at read-op i op-end))
+                           (gb (and mc (%direct-cat2-q4gpu-bids bank mc))))
+                      (and gb (cons mc gb)))
+                    => (lambda (p) (%emit-direct-cat2-m1! bank (car p) (cdr p) emit-tg!)))
+                   ((let* ((mq (pvm-match-direct-qkv-at read-op i op-end))
+                           (gb (and mq (%direct-qkv-q4gpu-bids bank mq))))
+                      (and gb (cons mq gb)))
+                    => (lambda (p) (%emit-direct-qkv-m1! bank (car p) (cdr p) emit-tg!)))
+                   (else (if prev-fn (prev-fn i op B emit-tg! rem) 0)))
+                 (if prev-fn (prev-fn i op B emit-tg! rem) 0)))
+              ;; `B = 1` `'full-pvm` profile: resident work-stealing `FFN-chain2` / `FFN` / `QKV` / `Cat2`
+              ((not (fx= k0 +pvm-op-rmsnorm+))
+               (if prev-fn (prev-fn i op B emit-tg! rem) 0))
+              (else
+               (let ((m0 (pvm-match-ffn-at read-op i op-end)))
+                 (cond
+                   (m0
+                    (let* ((next-i (fx+ i (pvm-ffn-match-ops-consumed m0)))
+                           (m1     (pvm-match-ffn-at read-op next-i op-end)))
+                      (if (and m1
+                               (fx= (pvm-ffn-match-x-in m1)   (pvm-ffn-match-x-in m0))
+                               (fx= (pvm-ffn-match-x-norm m1) (pvm-ffn-match-x-norm m0))
+                               (fx= (pvm-ffn-match-h-mid m1)  (pvm-ffn-match-h-mid m0))
+                               (fx= (pvm-ffn-match-H m1)      (pvm-ffn-match-H m0)))
+                        (%emit-ffn-chain2! bank m0 m1 emit-tg!)
+                        (%emit-ffn-block! bank m0 emit-tg!))))
+                   ((pvm-match-qkv-at read-op i op-end)
+                    => (lambda (mq) (%emit-qkv-block! bank mq emit-tg!)))
+                   ((let ((mc (pvm-match-cat2-at read-op i op-end)))
+                      (and mc
+                           (let ((gb (%cat2-q4gpu-bids bank mc)))
+                             (and gb (cons mc gb)))))
+                    => (lambda (p) (%emit-cat2-block! bank (car p) (cdr p) emit-tg!)))
+                   (else
+                    (set! b.fallback-skips (fx+ b.fallback-skips 1))
+                    (if prev-fn (prev-fn i op B emit-tg! rem) 0))))))))))
     (graph-tape-invalidate-tapes! tenc)
     prev))
 
@@ -543,6 +707,13 @@
       (set! b.next-ctrl-slot 0)))
   (void))
 
+(def (persistent-megakernel-bank-set-profile! (bank : persistent-megakernel-bank) (prof : :symbol)) => :void
+  (using (b bank :- persistent-megakernel-bank)
+    (unless b.freed?
+      (set! b.profile (%normalize-pvm-profile prof))
+      (set! b.next-ctrl-slot 0)))
+  (void))
+
 (def (persistent-megakernel-bank-reset-stats! (bank : persistent-megakernel-bank)) => :void
   (using (b bank :- persistent-megakernel-bank)
     (set! b.next-ctrl-slot 0)
@@ -550,6 +721,8 @@
     (set! b.ffn-block-hits 0)
     (set! b.qkv-block-hits 0)
     (set! b.cat2-block-hits 0)
+    (set! b.direct-proj-hits 0)
+    (set! b.tri-qkv-wide-hits 0)
     (set! b.q4gpu-dispatches 0)
     (set! b.ops-collapsed 0)
     (set! b.dispatches-saved 0)
@@ -559,22 +732,28 @@
 (def (persistent-megakernel-bank-stats (bank : persistent-megakernel-bank)) => :list
   (using (b bank :- persistent-megakernel-bank)
     (let* ((q4gpu? (persistent-megakernel-bank-q4gpu-enabled? bank))
-           (tg-thr (if q4gpu? (%active-q4gpu-tg-threads bank) 128))
-           (sram   (%active-sram-bytes bank q4gpu?))
+           (dir?   (eq? b.profile 'direct-proj))
+           (tg-thr (cond (dir?   +direct-proj-b1-tg-threads+)
+                         (q4gpu? (%active-q4gpu-tg-threads bank))
+                         (else   128)))
+           (sram   (if dir? +direct-proj-b1-sram-bytes+ (%active-sram-bytes bank q4gpu?)))
            (eff-k  (persistent-megakernel-effective-k-res b.k-res tg-thr sram)))
-      `((gpu-cores        . ,b.gpu-cores)
-        (k-res            . ,b.k-res)
-        (effective-k-res  . ,eff-k)
-        (tg-threads       . ,tg-thr)
-        (sram-bytes       . ,sram)
-        (q4gpu-enabled?   . ,q4gpu?)
-        (max-active-tgs   . ,(fx* b.gpu-cores eff-k))
-        (ffn-chain2-hits  . ,b.ffn-chain2-hits)
-        (ffn-block-hits   . ,b.ffn-block-hits)
-        (qkv-block-hits   . ,b.qkv-block-hits)
-        (cat2-block-hits  . ,b.cat2-block-hits)
-        (q4gpu-dispatches . ,b.q4gpu-dispatches)
-        (ops-collapsed    . ,b.ops-collapsed)
-        (dispatches-saved . ,b.dispatches-saved)
-        (fallback-skips   . ,b.fallback-skips)
-        (freed?           . ,b.freed?)))))
+      `((gpu-cores         . ,b.gpu-cores)
+        (profile           . ,b.profile)
+        (k-res             . ,b.k-res)
+        (effective-k-res   . ,eff-k)
+        (tg-threads        . ,tg-thr)
+        (sram-bytes        . ,sram)
+        (q4gpu-enabled?    . ,q4gpu?)
+        (max-active-tgs    . ,(fx* b.gpu-cores eff-k))
+        (ffn-chain2-hits   . ,b.ffn-chain2-hits)
+        (ffn-block-hits    . ,b.ffn-block-hits)
+        (qkv-block-hits    . ,b.qkv-block-hits)
+        (cat2-block-hits   . ,b.cat2-block-hits)
+        (direct-proj-hits  . ,b.direct-proj-hits)
+        (tri-qkv-wide-hits . ,b.tri-qkv-wide-hits)
+        (q4gpu-dispatches  . ,b.q4gpu-dispatches)
+        (ops-collapsed     . ,b.ops-collapsed)
+        (dispatches-saved  . ,b.dispatches-saved)
+        (fallback-skips    . ,b.fallback-skips)
+        (freed?            . ,b.freed?)))))

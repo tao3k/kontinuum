@@ -472,10 +472,14 @@
                                       candidate-configs: candidate-configs
                                       budget-ms: budget-ms warmup: warmup iters: iters
                                       lock-winner?: #f))))
+                       (wprof   (let ((p (assq 'winner-profile raw-res))) (and p (cdr p))))
                        (wtg     (cdr (assq 'winner-tg-threads raw-res)))
                        (wk      (cdr (assq 'winner-k-res raw-res))))
                   (if (fixnum? wk)
                     (begin
+                      (when (symbol? wprof)
+                        (persistent-megakernel-bank-set-profile!
+                          (:- b persistent-megakernel-bank) wprof))
                       (when (fixnum? wtg)
                         (persistent-megakernel-bank-set-q4gpu-tg-threads!
                           (:- b persistent-megakernel-bank) wtg))
