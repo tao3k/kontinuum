@@ -14,11 +14,11 @@
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/sparse-expert-residency
-                 create-sparse-expert-controller
-                 sparse-expert-register-spine!
-                 sparse-expert-register!
-                 partition-micro-waves)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-sparse-expert-create-controller
+                 substrate-sparse-expert-register-spine!
+                 substrate-sparse-expert-register!
+                 substrate-sparse-expert-partition-micro-waves)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -53,11 +53,11 @@
                                                 (expert-bytes : :fixnum)
                                                 (spine-bytes : :fixnum)
                                                 (budget-bytes : :fixnum))
-  (let ((ctrl (create-sparse-expert-controller (max 1 budget-bytes))))
-    (sparse-expert-register-spine! ctrl 'model-spine (max 0 spine-bytes))
+  (let ((ctrl (substrate-sparse-expert-create-controller (max 1 budget-bytes))))
+    (substrate-sparse-expert-register-spine! ctrl 'model-spine (max 0 spine-bytes))
     (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
       (do ((e 0 (fx+ e 1))) ((fx>= e n-experts))
-        (sparse-expert-register! ctrl l e (max 1 expert-bytes))))
+        (substrate-sparse-expert-register! ctrl l e (max 1 expert-bytes))))
     ctrl))
 
 ;; -------------------------------------------------------------------------

@@ -130,10 +130,10 @@
             (sysml-subprocs . 0)
             (cbmc-subprocs  . 0)
             (exit-code      . -1)
-            (oracle-bin     . ,(or (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml"))
+            (oracle-bin     . ,(or (host-process-resolve-executable "sysml") "sysml"))
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
-                 (sbin  (or (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml"))
+                 (sbin  (or (host-process-resolve-executable "sysml") "sysml"))
                  (path  (runtime-scratch-path
                           (string-append "kont_sysml_oracle_"
                                          (number->string (host-process-current-pid)) "_"
@@ -190,10 +190,10 @@
             (sysml-subprocs . 0)
             (cbmc-subprocs  . 0)
             (exit-code      . -1)
-            (oracle-bin     . ,(or (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc"))
+            (oracle-bin     . ,(or (host-process-resolve-executable "cbmc") "cbmc"))
             (reason         . "invalid-oracle-telemetry-int"))
           (let* ((seq   (atomic-fxbox-next-seq! seq-box))
-                 (cbin  (or (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc"))
+                 (cbin  (or (host-process-resolve-executable "cbmc") "cbmc"))
                  (path  (runtime-scratch-path
                           (string-append "kont_cbmc_oracle_"
                                          (number->string (host-process-current-pid)) "_"

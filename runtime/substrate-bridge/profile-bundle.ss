@@ -17,7 +17,10 @@
                  make-profile-bundle-kdt-installer-capability
                  register-profile-bundle-kdt-installer-capability!
                  unregister-profile-bundle-kdt-installer-capability!
-                 invoke-profile-bundle-kdt-install-cap!))
+                 invoke-profile-bundle-kdt-install-cap!)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
+                 make-profile-bundle-port-capability
+                 register-profile-bundle-port-capability!))
 
 (export register-profile-bundle-kdt-installer!
         profile-bundle-install-atomic-u32!
@@ -347,3 +350,14 @@
         (make-pb-registry-state #f #f 0 0 -1 0 #f 0)
         (memory-order release))))
   (void))
+
+(register-profile-bundle-port-capability!
+  (make-profile-bundle-port-capability
+    'native-profile-bundle-port
+    profile-bundle-reset!
+    profile-bundle-install-atomic-u32!
+    profile-bundle-active-digest
+    profile-bundle-active-policy-digest
+    profile-bundle-active-generation
+    profile-bundle-rollback!
+    profile-bundle-rollback-count))

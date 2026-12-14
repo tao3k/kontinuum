@@ -11,7 +11,11 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-slice-default-governor
+                 substrate-slice-live-state
+                 substrate-slice-spec-verify-cap
+                 substrate-slice-worker-fanout)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
@@ -65,18 +69,18 @@
                                (out-top-lps : :f64vector)
                                (max-workers : :fixnum := 4))
   => :fixnum
-  (:- (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
+  (:- (let-values (((srg-adm? srg-lvl srg-madm?) (substrate-slice-live-state)))
     (let* ((num-reqs (vector-length descs-vec))
            (raw-max-w (fxmin (spec-policy-desc-max-w (active-spec-policy))
                              (fxmax 0 (fx- out-stride 1))))
-           (eff-max-w (slice-residency-spec-verify-cap raw-max-w srg-adm? srg-lvl srg-madm?))
-           (eff-workers (slice-residency-worker-fanout max-workers srg-adm? srg-lvl srg-madm?)))
+           (eff-max-w (substrate-slice-spec-verify-cap raw-max-w srg-adm? srg-lvl srg-madm?))
+           (eff-workers (substrate-slice-worker-fanout max-workers srg-adm? srg-lvl srg-madm?)))
       (cond
        ((fx= num-reqs 0) 0)
        ;; Fail closed BEFORE Pass-1 DFA, Pass-2 COW scratch forks, or SSM ring alloc!
        ((fx< eff-max-w 0)
         (fx-counter-add! %spec-verify-pressure-denials 1)
-        (.call (default-slice-residency-governor) record-spec-verify-deny!)
+        (.call (substrate-slice-default-governor) record-spec-verify-deny!)
         -1)
        (else
         (let* ((V (c-kont-model-vocab-size model))
@@ -240,11 +244,11 @@
                       (when exec-ok?
                         ;; Re-verify live residency state right before Metal submit
                         ;; so mid-Pass-1 breaker trips produce 0 post-trip GPU submissions.
-                        (let-values (((adm2? lvl2 madm2?) (slice-residency-live-state)))
-                          (if (fx< (slice-residency-spec-verify-cap 0 adm2? lvl2 madm2?) 0)
+                        (let-values (((adm2? lvl2 madm2?) (substrate-slice-live-state)))
+                          (if (fx< (substrate-slice-spec-verify-cap 0 adm2? lvl2 madm2?) 0)
                             (begin
                               (fx-counter-add! %spec-verify-pressure-denials 1)
-                              (.call (default-slice-residency-governor) record-spec-verify-deny!)
+                              (.call (substrate-slice-default-governor) record-spec-verify-deny!)
                               (c-kont-batch-set-spec-ssm-capture bctx 0)
                               (set! exec-ok? #f))
                             (begin

@@ -28,7 +28,10 @@
                  lease-ledger-leased-vector lease-ledger-close!)
         "residency-headroom.ss"
         "memory-floor-reclaim.ss"
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 make-memory-floor-governor-port-capability
+                 register-memory-floor-governor-port-capability!))
 
 (export MemoryFloorPolicy.
         SingleMachineFiveGigFloorPolicy.
@@ -676,3 +679,23 @@
           (cons 'conserved?          (hash-get snap "conserved"))
           (cons 'pressure            (hash-get snap "pressure_level"))
           (cons 'live-bound?         (if (floor-governor-process-default) #t #f)))))
+
+(register-memory-floor-governor-port-capability!
+  (make-memory-floor-governor-port-capability
+    'native-memory-floor-governor-port
+    memory-floor-gov?
+    memory-floor-gov-effective-floor-mib
+    floor-model-spec?
+    floor-model-spec-model-id
+    floor-admission-verdict-admitted?
+    floor-admission-verdict-reason
+    floor-governor-admit-model!
+    floor-governor-release-model!
+    (lambda (gov mid hfn rfn efn)
+      (floor-governor-register-model-actuator! gov mid hibernate-fn: hfn rehydrate-fn: rfn evict-slices-fn: efn))
+    floor-governor-install-process-default!
+    (lambda (fg mid) (floor-governor-bind-aux-track! fg mid))
+    floor-governor-aux-track-binding
+    floor-governor-acquire-wave-borrow!
+    floor-governor-release-wave-borrow!
+    floor-governor-close!))

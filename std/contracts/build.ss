@@ -23,6 +23,8 @@
         "gpu-tape-capability"
         "quiescent-catalog-capability"
         "substrate-capability"
+        "substrate-residency-port-capability"
+        "substrate-platform-port-capability"
         "evolution-hw-capability"
         "semantic-scorer-capability"
         "decision-head-device-capability"

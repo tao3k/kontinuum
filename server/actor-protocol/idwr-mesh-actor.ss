@@ -460,7 +460,7 @@
 (def (make-clang-syntax-verifier-engine eid cand-source-fn
                                         clang-path: (cbin :? :string := #f)
                                         tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_clang_cand")))
-  (let ((resolved-cbin (or cbin (host-process-resolve-executable "clang" '("/usr/bin" "/opt/homebrew/bin")) "clang")))
+  (let ((resolved-cbin (or cbin (host-process-resolve-executable "clang") "clang")))
     (make-verifier-engine
       eid
       (lambda (_self _child ci _probs prov)

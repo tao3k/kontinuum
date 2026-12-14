@@ -20,7 +20,11 @@
                  register-epistemic-lane-b-observer-capability!
                  unregister-epistemic-lane-b-observer-capability!
                  for-each-epistemic-lane-b-observer)
-        :tao3k/kontinuum/runtime/substrate-bridge/slice-residency-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-slice-default-governor
+                 substrate-slice-live-state
+                 substrate-slice-avoided-dram-bytes
+                 substrate-slice-distill-admissible?)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
@@ -145,7 +149,7 @@
                      ("tier" "l0-short-circuit")
                      ("gpu_invoked" #f)
                      ("dram_bytes_avoided"
-                      (al 'dram-bytes-avoided (slice-residency-avoided-dram-bytes 0 0)))
+                      (al 'dram-bytes-avoided (substrate-slice-avoided-dram-bytes 0 0)))
                      ("tlb_slot" (al 'slot -1))
                      ("graduated" (al 'graduated #f))
                      ("world_epoch" (al 'world-epoch 1))
@@ -223,7 +227,7 @@
               (wep  (al 'epoch cur-wep))
               (gen  (al 'generation 0)))
          (if (string? ans)
-           (let* ((avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
+           (let* ((avoided (substrate-slice-avoided-dram-bytes 0 (string-length prompt-str)))
                   (meta `((slot . ,slot)
                           (graduated . #t)
                           (dram-bytes-avoided . ,avoided)
@@ -232,7 +236,7 @@
                           (pipeline-stage . ,ostage))))
              ;; Zero-GPU L0 relief is ALWAYS admissible & credited to ResidencyWaveGuard.
              (residency-wave-guard-record-zero-gpu-save!)
-             (.call (default-slice-residency-governor) record-l0-relief-hit!)
+             (.call (substrate-slice-default-governor) record-l0-relief-hit!)
              (values #t 'l0-short-circuit
                      (build-epistemic-short-circuit-openai-payload
                        req-id model-name is-chat? ans meta)
@@ -312,14 +316,14 @@
                       br phash chash cmask spec-ok? prompt-str seal-ep #f motif-id)))
         (if (and (eq? status 'l0-short-circuit) (string? ans))
           (let* ((cr (if (fixnum? created-s-opt) created-s-opt (now-epoch-s)))
-                 (avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
+                 (avoided (substrate-slice-avoided-dram-bytes 0 (string-length prompt-str)))
                  (wire-u8 (if stream?
                             (encode-epistemic-short-circuit-sse-u8
                               req-id model-name is-chat? ans cr avoided slot #t wep gen)
                             (encode-epistemic-short-circuit-json-u8
                               req-id model-name is-chat? ans cr avoided slot #t wep gen))))
             (residency-wave-guard-record-zero-gpu-save!)
-            (.call (default-slice-residency-governor) record-l0-relief-hit!)
+            (.call (substrate-slice-default-governor) record-l0-relief-hit!)
             (values #t status wire-u8 slot wep gen))
           (values #f status #f -1 wep gen))))))
 
@@ -367,14 +371,14 @@
         0
         (let* ((wep (atomic-fxbox-ref (epistemic-bridge-world-epoch-box br) (memory-order acquire)))
                (gen (atomic-fxbox-ref (epistemic-bridge-cached-slab-gen-box br) (memory-order acquire)))
-               (avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
+               (avoided (substrate-slice-avoided-dram-bytes 0 (string-length prompt-str)))
                (n   (if stream?
                       (encode-epistemic-short-circuit-sse-into!
                         dst-u8 0 req-id model-name is-chat? ans created-s avoided 0 #t wep gen)
                       (encode-epistemic-short-circuit-json-into!
                         dst-u8 0 req-id model-name is-chat? ans created-s avoided 0 #t wep gen))))
           (residency-wave-guard-record-zero-gpu-save!)
-          (.call (default-slice-residency-governor) record-l0-relief-hit!)
+          (.call (substrate-slice-default-governor) record-l0-relief-hit!)
           (when (and enqueue-tx? (##fx> n 0))
             (still-byte-ring-try-enqueue-slice!
               (epistemic-serving-plane-tx-ring (epistemic-bridge-serving-plane br))
@@ -429,9 +433,9 @@
                                           obj) => :void
   ;; Suppress non-essential Lane-B symbolic fast-weight allocation under
   ;; hard/critical residency pressure or breaker OPEN (L0 short-circuit stays 100% open).
-  (let-values (((adm? plvl madm?) (slice-residency-live-state)))
-    (if (not (slice-residency-distill-admissible? adm? plvl madm?))
-      (.call (default-slice-residency-governor) record-distill-skip!)
+  (let-values (((adm? plvl madm?) (substrate-slice-live-state)))
+    (if (not (substrate-slice-distill-admissible? adm? plvl madm?))
+      (.call (substrate-slice-default-governor) record-distill-skip!)
       (for-each-epistemic-lane-b-observer
         (lambda (_id obs-fn)
           (with-catch

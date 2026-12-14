@@ -89,7 +89,7 @@
                                 cbmc-path:   (cbin :? :string := #f)
                                 include-dir: (inc #f)
                                 tmp-prefix:  (tpre : :string := (runtime-scratch-path "kont_cbmc_cand")))
-  (let ((resolved-cbin (or cbin (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc")))
+  (let ((resolved-cbin (or cbin (host-process-resolve-executable "cbmc") "cbmc")))
     (make-verifier-engine
       eid
       (lambda (_self _child ci _probs prov)
@@ -111,7 +111,7 @@
                                  sysml-path: (sbin :? :string := #f)
                                  calc-expr:  (cexpr #f)
                                  tmp-prefix: (tpre : :string := (runtime-scratch-path "kont_sysml_cand")))
-  (let ((resolved-sbin (or sbin (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml")))
+  (let ((resolved-sbin (or sbin (host-process-resolve-executable "sysml") "sysml")))
     (make-verifier-engine
       eid
       (lambda (_self _child ci _probs prov)

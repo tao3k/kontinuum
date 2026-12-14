@@ -13,7 +13,10 @@
                  +u64-mask+ +fnv64-offset+ +fnv64-prime+ fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-arch-name host-os-port-kind host-os-port-page-size)
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type host-storage-path-expand))
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-input-file host-storage-file-exists? host-storage-file-type host-storage-path-expand)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
+                 make-platform-catalog-port-capability
+                 register-platform-catalog-port-capability!))
 
 (export
   host-os-name
@@ -320,3 +323,9 @@
                  (fx= (list-ref e 5) det-flag))
           (:- (list-ref e 6) :string)
           (lp (cdr xs)))))))
+
+(register-platform-catalog-port-capability!
+  (make-platform-catalog-port-capability
+    'native-platform-catalog-port
+    probe-model-format-kind
+    resolve-linear-det-flag))

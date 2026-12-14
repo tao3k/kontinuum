@@ -11,7 +11,10 @@
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath)
+        :tao3k/kontinuum/runtime/substrate-bridge/moe-exfold-tripath
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 make-sparse-expert-residency-port-capability
+                 register-sparse-expert-residency-port-capability!))
 
 (export
   +tier-cold-mmap+
@@ -532,3 +535,11 @@
         (cons 'epoch               (sparse-expert-controller-epoch ctrl))
         (cons 'thrash-count        (sparse-expert-controller-thrash-count ctrl))
         (cons 'prefetch-cooldown   (sparse-expert-controller-prefetch-cooldown ctrl))))
+
+(register-sparse-expert-residency-port-capability!
+  (make-sparse-expert-residency-port-capability
+    'native-sparse-expert-residency-port
+    (lambda (budget-bytes) (create-sparse-expert-controller budget-bytes))
+    sparse-expert-register-spine!
+    sparse-expert-register!
+    partition-micro-waves))

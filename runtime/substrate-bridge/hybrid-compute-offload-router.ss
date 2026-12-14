@@ -26,7 +26,10 @@
 (import (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@))
+        (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 make-hybrid-offload-router-port-capability
+                 register-hybrid-offload-router-port-capability!))
 
 (export HybridComputeOffloadRouter.
         make-hybrid-compute-offload-router
@@ -480,3 +483,9 @@
           ("p1_budget_rejects"       (atomic-fxbox-ref (.@ router p1-budget-rejects-box) (memory-order acquire)))
           ("cpu_cap_rejects"         (atomic-fxbox-ref (.@ router cpu-cap-rejects-box) (memory-order acquire)))
           ("prefill_gpu_guards"      (atomic-fxbox-ref (.@ router prefill-gpu-guards-box) (memory-order acquire))))))
+
+(register-hybrid-offload-router-port-capability!
+  (make-hybrid-offload-router-port-capability
+    'native-hybrid-offload-router-port
+    (lambda (nl ne p0b p1b budget-b)
+      (make-hybrid-compute-offload-router nl ne p0b p1b budget-b))))

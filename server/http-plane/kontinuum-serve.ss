@@ -11,8 +11,8 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/platform-catalog
-                 probe-model-format-kind resolve-linear-det-flag)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
+                 substrate-probe-model-format-kind substrate-resolve-linear-det-flag)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
@@ -492,7 +492,7 @@
            (prefill-chunk   (bp "prefill_chunk" 64))
            (gpu-batch       (bp "gpu_batch" 256))
            (tok-path        (or (bp "tokenizer_path_env" #f)
-                                (if (= (probe-model-format-kind model-dir) 2)
+                                (if (= (substrate-probe-model-format-kind model-dir) 2)
                                   model-dir
                                   (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
@@ -543,7 +543,7 @@
                                   ((= (c-kont-backend-available "cuda") 1) "cuda")
                                   (else "cpu"))
                             backend-req))
-           (det-flag (resolve-linear-det-flag backend-canon linear-mode-req w-dtype))
+           (det-flag (substrate-resolve-linear-det-flag backend-canon linear-mode-req w-dtype))
            (_ (when (fx< det-flag 0)
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)

@@ -15,7 +15,10 @@
 ;;; ZERO `server/` imports, ZERO hardcoded natural-language keywords.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .@ .+ .o object?))
+        (only-in :clan/poo/object .def .@ .+ .o object?)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
+                 make-execution-platform-port-capability
+                 register-execution-platform-port-capability!))
 
 (export
   ;; Multi-platform POO prototypes
@@ -270,3 +273,8 @@
 (def (platform-reclaim-waterline-pct (plat #f)) => :fixnum
   (let ((p (or plat (active-execution-platform))))
     (fxmin 99 (fxmax 50 (:- (.@ p reclaim-waterline-pct) :fixnum)))))
+
+(register-execution-platform-port-capability!
+  (make-execution-platform-port-capability
+    'native-execution-platform-port
+    active-execution-platform))

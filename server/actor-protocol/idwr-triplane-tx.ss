@@ -323,7 +323,7 @@
 
 (def (make-workspace-clang-oracle eid (root-dir : :string) (rel-c-file : :string)
                                   clang-bin: (cbin #f))
-  (let ((resolved (or cbin (host-process-resolve-executable "clang" '("/usr/bin" "/opt/homebrew/bin")) "clang")))
+  (let ((resolved (or cbin (host-process-resolve-executable "clang") "clang")))
     (make-verifier-engine
       eid
       (lambda (_self _cand-scope _cand-idx _probs _prov)
@@ -340,7 +340,7 @@
 
 (def (make-workspace-cbmc-oracle eid (root-dir : :string) (rel-c-file : :string)
                                  cbmc-bin: (cbin #f))
-  (let ((resolved (or cbin (host-process-resolve-executable "cbmc" '("/opt/homebrew/bin" "/usr/local/bin")) "cbmc")))
+  (let ((resolved (or cbin (host-process-resolve-executable "cbmc") "cbmc")))
     (make-verifier-engine
       eid
       (lambda (_self _cand-scope _cand-idx _probs _prov)
@@ -361,7 +361,7 @@
 (def (make-workspace-sysml-oracle eid (root-dir : :string) (rel-sysml-file : :string)
                                   (audit-calc : :string)
                                   sysml-bin: (sbin #f))
-  (let ((resolved (or sbin (host-process-resolve-executable "sysml" '("/opt/homebrew/bin" "/usr/local/bin")) "sysml")))
+  (let ((resolved (or sbin (host-process-resolve-executable "sysml") "sysml")))
     (make-verifier-engine
       eid
       (lambda (_self _cand-scope _cand-idx _probs _prov)

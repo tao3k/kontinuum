@@ -475,8 +475,13 @@
 (def (active-host-process-capability)         (or (active-capability-slice 'host.process) PosixHostProcessCap.))
 (def (with-host-process-capability cap thunk) (with-capability-slice 'host.process cap thunk))
 
-;; Portable executable lookup driven strictly through `HostEnvCap.` `PATH`
-;; (plus optional caller-supplied fallback dirs; zero hardcoded host paths).
+;; Portable executable lookup driven through `HostEnvCap.` `PATH`, optional
+;; caller-supplied extra directories, and (exclusively in native POSIX mode)
+;; standard POSIX system tool directories confined inside `HostProcessCap.`.
+;; Under hermetic mode, zero physical host directories are searched.
+(def +posix-default-exec-search-dirs+
+  '("/opt/homebrew/bin" "/usr/local/bin" "/usr/bin" "/bin"))
+
 (def (host-process-resolve-executable (name : :string) (extra-dirs : :list := '()))
   (cond
     ((fx= (string-length name) 0) #f)
@@ -484,8 +489,12 @@
      (and (host-storage-file-exists? name) name))
     (else
      (let* ((path-env (host-env-get "PATH" ""))
+            (os-dirs  (if (eq? (host-os-port-system-os-tag) 'hermetic)
+                        '()
+                        +posix-default-exec-search-dirs+))
             (dirs (append (if (string? path-env) (%split-colon path-env) '())
-                          extra-dirs)))
+                          extra-dirs
+                          os-dirs)))
        (let lp ((xs dirs))
          (if (null? xs)
            #f

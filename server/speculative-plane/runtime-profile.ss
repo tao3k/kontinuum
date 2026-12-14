@@ -16,12 +16,18 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get)
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/execution-residency-platforms
-                 active-execution-platform)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-platform-port-capability
+                 substrate-active-execution-platform
+                 substrate-profile-bundle-reset!
+                 substrate-profile-bundle-install-atomic-u32!
+                 substrate-profile-bundle-active-digest
+                 substrate-profile-bundle-active-policy-digest
+                 substrate-profile-bundle-active-generation
+                 substrate-profile-bundle-rollback!
+                 substrate-profile-bundle-rollback-count)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
-        :tao3k/kontinuum/runtime/substrate-bridge/profile-bundle
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
@@ -186,7 +192,7 @@
   (%rp-slot-sum %rp-slot-rollbacks))
 
 (def (reset-server-runtime-profile!) => :void
-  (profile-bundle-reset!)
+  (substrate-profile-bundle-reset!)
   (c-kont-kernel-dispatch-reset)
   (spec-policy-reset!)
   (atomic-box-set! %runtime-profile-state-ab
@@ -269,7 +275,7 @@
 
 (def (%resolve-active-backend-name (bname : :string)) => :string
   (if (or (string=? bname "") (string=? bname "auto"))
-    (let* ((plat (active-execution-platform))
+    (let* ((plat (substrate-active-execution-platform))
            (pid  (and plat (.@ plat platform-id))))
       (if (symbol? pid) (symbol->string pid) "cpu"))
     bname))
@@ -337,7 +343,7 @@
                (wbt-dig   (c-kont-weight-binding-active-digest))
                (bun-dig   (unified-profile-bundle-digest-fnv64
                             wbt-dig plan-digest kdt-dig pol-dig c.require-audit-0ulp?))
-               (rc        (profile-bundle-install-atomic-u32!
+               (rc        (substrate-profile-bundle-install-atomic-u32!
                             kdt-words n c.max-sram-bytes
                             pol-words 14
                             (if c.require-audit-0ulp? 1 0)
@@ -345,7 +351,7 @@
                             wbt-dig plan-digest kdt-dig pol-dig bun-dig)))
           (and (fx= rc 1)
                (= (c-kont-kernel-dispatch-active-digest) kdt-dig)
-               (= (profile-bundle-active-digest) bun-dig)))))))
+               (= (substrate-profile-bundle-active-digest) bun-dig)))))))
 
 ;;; Compile and atomically install the unified Runtime Profile for `st` at startup.
 ;;; Reads `KONTINUUM_*` operator env overrides ONCE before enforcing Band-5 governance floor.
@@ -391,7 +397,7 @@
            (chk       (validate-compiled-runtime-profile cp)))
       (unless (eq? chk 'ok)
         (error "Fail-closed rejection installing server runtime profile" chk))
-      (profile-bundle-reset!)
+      (substrate-profile-bundle-reset!)
       (spec-policy-reset!)
       (unless (install-c11-kernel-dispatch-table! cp plan-dig)
         (error "Fail-closed C11 rejection installing unified profile bundle"))
@@ -481,7 +487,7 @@
     (if (or (not (compiled-runtime-profile? cur))
             (not (compiled-runtime-profile? prev)))
       (values #f '(invalid no-previous-bundle "No prior profile bundle generation available for rollback"))
-      (if (not (fx= (profile-bundle-rollback!) 1))
+      (if (not (fx= (substrate-profile-bundle-rollback!) 1))
         (values #f '(invalid c11-bundle-rollback-rejected "C11 bundle rollback refused fail-closed"))
         (using (s st :- runtime-profile-state)
           (let ((prev-srv  s.prev-serving-desc)
@@ -565,10 +571,10 @@
               ("kernel_rules_count" (length c.dispatch-rules))
               ("c11_dispatch_rules" (c-kont-kernel-dispatch-active-rule-count))
               ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
-              ("c11_bundle_digest" (number->string (profile-bundle-active-digest) 16))
-              ("c11_bundle_policy_digest" (number->string (profile-bundle-active-policy-digest) 16))
-              ("c11_bundle_generation" (profile-bundle-active-generation))
-              ("c11_bundle_rollbacks" (profile-bundle-rollback-count))
+              ("c11_bundle_digest" (number->string (substrate-profile-bundle-active-digest) 16))
+              ("c11_bundle_policy_digest" (number->string (substrate-profile-bundle-active-policy-digest) 16))
+              ("c11_bundle_generation" (substrate-profile-bundle-active-generation))
+              ("c11_bundle_rollbacks" (substrate-profile-bundle-rollback-count))
               ("rollbacks" (server-runtime-profile-rollback-count))
               ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
               ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))

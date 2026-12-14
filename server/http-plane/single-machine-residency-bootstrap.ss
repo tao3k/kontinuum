@@ -26,8 +26,17 @@
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
-        :tao3k/kontinuum/runtime/substrate-bridge/hybrid-compute-offload-router
-        :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-hybrid-make-offload-router
+                 substrate-floor-gov?
+                 substrate-floor-gov-effective-floor-mib
+                 substrate-floor-verdict-admitted?
+                 substrate-floor-verdict-reason
+                 substrate-floor-admit-model!
+                 substrate-floor-release-model!
+                 substrate-floor-register-model-actuator!
+                 substrate-floor-install-process-default!
+                 substrate-floor-close!)
         :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
@@ -85,14 +94,14 @@
   => single-machine-residency-binding
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
-    (if (not (memory-floor-gov? fg))
+    (if (not (substrate-floor-gov? fg))
       (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted #f)
-      (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
+      (let* ((eff-fl   (substrate-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
                          'primary-gen mmap-mib arena-and-ssm-mib n-layers rolling-cold-layers eff-fl))
-             (verdict  (floor-governor-admit-model! fg pri-spec))
-             (ok?      (floor-admission-verdict-admitted? verdict))
+             (verdict  (substrate-floor-admit-model! fg pri-spec))
+             (ok?      (substrate-floor-verdict-admitted? verdict))
              (sw       (make-single-active-track-switcher fg))
              ;; Bootstrap floor-conserved `CrossPlaneMemoryArbitrator` +
              ;; `ColdKvSubbitCompactor` for BOTH dense AND MoE models immediately!
@@ -119,7 +128,7 @@
                          tier-cascade: tc0
                          floor-budget-bytes: kv-b)))
         (when (and ok? (procedure? evict-slices-fn))
-          (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
+          (substrate-floor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
         (when ok?
           (track-switcher-register-track!
             sw 'primary-gen 'primary
@@ -129,7 +138,7 @@
             (lambda () #t)
             (and (procedure? evict-slices-fn) (lambda () (evict-slices-fn eff-fl)))
             #t))
-        (floor-governor-install-process-default! fg)
+        (substrate-floor-install-process-default! fg)
         (memory-governor-attach-floor-governor! fg)
         (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
         (residency-wave-guard-ensure-host-circuit-breaker! 60)
@@ -149,7 +158,7 @@
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
           fg sw #f #f arb0 cmp0 df0 cf0 tc0 #f host-tot host-avail host-pres ok?
-          (floor-admission-verdict-reason verdict) #f 'unmounted sc0)))))
+          (substrate-floor-verdict-reason verdict) #f 'unmounted sc0)))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
 ;; the unified low-memory killer stack (`MixedPrecisionExpertPool`,
@@ -160,12 +169,12 @@
                                          (rolling-window-layers : :fixnum := 0))
   (let ((fg (single-machine-residency-binding-floor-gov binding))
         (ne (if model (c-kont-model-n-routed-experts model) 0)))
-    (if (or (not (memory-floor-gov? fg)) (fx<= ne 0))
+    (if (or (not (substrate-floor-gov? fg)) (fx<= ne 0))
       #f
       (let* ((nl      (fxmax 1 (c-kont-model-n-layers model)))
              (tk      (fxmax 1 (fxmin ne (c-kont-model-n-experts-per-tok model))))
              (stratum (build-model-expert-stratum nl ne tk))
-             (usable  (* (memory-floor-gov-effective-floor-mib fg) 1048576))
+             (usable  (* (substrate-floor-gov-effective-floor-mib fg) 1048576))
              (lh      (with-catch
                         (lambda (e)
                           (display "[residency-bootstrap] c4-model-lazy-attach-stratum! unavailable: " (host-console-error-port))
@@ -195,7 +204,7 @@
                  (exp-b  (max 0 (- usable base-b kv-b)))
                  (mp     (make-mixed-precision-expert-pool nl ne q4b exp-b))
                  (arb    (make-cross-plane-memory-arbitrator usable base-b kv-b exp-b expert-pool: mp))
-                 (hr     (make-hybrid-compute-offload-router nl ne p0b p1b exp-b))
+                 (hr     (substrate-hybrid-make-offload-router nl ne p0b p1b exp-b))
                  (cmp1   (make-cold-kv-subbit-compactor arbitrator: arb sink-count: 4))
                  (df1    (make-active-dram-fabric
                            floor-budget-bytes: kv-b
@@ -256,7 +265,7 @@
     (cond
       ((not (decision-head? decision-head))
        (values #f #f 'no-decision-head))
-      ((or (not (memory-floor-gov? fg))
+      ((or (not (substrate-floor-gov? fg))
            (not (single-machine-residency-binding-primary-admitted? binding)))
        (set! (single-machine-residency-binding-aux-admitted? binding) #f)
        (set! (single-machine-residency-binding-aux-reason binding) 'residency-guard-unavailable)
@@ -347,10 +356,10 @@
       (residency-wave-guard-attach-circuit-breaker! #f)
       (residency-wave-guard-attach-floor-governor! #f)
       (memory-governor-attach-floor-governor! #f)
-      (floor-governor-install-process-default! #f)
-      (when (memory-floor-gov? fg)
-        (floor-governor-release-model! fg 'aux-decision)
-        (floor-governor-release-model! fg 'aux-draft)
-        (floor-governor-release-model! fg 'primary-gen)
-        (floor-governor-close! fg))))
+      (substrate-floor-install-process-default! #f)
+      (when (substrate-floor-gov? fg)
+        (substrate-floor-release-model! fg 'aux-decision)
+        (substrate-floor-release-model! fg 'aux-draft)
+        (substrate-floor-release-model! fg 'primary-gen)
+        (substrate-floor-close! fg))))
   (void))

@@ -31,7 +31,10 @@
         (only-in :clan/poo/object .def .o .@ .call .has?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 make-slice-residency-port-capability
+                 register-slice-residency-port-capability!))
 
 (export
   +srg-kv-slice-warn-cap+
@@ -456,3 +459,13 @@
 
 (def (default-slice-residency-governor)
   %default-slice-residency-governor)
+
+(register-slice-residency-port-capability!
+  (make-slice-residency-port-capability
+    'native-slice-residency-port
+    default-slice-residency-governor
+    slice-residency-live-state
+    slice-residency-avoided-dram-bytes
+    slice-residency-distill-admissible?
+    slice-residency-spec-verify-cap
+    slice-residency-worker-fanout))

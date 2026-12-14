@@ -15,7 +15,10 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-dispatch-default-governor
+                 substrate-dispatch-cartridge-pin-admissible?
+                 substrate-dispatch-shield-ttl-ms)
         :tao3k/kontinuum/compiler/stratum-graph-kv/agent-shield
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
@@ -118,15 +121,15 @@
     ;; Pressure-adaptive bounded shield TTL & automatic cartridge-pin demotion!
     (let-values (((rwg-adm? rwg-plvl _rwg-vs) (residency-wave-guard-live-horizon-state)))
       (let* ((eff-pin? (and cart-pin?
-                            (dispatch-residency-cartridge-pin-admissible? rwg-adm? rwg-plvl)))
-             (eff-ttl  (dispatch-residency-shield-ttl-ms req-ttl-ms cart-ttl eff-pin? rwg-adm? rwg-plvl))
+                            (substrate-dispatch-cartridge-pin-admissible? rwg-adm? rwg-plvl)))
+             (eff-ttl  (substrate-dispatch-shield-ttl-ms req-ttl-ms cart-ttl eff-pin? rwg-adm? rwg-plvl))
              (raw-req  (or req-ttl-ms cart-ttl)))
         (when (and cart-pin? (not eff-pin?))
           (atomic-fxbox-fetch-add! %shield-pin-demotions 1 (memory-order relaxed))
-          (.call (default-dispatch-residency-governor) record-shield-pin-demotion!))
+          (.call (substrate-dispatch-default-governor) record-shield-pin-demotion!))
         (when (and (integer? raw-req) (> raw-req eff-ttl))
           (atomic-fxbox-fetch-add! %shield-ttl-clamps 1 (memory-order relaxed))
-          (.call (default-dispatch-residency-governor) record-shield-ttl-clamp!))
+          (.call (substrate-dispatch-default-governor) record-shield-ttl-clamp!))
         (using (dl d :- chat-dialect)
           (let-values (((prompt-str rcpt plan)
                         (agent-shield-compile-chat

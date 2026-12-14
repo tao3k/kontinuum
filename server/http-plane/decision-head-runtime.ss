@@ -20,16 +20,16 @@
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-                 memory-floor-gov?
-                 floor-model-spec?
-                 floor-model-spec-model-id
-                 floor-admission-verdict-admitted?
-                 floor-governor-admit-model!
-                 floor-governor-release-model!
-                 floor-governor-register-model-actuator!
-                 floor-governor-bind-aux-track!
-                 floor-governor-aux-track-binding)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-floor-gov?
+                 substrate-floor-model-spec?
+                 substrate-floor-model-spec-id
+                 substrate-floor-verdict-admitted?
+                 substrate-floor-admit-model!
+                 substrate-floor-release-model!
+                 substrate-floor-register-model-actuator!
+                 substrate-floor-bind-aux-track!
+                 substrate-floor-aux-track-binding)
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
@@ -286,14 +286,14 @@
 
 ;; Single-authority atomic binding shared by DecisionHead & Causal-IR GPU gates.
 (def (decision-head-runtime-attach-floor-governor! fg (model-id : :symbol := 'aux-decision)) => :void
-  (let ((b (if (memory-floor-gov? fg) (cons fg model-id) #f)))
+  (let ((b (if (substrate-floor-gov? fg) (cons fg model-id) #f)))
     (atomic-box-set! %dh-floor-gov-box b 'release)
-    (floor-governor-bind-aux-track! (and b fg) model-id))
+    (substrate-floor-bind-aux-track! (and b fg) model-id))
   (void))
 
 (def (decision-head-runtime-floor-governor-binding)
   (or (atomic-box-ref %dh-floor-gov-box 'acquire)
-      (floor-governor-aux-track-binding)))
+      (substrate-floor-aux-track-binding)))
 
 ;; Mount any model directory's `DecisionHeadProfile.` onto Apple Silicon Metal UMA.
 (def (open-live-decision-head-runtime (model-dir : :string)
@@ -545,10 +545,10 @@
                                           (max-seq : :fixnum := 4096)
                                           floor-gov: (fg #f)
                                           model-spec: (mspec #f))
-  (let* ((guarded? (and (memory-floor-gov? fg) (floor-model-spec? mspec)))
-         (mid      (and guarded? (floor-model-spec-model-id mspec)))
-         (verdict  (and guarded? (floor-governor-admit-model! fg mspec))))
-    (if (and guarded? (not (floor-admission-verdict-admitted? verdict)))
+  (let* ((guarded? (and (substrate-floor-gov? fg) (substrate-floor-model-spec? mspec)))
+         (mid      (and guarded? (substrate-floor-model-spec-id mspec)))
+         (verdict  (and guarded? (substrate-floor-admit-model! fg mspec))))
+    (if (and guarded? (not (substrate-floor-verdict-admitted? verdict)))
       (begin
         (set-default-live-decision-head-runtime! #f)
         (register-decision-head-telemetry-provider!
@@ -560,7 +560,7 @@
         (cond
           ((live-decision-head-runtime? rt)
            (when guarded?
-             (floor-governor-register-model-actuator!
+             (substrate-floor-register-model-actuator!
                fg mid
                hibernate-fn: (lambda () (live-decision-head-runtime-hibernate! rt))
                rehydrate-fn: (lambda () (live-decision-head-runtime-rehydrate! rt)))
@@ -571,7 +571,7 @@
            rt)
           (else
            (when guarded?
-             (floor-governor-release-model! fg mid))
+             (substrate-floor-release-model! fg mid))
            (set-default-live-decision-head-runtime! #f)
            (register-decision-head-telemetry-provider!
              (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))

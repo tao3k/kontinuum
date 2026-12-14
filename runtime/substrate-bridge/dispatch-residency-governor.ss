@@ -20,7 +20,10 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .+ .call .has? object?)
         (only-in :clan/poo/mop .defgeneric prototype)
-        (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked))
+        (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 make-dispatch-residency-port-capability
+                 register-dispatch-residency-port-capability!))
 
 (export
   +drg-min-shield-ttl-ms+
@@ -319,3 +322,12 @@
 
 (def (default-dispatch-residency-governor)
   %default-dispatch-residency-governor)
+
+(register-dispatch-residency-port-capability!
+  (make-dispatch-residency-port-capability
+    'native-dispatch-residency-port
+    default-dispatch-residency-governor
+    dispatch-residency-fanout-admissible?
+    dispatch-residency-adaptive-spec-cap
+    dispatch-residency-cartridge-pin-admissible?
+    dispatch-residency-shield-ttl-ms))

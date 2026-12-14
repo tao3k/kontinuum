@@ -176,6 +176,9 @@ def main() -> int:
     rx_raw_proc_handle_ops = re.compile(r"\((?:process-pid|process-status)(?=[\s\)])")
     rx_raw_file_time_mut = re.compile(r"\((?:file-last-access-and-modification-times-set!|seconds->time)(?=[\s\)])")
     rx_raw_thread_prio = re.compile(r"\(thread-base-priority-set!(?=[\s\)])")
+    rx_raw_hardcoded_os_prefix_path = re.compile(
+        r'"/(?:opt|usr|bin|sbin|etc|var|System|Library|proc|dev|sys)/'
+    )
     allowed_io_clock_port_files = {
         "std/contracts/host-io-clock-port-capability.ss",
     }
@@ -335,6 +338,8 @@ def main() -> int:
     raw_proc_handle_ops_outside_port = []
     raw_file_time_mut_outside_port = []
     raw_thread_prio_outside_port = []
+    non_runtime_imports_substrate_bridge = []
+    raw_hardcoded_os_prefix_path_outside_port = []
     edges = collections.defaultdict(set)
     pkgs = set()
     owner_feats = collections.defaultdict(set)
@@ -378,6 +383,8 @@ def main() -> int:
             models_spec_imports_higher.append((path, lineno, tgt))
         if src_top != "server" and tgt_top == "server":
             non_server_imports_server.append((path, lineno, tgt))
+        if src_top != "runtime" and tgt == "runtime/substrate-bridge":
+            non_runtime_imports_substrate_bridge.append((path, lineno, tgt))
 
     for d in TOP_DIRS:
         if not os.path.isdir(d):
@@ -554,6 +561,8 @@ def main() -> int:
                     if p not in allowed_os_bin_path_files:
                         if rx_raw_hardcoded_os_bin_path.search(code):
                             raw_hardcoded_os_bin_path_outside_port.append((p, idx))
+                        if rx_raw_hardcoded_os_prefix_path.search(code):
+                            raw_hardcoded_os_prefix_path_outside_port.append((p, idx))
                     if p not in allowed_vm_intrinsic_files:
                         if rx_raw_vm_intrinsic.search(code):
                             raw_vm_intrinsic_outside_port.append((p, idx))
@@ -901,6 +910,8 @@ def main() -> int:
         f"RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT={len(raw_proc_handle_ops_outside_port)} "
         f"RAW_FILE_TIME_MUTATION_OUTSIDE_PORT={len(raw_file_time_mut_outside_port)} "
         f"RAW_THREAD_PRIORITY_OUTSIDE_PORT={len(raw_thread_prio_outside_port)} "
+        f"NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE={len(non_runtime_imports_substrate_bridge)} "
+        f"RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT={len(raw_hardcoded_os_prefix_path_outside_port)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
     print(
@@ -1139,6 +1150,14 @@ def main() -> int:
     if raw_thread_prio_outside_port:
         hard_failures.append(
             f"RAW_THREAD_PRIORITY_OUTSIDE_PORT={raw_thread_prio_outside_port[:10]}"
+        )
+    if non_runtime_imports_substrate_bridge:
+        hard_failures.append(
+            f"NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE={non_runtime_imports_substrate_bridge[:10]}"
+        )
+    if raw_hardcoded_os_prefix_path_outside_port:
+        hard_failures.append(
+            f"RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT={raw_hardcoded_os_prefix_path_outside_port[:10]}"
         )
     if legacy_hits or smp_hits or milestone_code_hits or milestone_comment_hits or stale_mutex_comment_hits or digit_filenames:
         hard_failures.append(

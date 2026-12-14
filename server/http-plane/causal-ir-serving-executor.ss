@@ -17,9 +17,9 @@
                  with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-                 memory-floor-gov?
-                 floor-governor-aux-track-binding)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-floor-gov?
+                 substrate-floor-aux-track-binding)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
                  residency-wave-guard-execute!
                  residency-wave-guard-circuit-breaker)
@@ -66,8 +66,8 @@
     (begin
       (memory-governor-record-reject!)
       (on-deny))
-    (let* ((bind (floor-governor-aux-track-binding))
-           (fg   (and (pair? bind) (memory-floor-gov? (car bind)) (car bind)))
+    (let* ((bind (substrate-floor-aux-track-binding))
+           (fg   (and (pair? bind) (substrate-floor-gov? (car bind)) (car bind)))
            (mid  (and fg (symbol? (cdr bind)) (cdr bind)))
            (cb   (residency-wave-guard-circuit-breaker)))
       (if (or fg cb)

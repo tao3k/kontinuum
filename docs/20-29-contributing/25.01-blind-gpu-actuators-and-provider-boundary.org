@@ -140,6 +140,25 @@ Category 25 (hardware-actuator) providers MUST act as policy-free blind command-
    =RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT=0=,
    =RAW_FILE_TIME_MUTATION_OUTSIDE_PORT=0=, and
    =RAW_THREAD_PRIORITY_OUTSIDE_PORT=0=.
+   Above the physical host/device boundary, all 8 substrate-control interfaces
+   (=substrate.sparse-expert-port=, =substrate.dispatch-residency-port=,
+   =substrate.slice-residency-port=, =substrate.memory-floor-port=,
+   =substrate.hybrid-offload-port=, =substrate.execution-platform-port=,
+   =substrate.platform-catalog-port=, and =substrate.profile-bundle-port=) are
+   exposed strictly through Tier-1 POO CLOS-MOP capability ports in
+   [[file:../../std/contracts/substrate-residency-port-capability.ss][std/contracts/substrate-residency-port-capability.ss]]
+   and
+   [[file:../../std/contracts/substrate-platform-port-capability.ss][std/contracts/substrate-platform-port-capability.ss]]
+   (with composite atomic hermetic binding =with-hermetic-substrate-ports=,
+   proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateBoundaryDecouplingSafety.lean][TotalSubstrateBoundaryDecouplingSafety.lean]]
+   and
+   [[file:../../dev/proofs/quint/total_substrate_boundary_decoupling_negative_mutants.qnt][total_substrate_boundary_decoupling_negative_mutants.qnt]]).
+   Two additional permanent mechanical gates bring the total zero-escape
+   closure to 34 gates: =NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE=0= (prohibiting
+   direct =runtime/substrate-bridge/*= imports across all 7 non-runtime planes)
+   and =RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT=0= (confining all POSIX tool
+   search prefixes strictly inside =HostProcessCap.=).
    Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
    completely excised with zero gradual retirement shims.
 

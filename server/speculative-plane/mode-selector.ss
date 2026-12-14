@@ -18,7 +18,9 @@
 (import
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-dispatch-default-governor
+                 substrate-dispatch-adaptive-spec-cap)
         (only-in :clan/poo/object .call)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -244,7 +246,7 @@
     (let-values (((rwg-admitted? rwg-plvl _rwg-vsync) (residency-wave-guard-live-horizon-state)))
       (let* ((t0 (now-s))
              (r-cnt (length ready-reqs))
-             (eff-max-w (dispatch-residency-adaptive-spec-cap pol.max-w rwg-admitted? rwg-plvl)))
+             (eff-max-w (substrate-dispatch-adaptive-spec-cap pol.max-w rwg-admitted? rwg-plvl)))
         ;; Under breaker OPEN or pressure >= 2, collapse immediately to zero-spec
         ;; ('m0/'m1, w_r = 0, pre-staged? = #f) without burning CPU on speculative draft staging!
         (if (fx<= eff-max-w 0)
@@ -252,7 +254,7 @@
                  (mode (classify-wave-mode r-cnt #f)))
             (atomic-fxbox-fetch-add! *sel-calls* 1 (memory-order relaxed))
             (atomic-fxbox-fetch-add! *sel-pressure-collapses* 1 (memory-order relaxed))
-            (.call (default-dispatch-residency-governor) record-mode-spec-collapse!)
+            (.call (substrate-dispatch-default-governor) record-mode-spec-collapse!)
             (bump-mode-counters! mode #f r-cnt)
             (make-wave-plan mode #f w-vec #f r-cnt #f #f))
           (let* ((gpu-batch (fxmax (fxmax s.max-batch s.prefill-chunk)

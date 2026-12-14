@@ -23,7 +23,9 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/dispatch-residency-governor
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-dispatch-default-governor
+                 substrate-dispatch-fanout-admissible?)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
@@ -119,10 +121,10 @@
                   #f))
                ;; Fail closed mid-prefill if ResidencyWaveGuard or MemoryGovernor denied GPU!
                ((let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
-                  (not (dispatch-residency-fanout-admissible?
+                  (not (substrate-dispatch-fanout-admissible?
                          adm? plvl (memory-governor-admit-allowed?) g.n)))
                 (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
-                (.call (default-dispatch-residency-governor) record-fanout-deny!)
+                (.call (substrate-dispatch-default-governor) record-fanout-deny!)
                 (set! g.terminal-reason 'oom)
                 (atomic-fxbox-set! g.aborted? 1 (memory-order release))
                 (set! g.unforked-count 0)
@@ -559,11 +561,11 @@
     (try
       ;; Fail closed before building/enqueuing multi-choice fanout under breaker OPEN / critical!
       (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
-        (if (not (dispatch-residency-fanout-admissible?
+        (if (not (substrate-dispatch-fanout-admissible?
                    adm? plvl (memory-governor-admit-allowed?) n-choices))
           (begin
             (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
-            (.call (default-dispatch-residency-governor) record-fanout-deny!)
+            (.call (substrate-dispatch-default-governor) record-fanout-deny!)
             (write-openai-error! resp Service-Unavailable
               "GPU multi-choice fanout denied under residency pressure"
               "server_error" "residency_pressure"))

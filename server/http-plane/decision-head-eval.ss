@@ -20,10 +20,10 @@
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/memory-floor-governor
-                 memory-floor-gov?
-                 floor-governor-acquire-wave-borrow!
-                 floor-governor-release-wave-borrow!)
+        (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
+                 substrate-floor-gov?
+                 substrate-floor-acquire-wave-borrow!
+                 substrate-floor-release-wave-borrow!)
         (only-in :tao3k/kontinuum/runtime/residency/features/memory-governor/governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
@@ -78,18 +78,18 @@
       (memory-governor-record-reject!)
       (on-deny))
     (let* ((bind (decision-head-runtime-floor-governor-binding))
-           (fg   (and (pair? bind) (memory-floor-gov? (car bind)) (car bind)))
+           (fg   (and (pair? bind) (substrate-floor-gov? (car bind)) (car bind)))
            (mid  (if (and fg (symbol? (cdr bind))) (cdr bind) 'aux-decision)))
       (residency-wave-guard-execute!
         (lambda ()
-          (let ((ok? (if fg (floor-governor-acquire-wave-borrow! fg 'model mid) #t)))
+          (let ((ok? (if fg (substrate-floor-acquire-wave-borrow! fg 'model mid) #t)))
             (if (not ok?)
               (begin
                 (memory-governor-record-reject!)
                 (on-deny))
               (unwind-protect
                 (thunk)
-                (when fg (floor-governor-release-wave-borrow! fg 'model mid))))))
+                (when fg (substrate-floor-release-wave-borrow! fg 'model mid))))))
         (lambda (_deny)
           (memory-governor-record-reject!)
           (on-deny))
