@@ -31,6 +31,7 @@
   ics-discover-gpu-topology
   ics-extract-live-layer-keys-f32
   ics-extract-live-layer-query-f32
+  ics-extract-live-layer-gqa-queries-f32
   ics-build-live-layer-pyramid
   ics-layer-emmu-kv-slab-byte-size
   ics-topology-emmu-kv-slab-byte-size
@@ -275,6 +276,23 @@
            (q-out (make-f32vector d 0.0)))
       (%read-gpu-f32-safe! prog l.q-bid off-bytes q-out d)
       q-out)))
+
+;; Extract ALL `G = max(1, h_q / h_kv)` live FP32 Query head vectors sharing
+;; `kv-head` in one model-blind GQA group (zero hardcoded `G`!).
+(def (ics-extract-live-layer-gqa-queries-f32
+       prog
+       (layer : ics-gpu-attn-layer-info)
+       kv-head: (kv-head 0)) => :list
+  (using (l layer :- ics-gpu-attn-layer-info)
+    (let* ((g     (fxmax 1 (fxquotient l.h-q (fxmax 1 l.h-kv))))
+           (q0    (fx* kv-head g)))
+      (let loop ((k (fx- g 1)) (acc '()))
+        (if (fx< k 0)
+          acc
+          (let ((qh (fxmin (fx- l.h-q 1) (fx+ q0 k))))
+            (loop (fx- k 1)
+                  (cons (ics-extract-live-layer-query-f32 prog layer q-head: qh)
+                        acc))))))))
 
 ;; Build a live Hybrid Frequency-Split 3-Level Pyramidal Index directly from a
 ;; compiled Metal `gpu-program` layer!

@@ -11,7 +11,8 @@
         "./lattice.ss"
         "./hit-lattice.ss"
         "./pyramidal-index.ss"
-        "./thermodynamic-router.ss")
+        "./thermodynamic-router.ss"
+        "./cross-layer-allocator.ss")
 
 (export
   StructuralKvHitLattice.
@@ -58,7 +59,13 @@
   hybrid-ucb-score: ics-node-hybrid-ucb-score
   budgeted-anchor-pins: ics-budgeted-anchor-pins
   stage-one-route: ics-pyramidal-stage-one-route
-  certify-thermodynamic-route: ics-pyramidal-certify-thermodynamic-route)
+  certify-thermodynamic-route: ics-pyramidal-certify-thermodynamic-route
+  project-causal-span-blocks: ics-project-causal-span-blocks
+  project-org-snapshot-causal-blocks: ics-project-org-snapshot-causal-blocks
+  gqa-group-max-leaf-scores: ics-gqa-group-max-leaf-scores
+  allocate-cross-layer-waterfilling: ics-allocate-cross-layer-waterfilling
+  stage-one-route-gqa: ics-pyramidal-stage-one-route-gqa
+  certify-gqa-group-route: ics-certify-gqa-group-thermodynamic-route)
 
 (.def structural-kv-hit-lattice-feature
   feature: 'structural-kv-hit-lattice

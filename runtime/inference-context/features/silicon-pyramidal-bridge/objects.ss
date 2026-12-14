@@ -24,6 +24,7 @@
   topology-discovery: ics-discover-gpu-topology
   layer-keys-extractor: ics-extract-live-layer-keys-f32
   layer-query-extractor: ics-extract-live-layer-query-f32
+  layer-gqa-queries-extractor: ics-extract-live-layer-gqa-queries-f32
   live-pyramid-builder: ics-build-live-layer-pyramid
   layer-emmu-kv-slab-byte-size: ics-layer-emmu-kv-slab-byte-size
   topology-emmu-kv-slab-byte-size: ics-topology-emmu-kv-slab-byte-size

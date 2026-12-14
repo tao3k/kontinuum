@@ -39,6 +39,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/thermodynamic-router
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/cross-layer-allocator
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
@@ -46,6 +47,7 @@
 (export
   (struct-out epistemic-chat-ics-silicon-audit)
   (struct-out epistemic-chat-ics-thermo-audit)
+  (struct-out ics-waterfill-sweep-entry)
   (struct-out epistemic-chat-ics-turn-report)
   (struct-out epistemic-chat-ics-bridge)
   open-epistemic-chat-ics-bridge
@@ -59,6 +61,7 @@
   epistemic-chat-ics-live-pyramidal-audit!
   epistemic-chat-ics-live-thermodynamic-audit!
   epistemic-chat-ics-live-thermodynamic-sweep!
+  epistemic-chat-ics-live-waterfilling-sweep!
   epistemic-chat-ics-dual-jump!
   epistemic-chat-ics-endorse-trigger!
   epistemic-chat-ics-run-turn!
@@ -516,9 +519,10 @@
             (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
               (let-values (((idx keys-f32)
                             (ics-build-live-layer-pyramid prog ly live-positions)))
-                (let ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
-                      (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly))))
-                  (set! acc (cons (vector idx keys-f32 q-f32 scale) acc)))))))))))
+                (let* ((q-grp (ics-extract-live-layer-gqa-queries-f32 prog ly))
+                       (q-f32 (car q-grp))
+                       (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly))))
+                  (set! acc (cons (vector idx keys-f32 q-f32 scale q-grp) acc)))))))))))
 
 ;; Model-blind live Metal 3 Two-Stage Pyramidal-to-Thermodynamic Silicon audit
 ;; over ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
@@ -558,6 +562,23 @@
              (list-ref sp 3)
              pin-sink? pin-recent?))
          specs)))
+
+;; Single-snapshot Cross-Layer Water-Filling + GQA Group Max + Thought-Graph-AST
+;; Causal Anchor A/B sweep (`CrossLayerBudgetAndCausalAnchorSafety.lean`).
+;; Delegates evaluation cleanly to SSOT `ics-eval-waterfilling-sweep-over-snapshots`.
+(def (epistemic-chat-ics-live-waterfilling-sweep!
+       (bridge : epistemic-chat-ics-bridge)
+       (live-positions : :fixnum)
+       (specs : :list)
+       pin-sink?: (pin-sink? #t)
+       pin-recent?: (pin-recent? #t)) => :list
+  (ics-eval-waterfilling-sweep-over-snapshots
+    live-positions
+    (%capture-global-layer-snapshots bridge live-positions)
+    (epistemic-chat-ics-snapshot bridge)
+    specs
+    pin-sink?: pin-sink?
+    pin-recent?: pin-recent?))
 
 ;; Execute F9 Dual-Channel Graph Jump (`ISO GQL` U `Pyramidal` + `SCC=0` `RESONATED_WITH`
 ;; writeback) atomically on the bridge's SSOT `org-context-snapshot`.
@@ -703,6 +724,7 @@
   live-audit!:         epistemic-chat-ics-live-pyramidal-audit!
   live-thermo-audit!:  epistemic-chat-ics-live-thermodynamic-audit!
   live-thermo-sweep!:  epistemic-chat-ics-live-thermodynamic-sweep!
+  live-waterfill-sweep!: epistemic-chat-ics-live-waterfilling-sweep!
   dual-jump!:          epistemic-chat-ics-dual-jump!
   endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
   run-turn!:           epistemic-chat-ics-run-turn!
