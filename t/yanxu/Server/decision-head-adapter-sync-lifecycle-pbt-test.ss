@@ -222,11 +222,12 @@
         (check (live-decision-head-reverify-facts! rt '("fact-a") #t) => 0)
         (check (live-decision-head-commit-fact-change! rt '("fact-a")) => 0)
         ;; Wire-ring fast path returns miss after shutdown
-        (let-values (((hit? _buf len)
+        (let-values (((hit? slot-idx _buf len)
                       (try-encode-decision-head-l0-wire-into-ring!
                         rt "r1" "m" #t
                         (hash ("state" "s") ("question" "q") ("options" '("a"))))))
           (check hit? => #f)
+          (check slot-idx => -1)
           (check len => -1))
         ;; Evaluate, persist, hydrate all fail closed on closed runtime
         (check (with-catch (lambda (_e) 'closed-err)

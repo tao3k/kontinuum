@@ -358,6 +358,7 @@ def main() -> int:
     hardcoded_toolchain_bin_outside_port = []
     dual_write_legacy_shadow_state = []
     serving_boundary_legacy_shackles = []
+    wire_lease_clos_epoch_legacy_shackles = []
     entropy_decode_legacy_shackles = []
     rx_entropy_decode_legacy_shackles = re.compile(
         r"(?<![A-Za-z0-9_!?<>=-])(?:"
@@ -408,6 +409,14 @@ def main() -> int:
         r"cir-runtime-entry-metal-cache"
         r")(?![A-Za-z0-9_!?<>=-])|"
         r"\[\s*'cancel-tree-race(?=\s)"
+    )
+    rx_wire_lease_clos_epoch_legacy_shackles = re.compile(
+        r"(?<![A-Za-z0-9_!?<>=-])(?:"
+        r"still-wire-ring-acquire-slot!|"
+        r"still-wire-ring-encode-plan!|"
+        r"clos-gen-cache-call!|"
+        r"%dedup-candidate-triples"
+        r")(?![A-Za-z0-9_!?<>=-])"
     )
     rx_raw_std_io_import = re.compile(r":std/io(?=$|[\s()\[\]{}\";])")
     rx_raw_port_lifecycle_subu8 = re.compile(
@@ -736,6 +745,8 @@ def main() -> int:
                         dual_write_legacy_shadow_state.append((p, idx))
                     if rx_serving_boundary_legacy_shackles.search(code):
                         serving_boundary_legacy_shackles.append((p, idx))
+                    if rx_wire_lease_clos_epoch_legacy_shackles.search(code):
+                        wire_lease_clos_epoch_legacy_shackles.append((p, idx))
                     if rx_entropy_decode_legacy_shackles.search(code):
                         entropy_decode_legacy_shackles.append((p, idx))
                     if not p.startswith("runtime/substrate-bridge/"):
@@ -1150,6 +1161,7 @@ def main() -> int:
         f"HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT={len(hardcoded_toolchain_bin_outside_port)} "
         f"DUAL_WRITE_LEGACY_SHADOW_STATE={len(dual_write_legacy_shadow_state)} "
         f"SERVING_BOUNDARY_LEGACY_SHACKLES={len(serving_boundary_legacy_shackles)} "
+        f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={len(wire_lease_clos_epoch_legacy_shackles)} "
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
@@ -1469,6 +1481,10 @@ def main() -> int:
     if serving_boundary_legacy_shackles:
         hard_failures.append(
             f"SERVING_BOUNDARY_LEGACY_SHACKLES={serving_boundary_legacy_shackles[:10]}"
+        )
+    if wire_lease_clos_epoch_legacy_shackles:
+        hard_failures.append(
+            f"WIRE_LEASE_CLOS_EPOCH_LEGACY_SHACKLES={wire_lease_clos_epoch_legacy_shackles[:10]}"
         )
     if entropy_decode_legacy_shackles:
         hard_failures.append(

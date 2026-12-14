@@ -31,12 +31,10 @@
   still-u8vector-copy
   (struct-out still-wire-ring)
   still-wire-ring-create
-  still-wire-ring-acquire-slot!
   still-wire-ring-try-borrow-slot!
   still-wire-ring-release-slot!
   still-wire-ring-active-borrows
   still-wire-ring-saturation-fallbacks
-  still-wire-ring-encode-plan!
   still-wire-ring-dispatches
   still-wire-ring-overflows
   staged-slot-sentinel-str
@@ -531,41 +529,6 @@
 
 (def (still-wire-ring-saturation-fallbacks (ring : still-wire-ring)) => :fixnum
   (atomic-fxbox-ref (still-wire-ring-saturation-fallbacks-box ring) (memory-order acquire)))
-
-;; Legacy non-borrowed slot accessor: prefers an unborrowed slot so legacy callers
-;; do not overwrite an actively borrowed slot; falls back to private buffer if all busy.
-(def (still-wire-ring-acquire-slot! (ring : still-wire-ring)) => :u8vector
-  (let* ((cap    (still-wire-ring-slot-count ring))
-         (msk    (still-wire-ring-slot-mask ring))
-         (busy-v (still-wire-ring-slot-busy ring))
-         (start  (atomic-fxbox-fetch-add!
-                   (still-wire-ring-cursor-box ring) 1 (memory-order relaxed))))
-    (let lp ((probe 0 :- :fixnum))
-      (if (fx>= probe cap)
-        (begin
-          (atomic-fxbox-fetch-add!
-            (still-wire-ring-saturation-fallbacks-box ring) 1 (memory-order relaxed))
-          (make-u8vector (still-wire-ring-slot-bytes ring) 0))
-        (let* ((idx (fxand (fx+ start probe) msk))
-               (bx  (vector-ref busy-v idx)))
-          (if (fx= (atomic-fxbox-ref bx (memory-order acquire)) 0)
-            (vector-ref (still-wire-ring-slots ring) idx)
-            (lp (fx+ probe 1))))))))
-
-(def (still-wire-ring-encode-plan! (ring : still-wire-ring)
-                                   (plan : staged-json-plan)
-                                   vals)
-  (let* ((dst (still-wire-ring-acquire-slot! ring))
-         (len (staged-plan-encode-into! plan dst 0 vals)))
-    (if (fx< len 0)
-      (begin
-        (atomic-fxbox-fetch-add!
-          (still-wire-ring-overflows-box ring) 1 (memory-order relaxed))
-        (values dst -1))
-      (begin
-        (atomic-fxbox-fetch-add!
-          (still-wire-ring-dispatches-box ring) 1 (memory-order relaxed))
-        (values dst len)))))
 
 (def (still-wire-ring-dispatches (ring : still-wire-ring)) => :fixnum
   (atomic-fxbox-ref (still-wire-ring-dispatches-box ring) (memory-order acquire)))

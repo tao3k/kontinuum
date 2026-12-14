@@ -8,10 +8,11 @@
 ;;;
 ;;; Architectural Properties:
 ;;;   - Strictly ZERO C/FFI imports.
-;;;   - Uses ADR-0203 `defmethod/tracked` + generation-checked fast-path helper
+;;;   - Uses `defmethod/tracked` + lock-free atomic-epoch dispatch
 ;;;     (`cache-entry-evictable-fast?`) so steady-state built-in policies run
-;;;     unboxed (`0 B/op`) while any runtime `.defmethod` extension (tracked OR
-;;;     untracked) automatically invalidates the fast path via CLOS generation!
+;;;     unboxed (`0 B/op`) while tracked runtime method extensions atomically
+;;;     invalidate the cache via `clos-bump-epoch!` (and cold-path barriers use
+;;;     `clos-gen-cache-sync!`).
 
 (import (only-in :clan/poo/mop .defgeneric clos-generic-generation)
         :tao3k/kontinuum/std/contracts/objects
@@ -142,7 +143,7 @@
   %evictable-gen-cache)
 
 (def (cache-entry-evictable-fast? p e now-ms) => :boolean
-  (if (clos-gen-cache-call! %evictable-gen-cache p e now-ms) #t #f))
+  (if (clos-gen-cache-call-fast! %evictable-gen-cache p e now-ms) #t #f))
 
 ;; Base LRU victim selector: oldest `last-hit-ms` among all evictable entries.
 (defmethod/tracked (cache-select-victim (p (prototype CachePolicyBase.)) entries now-ms)

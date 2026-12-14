@@ -31,7 +31,6 @@
                         lower-protocol: impl.lower-protocol
                         execute-stage-for-regime: impl.execute-stage-for-regime)
           dispatch-cache: (.o make: impl.clos-gen-cache-create
-                              call!: impl.clos-gen-cache-call!
                               call-fast!: impl.clos-gen-cache-call-fast!
                               sync!: impl.clos-gen-cache-sync!
                               generation: impl.clos-gen-cache-generation

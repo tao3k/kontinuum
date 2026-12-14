@@ -223,6 +223,9 @@
           ("kontinuum" (hash ("decision_head" dh-meta))))))
 
 ;; Lock-Free Tier-Zero Staged Wire Ring Fast Path (executes outside `rt.mu`).
+;; Returns `(values hit? slot-idx buf len)`. When `hit?` and `slot-idx >= 0`,
+;; the caller owns the exclusive wire-ring lease and MUST release it with
+;; `(still-wire-ring-release-slot! ring slot-idx)`.
 (def (try-encode-decision-head-l0-wire-into-ring! (rt : live-decision-head-runtime)
                                                   (req-id : :string)
                                                   (model-name : :string)
@@ -232,7 +235,7 @@
                                                   (ring default-decision-hit-wire-ring))
   (if (or (live-decision-head-runtime-closed? rt)
           (decision-head-validate-request dreq))
-    (values #f #f -1)
+    (values #f -1 #f -1)
     (begin
       (decision-head-runtime-sync-policy-epoch! rt)
       (let* ((head     (live-decision-head-runtime-head rt))
@@ -245,20 +248,20 @@
                        min-conf _seal-thr bypass? sid _reset?)
                       (%parse-dreq-fields dreq req-session-id)))
           (if bypass?
-            (values #f #f -1)
+            (values #f -1 #f -1)
             (let* ((pol-ep (epistemic-decision-collapse-policy-epoch dc))
                    (ckey   (decision-collapse-canonical-key
                              anchor-s delta-s question options model-name hkind pol-ep)))
               (let-values (((l0-hit? _l0-st l0-win l0-p l0-txt _l0-lvec l0-cone l0-wep l0-pol)
                             (epistemic-decision-collapse-lookup! dc ckey min-conf #f cone-msk)))
                 (if (not l0-hit?)
-                  (values #f #f -1)
+                  (values #f -1 #f -1)
                   (let* ((win-lbl (or (and (list? flabels) (fx>= l0-win 0) (fx< l0-win (length flabels))
                                            (list-ref flabels l0-win))
                                       l0-txt))
                          (prob-bp (fxmax 0 (fxmin 10000 (inexact->exact (flround (fl* l0-p 10000.0))))))
                          (pmode   (symbol->string (active-serve-fact-projection-mode 'dfa-constrained))))
-                    (let-values (((buf len)
+                    (let-values (((idx buf len)
                                   (encode-decision-hit-json-into-ring!
                                     ring is-chat? req-id model-name l0-txt (now-epoch-s)
                                     l0-wep l0-pol l0-cone hkind hprof mounted?
@@ -266,8 +269,8 @@
                       (if (fx>= len 0)
                         (begin
                           (decision-head-runtime-record-fast-hit! rt 0.0)
-                          (values #t buf len))
-                        (values #f #f -1)))))))))))))
+                          (values #t idx buf len))
+                        (values #f -1 #f -1)))))))))))))
 
 ;; Pure lock-free, 0-GPU Tier-0 collapse rescue helper.
 ;; Returns the certified OpenAI payload hash on L0 hit without acquiring `rt.mu`

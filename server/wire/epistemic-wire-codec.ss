@@ -406,6 +406,11 @@
       dst off req-id model-name winner-text created-s wep pol cone
       hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
 
+;; Exclusively borrows a wire-ring slot via `still-wire-ring-try-borrow-slot!`
+;; (or falls back to a private buffer with `idx = -1` when saturated).
+;; Returns `(values idx dst len)`. On overflow (`len < 0`), any borrowed slot
+;; is released immediately and `(values -1 #f -1)` is returned fail-closed.
+;; When `idx >= 0`, the caller MUST release via `(still-wire-ring-release-slot! ring idx)`.
 (def (encode-decision-hit-json-into-ring! (ring : still-wire-ring)
                                           (is-chat? : :boolean)
                                           (req-id : :string) (model-name : :string)
@@ -415,20 +420,25 @@
                                           (mounted? : :boolean) (win-idx : :fixnum)
                                           (prob-bp : :fixnum) (win-lbl : :string)
                                           (sid : :string) (proj-mode : :string))
-  (let* ((dst (still-wire-ring-acquire-slot! ring))
-         (len (encode-decision-hit-json-into!
-                dst 0 is-chat? req-id model-name winner-text created-s
-                wep pol cone hkind hprof mounted? win-idx prob-bp
-                win-lbl sid proj-mode)))
-    (if (fx< len 0)
-      (begin
-        (atomic-fxbox-fetch-add!
-          (still-wire-ring-overflows-box ring) 1 (memory-order relaxed))
-        (values dst -1))
-      (begin
-        (atomic-fxbox-fetch-add!
-          (still-wire-ring-dispatches-box ring) 1 (memory-order relaxed))
-        (values dst len)))))
+  (let-values (((idx slot-buf) (still-wire-ring-try-borrow-slot! ring)))
+    (let* ((dst (if (fx>= idx 0)
+                  (:- slot-buf :u8vector)
+                  (make-u8vector (still-wire-ring-slot-bytes ring) 0)))
+           (len (encode-decision-hit-json-into!
+                  dst 0 is-chat? req-id model-name winner-text created-s
+                  wep pol cone hkind hprof mounted? win-idx prob-bp
+                  win-lbl sid proj-mode)))
+      (if (fx< len 0)
+        (begin
+          (when (fx>= idx 0)
+            (still-wire-ring-release-slot! ring idx))
+          (atomic-fxbox-fetch-add!
+            (still-wire-ring-overflows-box ring) 1 (memory-order relaxed))
+          (values -1 #f -1))
+        (begin
+          (atomic-fxbox-fetch-add!
+            (still-wire-ring-dispatches-box ring) 1 (memory-order relaxed))
+          (values idx dst len))))))
 
 (def (encode-decision-hit-json-u8 (is-chat? : :boolean)
                                   (req-id : :string) (model-name : :string)

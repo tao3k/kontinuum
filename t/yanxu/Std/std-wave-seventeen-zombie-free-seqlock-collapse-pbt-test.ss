@@ -112,19 +112,23 @@
              (stride (StillSlabIface-stride-words iface))
              (scnt   (StillSlabIface-slot-count iface))
              (ring   (still-wire-ring-create 8 4096)))
-        (let-values (((buf len)
+        (let-values (((slot-idx buf len)
                       (encode-decision-hit-json-into-ring!
                         ring #t "req-pbt" "openjev-4b" "Node B" 1733600000
                         3 1 #b101 "bilinear" "head-p" #t 1 9425 "Node B" "s1" "dfa-constrained")))
-          (and (fx= pad 15)
-               (fx= stride 16)
-               (fx>= scnt 16)
-               (fx= (fxmodulo (slab-cell-aligned-byte-addr 8 pad idx stride) 128) 0)
-               (u8vector? buf)
-               (fx> len 64)
-               (fx<= len 4096)
-               (fx= (still-wire-ring-dispatches ring) 1)
-               (fx= (still-wire-ring-overflows ring) 0))))))
+          (let ((ok? (and (fx= pad 15)
+                          (fx= stride 16)
+                          (fx>= scnt 16)
+                          (fx= (fxmodulo (slab-cell-aligned-byte-addr 8 pad idx stride) 128) 0)
+                          (fx>= slot-idx 0)
+                          (u8vector? buf)
+                          (fx> len 64)
+                          (fx<= len 4096)
+                          (fx= (still-wire-ring-active-borrows ring) 1)
+                          (fx= (still-wire-ring-dispatches ring) 1)
+                          (fx= (still-wire-ring-overflows ring) 0))))
+            (still-wire-ring-release-slot! ring slot-idx)
+            (and ok? (fx= (still-wire-ring-active-borrows ring) 0)))))))
 
   (complexity
     (complexity-law "lockfree-seqlock-lookup-with-cone-check-O1" (spec)
@@ -168,10 +172,12 @@
       (samples: 5)
       (setup: () (still-wire-ring-create 16 4096))
       (op: (ring)
-        (let-values (((_buf len)
+        (let-values (((slot-idx _buf len)
                       (encode-decision-hit-json-into-ring!
                         ring #t "req-1" "openjev-4b" "Node B" 1733600000
                         2 1 #b101 "bilinear" "head-p" #t 1 9350 "Node B" "s1" "dfa-constrained")))
+          (when (fx>= slot-idx 0)
+            (still-wire-ring-release-slot! ring slot-idx))
           len)))))
 
 (define-algorithm-test-suite wave-seventeen-zombie-free-collapse-pbt-test
@@ -221,14 +227,18 @@
             (tiny (still-wire-ring-create 4 256))
             (jopt (make-JSONReadOptions key-as-symbol: #f object-as-hash: #t)))
         ;; Chat round-trip
-        (let-values (((buf len)
+        (let-values (((idx buf len)
                       (encode-decision-hit-json-into-ring!
                         ring #t "req-c" "openjev-4b" "Route \"Node B\"\nOK" 1733600001
                         7 2 5 "bilinear" "head-p" #t 1 9450 "Node B" "sess-9" "dfa-constrained")))
+          (check (fx>= idx 0) => #t)
+          (check (still-wire-ring-active-borrows ring) => 1)
           (check (fx> len 100) => #t)
           (let* ((sub (subu8vector buf 0 len))
                  (obj (u8vector->json sub jopt))
                  (dh  (hash-get (hash-get obj "kontinuum") "decision_head")))
+            (still-wire-ring-release-slot! ring idx)
+            (check (still-wire-ring-active-borrows ring) => 0)
             (check (hash-get obj "object") => "chat.completion")
             (check (hash-get dh "tier") => "l0-epistemic-decision-hit")
             (check (hash-get dh "gpu_invoked") => #f)
@@ -238,20 +248,26 @@
             (check (hash-get dh "cone_mask") => 5)
             (check (hash-get dh "winner_probability_bp") => 9450)))
         ;; Text completion round-trip
-        (let-values (((buf len)
+        (let-values (((idx buf len)
                       (encode-decision-hit-json-into-ring!
                         ring #f "req-t" "openjev-4b" "Node A" 1733600002
                         8 2 1 "linear-probe" "head-lp" #t 0 8800 "Node A" "" "dfa-constrained")))
+          (check (fx>= idx 0) => #t)
           (check (fx> len 100) => #t)
           (let* ((sub (subu8vector buf 0 len))
                  (obj (u8vector->json sub jopt)))
+            (still-wire-ring-release-slot! ring idx)
+            (check (still-wire-ring-active-borrows ring) => 0)
             (check (hash-get obj "object") => "text_completion")))
-        ;; Undersized ring fails closed with -1 and increments overflows!
-        (let-values (((_buf len)
+        ;; Undersized ring fails closed with -1, releases borrowed slot immediately, and increments overflows!
+        (let-values (((idx buf len)
                       (encode-decision-hit-json-into-ring!
                         tiny #t "req-ov" "openjev-4b" "Node B" 1733600003
                         1 1 1 "bilinear" "head-p" #t 1 9000 "Node B" "s" "dfa-constrained")))
+          (check idx => -1)
+          (check buf => #f)
           (check len => -1)
+          (check (still-wire-ring-active-borrows tiny) => 0)
           (check (still-wire-ring-overflows tiny) => 1))))
 
     (test-case "Actor-Fanout multi-actor concurrent seqlock readers vs writer observe 0 torn reads"

@@ -18,6 +18,8 @@
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/contracts/interface
+        :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/ops/types
         :tao3k/kontinuum/std/ops/interface
         :tao3k/kontinuum/std/telemetry/types
@@ -52,7 +54,7 @@
     policy-kind: 'scope-bias
     protected-scope: "system"))
 
-(.defmethod (cache-entry-evictable? (p (prototype ScopeBiasEvictionPolicy.)) entry _now-ms)
+(defmethod/tracked (cache-entry-evictable? (p (prototype ScopeBiasEvictionPolicy.)) entry _now-ms)
   (qualifier (contract-and))
   (not (string=? (cache-entry-scope-tag entry) (.@ p protected-scope))))
 

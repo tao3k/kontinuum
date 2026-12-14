@@ -48,6 +48,7 @@
   +prewarm-autolock-kernel-regs+
   +prewarm-autolock-kernel-sram-bytes+
   persistent-megakernel-egraph-plan
+  persistent-megakernel-canonicalize-candidates
   persistent-megakernel-live-autotune!)
 
 (def +prewarm-autolock-default-budget-ms+   3000.0)
@@ -221,26 +222,43 @@
             (gpu-prog-release-tickets! prog)
             (lp (fx+ k 1) (cons dt samples))))))))
 
-;; Normalize candidate specs into deduplicated Top-K `(profile tg-threads eff-k-res)`
-;; triples (`DirectGridProjectionAndMultiProfilePvmSafety.lean` Theorem 10):
-;; accepts `(profile tg k)` 3-tuples or legacy `(tg . k)` pairs (defaulting to `'full-pvm`).
-(def (%dedup-candidate-triples (specs : :list) (max-cands : :fixnum) (sram-bytes : :fixnum)) => :list
+;; Canonical 3-tuple `(profile tg-threads k-res)` admission and deduplication
+;; (`WireLeaseClosEpochAndCandidateLatticeSafety.lean`):
+;; accepts only canonical 3-tuples with `profile in {'direct-proj, 'full-pvm}`,
+;; `tg > 0`, and `k > 0`; fails closed by dropping legacy 2-pairs or malformed specs.
+(def (%canonical-prewarm-profile? p) => :boolean
+  (or (eq? p 'direct-proj) (eq? p 'full-pvm)))
+
+(def (persistent-megakernel-canonicalize-candidates
+       (specs : :list)
+       (max-cands : :fixnum)
+       (sram-bytes : :fixnum)) => :list
   (let lp ((xs specs) (n 0) (acc '()))
     (if (or (null? xs) (fx>= n max-cands))
       (reverse acc)
-      (let* ((s    (car xs))
-             (prof (if (and (pair? s) (symbol? (car s))) (car s) 'full-pvm))
-             (tg0  (if (and (pair? s) (symbol? (car s))) (:- (cadr s) :fixnum) (:- (car s) :fixnum)))
-             (k0   (if (and (pair? s) (symbol? (car s))) (:- (caddr s) :fixnum) (:- (cdr s) :fixnum)))
-             (tg   (if (eq? prof 'direct-proj) 256 (if (fx= tg0 128) 128 256)))
-             (sb   (if (eq? prof 'direct-proj) 4096 sram-bytes))
-             (ek   (if (eq? prof 'direct-proj)
-                     (fxmax 1 k0)
-                     (persistent-megakernel-effective-k-res k0 tg sb)))
-             (key  (list prof tg ek)))
-        (if (member key acc)
-          (lp (cdr xs) n acc)
-          (lp (cdr xs) (fx+ n 1) (cons key acc)))))))
+      (let ((s (car xs)))
+        (if (and (pair? s)
+                 (pair? (cdr s))
+                 (pair? (cddr s))
+                 (null? (cdddr s))
+                 (%canonical-prewarm-profile? (car s))
+                 (fixnum? (cadr s))
+                 (fixnum? (caddr s))
+                 (fx> (:- (cadr s) :fixnum) 0)
+                 (fx> (:- (caddr s) :fixnum) 0))
+          (let* ((prof (car s))
+                 (tg0  (:- (cadr s) :fixnum))
+                 (k0   (:- (caddr s) :fixnum))
+                 (tg   (if (eq? prof 'direct-proj) 256 (if (fx= tg0 128) 128 256)))
+                 (sb   (if (eq? prof 'direct-proj) 4096 sram-bytes))
+                 (ek   (if (eq? prof 'direct-proj)
+                         (fxmax 1 k0)
+                         (persistent-megakernel-effective-k-res k0 tg sb)))
+                 (key  (list prof tg ek)))
+            (if (member key acc)
+              (lp (cdr xs) n acc)
+              (lp (cdr xs) (fx+ n 1) (cons key acc))))
+          (lp (cdr xs) n acc))))))
 
 (def (%rewriter-is-pvm? rw) => :boolean
   (and (pair? rw) (pair? (car rw)) (eq? (caar rw) 'persistent-megakernel-bank)))
@@ -305,7 +323,8 @@
                        (has-dproj? '((direct-proj 256 4) (full-pvm 128 3) (full-pvm 256 2)))
                        (q4gpu?     '((full-pvm 128 3) (full-pvm 128 2) (full-pvm 256 2)))
                        (else       '((full-pvm 128 2) (full-pvm 128 3) (full-pvm 128 4)))))
-         (eff-specs  (%dedup-candidate-triples raw-specs +prewarm-autolock-max-candidates+ sram-b))
+         (eff-specs  (persistent-megakernel-canonicalize-candidates
+                       raw-specs +prewarm-autolock-max-candidates+ sram-b))
          (eg-plan    (persistent-megakernel-egraph-plan
                        (map caddr eff-specs) +prewarm-autolock-max-candidates+))
          (eg-ok?     (and (cdr (assq 'egraph-fused-plan? eg-plan))

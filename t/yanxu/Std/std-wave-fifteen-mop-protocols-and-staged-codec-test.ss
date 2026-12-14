@@ -187,7 +187,7 @@
             (check (iface.stage-name) => 'det-stage)
             (check (iface.stage-run 9) => 27)
             (check (iface.stage-run -1) => '(reject . stage-not-admitted)))))
-      ;; Generation-checked O(1) CLOS dispatch cache invalidation on live `.defmethod` extension!
+      ;; Lock-free atomic-epoch O(1) CLOS dispatch cache invalidation on live `defmethod/tracked` extension!
       (let* ((gf-name 'execute-stage-for-regime)
              (g0      (clos-generic-generation (clos-find-generic-function gf-name)))
              (cache   (clos-gen-cache-create
@@ -196,21 +196,21 @@
                           (lambda (reg stg ctx) (execute-stage-for-regime reg stg ctx))))))
         (let lp ((i 0))
           (when (fx< i 25)
-            (check (clos-gen-cache-call! cache 'spec-complete DetStage. 4) => 12)
+            (check (clos-gen-cache-call-fast! cache 'spec-complete DetStage. 4) => 12)
             (lp (fx+ i 1))))
         (check (clos-gen-cache-hits cache) => 25)
         (check (clos-gen-cache-refreshes cache) => 0)
-        ;; Register a new CLOS method live -> bumps generation & forces O(1) cache refresh!
-        (.defmethod (execute-stage-for-regime (regime (eql 'wave-fifteen-custom))
-                                              (stage (prototype PipelineStageBase.))
-                                              ctx)
+        ;; Register a new CLOS method live -> bumps generation & atomic epoch, refreshing O(1) cache!
+        (defmethod/tracked (execute-stage-for-regime (regime (eql 'wave-fifteen-custom))
+                                                     (stage (prototype PipelineStageBase.))
+                                                     ctx)
           (fx+ 1000 ((.@ stage .execute) ctx)))
         (let ((g1 (clos-generic-generation (clos-find-generic-function gf-name))))
           (check (fx> g1 g0) => #t)
-          (check (clos-gen-cache-call! cache 'wave-fifteen-custom DetStage. 5) => 1015)
+          (check (clos-gen-cache-call-fast! cache 'wave-fifteen-custom DetStage. 5) => 1015)
           (check (clos-gen-cache-refreshes cache) => 1)
           (check (clos-gen-cache-generation cache) => g1)
-          (check (clos-gen-cache-call! cache 'wave-fifteen-custom DetStage. 6) => 1018)
+          (check (clos-gen-cache-call-fast! cache 'wave-fifteen-custom DetStage. 6) => 1018)
           (check (clos-gen-cache-hits cache) => 26))))
 
     (test-case "High-level Gerbil syntax: defprotocol-snapshot, defpipeline-chain & defstaged-json-codec"

@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/std/contracts/protocols contract-and)
         (only-in :tao3k/kontinuum/std/protocols/objects
                  clos-gen-cache-create
-                 clos-gen-cache-call!
+                 clos-gen-cache-call-fast!
                  clos-gen-cache-generation
                  clos-gen-cache-hits
                  clos-gen-cache-misses
@@ -273,10 +273,10 @@
         (plan-tier-migration src dst quant)))))
 
 (def (resolve-execution-track/cached op backend profile) => :symbol
-  (:- (clos-gen-cache-call! +execution-track-dispatch-cache+ op backend profile) :symbol))
+  (:- (clos-gen-cache-call-fast! +execution-track-dispatch-cache+ op backend profile) :symbol))
 
 (def (resolve-tier-migration/cached src-tier dst-tier quant) => :symbol
-  (:- (clos-gen-cache-call! +tier-migration-dispatch-cache+ src-tier dst-tier quant) :symbol))
+  (:- (clos-gen-cache-call-fast! +tier-migration-dispatch-cache+ src-tier dst-tier quant) :symbol))
 
 ;; Compile-time end-to-end bridge:
 ;;   1. Check `contract-and` admissibility

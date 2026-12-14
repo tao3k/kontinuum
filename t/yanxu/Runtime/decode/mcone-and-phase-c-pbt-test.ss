@@ -16,6 +16,7 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-ast
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-fold
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-live-engine
+        :tao3k/kontinuum/runtime/decode/prewarm-egraph-autolock
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session)
 
 (export mcone-and-phase-c-pbt-test)
@@ -95,4 +96,29 @@
       ;; Verify POO object contracts are wired cleanly
       (check (eq? (.@ MconeLiveSubgoalEngine. feature-name) 'rfc0004-k1-intra-request-mcone-parallel-subgoal-engine) => #t)
       (check (eq? (.@ MconeLiveSubgoalEngine. zero-ulp-exact?) #t) => #t)
-      (check (procedure? (.@ EpistemicChatSession. execute-mcone-turn!)) => #t))))
+      (check (procedure? (.@ EpistemicChatSession. execute-mcone-turn!)) => #t))
+
+    (test-case "Canonical 3-tuple prewarm candidate lattice rejects non-canonical pairs and unknown profiles"
+      (let ((res (persistent-megakernel-canonicalize-candidates
+                   '((128 . 2)
+                     (unknown-profile 128 2)
+                     (full-pvm 0 2)
+                     (full-pvm 128 0)
+                     (direct-proj 128 4)
+                     (direct-proj 256 4)
+                     (full-pvm 128 3)
+                     (full-pvm 256 2))
+                   3
+                   8260)))
+        (check (length res) => 3)
+        (check (car res) => '(direct-proj 256 4))
+        (check (caadr res) => 'full-pvm)
+        (check (cadadr res) => 128)
+        (check (caaddr res) => 'full-pvm)
+        (check (car (cdr (caddr res))) => 256))
+      ;; Pure malformed / legacy-pair inputs fail closed to empty list.
+      (check (persistent-megakernel-canonicalize-candidates
+               '((128 . 2) (256 . 4) (bogus 128 2) (direct-proj 256 -1))
+               3
+               8260)
+             => '()))))

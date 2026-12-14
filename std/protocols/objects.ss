@@ -70,7 +70,6 @@
   clos-gen-cache-hits
   clos-gen-cache-misses
   clos-gen-cache-refreshes
-  clos-gen-cache-call!
   clos-gen-cache-call-fast!
   clos-gen-cache-sync!
   make-cached-stage-handle)
@@ -364,19 +363,6 @@
           (cache.fast-fn arg1 arg2 arg3))
         (let ((new-fn (%clos-gen-cache-refresh! c cur-ep)))
           (new-fn arg1 arg2 arg3))))))
-
-;; Legacy reflective generation-checked invocation (tracks untracked `.defmethod` automatically).
-(def (clos-gen-cache-call! (c : clos-gen-cache) arg1 arg2 arg3)
-  (let* ((gf      (clos-gen-cache-gf-obj c))
-         (cur-gen (clos-generic-generation gf))
-         (cached  (atomic-fxbox-ref (clos-gen-cache-gen-box c) (memory-order acquire))))
-    (if (##fx= cur-gen cached)
-      (begin
-        (atomic-fxbox-fetch-add! (clos-gen-cache-hits-box c) 1 (memory-order relaxed))
-        ((clos-gen-cache-fast-fn c) arg1 arg2 arg3))
-      (let* ((cur-ep (atomic-fxbox-ref (clos-gen-cache-epoch-box c) (memory-order acquire)))
-             (new-fn (%clos-gen-cache-refresh! c cur-ep)))
-        (new-fn arg1 arg2 arg3)))))
 
 ;; Bridge `Std.Protocols` (`clos-gen-cache-call-fast!` + `EpistemicStage`) with
 ;; `Std.Telemetry` (`TelemetrySinkIface`) into a zero-alloc compiled stage handle.

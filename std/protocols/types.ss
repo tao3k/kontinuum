@@ -208,7 +208,6 @@
 
 (define-type StdProtocolsDispatchCacheType
   (.cc (Record make: [(.cc Function. inputs: [Symbol ClosDispatchResolverFnType] outputs: [ClosDispatchCacheType])]
-               call!: [(.cc Function. inputs: [ClosDispatchCacheType Symbol Object ProtocolContextType] outputs: [DomainValueType])]
                call-fast!: [(.cc Function. inputs: [ClosDispatchCacheType Symbol Object ProtocolContextType] outputs: [DomainValueType])]
                sync!: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Bool])]
                generation: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
