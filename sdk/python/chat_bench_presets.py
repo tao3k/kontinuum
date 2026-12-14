@@ -8,10 +8,40 @@ import argparse
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import shutil
+import sys
 from typing import Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SERVE_BIN = REPO_ROOT / ".gerbil" / "bin" / "kontinuum-serve"
+
+
+def _discover_main_repo_root(repo_root: Path) -> Path:
+    """Resolve the primary checkout root when running inside a `git worktree`."""
+    git_marker = repo_root / ".git"
+    if git_marker.is_file():
+        try:
+            first_line = git_marker.read_text(encoding="utf-8", errors="ignore").splitlines()[0].strip()
+            if first_line.startswith("gitdir:"):
+                gitdir = Path(first_line.split(":", 1)[1].strip())
+                if not gitdir.is_absolute():
+                    gitdir = (repo_root / gitdir).resolve()
+                # Worktree gitdir is `<common>/.git/worktrees/<name>`; common parent is `<common>`.
+                if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+                    return gitdir.parent.parent.parent
+                commondir_file = gitdir / "commondir"
+                if commondir_file.is_file():
+                    cd = Path(commondir_file.read_text(encoding="utf-8", errors="ignore").strip())
+                    if not cd.is_absolute():
+                        cd = (gitdir / cd).resolve()
+                    if cd.name == ".git":
+                        return cd.parent
+        except Exception:
+            pass
+    return repo_root
+
+
+MAIN_REPO_ROOT = _discover_main_repo_root(REPO_ROOT)
+DEFAULT_SERVE_BIN = REPO_ROOT / ".gerbil" / "bin" / "kontinuum"
 QWEN4_GGUF = ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 GEMMA4_GGUF = ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"
 OPENJEV_TOK = ".cache/models/openjev-4b/tokenizer/tokenizer.json"
@@ -122,12 +152,24 @@ PRESETS: Dict[str, PresetSpec] = {
         required_paths=(QWEN4_GGUF, GEMMA4_GGUF),
         default_model="gemma-4-26b-a4b",
     ),
+    "openjev-4b-idwr": PresetSpec(
+        name="openjev-4b-idwr",
+        engine="idwr-sse",
+        description="OpenJEV-4B Q4_0 Metal 3 zero-copy mmap chat via IDWR SSE gateway (fast startup)",
+        required_paths=(
+            ".cache/models/openjev-4b/backbone-q4_0.gguf",
+            OPENJEV_TOK,
+            QWEN4_GGUF,
+            GEMMA4_GGUF,
+        ),
+        default_model="openjev-4b",
+    ),
     "idwr": PresetSpec(
         name="idwr",
         engine="idwr-sse",
-        description="Dual-MoE IDWR gateway (live hot-swap between real Gemma-4-26B & Qwen4-35B)",
+        description="Multi-model IDWR gateway (live `/model` swap: openjev-4b / gemma-4-26b-a4b / qwen4-35b-a3b)",
         required_paths=(QWEN4_GGUF, GEMMA4_GGUF),
-        default_model="qwen4-35b-a3b",
+        default_model="gemma-4-26b-a4b",
     ),
     "3b": _serve_preset(
         "3b",
@@ -238,7 +280,54 @@ AUTO_PRESET_ORDER = (
 
 def resolve_repo_path(rel_or_abs: str) -> Path:
     p = Path(rel_or_abs)
-    return p if p.is_absolute() else (REPO_ROOT / p)
+    if p.is_absolute():
+        return p
+    local = REPO_ROOT / p
+    if local.exists():
+        return local
+    if MAIN_REPO_ROOT != REPO_ROOT:
+        shared = MAIN_REPO_ROOT / p
+        if shared.exists():
+            return shared
+    # Also support `KONTINUUM_MODELS_ROOT` for `.cache/models/...` paths.
+    env_models = os.environ.get("KONTINUUM_MODELS_ROOT")
+    if env_models and rel_or_abs.startswith(".cache/models/"):
+        cand = Path(env_models) / rel_or_abs[len(".cache/models/") :]
+        if cand.exists():
+            return cand
+    return local
+
+
+def discover_models_root() -> Optional[Path]:
+    env_models = os.environ.get("KONTINUUM_MODELS_ROOT")
+    if env_models:
+        p = Path(env_models)
+        if p.is_dir():
+            return p
+    for root in (REPO_ROOT, MAIN_REPO_ROOT):
+        cand = root / ".cache" / "models"
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def resolve_default_serve_bin() -> Path:
+    candidates: List[Path] = []
+    gp = os.environ.get("GERBIL_PATH")
+    if gp:
+        candidates.append(Path(gp) / "bin" / "kontinuum")
+    for root in (REPO_ROOT, MAIN_REPO_ROOT):
+        candidates.extend(
+            [
+                root / ".gerbil" / "bin" / "kontinuum",
+                root / ".gerbil" / "smp-home" / "bin" / "kontinuum",
+                root / ".gerbil" / "bin" / "kontinuum-serve",
+            ]
+        )
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    return DEFAULT_SERVE_BIN
 
 
 def preset_missing_paths(spec: PresetSpec) -> List[str]:
@@ -253,7 +342,9 @@ def choose_auto_preset() -> str:
 
 
 def print_presets() -> None:
-    print(f"Available presets (repo={REPO_ROOT}):\n")
+    models_root = discover_models_root()
+    suffix = f", models={models_root}" if models_root is not None else ""
+    print(f"Available presets (repo={REPO_ROOT}{suffix}):\n")
     for name in PRESETS:
         spec = PRESETS[name]
         missing = preset_missing_paths(spec)
@@ -264,38 +355,111 @@ def print_presets() -> None:
 
 
 def discover_toolchain_gerbil_home() -> Optional[Path]:
-    env_bin = os.environ.get("KONTINUUM_TOOLCHAIN_GERBIL_BIN")
     candidates: List[Path] = []
+    env_bin = os.environ.get("KONTINUUM_TOOLCHAIN_GERBIL_BIN")
     if env_bin:
-        candidates.append(Path(env_bin).parent)
-    candidates.extend(
-        [
-            REPO_ROOT.parent / "gerbil-smp-kontinuum" / "build",
-            REPO_ROOT.parent / "gerbil-smp" / "build",
-        ]
-    )
+        p = Path(env_bin)
+        candidates.append(p.parent.parent if p.is_file() else p.parent)
+    env_home = os.environ.get("GERBIL_HOME")
+    if env_home:
+        candidates.append(Path(env_home))
+    # Prefer workspace-sibling SMP toolchain when present (matches `.gerbil/smp-home/lib` ABI).
+    search_bases: List[Path] = []
+    for root in (REPO_ROOT, MAIN_REPO_ROOT):
+        for base in (root.parent, root.parent.parent):
+            if base not in search_bases:
+                search_bases.append(base)
+    for base in search_bases:
+        candidates.extend(
+            [
+                base / "gerbil-smp-kontinuum" / "build",
+                base / "worktrees" / "gerbil-smp-kontinuum" / "build",
+                base / "gerbil-smp" / "build",
+            ]
+        )
+    # Fall back to `gxi` / `gerbil` installed on PATH (e.g. Homebrew `gerbil-scheme@0.19`).
+    for exe_name in ("gxi", "gerbil"):
+        found = shutil.which(exe_name)
+        if found:
+            resolved = Path(found).resolve()
+            if resolved.parent.name == "bin":
+                candidates.append(resolved.parent.parent)
+    seen = set()
     for home in candidates:
+        key = str(home)
+        if key in seen:
+            continue
+        seen.add(key)
         if (home / "bin" / "gxi").is_file():
             return home
     return None
 
 
+def _active_gerbil_path(env: Dict[str, str]) -> Path:
+    cur = env.get("GERBIL_PATH")
+    if cur:
+        p = Path(cur)
+        if (p / "lib").is_dir():
+            return p
+    smp_home = REPO_ROOT / ".gerbil" / "smp-home"
+    std_home = REPO_ROOT / ".gerbil"
+    if (smp_home / "lib" / "tao3k" / "kontinuum").is_dir():
+        return smp_home
+    if (std_home / "lib" / "tao3k" / "kontinuum").is_dir():
+        return std_home
+    return smp_home if smp_home.is_dir() else std_home
+
+
+def _dedup_paths(items: List[str]) -> List[str]:
+    out: List[str] = []
+    seen = set()
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
 def apply_toolchain_env(env: Dict[str, str], toolchain_home: Optional[Path]) -> None:
-    build_gerbil_path = REPO_ROOT / ".gerbil" / "smp-home"
-    build_lib_dir = REPO_ROOT / ".gerbil" / "smp-lib"
-    native_dir = REPO_ROOT / ".gerbil" / "runtime"
-    env["GERBIL_PATH"] = str(build_gerbil_path)
-    loadpath = [str(build_lib_dir), str(build_gerbil_path / "lib"), str(REPO_ROOT)]
-    lib_dirs = [str(native_dir)]
+    gerbil_path = _active_gerbil_path(env)
+    env["GERBIL_PATH"] = str(gerbil_path)
+
+    loadpath_candidates = [
+        str(gerbil_path / "lib"),
+        str(REPO_ROOT / ".gerbil" / "smp-home" / "lib"),
+        str(REPO_ROOT / ".gerbil" / "lib"),
+        str(REPO_ROOT / ".gerbil" / "smp-lib"),
+    ]
+    lib_dirs: List[str] = []
     if toolchain_home is not None:
         env["GERBIL_HOME"] = str(toolchain_home)
         env["GERBIL_GSC"] = str(toolchain_home / "bin" / "gsc")
-        lib_dirs.insert(0, str(toolchain_home / "lib"))
-    prev_dyld = env.get("DYLD_FALLBACK_LIBRARY_PATH", "")
-    if prev_dyld:
-        lib_dirs.append(prev_dyld)
-    env["DYLD_FALLBACK_LIBRARY_PATH"] = ":".join(lib_dirs)
-    env["GERBIL_LOADPATH"] = ":".join(loadpath)
+        loadpath_candidates.append(str(toolchain_home / "lib"))
+        lib_dirs.append(str(toolchain_home / "lib"))
+    loadpath_candidates.append(str(REPO_ROOT))
+    prev_lp = env.get("GERBIL_LOADPATH", "")
+    if prev_lp:
+        loadpath_candidates.extend(prev_lp.split(":"))
+    existing_lp = [p for p in _dedup_paths(loadpath_candidates) if Path(p).is_dir()]
+    env["GERBIL_LOADPATH"] = ":".join(existing_lp or [str(REPO_ROOT)])
+
+    for rt_dir in (
+        gerbil_path / "runtime",
+        REPO_ROOT / ".gerbil" / "smp-home" / "runtime",
+        REPO_ROOT / ".gerbil" / "runtime",
+        MAIN_REPO_ROOT / ".gerbil" / "runtime",
+    ):
+        if rt_dir.is_dir():
+            lib_dirs.append(str(rt_dir))
+    dyn_var = "DYLD_FALLBACK_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    prev_dyn = env.get(dyn_var, "")
+    if prev_dyn:
+        lib_dirs.extend(prev_dyn.split(":"))
+    env[dyn_var] = ":".join(_dedup_paths(lib_dirs))
+
+    models_root = discover_models_root()
+    if models_root is not None and not env.get("KONTINUUM_MODELS_ROOT"):
+        env["KONTINUUM_MODELS_ROOT"] = str(models_root)
 
 
 def build_server_env(
@@ -340,10 +504,33 @@ def build_server_env(
         env["KONTINUUM_WEIGHT_MEM"] = args.weight_mem
     if args.max_mem_mb is not None:
         env["KONTINUUM_MAX_MEM_MB"] = str(args.max_mem_mb)
+    # Resolve relative preset asset paths so git worktrees find shared `.cache/models`.
+    for path_key in (
+        "KONTINUUM_MODEL_DIR",
+        "KONTINUUM_TOKENIZER_PATH",
+        "KONTINUUM_DRAFT_MODEL_DIR",
+        "KONTINUUM_LOOP_OVERLAY",
+    ):
+        raw_val = env.get(path_key)
+        if raw_val:
+            env[path_key] = str(resolve_repo_path(raw_val))
     env["KONTINUUM_HOST"] = args.host
     env["KONTINUUM_PORT"] = str(port)
     apply_toolchain_env(env, toolchain_home)
     return env
+
+
+def _compiled_serve_ssi_paths() -> List[Path]:
+    rel = Path("tao3k") / "kontinuum" / "server" / "http-plane" / "kontinuum-serve.ssi"
+    roots = [
+        REPO_ROOT / ".gerbil" / "smp-home" / "lib",
+        REPO_ROOT / ".gerbil" / "lib",
+        REPO_ROOT / ".gerbil" / "smp-lib",
+    ]
+    gp = os.environ.get("GERBIL_PATH")
+    if gp:
+        roots.insert(0, Path(gp) / "lib")
+    return [r / rel for r in roots if (r / rel).is_file()]
 
 
 def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: bool) -> bool:
@@ -351,9 +538,10 @@ def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: b
         return True
     if explicit_bin:
         return False
-    build_engine_ssi = REPO_ROOT / ".gerbil" / "smp-lib" / "tao3k" / "kontinuum" / "csrc" / "ffi-engine.ssi"
+    compiled_ssis = _compiled_serve_ssi_paths()
     if not serve_bin.is_file():
-        return build_engine_ssi.is_file()
-    if build_engine_ssi.is_file() and build_engine_ssi.stat().st_mtime > serve_bin.stat().st_mtime:
+        return True
+    bin_mtime = serve_bin.stat().st_mtime
+    if any(p.stat().st_mtime > bin_mtime for p in compiled_ssis):
         return True
     return False

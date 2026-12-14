@@ -340,12 +340,12 @@
           (finally (gpu-prog-close! prog)))))
 
     ;; ========================================================================
-    ;; Case 4: Matcher Admissibility Negative Guards (`[RED-NEG-CS-1,3,4,5]`)
-    ;;         & `save-r != 0` Bypass
+    ;; Case 4: Matcher Admissibility Negative Guards (`[RED-NEG-CS-1,3,4,5]`,
+    ;;         `[RED-NEG-SR-1..3]`) & Pre-Rewrite `save-r != 0` GDN Snapshot Ordering
     ;; ========================================================================
-    (test-case "Matcher negative guards ([RED-NEG-CS-1,3,4,5]) and save-r != 0 snapshot-blit bypass"
+    (test-case "Matcher negative guards ([RED-NEG-CS-1,3,4,5],[RED-NEG-SR-1..3]) and pre-rewrite save-r != 0 GDN snapshots"
       (let* ((mk-tenc
-               (lambda (ops-vec (save-r 0))
+               (lambda (ops-vec (save-r 0) (n-recur 1))
                  (new-graph-tape-encoder
                    (vector-length ops-vec)
                    (lambda (i dst)
@@ -354,16 +354,21 @@
                          (u32vector-set! dst k (u32vector-ref src k)))))
                    (lambda (_slot _nm _sk _ht _tt _hb _b64) 10)
                    (lambda (_u8 _n) 0)
-                   (lambda (ws) (u32vector-set! ws 0 save-r) (u32vector-set! ws 1 0))
+                   (lambda (ws)
+                     (u32vector-set! ws 0 save-r)
+                     (u32vector-set! ws 1 0)
+                     (u32vector-set! ws 2 n-recur)
+                     (u32vector-set! ws 3 0))
                    DispatchPolicy.
-                   (lambda () (vector 1 2 3 4 (vector) (vector) (vector) '() 5))))))
+                   (lambda () (vector 1 2 3 4 (vector 40) (vector 50) (vector) '() 5))))))
         ;; Reject `dk = 64` and `2*nk*dk > n_ch` (`[RED-NEG-CS-1]`)
         (let* ((bad-gdn1 (vector (%mk-op 17 17 30 #xFFFFFFFF 7 #xFFFFFFFF 0 8192 0 0 0 0 32768)
                                  (%mk-op 18 17 #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF 0 16 64 0 0 +eps-f32-bits+ 32768)))
                (bad-gdn2 (vector (%mk-op 17 17 30 #xFFFFFFFF 7 #xFFFFFFFF 0 4096 0 0 0 0 16384)
                                  (%mk-op 18 17 #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF 0 17 128 0 0 +eps-f32-bits+ 16384)))
                (ok-gdn   (vector (%mk-op 17 17 30 #xFFFFFFFF 7 #xFFFFFFFF 0 8192 0 0 0 0 32768)
-                                 (%mk-op 18 17 #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF 0 16 128 0 0 +eps-f32-bits+ 32768)))
+                                 (%mk-op 18 17 #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF 0 16 128 0 0 +eps-f32-bits+ 32768)
+                                 (%mk-op 19 17 31 #xFFFFFFFF #xFFFFFFFF #xFFFFFFFF 0 16 128 0 0 0 32768)))
                ;; Reject live `b_tmp=23` (`[RED-NEG-CS-3]`), `b_tmp == yd` (`[RED-NEG-CS-3]`), `src_m == x_dst` (`[RED-NEG-CS-4]`)
                (bad-mrg1 (vector (%mk-op 1 22 23 #xFFFFFFFF 22 #xFFFFFFFF 0 2816 0 0)
                                  (%mk-op 3 17 23 8 23 24 0 2816 0 0)
@@ -373,7 +378,17 @@
                (bad-mrg3 (vector (%mk-op 1 8 23 #xFFFFFFFF 22 #xFFFFFFFF 0 2816 0 0)
                                  (%mk-op 3 17 23 8 23 24 0 2816 0 0)))
                (ok-mrg   (vector (%mk-op 1 22 23 #xFFFFFFFF 22 #xFFFFFFFF 0 2816 0 0)
-                                 (%mk-op 3 17 23 8 23 24 0 2816 0 0))))
+                                 (%mk-op 3 17 23 8 23 24 0 2816 0 0)))
+               ;; Router dual-norm negative guards (`[RED-NEG-SR-2]` eps mismatch, `[RED-NEG-SR-3]` alias & flags=0)
+               (bad-rd-eps (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 1 +eps-f32-bits+)
+                                   (%mk-op 1 8 18 #xFFFFFFFF 19 #xFFFFFFFF 0 2816 0 0 0 #x3727C5AC)))
+               (bad-rd-ali (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 1 +eps-f32-bits+)
+                                   (%mk-op 1 8 8 #xFFFFFFFF 19 #xFFFFFFFF 0 2816 0 0 0 +eps-f32-bits+)))
+               (bad-rd-flg (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 0 +eps-f32-bits+)
+                                   (%mk-op 1 8 18 #xFFFFFFFF 19 #xFFFFFFFF 0 2816 0 0 0 +eps-f32-bits+)))
+               (ok-rd      (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 1 +eps-f32-bits+)
+                                   (%mk-op 1 8 18 #xFFFFFFFF 19 #xFFFFFFFF 0 2816 0 0 0 +eps-f32-bits+))))
+          (u32vector-set! (vector-ref ok-gdn 2) 38 65536)
           (check (superstage-fusion-bank-plan-gdn-conv-l2 (superstage-fusion-bank-discover! (mk-tenc bad-gdn1))) => 0)
           (check (superstage-fusion-bank-plan-gdn-conv-l2 (superstage-fusion-bank-discover! (mk-tenc bad-gdn2))) => 0)
           (check (superstage-fusion-bank-plan-gdn-conv-l2 (superstage-fusion-bank-discover! (mk-tenc ok-gdn))) => 1)
@@ -381,13 +396,23 @@
           (check (superstage-fusion-bank-plan-rmsnorm-merge (superstage-fusion-bank-discover! (mk-tenc bad-mrg2))) => 0)
           (check (superstage-fusion-bank-plan-rmsnorm-merge (superstage-fusion-bank-discover! (mk-tenc bad-mrg3))) => 0)
           (check (superstage-fusion-bank-plan-rmsnorm-merge (superstage-fusion-bank-discover! (mk-tenc ok-mrg))) => 1)
-          ;; Verify `save-r != 0` skips `'gdn-conv-l2` cleanly so snapshot blits run verbatim
-          (let* ((tenc-s (mk-tenc ok-gdn 1))
+          (check (superstage-fusion-bank-plan-router-dual (superstage-fusion-bank-discover! (mk-tenc bad-rd-eps))) => 0)
+          (check (superstage-fusion-bank-plan-router-dual (superstage-fusion-bank-discover! (mk-tenc bad-rd-ali))) => 0)
+          (check (superstage-fusion-bank-plan-router-dual (superstage-fusion-bank-discover! (mk-tenc bad-rd-flg))) => 0)
+          (check (superstage-fusion-bank-plan-router-dual (superstage-fusion-bank-discover! (mk-tenc ok-rd))) => 1)
+          ;; Verify `save-r != 0` emits BOTH pre-rewrite snapshot blits BEFORE fused `mg_gdn_conv1d_silu_l2norm_b`
+          ;; AND advances `gdn-idx` `0 -> 1` (`sr_presnap_preserves_rollback_state`)!
+          (let* ((tenc-s (mk-tenc ok-gdn 1 1))
                  (stk    (create-c4-rewriter-stack))
                  (bank   (c4-rewriter-stack-attach-superstage! stk tenc-s)))
             (check (superstage-fusion-bank? bank) => #t)
-            (let-values (((_u8 _n _sr) (graph-tape-compile-or-patch-range! tenc-s 0 2 8 0 #t 0)))
-              (check (superstage-fusion-bank-gdn-conv-l2-hits bank) => 0)))
+            (let-values (((tape-u8 nd _sr) (graph-tape-compile-or-patch-range! tenc-s 0 2 8 0 #t 0)))
+              (check (superstage-fusion-bank-gdn-conv-l2-hits bank) => 1)
+              (check (graph-tape-encoder-gdn-idx tenc-s) => 1)
+              (check nd => 3)
+              (check (u8vector-ref tape-u8 0) => +gpu-disp-blit-copy+)
+              (check (u8vector-ref tape-u8 +gpu-disp-bytes+) => +gpu-disp-blit-copy+)
+              (check (u8vector-ref tape-u8 (* 2 +gpu-disp-bytes+)) => +gpu-disp-tg+)))
           ;; Verify `pvm-match-wide-rmsnorm-qk-at` (`Nv = 0`) + negative guards
           (let* ((ops-ok  (vector (%mk-op 1 8 9 #xFFFFFFFF 4 #xFFFFFFFF 0 2816 0 0)
                                   (%mk-op 4 9 10 #xFFFFFFFF 7 #xFFFFFFFF 2 4096 2816 0)
@@ -414,12 +439,14 @@
       (check (mimo-sparse-topm-select-splits 4096 16 gpu-cores: 19 base-tgs: 8 sparse?: #t top-m: 16) => 4)
       (check (mimo-sparse-topm-select-splits 32768 16 gpu-cores: 19 base-tgs: 8 sparse?: #t top-m: 32) => 8)
       (check (mimo-sparse-topm-select-splits 4096 16 gpu-cores: 19 base-tgs: 8 sparse?: #f top-m: 16) => 16)
-      ;; Synthetic Gemma-4 `Q4_0` MoE + `RMSNorm+Merge` graph: compile `B=4` then patch `B=3` -> ZERO extra misses!
-      (let* ((ops (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 1 +eps-f32-bits+) ;; ROUTER_TOPK
-                          (%mk-op 9 18 19 21 20 #xFFFFFFFF 2 2816 704 8 0)       ;; MOE_GU (Q4_0, non-split)
-                          (%mk-op 10 21 19 20 21 #xFFFFFFFF 2 2816 704 8 0)      ;; MOE_DOWN_ACC (Q4_0)
-                          (%mk-op 1 22 23 #xFFFFFFFF 22 #xFFFFFFFF 0 2816 0 0)   ;; RMSNORM (dead b23)
-                          (%mk-op 3 17 23 8 23 24 0 2816 0 0)))                  ;; MERGE_NORM_SCALE
+      ;; Synthetic Gemma-4 `Q4_0` MoE + `RouterDualNorm` + `RMSNorm+Merge` graph:
+      ;; compile `B=4` then patch `B=3` -> ZERO extra misses, AND `plan-router-dual = 1`!
+      (let* ((ops (vector (%mk-op 8 8 19 20 16 17 0 2816 128 8 1 +eps-f32-bits+)   ;; ROUTER_TOPK
+                          (%mk-op 1 8 18 #xFFFFFFFF 19 #xFFFFFFFF 0 2816 0 0 0 +eps-f32-bits+) ;; Pre-MoE RMSNORM
+                          (%mk-op 9 18 19 21 20 #xFFFFFFFF 2 2816 704 8 0)         ;; MOE_GU (Q4_0, non-split)
+                          (%mk-op 10 21 19 20 21 #xFFFFFFFF 2 2816 704 8 0)        ;; MOE_DOWN_ACC (Q4_0)
+                          (%mk-op 1 22 23 #xFFFFFFFF 22 #xFFFFFFFF 0 2816 0 0)     ;; RMSNORM (dead b23)
+                          (%mk-op 3 17 23 8 23 24 0 2816 0 0)))                    ;; MERGE_NORM_SCALE
              (tenc (new-graph-tape-encoder
                      (vector-length ops)
                      (lambda (i dst)
@@ -434,11 +461,79 @@
              (stk  (create-c4-rewriter-stack))
              (bank (c4-rewriter-stack-attach-superstage! stk tenc)))
         (check (superstage-fusion-bank? bank) => #t)
+        (check (superstage-fusion-bank-plan-router-dual bank) => 1)
         (check (superstage-fusion-bank-plan-rmsnorm-merge bank) => 1)
-        (let-values (((_u4 _n4 _s4) (graph-tape-compile-or-patch-range! tenc 0 5 4 0 #t 0)))
+        (let-values (((_u4 _n4 _s4) (graph-tape-compile-or-patch-range! tenc 0 6 4 0 #t 0)))
           (let ((h0 (graph-tape-encoder-cache-hits tenc))
                 (m0 (graph-tape-encoder-cache-misses tenc)))
-            (let-values (((_u3 _n3 _s3) (graph-tape-compile-or-patch-range! tenc 0 5 3 0 #t 0)))
+            (let-values (((_u3 _n3 _s3) (graph-tape-compile-or-patch-range! tenc 0 6 3 0 #t 0)))
               (check (- (graph-tape-encoder-cache-hits tenc) h0) => 1)
               (check (- (graph-tape-encoder-cache-misses tenc) m0) => 0)
-              (check (superstage-fusion-bank-rmsnorm-merge-hits bank) => 1))))))))
+              (check (superstage-fusion-bank-router-dual-hits bank) => 1)
+              (check (superstage-fusion-bank-rmsnorm-merge-hits bank) => 1)
+              (check (graph-tape-encoder-last-k tenc) => 8))))
+        ;; Verify graded-K (`akb = 4 < K = 8`) + `moe-rho-buf` (`mg_router_sel_mass_b`)
+        (graph-tape-set-moe-rho-buf! tenc 60)
+        (let-values (((_u2 _n2 _s2) (graph-tape-compile-or-patch-range! tenc 0 6 2 0 #t 4)))
+          (check (graph-tape-encoder-last-k tenc) => 4)
+          (check (graph-tape-encoder-moe-router-seen tenc) => 1))))
+
+    ;; ========================================================================
+    ;; Case 6: Live Metal 3 `0-ULP` Parity — `mg_router_dual_norm_b` vs
+    ;;         2-Barrier SIMD `mg_router_norm_b` + `mg_rmsnorm_b`
+    ;; ========================================================================
+    (test-case "Live Metal 3 0-ULP parity: mg_router_dual_norm_b vs mg_router_norm_b + mg_rmsnorm_b (H=2816 reg + H=4608 stream)"
+      (let* ((prog (gpu-prog-create #f 256))
+             (msl  (compose-graph-batch-msl-library)))
+        (try
+          (begin
+            (check (>= (gpu-prog-load-library! prog 1 msl 1) 0) => #t)
+            (let* ((p-rn   (gpu-prog-resolve-pso! prog 1 "mg_router_norm_b" -1 0 0 0 0))
+                 (p-rms  (gpu-prog-resolve-pso! prog 1 "mg_rmsnorm_b" -1 0 0 0 0))
+                 (p-dual (gpu-prog-resolve-pso! prog 1 "mg_router_dual_norm_b" -1 0 0 0 0))
+                 (sbox   (box 9931)))
+            (check (and (>= p-rn 0) (>= p-rms 0) (>= p-dual 0)) => #t)
+            (for-each
+              (lambda (cfg)
+                (let* ((H       (car cfg))
+                       (B       (cadr cfg))
+                       (n       (* B H))
+                       (x-vec   (crucible-seed-f32-vec n 1.25 sbox))
+                       (rs-vec  (crucible-seed-f32-vec H 1.05 sbox))
+                       (wm-vec  (crucible-seed-f32-vec H 0.95 sbox))
+                       (b-x     (gpu-prog-alloc-raw-buf! prog (* n 4) 0))
+                       (b-rs    (gpu-prog-alloc-raw-buf! prog (* H 4) 0))
+                       (b-wm    (gpu-prog-alloc-raw-buf! prog (* H 4) 0))
+                       (b-hr1   (gpu-prog-alloc-raw-buf! prog (* n 4) 0))
+                       (b-ym1   (gpu-prog-alloc-raw-buf! prog (* n 4) 0))
+                       (b-hr2   (gpu-prog-alloc-raw-buf! prog (* n 4) 0))
+                       (b-ym2   (gpu-prog-alloc-raw-buf! prog (* n 4) 0))
+                       (rp      (u32s->u8v-le (list H 128 8 1 +eps-f32-bits+)))
+                       (t-ref   (make-u8vector (* 2 +dev-disp-bytes+) 0))
+                       (t-fus   (make-u8vector +dev-disp-bytes+ 0)))
+                  (%write-f32! prog b-x x-vec)
+                  (%write-f32! prog b-rs rs-vec)
+                  (%write-f32! prog b-wm wm-vec)
+                  ;; Reference: upgraded 2-barrier SIMD `mg_router_norm_b` + `mg_rmsnorm_b`
+                  (pack-gpu-dispatch-256b!
+                    t-ref 0 +dev-disp-tg+ p-rn B 1 1 256 1 1
+                    `((0 ,(%h-dev b-x)) (1 ,(%h-dev b-rs)) (2 ,(%h-dev b-hr1)))
+                    `((3 ,rp)))
+                  (pack-gpu-dispatch-256b!
+                    t-ref 1 +dev-disp-tg+ p-rms B 1 1 256 1 1
+                    `((0 ,(%h-dev b-x)) (1 ,(%h-dev b-wm)) (2 ,(%h-dev b-ym1)))
+                    `((3 ,(u32s->u8v-le (list H)))
+                      (4 ,(u32s->u8v-le (list +eps-f32-bits+)))
+                      (5 ,(u32s->u8v-le (list 1)))))
+                  (%submit-and-wait! prog t-ref 2)
+                  ;; Fused single-pass `mg_router_dual_norm_b`
+                  (pack-gpu-dispatch-256b!
+                    t-fus 0 +dev-disp-tg+ p-dual B 1 1 256 1 1
+                    `((0 ,(%h-dev b-x)) (1 ,(%h-dev b-rs)) (2 ,(%h-dev b-wm))
+                      (3 ,(%h-dev b-hr2)) (4 ,(%h-dev b-ym2)))
+                    `((5 ,rp)))
+                  (%submit-and-wait! prog t-fus 1)
+                  (check (%all-0ulp? (%read-f32 prog b-hr1 n) (%read-f32 prog b-hr2 n)) => #t)
+                  (check (%all-0ulp? (%read-f32 prog b-ym1 n) (%read-f32 prog b-ym2 n)) => #t)))
+              '((2816 1) (2816 8) (4608 4)))))
+          (finally (gpu-prog-close! prog)))))))

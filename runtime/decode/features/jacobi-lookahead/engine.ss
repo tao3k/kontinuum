@@ -107,7 +107,7 @@
       jacobi-pool-hits
       jacobi-pool-inserts)))
 
-(def (%telemetry-inc! (slot : :fixnum) (delta : :fixnum := 1)) => :void
+(def (%telemetry-inc! (slot : :fixnum) (delta : :fixnum)) => :void
   (telemetry-sink-record-slot! +jacobi-telemetry-sink+ slot delta)
   (void))
 

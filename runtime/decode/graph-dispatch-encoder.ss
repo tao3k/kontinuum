@@ -46,7 +46,7 @@
    policy policy-snap
    lib-state tape-state policy-anchor seen-lib-rev seen-tape-rev seen-policy-rev
    cache-hits cache-misses policy-invals lib-invals
-   last-E last-k last-tw-buf gdn-idx ws4
+   last-E last-k last-tw-buf gdn-idx active-topk ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
    oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook pre-submit-hook last-lm-nb)
@@ -66,7 +66,7 @@
       (make-hash-table) (make-u8vector (fx* init-cap +gpu-disp-bytes+) 0) init-cap 0
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
-      0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn -1 0 0 -1 0
+      0 0 0 0 256 8 #xFFFFFFFF 0 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn -1 0 0 -1 0
       #f #f #f -1 0 #f #f #f 0)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
@@ -679,7 +679,7 @@
          (lkv (and comp? (let ((fn (graph-tape-encoder-oopp-kv-pos-fn enc))) (and fn (fn)))))
          (alidx (and comp? (let ((fn (graph-tape-encoder-oopp-attn-lidx-fn enc))) (and fn (fn)))))
          (qkv-i 0) (att-i 0))
-    (set! (graph-tape-encoder-tape-len enc) 0) (tape-patch-collector-reset! col)
+    (set! (graph-tape-encoder-tape-len enc) 0) (set! (graph-tape-encoder-active-topk enc) active-topk) (tape-patch-collector-reset! col)
     (unless (policy-snapshot-dyadic-compatible? ps) (tape-patch-collector-mark-non-dyadic! col))
     (when (fx= op-start 0)
       (graph-tape-reset-wave-cursor! enc)
@@ -697,43 +697,43 @@
                              (and run-lm?
                                   (not (and (dispatch-policy-snapshot-enable-shortlist? ps)
                                             (fx>= (graph-tape-encoder-shortlist-buf-id enc) 0)
-                                            (fx> (graph-tape-encoder-shortlist-len enc) 0))))))
-                 (b-rev0 (tape-patch-collector-batch-rev col))
-                 (rw-n (if (and rw-fn lm-ok?) (rw-fn i op B emit-t (fx- op-end i)) 0)))
-            (if (fx> rw-n 0)
-              (begin
-                ;; Fail-closed default: mark non-dyadic ONLY if the `op-rewriter` did NOT
-                ;; register explicit batch patches (`B > 1` dyadic-safe rewriters such as
-                ;; `CertifiedSuper32` + `CertifiedMimoSplitK` stay 100% dyadic tape-cached!).
-                (when (and (fx> B 1) (eq? (tape-patch-collector-batch-rev col) b-rev0))
-                  (ndy!))
-                (when post-fn
-                  (do ((j i (fx+ j 1))) ((fx>= j (fx+ i rw-n)))
-                    (post-fn j (%get-op enc j) B emit-t ndy!)))
-                (lp (fx+ i rw-n)))
-              (let* ((k (u32vector-ref op 0))
-                     (eff-pos (cond
-                                ((and comp? lkv alidx (fx= k 6) (fx< qkv-i (vector-length alidx)))
-                                 (let ((p (u32vector-ref lkv (vector-ref alidx qkv-i)))) (set! qkv-i (fx+ qkv-i 1)) p))
-                                ((and comp? lkv alidx (fx= k 7) (fx< att-i (vector-length alidx)))
-                                 (let ((p (u32vector-ref lkv (vector-ref alidx att-i)))) (set! att-i (fx+ att-i 1)) p))
-                                (else pos0))))
-                (cond
-                  ((and save-rec? (fx= k 16) has-ple-snap?)
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
-                  ((and save-rec? (fx= k 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
-                   (let ((gi (graph-tape-encoder-gdn-idx enc)))
-                     (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
-                     (when (fx< (fx+ i 2) nops)
-                       (let ((op2 (%get-op enc (fx+ i 2))))
-                         (when (fx= (u32vector-ref op2 0) 19)
-                           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
-                     (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
-                (%encode-one-op! enc ps col op B eff-pos run-lm? active-topk expert-budget gdn-ro-mode comp?)
-                (when post-fn (post-fn i op B emit-t ndy!))
-                (lp (fx+ i 1))))))))
+                                            (fx> (graph-tape-encoder-shortlist-len enc) 0)))))))
+            (when save-rec?
+              (cond
+                ((and (fx= k0 16) has-ple-snap?)
+                 (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
+                 (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
+                 (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
+                ((and (fx= k0 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
+                 (let ((gi (graph-tape-encoder-gdn-idx enc)))
+                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
+                   (when (fx< (fx+ i 2) nops)
+                     (let ((op2 (%get-op enc (fx+ i 2))))
+                       (when (fx= (u32vector-ref op2 0) 19)
+                         (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
+                   (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1))))))
+            (let* ((b-rev0 (tape-patch-collector-batch-rev col))
+                   (rw-n (if (and rw-fn lm-ok?) (rw-fn i op B emit-t (fx- op-end i)) 0)))
+              (if (fx> rw-n 0)
+                (begin
+                  ;; Fail-closed default: mark non-dyadic ONLY if the `op-rewriter` did NOT
+                  ;; register explicit batch patches (`B > 1` dyadic-safe rewriters such as
+                  ;; `CertifiedSuper32` + `CertifiedMimoSplitK` stay 100% dyadic tape-cached!).
+                  (when (and (fx> B 1) (eq? (tape-patch-collector-batch-rev col) b-rev0))
+                    (ndy!))
+                  (when post-fn
+                    (do ((j i (fx+ j 1))) ((fx>= j (fx+ i rw-n)))
+                      (post-fn j (%get-op enc j) B emit-t ndy!)))
+                  (lp (fx+ i rw-n)))
+                (let* ((eff-pos (cond
+                                  ((and comp? lkv alidx (fx= k0 6) (fx< qkv-i (vector-length alidx)))
+                                   (let ((p (u32vector-ref lkv (vector-ref alidx qkv-i)))) (set! qkv-i (fx+ qkv-i 1)) p))
+                                  ((and comp? lkv alidx (fx= k0 7) (fx< att-i (vector-length alidx)))
+                                   (let ((p (u32vector-ref lkv (vector-ref alidx att-i)))) (set! att-i (fx+ att-i 1)) p))
+                                  (else pos0))))
+                  (%encode-one-op! enc ps col op B eff-pos run-lm? active-topk expert-budget gdn-ro-mode comp?)
+                  (when post-fn (post-fn i op B emit-t ndy!))
+                  (lp (fx+ i 1)))))))))
     (graph-tape-encoder-tape-len enc)))
 
 (def (graph-tape-compile-or-patch-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)

@@ -197,15 +197,18 @@
     swap-cnt-box:     (box 0)
     step-cnt-box:     (box 0)))
 
-(def (moe-host-close! host)
+(def (moe-host-close-sliding-only! host)
   (let ((sc (unbox (.@ host sched-box)))
-        (pp (unbox (.@ host ple-pager-box)))
-        (fr (.@ host full-rt-state)))
+        (pp (unbox (.@ host ple-pager-box))))
     (when sc (sliding-moe-close! sc) (set-box! (.@ host sched-box) #f))
-    (when pp (idwr-pager-close! pp) (set-box! (.@ host ple-pager-box) #f))
-    (when fr (full-rt-worker-close! fr)))
+    (when pp (idwr-pager-close! pp) (set-box! (.@ host ple-pager-box) #f)))
   (set-box! (.@ host active-slot-box) 0)
   (set-box! (.@ host active-spec-box) #f))
+
+(def (moe-host-close! host)
+  (moe-host-close-sliding-only! host)
+  (let ((fr (.@ host full-rt-state)))
+    (when fr (full-rt-worker-close! fr))))
 
 (def (moe-host-swap! host target-slot (slab-override 0) (win-override 0))
   (if (= target-slot 0)
@@ -437,12 +440,12 @@
                                    (cond
                                     ((= op +op-idwr-full-prefill+)
                                      (full-rt-worker-handle-prefill! host (.@ host full-rt-state) conn req seq
-                                       (lambda () (moe-host-close! host))))
+                                       (lambda () (moe-host-close-sliding-only! host))))
                                     ((= op +op-idwr-full-step+)
                                      (full-rt-worker-handle-step! host (.@ host full-rt-state) conn req seq))
                                     ((= op +op-idwr-full-stream+)
                                      (full-rt-worker-handle-stream! host (.@ host full-rt-state) conn req seq
-                                       (lambda () (moe-host-close! host))))
+                                       (lambda () (moe-host-close-sliding-only! host))))
                                     (else
                                      (let ((rep
                                              (cond

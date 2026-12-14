@@ -12,14 +12,25 @@
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (def (%resolve rel)
-  (let lp ((ps '("" "../../../")))
-    (if (null? ps)
-      (error "Worker model file not found" rel)
-      (let ((p (string-append (car ps) rel)))
-        (if (file-exists? p) p (lp (cdr ps)))))))
+  (let* ((env-root (getenv "KONTINUUM_MODELS_ROOT" #f))
+         (prefix ".cache/models/")
+         (plen (string-length prefix))
+         (env-cand (and (string? env-root)
+                        (fx> (string-length env-root) 0)
+                        (fx>= (string-length rel) plen)
+                        (string=? (substring rel 0 plen) prefix)
+                        (string-append env-root "/" (substring rel plen (string-length rel))))))
+    (if (and env-cand (file-exists? env-cand))
+      env-cand
+      (let lp ((ps '("" "../../../" "../../kontinuum/")))
+        (if (null? ps)
+          (error "Worker model file not found" rel)
+          (let ((p (string-append (car ps) rel)))
+            (if (file-exists? p) p (lp (cdr ps)))))))))
 
 (def (run-moe-worker! (tcp-port : :fixnum))
   (let* ((oj-gguf (%resolve ".cache/models/openjev-4b/backbone-mxfp4.gguf"))
+         (oj-q4   (with-catch (lambda (_) #f) (lambda () (%resolve ".cache/models/openjev-4b/backbone-q4_0.gguf"))))
          (oj-head (%resolve ".cache/models/openjev-4b/decision_head.safetensors"))
          (g4-gguf (%resolve ".cache/models/Gemma-4-26B-A4B/gemma-4-26B_q4_0-it.gguf"))
          (q4-gguf (%resolve ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
@@ -39,9 +50,13 @@
       (unless ok? (error "Worker OpenJev decide failed"))
       (let* ((oj-slot (u32vector-ref om 0))
              (registry
-               (list (cons 1 (list "Gemma-4-26B-A4B" g4-gguf "/tmp/idwr_p24_gemma26b.kidx" 30 832 5 128))
-                     (cons 2 (list "Qwen4-35B-A3B"   q4-gguf "/tmp/idwr_p24_qwen35b_s1.kidx" 40 600 8 256
-                                   q4-ple "/tmp/idwr_p30_qwen35b_s2_ple.kidx"))))
+               (append
+                 (list (cons 1 (list "Gemma-4-26B-A4B" g4-gguf "/tmp/idwr_p24_gemma26b.kidx" 30 832 5 128))
+                       (cons 2 (list "Qwen4-35B-A3B"   q4-gguf "/tmp/idwr_p24_qwen35b_s1.kidx" 40 600 8 256
+                                     q4-ple "/tmp/idwr_p30_qwen35b_s2_ple.kidx")))
+                 (if oj-q4
+                   (list (cons 3 (list "OpenJEV-4B" oj-q4 "/tmp/idwr_openjev4b.kidx" 32 256 8 0)))
+                   '())))
              (oj-decide-fn
                (lambda (task-tok)
                  (let-values (((ok2? op2 om2 _st2)

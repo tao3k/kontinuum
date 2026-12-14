@@ -584,12 +584,15 @@
   (and (string? dir)
        (host-storage-file-exists? dir)
        (eq? (host-file-info-type (host-storage-file-info dir)) 'directory)
-       (let lp ((entries (host-storage-directory-files dir)))
+       ;; Deterministic lexicographic min selects shard `00001-of-NNNNN.gguf`
+       ;; (which owns `tokenizer.ggml.tokens`) regardless of filesystem `readdir` order.
+       (let lp ((entries (host-storage-directory-files dir)) (best #f))
          (cond
-          ((null? entries) #f)
+          ((null? entries) (and best (host-storage-path-expand best dir)))
           ((%gguf-file? (car entries))
-           (host-storage-path-expand (car entries) dir))
-          (else (lp (cdr entries)))))))
+           (let ((name (car entries)))
+             (lp (cdr entries) (if (or (not best) (string<? name best)) name best))))
+          (else (lp (cdr entries) best))))))
 
 (def (%discover-gguf-under-root root-dir match-substr)
   (and (string? root-dir)

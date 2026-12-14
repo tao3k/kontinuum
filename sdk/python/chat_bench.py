@@ -41,7 +41,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 import urllib.request
 
 _USE_GNU_READLINE = False
@@ -84,28 +84,36 @@ import httpx
 try:
     from chat_bench_presets import (
         DEFAULT_SERVE_BIN,
+        GEMMA4_GGUF,
         PRESETS,
+        QWEN4_GGUF,
         REPO_ROOT,
         PresetSpec,
         build_server_env,
         choose_auto_preset,
+        discover_models_root,
         discover_toolchain_gerbil_home,
         preset_missing_paths,
         print_presets,
+        resolve_default_serve_bin,
         resolve_repo_path,
         should_use_serve_dev,
     )
 except ImportError:
     from .chat_bench_presets import (
         DEFAULT_SERVE_BIN,
+        GEMMA4_GGUF,
         PRESETS,
+        QWEN4_GGUF,
         REPO_ROOT,
         PresetSpec,
         build_server_env,
         choose_auto_preset,
+        discover_models_root,
         discover_toolchain_gerbil_home,
         preset_missing_paths,
         print_presets,
+        resolve_default_serve_bin,
         resolve_repo_path,
         should_use_serve_dev,
     )
@@ -184,12 +192,36 @@ class ManagedServer:
             missing = preset_missing_paths(self.spec)
             if missing:
                 raise FileNotFoundError(f"Missing model file(s) for `{self.spec.name}`: {', '.join(missing)}")
+            models_root = self.env.get("KONTINUUM_MODELS_ROOT") or (
+                str(discover_models_root()) if discover_models_root() is not None else ".cache/models"
+            )
+            gemma_gguf = str(resolve_repo_path(GEMMA4_GGUF))
+            qwen_gguf = str(resolve_repo_path(QWEN4_GGUF))
+            use_dev = should_use_serve_dev(self.serve_bin, self.explicit_bin, self.force_serve_dev)
+            if not use_dev and self.serve_bin.is_file() and self.serve_bin.name == "kontinuum":
+                cmd = [
+                    str(self.serve_bin),
+                    self.gambit_opts,
+                    "gateway",
+                    str(self.port),
+                    "--model-root",
+                    models_root,
+                    "--gemma-gguf",
+                    gemma_gguf,
+                    "--qwen-gguf",
+                    qwen_gguf,
+                ]
+                return cmd, f"idwr-sse [aot] ({self.spec.default_model}, worker_port={self.port + 1})"
             if self.toolchain_home is None:
                 raise FileNotFoundError(
-                    "Actor-Fanout `gxi` not found (checked ../gerbil-smp-kontinuum/build and ../gerbil-smp/build)"
+                    "Actor-Fanout `gxi` not found (set GERBIL_HOME / KONTINUUM_TOOLCHAIN_GERBIL_BIN or put `gxi` on PATH)"
                 )
             gxi = str(self.toolchain_home / "bin" / "gxi")
-            expr = f'(import :tao3k/kontinuum/server/delimited-control/cli) (main "serve" "{self.port}")'
+            expr = (
+                "(import :tao3k/kontinuum/server/delimited-control/cli) "
+                f'(main "serve" "{self.port}" "--model-root" {json.dumps(models_root)} '
+                f'"--gemma-gguf" {json.dumps(gemma_gguf)} "--qwen-gguf" {json.dumps(qwen_gguf)})'
+            )
             return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse ({self.spec.default_model}, worker_port={self.port + 1})"
 
         model_rel = self.env.get("KONTINUUM_MODEL_DIR", "")
@@ -216,6 +248,8 @@ class ManagedServer:
                 f"Missing server binary: {self.serve_bin} (run `just build-serve` or `just build-serve-libs`)"
             )
         label = f"{model_rel} [aot, backend={self.env.get('KONTINUUM_BACKEND')}, spec={self.env.get('KONTINUUM_SELF_SPEC')}]"
+        if self.serve_bin.name == "kontinuum":
+            return [str(self.serve_bin), self.gambit_opts, "serve"], label
         return [str(self.serve_bin), self.gambit_opts], label
 
     def start(self) -> str:
@@ -317,12 +351,12 @@ def list_server_models(client: OpenAI) -> List[str]:
 def resolve_model(client: OpenAI, requested: Optional[str], preferred: Optional[str] = None) -> str:
     if requested:
         return requested
-    available = list_server_models(client)
-    if preferred and preferred in available:
+    if preferred:
         return preferred
+    available = list_server_models(client)
     if available:
         return available[0]
-    return preferred or "kontinuum"
+    return "kontinuum"
 
 
 def _fetch_json(url: str) -> Optional[Dict[str, object]]:
@@ -525,12 +559,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default="auto",
         help="Auto-launched local model preset (default: auto-detect cached model)",
     )
-    p.add_argument("--serve-bin", default=None, help=f"Path to `kontinuum-serve` binary (default: {DEFAULT_SERVE_BIN})")
-    p.add_argument("--serve-dev", action="store_true", help="Force `server/http-plane/kontinuum-serve.ss` via Actor-Fanout `gxi` (.gerbil/smp-lib)")
+    p.add_argument("--serve-bin", default=None, help=f"Path to unified `kontinuum` binary (default: {DEFAULT_SERVE_BIN})")
+    p.add_argument("--serve-dev", action="store_true", help="Force Actor-Fanout `gxi` dev mode (server/http-plane/kontinuum.ss)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
     p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
-    p.add_argument("--gambit-opts", default="-:p4,max-heap=2G", help="Gambit runtime options")
+    p.add_argument("--gambit-opts", default="-:p4,max-heap=6G,debug=q", help="Gambit runtime options")
     p.add_argument("--server-log", default=None, help="Optional file path to mirror server stdout/stderr")
     # Optional preset overrides
     p.add_argument("--model-dir", default=None, help="Override KONTINUUM_MODEL_DIR")
@@ -576,8 +610,13 @@ class _CloseConnTransport(httpx.HTTPTransport):
 
 def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> OpenAI:
     if not is_idwr:
-        return OpenAI(base_url=base_url, api_key=api_key)
-    return OpenAI(base_url=base_url, api_key=api_key, http_client=httpx.Client(transport=_CloseConnTransport()))
+        return OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
+    return OpenAI(
+        base_url=base_url,
+        api_key=api_key,
+        timeout=300.0,
+        http_client=httpx.Client(transport=_CloseConnTransport(), timeout=300.0),
+    )
 
 
 def run_chat_session(
@@ -593,6 +632,7 @@ def run_chat_session(
     stream = not args.no_stream
     max_tokens = min(args.max_tokens, 1024) if (is_idwr and args.max_tokens > 1024) else args.max_tokens
     temperature = args.temperature
+    strategy = args.strategy
 
     def init_messages() -> List[Dict[str, str]]:
         return [{"role": "system", "content": args.system}] if args.system else []
@@ -631,7 +671,10 @@ def run_chat_session(
     )
     if is_idwr:
         print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
-    print("Commands: /models, /model <id>, /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /help, /quit\n")
+    print(
+        "Commands: /models, /model <id>, /strategy <name>, /reset, /stats, /metrics, "
+        "/logs, /max <N>, /temp <F>, /stream, /help, /quit\n"
+    )
 
     while True:
         try:
@@ -652,7 +695,10 @@ def run_chat_session(
             print("[history cleared]\n")
             continue
         if user_text == "/help":
-            print("Commands: /models, /model <id>, /reset, /stats, /metrics, /logs, /max <N>, /temp <F>, /stream, /quit\n")
+            print(
+                "Commands: /models, /model <id>, /strategy <name>, /reset, /stats, /metrics, "
+                "/logs, /max <N>, /temp <F>, /stream, /quit\n"
+            )
             continue
         if user_text == "/models":
             avail = list_server_models(client)
@@ -663,6 +709,11 @@ def run_chat_session(
             if target:
                 model = target
                 print(f"[model={model}]\n")
+            continue
+        if user_text.startswith("/strategy "):
+            target = user_text.split(None, 1)[1].strip()
+            strategy = None if target in ("", "default", "none") else target
+            print(f"[strategy={strategy or 'default'}]\n")
             continue
         if user_text == "/metrics":
             print_server_metrics(base_url)
@@ -717,6 +768,7 @@ def run_chat_session(
                 stream,
                 args.completions and not is_idwr,
                 include_usage_opt=not is_idwr,
+                decode_strategy=strategy,
             )
         except KeyboardInterrupt:
             print("\n[interrupted]\n")
@@ -755,7 +807,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     port = args.port if args.port > 0 else pick_free_port(args.host, adjacent_pair=(spec.engine == "idwr-sse"))
     env = build_server_env(args, spec, port, toolchain_home)
     explicit_bin = args.serve_bin is not None
-    serve_bin = Path(args.serve_bin) if explicit_bin else DEFAULT_SERVE_BIN
+    serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 
     server = ManagedServer(
         spec=spec,
