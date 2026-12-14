@@ -7,6 +7,7 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
+        (prefix-in "information-certificate.ss" ic.)
         (prefix-in "objects.ss" impl.)
         (prefix-in "six-law-routing.ss" slr.))
 
@@ -34,6 +35,8 @@
           compute-spectral-replay-horizon: impl.compute-spectral-replay-horizon
           six-law-routed-blocklist-admit?: slr.six-law-routed-blocklist-admit?
           six-law-plan-attention-dispatch: slr.six-law-plan-attention-dispatch
+          cert-admit-anchor-first-super32?: ic.cert-admit-anchor-first-super32?
+          cert-effective-super32-cutoff: ic.cert-effective-super32-cutoff
           make-super32-attention-stage: impl.make-super32-attention-stage
           make-chunked-gdn-stage: impl.make-chunked-gdn-stage
           prototypes: (.o base-layer: impl.SequenceMixingLayer.
@@ -46,8 +49,14 @@
                           spectral-gdn: impl.SpectralChunkedGdnRecurrence.
                           actuator-port: impl.EpistemicAttentionActuatorPort.
                           boundary-contract: impl.EpistemicAttentionBoundaryContract.
-                          six-law-attention: slr.SixLawAttentionPolicy.)
+                          six-law-attention: slr.SixLawAttentionPolicy.
+                          information-certificate: ic.InformationCertificate.
+                          zero-ulp-exact-cert: ic.ZeroUlpExactCert.
+                          argmax-invariant-cert: ic.ArgmaxInvariantCert.
+                          bounded-kl-cert: ic.BoundedKlCert.
+                          canonical-quotient-cert: ic.CanonicalQuotientCert.)
           contracts: (.o sequence-mixing-layer: impl.SequenceMixingLayerContract
                          dispatch-spec: impl.EpistemicAttnDispatchSpecType
-                         six-law-dispatch-plan: slr.SixLawAttentionDispatchPlanType)))
+                         six-law-dispatch-plan: slr.SixLawAttentionDispatchPlanType
+                         information-certificate: ic.InformationCertificateType)))
   features: (.o))

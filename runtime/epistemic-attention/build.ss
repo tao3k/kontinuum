@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("interface"
+      '("information-certificate"
+        "interface"
         "objects"
         "six-law-routing"
         "types")))

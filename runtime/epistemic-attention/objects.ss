@@ -22,7 +22,6 @@
         (only-in :clan/poo/number Integer))
 
 (export +epistemic-attn-contract-version+
-        +epistemic-attn-max-blocks+
         +epistemic-attn-max-heads+
         (struct-out epistemic-attn-dispatch-spec)
         (struct-out head-role-split-plan)
@@ -52,7 +51,6 @@
         make-chunked-gdn-stage)
 
 (def +epistemic-attn-contract-version+ 1)
-(def +epistemic-attn-max-blocks+       2048)
 (def +epistemic-attn-max-heads+        64)
 
 ;;; Typed final descriptor emitted by Plane-2 Epistemic Attention -> Plane-3 actuator.
@@ -83,7 +81,7 @@
    (local-head-count     : :fixnum)
    (anchor-first?        : :boolean)
    (emit-epistemic-mass? : :boolean)
-   (kv-bandwidth-bps     : :fixnum))
+   (kv-bpat-bps          : :fixnum))
   id: tao3k/kontinuum#head-role-split-plan
   transparent: #t
   final: #t)
@@ -124,7 +122,7 @@
   block-tokens: 32
   sink-blocks: 2
   local-blocks: 2
-  max-blocks: +epistemic-attn-max-blocks+
+  scale-free-blocks?: #t
   max-batch: 512
   amx-prefill-min-batch: 8
   max-chunk-tokens: 32
@@ -140,7 +138,7 @@
     (lambda (block-domain wave-domain seq-ver blk-idx n-blocks interval-ub threshold)
       ;; Fail-closed: Weaver tenant + 2-bit Seqlock BEFORE sink/local pinning!
       (and (.call SuperWarpSparseAttention. .eligible? block-domain wave-domain seq-ver)
-           (> n-blocks 0) (< blk-idx n-blocks) (<= n-blocks max-blocks)
+           (> n-blocks 0) (< blk-idx n-blocks)
            (or (< blk-idx sink-blocks)
                (>= (+ blk-idx local-blocks) n-blocks)
                (>= interval-ub threshold))))
@@ -154,8 +152,8 @@
       (and (> batch-tokens 0) (<= batch-tokens max-batch)
            (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
            (= (modulo n-q-heads n-kv-heads) 0)
-           (> n-blocks 0) (<= n-blocks max-blocks)
-           (or (= head-dim 64) (= head-dim 128) (= head-dim 256))
+           (> n-blocks 0)
+           (or (= head-dim 64) (= head-dim 128) (= head-dim 256) (= head-dim 512))
            (> wave-domain 0))))
 
 (.def (ChunkedWyGdnRecurrence. @ SequenceMixingLayer.)
@@ -294,7 +292,7 @@
               (if (= (bitwise-and (arithmetic-shift retrieval-mask (- i)) 1) 1)
                 (+ acc 1)
                 acc)))))
-  .estimate-kv-bandwidth-bps:
+  .estimate-kv-bpat-bps:
     (lambda (n-q-heads ret-heads n-blocks sink-blocks local-blocks)
       (if (or (<= n-q-heads 0) (<= n-blocks 0))
         10000
@@ -315,18 +313,18 @@
   => head-role-split-plan
   (unless (and (> n-q-heads 0) (> n-kv-heads 0) (<= n-kv-heads n-q-heads)
                (= (modulo n-q-heads n-kv-heads) 0)
-               (> n-blocks 0) (<= n-blocks +epistemic-attn-max-blocks+)
+               (> n-blocks 0)
                (>= sink-blocks 0) (<= sink-blocks n-blocks)
                (>= local-blocks 0) (<= local-blocks n-blocks)
                (.call HeadRoleSplitPolicy. .valid-mask? n-q-heads retrieval-head-mask))
     (error "Invalid HeadRoleSplitPolicy plan bounds" n-q-heads n-blocks retrieval-head-mask))
   (let* ((ret-cnt (.call HeadRoleSplitPolicy. .popcount-mask n-q-heads retrieval-head-mask))
          (loc-cnt (- n-q-heads ret-cnt))
-         (bw-bps (.call HeadRoleSplitPolicy. .estimate-kv-bandwidth-bps
-                        n-q-heads ret-cnt n-blocks sink-blocks local-blocks)))
+         (bpat-bps (.call HeadRoleSplitPolicy. .estimate-kv-bpat-bps
+                          n-q-heads ret-cnt n-blocks sink-blocks local-blocks)))
     (make-head-role-split-plan n-q-heads n-kv-heads n-blocks sink-blocks local-blocks
                                retrieval-head-mask ret-cnt loc-cnt
-                               anchor-first? emit-epistemic-mass? bw-bps)))
+                               anchor-first? emit-epistemic-mass? bpat-bps)))
 
 (.def EpistemicEpilogueChannel.
   sink-collapse-threshold-bps: 8500

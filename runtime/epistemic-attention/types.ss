@@ -25,13 +25,19 @@
                spectral-gdn: [Object]
                actuator-port: [Object]
                boundary-contract: [Object]
-               six-law-attention: [Object])
+               six-law-attention: [Object]
+               information-certificate: [Object]
+               zero-ulp-exact-cert: [Object]
+               argmax-invariant-cert: [Object]
+               bounded-kl-cert: [Object]
+               canonical-quotient-cert: [Object])
        sealed: #t))
 
 (define-type EpistemicAttentionContractsType
   (.cc (Record sequence-mixing-layer: [Type]
                dispatch-spec: [Type]
-               six-law-dispatch-plan: [Type])
+               six-law-dispatch-plan: [Type]
+               information-certificate: [Type])
        sealed: #t))
 
 (define-type EpistemicAttentionScopeType
@@ -50,6 +56,8 @@
                compute-spectral-replay-horizon: [ProcedureType]
                six-law-routed-blocklist-admit?: [ProcedureType]
                six-law-plan-attention-dispatch: [ProcedureType]
+               cert-admit-anchor-first-super32?: [ProcedureType]
+               cert-effective-super32-cutoff: [ProcedureType]
                make-super32-attention-stage:
                  [(.cc Function. inputs: [] optional: [Object] outputs: [Object])]
                make-chunked-gdn-stage:

@@ -1,0 +1,267 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Law 7: Continuous POO/CLOS-MOP `InformationCertificate.` Lattice
+;;; (`runtime/epistemic-attention/information-certificate.ss`, RFC-0006 & ADR-0246).
+;;;
+;;; Formal Proofs: `CertifiedContinuumSuper32Safety.lean` (Theorems C-1..C-8 &
+;;; `[RED-NEG-C-1..5]`) + `ics_certified_continuum_super32_spec.qnt`.
+;;;
+;;; Abolishes the binary Dual-Mode false dichotomy (`strict => flat brute-force`
+;;; vs `approx => lossy fixed-M truncation`) by expressing precision tolerance as
+;;; a first-class composable POO algebraic lattice governing ONE unified GPU
+;;; kernel ("Order by Information, Stop by Certificate"):
+;;;   - `ZeroUlpExactCert.` (`eps = 0`): DOES admit 1-CB GPU Anchor-First
+;;;     Directed-Affine Super32 Annihilation at exact cumulative machine-epsilon
+;;;     cutoff (`Theorem C-2`, `[RED-NEG-C-1]` cured!).
+;;;   - `ArgmaxInvariantCert.` (`eps_mass`): dynamic cutoff bounding total
+;;;     omitted mass strictly below top-1 logit margin (`0` hardcoded `M`).
+;;;   - `BoundedKlCert.` (`delta`): dynamic cutoff bounding total omitted tail
+;;;     probability `<= delta` (`0` hardcoded `M`).
+;;;   - `CanonicalQuotientCert.`: exact over equivalence quotient `V / N`.
+;;;
+;;; Strictly pure Gerbil-POO: ZERO C/FFI, ZERO raw mutexes, ZERO mutable globals.
+
+(import (only-in :clan/poo/object .def .o .@ .call .has? object?)
+        (only-in :clan/poo/type Type. define-type))
+
+(export
+  InformationCertificateType
+  InformationCertificate.
+  ZeroUlpExactCert.
+  ArgmaxInvariantCert.
+  BoundedKlCert.
+  CanonicalQuotientCert.
+  information-certificate?
+  make-argmax-invariant-cert
+  make-bounded-kl-cert
+  coerce-information-certificate
+  cert-ceil-log2
+  cert-cumulative-exact-cutoff
+  cert-effective-super32-cutoff
+  cert-effective-super32-z-alpha
+  cert-effective-super32-eps-mass
+  cert-admit-anchor-first-super32?
+  cert-effective-kv-bpat-bytes
+  cert-admit-lossy-blocklist?
+  cert-admit-lossy-oopp-drop?)
+
+;; Exact integer `ceil(log2(max(1, n)))` matching Lean 4 `ceilLog2`.
+(def (cert-ceil-log2 (n : :fixnum)) => :fixnum
+  (if (fx<= n 1)
+    0
+    (let lp ((v (fx- n 1)) (bits 0))
+      (if (fx= v 0)
+        bits
+        (lp (fxarithmetic-shift-right v 1) (fx+ bits 1))))))
+
+;; Exact `0-ULP` cumulative annihilation cutoff in nats (`Theorem C-2`, `RFC-0005`
+;; Gap 1A): base `22.0` (quarter-ULP + FP16 midpoint guard) + `4.0` value margin
+;; + `0.694 * ceil_log2(seq-len)` outward-rounded block-mass shift.
+(def (cert-cumulative-exact-cutoff (seq-len : :fixnum)) => :flonum
+  (fl+ 26.0 (fl* 0.694 (exact->inexact (cert-ceil-log2 (fxmax 1 seq-len))))))
+
+;; Dynamic directional extreme-value cutoff calibrated to `ln(1 / eps_mass)`
+;; (ZERO `sqrt(D)` dimensionality blowup under `(K_mu, K_var)` directional
+;; variance!), clamped strictly inside `[2.0, exact-cut]` so lattice
+;; monotonicity holds unconditionally across all sequence lengths.
+(def (%bounded-mass-cutoff (seq-len : :fixnum)
+                           (eps-mass : :flonum)
+                           (max-slack : :flonum)) => :flonum
+  (let* ((exact-cut (cert-cumulative-exact-cutoff seq-len))
+         (safe-eps  (flmax 1.0e-12 (flmin 0.5 eps-mass)))
+         ;; Tail-mass threshold `ln(1 / safe-eps)` scaled smoothly by `eps-mass`
+         (dyn-cut   (flmax 2.0 (fllog (fl/ 1.0 safe-eps))))
+         (lo-floor  (flmax 2.0 (fl- exact-cut max-slack))))
+    (flmin exact-cut (flmax lo-floor dyn-cut))))
+
+(.def InformationCertificate.
+  certificate-tag: 'information-certificate
+  kind: 'abstract-information-certificate
+  eps-mass-bound: 0.0
+  z-alpha: 1.0e6
+  exact-zero-ulp?: #t
+  admits-anchor-first-annihilation?: #t
+  admits-lossy-blocklist?: #f
+  admits-lossy-oopp-drop?: #f
+  requires-uniform-kv-slab?: #t
+  max-slack-nats: 0.0
+  .super32-z-alpha:
+    (lambda (self) (.@ self z-alpha))
+  .super32-cutoff:
+    (lambda (self seq-len)
+      (cert-cumulative-exact-cutoff seq-len)))
+
+(.def (ZeroUlpExactCert. @ InformationCertificate.)
+  kind: 'zero-ulp-exact
+  eps-mass-bound: 0.0
+  z-alpha: 1.0e6
+  exact-zero-ulp?: #t
+  admits-anchor-first-annihilation?: #t
+  admits-lossy-blocklist?: #f
+  admits-lossy-oopp-drop?: #f
+  requires-uniform-kv-slab?: #t
+  max-slack-nats: 0.0
+  .super32-cutoff:
+    (lambda (self seq-len)
+      (cert-cumulative-exact-cutoff seq-len)))
+
+(.def (ArgmaxInvariantCert. @ InformationCertificate.)
+  kind: 'argmax-invariant
+  eps-mass-bound: 5.0e-4
+  z-alpha: 3.5
+  exact-zero-ulp?: #f
+  admits-anchor-first-annihilation?: #t
+  admits-lossy-blocklist?: #t
+  admits-lossy-oopp-drop?: #t
+  requires-uniform-kv-slab?: #f
+  max-slack-nats: 32.0
+  .super32-cutoff:
+    (lambda (self seq-len)
+      (%bounded-mass-cutoff seq-len (.@ self eps-mass-bound) (.@ self max-slack-nats))))
+
+(.def (BoundedKlCert. @ InformationCertificate.)
+  kind: 'bounded-kl
+  eps-mass-bound: 2.0e-2
+  z-alpha: 2.5
+  exact-zero-ulp?: #f
+  admits-anchor-first-annihilation?: #t
+  admits-lossy-blocklist?: #t
+  admits-lossy-oopp-drop?: #t
+  requires-uniform-kv-slab?: #f
+  max-slack-nats: 36.0
+  .super32-cutoff:
+    (lambda (self seq-len)
+      (%bounded-mass-cutoff seq-len (.@ self eps-mass-bound) (.@ self max-slack-nats))))
+
+(.def (CanonicalQuotientCert. @ InformationCertificate.)
+  kind: 'canonical-quotient
+  eps-mass-bound: 5.0e-4
+  z-alpha: 3.5
+  exact-zero-ulp?: #f
+  admits-anchor-first-annihilation?: #t
+  admits-lossy-blocklist?: #t
+  admits-lossy-oopp-drop?: #t
+  requires-uniform-kv-slab?: #f
+  max-slack-nats: 32.0
+  .super32-cutoff:
+    (lambda (self seq-len)
+      (%bounded-mass-cutoff seq-len (.@ self eps-mass-bound) (.@ self max-slack-nats))))
+
+(def (information-certificate? x) => :boolean
+  (and (object? x)
+       (.has? x certificate-tag)
+       (eq? (.@ x certificate-tag) 'information-certificate)))
+
+(define-type (InformationCertificateType @ Type.)
+  .element?: information-certificate?)
+
+(def (make-argmax-invariant-cert eps-mass: (eps-val : :flonum := 5.0e-4)
+                                 z-alpha: (z-val : :flonum := 3.5)
+                                 max-slack-nats: (slack-val : :flonum := 32.0))
+  (.o (:: @ ArgmaxInvariantCert.)
+      eps-mass-bound: (flmax 1.0e-9 (flmin 0.25 eps-val))
+      z-alpha: (flmax 1.5 (flmin 12.0 z-val))
+      max-slack-nats: (flmax 0.0 (flmin 40.0 slack-val))))
+
+(def (make-bounded-kl-cert delta: (delta-val : :flonum := 2.0e-2)
+                           z-alpha: (z-val : :flonum := 2.5)
+                           max-slack-nats: (slack-val : :flonum := 36.0))
+  (.o (:: @ BoundedKlCert.)
+      eps-mass-bound: (flmax 1.0e-6 (flmin 0.5 delta-val))
+      z-alpha: (flmax 1.0 (flmin 12.0 z-val))
+      max-slack-nats: (flmax 0.0 (flmin 40.0 slack-val))))
+
+;; Coerce an `InformationCertificate.` or compatibility symbol at API boundaries.
+;; Unknown values fail closed to `ZeroUlpExactCert.`.
+(def (coerce-information-certificate cert-or-sym)
+  (cond
+    ((information-certificate? cert-or-sym) cert-or-sym)
+    ((eq? cert-or-sym 'zero-ulp-exact) ZeroUlpExactCert.)
+    ((eq? cert-or-sym 'argmax-invariant) ArgmaxInvariantCert.)
+    ((eq? cert-or-sym 'bounded-kl) BoundedKlCert.)
+    ((eq? cert-or-sym 'canonical-quotient) CanonicalQuotientCert.)
+    ((eq? cert-or-sym 'star-causal-routed-top-m) BoundedKlCert.)
+    (else ZeroUlpExactCert.)))
+
+(def (cert-effective-super32-cutoff cert (seq-len : :fixnum)) => :flonum
+  (let* ((c (coerce-information-certificate cert))
+         (v (.call c .super32-cutoff c seq-len)))
+    (:- (if (flonum? v) v (exact->inexact v)) :flonum)))
+
+(def (cert-effective-super32-z-alpha cert) => :flonum
+  (let* ((c (coerce-information-certificate cert))
+         (v (.call c .super32-z-alpha c)))
+    (:- (if (flonum? v) v (exact->inexact v)) :flonum)))
+
+(def (cert-effective-super32-eps-mass cert) => :flonum
+  (let* ((c (coerce-information-certificate cert))
+         (v (.@ c eps-mass-bound)))
+    (:- (if (flonum? v) v (exact->inexact v)) :flonum)))
+
+(def (cert-admit-lossy-blocklist? cert) => :boolean
+  (let ((c (coerce-information-certificate cert)))
+    (and (.@ c admits-lossy-blocklist?) #t)))
+
+(def (cert-admit-lossy-oopp-drop? cert) => :boolean
+  (let ((c (coerce-information-certificate cert)))
+    (and (.@ c admits-lossy-oopp-drop?) #t)))
+
+;; Formal Theorems C-2 & C-8 (`CertifiedContinuumSuper32Safety.lean`):
+;; Unified Single-Kernel GPU Anchor-First Certified Super32 Admission Predicate.
+;; Admits ALL certificates — INCLUDING `ZeroUlpExactCert.` (`eps = 0`)! — when:
+;;   1. `batch == 1` & `is-tree == 0`
+;;   2. Global linear unwrapped KV (`swa-window == 0`, `1 <= seq-len <= kv-cap`)
+;;   3. Fresh envelope write & compaction epochs + `indexed-n-kv == seq-len`
+;;   4. `applied-cutoff >= cert-effective-super32-cutoff(cert, seq-len)` (fail-closed!)
+;;   5. Maxwell's Demon short-context & envelope cost guards (`n-blocks > sink + local + 2`
+;;      and `env-bytes-per-block < kv-bytes-per-block`).
+(def (cert-admit-anchor-first-super32?
+       cert
+       (swa-window : :fixnum)
+       (batch : :fixnum)
+       (is-tree : :fixnum)
+       (seq-len : :fixnum)
+       (kv-cap : :fixnum)
+       (sink-blocks : :fixnum)
+       (local-blocks : :fixnum)
+       (kv-write-epoch : :fixnum)
+       (env-epoch : :fixnum)
+       (kv-compaction-epoch : :fixnum)
+       (env-compaction-epoch : :fixnum)
+       (indexed-n-kv : :fixnum)
+       (applied-cutoff : :flonum)
+       (kv-bytes-per-block : :fixnum)
+       (env-bytes-per-block : :fixnum)) => :boolean
+  (let* ((c       (coerce-information-certificate cert))
+         (n-blks  (if (fx> seq-len 0) (fxquotient (fx+ seq-len 31) 32) 0))
+         (min-cut (cert-effective-super32-cutoff c seq-len)))
+    (and (.@ c admits-anchor-first-annihilation?)
+         (fx= batch 1)
+         (fx= is-tree 0)
+         (fx= swa-window 0)
+         (fx>= seq-len 1)
+         (fx<= seq-len kv-cap)
+         (fx= env-epoch kv-write-epoch)
+         (fx= env-compaction-epoch kv-compaction-epoch)
+         (fx= indexed-n-kv seq-len)
+         (fl>= applied-cutoff (fl- min-cut 1.0e-5))
+         (fx> n-blks (fx+ sink-blocks (fx+ local-blocks 2)))
+         (fx< env-bytes-per-block kv-bytes-per-block))))
+
+;; Exact KV `BPAT` accounting (`Theorem C-8`):
+;; Includes BOTH evaluated KV blocks AND full `[K_min, K_max]` observer envelope!
+(def (cert-effective-kv-bpat-bytes
+       (admitted? : :boolean)
+       (n-blocks : :fixnum)
+       (skipped-blocks : :fixnum)
+       (kv-bytes-per-block : :fixnum)
+       (env-bytes-per-block : :fixnum)) => :integer
+  (let ((nb (fxmax 0 n-blocks))
+        (sk (fxmax 0 (fxmin (fxmax 0 n-blocks) skipped-blocks)))
+        (kb (fxmax 0 kv-bytes-per-block))
+        (eb (fxmax 0 env-bytes-per-block)))
+    (if admitted?
+      (+ (* (- nb sk) kb) (* nb eb))
+      (* nb kb))))

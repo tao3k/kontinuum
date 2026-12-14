@@ -26,6 +26,10 @@
 
 (import :clan/poo/object
         (only-in :clan/poo/type Type. define-type)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert.
+                 coerce-information-certificate
+                 cert-admit-lossy-oopp-drop?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+
                  +six-law-track-star-causal-routed-top-m+
@@ -93,14 +97,14 @@
 ;;   3. `chunk-tokens >= 64` & `protected-tokens < chunk-tokens` & `layer-count >= 4`
 ;;   4. Maxwell's Demon Observer Cost Guard: `observer-cost-units < saved-compute-units`.
 (def (six-law-oopp-admit-compaction?
-       (routing-track : :symbol)
+       routing-track
        (capturing-emmu-slab? : :boolean)
        (chunk-tokens : :fixnum)
        (protected-tokens : :fixnum)
        (layer-count : :fixnum)
        (observer-cost-units : :fixnum)
        (saved-compute-units : :fixnum)) => :boolean
-  (and (eq? routing-track +six-law-track-star-causal-routed-top-m+)
+  (and (cert-admit-lossy-oopp-drop? routing-track)
        (not capturing-emmu-slab?)
        (fx>= chunk-tokens 64)
        (fx< protected-tokens chunk-tokens)
@@ -135,11 +139,12 @@
                        ((fx>= protected-tokens chunk-tokens) 'all-tokens-spine-protected)
                        (else 'maxwell-observer-cost-exceeds-savings))))
         (make-six-law-oopp-decision
-          routing-track capturing-emmu-slab? admit? (not admit?)
+          (if (symbol? routing-track) routing-track (.@ (coerce-information-certificate routing-track) kind))
+          capturing-emmu-slab? admit? (not admit?)
           observer-cost-units saved-compute-units reason))))
 
 (def (six-law-evaluate-oopp-prefill
-       (routing-track : :symbol)
+       routing-track
        (capturing-emmu-slab? : :boolean)
        (chunk-tokens : :fixnum)
        (protected-tokens : :fixnum)
@@ -230,7 +235,7 @@
        (wave-surprisal-bps : :fixnum)
        (live-avail-mib : :fixnum)
        (pressure-level : :fixnum)
-       (routing-track : :symbol := +six-law-track-flat-strict-zero-ulp+)
+       (routing-track ZeroUlpExactCert.)
        base-cap: (base-cap : :fixnum := 8192)
        gov: (gov ScaleFreeResidencyPrefillGovernor.)) => six-law-residency-plan
   (.call ScaleFreeResidencyPrefillGovernor. .plan

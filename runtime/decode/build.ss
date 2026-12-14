@@ -166,6 +166,7 @@
         "persistent-megakernel-matcher"
         "persistent-megakernel-rewriter"
         "prewarm-egraph-autolock"
+        "certified-super32-driver"
         "routed-attention-driver"
         "speculative-draft-engine"
         "super32-graph-rewriter"

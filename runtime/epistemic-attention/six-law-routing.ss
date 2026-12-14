@@ -21,7 +21,8 @@
 
 (import :clan/poo/object
         (only-in :clan/poo/type Type. define-type)
-        "./objects.ss")
+        "./objects.ss"
+        "./information-certificate.ss")
 
 (export
   +six-law-track-flat-strict-zero-ulp+
@@ -64,14 +65,15 @@
 (define-type (SixLawAttentionDispatchPlanType @ Type.)
   .element?: six-law-attention-dispatch-plan?)
 
-(def (six-law-strict-track? track) => :boolean
-  (not (eq? track +six-law-track-star-causal-routed-top-m+)))
+(def (six-law-strict-track? cert-or-track) => :boolean
+  (let ((c (coerce-information-certificate cert-or-track)))
+    (and (.@ c exact-zero-ulp?) #t)))
 
-(def (six-law-head-role-split-allowed? track) => :boolean
-  (eq? track +six-law-track-star-causal-routed-top-m+))
+(def (six-law-head-role-split-allowed? cert-or-track) => :boolean
+  (cert-admit-lossy-blocklist? cert-or-track))
 
-(def (six-law-strict-zero-ulp-flag? track) => :boolean
-  (six-law-strict-track? track))
+(def (six-law-strict-zero-ulp-flag? cert-or-track) => :boolean
+  (six-law-strict-track? cert-or-track))
 
 (def (six-law-all-blocks-in-bounds? (n-blocks : :fixnum) (kept-blocks : :list)) => :boolean
   (let lp ((xs kept-blocks))
@@ -91,7 +93,7 @@
 ;;   - empty, oversized, or out-of-bounds `kept-blocks`
 ;;   - negative-ROI Maxwell observer cost (`observer-bytes >= saved-kv-bytes`).
 (def (six-law-routed-blocklist-admit?
-       (routing-track : :symbol)
+       routing-track
        (swa-window : :fixnum)
        (batch : :fixnum)
        (is-tree : :fixnum)
@@ -103,7 +105,7 @@
        (kept-blocks : :list)
        (kv-bytes-per-block : :fixnum)
        (observer-bytes : :fixnum)) => :boolean
-  (and (eq? routing-track +six-law-track-star-causal-routed-top-m+)
+  (and (cert-admit-lossy-blocklist? routing-track)
        (fx= swa-window 0)
        (fx= batch 1)
        (fx= is-tree 0)
@@ -129,11 +131,14 @@
 
 (.def (SixLawAttentionPolicy. @ AnchorFirstSuperWarpAttention.)
   kind: 'six-law-thermodynamic-super32-attn
+  default-certificate: ZeroUlpExactCert.
   default-track: +six-law-track-flat-strict-zero-ulp+
   scale-free-corpus?: #t
   .strict-track?: six-law-strict-track?
   .head-role-split-allowed?: six-law-head-role-split-allowed?
   .strict-zero-ulp-flag?: six-law-strict-zero-ulp-flag?
+  .admit-certified-super32?: cert-admit-anchor-first-super32?
+  .effective-super32-cutoff: cert-effective-super32-cutoff
   .admit-routed-blocklist?:
     (lambda (track swa-win batch is-tree kv-ep rt-ep kv-cep rt-cep
                    n-blocks kept-blocks kv-bpb obs-bytes)
@@ -168,7 +173,8 @@
                         (fl/ (exact->inexact full-b) (exact->inexact eff-b))
                         1.0)))
         (make-six-law-attention-dispatch-plan
-          track swa-win n-q n-kv n-blocks
+          (if (symbol? track) track (.@ (coerce-information-certificate track) kind))
+          swa-win n-q n-kv n-blocks
           (if admit? kept-blocks '())
           (if admit? klen n-blocks)
           admit?
@@ -177,7 +183,7 @@
           full-b eff-b (if admit? obs-bytes 0) (if admit? saved-b 0) ratio reason))))
 
 (def (six-law-plan-attention-dispatch
-       (routing-track : :symbol)
+       routing-track
        (n-q-heads : :fixnum)
        (n-kv-heads : :fixnum)
        (swa-window : :fixnum)
