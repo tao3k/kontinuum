@@ -10,7 +10,8 @@
 ;;; the single binary GGML wire-dtype codec, and quantization block geometry
 ;;; delegated directly to `Std.Types`'s open `DTypeProto.` hierarchy (SSOT).
 
-(import :std/sync/spinlock
+(import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :clan/poo/object .def .o .@ .cc .call .ref .slot? object?)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
@@ -67,17 +68,16 @@
 
 (.def (SpinlockMemoizedMixin. self [AlgorithmEngineBase.])
   make-memo-cache: (lambda ()
-                     (cons (SpinLock) (make-hash-table)))
+                     (make-atomic-box (make-concurrent-table)))
   memo-ref-or-compute: (lambda (cache key thunk)
-                         (let ((lk (car cache))
-                               (ht (cdr cache)))
-                           (let ((hit (with-spin-lock lk (lambda () (hash-get ht key)))))
-                             (or hit
-                                 (let ((val (thunk)))
-                                   (with-spin-lock lk (lambda () (hash-put! ht key val)))
-                                   val)))))
+                         (let* ((tbl (atomic-box-ref cache (memory-order acquire)))
+                                (hit (concurrent-table-ref tbl key #f)))
+                           (or hit
+                               (let ((val (thunk)))
+                                 (concurrent-table-set! tbl key val)
+                                 val))))
   memo-clear!: (lambda (cache)
-                 (with-spin-lock (car cache) (lambda () (hash-clear! (cdr cache))))
+                 (atomic-box-set! cache (make-concurrent-table) (memory-order release))
                  (void)))
 
 ;; -------------------------------------------------------------------------

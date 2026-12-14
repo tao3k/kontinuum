@@ -16,11 +16,10 @@
 ;;;   - Smooth compute/memory overlap + Little's Law SRAM Occupancy + Register-File
 ;;;     Live-MMA Admissibility Guard parameterized purely by the active
 ;;;     `AcceleratorProfileContract` JSON profile.
-;;;   - Actor-Fanout `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
+;;;   - Wait-free CAS-COW catalog & striped concurrent memoization (`O(1)` hot lookup).
 
 (import (only-in :clan/poo/object .def .o .@ .call .ref)
         :std/sync/atomic
-        :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/pareto-overlap-model
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
@@ -311,7 +310,6 @@
    catalog-indexes)
   final: #t)
 
-(def +tile-engine-lock+ (SpinLock))
 (def +tile-engine-cache+ (.call ParetoOverlapOptimizer. make-memo-cache))
 (def +tile-engine-catalog-box+
   (make-atomic-box (%tile-engine-catalog-state '() #f (make-hash-table))))
@@ -328,62 +326,68 @@
     ht))
 
 (def (%catalog-candidates-for catalog-key descs op-kind dtype)
-  (let ((idx (with-spin-lock +tile-engine-lock+
-               (lambda ()
-                 (let* ((st  (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
-                                 %tile-engine-catalog-state))
-                        (cix (%tile-engine-catalog-state-catalog-indexes st)))
-                   (or (hash-get cix catalog-key)
-                       (let* ((built (%build-descriptor-index descs))
-                              (tbl   (if (fx>= (hash-length cix) 64)
+  (let* ((st0 (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
+                  %tile-engine-catalog-state))
+         (idx (or (hash-get (%tile-engine-catalog-state-catalog-indexes st0) catalog-key)
+                  (let ((built (%build-descriptor-index descs)))
+                    (let lp ()
+                      (let* ((st  (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
+                                      %tile-engine-catalog-state))
+                             (cix (%tile-engine-catalog-state-catalog-indexes st))
+                             (hit (hash-get cix catalog-key)))
+                        (if hit
+                          hit
+                          (let ((nxt (if (fx>= (hash-length cix) 64)
                                        (make-hash-table)
-                                       cix)))
-                         (hash-put! tbl catalog-key built)
-                         (unless (eq? tbl cix)
-                           (atomic-box-set!
-                             +tile-engine-catalog-box+
-                             (%tile-engine-catalog-state
-                               (%tile-engine-catalog-state-extra-descs st)
-                               (%tile-engine-catalog-state-index-table st)
-                               tbl)
-                             (memory-order release)))
-                         built)))))))
+                                       (hash-copy cix))))
+                            (hash-put! nxt catalog-key built)
+                            (if (eq? (atomic-box-compare-and-swap!
+                                       +tile-engine-catalog-box+ st
+                                       (%tile-engine-catalog-state
+                                         (%tile-engine-catalog-state-extra-descs st)
+                                         (%tile-engine-catalog-state-index-table st)
+                                         nxt)
+                                       (memory-order acquire-release))
+                                     st)
+                              built
+                              (lp))))))))))
     (or (hash-get idx (cons op-kind dtype)) '())))
 
 (def (%descriptor-candidates-for self op-kind dtype)
-  (let* ((fast-st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
-                      %tile-engine-catalog-state))
-         (idx (or (%tile-engine-catalog-state-index-table fast-st)
-                  (with-spin-lock +tile-engine-lock+
-                    (lambda ()
-                      (let ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
-                                    %tile-engine-catalog-state)))
-                        (or (%tile-engine-catalog-state-index-table st)
-                            (let ((built (%build-descriptor-index
-                                           (append (%tile-engine-catalog-state-extra-descs st)
-                                                   (.@ self base-catalog)))))
-                              (atomic-box-set!
-                                +tile-engine-catalog-box+
+  (let ((idx (let lp ()
+               (let* ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
+                              %tile-engine-catalog-state))
+                      (it (%tile-engine-catalog-state-index-table st)))
+                 (if it
+                   it
+                   (let ((built (%build-descriptor-index
+                                  (append (%tile-engine-catalog-state-extra-descs st)
+                                          (.@ self base-catalog)))))
+                     (if (eq? (atomic-box-compare-and-swap!
+                                +tile-engine-catalog-box+ st
                                 (%tile-engine-catalog-state
                                   (%tile-engine-catalog-state-extra-descs st)
                                   built
                                   (%tile-engine-catalog-state-catalog-indexes st))
-                                (memory-order release))
-                              built))))))))
+                                (memory-order acquire-release))
+                              st)
+                       built
+                       (lp))))))))
     (or (hash-get idx (cons op-kind dtype)) '())))
 
 (def (flush-tile-dispatch-cache!)
-  (with-spin-lock +tile-engine-lock+
-    (lambda ()
-      (let ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
-                    %tile-engine-catalog-state)))
-        (atomic-box-set!
-          +tile-engine-catalog-box+
-          (%tile-engine-catalog-state
-            (%tile-engine-catalog-state-extra-descs st)
-            #f
-            (make-hash-table))
-          (memory-order release)))))
+  (let lp ()
+    (let ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
+                  %tile-engine-catalog-state)))
+      (unless (eq? (atomic-box-compare-and-swap!
+                     +tile-engine-catalog-box+ st
+                     (%tile-engine-catalog-state
+                       (%tile-engine-catalog-state-extra-descs st)
+                       #f
+                       (make-hash-table))
+                     (memory-order acquire-release))
+                   st)
+        (lp))))
   (.call ParetoOverlapOptimizer. memo-clear! +tile-engine-cache+))
 
 ;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys
@@ -408,17 +412,18 @@
    (lambda (desc)
      (unless (tile-kernel-descriptor? desc)
        (error "UnifiedTileEngine.register-descriptor!: expected tile-kernel-descriptor" desc))
-     (with-spin-lock +tile-engine-lock+
-       (lambda ()
-         (let ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
-                       %tile-engine-catalog-state)))
-           (atomic-box-set!
-             +tile-engine-catalog-box+
-             (%tile-engine-catalog-state
-               (cons desc (%tile-engine-catalog-state-extra-descs st))
-               #f
-               (%tile-engine-catalog-state-catalog-indexes st))
-             (memory-order release)))))
+     (let lp ()
+       (let ((st (:- (atomic-box-ref +tile-engine-catalog-box+ (memory-order acquire))
+                     %tile-engine-catalog-state)))
+         (unless (eq? (atomic-box-compare-and-swap!
+                        +tile-engine-catalog-box+ st
+                        (%tile-engine-catalog-state
+                          (cons desc (%tile-engine-catalog-state-extra-descs st))
+                          #f
+                          (%tile-engine-catalog-state-catalog-indexes st))
+                        (memory-order acquire-release))
+                      st)
+           (lp))))
      (.call self memo-clear! +tile-engine-cache+)
      desc)
 
@@ -624,19 +629,16 @@
 
 (def (%cached-op-resource-report op lowering (core-sram : :fixnum))
   (let ((key (list (.@ op pso-name) (.@ lowering backend-id) core-sram)))
-    (or (with-spin-lock +tile-engine-lock+
-          (lambda ()
-            (hash-get (atomic-box-ref +cake-resource-report-cache-box+ (memory-order acquire)) key)))
+    (or (hash-get (atomic-box-ref +cake-resource-report-cache-box+ (memory-order acquire)) key)
         (let ((rep (analyze-tile-op-resources op lowering
                      max-sram-bytes: core-sram
                      forbid-indirect-core?: #t)))
-          (with-spin-lock +tile-engine-lock+
-            (lambda ()
-              (let* ((cur (atomic-box-ref +cake-resource-report-cache-box+ (memory-order acquire)))
-                     (tbl (if (fx>= (hash-length cur) 256) (make-hash-table) cur)))
-                (hash-put! tbl key rep)
-                (unless (eq? tbl cur)
-                  (atomic-box-set! +cake-resource-report-cache-box+ tbl (memory-order release))))))
+          (let lp ()
+            (let* ((cur (atomic-box-ref +cake-resource-report-cache-box+ (memory-order acquire)))
+                   (nxt (if (fx>= (hash-length cur) 256) (make-hash-table) (hash-copy cur))))
+              (hash-put! nxt key rep)
+              (unless (eq? (atomic-box-compare-and-swap! +cake-resource-report-cache-box+ cur nxt (memory-order acquire-release)) cur)
+                (lp))))
           rep))))
 
 ;; Multiplicative static bottleneck penalty derived purely from lowered `c-node` CST:

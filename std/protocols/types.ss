@@ -15,7 +15,6 @@
 ;;; Strictly ZERO C/FFI imports.
 
 (import :std/sync/atomic
-        :std/sync/spinlock
         (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/number Integer)
         (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Exactly List Or OrFalse)
@@ -157,19 +156,23 @@
 ;; cells so steady-state `clos-gen-cache-call-fast!` checks a single acquire
 ;; load (`##fx=`) in `< 50 ns` instead of invoking POO slot reflection (`68 µs`).
 
-(def %clos-epoch-lock (SpinLock))
-(def %clos-epoch-table (make-hash-table))
+(def %clos-epoch-table-box (make-atomic-box (make-hash-table-eq)))
 
 (def (clos-epoch-box-for (gf-name : :symbol))
-  (let ((existing (with-spin-lock %clos-epoch-lock
-                    (lambda () (hash-get %clos-epoch-table gf-name)))))
+  (let* ((snap (atomic-box-ref %clos-epoch-table-box (memory-order acquire)))
+         (existing (hash-get snap gf-name)))
     (or existing
-        (with-spin-lock %clos-epoch-lock
-          (lambda ()
-            (or (hash-get %clos-epoch-table gf-name)
-                (let ((bx (make-atomic-fxbox 1)))
-                  (hash-put! %clos-epoch-table gf-name bx)
-                  bx)))))))
+        (let ((cand (make-atomic-fxbox 1)))
+          (let lp ()
+            (let* ((cur (atomic-box-ref %clos-epoch-table-box (memory-order acquire)))
+                   (hit (hash-get cur gf-name)))
+              (if hit
+                hit
+                (let ((nxt (hash-copy cur)))
+                  (hash-put! nxt gf-name cand)
+                  (if (eq? (atomic-box-compare-and-swap! %clos-epoch-table-box cur nxt (memory-order acquire-release)) cur)
+                    cand
+                    (lp))))))))))
 
 (def (clos-current-epoch (gf-name : :symbol)) => :fixnum
   (atomic-fxbox-ref (clos-epoch-box-for gf-name) (memory-order acquire)))

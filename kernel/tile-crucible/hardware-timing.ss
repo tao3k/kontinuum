@@ -5,11 +5,15 @@
 ;;; Homoiconic Metal 3 MSL Staging, Real-Data Quantized/FP32 Tensor Seeding &
 ;;; Blind 256B GPU Tape Timing Adapter (`kernel/tile-crucible/hardware-timing.ss`).
 
-(import :std/sync/spinlock
+(import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :clan/poo/object .def .o .@ .call .cc .has? object?)
         (only-in :clan/poo/type define-type Type. Function. Record Symbol String Bool Or Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate
+                 call-with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u16-le! u8-put-u32-le!)
         (only-in :tao3k/kontinuum/std/algorithms/stratified-quant f32->f16-rn)
@@ -251,7 +255,7 @@
        base-ns-per-dispatch:  (base-ns 18000)
        cb-commit-overhead-ns: (cb-ovh-ns 9500)
        bank-conflict-penalty: (bc-mult 1.42))
-  (let ((lock      (SpinLock))
+  (let ((gate      (make-completion-fifo-gate))
         (next-pso  10)
         (next-buf  100)
         (pso-meta  (make-hash-table-eq))
@@ -315,7 +319,7 @@
           (lambda (msl-src fn-name)
             (if (or (fx= (string-length msl-src) 0) (fx= (string-length fn-name) 0))
               -1
-              (with-spin-lock lock
+              (call-with-completion-fifo-gate gate
                 (lambda ()
                   (let* ((ck  (cons fn-name msl-src))
                          (hit (hash-get pso-dedup ck)))
@@ -330,7 +334,7 @@
           (lambda (nbytes)
             (if (<= nbytes 0)
               -1
-              (with-spin-lock lock
+              (call-with-completion-fifo-gate gate
                 (lambda ()
                   (let ((bid next-buf))
                     (set! next-buf (fx+ next-buf 1))
@@ -340,14 +344,14 @@
                     bid)))))
         buf-free!:
           (lambda (buf-id)
-            (with-spin-lock lock
+            (call-with-completion-fifo-gate gate
               (lambda ()
                 (if (hash-key? buf-store buf-id)
                   (begin (hash-remove! buf-store buf-id) 0)
                   -1))))
         buf-xfer!:
           (lambda (buf-id byte-off u8-vec byte-len is-write)
-            (with-spin-lock lock
+            (call-with-completion-fifo-gate gate
               (lambda ()
                 (let ((entry (hash-ref buf-store buf-id #f)))
                   (if (or (not (pair? entry)) (< byte-off 0) (<= byte-len 0)
@@ -373,7 +377,7 @@
             (if (or (<= n-ops 0) (<= iters 0)
                     (fx< (u32vector-length ops-u32) (fx* n-ops 32)))
               0
-              (with-spin-lock lock
+              (call-with-completion-fifo-gate gate
                 (lambda ()
                   (let lp-op ((k 0) (sum-ns 0))
                     (if (fx>= k n-ops)
@@ -397,13 +401,11 @@
 ;; 4. Homoiconic `TileOpContract` -> Validated Metal 3 MSL Source Staging
 ;; ---------------------------------------------------------------------------
 
-(def +staged-msl-lock+  (SpinLock))
-(def +staged-msl-cache+ (make-hash-table))
+(def +staged-msl-cache+ (make-concurrent-table))
 
 (def (stage-tile-op-metal-msl op) => :string
   (let* ((ck  (.@ op content-key))
-         (hit (with-spin-lock +staged-msl-lock+
-                (lambda () (hash-get +staged-msl-cache+ ck)))))
+         (hit (concurrent-table-ref +staged-msl-cache+ ck #f)))
     (if (string? hit)
       hit
       (let* ((kast (.call op .emit-ast MetalTileLowering.))
@@ -414,8 +416,7 @@
                      #f))
              (_val (c-tree-validate! unit))
              (msl  (c-tree->string unit)))
-        (with-spin-lock +staged-msl-lock+
-          (lambda () (hash-put! +staged-msl-cache+ ck msl)))
+        (concurrent-table-set! +staged-msl-cache+ ck msl)
         msl))))
 
 ;; ---------------------------------------------------------------------------
@@ -513,32 +514,30 @@
     (error "make-metal-crucible-measure-fn: invalid GpuTapeActuatorContract" act))
   (unless (element? MetalTimingFallbackPolicySymbol fb-policy)
     (error "make-metal-crucible-measure-fn: invalid fallback-policy" fb-policy))
-  (let ((lock         (SpinLock))
-        (pso-cache    (make-hash-table))
-        (arena-cache  (make-hash-table))
-        (n-psos       0)
-        (n-bufs       0)
-        (n-up-bytes   0)
-        (n-readbacks  0)
-        (n-hw-runs    0)
-        (n-fb-runs    0)
-        (last-msl-len 0)
-        (last-rot     0))
+  (let ((pso-cache    (make-concurrent-table))
+        (arena-cache  (make-concurrent-table))
+        (n-psos       (make-atomic-fxbox 0))
+        (n-bufs       (make-atomic-fxbox 0))
+        (n-up-bytes   (make-atomic-fxbox 0))
+        (n-readbacks  (make-atomic-fxbox 0))
+        (n-hw-runs    (make-atomic-fxbox 0))
+        (n-fb-runs    (make-atomic-fxbox 0))
+        (last-msl-len (make-atomic-fxbox 0))
+        (last-rot     (make-atomic-fxbox 0)))
     (def (alloc-and-seed! nb payload-u8)
       (let* ((eff-nb (max 64 nb))
              (bid    ((.@ act buf-alloc!) eff-nb)))
         (when (fx>= bid 0)
-          (with-spin-lock lock (lambda () (set! n-bufs (fx+ n-bufs 1))))
+          (atomic-fxbox-fetch-add! n-bufs 1 (memory-order relaxed))
           (when (and seed-data? (u8vector? payload-u8))
             (let* ((plen (min eff-nb (u8vector-length payload-u8)))
                    (rc   ((.@ act buf-xfer!) bid 0 payload-u8 plen 1)))
               (when (fx> rc 0)
-                (with-spin-lock lock
-                  (lambda () (set! n-up-bytes (+ n-up-bytes plen))))))))
+                (atomic-fxbox-fetch-add! n-up-bytes plen (memory-order relaxed))))))
         bid))
     (def (ensure-pso! op)
       (let* ((ck  (.@ op content-key))
-             (hit (with-spin-lock lock (lambda () (hash-get pso-cache ck)))))
+             (hit (concurrent-table-ref pso-cache ck #f)))
         (if hit
           hit
           (let* ((msl (with-catch
@@ -550,19 +549,18 @@
                  (pid (if (string? msl)
                         ((.@ act compile-pso!) msl (.@ op pso-name))
                         -1)))
-            (with-spin-lock lock
-              (lambda ()
-                (when (string? msl) (set! last-msl-len (string-length msl)))
-                (when (fx>= pid 0)
-                  (set! n-psos (fx+ n-psos 1))
-                  (hash-put! pso-cache ck pid))))
+            (when (string? msl)
+              (atomic-fxbox-set! last-msl-len (string-length msl) (memory-order release)))
+            (when (fx>= pid 0)
+              (atomic-fxbox-fetch-add! n-psos 1 (memory-order relaxed))
+              (concurrent-table-set! pso-cache ck pid))
             (if (fx>= pid 0) pid #f)))))
     (def (ensure-arena! op (B : :fixnum) (N : :fixnum) (K : :fixnum) (eff-rot : :fixnum))
       (let* ((dt   (.@ op dtype-sym))
              (st-w (fxmax 1 (.@ op staged-weights)))
              (pro  (.@ op prologue-id))
              (akey (list dt st-w pro B N K eff-rot))
-             (hit  (with-spin-lock lock (lambda () (hash-get arena-cache akey)))))
+             (hit  (concurrent-table-ref arena-cache akey #f)))
         (if hit
           hit
           (let* ((bpw    (quant-dtype-bytes-per-weight dt))
@@ -611,18 +609,18 @@
                         (and (pair? ps) (or (fx< (car ps) 0) (lp (cdr ps))))))
                 #f
                 (let ((bundle (list w-vec wu-vec x-bid y-bid idx-bid blk-i-bid pro-bids yb-sz)))
-                  (with-spin-lock lock (lambda () (hash-put! arena-cache akey bundle)))
+                  (concurrent-table-set! arena-cache akey bundle)
                   bundle)))))))
     (def (fallback-us desc hw B N K)
       (if (eq? fb-policy 'require-hardware)
         (error "make-metal-crucible-measure-fn: Metal GPU hardware required but unavailable or compilation failed"
                (.@ act actuator-id))
         (begin
-          (with-spin-lock lock (lambda () (set! n-fb-runs (fx+ n-fb-runs 1))))
+          (atomic-fxbox-fetch-add! n-fb-runs 1 (memory-order relaxed))
           (tile-descriptor-predict-us desc hw B N K cal))))
     (def (measure-fn op desc hw B N K rot)
       (let ((eff-rot (fxmax 1 (fxmin max-rot rot))))
-        (with-spin-lock lock (lambda () (set! last-rot eff-rot)))
+        (atomic-fxbox-set! last-rot eff-rot (memory-order release))
         (if (or (not (fx= ((.@ act is-healthy)) 1))
                 (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention))))
           (fallback-us desc hw B N K)
@@ -650,25 +648,22 @@
                                  (rb-buf (make-u8vector rb-len 0))
                                  (rc     ((.@ act buf-xfer!) (list-ref arena 3) 0 rb-buf rb-len 0)))
                             (when (fx> rc 0)
-                              (with-spin-lock lock
-                                (lambda () (set! n-readbacks (fx+ n-readbacks 1)))))))
-                        (with-spin-lock lock (lambda () (set! n-hw-runs (fx+ n-hw-runs 1))))
+                              (atomic-fxbox-fetch-add! n-readbacks 1 (memory-order relaxed)))))
+                        (atomic-fxbox-fetch-add! n-hw-runs 1 (memory-order relaxed))
                         (max 0.05
                              (/ (exact->inexact tot-ns)
                                 (* 1000.0
                                    (exact->inexact eff-rot)
                                    (exact->inexact eff-it))))))))))))))
     (def (stats-fn)
-      (with-spin-lock lock
-        (lambda ()
-          (.o actuator-id:         (.@ act actuator-id)
-              hardware-healthy?:   (fx= ((.@ act is-healthy)) 1)
-              compiled-psos:       n-psos
-              allocated-buffers:   n-bufs
-              uploaded-bytes:      n-up-bytes
-              verified-readbacks:  n-readbacks
-              hardware-dispatches: n-hw-runs
-              fallback-dispatches: n-fb-runs
-              last-msl-bytes:      last-msl-len
-              last-rotation-slots: last-rot))))
+      (.o actuator-id:         (.@ act actuator-id)
+          hardware-healthy?:   (fx= ((.@ act is-healthy)) 1)
+          compiled-psos:       (atomic-fxbox-ref n-psos (memory-order acquire))
+          allocated-buffers:   (atomic-fxbox-ref n-bufs (memory-order acquire))
+          uploaded-bytes:      (atomic-fxbox-ref n-up-bytes (memory-order acquire))
+          verified-readbacks:  (atomic-fxbox-ref n-readbacks (memory-order acquire))
+          hardware-dispatches: (atomic-fxbox-ref n-hw-runs (memory-order acquire))
+          fallback-dispatches: (atomic-fxbox-ref n-fb-runs (memory-order acquire))
+          last-msl-bytes:      (atomic-fxbox-ref last-msl-len (memory-order acquire))
+          last-rotation-slots: (atomic-fxbox-ref last-rot (memory-order acquire))))
     (values measure-fn stats-fn)))

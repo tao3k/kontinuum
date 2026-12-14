@@ -169,6 +169,8 @@ def main() -> int:
     rx_top_level_def = re.compile(r'^\((?:def|define)\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
     rx_set_bang = re.compile(r'\(set!\s+([^\s()\[\]{}";]+)(?=[\s()\[\]{}";]|$)')
     rx_top_level_ht = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(make-hash-table\b')
+    rx_top_level_spinlock = re.compile(r'^\(def\s+([^\s()\[\]{}";]+)\s+\(SpinLock\b')
+    rx_any_spinlock = re.compile(r'(?::std/sync/spinlock|\(SpinLock\b|\bwith-spin-lock\b)')
     rx_ht_sync_gate = re.compile(
         r'\b(?:with-spin-lock|with-completion-fifo-gate|call-with-completion-fifo-gate|'
         r'make-spinlock|make-completion-fifo-gate|make-actor|actor-gate)\b'
@@ -181,6 +183,8 @@ def main() -> int:
     top_level_raw_box_globals = []
     top_level_mutated_globals = []
     unsynchronized_top_level_hash_tables = []
+    top_level_spinlock_globals = []
+    kernel_profiles_spinlock_hits = []
     host_path_hits = []
     over_800 = []
     getenv_boundary = 0
@@ -335,6 +339,14 @@ def main() -> int:
                         mutex_guard_imports += 1
                     if rx_top_level_raw_box.match(code):
                         top_level_raw_box_globals.append((p, idx))
+                    m_sl = rx_top_level_spinlock.match(code)
+                    if m_sl:
+                        top_level_spinlock_globals.append((p, idx, m_sl.group(1)))
+                    if (
+                        p.startswith(("kernel/", "profiles/", "std/contracts/", "std/protocols/"))
+                        and rx_any_spinlock.search(code)
+                    ):
+                        kernel_profiles_spinlock_hits.append((p, idx))
                     if rx_host_path.search(code):
                         host_path_hits.append((p, idx))
                     if rx_bare_sc.search(code):
@@ -626,7 +638,9 @@ def main() -> int:
         f"[6]  RAW_MUTEX_HITS={len(mutex_hits)} MUTEX_GUARD_IMPORTS={mutex_guard_imports} "
         f"TOP_LEVEL_RAW_BOX_GLOBALS={len(top_level_raw_box_globals)} "
         f"TOP_LEVEL_MUTATED_GLOBALS={len(top_level_mutated_globals)} "
-        f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={len(unsynchronized_top_level_hash_tables)}"
+        f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={len(unsynchronized_top_level_hash_tables)} "
+        f"TOP_LEVEL_SPINLOCK_GLOBALS={len(top_level_spinlock_globals)} "
+        f"CORE_PLANES_SPINLOCK_HITS={len(kernel_profiles_spinlock_hits)}"
     )
     print(
         f"[7]  GLOBAL_DAG_PKGS={len(pkgs)} GLOBAL_SCC={len(sccs)} OVER_800_LOC={len(over_800)} "
@@ -682,6 +696,14 @@ def main() -> int:
     if unsynchronized_top_level_hash_tables:
         hard_failures.append(
             f"UNSYNCHRONIZED_TOP_LEVEL_HASH_TABLES={unsynchronized_top_level_hash_tables[:10]}"
+        )
+    if top_level_spinlock_globals:
+        hard_failures.append(
+            f"TOP_LEVEL_SPINLOCK_GLOBALS={top_level_spinlock_globals[:10]}"
+        )
+    if kernel_profiles_spinlock_hits:
+        hard_failures.append(
+            f"CORE_PLANES_SPINLOCK_HITS={kernel_profiles_spinlock_hits[:10]}"
         )
     if sccs:
         hard_failures.append(f"GLOBAL_SCC={sccs}")

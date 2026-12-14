@@ -181,6 +181,9 @@
 
 (def (register-dtype-proto! proto)
   (let* ((sym (.@ proto dtype-name))
+         ;; Pre-materialize CLOS-MOP dispatch metadata before atomic publication
+         ;; so concurrent cold-start callers never race on lazy `specializers`.
+         (_bg (dtype-proto-block-geometry proto))
          (sp  (make-dtype-spec sym
                                (.@ proto ggml-wire-id)
                                (.@ proto block-elems)
@@ -310,6 +313,7 @@
 (.defgeneric dtype-byte-footprint (registry sym n-elems))
 (.defmethod (dtype-byte-footprint (registry (prototype DTypeRegistry.)) sym n-elems)
   (.call registry bytes-for-elems sym n-elems))
+(dtype-byte-footprint DTypeRegistry. 'f32 1)
 
 (def TensorViewOps.
   (let ((%tv-make make-tensor-view)

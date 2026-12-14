@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure Machine Profile Functions, Dual-Contract Validation, Adaptation Engine
-;;; & SpinLock Registry (`profiles/platforms/funcs.ss`).
+;;; & Wait-Free CAS Registry (`profiles/platforms/funcs.ss`).
 ;;;
 ;;; Owns strictly pure functions and registry/resolution logic — ZERO concrete
 ;;; machine definitions (those live in declarative POO extension modules such as
@@ -16,7 +16,6 @@
         (only-in :std/encoding/json/util json->alist)
         :std/list/walist
         :std/sync/atomic
-        :std/sync/spinlock
         (only-in :tao3k/kontinuum/std/contracts/dispatch-cache-flush-capability
                  register-dispatch-cache-flush-hook-cap!
                  invoke-dispatch-cache-flush-capability!)
@@ -44,7 +43,7 @@
   solve-machine-tile
   synthesize-machine-op
   explain-machine-profile
-  ;; SpinLock Registry & 3-Tier Profile Resolution / DynamicConfig + AI Adaptation
+  ;; Wait-Free CAS Registry & 3-Tier Profile Resolution / DynamicConfig + AI Adaptation
   register-universal-machine-base!
   register-machine-profile!
   resolve-machine-profile
@@ -99,8 +98,7 @@
     (validate contract val))
   val)
 
-(def +validated-machine-cache-lock+ (SpinLock))
-(def +validated-machine-cache+      (make-hash-table-eq))
+(def +validated-machine-cache-box+ (make-atomic-box (make-hash-table-eq)))
 
 (def (%machine-revision-sig mach)
   (and (object? mach)
@@ -150,9 +148,9 @@
     (validate MachineProfileContract mach)
     (let* ((sig  (%machine-revision-sig mach))
            (hit? (and sig
-                      (with-spin-lock +validated-machine-cache-lock+
-                        (lambda ()
-                          (equal? (hash-get +validated-machine-cache+ mach) sig))))))
+                      (equal? (hash-get (atomic-box-ref +validated-machine-cache-box+ (memory-order acquire))
+                                        mach)
+                              sig))))
       (if hit?
         mach
         (let ((hw (.@ mach hardware)))
@@ -161,11 +159,14 @@
           (validate-platform-ops! (.@ mach ops) hw)
           (%fast-validate! MachineProfileContract mach)
           (when sig
-            (with-spin-lock +validated-machine-cache-lock+
-              (lambda ()
-                (when (fx>= (hash-length +validated-machine-cache+) 256)
-                  (hash-clear! +validated-machine-cache+))
-                (hash-put! +validated-machine-cache+ mach sig))))
+            (let lp ()
+              (let* ((cur (atomic-box-ref +validated-machine-cache-box+ (memory-order acquire)))
+                     (nxt (if (fx>= (hash-length cur) 256)
+                            (make-hash-table-eq)
+                            (hash-copy cur))))
+                (hash-put! nxt mach sig)
+                (unless (eq? (atomic-box-compare-and-swap! +validated-machine-cache-box+ cur nxt (memory-order acquire-release)) cur)
+                  (lp)))))
           mach)))))
 
 (def (solve-machine-tile mach op-kind dtype B N K (sxhalf? #t) (require-0ulp-body? #t))
@@ -196,11 +197,10 @@
       (op-count        . ,(length (.@ (.@ mach ops) ops))))))
 
 ;; ---------------------------------------------------------------------------
-;; 2. SpinLock-Protected Platform Registry
+;; 2. Wait-Free CAS-COW Platform Registry
 ;; ---------------------------------------------------------------------------
 
-(def +machine-registry-lock+ (SpinLock))
-(def +machine-registry+      (make-hash-table))
+(def +machine-registry-box+  (make-atomic-box (make-hash-table)))
 (def +universal-base-cell+   (make-atomic-box #f))
 
 (def (%as-sym v)
@@ -226,9 +226,12 @@
 (def (register-machine-profile! mach)
   (validate-machine-profile! mach)
   (let ((pid (.@ mach platform-id)))
-    (with-spin-lock +machine-registry-lock+
-      (lambda ()
-        (hash-put! +machine-registry+ pid mach)))
+    (let lp ()
+      (let* ((cur (atomic-box-ref +machine-registry-box+ (memory-order acquire)))
+             (nxt (hash-copy cur)))
+        (hash-put! nxt pid mach)
+        (unless (eq? (atomic-box-compare-and-swap! +machine-registry-box+ cur nxt (memory-order acquire-release)) cur)
+          (lp))))
     (when (eq? pid 'macos-apple-pro)
       (atomic-box-set! +default-active-machine-box+ mach (memory-order release)))
     mach))
@@ -236,12 +239,10 @@
 (def (resolve-machine-profile name-or-sym)
   (let ((pid (%as-sym name-or-sym)))
     (and pid
-         (with-spin-lock +machine-registry-lock+
-           (lambda () (hash-get +machine-registry+ pid))))))
+         (hash-get (atomic-box-ref +machine-registry-box+ (memory-order acquire)) pid))))
 
 (def (registered-machine-profiles) => :list
-  (:- (with-spin-lock +machine-registry-lock+
-        (lambda () (hash-keys +machine-registry+)))
+  (:- (hash-keys (atomic-box-ref +machine-registry-box+ (memory-order acquire)))
       :list))
 
 ;; ---------------------------------------------------------------------------

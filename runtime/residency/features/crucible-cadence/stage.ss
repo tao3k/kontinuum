@@ -52,7 +52,6 @@
 ;; 1. Shared Wait-Free Server Quiescent Coordinator Singleton & Config Sync
 ;; ---------------------------------------------------------------------------
 
-(def %shared-coord-lock (SpinLock))
 (def %shared-crucible-coord-box (make-atomic-box #f))
 
 (def (install-server-quiescent-crucible-coordinator!
@@ -61,28 +60,22 @@
        publish-process-wide?: (pub-global? #t)
        phys-gdn-slots:        (gdn-slots 8))
   => quiescent-catalog-coordinator
-  (:- (with-spin-lock %shared-coord-lock
-        (lambda ()
-          (let ((coord (make-quiescent-catalog-coordinator
-                         initial-machine:       (or init-mach (active-machine-profile))
-                         evo-engine:            evo-eng
-                         publish-process-wide?: pub-global?
-                         phys-gdn-slots:        gdn-slots)))
-            (atomic-box-set! %shared-crucible-coord-box coord (memory-order release))
-            coord)))
-      quiescent-catalog-coordinator))
+  (let ((coord (make-quiescent-catalog-coordinator
+                 initial-machine:       (or init-mach (active-machine-profile))
+                 evo-engine:            evo-eng
+                 publish-process-wide?: pub-global?
+                 phys-gdn-slots:        gdn-slots)))
+    (atomic-box-set! %shared-crucible-coord-box coord (memory-order release))
+    (:- coord quiescent-catalog-coordinator)))
 
 (def (current-server-quiescent-crucible-coordinator)
   => quiescent-catalog-coordinator
   (:- (or (atomic-box-ref %shared-crucible-coord-box (memory-order acquire))
-          (with-spin-lock %shared-coord-lock
-            (lambda ()
-              (or (atomic-box-ref %shared-crucible-coord-box (memory-order acquire))
-                  (let ((coord (make-quiescent-catalog-coordinator
-                                 initial-machine:       (active-machine-profile)
-                                 publish-process-wide?: #t)))
-                    (atomic-box-set! %shared-crucible-coord-box coord (memory-order release))
-                    coord)))))
+          (let ((cand (make-quiescent-catalog-coordinator
+                        initial-machine:       (active-machine-profile)
+                        publish-process-wide?: #t)))
+            (let ((prev (atomic-box-compare-and-swap! %shared-crucible-coord-box #f cand (memory-order acquire-release))))
+              (if (eq? prev #f) cand prev))))
       quiescent-catalog-coordinator))
 
 (def (reset-server-quiescent-crucible-coordinator!

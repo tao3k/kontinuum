@@ -17,7 +17,7 @@
 ;;;
 ;;; Strictly ZERO upward imports, ZERO C/FFI, ZERO raw mutexes, ZERO `Any`.
 
-(import :std/sync/spinlock
+(import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .mix)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/type define-type Record)
@@ -114,28 +114,27 @@
 ;; ── 2. Scoped LIFO RAII Buffer Tracker (Lean 4 Theorem 54) ─────────────────
 
 (defstruct gpu-cap-buf-scope
-  ((lock    : :t)
-   (buf-ids : :t))
+  ((ids-box : :t))
   transparent: #t
   final: #t)
 
 (def current-gpu-cap-buf-scope (make-parameter #f))
 
 (def (new-gpu-cap-buf-scope) => gpu-cap-buf-scope
-  (make-gpu-cap-buf-scope (SpinLock) '()))
+  (make-gpu-cap-buf-scope (make-atomic-box '())))
 
 (def (gpu-cap-scope-track! (scope : gpu-cap-buf-scope) (buf-id : :fixnum)) => :fixnum
   (when (fx>= buf-id 0)
-    (with-spin-lock (gpu-cap-buf-scope-lock scope)
-      (lambda ()
-        (set! (gpu-cap-buf-scope-buf-ids scope)
-              (cons buf-id (gpu-cap-buf-scope-buf-ids scope))))))
+    (let ((bx (gpu-cap-buf-scope-ids-box scope)))
+      (let lp ()
+        (let ((old (atomic-box-ref bx (memory-order acquire))))
+          (unless (eq? (atomic-box-compare-and-swap! bx old (cons buf-id old) (memory-order acquire-release)) old)
+            (lp))))))
   buf-id)
 
 (def (gpu-cap-scope-live-count (scope : gpu-cap-buf-scope)) => :fixnum
-  (let ((n (with-spin-lock (gpu-cap-buf-scope-lock scope)
-             (lambda () (length (gpu-cap-buf-scope-buf-ids scope))))))
-    (if (fixnum? n) n 0)))
+  (let ((ids (atomic-box-ref (gpu-cap-buf-scope-ids-box scope) (memory-order acquire))))
+    (if (list? ids) (length ids) 0)))
 
 (def (gpu-cap-buf-free! (buf-id : :fixnum)) => :fixnum
   (if (fx>= buf-id 0)
@@ -144,12 +143,8 @@
     -1))
 
 (def (gpu-cap-scope-free-all! (scope : gpu-cap-buf-scope)) => :fixnum
-  (let ((ids (with-spin-lock (gpu-cap-buf-scope-lock scope)
-               (lambda ()
-                 (let ((cur (gpu-cap-buf-scope-buf-ids scope)))
-                   (set! (gpu-cap-buf-scope-buf-ids scope) '())
-                   cur)))))
-    (let lp ((xs ids) (freed 0))
+  (let ((ids (atomic-box-swap! (gpu-cap-buf-scope-ids-box scope) '() (memory-order acquire-release))))
+    (let lp ((xs (if (list? ids) ids '())) (freed 0))
       (if (null? xs)
         freed
         (let ((rc (gpu-cap-buf-free! (car xs))))
