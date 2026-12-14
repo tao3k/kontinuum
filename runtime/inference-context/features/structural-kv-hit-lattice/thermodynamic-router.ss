@@ -31,15 +31,27 @@
         "pyramidal-index.ss")
 
 (export
+  +ics-stage-one-score-upper-bound+
+  +ics-stage-one-score-centroid-proxy+
+  +ics-stage-one-score-hybrid-ucb+
   (struct-out ics-silicon-thermo-route)
   (struct-out ics-silicon-thermo-cert)
+  ics-stage-one-mode-admissible?
+  ics-node-centroid-proxy-score
+  ics-node-hybrid-ucb-score
   ics-budgeted-anchor-pins
   ics-pyramidal-stage-one-route
   ics-pyramidal-certify-thermodynamic-route)
 
+(def +ics-stage-one-score-upper-bound+    'upper-bound)
+(def +ics-stage-one-score-centroid-proxy+ 'centroid-proxy)
+(def +ics-stage-one-score-hybrid-ucb+     'hybrid-ucb)
+
 ;; Stage-1 Pyramidal-to-Thermodynamic Silicon Selection Receipt.
 (defstruct ics-silicon-thermo-route
   ((routing-track      : :symbol)
+   (score-mode         : :symbol)
+   (ucb-beta           : :flonum)
    (admitted?          : :boolean)
    (total-blocks       : :fixnum)
    (top-m-budget       : :fixnum)
@@ -69,6 +81,69 @@
    (strict-track-admissible? : :boolean))
   transparent: #t
   final: #t)
+
+;; SSOT Stage-1 score-mode admissibility (`CentroidProxyStageOneRankingSafety.lean`
+;; Theorem 4 & `[RED-NEG 102..103]`):
+;;   - `flat-strict-zero-ulp` MUST lock strictly to `'upper-bound` (`0-ULP` fail-closed!).
+;;   - `star-causal-routed-top-m` admits `'upper-bound`, `'centroid-proxy`, and
+;;     `'hybrid-ucb` with finite `0.0 <= ucb-beta <= 1.0`.
+(def (ics-stage-one-mode-admissible?
+       (routing-track : :symbol)
+       (score-mode : :symbol)
+       (ucb-beta : :flonum)) => :boolean
+  (cond
+    ((eq? routing-track +ics-routing-flat-strict-zero-ulp+)
+     (eq? score-mode +ics-stage-one-score-upper-bound+))
+    ((eq? routing-track +ics-routing-star-causal-routed-top-m+)
+     (cond
+       ((or (eq? score-mode +ics-stage-one-score-upper-bound+)
+            (eq? score-mode +ics-stage-one-score-centroid-proxy+))
+        #t)
+       ((eq? score-mode +ics-stage-one-score-hybrid-ucb+)
+        (and (flfinite? ucb-beta) (fl>= ucb-beta 0.0) (fl<= ucb-beta 1.0)))
+       (else #f)))
+    (else #f)))
+
+;; Zero-Extra-Byte Centroid-Proxy score (`CentroidProxyStageOneRankingSafety.lean`
+;; Theorems 2-3 & `[RED-NEG 101]`):
+;;   Uses ONLY existing `ics-pyramid-node` summaries (`slow-mu` + `fast-min`/`fast-max`
+;;   midpoints), clamped at `<= ub-raw` to preserve the Convex Sandwich Invariant
+;;   `centroid <= hybrid-ucb(beta) <= ub-raw` with ZERO extra K/V DRAM reads!
+(def (ics-node-centroid-proxy-score
+       (idx : ics-pyramid-index)
+       (node : ics-pyramid-node)
+       (q-f32 : :f32vector)
+       (ub-raw : :flonum)) => :flonum
+  (using ((ix idx :- ics-pyramid-index)
+          (nd node :- ics-pyramid-node))
+    (let* ((nf (u32vector-length ix.fast-pair-indices))
+           (ns (u32vector-length ix.slow-dim-indices))
+           (fast-mid-dot 0.0)
+           (slow-mu-dot 0.0))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nf))
+        (let* ((p  (u32vector-ref ix.fast-pair-indices i))
+               (i2 (fx* i 2))
+               (qx (f32vector-ref q-f32 (fx* p 2)))
+               (qy (f32vector-ref q-f32 (fx+ (fx* p 2) 1)))
+               (mx (fl* 0.5 (fl+ (f32vector-ref nd.fast-min i2)
+                                 (f32vector-ref nd.fast-max i2))))
+               (my (fl* 0.5 (fl+ (f32vector-ref nd.fast-min (fx+ i2 1))
+                                 (f32vector-ref nd.fast-max (fx+ i2 1))))))
+          (set! fast-mid-dot (fl+ fast-mid-dot (fl+ (fl* qx mx) (fl* qy my))))))
+      (do ((i 0 (fx+ i 1))) ((fx>= i ns))
+        (let ((qv (f32vector-ref q-f32 (u32vector-ref ix.slow-dim-indices i)))
+              (mv (f32vector-ref nd.slow-mu i)))
+          (set! slow-mu-dot (fl+ slow-mu-dot (fl* qv mv)))))
+      (flmin ub-raw (fl+ fast-mid-dot slow-mu-dot)))))
+
+;; Parametric Hybrid-UCB convex combination (`centroid + beta * (ub - centroid)`),
+;; unifying `'centroid-proxy` (`beta = 0.0`) and `'upper-bound` (`beta = 1.0`).
+(def (ics-node-hybrid-ucb-score
+       (centroid-raw : :flonum)
+       (ub-raw : :flonum)
+       (ucb-beta : :flonum)) => :flonum
+  (let ((c (flmin centroid-raw ub-raw)))
+    (fl+ c (fl* ucb-beta (fl- ub-raw c)))))
 
 ;; Theorem 6 & `[RED-NEG 99]`: budget-capped sink (`0`) & recent (`n-blocks - 1`) pinning.
 ;; Strictly guarantees `(length pins) <= top-m` even when `top-m = 1`!
@@ -116,27 +191,50 @@
             (if (hash-get selected-ht i) acc (cons i acc))))))
 
 ;; Stage-1 Pyramidal-to-Thermodynamic Top-M Selection (ZERO raw K/V tensor reads!).
-;;   - Under `flat-strict-zero-ulp`: delegates strictly to exact `0-ULP` pyramidal
-;;     pruning when `running-max` is supplied, or retains all `n0` blocks safely.
-;;   - Under `star-causal-routed-top-m`: validates `1 <= top-m <= n0` (`[RED-NEG 98]`),
-;;     pins budget-capped sink/recent anchors (`Theorem 6`), and fills the remaining
-;;     slots by descending Three-Way Orthogonal Subspace Pyramidal upper bound `ub0`.
+;;   - Under `flat-strict-zero-ulp`: fail-closed locked to `score-mode = 'upper-bound`
+;;     (`[RED-NEG 102]`); delegates strictly to exact `0-ULP` pyramidal pruning when
+;;     `running-max` is supplied, or retains all `n0` blocks safely.
+;;   - Under `star-causal-routed-top-m`: validates `1 <= top-m <= n0` (`[RED-NEG 98]`)
+;;     and score-mode/beta admissibility (`[RED-NEG 103]`), pins budget-capped
+;;     sink/recent anchors (`Theorem 6`), and ranks remaining leaves by `'upper-bound`,
+;;     `'centroid-proxy` (`[RED-NEG 101]`), or `'hybrid-ucb` (`beta in [0, 1]`).
 (def (ics-pyramidal-stage-one-route
        (idx : ics-pyramid-index)
        (q-f32 : :f32vector)
        (scale : :flonum)
        (top-m : :fixnum)
        routing-track: (routing-track +ics-routing-star-causal-routed-top-m+)
+       score-mode: (score-mode +ics-stage-one-score-upper-bound+)
+       ucb-beta: (ucb-beta 0.15)
        running-max: (running-max-opt #f)
        margin: (margin +ics-default-annihilation-margin+)
        pin-sink?: (pin-sink? #t)
        pin-recent?: (pin-recent? #t)) => ics-silicon-thermo-route
   (using (ix idx :- ics-pyramid-index)
-    (let ((n0 (vector-length ix.level-zero)))
+    (let* ((n0 (vector-length ix.level-zero))
+           (eff-beta (cond
+                       ((eq? score-mode +ics-stage-one-score-upper-bound+) 1.0)
+                       ((eq? score-mode +ics-stage-one-score-centroid-proxy+) 0.0)
+                       (else ucb-beta))))
       (cond
         ((fx<= n0 0)
          (make-ics-silicon-thermo-route
-           routing-track #f 0 top-m '() '() '() 0 1.0 'empty-pyramid))
+           routing-track score-mode eff-beta #f 0 top-m '() '() '() 0 1.0 'empty-pyramid))
+        ((not (or (eq? routing-track +ics-routing-flat-strict-zero-ulp+)
+                  (eq? routing-track +ics-routing-star-causal-routed-top-m+)))
+         (make-ics-silicon-thermo-route
+           routing-track score-mode eff-beta #f n0 top-m '() '() (%make-all-indices n0)
+           0 1.0 'unsupported-routing-track))
+        ((not (ics-stage-one-mode-admissible? routing-track score-mode eff-beta))
+         (let ((why (cond
+                      ((eq? routing-track +ics-routing-flat-strict-zero-ulp+)
+                       'strict-track-requires-upper-bound)
+                      ((eq? score-mode +ics-stage-one-score-hybrid-ucb+)
+                       'invalid-ucb-beta)
+                      (else 'unsupported-score-mode))))
+           (make-ics-silicon-thermo-route
+             routing-track score-mode eff-beta #f n0 top-m '() '() (%make-all-indices n0)
+             0 1.0 why)))
         ((eq? routing-track +ics-routing-flat-strict-zero-ulp+)
          (if (flonum? running-max-opt)
            (let* ((qres  (ics-pyramidal-query-surviving
@@ -147,20 +245,16 @@
                   (drops (%complement-indices n0 ht))
                   (ns    (fxmax 1 (length surv))))
              (make-ics-silicon-thermo-route
-               routing-track #t n0 n0 surv '() drops
+               routing-track score-mode 1.0 #t n0 n0 surv '() drops
                (ics-pyramid-query-result-total-evals qres)
                (fl/ (exact->inexact n0) (exact->inexact ns))
                'flat-strict-zero-ulp-pyramidal))
            (make-ics-silicon-thermo-route
-             routing-track #t n0 n0 (%make-all-indices n0) '() '()
+             routing-track score-mode 1.0 #t n0 n0 (%make-all-indices n0) '() '()
              0 1.0 'flat-strict-zero-ulp-all-retained)))
-        ((not (eq? routing-track +ics-routing-star-causal-routed-top-m+))
-         (make-ics-silicon-thermo-route
-           routing-track #f n0 top-m '() '() (%make-all-indices n0)
-           0 1.0 'unsupported-routing-track))
         ((or (fx< top-m 1) (fx> top-m n0))
          (make-ics-silicon-thermo-route
-           routing-track #f n0 top-m '() '() (%make-all-indices n0)
+           routing-track score-mode eff-beta #f n0 top-m '() '() (%make-all-indices n0)
            0 1.0 'invalid-top-m))
         (else
          (let-values (((q-fast q-slow q-sub) (%precompute-query-vectors idx q-f32)))
@@ -174,11 +268,21 @@
                               acc
                               (if (hash-get sel-ht b)
                                 (loop (fx+ b 1) acc)
-                                (let ((ub (fl* scale
-                                               (ics-node-hybrid-upper-bound
-                                                 idx (vector-ref ix.level-zero b)
-                                                 q-f32 q-fast q-slow q-sub))))
-                                  (loop (fx+ b 1) (cons (cons b ub) acc)))))))
+                                (let* ((nd     (vector-ref ix.level-zero b))
+                                       (ub-raw (ics-node-hybrid-upper-bound
+                                                 idx nd q-f32 q-fast q-slow q-sub))
+                                       (raw-sc
+                                         (cond
+                                           ((eq? score-mode +ics-stage-one-score-upper-bound+)
+                                            ub-raw)
+                                           ((eq? score-mode +ics-stage-one-score-centroid-proxy+)
+                                            (ics-node-centroid-proxy-score idx nd q-f32 ub-raw))
+                                           (else
+                                            (ics-node-hybrid-ucb-score
+                                              (ics-node-centroid-proxy-score idx nd q-f32 ub-raw)
+                                              ub-raw eff-beta))))
+                                       (sc     (fl* scale raw-sc)))
+                                  (loop (fx+ b 1) (cons (cons b sc) acc)))))))
                   (ranked (c4-stable-sort
                             cands
                             (lambda (a b)
@@ -199,9 +303,14 @@
                     (evals    (fx- n0 (length pins)))
                     (nsel     (fxmax 1 (length sel-list))))
                (make-ics-silicon-thermo-route
-                 routing-track #t n0 top-m sel-list pins drp-list evals
+                 routing-track score-mode eff-beta #t n0 top-m sel-list pins drp-list evals
                  (fl/ (exact->inexact n0) (exact->inexact nsel))
-                 'stage-one-pyramidal-top-m-routed)))))))))
+                 (cond
+                   ((eq? score-mode +ics-stage-one-score-centroid-proxy+)
+                    'stage-one-centroid-proxy-top-m-routed)
+                   ((eq? score-mode +ics-stage-one-score-hybrid-ucb+)
+                    'stage-one-hybrid-ucb-top-m-routed)
+                   (else 'stage-one-pyramidal-top-m-routed)))))))))))
 
 ;; Stage-2 Exact Softmax Mass-Conservation & Anti-Dilution Audit Certificate
 ;; (Theorems 2, 3, 4, 5 & SSOT `ics-routing-drop-admissible?`).

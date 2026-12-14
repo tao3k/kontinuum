@@ -53,6 +53,9 @@
   query-surviving: ics-pyramidal-query-surviving
   verify-zero-false-skip: ics-pyramidal-verify-zero-false-skip
   estimate-three-million-evals: ics-pyramidal-estimate-three-million-evals
+  stage-one-mode-admissible?: ics-stage-one-mode-admissible?
+  centroid-proxy-score: ics-node-centroid-proxy-score
+  hybrid-ucb-score: ics-node-hybrid-ucb-score
   budgeted-anchor-pins: ics-budgeted-anchor-pins
   stage-one-route: ics-pyramidal-stage-one-route
   certify-thermodynamic-route: ics-pyramidal-certify-thermodynamic-route)

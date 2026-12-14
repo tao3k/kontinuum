@@ -139,10 +139,128 @@
                   (check (ics-silicon-thermo-cert-strict-track-admissible? cert) => #t)))))
           '((2026 . 173) (4099 . 295) (7717 . 410) (9001 . 68)))))
 
-    (test-case "EpistemicChatIcsBridge offline live-thermo-audit! fail-safe"
+    (test-case "Wave D15 [RED-NEG 101]: Variance-inflation inversion cured by centroid-proxy & hybrid-ucb"
+      ;; Build 8 blocks (256 tokens, d=128):
+      ;;   - Block 3 (tight high-signal): all 32 tokens strongly aligned (+1.1) on slow dims [64..96)
+      ;;   - Blocks 1,2,4,5,6 (noisy variance traps): alternating +0.75 / -1.25 on slow dims
+      ;;     and high-amplitude +/- 3.0 jitter on fast pairs -> huge `ub0`, weak centroid!
+      (let* ((n-toks 256)
+             (hd     128)
+             (keys   (make-f32vector (fx* n-toks hd) 0.0))
+             (q      (make-f32vector hd 0.0))
+             (scale  (fl/ 1.0 (flsqrt (exact->inexact hd)))))
+        (do ((d 0 (fx+ d 1))) ((fx>= d hd))
+          (f32vector-set!
+            q d
+            (cond ((fx< d 64) 0.8)
+                  ((fx< d 96) 1.0)
+                  (else 0.0))))
+        (do ((t 0 (fx+ t 1))) ((fx>= t n-toks))
+          (let* ((blk (fxquotient t 32))
+                 (off (fx* t hd))
+                 (sgn (if (fx= (fxmodulo t 2) 0) 1.0 -1.0)))
+            (do ((d 0 (fx+ d 1))) ((fx>= d hd))
+              (f32vector-set!
+                keys (fx+ off d)
+                (cond
+                  ((fx= blk 3)
+                   (cond ((fx< d 64) 0.05)
+                         ((fx< d 96) 1.15)
+                         (else 0.0)))
+                  ((and (fx>= blk 1) (fx<= blk 6))
+                   (cond ((fx< d 64)
+                          ;; Orthogonal fast-pair jitter: exact dot == 0, fast-mid == 0,
+                          ;; yet `r_max` & box half-width inflate `ub0` > 112!
+                          (fl* sgn (if (fx= (fxmodulo d 2) 0) 2.2 -2.2)))
+                         ((fx< d 96) (fl* sgn 0.25))
+                         (else 0.0)))
+                  (else -0.2))))))
+        (let* ((idx    (ics-build-pyramidal-index keys n-toks hd rotary-dim: 64 rope-theta: 1000000.0))
+               (rt-ub  (ics-pyramidal-stage-one-route
+                         idx q scale 3
+                         score-mode: +ics-stage-one-score-upper-bound+))
+               (rt-cp  (ics-pyramidal-stage-one-route
+                         idx q scale 3
+                         score-mode: +ics-stage-one-score-centroid-proxy+))
+               (rt-ucb (ics-pyramidal-stage-one-route
+                         idx q scale 3
+                         score-mode: +ics-stage-one-score-hybrid-ucb+
+                         ucb-beta: 0.15))
+               (c-ub   (ics-pyramidal-certify-thermodynamic-route idx keys q scale rt-ub))
+               (c-cp   (ics-pyramidal-certify-thermodynamic-route idx keys q scale rt-cp))
+               (c-ucb  (ics-pyramidal-certify-thermodynamic-route idx keys q scale rt-ucb)))
+          ;; Pure upper-bound falls into variance-inflation trap (misses block 3);
+          ;; centroid-proxy & hybrid-ucb(0.15) both capture block 3 & beat retained-mass/L1!
+          (check (ics-silicon-thermo-cert-argmax-block c-cp) => 3)
+          (check (ics-silicon-thermo-cert-argmax-preserved? c-ub) => #f)
+          (check (ics-silicon-thermo-cert-argmax-preserved? c-cp) => #t)
+          (check (ics-silicon-thermo-cert-argmax-preserved? c-ucb) => #t)
+          (check (fl> (ics-silicon-thermo-cert-retained-mass c-cp)
+                      (ics-silicon-thermo-cert-retained-mass c-ub)) => #t)
+          (check (fl< (ics-silicon-thermo-cert-l1-error-bound c-cp)
+                      (ics-silicon-thermo-cert-l1-error-bound c-ub)) => #t)
+          ;; Convex Sandwich & Beta-Monotonicity (`Theorem 2`):
+          (let* ((nd3 (vector-ref (ics-pyramid-index-level-zero idx) 3))
+                 (nd1 (vector-ref (ics-pyramid-index-level-zero idx) 1))
+                 (c3  ((.@ PyramidalSuperBlockIndex. centroid-proxy-score) idx nd3 q 999.0))
+                 (u0  ((.@ PyramidalSuperBlockIndex. hybrid-ucb-score) 10.0 50.0 0.0))
+                 (u15 ((.@ PyramidalSuperBlockIndex. hybrid-ucb-score) 10.0 50.0 0.15))
+                 (u50 ((.@ PyramidalSuperBlockIndex. hybrid-ucb-score) 10.0 50.0 0.50))
+                 (u10 ((.@ PyramidalSuperBlockIndex. hybrid-ucb-score) 10.0 50.0 1.0)))
+            (check (fl> c3 ((.@ PyramidalSuperBlockIndex. centroid-proxy-score) idx nd1 q 999.0)) => #t)
+            (check (fl= u0 10.0) => #t)
+            (check (fl= u10 50.0) => #t)
+            (check (and (fl<= u0 u15) (fl<= u15 u50) (fl<= u50 u10)) => #t)))))
+
+    (test-case "Wave D15 [RED-NEG 102..103]: Strict track fail-closed mode lock & invalid beta rejection"
+      (let-values (((keys q) (%make-peaked-keys-and-query 256 128 140 303)))
+        (let* ((idx   (ics-build-pyramidal-index keys 256 128 rotary-dim: 64 rope-theta: 1000000.0))
+               (scale (fl/ 1.0 (flsqrt 128.0)))
+               ;; `[RED-NEG 102]`: `flat-strict-zero-ulp` MUST reject centroid-proxy & hybrid-ucb!
+               (r-sc  (ics-pyramidal-stage-one-route
+                        idx q scale 4
+                        routing-track: +ics-routing-flat-strict-zero-ulp+
+                        score-mode: +ics-stage-one-score-centroid-proxy+))
+               (r-su  (ics-pyramidal-stage-one-route
+                        idx q scale 4
+                        routing-track: +ics-routing-flat-strict-zero-ulp+
+                        score-mode: +ics-stage-one-score-hybrid-ucb+
+                        ucb-beta: 0.15))
+               ;; `[RED-NEG 103]`: out-of-range `ucb-beta` (`< 0` or `> 1`) rejected fail-closed!
+               (r-neg (ics-pyramidal-stage-one-route
+                        idx q scale 4
+                        score-mode: +ics-stage-one-score-hybrid-ucb+
+                        ucb-beta: -0.05))
+               (r-hi  (ics-pyramidal-stage-one-route
+                        idx q scale 4
+                        score-mode: +ics-stage-one-score-hybrid-ucb+
+                        ucb-beta: 1.25))
+               (r-bad (ics-pyramidal-stage-one-route
+                        idx q scale 4
+                        score-mode: 'unknown-mode)))
+          (check (ics-silicon-thermo-route-admitted? r-sc) => #f)
+          (check (ics-silicon-thermo-route-reason r-sc) => 'strict-track-requires-upper-bound)
+          (check (ics-silicon-thermo-route-admitted? r-su) => #f)
+          (check (ics-silicon-thermo-route-reason r-su) => 'strict-track-requires-upper-bound)
+          (check (ics-silicon-thermo-route-admitted? r-neg) => #f)
+          (check (ics-silicon-thermo-route-reason r-neg) => 'invalid-ucb-beta)
+          (check (ics-silicon-thermo-route-admitted? r-hi) => #f)
+          (check (ics-silicon-thermo-route-reason r-hi) => 'invalid-ucb-beta)
+          (check (ics-silicon-thermo-route-admitted? r-bad) => #f)
+          (check (ics-silicon-thermo-route-reason r-bad) => 'unsupported-score-mode))))
+
+    (test-case "EpistemicChatIcsBridge offline live-thermo-audit! & live-thermo-sweep! fail-safe"
       (let* ((bridge (open-epistemic-chat-ics-bridge #f))
-             (audit  ((.@ EpistemicChatIcsBridge. live-thermo-audit!) bridge 1024 8)))
+             (audit  ((.@ EpistemicChatIcsBridge. live-thermo-audit!)
+                      bridge 1024 8 score-mode: +ics-stage-one-score-centroid-proxy+))
+             (sweep  ((.@ EpistemicChatIcsBridge. live-thermo-sweep!)
+                      bridge 1024
+                      (list (list +ics-routing-flat-strict-zero-ulp+ 8 +ics-stage-one-score-upper-bound+ 1.0)
+                            (list +ics-routing-star-causal-routed-top-m+ 8 +ics-stage-one-score-centroid-proxy+ 0.0)))))
         (check (epistemic-chat-ics-thermo-audit? audit) => #t)
         (check (epistemic-chat-ics-thermo-audit-audited-layers audit) => 0)
-        (check (epistemic-chat-ics-thermo-audit-routing-track audit)
-               => +ics-routing-star-causal-routed-top-m+)))))
+        (check (epistemic-chat-ics-thermo-audit-score-mode audit)
+               => +ics-stage-one-score-centroid-proxy+)
+        (check (length sweep) => 2)
+        (check (epistemic-chat-ics-thermo-audit-score-mode (cadr sweep))
+               => +ics-stage-one-score-centroid-proxy+)))))

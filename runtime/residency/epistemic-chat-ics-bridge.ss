@@ -58,6 +58,7 @@
   epistemic-chat-ics-retract-causal-cone!
   epistemic-chat-ics-live-pyramidal-audit!
   epistemic-chat-ics-live-thermodynamic-audit!
+  epistemic-chat-ics-live-thermodynamic-sweep!
   epistemic-chat-ics-dual-jump!
   epistemic-chat-ics-endorse-trigger!
   epistemic-chat-ics-run-turn!
@@ -83,6 +84,8 @@
    (total-blocks            : :fixnum)
    (selected-blocks         : :fixnum)
    (routing-track           : :symbol)
+   (score-mode              : :symbol)
+   (ucb-beta                : :flonum)
    (top-m                   : :fixnum)
    (argmax-preserved-layers : :fixnum)
    (mean-retained-mass      : :flonum)
@@ -384,77 +387,130 @@
           (%cas-update! b.audits-box (lambda (_old) rep))
           rep)))))
 
+;; Evaluate one `(routing-track top-m score-mode ucb-beta)` configuration across
+;; pre-built global layer snapshots `((idx keys-f32 q-f32 scale) ...)`.
+(def (%eval-thermo-audit-over-snapshots
+       (live-positions : :fixnum)
+       (snapshots : :list)
+       (routing-track : :symbol)
+       (top-m : :fixnum)
+       (score-mode : :symbol)
+       (ucb-beta : :flonum)
+       (pin-sink? : :boolean)
+       (pin-recent? : :boolean)) => epistemic-chat-ics-thermo-audit
+  (let ((audited 0)
+        (tot-blks 0)
+        (sel-blks 0)
+        (amax-ok 0)
+        (admit-ok 0)
+        (sum-ret 0.0)
+        (min-ret 1.0)
+        (sum-l1 0.0)
+        (sum-gain 0.0)
+        (sum-red 0.0))
+    (for-each
+      (lambda (snap)
+        (let* ((idx      (vector-ref snap 0))
+               (keys-f32 (vector-ref snap 1))
+               (q-f32    (vector-ref snap 2))
+               (scale    (vector-ref snap 3))
+               (n0       (vector-length (ics-pyramid-index-level-zero idx)))
+               (eff-m    (fxmax 1 (fxmin top-m n0)))
+               (rt       (ics-pyramidal-stage-one-route
+                           idx q-f32 scale eff-m
+                           routing-track: routing-track
+                           score-mode: score-mode
+                           ucb-beta: ucb-beta
+                           pin-sink?: pin-sink?
+                           pin-recent?: pin-recent?))
+               (cert     (ics-pyramidal-certify-thermodynamic-route
+                           idx keys-f32 q-f32 scale rt))
+               (ret      (ics-silicon-thermo-cert-retained-mass cert)))
+          (set! audited (fx+ audited 1))
+          (set! tot-blks (fx+ tot-blks n0))
+          (set! sel-blks (fx+ sel-blks (length (ics-silicon-thermo-route-selected-leaves rt))))
+          (when (ics-silicon-thermo-cert-argmax-preserved? cert)
+            (set! amax-ok (fx+ amax-ok 1)))
+          (when (ics-silicon-thermo-cert-strict-track-admissible? cert)
+            (set! admit-ok (fx+ admit-ok 1)))
+          (set! sum-ret (fl+ sum-ret ret))
+          (when (fl< ret min-ret) (set! min-ret ret))
+          (set! sum-l1 (fl+ sum-l1 (ics-silicon-thermo-cert-l1-error-bound cert)))
+          (set! sum-gain (fl+ sum-gain (ics-silicon-thermo-cert-concentration-gain cert)))
+          (set! sum-red (fl+ sum-red (ics-silicon-thermo-route-kv-block-reduction rt)))))
+      snapshots)
+    (let ((inv-l (if (fx> audited 0) (fl/ 1.0 (exact->inexact audited)) 0.0)))
+      (make-epistemic-chat-ics-thermo-audit
+        live-positions audited tot-blks sel-blks routing-track score-mode ucb-beta top-m
+        amax-ok
+        (fl* sum-ret inv-l)
+        (if (fx> audited 0) min-ret 0.0)
+        (fl* sum-l1 inv-l)
+        (if (fx> audited 0) (fl* sum-gain inv-l) 1.0)
+        (if (fx> audited 0) (fl* sum-red inv-l) 1.0)
+        admit-ok))))
+
+(def (%capture-global-layer-snapshots
+       (bridge : epistemic-chat-ics-bridge)
+       (live-positions : :fixnum)) => :list
+  (using (b bridge :- epistemic-chat-ics-bridge)
+    (if (or (not (epistemic-chat-driver? b.chat-drv-opt))
+            (not (ics-gpu-topology? b.topology-opt))
+            (fx<= live-positions 0))
+      '()
+      (let* ((prog     (model-session-graph
+                         (epistemic-chat-driver-sess (:- b.chat-drv-opt epistemic-chat-driver))))
+             (topo     (:- b.topology-opt ics-gpu-topology))
+             (layers   (ics-gpu-topology-attn-layers topo))
+             (n-layers (vector-length layers))
+             (acc      '()))
+        (do ((li 0 (fx+ li 1))) ((fx>= li n-layers) (reverse acc))
+          (let ((ly (vector-ref layers li)))
+            (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
+              (let-values (((idx keys-f32)
+                            (ics-build-live-layer-pyramid prog ly live-positions)))
+                (let ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
+                      (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly))))
+                  (set! acc (cons (vector idx keys-f32 q-f32 scale) acc)))))))))))
+
 ;; Model-blind live Metal 3 Two-Stage Pyramidal-to-Thermodynamic Silicon audit
 ;; over ALL auto-discovered global attention layers (`swa-win == 0`, excluding SWA & GDN,
-;; `TwoStageThermodynamicSiliconRoutingSafety.lean` Theorems 1-7 & `[RED-NEG 96..100]`).
+;; `TwoStageThermodynamicSiliconRoutingSafety.lean` + `CentroidProxyStageOneRankingSafety.lean`).
 ;; Strictly read-only telemetry — NEVER alters the primary `0-ULP` decode output!
 (def (epistemic-chat-ics-live-thermodynamic-audit!
        (bridge : epistemic-chat-ics-bridge)
        (live-positions : :fixnum)
        (top-m : :fixnum)
        routing-track: (routing-track +ics-routing-star-causal-routed-top-m+)
+       score-mode: (score-mode +ics-stage-one-score-upper-bound+)
+       ucb-beta: (ucb-beta 0.15)
        pin-sink?: (pin-sink? #t)
        pin-recent?: (pin-recent? #t)) => epistemic-chat-ics-thermo-audit
-  (using (b bridge :- epistemic-chat-ics-bridge)
-    (if (or (not (epistemic-chat-driver? b.chat-drv-opt))
-            (not (ics-gpu-topology? b.topology-opt))
-            (fx<= live-positions 0))
-      (make-epistemic-chat-ics-thermo-audit
-        0 0 0 0 routing-track top-m 0 0.0 0.0 0.0 1.0 1.0 0)
-      (let* ((prog (model-session-graph
-                     (epistemic-chat-driver-sess (:- b.chat-drv-opt epistemic-chat-driver))))
-             (topo (:- b.topology-opt ics-gpu-topology))
-             (layers (ics-gpu-topology-attn-layers topo))
-             (n-layers (vector-length layers))
-             (audited 0)
-             (tot-blks 0)
-             (sel-blks 0)
-             (amax-ok 0)
-             (admit-ok 0)
-             (sum-ret 0.0)
-             (min-ret 1.0)
-             (sum-l1 0.0)
-             (sum-gain 0.0)
-             (sum-red 0.0))
-        (do ((li 0 (fx+ li 1))) ((fx>= li n-layers))
-          (let ((ly (vector-ref layers li)))
-            (when (fx= (ics-gpu-attn-layer-info-swa-win ly) 0)
-              (let-values (((idx keys-f32)
-                            (ics-build-live-layer-pyramid prog ly live-positions)))
-                (let* ((q-f32 (ics-extract-live-layer-query-f32 prog ly))
-                       (scale (ics-u32-bits->f32 (ics-gpu-attn-layer-info-scale-u32 ly)))
-                       (n0    (vector-length (ics-pyramid-index-level-zero idx)))
-                       (eff-m (fxmax 1 (fxmin top-m n0)))
-                       (rt    (ics-pyramidal-stage-one-route
-                                idx q-f32 scale eff-m
-                                routing-track: routing-track
-                                pin-sink?: pin-sink?
-                                pin-recent?: pin-recent?))
-                       (cert  (ics-pyramidal-certify-thermodynamic-route
-                                idx keys-f32 q-f32 scale rt))
-                       (ret   (ics-silicon-thermo-cert-retained-mass cert)))
-                  (set! audited (fx+ audited 1))
-                  (set! tot-blks (fx+ tot-blks n0))
-                  (set! sel-blks (fx+ sel-blks (length (ics-silicon-thermo-route-selected-leaves rt))))
-                  (when (ics-silicon-thermo-cert-argmax-preserved? cert)
-                    (set! amax-ok (fx+ amax-ok 1)))
-                  (when (ics-silicon-thermo-cert-strict-track-admissible? cert)
-                    (set! admit-ok (fx+ admit-ok 1)))
-                  (set! sum-ret (fl+ sum-ret ret))
-                  (when (fl< ret min-ret) (set! min-ret ret))
-                  (set! sum-l1 (fl+ sum-l1 (ics-silicon-thermo-cert-l1-error-bound cert)))
-                  (set! sum-gain (fl+ sum-gain (ics-silicon-thermo-cert-concentration-gain cert)))
-                  (set! sum-red (fl+ sum-red (ics-silicon-thermo-route-kv-block-reduction rt))))))))
-        (let ((inv-l (if (fx> audited 0) (fl/ 1.0 (exact->inexact audited)) 0.0)))
-          (make-epistemic-chat-ics-thermo-audit
-            live-positions audited tot-blks sel-blks routing-track top-m
-            amax-ok
-            (fl* sum-ret inv-l)
-            (if (fx> audited 0) min-ret 0.0)
-            (fl* sum-l1 inv-l)
-            (if (fx> audited 0) (fl* sum-gain inv-l) 1.0)
-            (if (fx> audited 0) (fl* sum-red inv-l) 1.0)
-            admit-ok))))))
+  (let ((snaps (%capture-global-layer-snapshots bridge live-positions)))
+    (%eval-thermo-audit-over-snapshots
+      (if (null? snaps) 0 live-positions)
+      snaps routing-track top-m score-mode ucb-beta pin-sink? pin-recent?)))
+
+;; Multi-configuration A/B sweep over a single captured live Metal 3 pyramidal snapshot
+;; (`specs` is a list of `(list routing-track top-m score-mode ucb-beta)`).
+;; Builds each global layer's 3-level pyramid ONCE for exact apple-to-apple A/B parity!
+(def (epistemic-chat-ics-live-thermodynamic-sweep!
+       (bridge : epistemic-chat-ics-bridge)
+       (live-positions : :fixnum)
+       (specs : :list)
+       pin-sink?: (pin-sink? #t)
+       pin-recent?: (pin-recent? #t)) => :list
+  (let ((snaps (%capture-global-layer-snapshots bridge live-positions)))
+    (map (lambda (sp)
+           (%eval-thermo-audit-over-snapshots
+             (if (null? snaps) 0 live-positions)
+             snaps
+             (list-ref sp 0)
+             (list-ref sp 1)
+             (list-ref sp 2)
+             (list-ref sp 3)
+             pin-sink? pin-recent?))
+         specs)))
 
 ;; Execute F9 Dual-Channel Graph Jump (`ISO GQL` U `Pyramidal` + `SCC=0` `RESONATED_WITH`
 ;; writeback) atomically on the bridge's SSOT `org-context-snapshot`.
@@ -583,6 +639,7 @@
   retract-causal-cone!: epistemic-chat-ics-retract-causal-cone!
   live-audit!:         epistemic-chat-ics-live-pyramidal-audit!
   live-thermo-audit!:  epistemic-chat-ics-live-thermodynamic-audit!
+  live-thermo-sweep!:  epistemic-chat-ics-live-thermodynamic-sweep!
   dual-jump!:          epistemic-chat-ics-dual-jump!
   endorse-trigger!:    epistemic-chat-ics-endorse-trigger!
   run-turn!:           epistemic-chat-ics-run-turn!
