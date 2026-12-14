@@ -2,19 +2,98 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Objects for `Runtime.InferenceContext` Feature (`+org-gql-jump-materializer`).
+;;; Single-Authority Objects for `Runtime.InferenceContext` Feature (`+org-gql-jump-materializer`).
+;;; Sole authoritative definitions of `OrgGqlJumpMaterializer.`,
+;;; `MultiTierResidencyAllocator.`, and `ContextDecodeResonanceBus.`.
 
 (import (only-in :clan/poo/object .def .o .mix)
-        "./materializer.ss")
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/elements
+                 context-org-document)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-projection
+                 agentic-ai-lab-ai-agentic-context-org-element-graph)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-gql
+                 agentic-ai-lab-ai-agentic-context-org-elements-select
+                 agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
+                 agentic-ai-lab-ai-agentic-context-org-graph-scc-zero?
+                 agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-repair
+                 agentic-ai-lab-ai-agentic-context-ast-auto-repair
+                 agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal)
+        "./materializer.ss"
+        "./org-gql-jump.ss"
+        "./residency-resonance.ss")
 
 (export
+  OrgGqlJumpMaterializer.
+  MultiTierResidencyAllocator.
+  ContextDecodeResonanceBus.
   org-gql-jump-materializer-feature
   EnableOrgGqlJumpMaterializer)
+
+(.def OrgGqlJumpMaterializer.
+  reuses-native-iso-gql-parser?: #t
+  dual-channel-zero-miss-jump?: #t
+  six-guard-numerical-kv-binding?: #t
+  zero-auxiliary-llm-indexing?: #t
+  ;; Upstream `tao3k/agentic-ai-lab` native Org / ISO GQL / AST Repair libraries (Rule 4d)
+  parse-org-document: context-org-document
+  build-org-element-graph: agentic-ai-lab-ai-agentic-context-org-element-graph
+  select-org-gql: agentic-ai-lab-ai-agentic-context-org-elements-select
+  org-graph-hop-reachable: agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
+  org-graph-scc-zero?: agentic-ai-lab-ai-agentic-context-org-graph-scc-zero?
+  org-graph-add-certified-edge: agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge
+  org-graph-dual-channel-jump: ics-org-graph-dual-channel-jump
+  ast-auto-repair: agentic-ai-lab-ai-agentic-context-ast-auto-repair
+  endorse-org-trigger: agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal
+  ;; Persistent functional OrgContext × GQL jump & hardware budgets
+  symbolic-hop-reachable: org-gql-symbolic-hop-reachable
+  execute-dual-channel-jump: org-gql-execute-dual-channel-jump
+  endorse-hot-trigger-proposal: org-gql-endorse-hot-trigger-proposal
+  routing-drop-admissible?: thermodynamic-routing-drop-admissible?
+  select-top-m: thermodynamic-select-top-m
+  indexing-satisfies-maxwell?: org-indexing-satisfies-maxwell?
+  resonance-step: org-ics-resonance-step
+  low-spec-budget: LowSpecWorkstationBudget.
+  high-spec-budget: HighSpecClusterBudget.
+  ;; Wait-free CAS-COW OrgGql store & F12 endorser
+  create-store: create-ics-org-gql-store
+  upsert-node!: ics-org-gql-upsert-node!
+  add-edge!: ics-org-gql-add-edge!
+  node-count: ics-org-gql-node-count
+  edge-count: ics-org-gql-edge-count
+  durable-bytes: ics-org-gql-durable-bytes
+  edges: ics-org-gql-edges
+  kv-numerical-witness-admissible?: ics-kv-numerical-witness-admissible?
+  symbolic-jump: ics-org-gql-symbolic-jump
+  dual-channel-jump!: ics-org-gql-dual-channel-jump!
+  zero-llm-incremental-index-step: ics-zero-llm-incremental-index-step
+  endorse-hot-trigger-proposal!: ics-endorse-hot-trigger-proposal!)
+
+(.def MultiTierResidencyAllocator.
+  scale-free-unbounded-durable-org?: #t
+  region-aligned-sharding?: #t
+  compute-tier-one-bytes: ics-compute-tier-one-bytes
+  compute-naive-flat-kv-bytes: ics-compute-naive-flat-kv-bytes
+  plan-residency-tiers: ics-plan-residency-tiers
+  shard-tile-admissible?: ics-shard-tile-admissible?
+  reduce-distributed-softmax-tiles: ics-reduce-distributed-softmax-tiles)
+
+(.def ContextDecodeResonanceBus.
+  strict-hysteresis?: #t
+  maxwell-observer-bounded?: #t
+  wait-free-cas-cow?: #t
+  create: create-ics-resonance-bus
+  snapshot: ics-resonance-bus-snapshot
+  region-tier: ics-resonance-bus-region-tier
+  step!: ics-resonance-bus-step!
+  telemetry: ics-resonance-bus-telemetry)
 
 (.def org-gql-jump-materializer-feature
   feature: 'org-gql-jump-materializer
   implementation: 'scale-free-dual-channel-org-gql-jump-materializer
-  materializer: OrgGqlJumpMaterializer.)
+  materializer: OrgGqlJumpMaterializer.
+  allocator: MultiTierResidencyAllocator.
+  resonance: ContextDecodeResonanceBus.)
 
 (def (EnableOrgGqlJumpMaterializer scope)
   (.mix (.o org-gql-jump-materializer: org-gql-jump-materializer-feature)

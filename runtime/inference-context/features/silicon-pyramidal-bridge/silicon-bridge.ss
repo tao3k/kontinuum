@@ -17,9 +17,9 @@
 ;;;     on real silicon!
 
 (import :tao3k/kontinuum/runtime/decode/device-program
-        "types.ss"
-        "pyramidal-index.ss"
-        "residency-resonance.ss")
+        "../../ics-types.ss"
+        "../structural-kv-hit-lattice/pyramidal-index.ss"
+        "../org-gql-jump-materializer/residency-resonance.ss")
 
 (export
   (struct-out ics-gpu-topology)

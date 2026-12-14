@@ -12,7 +12,10 @@
 ;;;     Discourse Subtrees with 100% lossless byte conservation, BPE merge-free
 ;;;     seam certification, and intra-block co-reference preservation.
 
-(import (only-in :clan/poo/object .@ .def)
+(import (only-in :clan/poo/object .@ .def .ref)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-scan
+                 org-scan-headlines
+                 org-prop-ref)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         "../../types.ss"
         "../../objects.ss")
@@ -145,10 +148,30 @@
   plugin-id: 'org-outline
   parse-spans: (lambda ((text : :string))
                  => :list
-                 (%split-by-header-predicate
-                   text
-                   (lambda (s i _n) (char=? (string-ref s i) #\*))
-                   'CONTAINS)))
+                 (let ((n (string-length text)))
+                   (if (fx= n 0)
+                     '()
+                     (let-values (((headlines _all-props _root-props) (org-scan-headlines text)))
+                       (let ((tops (filter (lambda (h) (not (.ref h 'parent-id))) headlines)))
+                         (if (null? tops)
+                           (list (org-span-descriptor "sec-0" 0 n #t 'CONTAINS))
+                           (let* ((first-start (.ref (car tops) 'start))
+                                  (init-acc (if (fx> first-start 0)
+                                              (list (org-span-descriptor "preamble" 0 first-start #t 'CONTAINS))
+                                              '())))
+                             (let lp ((rest tops) (idx 0 :- :fixnum) (acc init-acc :- :list))
+                               => :list
+                               (let* ((h (car rest))
+                                      (s (.ref h 'start))
+                                      (e (if (null? (cdr rest)) n (.ref (cadr rest) 'start)))
+                                      (pid (org-prop-ref (.ref h 'properties) "ID"))
+                                      (sid (if (and (string? pid) (fx> (string-length pid) 0))
+                                             pid
+                                             (string-append "sec-" (number->string idx))))
+                                      (sp (org-span-descriptor sid s e #t 'CONTAINS)))
+                                 (if (null? (cdr rest))
+                                   (reverse (cons sp acc))
+                                   (lp (cdr rest) (fx+ idx 1) (cons sp acc)))))))))))))
 
 (.def (MarkdownStructuralPlugin. @ [OrgStructuralPluginBase.])
   plugin-id: 'markdown-heading

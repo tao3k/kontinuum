@@ -5,4 +5,4 @@
 ;;; core/yuanxu@5044c490 -> gerbil-poo@bec01433,
 ;;; gerbil-ascent@e624893f, orgize@abd255e2 -> gerbil-parser@7c0fa496).
 (package: tao3k/kontinuum
- depend: ("github.com/tao3k/agentic-ai-lab@927e2cf7d38a5e1d416b40e05de96520d9d2a96c"))
+ depend: ("github.com/tao3k/agentic-ai-lab@45c589bca41de8d04d9fecef344c6165d6327751"))

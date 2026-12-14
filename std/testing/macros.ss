@@ -18,10 +18,12 @@
 
 (import :std/test
         (only-in :clan/poo/object .def .@)
-        "objects.ss")
+        "objects.ss"
+        "org-syntax.ss")
 
 (export
   (import: "objects.ss")
+  (import: "org-syntax.ss")
   define-algorithm-spec
   define-algorithm-test-suite
   define-live-testing-suite

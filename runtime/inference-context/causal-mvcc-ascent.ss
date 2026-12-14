@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/causal-mvcc-ascent
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
 ;;;
 ;;; RFC-0006 Part 7: `CausalAscentMvccEngine` (`REQ-ICS-7`, `REQ-ICS-8`, `REQ-ICS-9`):
 ;;;   - F6 (`REQ-ICS-7`): Scale-invariant Two-Stage Thermodynamic Anti-Dilution
@@ -20,13 +20,13 @@
 ;;; ZERO raw-boolean CAS bugs (`(eq? (atomic-box-compare-and-swap! ...) old)`).
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .def)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-stable-sort)
-        (only-in :tao3k/kontinuum/runtime/inference-context/objects
-                 org-context-qsbr-can-reclaim?)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
+        (only-in "./objects.ss"
+                 org-context-qsbr-can-reclaim?
                  thermodynamic-routing-drop-admissible?)
         :gerbil-ascent/program/api
-        "types.ss")
+        "ics-types.ss")
 
 (export
   ;; F6 Two-Stage Thermodynamic Anti-Dilution Routing
@@ -48,7 +48,8 @@
   ics-qsbr-reclaim-safe-slabs!
   ;; F8 Epoch-Fenced SCC=0 ASCENT Relational Closure
   ics-admit-ascent-relation
-  ics-ascent-derive-reachable-and-cycles)
+  ics-ascent-derive-reachable-and-cycles
+  CausalAscentMvccEngine.)
 
 ;; ============================================================================
 ;; 1. F6: Two-Stage Thermodynamic Anti-Dilution Routing (Theorems ICS-9a/9b)
@@ -350,3 +351,23 @@
       (cons (map (lambda (r) (cons (hash-get num->id (car r)) (hash-get num->id (cadr r))))
                  reach-rows)
             (map (lambda (r) (hash-get num->id (car r))) cycle-rows)))))
+
+(.def CausalAscentMvccEngine.
+  global-scc-zero?: #t
+  epoch-fenced-ascent-closure?: #t
+  qsbr-zero-dangling-slabs?: #t
+  routing-drop-admissible?: ics-routing-drop-admissible?
+  two-stage-thermodynamic-route: ics-two-stage-thermodynamic-route
+  verify-c4-precedence-order: ics-verify-c4-precedence-order
+  nodes-c4-orthogonal?: ics-nodes-c4-orthogonal?
+  create-mvcc-qsbr-store: create-ics-mvcc-qsbr-store
+  mvcc-current-snapshot: ics-mvcc-current-snapshot
+  mvcc-fork-agent-view: ics-mvcc-fork-agent-view
+  mvcc-commit-stratum-one!: ics-mvcc-commit-stratum-one!
+  mvcc-pin-reader!: ics-mvcc-pin-reader!
+  mvcc-unpin-reader!: ics-mvcc-unpin-reader!
+  qsbr-retire-slab!: ics-qsbr-retire-slab!
+  qsbr-can-reclaim?: ics-qsbr-can-reclaim?
+  qsbr-reclaim-safe-slabs!: ics-qsbr-reclaim-safe-slabs!
+  admit-ascent-relation: ics-admit-ascent-relation
+  ascent-derive-reachable-and-cycles: ics-ascent-derive-reachable-and-cycles)

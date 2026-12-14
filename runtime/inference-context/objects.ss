@@ -31,6 +31,7 @@
   org-context-release-reader-epoch
   org-context-qsbr-can-reclaim?
   org-context-qsbr-reclaim-slab
+  thermodynamic-routing-drop-admissible?
   OrgContextIrEngine.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -291,6 +292,17 @@
                    s.cut-id s.epoch s.min-valid-epoch s.atoms s.edges
                    s.retired-slabs s.active-reader-epochs
                    (cons slab-id s.reclaimed-slabs))))))))
+
+;; F6 (Theorem ICS-9b): Strict track rejects non-quarter-ULP background drops fail-closed.
+;; Single Source of Truth in Core `Runtime.InferenceContext` (zero Core -> Feature cycle).
+(def (thermodynamic-routing-drop-admissible? (track : :symbol)
+                                             (dropped-mass : :real)
+                                             (quarter-ulp-floor : :real))
+  => :boolean
+  (cond
+    ((eq? track 'flat-strict-zero-ulp) (<= dropped-mass quarter-ulp-floor))
+    ((eq? track 'star-causal-routed-top-m) #t)
+    (else #f)))
 
 (.def OrgContextIrEngine.
   create-snapshot: make-empty-org-context-snapshot

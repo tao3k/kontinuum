@@ -16,15 +16,15 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/inference-context/types
+        :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/objects
+        :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
         :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/plugins
+        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
         :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/lattice
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/causal-mvcc-ascent
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/org-gql-jump
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 
 (export epistemic-chat-ics-bridge-pbt-test)

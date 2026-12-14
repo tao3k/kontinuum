@@ -17,7 +17,9 @@
 (def OrgGqlJumpMaterializerFeatureRecord
   (.cc (Record feature: [(Exactly 'org-gql-jump-materializer)]
                implementation: [(Exactly 'scale-free-dual-channel-org-gql-jump-materializer)]
-               materializer: [Object])
+               materializer: [Object]
+               allocator: [Object]
+               resonance: [Object])
        identity: 'runtime/inference-context/org-gql-jump-materializer-feature-record))
 
 (def OrgGqlJumpMaterializerFeatureScopeType

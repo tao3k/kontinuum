@@ -14,10 +14,10 @@
 (import :std/test
         (only-in :clan/poo/object .@ .o)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/hit-lattice
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/ics-types
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/hit-lattice
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects
         (only-in :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/interface Feature))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/parser-plugin-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
 ;;;
 ;;; RFC-0006 Part 6: `DynamicParserPluginBridge` (`REQ-ICS-9`, F8, F10):
 ;;;   - Zero hardcoded format whitelist: dynamic wait-free CAS-COW registry of
@@ -20,17 +20,21 @@
 ;;; ZERO top-level mutable globals.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .ref)
         (only-in :gerbil-parser/graph-support/edit utf8-byte-slice)
         (only-in :gerbil-parser/language-support/interface
                  parse-antlr4-source
                  antlr4-source?
                  parse-iso-bnf-source)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/plugins
+        (only-in "./plugins.ss"
                  org-discourse-coref-preserved?
                  org-bpe-seam-default-merge-free?)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-scan
+                 org-scan-headlines
+                 org-prop-ref)
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        "types.ss")
+        "../../ics-types.ss")
 
 (export
   (struct-out ics-plugin-registry)
@@ -149,29 +153,35 @@
 (def (%default-hard-newline-delim? (left-text : :string) (right-text : :string)) => :boolean
   (org-bpe-seam-default-merge-free? left-text right-text))
 
-;; Split UTF-8 bytes on Org-mode headings (`\n* `) with exact 100% lossless byte coverage.
+;; Split UTF-8 bytes using native Orgize single-pass event stream (`org-scan-headlines`
+;; from `tao3k/agentic-ai-lab`) with exact 100% lossless contiguous byte coverage.
+;; Never fooled by `*` inside `#+BEGIN_SRC` blocks; zero hand-rolled Org string scanning!
 (def (%split-org-subtrees-bytes (text : :string)) => :list
   (let* ((bv  (string->utf8 text))
          (len (u8vector-length bv)))
     (if (fx= len 0)
       '()
-      (let loop ((i 0) (start 0) (idx 0) (acc '()))
-        (cond
-          ((fx>= i len)
-           (reverse (cons (make-ics-byte-span
-                            (string-append "org-subtree-" (number->string idx))
-                            'org-subtree start len -1 -1)
-                          acc)))
-          ((and (fx> i start)
-                (fx= (u8vector-ref bv (fx- i 1)) 10)  ;; `\n`
-                (fx= (u8vector-ref bv i) 42))        ;; `*`
-           (loop (fx+ i 1) i (fx+ idx 1)
-                 (cons (make-ics-byte-span
-                         (string-append "org-subtree-" (number->string idx))
-                         'org-subtree start i -1 -1)
-                       acc)))
-          (else
-           (loop (fx+ i 1) start idx acc)))))))
+      (let-values (((headlines _all-props _root-props) (org-scan-headlines text)))
+        (let ((tops (filter (lambda (h) (not (.ref h 'parent-id))) headlines)))
+          (if (null? tops)
+            (list (make-ics-byte-span "org-subtree-0" 'org-subtree 0 len -1 -1))
+            (let* ((first-start (.ref (car tops) 'start))
+                   (init-acc (if (fx> first-start 0)
+                               (list (make-ics-byte-span "org-preamble" 'org-subtree 0 first-start -1 -1))
+                               '())))
+              (let loop ((rest tops) (idx 0 :- :fixnum) (acc init-acc :- :list))
+                => :list
+                (let* ((h (car rest))
+                       (s (.ref h 'start))
+                       (e (if (null? (cdr rest)) len (.ref (cadr rest) 'start)))
+                       (pid (org-prop-ref (.ref h 'properties) "ID"))
+                       (span-id (if (and (string? pid) (fx> (string-length pid) 0))
+                                  pid
+                                  (string-append "org-subtree-" (number->string idx))))
+                       (sp (make-ics-byte-span span-id 'org-subtree s e -1 -1)))
+                  (if (null? (cdr rest))
+                    (reverse (cons sp acc))
+                    (loop (cdr rest) (fx+ idx 1) (cons sp acc))))))))))))
 
 (def (ics-make-org-subtree-plugin) => ics-parser-plugin
   (make-ics-parser-plugin

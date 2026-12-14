@@ -31,20 +31,11 @@
   org-gql-endorse-hot-trigger-proposal
   org-ics-resonance-step
   LowSpecWorkstationBudget.
-  HighSpecClusterBudget.
-  OrgGqlJumpMaterializer.)
+  HighSpecClusterBudget.)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-;; F6 (Theorem ICS-9b): Strict track rejects non-quarter-ULP background drops fail-closed.
-(def (thermodynamic-routing-drop-admissible? (track : :symbol)
-                                             (dropped-mass : :real)
-                                             (quarter-ulp-floor : :real))
-  => :boolean
-  (cond
-    ((eq? track 'flat-strict-zero-ulp) (<= dropped-mass quarter-ulp-floor))
-    ((eq? track 'star-causal-routed-top-m) #t)
-    (else #f)))
+;; `thermodynamic-routing-drop-admissible?` is re-exported from Core `"../../objects.ss"` (SSOT).
 
 ;; F6 (Theorem ICS-9a): Deterministic Top-M selection bounding Stage-2 denominator noise
 ;; strictly by `(M - 1) * Z_bg`, 100% independent of total OrgContext cardinality `N`!
@@ -202,15 +193,3 @@
 
 (.def HighSpecClusterBudget.
   budget: (hardware-context-budget 'high-spec-cluster 1024 64 8192))
-
-(.def OrgGqlJumpMaterializer.
-  reuses-native-iso-gql-parser?: #t
-  symbolic-hop-reachable: org-gql-symbolic-hop-reachable
-  execute-dual-channel-jump: org-gql-execute-dual-channel-jump
-  endorse-hot-trigger-proposal: org-gql-endorse-hot-trigger-proposal
-  routing-drop-admissible?: thermodynamic-routing-drop-admissible?
-  select-top-m: thermodynamic-select-top-m
-  indexing-satisfies-maxwell?: org-indexing-satisfies-maxwell?
-  resonance-step: org-ics-resonance-step
-  low-spec-budget: LowSpecWorkstationBudget.
-  high-spec-budget: HighSpecClusterBudget.)

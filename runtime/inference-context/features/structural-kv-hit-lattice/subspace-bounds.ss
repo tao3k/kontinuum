@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/subspace-bounds
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
 ;;;
 ;;; Three-Way Orthogonal Subspace Pyramidal Upper-Bound Tightening
 ;;; (`SubspacePyramidalTighteningSafety.lean`, Theorems 1–4, `[RED-NEG 91..94]`):

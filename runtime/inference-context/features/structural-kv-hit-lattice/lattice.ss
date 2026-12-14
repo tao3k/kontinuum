@@ -21,8 +21,7 @@
   gdn-monoid-apply
   distributed-reduce-canonical-c4
   classify-structural-kv-hit
-  org-gql-certify-kv-witness
-  StructuralKvHitLattice.)
+  org-gql-certify-kv-witness)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -163,12 +162,3 @@
          kw.same-c4-origin?
          kw.bpe-seam-certified?
          kw.discourse-intact?)))
-
-(.def StructuralKvHitLattice.
-  classify: classify-structural-kv-hit
-  certify-kv-witness: org-gql-certify-kv-witness
-  merge-envelope: pyramidal-envelope-merge
-  envelope-upper-bound: pyramidal-envelope-upper-bound
-  compose-gdn-monoid: gdn-monoid-compose
-  apply-gdn-monoid: gdn-monoid-apply
-  reduce-canonical-c4: distributed-reduce-canonical-c4)

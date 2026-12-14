@@ -25,12 +25,13 @@
 ;;;      side-channel isolation).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .ref)
+        :tao3k/kontinuum/std/testing/org-syntax
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/causal-mvcc-ascent
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/ics-types
+        :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
+        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects)
 
 (export inference-context-scale-free-pbt-test)
@@ -292,4 +293,49 @@
         ;; Verify full 8-part POO wiring on `InferenceContextSystem.`
         (check (.@ InferenceContextSystem. parser-bridge zero-hardcoded-format-whitelist?) => #t)
         (check (.@ InferenceContextSystem. mvcc-ascent global-scc-zero?) => #t)
-        (check (.@ InferenceContextSystem. gql-jump zero-auxiliary-llm-indexing?) => #t)))))
+        (check (.@ InferenceContextSystem. gql-jump zero-auxiliary-llm-indexing?) => #t)))
+
+    (test-case "6. Direct Upstream Reuse: STD Org AST Macros + Lab Org/GQL/Repair/KV-Structural-Admit"
+      (let ((doc
+             (org-document "Kontinuum Direct Lab Reuse"
+               (org-section 1 "Root Anchor"
+                 (properties ("ID" "anc-0"))
+                 (body "System anchor with Org src block:\n#+begin_src scheme\n* not-a-heading\n#+end_src"))
+               (org-section 1 "Settled Turn"
+                 (properties ("ID" "turn-a") ("ANSWERS" "anc-0"))
+                 (body "Zero-ULP settled answer."))
+               (org-section 1 "Implicit Needle"
+                 (properties ("ID" "needle-z"))
+                 (body "Latent prose connection.")))))
+        ;; 1. Orgize single-pass scanner (`org-scan-headlines`) NEVER splits on `*` inside `#+begin_src`!
+        (let* ((reg (create-ics-plugin-registry (list (ics-make-org-subtree-plugin))))
+               (atoms (ics-run-plugin-to-c4-atoms reg 'org-subtree-cst doc "anc-0" 1 0 0 #t)))
+          ;; Preamble + 3 real headlines = 4 spans (not 5!)
+          (check (length atoms) => 4))
+        ;; 2. Hygienic `with-org-context-graph` + Dual-Channel Jump + `RESONATED_WITH` writeback + real ISO GQL!
+        (with-org-context-graph (eg 'kontinuum/direct-reuse "session/live.org" doc)
+          (check-org-gql-select eg '(org-elements headline (answers target)) 1)
+          (let* ((jump ((.@ InferenceContextSystem. gql-jump org-graph-dual-channel-jump)
+                        eg '("turn-a") '(ANSWERS) 1 '("needle-z") 8 "turn-a"))
+                 (eg2 (.ref jump 'graph))
+                 ;; 3. Real Lab `endorse-org-trigger` (ast-auto-repair + Proposer != Endorser + SCC=0)
+                 (end-ok ((.@ InferenceContextSystem. gql-jump endorse-org-trigger)
+                          eg2 "hot-r1" "ascent-endorser" "cut-live"
+                          "*Turn B\n:PROPERTIES:\n:SUPPORTS: anc-0\n"
+                          "needle-z" "anc-0" 'SUPPORTS #t #t))
+                 ;; 4. Real Lab `kv-structural-admit` exposed on `StructuralKvHitLattice.`
+                 (kv-ok ((.@ InferenceContextSystem. hits admit-tenant-kv)
+                         "tenant-a" "user-1" "rest-1" "anc-0"
+                         "tenant-a" "user-1" "rest-1" "anc-0"
+                         'mode-2-sibling 'strict-bit-zero-ulp #t #t))
+                 (kv-bad ((.@ InferenceContextSystem. hits admit-tenant-kv)
+                          "tenant-a" "user-1" "rest-1" "anc-0"
+                          "tenant-b" "user-1" "rest-1" "anc-0"
+                          'mode-2-sibling 'strict-bit-zero-ulp #t #t)))
+            (check (.ref jump 'writeback-admitted) => 1)
+            (check (.ref jump 'scc-zero?) => #t)
+            (check-org-gql-select eg2 '(org-elements headline (resonated-with target)) 1)
+            (check (.ref end-ok 'endorsed?) => #t)
+            (check (.ref end-ok 'repairChoiceCount) => 1)
+            (check (.ref kv-ok 'reuse-admitted?) => #t)
+            (check (.ref kv-bad 'reuse-admitted?) => #f)))))))

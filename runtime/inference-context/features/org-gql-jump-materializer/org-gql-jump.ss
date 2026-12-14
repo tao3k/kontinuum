@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/org-gql-jump
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
 ;;;
 ;;; RFC-0006 Part 8: `OrgGqlJumpMaterializer` (`REQ-ICS-10..13`, F9..F12):
 ;;;   - Scale-Free Lossless `OrgContext` + `ISO GQL` Graph Store (ZERO hardcoded
@@ -26,16 +26,31 @@
 ;;; ZERO top-level mutable globals.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/inference-context/types
+        (only-in :clan/poo/object .o .ref)
+        (only-in "../../types.ss"
                  kv-numerical-witness)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/lattice
+        (only-in "../structural-kv-hit-lattice/lattice.ss"
                  org-gql-certify-kv-witness)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
+        (only-in "./materializer.ss"
                  org-indexing-satisfies-maxwell?)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/elements
+                 context-org-document)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-projection
+                 agentic-ai-lab-ai-agentic-context-org-element-graph)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-gql
+                 agentic-ai-lab-ai-agentic-context-org-elements-select
+                 agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
+                 agentic-ai-lab-ai-agentic-context-org-graph-scc-zero?
+                 agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-repair
+                 agentic-ai-lab-ai-agentic-context-ast-auto-repair
+                 agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice
+                 agentic-ai-lab-ai-agentic-context-endorsement-receipt)
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
-        "types.ss"
-        "parser-plugin-bridge.ss"
-        "causal-mvcc-ascent.ss")
+        "../../ics-types.ss"
+        "../dynamic-parser-plugins/parser-plugin-bridge.ss"
+        "../../causal-mvcc-ascent.ss")
 
 (export
   (struct-out ics-org-gql-store)
@@ -49,6 +64,7 @@
   ics-kv-numerical-witness-admissible?
   ics-org-gql-symbolic-jump
   ics-org-gql-dual-channel-jump!
+  ics-org-graph-dual-channel-jump
   ics-zero-llm-incremental-index-step
   ics-endorse-hot-trigger-proposal!)
 
@@ -260,6 +276,55 @@
         wb-rej
         act-kv
         (ics-org-gql-durable-bytes store)))))
+
+;; Bridge `agentic-ai-lab`'s real `AiAgenticContextOrgElementGraph.` directly to
+;; Kontinuum's Pyramidal semantic wake-up (`pyramidal-wake-ids`) & `k-cap` hardware
+;; residency bound, writing back certified `SCC = 0` `RESONATED_WITH` edges via
+;; `agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge` (Rule 4d!).
+(def (ics-org-graph-dual-channel-jump
+       elem-graph
+       (seed-ids : :list)
+       (allowed-relations : :t)
+       (max-hops : :fixnum)
+       (pyramidal-wake-ids : :list)
+       (k-cap : :fixnum)
+       (writeback-source-ref : :string))
+  (let* ((sym-ids (agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
+                    elem-graph seed-ids allowed-relations max-hops))
+         (pyr-ids (agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
+                    elem-graph pyramidal-wake-ids '() 0))
+         (seen (make-hash-table))
+         (union-l '()))
+    (for-each
+      (lambda (id)
+        (unless (hash-key? seen id)
+          (hash-put! seen id #t)
+          (set! union-l (cons id union-l))))
+      (append sym-ids pyr-ids))
+    (let* ((sorted-u (c4-stable-sort union-l string<?))
+           (bounded (if (and (fx>= k-cap 0) (fx> (length sorted-u) k-cap))
+                      (let lp ((r sorted-u) (k k-cap) (acc '()))
+                        (if (or (null? r) (fx<= k 0))
+                          (reverse acc)
+                          (lp (cdr r) (fx- k 1) (cons (car r) acc))))
+                      sorted-u)))
+      (let lp-wb ((rest pyr-ids) (cur-g elem-graph) (wb-ok 0) (wb-rej 0))
+        (if (or (null? rest) (string=? writeback-source-ref ""))
+          (.o symbolic-ids: sym-ids
+              pyramidal-ids: pyr-ids
+              mounted-ids: bounded
+              writeback-admitted: wb-ok
+              writeback-rejected: wb-rej
+              scc-zero?: (agentic-ai-lab-ai-agentic-context-org-graph-scc-zero? cur-g)
+              graph: cur-g)
+          (let ((pid (car rest)))
+            (if (member pid sym-ids)
+              (lp-wb (cdr rest) cur-g wb-ok wb-rej)
+              (let ((dec (agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge
+                           cur-g writeback-source-ref pid 'RESONATED_WITH)))
+                (if (.ref dec 'admitted?)
+                  (lp-wb (cdr rest) (.ref dec 'graph) (fx+ wb-ok 1) wb-rej)
+                  (lp-wb (cdr rest) cur-g wb-ok (fx+ wb-rej 1)))))))))))
 
 ;; ============================================================================
 ;; 3. F11: Zero-LLM Maxwell-Bounded Incremental Indexing (Theorems ICS-15a/15b)

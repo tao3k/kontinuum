@@ -17,7 +17,8 @@
 (def StructuralKvHitLatticeFeatureRecord
   (.cc (Record feature: [(Exactly 'structural-kv-hit-lattice)]
                implementation: [(Exactly 'five-mode-non-prefix-structural-kv-lattice)]
-               lattice: [Object])
+               lattice: [Object]
+               pyramid: [Object])
        identity: 'runtime/inference-context/structural-kv-hit-lattice-feature-record))
 
 (def StructuralKvHitLatticeFeatureScopeType

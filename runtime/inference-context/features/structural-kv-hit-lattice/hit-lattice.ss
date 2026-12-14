@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/hit-lattice
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/hit-lattice
 ;;;
 ;;; Five-Mode Structural KV-Hit Lattice & Associative GDN State-Transition Monoid
 ;;; (RFC-0006 Constitutional Law 6, REQ-ICS-2, REQ-ICS-4, REQ-ICS-6):
@@ -22,7 +22,7 @@
 ;;;     `< 256 B` Byzantine Trace-JIT hit (`0%` prefix & `0%` doc overlap).
 
 (import :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
-        "types.ss")
+        "../../ics-types.ss")
 
 (export
   ics-star-causal-offset-invariant?

@@ -33,13 +33,13 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/inference-context/types
+        :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/objects
         :tao3k/kontinuum/runtime/inference-context/lifecycle
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
+        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/subspace-bounds
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
 
 (export

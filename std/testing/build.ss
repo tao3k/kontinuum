@@ -15,5 +15,6 @@
         "types"
         "property-bench"
         "objects"
+        "org-syntax"
         "macros"
         "interface")))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/pyramidal-index
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
 ;;;
 ;;; Hybrid Frequency-Split 3-Level Pyramidal Super-Block Index
 ;;; (`Super32 -> Super1024 -> Super32768`, RFC-0006 REQ-ICS-3, Theorems ICS-1 & ICS-6, F2):
@@ -16,8 +16,8 @@
 ;;;     intersecting `min(BoxBound, CentroidBallBound)` for `100% 0-ULP` zero-false-skip
 ;;;     pruning across `500K` single-host and `2M-3M+` distributed contexts!
 
-(import "types.ss"
-        "subspace-bounds.ss")
+(import "../../ics-types.ss"
+        "./subspace-bounds.ss")
 
 (export
   +ics-default-leaf-stride+
